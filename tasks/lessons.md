@@ -553,6 +553,14 @@ named to Boris) before the next push, even when it looks unrelated. Adding a hos
 parts, so two tests that share a setting can start running at the same time in a CI pair: a new failure next to a new test
 is first checked for that.
 
+## Try every flag combination a provider builds against the real CLI (2026-11-30)
+
+BUG-140: MarkView passed `--model <id> --effort <level>` to agy, and agy refuses that pair for every id `agy models` lists (the
+id carries its effort, or the model has none). BUG-136 switched the menu to those ids and was checked by listing them, not by
+running one with an effort. When a provider's model list or arguments change, run the real CLI once per argument shape the
+launch builds (default model, a chosen model, with and without an effort): a refusal costs no tokens, and the error names the
+rule.
+
 ## A failed CI check keeps a record from done (2026-11-28)
 
 MarkView lets an AI session move a bug or feature to done only when every linked pull request's checks passed. A CI flake on a

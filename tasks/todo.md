@@ -398,6 +398,20 @@ One release at the end (7.21.4 or later).
 - [x] Boris asked to move every task to done (2026-11-28): MarkView refused the AI for BUG-131/133/135/138/139 (a failed check
       on each PR: the CI-pair race, and #479's test); Boris chose to set them in the MarkView window himself. Now no bug or
       feature is in-review.
+- [x] Installed 7.21.9 at Boris's request (2026-11-28, detached script: quit, bundle swapped by rename, relaunch); 7.21.0 kept as
+      a backup in the session scratchpad.
+
+## BUG-140: Antigravity refuses runs with an effort on a chosen model (2026-11-30)
+
+Boris's screenshot (broker-fabric, "Process answers"): `--effort is not supported for model "gemini-pro-orchestrator-neon"`.
+
+- [x] Cause, checked on agy 1.5.20: `--effort` works only with agy's default model or a family name; every id `agy models` lists
+      carries its effort (another one "conflicts") or has none (Orchestrator). Predates BUG-136 (the old list had `-medium` ids).
+- [x] Boris chose: the operation's effort on the chosen model (listed sibling at that effort, else the model as chosen; Default
+      keeps `--effort`). `AntigravityProvider.modelAndEffort`, hosted test (fails on the old launch code), real agy runs of the
+      new argument shape end SUCCESS. PR #482 merged (bea4abc4), 7.21.10.
+- [ ] Release v7.21.10; not installed unless Boris asks.
+- Not covered: agy's own default set to an Orchestrator model would still refuse a Default run with an effort.
 
 Review (2026-11-27):
 - CI: the unused-import step now takes about a minute (55 s on PR #474) instead of timing out at 35 minutes.
