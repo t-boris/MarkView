@@ -410,7 +410,8 @@ Boris's screenshot (broker-fabric, "Process answers"): `--effort is not supporte
 - [x] Boris chose: the operation's effort on the chosen model (listed sibling at that effort, else the model as chosen; Default
       keeps `--effort`). `AntigravityProvider.modelAndEffort`, hosted test (fails on the old launch code), real agy runs of the
       new argument shape end SUCCESS. PR #482 merged (bea4abc4), 7.21.10.
-- [ ] Release v7.21.10; not installed unless Boris asks.
+- [x] Release v7.21.10 published 2026-11-30 (Latest, notarized, spctl accepted, codesign ok; copy in build/); PR #482 checks all
+      green, `Build & Release` of bea4abc4 green. BUG-140 in-review: not run in the installed app (7.21.9 is installed).
 - Not covered: agy's own default set to an Orchestrator model would still refuse a Default run with an effort.
 
 Review (2026-11-27):

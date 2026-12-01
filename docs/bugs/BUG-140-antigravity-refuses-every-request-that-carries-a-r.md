@@ -2,7 +2,7 @@
 type: bug
 id: BUG-140
 title: Antigravity refuses every request that carries a reasoning effort when a model is chosen
-status: in-progress
+status: in-review
 severity: high
 reporter: Boris Tsekinovsky
 created: 2026-12-01
