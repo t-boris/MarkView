@@ -1354,4 +1354,34 @@ extension EditorHostTests {
         let none = await AIToolbarMenu.loadOptions(for: tool)
         XCTAssertEqual(none.map(\.id), [""])
     }
+
+    /// A one-shot run on a chosen Antigravity model passes agy a model and effort it takes (BUG-140): agy refuses `--effort` with
+    /// any model id it lists, so the operation's effort picks the chosen model's listed sibling, and a model without one runs as
+    /// chosen; the default model keeps `--effort`.
+    @MainActor func testAntigravityRunsTheOperationsEffortOnTheChosenModel() throws {
+        let listKey = Setting.cliModelList("antigravity")
+        let oldList = Settings.standard.stored(listKey)
+        defer { Settings.standard.set(oldList, for: listKey) }
+        // What `agy models` listed for the account on 2026-11-30 (part).
+        let listed = ["gemini-4-neon-high", "gemini-4-neon-low", "gemini-4-carbon-medium", "gemini-pro-orchestrator-neon"]
+        Settings.standard.set(try JSONSerialization.data(withJSONObject: listed.map { ["id": $0, "name": $0] }), for: listKey)
+        let scratch = FileManager.default.temporaryDirectory
+
+        func arguments(model: String?, effort: String?) throws -> [String] {
+            let request = CompletionLaunchRequest(prompt: "Check.", systemPrompt: nil, jsonSchema: nil, readableFolder: nil,
+                                                  extraReadableFolders: [], linkedFolders: { [] }, allowWeb: false, images: [],
+                                                  effort: effort, model: model, workDir: scratch, scratchDirectory: { scratch })
+            let all = try AntigravityProvider().launch(request).arguments
+            return ["--model", "--effort"].flatMap { flag in all.firstIndex(of: flag).map { [flag, all[$0 + 1]] } ?? [] }
+        }
+        XCTAssertEqual(try arguments(model: "gemini-4-neon-high", effort: "low"), ["--model", "gemini-4-neon-low"])
+        XCTAssertEqual(try arguments(model: "gemini-4-neon-high", effort: "high"), ["--model", "gemini-4-neon-high"])
+        XCTAssertEqual(try arguments(model: "gemini-4-carbon-medium", effort: "xhigh"), ["--model", "gemini-4-carbon-medium"],
+                       "a model with no sibling at the effort runs as chosen")
+        XCTAssertEqual(try arguments(model: "gemini-pro-orchestrator-neon", effort: "medium"),
+                       ["--model", "gemini-pro-orchestrator-neon"], "a model without efforts gets none")
+        XCTAssertEqual(try arguments(model: "gemini-4-neon-high", effort: nil), ["--model", "gemini-4-neon-high"])
+        XCTAssertEqual(try arguments(model: nil, effort: "medium"), ["--effort", "medium"], "the default model takes the effort")
+        XCTAssertEqual(try arguments(model: "", effort: "low"), ["--effort", "low"])
+    }
 }

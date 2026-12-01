@@ -90,8 +90,10 @@ extension AntigravityProvider: AssistantCompletionSupport {
         }
         permissions["deny"] = deny
         arguments += ["--settings", try CompletionJSON.string(["permissions": permissions])]
-        arguments += modelArgs(request.model)
-        if let effort = request.effort { arguments += ["--effort", effort] }
+        let selection = Self.modelAndEffort(model: request.model, effort: request.effort,
+                                            listed: AssistantModelCache.cached(id).map(\.id))
+        arguments += modelArgs(selection.model)
+        if let effort = selection.effort { arguments += ["--effort", effort] }
         if let schema = request.jsonSchema { arguments += ["--json-schema", try CompletionJSON.string(schema)] }
         if request.readableFolder != nil {
             let folders = (request.linkedFolders() + request.extraReadableFolders)
@@ -107,6 +109,22 @@ extension AntigravityProvider: AssistantCompletionSupport {
     }
 
     func makeParser() -> any CompletionStreamParser { AntigravityStreamParser() }
+
+    /// The efforts agy names (`agy --help`, 1.5.20).
+    private static let efforts: Set<String> = ["low", "medium", "high", "xhigh", "max"]
+
+    /// The model and effort one run passes to agy. agy takes `--effort` with its default model, never with a model id that
+    /// `agy models` lists: such an id carries its effort (`gemini-4-neon-high`; another effort "conflicts") or has none (the
+    /// Orchestrator models; "--effort is not supported"), agy 1.5.20 (BUG-140). As with Claude and Codex, the person chooses the
+    /// model and the operation its effort: the chosen model's listed sibling at that effort runs (`gemini-4-neon-low`), and a
+    /// model with no listed sibling at that effort runs as chosen.
+    static func modelAndEffort(model: String?, effort: String?, listed: [String]) -> (model: String?, effort: String?) {
+        guard let model, !model.isEmpty else { return (nil, effort) }
+        guard let effort, let dash = model.lastIndex(of: "-"),
+              efforts.contains(String(model[model.index(after: dash)...])) else { return (model, nil) }
+        let sibling = String(model[..<dash]) + "-" + effort
+        return (listed.contains(sibling) ? sibling : model, nil)
+    }
 }
 
 /// `agy --output-format stream-json`: `step_update` events (answer text, tool steps) and one final `result`.
