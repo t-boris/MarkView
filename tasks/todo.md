@@ -427,19 +427,29 @@ answers what he says and asks the questions that matter; today every message see
       stays open while Investigate rewrites the report; Fix with AI started 18 s before the third reply was written, and the
       rewrite ran on the report Antigravity was fixing. "Confirm handoff" needs the literal status "open".
 - [x] Boris chose (2026-12-02): one conversation turn per message or answer; Fix with AI blocked until the reply is in.
-- [ ] `discussBug`/`answerBug`: record the message or answer in the Discussion, then one call `discuss:bug:<key>` (reply, agreed,
+- [x] `discussBug`/`answerBug`: record the message or answer in the Discussion, then one call `discuss:bug:<key>` (reply, agreed,
       settled, questions, ready_to_fix). No validity check, no rewrite; `BugValidity.Entry.discuss`/`.answer` and the old reply
       prompt are removed. Investigate keeps the check and the rewrite.
-- [ ] Report: an `Agreed` section the turn replaces (Investigate's rewrite keeps it); the asked questions close the assistant's
+- [x] Report: an `Agreed` section the turn replaces (Investigate's rewrite keeps it); the asked questions close the assistant's
       entry; answers are entries of the Discussion (no new Clarifications entries).
-- [ ] Panel: "Answering…" during a turn; the open question cards follow the discussion; inputs, Fix with AI and Confirm handoff
+- [x] Panel: "Answering…" during a turn; the open question cards follow the discussion; inputs, Fix with AI and Confirm handoff
       wait while a turn or Investigate runs; Confirm handoff for every status a hand-off can start from.
-- [ ] `fixBugWithAI` (button, Confirm handoff, `markview_flow_fix_bug`) and the bug basket refuse a bug the assistant is still
+- [x] `fixBugWithAI` (button, Confirm handoff, `markview_flow_fix_bug`) and the bug basket refuse a bug the assistant is still
       answering in or investigating.
-- [ ] bug-validity-check-before-analysis: record through MarkView that the check no longer runs before a message or an answer.
-- [ ] Hosted tests through the app's path (`AIAssistantRunner` test runner): one call per message and per answer, no validity or
-      analysis call, the report's sections, questions and ready flag; the hand-off refused while a turn is in flight.
-- [ ] Build, `swift test`, `run.sh --tier pure`, `--changed`, SwiftLint ratchet, architecture lint; minor bump; PR; release.
+- [x] bug-validity-check-before-analysis: DEC-005 (accepted, Boris's choice) and REQ-001 narrowed to Investigate, written through
+      MarkView.
+- [x] Hosted tests through the app's path (`AIAssistantRunner` test runner): one call per message and per answer, no validity or
+      analysis call, the report's sections, questions and ready flag; the hand-off refused while a turn is in flight. Both fail
+      on the old pipeline (an extra `bug:` call, a rewritten Summary) and without the guard.
+- [x] Real Codex (gpt-6.2-sol, low) through the app's path on BUG-740's conversation, vivaa at `ca86f730d` (the commit the
+      original talk saw; main already holds the fix and the report a later Clarifications with "100 MB", which made the first
+      run answer from them): three runs, each one call of 12-21 s and about 23 k input tokens (was about 0.85 M). Replies
+      answered without re-verifying; the rejected 50 MB stayed an open question; "anything else?" got a new edge case.
+- [x] Debug build, `run.sh --tier pure` (9 passed; `--changed` maps these files only to a gui suite), architecture lint,
+      SwiftLint 49/49; 7.22.0; PR #483 merged (46466f31).
+- [x] Release v7.22.0 published 2026-12-02 (Latest, notarized, spctl accepted, codesign ok; copy in build/); `Build & Release`
+      of 46466f31 green. BUG-141 in-review: not run in the installed app (7.21.9 is installed). PR #483 CI still running at
+      release time; read it before the next push.
 
 Review (2026-11-27):
 - CI: the unused-import step now takes about a minute (55 s on PR #474) instead of timing out at 35 minutes.
