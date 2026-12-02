@@ -411,6 +411,11 @@ final class FeatureFlowCoordinator: ObservableObject {
             features.lastError = "\(key) is \(features.lifecycle.storedStatus(.bug, key) ?? "not open") and cannot be handed to the assistant to fix. Reopen it first."
             return
         }
+        // The report is still changing while the assistant answers in its discussion or investigates it (BUG-141).
+        if let key, features.assistant.isWorkingOnBug(key) {
+            features.lastError = "\(key) is not handed over yet: the assistant is still answering in its discussion or investigating it. Hand it over when that has finished, or stop it first."
+            return
+        }
         let block = key.map { features.lifecycle.handoffBlock(.bug, [$0]) } ?? ""
         // Build instructions for the actual receiving terminal after routing picks it, and mark the report
         // fixing only after the prompt went out: a hand-off that failed leaves it open (REQ-003, REQ-006).
@@ -431,7 +436,7 @@ final class FeatureFlowCoordinator: ObservableObject {
         guard bugs.count >= BugBasket.minimumBatch, !assistants.assistantIsBusy, features.root != nil else { return }
         var session: TerminalSession?
         let outcome = BatchStart.run(bugs, canStart: { bug in
-            features.lifecycle.canStartByHandoff(.bug, bug.key)
+            features.lifecycle.canStartByHandoff(.bug, bug.key) && !features.assistant.isWorkingOnBug(bug.key)
         }, send: { startable in
             let block = features.lifecycle.handoffBlock(.bug, startable.map(\.key))
             session = assistants.sendToAssistant(submit: true, to: nil) { receiving in
