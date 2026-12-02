@@ -25,6 +25,7 @@ enum CockpitAgentRegistry {
         let onActivity: (String, String?) -> Void
         var refusals: [String] = []
         var fixCycles = 0
+        var hadSideEffectToolCalls = false
     }
     private static var guards: [UUID: StepGuard] = [:]
     private static let refusalLimit = 50
@@ -47,6 +48,7 @@ enum CockpitAgentRegistry {
         guard (1...1_000).contains(progress.passNumber),
               [progress.scenarioCoverage, progress.bugs, progress.fixes, progress.blockers].allSatisfy({ $0.count <= 100 }),
               (progress.criteriaResults?.count ?? 0) <= 100,
+              (progress.resolvedFailures?.count ?? 0) <= 100,
               let data = try? JSONEncoder().encode(progress), data.count <= 16_000,
               let item = pending[token], item.root == root.standardizedFileURL else { return false }
         do { try await item.progress(progress); return true } catch { return false }
@@ -85,6 +87,10 @@ enum CockpitAgentRegistry {
             step.onActivity(tool, kept ? reason : nil)
         case .allow:
             step.onActivity(tool, nil)
+            if let kind = CockpitStepPolicy.classes[tool],
+               [.fileBug, .bugStatus, .deploy, .deployPropose, .delivery, .record].contains(kind) {
+                step.hadSideEffectToolCalls = true
+            }
             if CockpitStepPolicy.startsFixCycle(tool: tool, arguments: arguments, isFixingStatus: isFixingStatus) {
                 step.fixCycles += 1
                 step.onFixCycle(step.fixCycles)
@@ -96,6 +102,7 @@ enum CockpitAgentRegistry {
 
     static func refusals(_ token: UUID) -> [String] { guards[token]?.refusals ?? [] }
     static func fixCycles(_ token: UUID) -> Int { guards[token]?.fixCycles ?? 0 }
+    static func hadSideEffectToolCalls(for token: UUID) -> Bool { guards[token]?.hadSideEffectToolCalls ?? false }
 
     static func cancel(_ token: UUID, reason: String) {
         guard let item = pending.removeValue(forKey: token) else { return }

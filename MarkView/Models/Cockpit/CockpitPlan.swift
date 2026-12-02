@@ -18,6 +18,8 @@ struct CockpitProgress: Codable, Equatable, Sendable {
     var blockers: [String]
     var buildLogPath: String?
     var criteriaResults: [CockpitCriterionResult]? = nil
+    /// Earlier recorded step failures or bug IDs explicitly verified resolved during verification (REQ-005, DEC-030).
+    var resolvedFailures: [String]? = nil
 }
 
 enum CockpitOutcome: Equatable {
@@ -189,6 +191,8 @@ struct CockpitStepRecovery: Codable, Equatable, Sendable {
 
     var assignment: String
     var maxAttempts: Int = 1
+    /// Optional distinct alternate recovery strategies when the first remedy fails and new evidence supports another (REQ-002).
+    var alternateAssignments: [String]? = nil
 
     var trimmedAssignment: String { assignment.trimmingCharacters(in: .whitespacesAndNewlines) }
     var boundedAttempts: Int { min(max(1, maxAttempts), Self.maxAllowedAttempts) }
@@ -251,6 +255,10 @@ struct CockpitStep: Codable, Equatable, Identifiable {
     /// (`CockpitPlan.group(containing:)`). nil for a step that runs on its own, and in plans saved before groups existed, whose
     /// JSON keeps no key.
     var parallelGroup: String? = nil
+    /// Optional prerequisites this step requires before launch (unavailable approvals, accounts, environments, evidence, tools) (REQ-001).
+    var prerequisites: [CockpitStepPrerequisite]? = nil
+    /// Optional step IDs this step explicitly depends on (REQ-002).
+    var dependsOn: [UUID]? = nil
 
     /// `parallelGroup` with an empty label read as none.
     var groupLabel: String? {
@@ -562,11 +570,46 @@ extension CockpitPlan {
 struct CockpitApproval: Codable, Equatable {
     private let plan: CockpitPlan
     let productionConfirmed: Bool
+    /// Explicit advance delegation allowing Cockpit to substitute equivalent remaining steps within approved limits (DEC-027).
+    let delegatedSubstitutions: Bool
+    /// Maximum number of delegated substitutions permitted in this run.
+    let substitutionLimit: Int
+    /// Step index approved to start from (0 = beginning of plan, >0 = selected step).
+    let startingStep: Int
+    /// True when the owner explicitly confirmed proceeding from a selected step despite disclosed blockers (DEC-031).
+    let blockersConfirmed: Bool
+    /// Mandatory blockers disclosed before launch (preserved so the run can pause if reached while still unresolved).
+    let disclosedBlockers: [CockpitFeasibilityIssue]
 
-    init?(plan: CockpitPlan, productionConfirmed: Bool) {
+    init?(plan: CockpitPlan, productionConfirmed: Bool,
+          delegatedSubstitutions: Bool = false,
+          substitutionLimit: Int = CockpitSubstitutionDelegation.defaultLimit,
+          feasibility: CockpitFeasibilityReport? = nil,
+          startingStep: Int = 0,
+          blockersConfirmed: Bool = false,
+          disclosedBlockers: [CockpitFeasibilityIssue] = []) {
         guard plan.approvalBlockers(productionConfirmed: productionConfirmed).isEmpty else { return nil }
+        if let feasibility, feasibility.isBlocked(startingAt: startingStep, blockersConfirmed: blockersConfirmed) {
+            return nil
+        }
         self.plan = plan
         self.productionConfirmed = productionConfirmed
+        self.delegatedSubstitutions = delegatedSubstitutions
+        self.substitutionLimit = min(max(1, substitutionLimit), CockpitSubstitutionDelegation.maxAllowedLimit)
+        self.startingStep = max(0, startingStep)
+        self.blockersConfirmed = blockersConfirmed
+        self.disclosedBlockers = feasibility?.mandatoryBlockers ?? disclosedBlockers
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        plan = try container.decode(CockpitPlan.self, forKey: .plan)
+        productionConfirmed = try container.decode(Bool.self, forKey: .productionConfirmed)
+        delegatedSubstitutions = try container.decodeIfPresent(Bool.self, forKey: .delegatedSubstitutions) ?? false
+        substitutionLimit = try container.decodeIfPresent(Int.self, forKey: .substitutionLimit) ?? CockpitSubstitutionDelegation.defaultLimit
+        startingStep = try container.decodeIfPresent(Int.self, forKey: .startingStep) ?? 0
+        blockersConfirmed = try container.decodeIfPresent(Bool.self, forKey: .blockersConfirmed) ?? false
+        disclosedBlockers = try container.decodeIfPresent([CockpitFeasibilityIssue].self, forKey: .disclosedBlockers) ?? []
     }
 
     func permits(_ candidate: CockpitPlan) -> Bool { candidate == plan && candidate.problems.isEmpty }

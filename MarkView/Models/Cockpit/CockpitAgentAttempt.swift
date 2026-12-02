@@ -50,6 +50,13 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
     /// The group the step runs in, when it runs at the same time as other steps: the project is pictured once before the group and
     /// once after its last member (REQ-005). nil for a step on its own.
     var group: CockpitGroupAudit.Member?
+    /// Optional resolved worktree/checkout root for snapshots when a managed run works in a separate worktree; defaults to `root`.
+    var checkoutRoot: URL? = nil
+    /// Called once the pre-step workspace snapshot is captured before the agent starts (for interruption reconciliation).
+    private let onBeforeSnapshot: (@MainActor (CockpitStepAudit.Snapshot) -> Void)?
+    /// Called after the step's terminal finishes stopping, with the post-step snapshot (if captured) and whether side-effecting MarkView tools ran.
+    private let onStepEnded: (@MainActor (_ afterSnapshot: CockpitStepAudit.Snapshot?, _ hadSideEffects: Bool) -> Void)?
+    private var snapshotRoot: URL { (checkoutRoot ?? root).standardizedFileURL }
     /// Told, when a step has ended and its terminal's group was stopped, which of the processes it started are still alive.
     private let onSurvivors: ([CockpitProcessRecord]) -> Void
     private let delegates = CockpitDelegateWatch()
@@ -62,10 +69,13 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
          liveCuts: @escaping () -> CockpitLiveSwitches = { CockpitLiveSwitches() },
          liveNotes: @escaping () -> [CockpitCuratorNote] = { [] },
          onProgress: @escaping (CockpitProgress) async throws -> Void = { _ in },
-         onSurvivors: @escaping ([CockpitProcessRecord]) -> Void = { _ in }) {
+         onSurvivors: @escaping ([CockpitProcessRecord]) -> Void = { _ in },
+         onBeforeSnapshot: (@MainActor (CockpitStepAudit.Snapshot) -> Void)? = nil,
+         onStepEnded: (@MainActor (_ afterSnapshot: CockpitStepAudit.Snapshot?, _ hadSideEffects: Bool) -> Void)? = nil) {
         self.assistants = assistants; self.root = root.standardizedFileURL; self.onProgress = onProgress; self.onSurvivors = onSurvivors
         self.onFixCycle = onFixCycle; self.onGate = onGate; self.askSupervisor = askSupervisor
         self.onExchange = onExchange; self.liveCuts = liveCuts; self.liveNotes = liveNotes
+        self.onBeforeSnapshot = onBeforeSnapshot; self.onStepEnded = onStepEnded
     }
 
     func run(_ task: CockpitHostTask) async -> CockpitHostReply {
@@ -75,17 +85,20 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
               let terminal = assistants.openAITerminal(TerminalProfile(tool), resuming: false, model: stepModel) else {
             return Self.failure("The assigned agent or its MarkView project tools are unavailable.")
         }
-        guard terminal.directory.standardizedFileURL == root else {
+        let auditRoot = snapshotRoot
+        let terminalDir = terminal.directory.standardizedFileURL
+        guard terminalDir == root || terminalDir == auditRoot else {
             terminal.terminateCockpitStep()
             return Self.failure("The agent terminal is not in the cockpit's project.")
         }
         // Before the agent starts, so nothing it does can be missing from the "before" picture; a group's is taken before its first member.
         let before: CockpitStepAudit.Snapshot
-        if let group { before = await group.before() } else { before = await Self.snapshot(of: root) }
+        if let group { before = await group.before() } else { before = await Self.snapshot(of: auditRoot) }
         guard !Task.isCancelled else {
             terminal.terminateCockpitStep()
             return Self.failure("The step was interrupted.")
         }
+        onBeforeSnapshot?(before)
         // The file audit holds the step to the controls with the cuts in force when it begins; a cut made during the step is the gate's.
         audited = (before, CockpitControls(storedJSON: task.controls).narrowed(by: liveCuts()), changes)
         session = terminal
@@ -151,7 +164,7 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
                     If isFinalStep is true, explicitly evaluate each success criterion against evidence, report unmet criteria as blockers, and report passed only if the criteria are met.
                     Use the available MarkView project and browser tools as appropriate. Once you have finished this step, call markview_cockpit_complete_step
                     with ticket \(ticket.uuidString), passed, detail (evidence and blockers), build (the build identifier or an empty string), and neededInput (when passed is false and you need specific input, credentials, or a decision from the person before retrying).
-                    While working, call markview_cockpit_report_progress with the same ticket to report the pass number, activity, scenario coverage, bugs, confirmed fixes, latest change, blockers, and build log path where known. On the final step include criteriaResults for every stated success criterion, with exact criterion text, met or unmet, and supporting evidence.
+                    While working, call markview_cockpit_report_progress with the same ticket to report the pass number, activity, scenario coverage, bugs, confirmed fixes, latest change, blockers, and build log path where known. On the final step include criteriaResults for every stated success criterion, with exact criterion text, met or unmet, and supporting evidence, and list any earlier recorded failures or bugs verified resolved in resolvedFailures.
                     Report whether the completion condition was actually met. Your terminal session ends after your report; do not start subsequent steps.
                     \(CockpitCuratorNote.block(liveNotes()).map { "\n" + $0 + "\n" } ?? "")
                     Assignment and prior results (JSON):
@@ -197,6 +210,7 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
         guard let continuation else { return }
         self.continuation = nil
         let refusals = ticket.map(CockpitAgentRegistry.refusals) ?? []
+        let hadSideEffects = ticket.map(CockpitAgentRegistry.hadSideEffectToolCalls(for:)) ?? false
         ticket = nil
         watchdogTask?.cancel(); watchdogTask = nil
         watchdog?.stop(); watchdog = nil
@@ -215,10 +229,11 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
         }
         let audit = reply.error.isEmpty ? audited : nil
         audited = nil
-        let root = self.root
+        let auditRoot = snapshotRoot
         let base = reported
         let seen = delegates.stop()
         let survivorsSeen = onSurvivors
+        let stepEnded = onStepEnded
         let group = self.group
         // The next Temporal step must not start while this terminal's process group is still stopping. The "after" picture is
         // taken only then, so the agent cannot still be changing files; a group's only when every member has ended.
@@ -227,7 +242,7 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
             await exited?.wait()
             var finalized = base
             var after: CockpitStepAudit.Snapshot?
-            if audit == nil { group?.abandon() } else if let group { after = await group.after() } else { after = await Self.snapshot(of: root) }
+            if audit == nil { group?.abandon() } else if let group { after = await group.after() } else { after = await Self.snapshot(of: auditRoot) }
             if let audit, let after {
                 let found = CockpitStepAudit.violations(before: audit.before, after: after, controls: audit.controls, changes: audit.changes)
                 let notes = CockpitStepAudit.limits(of: after, controls: audit.controls, changes: audit.changes)
@@ -242,6 +257,7 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
                     finalized.result.detail += (finalized.result.detail.isEmpty ? "" : "\n\n") + notes.joined(separator: "\n")
                 }
             }
+            stepEnded?(after, hadSideEffects)
             // What the step started and the end of its group did not stop: a delegate that may still write to the checkout (REQ-003).
             let survivors = await Task.detached { CockpitDelegateWatch.alive(seen) }.value
             survivorsSeen(survivors)
@@ -281,7 +297,7 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
     }
 
     /// The git-changed files with their content hashes (UI Studio's revision probe), and the QA scenarios that exist.
-    fileprivate static func snapshot(of root: URL) async -> CockpitStepAudit.Snapshot {
+    static func snapshot(of root: URL) async -> CockpitStepAudit.Snapshot {
         let (_, working) = await StudioRevisionProbe.compute(root: root)
         let scenarios = await Task.detached { Set(QAStore.loadScenarios(root).scenarios.map(\.id)) }.value
         return CockpitStepAudit.Snapshot(isGitRepository: working.gitRoot != nil, head: working.head,

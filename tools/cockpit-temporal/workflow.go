@@ -17,6 +17,9 @@ const nonPrerequisiteFailureContinues = "non-prerequisite-failure-continues"
 // parallelStepGroups is the change id of the rule that the members of a step group run at the same time.
 const parallelStepGroups = "parallel-step-groups"
 
+// autonomousRecoveryV2 is the change id of the rule that failed prerequisite recovery may try distinct authorized remedies within bounds.
+const autonomousRecoveryV2 = "autonomous-recovery-v2"
+
 // maxGroupMembers is the most steps one group runs at the same time; the app allows no more (CockpitPlan.groupLimit).
 const maxGroupMembers = 3
 
@@ -59,15 +62,16 @@ type Revision struct {
 	Step                int    `json:"step"`
 }
 type Result struct {
-	Passed          bool      `json:"passed"`
-	Detail          string    `json:"detail"`
-	Build           string    `json:"build"`
-	ScenarioID      string    `json:"scenarioID,omitempty"`
-	QARunID         string    `json:"qaRunID,omitempty"`
-	Progress        *Progress `json:"progress,omitempty"`
-	Interrupted     bool      `json:"interrupted,omitempty"`
-	NeededInput     string    `json:"neededInput,omitempty"`
-	RecoveryAttempt int       `json:"recoveryAttempt,omitempty"`
+	Passed                 bool      `json:"passed"`
+	Detail                 string    `json:"detail"`
+	Build                  string    `json:"build"`
+	ScenarioID             string    `json:"scenarioID,omitempty"`
+	QARunID                string    `json:"qaRunID,omitempty"`
+	Progress               *Progress `json:"progress,omitempty"`
+	Interrupted            bool      `json:"interrupted,omitempty"`
+	NeededInput            string    `json:"neededInput,omitempty"`
+	RecoveryAttempt        int       `json:"recoveryAttempt,omitempty"`
+	NextRecoveryAssignment string    `json:"nextRecoveryAssignment,omitempty"`
 	// ContinuedAfterFailure marks a failed step after which the run went on to the next step (a step that is not a prerequisite).
 	ContinuedAfterFailure bool `json:"continuedAfterFailure,omitempty"`
 }
@@ -81,6 +85,7 @@ type Progress struct {
 	Blockers         []string          `json:"blockers"`
 	BuildLogPath     *string           `json:"buildLogPath,omitempty"`
 	CriteriaResults  []CriterionResult `json:"criteriaResults,omitempty"`
+	ResolvedFailures []string          `json:"resolvedFailures,omitempty"`
 }
 type CriterionResult struct {
 	Criterion string `json:"criterion"`
@@ -199,12 +204,16 @@ func Execute(ctx workflow.Context, plan Plan) (State, error) {
 	// The members of a group start together (cockpit-runs-independent-plan-steps-side-by-side). A run started before this change
 	// runs every step on its own, so that its history replays as it was written.
 	runsGroups := workflow.GetVersion(ctx, parallelStepGroups, workflow.DefaultVersion, 1) == 1
+	// A failed prerequisite recovery may try distinct authorized remedies within bounds (reliable-unattended-co-pilot-runs).
+	// A run started before this change keeps the single-assignment recovery path so that its history replays as it was written.
+	supportsMultiRemedyRecovery := workflow.GetVersion(ctx, autonomousRecoveryV2, workflow.DefaultVersion, 1) == 1
 	starts := workflow.GetSignalChannel(ctx, "approve")
 	controls := workflow.GetSignalChannel(ctx, "control")
 	revisions := workflow.GetSignalChannel(ctx, "replan")
 	var pending *Revision
 	failedPrerequisite := false
 	recoveryAttempts := 0
+	var failedRemedies map[string]bool
 	// The members of the group at Current that passed in its current pass: a retry runs only the others. Nil outside a group.
 	var groupPassed map[string]bool
 	acceptRevision := func(revision Revision) {
@@ -228,6 +237,7 @@ func Execute(ctx workflow.Context, plan Plan) (State, error) {
 		state.RecoveryAttempts = 0
 		failedPrerequisite = false
 		recoveryAttempts = 0
+		failedRemedies = nil
 		groupPassed = nil
 		pending = nil
 	}
@@ -412,6 +422,7 @@ func Execute(ctx workflow.Context, plan Plan) (State, error) {
 					state.RecoveryAttempts = 0
 					failedPrerequisite = false
 					recoveryAttempts = 0
+					failedRemedies = nil
 				}
 			})
 			selector.AddReceive(revisions, func(channel workflow.ReceiveChannel, _ bool) {
@@ -520,6 +531,7 @@ func Execute(ctx workflow.Context, plan Plan) (State, error) {
 			}
 			failedPrerequisite = false
 			recoveryAttempts = 0
+			failedRemedies = nil
 			state.RecoveryAttempts = 0
 			state.NeededInput = ""
 			groupPassed = nil
@@ -564,55 +576,144 @@ func Execute(ctx workflow.Context, plan Plan) (State, error) {
 		if !result.Passed && !result.ContinuedAfterFailure {
 			pauseReason := result.Detail
 			pauseNeeded := strings.TrimSpace(result.NeededInput)
-			if step.Prerequisite && step.Recovery != nil && strings.TrimSpace(step.Recovery.Assignment) != "" && recoveryAttempts < step.Recovery.MaxAttempts && pending == nil {
-				recoveryAttempts++
-				state.RecoveryAttempts = recoveryAttempts
-				recStep := step
-				recStep.Title = fmt.Sprintf("Recover prerequisite: %s (attempt %d/%d)", step.Title, recoveryAttempts, step.Recovery.MaxAttempts)
-				recStep.Assignment = step.Recovery.Assignment
-				recStep.CompletionCondition = fmt.Sprintf("Blocker resolved so prerequisite %q can be re-checked.", step.Title)
-				recStep.QAScenarioID = ""
-				recResult, recErr, recInterruption := runActivity(StepTask{
-					Step:            recStep,
-					PlanFingerprint: plan.Fingerprint,
-					Goal:            plan.Goal,
-					Controls:        plan.Controls,
-					SuccessCriteria: plan.SuccessCriteria,
-					PriorResults:    append([]Entry{}, state.Results...),
-					IsFinalStep:     false,
-					RecoveryAttempt: recoveryAttempts,
-				})
-				if recInterruption == "stop" {
-					state.Status = "stopped"
-					return state, nil
+			if !supportsMultiRemedyRecovery {
+				if step.Prerequisite && step.Recovery != nil && strings.TrimSpace(step.Recovery.Assignment) != "" && recoveryAttempts < step.Recovery.MaxAttempts && pending == nil {
+					recoveryAttempts++
+					state.RecoveryAttempts = recoveryAttempts
+					recStep := step
+					recStep.Title = fmt.Sprintf("Recover prerequisite: %s (attempt %d/%d)", step.Title, recoveryAttempts, step.Recovery.MaxAttempts)
+					recStep.Assignment = step.Recovery.Assignment
+					recStep.CompletionCondition = fmt.Sprintf("Blocker resolved so prerequisite %q can be re-checked.", step.Title)
+					recStep.QAScenarioID = ""
+					recResult, recErr, recInterruption := runActivity(StepTask{
+						Step:            recStep,
+						PlanFingerprint: plan.Fingerprint,
+						Goal:            plan.Goal,
+						Controls:        plan.Controls,
+						SuccessCriteria: plan.SuccessCriteria,
+						PriorResults:    append([]Entry{}, state.Results...),
+						IsFinalStep:     false,
+						RecoveryAttempt: recoveryAttempts,
+					})
+					if recInterruption == "stop" {
+						state.Status = "stopped"
+						return state, nil
+					}
+					if recInterruption == "pause" {
+						return waitStoppedAfterInterruption("The agent was interrupted; detached background processes may still be running.")
+					}
+					if recErr != nil {
+						return waitStoppedAfterInterruption(recErr.Error())
+					}
+					recResult.RecoveryAttempt = recoveryAttempts
+					state.Results = append(state.Results, Entry{StepID: step.ID, PlanFingerprint: plan.Fingerprint, Result: recResult})
+					for revisions.ReceiveAsync(&revision) {
+						acceptRevision(revision)
+					}
+					if recResult.Passed {
+						if pending != nil {
+							if revisionBypassesPrerequisite(*pending, state.Results) {
+								pending = nil
+								state.PendingFingerprint = ""
+							} else {
+								applyRevision()
+							}
+						}
+						continue
+					}
+					if strings.TrimSpace(recResult.Detail) != "" {
+						pauseReason = recResult.Detail
+					}
+					if strings.TrimSpace(recResult.NeededInput) != "" {
+						pauseNeeded = strings.TrimSpace(recResult.NeededInput)
+					}
 				}
-				if recInterruption == "pause" {
-					return waitStoppedAfterInterruption("The agent was interrupted; detached background processes may still be running.")
+			} else if step.Prerequisite && pending == nil {
+				maxAttempts := 0
+				remedyAssignment := ""
+				if step.Recovery != nil && strings.TrimSpace(step.Recovery.Assignment) != "" {
+					maxAttempts = step.Recovery.MaxAttempts
+					if maxAttempts > maxStepRecoveryAttempts {
+						maxAttempts = maxStepRecoveryAttempts
+					}
+					remedyAssignment = strings.TrimSpace(result.NextRecoveryAssignment)
+					if remedyAssignment == "" {
+						remedyAssignment = strings.TrimSpace(step.Recovery.Assignment)
+					}
+				} else if strings.TrimSpace(result.NextRecoveryAssignment) != "" {
+					maxAttempts = maxStepRecoveryAttempts
+					remedyAssignment = strings.TrimSpace(result.NextRecoveryAssignment)
 				}
-				if recErr != nil {
-					return waitStoppedAfterInterruption(recErr.Error())
-				}
-				recResult.RecoveryAttempt = recoveryAttempts
-				state.Results = append(state.Results, Entry{StepID: step.ID, PlanFingerprint: plan.Fingerprint, Result: recResult})
-				for revisions.ReceiveAsync(&revision) {
-					acceptRevision(revision)
-				}
-				if recResult.Passed {
-					if pending != nil {
-						if revisionBypassesPrerequisite(*pending, state.Results) {
-							pending = nil
-							state.PendingFingerprint = ""
-						} else {
-							applyRevision()
+				recovered := false
+				for recoveryAttempts < maxAttempts && remedyAssignment != "" && pending == nil {
+					if failedRemedies[remedyAssignment] {
+						break
+					}
+					recoveryAttempts++
+					state.RecoveryAttempts = recoveryAttempts
+					recStep := step
+					recStep.Title = fmt.Sprintf("Recover prerequisite: %s (attempt %d/%d)", step.Title, recoveryAttempts, maxAttempts)
+					recStep.Assignment = remedyAssignment
+					recStep.CompletionCondition = fmt.Sprintf("Blocker resolved so prerequisite %q can be re-checked.", step.Title)
+					recStep.QAScenarioID = ""
+					recResult, recErr, recInterruption := runActivity(StepTask{
+						Step:            recStep,
+						PlanFingerprint: plan.Fingerprint,
+						Goal:            plan.Goal,
+						Controls:        plan.Controls,
+						SuccessCriteria: plan.SuccessCriteria,
+						PriorResults:    append([]Entry{}, state.Results...),
+						IsFinalStep:     false,
+						RecoveryAttempt: recoveryAttempts,
+					})
+					if recInterruption == "stop" {
+						state.Status = "stopped"
+						return state, nil
+					}
+					if recInterruption == "pause" {
+						return waitStoppedAfterInterruption("The agent was interrupted; detached background processes may still be running.")
+					}
+					if recErr != nil {
+						return waitStoppedAfterInterruption(recErr.Error())
+					}
+					recResult.RecoveryAttempt = recoveryAttempts
+					state.Results = append(state.Results, Entry{StepID: step.ID, PlanFingerprint: plan.Fingerprint, Result: recResult})
+					for revisions.ReceiveAsync(&revision) {
+						acceptRevision(revision)
+					}
+					if recResult.Passed {
+						if pending != nil {
+							if revisionBypassesPrerequisite(*pending, state.Results) {
+								pending = nil
+								state.PendingFingerprint = ""
+							} else {
+								applyRevision()
+							}
+						}
+						recovered = true
+						break
+					}
+					if failedRemedies == nil {
+						failedRemedies = map[string]bool{}
+					}
+					failedRemedies[remedyAssignment] = true
+					if strings.TrimSpace(recResult.Detail) != "" {
+						pauseReason = recResult.Detail
+					}
+					if strings.TrimSpace(recResult.NeededInput) != "" {
+						pauseNeeded = strings.TrimSpace(recResult.NeededInput)
+					}
+					if recoveryAttempts < maxAttempts && pending == nil {
+						next := strings.TrimSpace(recResult.NextRecoveryAssignment)
+						if next != "" && !failedRemedies[next] {
+							remedyAssignment = next
+							continue
 						}
 					}
+					break
+				}
+				if recovered {
 					continue
-				}
-				if strings.TrimSpace(recResult.Detail) != "" {
-					pauseReason = recResult.Detail
-				}
-				if strings.TrimSpace(recResult.NeededInput) != "" {
-					pauseNeeded = strings.TrimSpace(recResult.NeededInput)
 				}
 			}
 			failedPrerequisite = step.Prerequisite
@@ -627,6 +728,7 @@ func Execute(ctx workflow.Context, plan Plan) (State, error) {
 		}
 		failedPrerequisite = false
 		recoveryAttempts = 0
+		failedRemedies = nil
 		state.RecoveryAttempts = 0
 		state.NeededInput = ""
 		if pending != nil {

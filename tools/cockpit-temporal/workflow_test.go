@@ -3,6 +3,8 @@ package cockpit
 import (
 	"context"
 	"errors"
+	"fmt"
+	"reflect"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -507,5 +509,287 @@ func TestRunStartedBeforeTheChangeStillPausesOnAFailedStep(t *testing.T) {
 	}
 	if state.Status != "finished" || calls.Load() != 2 {
 		t.Fatalf("the retried step of an earlier run must pass: %+v, calls %d", state, calls.Load())
+	}
+}
+
+func TestFailedRecoveryTriesDifferentAuthorizedRemedyWithinLimits(t *testing.T) {
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	var sequence []string
+	prereqRuns := 0
+	env.RegisterActivityWithOptions(func(_ context.Context, task StepTask) (Result, error) {
+		if task.RecoveryAttempt > 0 {
+			sequence = append(sequence, fmt.Sprintf("recover:%d:%s", task.RecoveryAttempt, task.Step.Assignment))
+			if task.RecoveryAttempt == 1 {
+				return Result{
+					Passed:                 false,
+					Detail:                 "Restarting proxy failed",
+					NextRecoveryAssignment: "Switch to fallback staging port",
+				}, nil
+			}
+			if task.RecoveryAttempt == 2 {
+				if len(task.PriorResults) != 2 || task.PriorResults[1].Result.RecoveryAttempt != 1 {
+					t.Errorf("second recovery attempt did not receive first recovery evidence: %+v", task.PriorResults)
+				}
+				return Result{
+					Passed: true,
+					Detail: "Switched to fallback staging port",
+					Progress: &Progress{
+						PassNumber:       1,
+						Activity:         "Recovered prerequisite",
+						ResolvedFailures: []string{"F-port-conflict"},
+					},
+				}, nil
+			}
+			t.Errorf("unexpected recovery attempt %d", task.RecoveryAttempt)
+		}
+		sequence = append(sequence, "step:"+task.Step.ID)
+		if task.Step.ID == "pre" {
+			prereqRuns++
+			if prereqRuns == 1 {
+				return Result{Passed: false, Detail: "Staging port 8080 refused connection"}, nil
+			}
+		}
+		return Result{Passed: true, Detail: "Passed"}, nil
+	}, activity.RegisterOptions{Name: "cockpit.run-step"})
+
+	plan := Plan{Fingerprint: "fp-multi-rem", Steps: []Step{
+		{ID: "pre", Title: "Check server", Agent: "Codex", Assignment: "Ping server", CompletionCondition: "200 OK", Prerequisite: true,
+			Recovery: &StepRecovery{Assignment: "Restart local proxy", MaxAttempts: 3}},
+		{ID: "dep", Title: "Run verification", Agent: "Codex", Assignment: "Verify feature", CompletionCondition: "All criteria met"},
+	}}
+	env.RegisterDelayedCallback(func() { env.SignalWorkflow("approve", Start{Fingerprint: "fp-multi-rem", Step: 0}) }, time.Second)
+
+	env.ExecuteWorkflow(Execute, plan)
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatal(err)
+	}
+	var state State
+	if err := env.GetWorkflowResult(&state); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"step:pre",
+		"recover:1:Restart local proxy",
+		"recover:2:Switch to fallback staging port",
+		"step:pre",
+		"step:dep",
+	}
+	if !reflect.DeepEqual(sequence, want) {
+		t.Fatalf("unexpected recovery sequence: got %v, want %v", sequence, want)
+	}
+	if state.Status != "finished" || len(state.Results) != 5 {
+		t.Fatalf("unexpected final state: %+v", state)
+	}
+	if state.Results[2].Result.Progress == nil || !reflect.DeepEqual(state.Results[2].Result.Progress.ResolvedFailures, []string{"F-port-conflict"}) {
+		t.Fatalf("expected ResolvedFailures to survive Temporal serialization: %+v", state.Results[2].Result.Progress)
+	}
+}
+
+func TestFailedRecoveryDoesNotRepeatSameRemedy(t *testing.T) {
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	var sequence []string
+	env.RegisterActivityWithOptions(func(_ context.Context, task StepTask) (Result, error) {
+		if task.RecoveryAttempt > 0 {
+			sequence = append(sequence, fmt.Sprintf("recover:%d:%s", task.RecoveryAttempt, task.Step.Assignment))
+			return Result{
+				Passed:                 false,
+				Detail:                 "Still blocked on proxy",
+				NeededInput:            "Check firewall rules",
+				NextRecoveryAssignment: "  Restart local proxy  ",
+			}, nil
+		}
+		sequence = append(sequence, "step:"+task.Step.ID)
+		return Result{Passed: false, Detail: "Proxy down"}, nil
+	}, activity.RegisterOptions{Name: "cockpit.run-step"})
+
+	plan := Plan{Fingerprint: "fp-no-repeat", Steps: []Step{
+		{ID: "pre", Title: "Check proxy", Agent: "Codex", Assignment: "Ping proxy", CompletionCondition: "200 OK", Prerequisite: true,
+			Recovery: &StepRecovery{Assignment: "Restart local proxy", MaxAttempts: 3}},
+		{ID: "dep", Title: "Dependent", Agent: "Codex", Assignment: "Work", CompletionCondition: "Done"},
+	}}
+	env.RegisterDelayedCallback(func() { env.SignalWorkflow("approve", Start{Fingerprint: "fp-no-repeat", Step: 0}) }, time.Second)
+	var paused State
+	env.RegisterDelayedCallback(func() {
+		if value, err := env.QueryWorkflow("state"); err != nil || value.Get(&paused) != nil {
+			t.Errorf("query failed: %v", err)
+		}
+		env.SignalWorkflow("control", "stop")
+	}, 2*time.Second)
+
+	env.ExecuteWorkflow(Execute, plan)
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatal(err)
+	}
+	var state State
+	if err := env.GetWorkflowResult(&state); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"step:pre", "recover:1:Restart local proxy"}
+	if !reflect.DeepEqual(sequence, want) {
+		t.Fatalf("workflow repeated failed remedy: got %v, want %v", sequence, want)
+	}
+	if paused.Status != "paused" || paused.RecoveryAttempts != 1 || paused.Reason != "Still blocked on proxy" || paused.NeededInput != "Check firewall rules" {
+		t.Fatalf("expected paused state after duplicate failed remedy, got %+v", paused)
+	}
+	if state.Status != "stopped" {
+		t.Fatalf("expected stopped final state, got %+v", state)
+	}
+}
+
+func TestFailedRecoveryWithNoNewRemedyPausesEvenWithAttemptsRemaining(t *testing.T) {
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	var sequence []string
+	env.RegisterActivityWithOptions(func(_ context.Context, task StepTask) (Result, error) {
+		if task.RecoveryAttempt > 0 {
+			sequence = append(sequence, fmt.Sprintf("recover:%d:%s", task.RecoveryAttempt, task.Step.Assignment))
+			return Result{
+				Passed:      false,
+				Detail:      "Credentials expired",
+				NeededInput: "Refresh staging token",
+			}, nil
+		}
+		sequence = append(sequence, "step:"+task.Step.ID)
+		return Result{Passed: false, Detail: "Unauthorized"}, nil
+	}, activity.RegisterOptions{Name: "cockpit.run-step"})
+
+	plan := Plan{Fingerprint: "fp-no-new", Steps: []Step{
+		{ID: "pre", Title: "Auth check", Agent: "Codex", Assignment: "Check auth", CompletionCondition: "Authorized", Prerequisite: true,
+			Recovery: &StepRecovery{Assignment: "Use cached token", MaxAttempts: 3}},
+		{ID: "dep", Title: "Dependent", Agent: "Codex", Assignment: "Work", CompletionCondition: "Done"},
+	}}
+	env.RegisterDelayedCallback(func() { env.SignalWorkflow("approve", Start{Fingerprint: "fp-no-new", Step: 0}) }, time.Second)
+	var paused State
+	env.RegisterDelayedCallback(func() {
+		if value, err := env.QueryWorkflow("state"); err != nil || value.Get(&paused) != nil {
+			t.Errorf("query failed: %v", err)
+		}
+		env.SignalWorkflow("control", "stop")
+	}, 2*time.Second)
+
+	env.ExecuteWorkflow(Execute, plan)
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatal(err)
+	}
+	var state State
+	if err := env.GetWorkflowResult(&state); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"step:pre", "recover:1:Use cached token"}
+	if !reflect.DeepEqual(sequence, want) {
+		t.Fatalf("workflow should pause without looping when no new remedy is provided: got %v, want %v", sequence, want)
+	}
+	if paused.Status != "paused" || paused.RecoveryAttempts != 1 || paused.Reason != "Credentials expired" || paused.NeededInput != "Refresh staging token" {
+		t.Fatalf("expected paused state with attempts remaining, got %+v", paused)
+	}
+	if state.Status != "stopped" {
+		t.Fatalf("expected stopped final state, got %+v", state)
+	}
+}
+
+func TestRunStartedBeforeAutonomousRecoveryV2KeepsLegacyBehavior(t *testing.T) {
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	env.OnGetVersion(autonomousRecoveryV2, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+	var sequence []string
+	var retried atomic.Bool
+	env.RegisterActivityWithOptions(func(_ context.Context, task StepTask) (Result, error) {
+		if task.RecoveryAttempt > 0 {
+			sequence = append(sequence, fmt.Sprintf("recover:%d:%s", task.RecoveryAttempt, task.Step.Assignment))
+			return Result{
+				Passed:                 false,
+				Detail:                 "First remedy failed",
+				NeededInput:            "Fix manually",
+				NextRecoveryAssignment: "Second remedy",
+			}, nil
+		}
+		sequence = append(sequence, "step:"+task.Step.ID)
+		if task.Step.ID == "pre" && !retried.Load() {
+			return Result{Passed: false, Detail: "Prerequisite unavailable"}, nil
+		}
+		return Result{Passed: true, Detail: "Passed"}, nil
+	}, activity.RegisterOptions{Name: "cockpit.run-step"})
+
+	plan := Plan{Fingerprint: "fp-legacy-v1", Steps: []Step{
+		{ID: "pre", Title: "Check prereq", Agent: "Codex", Assignment: "Check", CompletionCondition: "Ok", Prerequisite: true,
+			Recovery: &StepRecovery{Assignment: "First remedy", MaxAttempts: 2}},
+		{ID: "dep", Title: "Dependent", Agent: "Codex", Assignment: "Work", CompletionCondition: "Done"},
+	}}
+	env.RegisterDelayedCallback(func() { env.SignalWorkflow("approve", Start{Fingerprint: "fp-legacy-v1", Step: 0}) }, time.Second)
+	var paused State
+	env.RegisterDelayedCallback(func() {
+		if value, err := env.QueryWorkflow("state"); err != nil || value.Get(&paused) != nil {
+			t.Errorf("query failed: %v", err)
+		}
+		retried.Store(true)
+		env.SignalWorkflow("control", "retry")
+	}, 2*time.Second)
+
+	env.ExecuteWorkflow(Execute, plan)
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatal(err)
+	}
+	var state State
+	if err := env.GetWorkflowResult(&state); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"step:pre", "recover:1:First remedy", "step:pre", "step:dep"}
+	if !reflect.DeepEqual(sequence, want) {
+		t.Fatalf("legacy version must pause on failed recovery instead of trying NextRecoveryAssignment: got %v, want %v", sequence, want)
+	}
+	if paused.Status != "paused" || paused.RecoveryAttempts != 1 || paused.NeededInput != "Fix manually" {
+		t.Fatalf("expected legacy paused state after first failed recovery, got %+v", paused)
+	}
+	if state.Status != "finished" {
+		t.Fatalf("expected finished state after retry, got %+v", state)
+	}
+}
+
+func TestFailedPrerequisiteWithoutStaticRecoveryUsesNextRecoveryAssignment(t *testing.T) {
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	var sequence []string
+	prereqRuns := 0
+	env.RegisterActivityWithOptions(func(_ context.Context, task StepTask) (Result, error) {
+		if task.RecoveryAttempt > 0 {
+			sequence = append(sequence, fmt.Sprintf("recover:%d:%s", task.RecoveryAttempt, task.Step.Assignment))
+			return Result{Passed: true, Detail: "Started local service"}, nil
+		}
+		sequence = append(sequence, "step:"+task.Step.ID)
+		if task.Step.ID == "pre" {
+			prereqRuns++
+			if prereqRuns == 1 {
+				return Result{
+					Passed:                 false,
+					Detail:                 "Local service stopped",
+					NextRecoveryAssignment: "Start local service on port 4000",
+				}, nil
+			}
+		}
+		return Result{Passed: true, Detail: "Passed"}, nil
+	}, activity.RegisterOptions{Name: "cockpit.run-step"})
+
+	plan := Plan{Fingerprint: "fp-dyn-rec", Steps: []Step{
+		{ID: "pre", Title: "Check service", Agent: "Codex", Assignment: "Ping service", CompletionCondition: "Healthy", Prerequisite: true},
+		{ID: "dep", Title: "Dependent", Agent: "Codex", Assignment: "Work", CompletionCondition: "Done"},
+	}}
+	env.RegisterDelayedCallback(func() { env.SignalWorkflow("approve", Start{Fingerprint: "fp-dyn-rec", Step: 0}) }, time.Second)
+
+	env.ExecuteWorkflow(Execute, plan)
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatal(err)
+	}
+	var state State
+	if err := env.GetWorkflowResult(&state); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"step:pre", "recover:1:Start local service on port 4000", "step:pre", "step:dep"}
+	if !reflect.DeepEqual(sequence, want) {
+		t.Fatalf("unexpected dynamic recovery sequence: got %v, want %v", sequence, want)
+	}
+	if state.Status != "finished" || len(state.Results) != 4 || state.Results[1].Result.RecoveryAttempt != 1 {
+		t.Fatalf("unexpected final state: %+v", state)
 	}
 }

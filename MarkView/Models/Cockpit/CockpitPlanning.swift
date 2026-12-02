@@ -41,7 +41,9 @@ enum CockpitPlanning {
     The controls are enforced by MarkView while the plan runs: its tools refuse what a control forbids (filing bugs, moving a bug into fixing,
     deploying anywhere but the named environment, starting other agents), the project is compared before and after each agent step for source
     changes and new scenarios the controls forbid, and a time limit (minutes of agent work in total) or fix cycle limit stops the run.
-    Never plan a step that needs a forbidden capability: list that outcome as unavailable and offer an alternative. Size the steps to fit a limit.
+    Never plan a step that needs a forbidden capability (for example, do not require filing MarkView bug records when fileBugs is false; propose a permitted alternative such as recording findings in the step report, or list the outcome in unavailableOutcomes with an alternative). Size the steps to fit a limit.
+    Before proposing any late mandatory step, identify whether it needs an approval, account, environment, tool, or evidence source that is unavailable before launch: declare it in that step's optional prerequisites array (kind, name, available: false, reason) and explain the impact in unavailableOutcomes and alternatives.
+    When an earlier non-prerequisite step may fail and a later step resolves it, instruct the final verification step to verify resolution and list resolved step titles or bug IDs in resolvedFailures alongside criteriaResults.
     Build and Checks are instructions only. Starting other agents is never available to a step.
     While a step runs its agent may ask the supervisor (this Copilot) questions through markview_cockpit_ask when the supervisor control is on; the supervisor
     answers at once by its own judgment and never waits for the person. Never plan a step that needs the person's answer midway: ask for nothing the person
@@ -75,12 +77,18 @@ enum CockpitPlanning {
         let string: [String: Any] = ["type": "string"]
         let strings: [String: Any] = ["type": "array", "items": string]
         let recovery: [String: Any] = ["type": "object", "properties": [
-            "assignment": string, "maxAttempts": ["type": "integer"]
+            "assignment": string, "maxAttempts": ["type": "integer"], "alternateAssignments": strings
+        ]]
+        let prerequisite: [String: Any] = ["type": "object", "required": ["kind", "name"], "properties": [
+            "kind": ["type": "string", "enum": ["approval", "account", "environment", "evidence", "tool"]],
+            "name": string,
+            "available": ["type": "boolean"],
+            "reason": string
         ]]
         let step: [String: Any] = ["type": "object", "required": ["title", "agent", "model", "assignment", "completionCondition", "isPrerequisite", "qaScenarioID"], "properties": [
             "title": string, "agent": string, "model": string, "assignment": string, "completionCondition": string,
             "isPrerequisite": ["type": "boolean"], "qaScenarioID": string, "delegate": ["type": "boolean"], "recovery": recovery,
-            "group": string
+            "group": string, "prerequisites": ["type": "array", "items": prerequisite]
         ]]
         return ["type": "object", "required": ["title", "scenarios", "steps", "successCriteria", "unavailableOutcomes", "alternatives"], "properties": [
             "title": string, "scenarios": strings, "steps": ["type": "array", "items": step], "successCriteria": strings,
@@ -122,11 +130,27 @@ enum CockpitPlanning {
                let recAssignment = (rawRecovery["assignment"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !recAssignment.isEmpty {
                 let rawMax = (rawRecovery["maxAttempts"] as? Int) ?? 1
                 let bounded = min(max(1, rawMax), CockpitStepRecovery.maxAllowedAttempts)
-                recovery = CockpitStepRecovery(assignment: recAssignment, maxAttempts: bounded)
+                let alternates = (rawRecovery["alternateAssignments"] as? [String])?
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+                recovery = CockpitStepRecovery(assignment: recAssignment, maxAttempts: bounded,
+                                               alternateAssignments: (alternates?.isEmpty == false) ? alternates : nil)
+            }
+            var parsedPrereqs: [CockpitStepPrerequisite]? = nil
+            if let rawPrereqs = raw["prerequisites"] as? [[String: Any]], !rawPrereqs.isEmpty {
+                let items: [CockpitStepPrerequisite] = rawPrereqs.compactMap { item in
+                    guard let kindRaw = item["kind"] as? String,
+                          let kind = CockpitStepPrerequisite.Kind(rawValue: kindRaw),
+                          let name = (item["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { return nil }
+                    let reason = (item["reason"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    return CockpitStepPrerequisite(kind: kind, name: name, available: item["available"] as? Bool,
+                                                   reason: (reason?.isEmpty == false) ? reason : nil)
+                }
+                if !items.isEmpty { parsedPrereqs = items }
             }
             var step = CockpitStep(title: title, agent: agent, assignment: assignment, completionCondition: condition, isPrerequisite: prerequisite,
                                    qaScenarioID: qaID.isEmpty ? nil : qaID, model: model, delegate: (raw["delegate"] as? Bool) == true ? true : nil,
-                                   recovery: recovery)
+                                   recovery: recovery, prerequisites: parsedPrereqs)
             // A CI prerequisite is repaired and checked again whatever the planner wrote (BUG-129); with fixing off a repair would be
             // refused, so none is promised and the plan screen says so instead.
             if step.recovery == nil, controls.fixBugs, step.verifiesCI { step.recovery = .ciRepair(branch: nil) }

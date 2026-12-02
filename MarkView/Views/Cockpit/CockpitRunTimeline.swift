@@ -72,6 +72,7 @@ struct CockpitRunTimeline: View {
         case .finished: return ("flag.checkered", palette.green)
         case .recovered: return ("arrow.counterclockwise.circle", palette.orange)
         case .revised: return ("arrow.triangle.2.circlepath", palette.blue)
+        case .substituted: return ("arrow.triangle.swap", palette.purple)
         case .switched: return ("switch.2", palette.orange)
         case .note: return ("antenna.radiowaves.left.and.right", palette.blue)
         case .managed: return ("checklist", palette.accent)

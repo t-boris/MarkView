@@ -29,6 +29,22 @@ final class CockpitExecution: ObservableObject {
         }
     }
 
+    enum RecoveryMode: Equatable, Sendable {
+        case normal
+        case managed(explanation: String?)
+        case verifiedCompleted(stepID: UUID, evidence: String, build: String, explanation: String)
+        case verifiedCleanRetry(evidence: String, explanation: String)
+    }
+
+    private struct PendingSubstitution {
+        var record: CockpitSubstitutionRecord
+        var plan: CockpitPlan
+        var approval: CockpitApproval
+        var step: Int
+        var fingerprint: String
+        var explanation: String
+    }
+
     @Published private(set) var state: CockpitExecutionState?
     @Published private(set) var error: String?
     private let service: CockpitService
@@ -42,7 +58,16 @@ final class CockpitExecution: ObservableObject {
     private var poll: Task<Void, Never>?
     private var starting = false
     private var shutdownRequested = false
+    private var userRequestedStopOrPause = false
+    private var unexpectedInterruptionNotified = false
     private var mutatingRecord = false
+    private var preStepSnapshots: [String: CockpitStepAudit.Snapshot] = [:]
+    private var preStepDeliveries: [String: CockpitDeliveryEvidence] = [:]
+    private var stepSideEffectFlags: [String: Bool] = [:]
+    private var triedRemediesByStep: [String: [String]] = [:]
+    private var pendingSubstitution: PendingSubstitution?
+    /// Fired once when an unexpected interruption occurs while MarkView remains open (not user pause/stop, shutdown, or limit).
+    private let onUnexpectedInterruption: (@MainActor (CockpitRun) -> Void)?
     /// The run as saved: the timeline, the steps' times and results. Published, so the run screen follows it.
     @Published private(set) var record: CockpitRun? { didSet { supervisorLog = record?.exchanges ?? [] } }
     /// The coordinator's status as last put on the timeline, so a pause or a resume is logged once.
@@ -77,27 +102,66 @@ final class CockpitExecution: ObservableObject {
     var lastSignal: Date? { [record?.lastSignal, lastActivity].compactMap { $0 }.max() }
     func stepStatus(_ id: UUID) -> String? { record?.steps.first(where: { $0.stepID == id })?.status.rawValue }
 
-    init(root: URL, service: CockpitService, handler: @escaping @Sendable (CockpitHostTask) async -> CockpitHostReply) {
+    init(root: URL, service: CockpitService,
+         onUnexpectedInterruption: (@MainActor (CockpitRun) -> Void)? = nil,
+         handler: @escaping @Sendable (CockpitHostTask) async -> CockpitHostReply) {
         self.root = root
         self.service = service
+        self.onUnexpectedInterruption = onUnexpectedInterruption
         self.handler = handler
     }
 
-    func start(plan: CockpitPlan, approval: CockpitApproval, step: Int, recovering: CockpitRun? = nil) async throws {
+    func start(plan: CockpitPlan, approval: CockpitApproval, step: Int, recovering: CockpitRun? = nil,
+               recoveryMode: RecoveryMode = .normal) async throws {
         try Task.checkCancellation()
         guard !starting, worker == nil else { throw Failure.alreadyRunning }
-        guard approval.permits(plan), plan.steps.indices.contains(step) else { throw Failure.approval }
+        let allowFinishedIndex: Bool
+        if case .verifiedCompleted = recoveryMode { allowFinishedIndex = step == plan.steps.count } else { allowFinishedIndex = false }
+        guard approval.permits(plan), plan.steps.indices.contains(step) || allowFinishedIndex else { throw Failure.approval }
         starting = true
         shutdownRequested = false
+        userRequestedStopOrPause = false
+        unexpectedInterruptionNotified = false
+        preStepSnapshots = [:]
+        preStepDeliveries = [:]
+        stepSideEffectFlags = [:]
+        triedRemediesByStep = [:]
+        pendingSubstitution = nil
         defer { starting = false }
         var initial = recovering ?? CockpitRun(plan: plan)
-        if let recovering, recovering.plan.feature != nil, recovering.plan == plan {
-            // A managed run continues its own approved plan from the step evidence selected (DEC-027).
-            guard initial.continueManaged(at: step) else { throw Failure.approval }
-        } else if recovering != nil {
-            guard initial.continueAfterInterruption(plan: plan, approval: approval, at: step) else { throw Failure.approval }
-        } else {
-            guard initial.start(approval: approval, at: step) else { throw Failure.approval }
+        switch recoveryMode {
+        case .verifiedCompleted(let stepID, let evidence, let build, let explanation):
+            guard recovering != nil,
+                  initial.creditVerifiedInterruptedStep(stepID: stepID, evidence: evidence, build: build, nextIndex: step, explanation: explanation) else {
+                throw Failure.approval
+            }
+            if initial.status == .finished {
+                try await save(initial)
+                record = initial
+                liveCuts = initial.switches ?? CockpitLiveSwitches()
+                liveNotes = initial.notes ?? []
+                error = nil
+                return
+            }
+        case .verifiedCleanRetry(let evidence, let explanation):
+            guard recovering != nil,
+                  initial.retryVerifiedCleanInterruptedStep(at: step, evidence: evidence, explanation: explanation) else {
+                throw Failure.approval
+            }
+        case .managed(let explanation):
+            guard recovering != nil, initial.plan.feature != nil, initial.plan == plan,
+                  initial.continueManaged(at: step, explanation: explanation) else {
+                throw Failure.approval
+            }
+        case .normal:
+            if let recovering, recovering.plan.feature != nil, recovering.plan == plan {
+                // A managed run continues its own approved plan from the step evidence selected (DEC-027).
+                guard initial.continueManaged(at: step) else { throw Failure.approval }
+            } else if recovering != nil {
+                guard initial.continueAfterInterruption(plan: plan, approval: approval, at: step) else { throw Failure.approval }
+            } else {
+                guard initial.start(approval: approval, at: step) else { throw Failure.approval }
+            }
         }
         let temporalPlan = try CockpitTemporalPlan(plan, prior: recovering == nil ? [] : initial.results)
         try await save(initial)
@@ -150,7 +214,14 @@ final class CockpitExecution: ObservableObject {
             poll = Task { [weak self] in
                 while !Task.isCancelled, let self {
                     guard self.worker?.isRunning == true else {
-                        self.error = "The local worker stopped; the current step may have been interrupted."
+                        let message = "The local worker stopped; the current step may have been interrupted."
+                        self.error = message
+                        if var current = self.record, current.status == .running {
+                            current.prepareAfterRestart(reason: message, appClosed: self.shutdownRequested)
+                            try? await self.save(current)
+                            self.record = current
+                            self.notifyUnexpectedInterruptionIfNeeded(current)
+                        }
                         self.releaseWorker()
                         return
                     }
@@ -171,7 +242,7 @@ final class CockpitExecution: ObservableObject {
             }
         } catch {
             if var record {
-                if approvalMayHaveBeenSent { record.prepareAfterRestart() }
+                if approvalMayHaveBeenSent { record.prepareAfterRestart(appClosed: shutdownRequested) }
                 else if let recovering { record = recovering }
                 else { record.stop() }
                 try? await save(record)
@@ -184,7 +255,138 @@ final class CockpitExecution: ObservableObject {
 
     func control(_ command: String) async throws {
         guard ["pause", "stop", "retry"].contains(command), worker != nil else { throw Failure.unavailable }
+        if command == "pause" || command == "stop" {
+            userRequestedStopOrPause = true
+        } else if command == "retry" {
+            userRequestedStopOrPause = false
+            unexpectedInterruptionNotified = false
+        }
         _ = try await request("control", command: command)
+    }
+
+    // MARK: - Reconciliation & Recovery Helpers
+
+    func recordBeforeSnapshot(_ snapshot: CockpitStepAudit.Snapshot, forStep id: String) {
+        preStepSnapshots[id] = snapshot
+        stepSideEffectFlags[id] = false
+    }
+
+    func recordPreStepDelivery(_ delivery: CockpitDeliveryEvidence, forStep id: String) {
+        preStepDeliveries[id] = delivery
+    }
+
+    func recordStepSideEffects(_ hadSideEffects: Bool, forStep id: String) {
+        stepSideEffectFlags[id] = (stepSideEffectFlags[id] ?? false) || hadSideEffects
+    }
+
+    func triedRemedies(forStep id: String) -> [String] {
+        triedRemediesByStep[id] ?? []
+    }
+
+    func recordTriedRemedy(_ assignment: String, forStep id: String) {
+        let trimmed = assignment.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        var existing = triedRemediesByStep[id] ?? []
+        if !existing.contains(trimmed) {
+            existing.append(trimmed)
+            triedRemediesByStep[id] = existing
+        }
+    }
+
+    func preStepSnapshot(forStep id: String) -> CockpitStepAudit.Snapshot? {
+        preStepSnapshots[id]
+    }
+
+    func preStepDelivery(forStep id: String) -> CockpitDeliveryEvidence? {
+        preStepDeliveries[id]
+    }
+
+    func hadSideEffects(forStep id: String) -> Bool {
+        stepSideEffectFlags[id] ?? false
+    }
+
+    func remainingTimeSeconds() -> Double? {
+        guard let minutes = record?.plan.controls.timeLimitMinutes else { return nil }
+        return CockpitStepMeter.remainingSeconds(limitMinutes: minutes, used: usedSeconds)
+    }
+
+    func remainingFixCycles() -> Int? {
+        guard let limit = record?.plan.controls.fixCycleLimit else { return nil }
+        return limit - usedFixCycles
+    }
+
+    func setPauseHandoff(_ handoff: CockpitPauseHandoff) {
+        if !mutatingRecord, var current = record {
+            current.setPauseHandoff(handoff)
+            record = current
+        }
+        saveInBackground({ $0.setPauseHandoff(handoff) }, failure: "The pause handoff could not be saved")
+    }
+
+    /// Applies an authorized delegated substitution at a safe step boundary and signals Temporal to adopt it via `replan`.
+    func applyDelegatedSubstitution(_ substitution: CockpitSubstitutionRecord, plan: CockpitPlan, approval: CockpitApproval,
+                                    step: Int, explanation: String) async throws {
+        guard worker?.isRunning == true, approval.permits(plan), plan.steps.indices.contains(step) else { throw Failure.unavailable }
+        let deadline = Date().addingTimeInterval(30)
+        while mutatingRecord, Date() < deadline {
+            try Task.checkCancellation()
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        guard !mutatingRecord, var next = record else { throw Failure.unavailable }
+        mutatingRecord = true
+        defer { mutatingRecord = false }
+        let current = try CockpitTemporalPlan(next.plan)
+        let updated = try CockpitTemporalPlan(plan)
+        guard updated.fingerprint != current.fingerprint else { throw Failure.approval }
+
+        if stepClocks.isEmpty {
+            // Safe boundary: no in-flight step waiting for `saveHostResult` on `current.fingerprint`.
+            guard !shutdownRequested, !Task.isCancelled else { throw CancellationError() }
+            _ = try await request("replan", revision: CockpitTemporalRevision(expectedFingerprint: current.fingerprint, plan: updated, step: step))
+            guard next.applyDelegatedSubstitution(substitution, plan: plan, approval: approval, at: step, explanation: explanation) else {
+                throw Failure.approval
+            }
+            try await save(next)
+            record = next
+        } else {
+            // Current step is finishing and `saveHostResult` will still validate `current.fingerprint`.
+            // Queue the revision and apply the substitution record as soon as Temporal adopts it at the step boundary.
+            guard next.queueRevision(plan: plan, approval: approval, at: step, fingerprint: updated.fingerprint) else {
+                throw Failure.approval
+            }
+            try await save(next)
+            record = next
+            pendingSubstitution = PendingSubstitution(
+                record: substitution,
+                plan: plan,
+                approval: approval,
+                step: step,
+                fingerprint: updated.fingerprint,
+                explanation: explanation
+            )
+            do {
+                guard !shutdownRequested, !Task.isCancelled else { throw CancellationError() }
+                _ = try await request("replan", revision: CockpitTemporalRevision(expectedFingerprint: current.fingerprint, plan: updated, step: step))
+            } catch {
+                pendingSubstitution = nil
+                if var rollback = record {
+                    rollback.discardPendingRevision(reason: error.localizedDescription)
+                    try? await save(rollback)
+                    record = rollback
+                }
+                throw error
+            }
+        }
+    }
+
+    private func notifyUnexpectedInterruptionIfNeeded(_ savedRecord: CockpitRun) {
+        guard !unexpectedInterruptionNotified,
+              !shutdownRequested,
+              !userRequestedStopOrPause,
+              limitReason == nil,
+              savedRecord.interruptedByAppClose != true else { return }
+        unexpectedInterruptionNotified = true
+        onUnexpectedInterruption?(savedRecord)
     }
 
     func saveProgress(_ progress: CockpitProgress, stepID: UUID, planFingerprint: String) async throws {
@@ -207,11 +409,13 @@ final class CockpitExecution: ObservableObject {
         try await waitForRecord(planFingerprint: planFingerprint)
         mutatingRecord = true
         defer { mutatingRecord = false }
+        let nextRecoveryPlanned = !(result.nextRecoveryAssignment?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
         guard var next = record, (try CockpitTemporalPlan(next.plan).fingerprint) == planFingerprint,
               next.complete(stepID: stepID, passed: result.passed, detail: result.detail, build: result.build,
                             scenarioID: result.scenarioID, qaRunID: result.qaRunID, progress: result.progress,
                             neededInput: result.neededInput, recoveryAttempt: recoveryAttempt ?? result.recoveryAttempt,
-                            continuedAfterFailure: result.continuedAfterFailure == true) else { throw Failure.unavailable }
+                            continuedAfterFailure: result.continuedAfterFailure == true,
+                            nextRecoveryPlanned: nextRecoveryPlanned) else { throw Failure.unavailable }
         try await save(next)
         record = next
     }
@@ -266,6 +470,14 @@ final class CockpitExecution: ObservableObject {
     /// the step finishes so `saveHostResult` finds the running step under the matching plan fingerprint.
     private func retryBegan(_ task: CockpitHostTask) async {
         guard let record else { return }
+        if let pendingSub = pendingSubstitution, pendingSub.fingerprint == task.planFingerprint {
+            pendingSubstitution = nil
+            await updateRecord({
+                _ = $0.applyDelegatedSubstitution(pendingSub.record, plan: pendingSub.plan, approval: pendingSub.approval,
+                                                  at: pendingSub.step, explanation: pendingSub.explanation)
+            }, failure: "The delegated substitution could not be saved")
+            return
+        }
         if record.pendingRevision?.fingerprint == task.planFingerprint {
             await updateRecord({ _ = $0.applyRevision(fingerprint: task.planFingerprint) }, failure: "The approved revision could not be saved")
             return
@@ -435,8 +647,13 @@ final class CockpitExecution: ObservableObject {
     }
 
     /// Closing a project must disconnect the host and stop its worker immediately.
-    func shutdown() {
+    func shutdown(appClosing: Bool = true) {
         shutdownRequested = true
+        if appClosing, var current = record, current.isUnfinished {
+            current.markAppClosed()
+            record = current
+            try? CockpitRunStore.save(current, root: root)
+        }
         poll?.cancel(); poll = nil
         limitWatches.values.forEach { $0.cancel() }; limitWatches = [:]
         background.cancelAll()
@@ -465,11 +682,12 @@ final class CockpitExecution: ObservableObject {
         defer { mutatingRecord = false }
         guard var next = record else { throw Failure.unavailable }
         if state.results.count < next.results.count {
-            if state.status == "interrupted" { next.prepareAfterRestart(reason: limitReason) }
+            if state.status == "interrupted" { next.prepareAfterRestart(reason: limitReason, appClosed: shutdownRequested) }
             else if state.status == "stopped" { next.stop() }
             else { return false }
             try await save(next)
             record = next
+            if state.status == "interrupted" { notifyUnexpectedInterruptionIfNeeded(next) }
             return true
         }
         // The run's own status follows only at a step's end; a pause or a resume the coordinator made goes on the timeline here.
@@ -481,25 +699,41 @@ final class CockpitExecution: ObservableObject {
         for entry in state.results.dropFirst(next.results.count) {
             let current = try CockpitTemporalPlan(next.plan).fingerprint
             if let fingerprint = entry.planFingerprint, !fingerprint.isEmpty, fingerprint != current {
-                guard next.applyRevision(fingerprint: fingerprint) else { throw Failure.unavailable }
+                if let pendingSub = pendingSubstitution, pendingSub.fingerprint == fingerprint {
+                    pendingSubstitution = nil
+                    guard next.applyDelegatedSubstitution(pendingSub.record, plan: pendingSub.plan, approval: pendingSub.approval,
+                                                          at: pendingSub.step, explanation: pendingSub.explanation) else { throw Failure.unavailable }
+                } else {
+                    guard next.applyRevision(fingerprint: fingerprint) else { throw Failure.unavailable }
+                }
             }
             if next.status == .paused { _ = next.retryFailedStep() }
             guard let stepID = UUID(uuidString: entry.stepID) else { throw Failure.unavailable }
             // A member of a group whose result the app saved before the rest of its group ended is in the record already.
             if next.groupResults?.contains(where: { $0.stepID == stepID }) == true { continue }
+            let nextRecoveryPlanned = !(entry.result.nextRecoveryAssignment?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
             guard next.complete(stepID: stepID, passed: entry.result.passed, detail: entry.result.detail, build: entry.result.build,
                                 scenarioID: entry.result.scenarioID, qaRunID: entry.result.qaRunID, progress: entry.result.progress,
                                 neededInput: entry.result.neededInput, recoveryAttempt: entry.result.recoveryAttempt,
-                                continuedAfterFailure: entry.result.continuedAfterFailure == true) else { throw Failure.unavailable }
+                                continuedAfterFailure: entry.result.continuedAfterFailure == true,
+                                nextRecoveryPlanned: nextRecoveryPlanned) else { throw Failure.unavailable }
         }
         if state.fingerprint != (try CockpitTemporalPlan(next.plan).fingerprint) {
-            guard next.applyRevision(fingerprint: state.fingerprint) else { throw Failure.unavailable }
+            if let pendingSub = pendingSubstitution, pendingSub.fingerprint == state.fingerprint {
+                pendingSubstitution = nil
+                guard next.applyDelegatedSubstitution(pendingSub.record, plan: pendingSub.plan, approval: pendingSub.approval,
+                                                      at: pendingSub.step, explanation: pendingSub.explanation) else { throw Failure.unavailable }
+            } else {
+                guard next.applyRevision(fingerprint: state.fingerprint) else { throw Failure.unavailable }
+            }
         } else if state.pendingFingerprint.isEmpty, next.pendingRevision != nil, next.isPausedOnFailedPrerequisite {
+            pendingSubstitution = nil
             next.discardPendingRevision(reason: state.reason)
         }
-        if state.status == "interrupted" { next.prepareAfterRestart(reason: limitReason) }
+        if state.status == "interrupted" { next.prepareAfterRestart(reason: limitReason, appClosed: shutdownRequested) }
         if state.status == "stopped" { next.stop() }
         if ["finished", "stopped"].contains(state.status), next.pendingRevision != nil {
+            pendingSubstitution = nil
             next.discardPendingRevision(reason: "The run ended before the approved changes were applied.")
         }
         if next != record {
@@ -511,6 +745,7 @@ final class CockpitExecution: ObservableObject {
             }
             record = next
         }
+        if state.status == "interrupted" { notifyUnexpectedInterruptionIfNeeded(next) }
         if let seenStatus { loggedStatus = seenStatus }
         return true
     }

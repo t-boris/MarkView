@@ -133,6 +133,9 @@
 		0F75AFA792A5D3692AA2AFDE /* CockpitDelegateWatch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64827C761253D1EA255286C2 /* CockpitDelegateWatch.swift */; };
 		60F2EE4F128710BB8068C011 /* CockpitDeliveryProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57AE3C852AFBDEF31005DFF2 /* CockpitDeliveryProbe.swift */; };
 		F3C532AAF63F30C691F96AF1 /* CockpitManagedRun.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4CCDB30490A2791A5077AA71 /* CockpitManagedRun.swift */; };
+		E1A2B3C4D5E6F70102030401 /* CockpitFeasibility.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A2B3C4D5E6F70102030402 /* CockpitFeasibility.swift */; };
+		E1A2B3C4D5E6F70102030403 /* CockpitRecoveryAndSubstitution.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A2B3C4D5E6F70102030404 /* CockpitRecoveryAndSubstitution.swift */; };
+		E1A2B3C4D5E6F70102030405 /* CockpitReconciliationAndCompletion.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A2B3C4D5E6F70102030406 /* CockpitReconciliationAndCompletion.swift */; };
 		3D26245935F584FAE724710E /* EditorDocumentRouting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1AF52C251F7D6ADAE2EE8DED /* EditorDocumentRouting.swift */; };
 		3D9F7C1BE6A07DE7E8BFAF39 /* QAPlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB11D14E6C7D38C077EA5F76 /* QAPlan.swift */; };
 		3E76683E13C010C82D63FBC1 /* DefinitionOfDoneView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56712FFC082BC0126119C1DC /* DefinitionOfDoneView.swift */; };
@@ -613,6 +616,7 @@
 		C16A57BD3D044D9C8E6F9107 /* LifecycleSyncHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C16A57BD3D044D9C8E6F9108 /* LifecycleSyncHostTests.swift */; };
 		C16A57BD3D044D9C8E6F9143 /* CockpitPolicyHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C16A57BD3D044D9C8E6F9144 /* CockpitPolicyHostTests.swift */; };
 		64EDFB9020832AC91C23E2DF /* CockpitManagedRunHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 507E2D1EF18FBB7D63694833 /* CockpitManagedRunHostTests.swift */; };
+		E1A2B3C4D5E6F70102030407 /* CockpitUnattendedReliabilityHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A2B3C4D5E6F70102030408 /* CockpitUnattendedReliabilityHostTests.swift */; };
 		F7B8B017D37781A87A7AE7D8 /* CockpitParallelStepsHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 029D29C550CEE73377350C2C /* CockpitParallelStepsHostTests.swift */; };
 		C16A57BD3D044D9C8E6F9145 /* QAEventRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = C16A57BD3D044D9C8E6F9146 /* QAEventRecorder.swift */; };
 		C16A57BD3D044D9C8E6F9147 /* QAScenarioHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C16A57BD3D044D9C8E6F9148 /* QAScenarioHostTests.swift */; };
@@ -1138,6 +1142,9 @@
 		64827C761253D1EA255286C2 /* CockpitDelegateWatch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CockpitDelegateWatch.swift; sourceTree = "<group>"; };
 		57AE3C852AFBDEF31005DFF2 /* CockpitDeliveryProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CockpitDeliveryProbe.swift; sourceTree = "<group>"; };
 		4CCDB30490A2791A5077AA71 /* CockpitManagedRun.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CockpitManagedRun.swift; sourceTree = "<group>"; };
+		E1A2B3C4D5E6F70102030402 /* CockpitFeasibility.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CockpitFeasibility.swift; sourceTree = "<group>"; };
+		E1A2B3C4D5E6F70102030404 /* CockpitRecoveryAndSubstitution.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CockpitRecoveryAndSubstitution.swift; sourceTree = "<group>"; };
+		E1A2B3C4D5E6F70102030406 /* CockpitReconciliationAndCompletion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CockpitReconciliationAndCompletion.swift; sourceTree = "<group>"; };
 		B5A3D891D5D7F1EBFC61ACF4 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		B5FE2B5578EB5A351D1AC228 /* EmbeddingClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmbeddingClient.swift; sourceTree = "<group>"; };
 		B6B0748CACE05B758D369F89 /* ArchitectureModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArchitectureModel.swift; sourceTree = "<group>"; };
@@ -1404,6 +1411,7 @@
 		C16A57BD3D044D9C8E6F9108 /* LifecycleSyncHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LifecycleSyncHostTests.swift; sourceTree = "<group>"; };
 		C16A57BD3D044D9C8E6F9144 /* CockpitPolicyHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CockpitPolicyHostTests.swift; sourceTree = "<group>"; };
 		507E2D1EF18FBB7D63694833 /* CockpitManagedRunHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CockpitManagedRunHostTests.swift; sourceTree = "<group>"; };
+		E1A2B3C4D5E6F70102030408 /* CockpitUnattendedReliabilityHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CockpitUnattendedReliabilityHostTests.swift; sourceTree = "<group>"; };
 		029D29C550CEE73377350C2C /* CockpitParallelStepsHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CockpitParallelStepsHostTests.swift; sourceTree = "<group>"; };
 		C16A57BD3D044D9C8E6F9146 /* QAEventRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QAEventRecorder.swift; sourceTree = "<group>"; };
 		C16A57BD3D044D9C8E6F9148 /* QAScenarioHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QAScenarioHostTests.swift; sourceTree = "<group>"; };
@@ -1695,6 +1703,9 @@
 				64827C761253D1EA255286C2 /* CockpitDelegateWatch.swift */,
 				57AE3C852AFBDEF31005DFF2 /* CockpitDeliveryProbe.swift */,
 				4CCDB30490A2791A5077AA71 /* CockpitManagedRun.swift */,
+				E1A2B3C4D5E6F70102030402 /* CockpitFeasibility.swift */,
+				E1A2B3C4D5E6F70102030404 /* CockpitRecoveryAndSubstitution.swift */,
+				E1A2B3C4D5E6F70102030406 /* CockpitReconciliationAndCompletion.swift */,
 				20084E74DB92381226899AB8 /* CockpitRuntime.swift */,
 				72BACCBE46D42178D2B4CA76 /* CockpitSession.swift */,
 				494C09FD5CF09A63F3AABF0D /* CockpitStepAudit.swift */,
@@ -2677,6 +2688,7 @@
 				C16A57BD3D044D9C8E6F9108 /* LifecycleSyncHostTests.swift */,
 				C16A57BD3D044D9C8E6F9144 /* CockpitPolicyHostTests.swift */,
 				507E2D1EF18FBB7D63694833 /* CockpitManagedRunHostTests.swift */,
+				E1A2B3C4D5E6F70102030408 /* CockpitUnattendedReliabilityHostTests.swift */,
 				029D29C550CEE73377350C2C /* CockpitParallelStepsHostTests.swift */,
 				C16A57BD3D044D9C8E6F9146 /* QAEventRecorder.swift */,
 				C16A57BD3D044D9C8E6F9148 /* QAScenarioHostTests.swift */,
@@ -3170,6 +3182,9 @@
 				0F75AFA792A5D3692AA2AFDE /* CockpitDelegateWatch.swift in Sources */,
 				60F2EE4F128710BB8068C011 /* CockpitDeliveryProbe.swift in Sources */,
 				F3C532AAF63F30C691F96AF1 /* CockpitManagedRun.swift in Sources */,
+				E1A2B3C4D5E6F70102030401 /* CockpitFeasibility.swift in Sources */,
+				E1A2B3C4D5E6F70102030403 /* CockpitRecoveryAndSubstitution.swift in Sources */,
+				E1A2B3C4D5E6F70102030405 /* CockpitReconciliationAndCompletion.swift in Sources */,
 				CED96C6765048A4FC088E527 /* CockpitRunTimeline.swift in Sources */,
 				72656B2C10A2E60674F94C69 /* CockpitRuntime.swift in Sources */,
 				DC4A571FEE7ACDD11671FBD1 /* CockpitSession.swift in Sources */,
@@ -3612,6 +3627,7 @@
 				C16A57BD3D044D9C8E6F9107 /* LifecycleSyncHostTests.swift in Sources */,
 				C16A57BD3D044D9C8E6F9143 /* CockpitPolicyHostTests.swift in Sources */,
 				64EDFB9020832AC91C23E2DF /* CockpitManagedRunHostTests.swift in Sources */,
+				E1A2B3C4D5E6F70102030407 /* CockpitUnattendedReliabilityHostTests.swift in Sources */,
 				F7B8B017D37781A87A7AE7D8 /* CockpitParallelStepsHostTests.swift in Sources */,
 				C16A57BD3D044D9C8E6F9145 /* QAEventRecorder.swift in Sources */,
 				C16A57BD3D044D9C8E6F9147 /* QAScenarioHostTests.swift in Sources */,
@@ -3748,7 +3764,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 7.22.0;
+				CURRENT_PROJECT_VERSION = 7.23.0;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -3763,7 +3779,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MarkView/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 7.22.0;
+				MARKETING_VERSION = 7.23.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = MarkView;
@@ -3831,7 +3847,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 7.22.0;
+				CURRENT_PROJECT_VERSION = 7.23.0;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -3852,7 +3868,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MarkView/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 7.22.0;
+				MARKETING_VERSION = 7.23.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -3953,7 +3969,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 7.22.0;
+				CURRENT_PROJECT_VERSION = 7.23.0;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -3974,7 +3990,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MarkView/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 7.22.0;
+				MARKETING_VERSION = 7.23.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;

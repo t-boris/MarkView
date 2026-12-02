@@ -13,6 +13,9 @@ struct CockpitDraft: Codable, Equatable, Identifiable {
         var step: Int
         var productionConfirmed: Bool
         var plan: CockpitPlan
+        var delegatedSubstitutions: Bool? = nil
+        var blockersConfirmed: Bool? = nil
+        var disclosedBlockers: [CockpitFeasibilityIssue]? = nil
     }
 
     var feature: CockpitFeatureContext
