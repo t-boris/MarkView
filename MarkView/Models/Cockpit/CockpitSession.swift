@@ -68,6 +68,12 @@ final class CockpitSession: ObservableObject {
     /// The steps the last managed start or continuation skipped, with the evidence that supports each (DEC-027).
     @Published private(set) var evidenceNote: [String] = []
     @Published private(set) var continuingManaged = false
+    /// Pre-launch feasibility report for the plan on screen (REQ-001, DEC-031).
+    @Published var feasibilityReport: CockpitFeasibilityReport?
+    private var lastFeasibilityEnvironment: CockpitFeasibilityEnvironment?
+    private var lastFeasibilityCheckedAt: Date?
+    private var closingProject = false
+    private var reconcilingRunID: UUID?
     private weak var workspace: (any CockpitWindow)?
     private let notifier = CockpitNotifier()
     /// The reads, the replan and the controls that are running, keyed so that a new one replaces the old; closing the project cancels them (`AR-19`).
@@ -220,6 +226,7 @@ final class CockpitSession: ObservableObject {
         goal = run.plan.goal
         controls = run.plan.controls
         plan = run.plan
+        feasibilityReport = nil
         planNeedsRecheck = false
         screen = .plan
         guard !run.plan.scenarios.isEmpty else { return }
@@ -264,11 +271,131 @@ final class CockpitSession: ObservableObject {
         return plan
     }
 
+    /// Probes workspace, agents, git/GitHub auth, and QA readiness off the main thread and publishes a feasibility report (REQ-001).
+    func refreshFeasibility(startingAt index: Int, productionConfirmed: Bool = false) {
+        guard let currentPlan = plan else {
+            feasibilityReport = nil
+            lastFeasibilityEnvironment = nil
+            lastFeasibilityCheckedAt = nil
+            return
+        }
+        let cuts = execution?.liveCuts ?? CockpitLiveSwitches()
+        tasks.store(Task { [weak self] in
+            guard let self else { return }
+            let env = await self.probeFeasibilityEnvironment(for: currentPlan)
+            guard !Task.isCancelled, self.plan == currentPlan else { return }
+            let planToEval = (try? self.preparedPlan(startingAt: index)) ?? currentPlan
+            let report = CockpitFeasibility.evaluate(
+                plan: planToEval,
+                startingAt: index,
+                environment: env,
+                cuts: cuts,
+                productionConfirmed: productionConfirmed
+            )
+            self.lastFeasibilityEnvironment = env
+            self.lastFeasibilityCheckedAt = report.checkedAt
+            self.feasibilityReport = report
+        }, for: "feasibility")
+    }
+
+    private func probeFeasibilityEnvironment(for targetPlan: CockpitPlan) async -> CockpitFeasibilityEnvironment {
+        var choices = self.agents
+        if choices.isEmpty {
+            choices = await self.loadAgents()
+            if !choices.isEmpty { self.agents = choices }
+        }
+        let availableAgents = choices.map(\.name)
+        let activeRun = self.execution?.record ?? self.recoveryRun
+        let approvedAskStepIDs = Set((activeRun?.managed?.decisions ?? []).filter(\.approved).map(\.stepID))
+
+        var qaMissingSources: [String: String] = [:]
+        if !targetPlan.scenarios.isEmpty {
+            let root = self.root
+            let scenarioIDs = targetPlan.scenarios
+            let targets = self.qaTargets
+            qaMissingSources = await Task.detached {
+                let listing = QAStore.loadScenarios(root)
+                let savedLogins = BrowserPasswordStore.shared.all()
+                let loginRefs = Set(savedLogins.map { QALoginReference(host: $0.host, username: $0.username) })
+                var missing: [String: String] = [:]
+                for scenarioID in scenarioIDs {
+                    guard let scenario = listing.scenarios.first(where: { $0.id == scenarioID }) else {
+                        missing[scenarioID] = "QA scenario \(scenarioID) was not found in this project."
+                        continue
+                    }
+                    guard let targetID = targets[scenarioID] ?? (scenario.targets.count == 1 ? scenario.targets.first?.id : nil) else {
+                        missing[scenarioID] = "No QA environment selected for scenario \(scenarioID)."
+                        continue
+                    }
+                    do {
+                        _ = try CockpitQAReviewBuilder.make(scenario: scenario, targetID: targetID, savedLogins: loginRefs)
+                    } catch {
+                        missing[scenarioID] = error.localizedDescription
+                    }
+                }
+                return missing
+            }.value
+        }
+
+        return await CockpitFeasibility.probeEnvironment(
+            root: root,
+            plan: targetPlan,
+            availableAgents: availableAgents,
+            qaMissingSources: qaMissingSources,
+            approvedAskStepIDs: approvedAskStepIDs
+        )
+    }
+
+    private func matchingFeasibility(for reviewed: CockpitPlan, startingAt index: Int, productionConfirmed: Bool) -> CockpitFeasibilityReport? {
+        if let report = feasibilityReport, report.startingStep == index {
+            if let env = lastFeasibilityEnvironment, lastFeasibilityCheckedAt == report.checkedAt {
+                let cuts = execution?.liveCuts ?? CockpitLiveSwitches()
+                return CockpitFeasibility.evaluate(
+                    plan: reviewed,
+                    startingAt: index,
+                    environment: env,
+                    cuts: cuts,
+                    productionConfirmed: productionConfirmed
+                )
+            }
+            return report
+        }
+        if let env = lastFeasibilityEnvironment {
+            let cuts = execution?.liveCuts ?? CockpitLiveSwitches()
+            return CockpitFeasibility.evaluate(
+                plan: reviewed,
+                startingAt: index,
+                environment: env,
+                cuts: cuts,
+                productionConfirmed: productionConfirmed
+            )
+        }
+        return feasibilityReport
+    }
+
     /// Called only by the person's explicit approval in the cockpit.
-    func start(at index: Int, reviewed: CockpitPlan, productionConfirmed: Bool) {
+    func start(at index: Int, reviewed: CockpitPlan, productionConfirmed: Bool,
+               delegatedSubstitutions: Bool = false, blockersConfirmed: Bool = false) {
         guard !busy, !startingExecution, execution?.isActive != true, workspace != nil,
               (try? preparedPlan(startingAt: index)) == reviewed,
-              let approval = CockpitApproval(plan: reviewed, productionConfirmed: productionConfirmed), reviewed.steps.indices.contains(index) else { return }
+              reviewed.steps.indices.contains(index) else { return }
+        let matching = matchingFeasibility(for: reviewed, startingAt: index, productionConfirmed: productionConfirmed)
+        if let matching, matching.isBlocked(startingAt: index, blockersConfirmed: blockersConfirmed) {
+            let first = matching.mandatoryBlockers.first
+            let detail = first.map { "\($0.missingPrerequisite): \($0.reason)" } ?? "Resolve the mandatory pre-launch blockers before starting."
+            error = index > 0
+                ? "Cannot start from step \(index + 1): \(detail) Resolve the blocker or confirm proceeding despite the disclosed blockers."
+                : "Cannot start from step 1 while a mandatory blocker is unresolved: \(detail)"
+            return
+        }
+        guard let approval = CockpitApproval(plan: reviewed, productionConfirmed: productionConfirmed,
+                                             delegatedSubstitutions: delegatedSubstitutions,
+                                             feasibility: matching, startingStep: index,
+                                             blockersConfirmed: blockersConfirmed) else {
+            error = reviewed.approvalBlockers(productionConfirmed: productionConfirmed).first?.message
+                ?? "The plan could not be approved."
+            return
+        }
         launch(plan: reviewed, approval: approval, index: index, recovering: recoveryRun, productionConfirmed: productionConfirmed)
     }
 
@@ -276,6 +403,7 @@ final class CockpitSession: ObservableObject {
     /// reserved at once on the main actor, so a second window that asks at the same moment is refused. A refused start leaves the
     /// plan and its approval as they are and says which run blocks it; nothing starts by itself when that run ends.
     private func launch(plan: CockpitPlan, approval: CockpitApproval, index: Int, recovering: CockpitRun?, productionConfirmed: Bool,
+                        recoveryMode: CockpitExecution.RecoveryMode = .normal,
                         started: ((UUID) -> Void)? = nil) {
         startingExecution = true
         error = nil
@@ -297,11 +425,13 @@ final class CockpitSession: ObservableObject {
                 if let id = blocker.runID, self.savedRuns.contains(where: { $0.id == id }) == false { self.loadRuns() }
                 return
             }
-            self.begin(plan: plan, approval: approval, index: index, recovering: recovering, productionConfirmed: productionConfirmed, started: started)
+            self.begin(plan: plan, approval: approval, index: index, recovering: recovering, productionConfirmed: productionConfirmed,
+                       recoveryMode: recoveryMode, started: started)
         }, for: "launch")
     }
 
     private func begin(plan: CockpitPlan, approval: CockpitApproval, index: Int, recovering: CockpitRun?, productionConfirmed: Bool,
+                       recoveryMode: CockpitExecution.RecoveryMode = .normal,
                        started: ((UUID) -> Void)?) {
         guard workspace != nil else { startingExecution = false; CockpitAdmission.release(root: root, owner: self); return }
         guard let fingerprint = try? CockpitTemporalPlan(plan).fingerprint else {
@@ -309,8 +439,25 @@ final class CockpitSession: ObservableObject {
         }
         reviewedExecutions = [fingerprint: ReviewedExecution(plan: plan, productionConfirmed: productionConfirmed)]
         pendingPlan = nil
-        let audits = CockpitGroupAudit(root: root)
-        let execution = CockpitExecution(root: root, service: .forProject(root)) { [weak self] task in
+        let auditRoot: URL = {
+            if let path = recovering?.managed?.worktreePath ?? plan.feature?.worktreePath,
+               !path.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               FileManager.default.fileExists(atPath: path) {
+                return URL(fileURLWithPath: path).standardizedFileURL
+            }
+            return root
+        }()
+        let audits = CockpitGroupAudit(root: auditRoot)
+        let execution = CockpitExecution(
+            root: root,
+            service: .forProject(root),
+            onUnexpectedInterruption: { [weak self] interruptedRun in
+                guard let self else { return }
+                self.tasks.store(Task { [weak self] in
+                    await self?.reconcileInterruptedRun(interruptedRun)
+                }, for: "reconcile:" + interruptedRun.id.uuidString)
+            }
+        ) { [weak self] task in
             guard let self else { return CockpitHostReply(result: CockpitHostResult(passed: false, detail: "", build: ""), error: "The cockpit was closed.") }
             return await self.perform(task, audits: audits)
         }
@@ -353,7 +500,7 @@ final class CockpitSession: ObservableObject {
         error = nil
         executionTask = Task { [weak self] in
             do {
-                try await execution.start(plan: plan, approval: approval, step: index, recovering: recovering)
+                try await execution.start(plan: plan, approval: approval, step: index, recovering: recovering, recoveryMode: recoveryMode)
                 self?.recoveryRun = nil
                 if let self, let id = execution.runID {
                     CockpitAdmission.note(root: self.root, owner: self, runID: id)
@@ -402,12 +549,62 @@ final class CockpitSession: ObservableObject {
                 // task: one save on the execution, which owns its own end; each step replaces only its own processes
                 Task { await execution.updateManaged({ $0.setDelegates(survivors, of: step, group: task.groupMembers) },
                                                       event: survivors.isEmpty ? nil : "\(survivors.count) process(es) of the step are still running.") }
+            },
+            onBeforeSnapshot: { [weak self] snapshot in
+                self?.execution?.recordBeforeSnapshot(snapshot, forStep: task.step.id)
+            },
+            onStepEnded: { [weak self] _, hadSideEffects in
+                self?.execution?.recordStepSideEffects(hadSideEffects, forStep: task.step.id)
             })
     }
 
     private func perform(_ task: CockpitHostTask, audits: CockpitGroupAudit) async -> CockpitHostReply {
         guard let reviewed = reviewedExecutions[task.planFingerprint], let workspace, let stepID = UUID(uuidString: task.step.id) else {
             return CockpitHostReply(result: CockpitHostResult(passed: false, detail: "", build: ""), error: "The step's approved plan is unavailable.")
+        }
+        // REQ-001 AC #11: If starting from a selected step with disclosed pre-launch blockers, re-check when reaching that step.
+        if task.recoveryAttempt == nil,
+           let runRecord = execution?.record,
+           let disclosed = runRecord.disclosedBlockers?.filter({ $0.stepID == stepID }),
+           !disclosed.isEmpty,
+           let stepIndex = reviewed.plan.steps.firstIndex(where: { $0.id == stepID }) {
+            let env = await probeFeasibilityEnvironment(for: reviewed.plan)
+            let cuts = execution?.liveCuts ?? CockpitLiveSwitches()
+            let report = CockpitFeasibility.evaluate(
+                plan: reviewed.plan,
+                startingAt: stepIndex,
+                environment: env,
+                cuts: cuts,
+                productionConfirmed: reviewed.productionConfirmed
+            )
+            let unresolved = report.blockers(for: stepID)
+            if !unresolved.isEmpty {
+                let summary = unresolved.map { "\($0.missingPrerequisite): \($0.reason)" }.joined(separator: "\n")
+                let needed = unresolved.compactMap(\.alternative).first
+                    ?? "Resolve \(unresolved[0].missingPrerequisite) and retry \(task.step.title)."
+                let handoff = CockpitPauseHandoff(
+                    stepID: stepID,
+                    stepNumber: stepIndex + 1,
+                    stepTitle: task.step.title,
+                    cause: .disclosedBlocker,
+                    causeSummary: "Reached a pre-launch disclosed blocker that is still unresolved: \(unresolved[0].reason)",
+                    triedActions: [],
+                    neededAction: needed,
+                    externalAuthorizationRequired: unresolved.contains { $0.kind == .missingAccount || $0.kind == .missingApproval },
+                    recommendedActions: [.openPlanForReview, .retryStep, .endRun],
+                    preservedPassedSteps: runRecord.steps.filter { $0.status == .passed }.count
+                )
+                execution?.setPauseHandoff(handoff)
+                return CockpitHostReply(
+                    result: CockpitHostResult(
+                        passed: false,
+                        detail: "Paused at disclosed pre-launch blocker for \(task.step.title):\n\(summary)",
+                        build: "",
+                        neededInput: needed
+                    ),
+                    error: ""
+                )
+            }
         }
         let group = audits.member(for: task)
         // A member that ends without reaching its group's "after" picture gives it up, so the rest of the group does not wait for it.
@@ -433,6 +630,8 @@ final class CockpitSession: ObservableObject {
         attempt.delegation = reviewed.plan.delegation(forStep: task.step.id)
         if let feature = reviewed.plan.feature, let step = managedStep {
             if let early = await managedGate(step: step, feature: feature) { return early }
+            let worktreePath = execution?.record?.managed?.worktreePath ?? feature.worktreePath
+            attempt.checkoutRoot = await CockpitDeliveryProbe.resolveCheckout(root: root, branch: feature.branch, approvedWorktreePath: worktreePath)
             attempt.managedBrief = Self.managedBrief(step, branch: feature.branch, repairing: task.recoveryAttempt != nil)
             attempt.changes = CockpitManagedRun.changeRule(for: step.kind ?? .work, recoveryAttempt: task.recoveryAttempt)
             markImplementationStarted(feature: feature, agent: step.agent)
@@ -442,7 +641,8 @@ final class CockpitSession: ObservableObject {
         var result = await attempt.run(task)
         if result.error.isEmpty { CockpitManagedRun.checkDelegates(&result.result, allowed: attempt.delegation != nil) }
         if let step = managedStep, result.error.isEmpty {
-            let revision = await CockpitDeliveryProbe.head(root: root)
+            let worktreePath = execution?.record?.managed?.worktreePath ?? reviewed.plan.feature?.worktreePath
+            let revision = await CockpitDeliveryProbe.head(root: root, branch: reviewed.plan.feature?.branch, worktreePath: worktreePath)
             // Read and changed in one save: two reviews of a group that end together each add their own findings (REQ-008).
             var absorbed = result.result
             var reported = 0
@@ -450,20 +650,360 @@ final class CockpitSession: ObservableObject {
                 let before = state.findings.count
                 CockpitManagedRun.absorb(&absorbed, step: step, revision: revision, managed: &state)
                 reported = state.findings.count - before
+                if let revision, !revision.isEmpty { state.observedHead = revision }
             })
             if reported > 0 { await execution?.updateManaged({ _ in }, event: "The review reported \(reported) finding(s).") }
             result.result = absorbed
         }
-        guard result.error.isEmpty, result.result.passed, task.recoveryAttempt == nil, let id = task.step.qaScenarioID, !id.isEmpty else { return result }
-        let fingerprint = task.planFingerprint
-        let qa = CockpitQAAttempt(workspace: workspace, root: root, plan: reviewed.plan, productionConfirmed: reviewed.productionConfirmed) { [weak self] activity, coverage, blockers in
-            guard let self, var progress = self.currentProgress else { return }
-            progress.activity = activity
-            progress.scenarioCoverage = progress.scenarioCoverage.filter { !$0.hasPrefix(id + "/") } + coverage
-            progress.blockers = blockers
-            try await self.publishProgress(progress, stepID: stepID, fingerprint: fingerprint)
+        if result.error.isEmpty, result.result.passed, task.recoveryAttempt == nil, let id = task.step.qaScenarioID, !id.isEmpty {
+            let fingerprint = task.planFingerprint
+            let qa = CockpitQAAttempt(workspace: workspace, root: root, plan: reviewed.plan, productionConfirmed: reviewed.productionConfirmed) { [weak self] activity, coverage, blockers in
+                guard let self, var progress = self.currentProgress else { return }
+                progress.activity = activity
+                progress.scenarioCoverage = progress.scenarioCoverage.filter { !$0.hasPrefix(id + "/") } + coverage
+                progress.blockers = blockers
+                try await self.publishProgress(progress, stepID: stepID, fingerprint: fingerprint)
+            }
+            result = await qa.run(scenarioID: id, previous: result)
         }
-        return await qa.run(scenarioID: id, previous: result)
+        if result.error.isEmpty && !result.result.passed && task.continuesAfterFailure != true {
+            await handleStepFailure(&result, task: task, reviewed: reviewed, stepID: stepID)
+        }
+        return result
+    }
+
+    /// Diagnoses a pausing step failure or failed recovery attempt to choose an alternate authorized remedy,
+    /// apply a validated delegated substitution, or persist an actionable pause handoff (REQ-002, REQ-003).
+    private func handleStepFailure(_ reply: inout CockpitHostReply, task: CockpitHostTask, reviewed: ReviewedExecution, stepID: UUID) async {
+        guard let stepIndex = reviewed.plan.steps.firstIndex(where: { $0.id == stepID }) else { return }
+        let step = reviewed.plan.steps[stepIndex]
+        guard step.isPrerequisite || task.recoveryAttempt != nil else { return }
+
+        execution?.recordTriedRemedy(task.step.assignment, forStep: task.step.id)
+        let tried = execution?.triedRemedies(forStep: task.step.id) ?? []
+        let attemptsUsed = task.recoveryAttempt ?? (execution?.record?.recoveryAttempts ?? 0)
+        let maxAttempts = step.recovery?.boundedAttempts ?? CockpitStepRecovery.maxAllowedAttempts
+        let liveCuts = execution?.liveCuts ?? CockpitLiveSwitches()
+        let currentApproval = execution?.record?.approval
+        let fullAccessArgs = Dictionary(uniqueKeysWithValues: CLITool.allCases.map { ($0.displayName, $0.fullAccessArgs) })
+
+        let decision = CockpitRecoveryPlanner.diagnose(
+            step: step,
+            plan: reviewed.plan,
+            failureDetail: reply.result.detail,
+            neededInput: reply.result.neededInput,
+            liveSwitches: liveCuts,
+            attemptsUsed: attemptsUsed,
+            maxAttempts: maxAttempts,
+            triedRemedies: tried,
+            remainingTimeSeconds: execution?.remainingTimeSeconds(),
+            remainingFixCycles: execution?.remainingFixCycles(),
+            availableAgents: agents.map(\.name),
+            agentFullAccessArgs: fullAccessArgs,
+            delegatedSubstitutions: currentApproval?.delegatedSubstitutions ?? false,
+            usedSubstitutions: execution?.record?.substitutions?.count ?? 0,
+            substitutionLimit: currentApproval?.substitutionLimit ?? CockpitSubstitutionDelegation.defaultLimit
+        )
+
+        let passedCount = execution?.record?.steps.filter { $0.status == .passed }.count ?? 0
+        let isManaged = reviewed.plan.feature != nil
+
+        switch decision {
+        case .tryRemedy(let assignment, _):
+            // Let a configured primary recovery run on attempt 1 when it hasn't been tried yet;
+            // otherwise direct Temporal to try the alternate evidence-supported remedy.
+            if task.recoveryAttempt == nil,
+               let primary = step.recovery?.trimmedAssignment, !primary.isEmpty,
+               !tried.contains(primary) {
+                return
+            }
+            reply.result.nextRecoveryAssignment = assignment
+
+        case .proposeSubstitution(let reason):
+            guard let execution, let runRecord = execution.record, let approval = runRecord.approval else { return }
+            let evidenceText: String = {
+                let first = CockpitText.firstLine(reply.result.detail)
+                return first.isEmpty ? "Step \(stepIndex + 1) (\(step.title)) failed." : first
+            }()
+            let altAgent = agents.first { $0.name != step.agent && !$0.permissions.isEmpty }
+            if let altAgent {
+                let candidate = CockpitRecoveryPlanner.substituteAgent(in: reviewed.plan, stepIndex: stepIndex, newAgent: altAgent.name)
+                let env = await probeFeasibilityEnvironment(for: candidate)
+                let validation = CockpitSubstitutionValidator.validate(
+                    candidate: candidate,
+                    replacing: reviewed.plan,
+                    approval: approval,
+                    liveSwitches: liveCuts,
+                    usedSubstitutions: runRecord.substitutions?.count ?? 0,
+                    fromStepIndex: stepIndex,
+                    reason: reason,
+                    evidence: evidenceText,
+                    environment: env
+                )
+                switch validation {
+                case .success(let newApproval):
+                    do {
+                        let newFingerprint = try CockpitTemporalPlan(candidate).fingerprint
+                        let subRecord = CockpitSubstitutionRecord(
+                            at: Date(),
+                            replacedStepIDs: [step.id],
+                            replacedStepTitles: [step.title],
+                            newStepIDs: [candidate.steps[stepIndex].id],
+                            newStepTitles: [candidate.steps[stepIndex].title],
+                            reason: reason,
+                            evidence: evidenceText,
+                            fromStepIndex: stepIndex,
+                            priorFingerprint: task.planFingerprint,
+                            newFingerprint: newFingerprint
+                        )
+                        reviewedExecutions[newFingerprint] = ReviewedExecution(plan: candidate, productionConfirmed: newApproval.productionConfirmed)
+                        try await execution.applyDelegatedSubstitution(
+                            subRecord,
+                            plan: candidate,
+                            approval: newApproval,
+                            step: stepIndex,
+                            explanation: "Applied delegated substitution from step \(stepIndex + 1): \(reason)"
+                        )
+                        return
+                    } catch {
+                        let handoff = CockpitPauseHandoff(
+                            stepID: stepID,
+                            stepNumber: stepIndex + 1,
+                            stepTitle: step.title,
+                            cause: .planChangeNeeded,
+                            causeSummary: "Delegated substitution could not be applied: \(error.localizedDescription)",
+                            triedActions: [],
+                            neededAction: "Open the remaining plan to review and approve a replacement step, then continue.",
+                            externalAuthorizationRequired: false,
+                            recommendedActions: [.openPlanForReview, .retryStep, .endRun],
+                            preservedPassedSteps: passedCount
+                        )
+                        execution.setPauseHandoff(handoff)
+                        return
+                    }
+                case .failure(let rejection):
+                    let handoff = CockpitPauseHandoff(
+                        stepID: stepID,
+                        stepNumber: stepIndex + 1,
+                        stepTitle: step.title,
+                        cause: .planChangeNeeded,
+                        causeSummary: "Owner approval required: \(rejection.localizedDescription)",
+                        triedActions: [],
+                        neededAction: "Open the remaining plan to review and approve the proposed change.",
+                        externalAuthorizationRequired: false,
+                        recommendedActions: [.openPlanForReview, .retryStep, .endRun],
+                        preservedPassedSteps: passedCount
+                    )
+                    execution.setPauseHandoff(handoff)
+                    return
+                }
+            }
+            let handoff = CockpitPauseHandoff(
+                stepID: stepID,
+                stepNumber: stepIndex + 1,
+                stepTitle: step.title,
+                cause: .planChangeNeeded,
+                causeSummary: "Owner approval required: \(reason)",
+                triedActions: [],
+                neededAction: "Open the remaining plan to revise or replace \(step.title), then continue.",
+                externalAuthorizationRequired: false,
+                recommendedActions: [.openPlanForReview, .retryStep, .endRun],
+                preservedPassedSteps: passedCount
+            )
+            execution.setPauseHandoff(handoff)
+
+        case .pauseForOwner(let cause, let neededAction, let externalAuth):
+            if reply.result.neededInput?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true {
+                reply.result.neededInput = neededAction
+            }
+            let recommended: [CockpitPauseHandoff.ActionKind]
+            switch cause {
+            case .externalAuthorization:
+                recommended = isManaged ? [.retryStep, .continueFromEvidence, .openPlanForReview] : [.supplyInputAndRetry, .retryStep, .openPlanForReview]
+            case .controlBlocked, .planChangeNeeded, .limitReached:
+                recommended = [.openPlanForReview, .retryStep, .endRun]
+            case .needsInput:
+                recommended = isManaged ? [.supplyInputAndRetry, .retryStep, .continueFromEvidence] : [.supplyInputAndRetry, .retryStep, .openPlanForReview]
+            default:
+                recommended = isManaged ? [.retryStep, .continueFromEvidence, .openPlanForReview] : [.retryStep, .openPlanForReview]
+            }
+            let summary = CockpitText.firstLine(reply.result.detail)
+            let handoff = CockpitPauseHandoff(
+                stepID: stepID,
+                stepNumber: stepIndex + 1,
+                stepTitle: step.title,
+                cause: cause,
+                causeSummary: summary.isEmpty ? "\(step.title) could not proceed." : summary,
+                triedActions: [],
+                neededAction: neededAction,
+                externalAuthorizationRequired: externalAuth,
+                recommendedActions: recommended,
+                preservedPassedSteps: passedCount
+            )
+            execution?.setPauseHandoff(handoff)
+        }
+    }
+
+    /// Reconciles an unexpected interruption while MarkView remains open (DEC-032, REQ-004 AC #3–#8).
+    private func reconcileInterruptedRun(_ run: CockpitRun) async {
+        guard !closingProject,
+              run.interruptedByAppClose != true,
+              reconcilingRunID != run.id else { return }
+        reconcilingRunID = run.id
+        defer { reconcilingRunID = nil }
+
+        guard let stepIndex = run.currentMembers.first(where: { run.steps[$0].status == .interrupted }) ?? run.currentIndex,
+              run.plan.steps.indices.contains(stepIndex) else { return }
+        let step = run.plan.steps[stepIndex]
+        let stepIDString = step.id.uuidString
+
+        let activeExec = (self.execution?.runID == run.id) ? self.execution : nil
+        let beforeSnapshot = activeExec?.preStepSnapshot(forStep: stepIDString)
+        let preStepDelivery = activeExec?.preStepDelivery(forStep: stepIDString)
+        let hadSideEffects = activeExec?.hadSideEffects(forStep: stepIDString) ?? false
+        let remainingTime = activeExec?.remainingTimeSeconds()
+        let remainingCycles = activeExec?.remainingFixCycles()
+
+        let recordedDelegates = run.managed?.delegates ?? []
+        let aliveDelegates = await Task.detached { CockpitDelegateWatch.alive(recordedDelegates) }.value
+        guard !closingProject, !Task.isCancelled else { return }
+
+        let checkoutRoot: URL
+        let delivery: CockpitDeliveryEvidence?
+        if let feature = run.plan.feature {
+            let worktreePath = run.managed?.worktreePath ?? feature.worktreePath
+            let probed = await CockpitDeliveryProbe.probe(root: root, branch: feature.branch, worktreePath: worktreePath)
+            delivery = probed
+            checkoutRoot = probed.checkoutPath.map { URL(fileURLWithPath: $0).standardizedFileURL } ?? root
+        } else {
+            delivery = nil
+            checkoutRoot = root
+        }
+        guard !closingProject, !Task.isCancelled else { return }
+
+        let afterSnapshot = await CockpitAgentAttempt.snapshot(of: checkoutRoot)
+        guard !closingProject, !Task.isCancelled else { return }
+
+        let outcome = CockpitReconciliation.reconcile(
+            step: step,
+            stepIndex: stepIndex,
+            run: run,
+            beforeSnapshot: beforeSnapshot,
+            afterSnapshot: afterSnapshot,
+            delivery: delivery,
+            preStepDelivery: preStepDelivery,
+            aliveDelegates: aliveDelegates,
+            hadSideEffectToolCalls: hadSideEffects
+        )
+        let decision = CockpitReconciliation.decide(
+            outcome: outcome,
+            run: run,
+            stepIndex: stepIndex,
+            appClosed: false,
+            approval: run.approval,
+            remainingTimeSeconds: remainingTime,
+            remainingFixCycles: remainingCycles,
+            reconciliationRetriesUsed: run.reconciliationRetriesUsed ?? 0
+        )
+
+        switch decision {
+        case .autoContinueCompleted(let nextIndex, let evidence, let build):
+            if let activeExec, activeExec.isActive {
+                try? await activeExec.control("stop")
+                for _ in 0..<100 where activeExec.isActive { try? await Task.sleep(nanoseconds: 100_000_000) }
+                if activeExec.isActive { activeExec.shutdown(appClosing: false) }
+            }
+            guard !closingProject, !Task.isCancelled else { return }
+            let root = self.root
+            var latest = (try? await Task.detached { try CockpitRunStore.load(run.id, root: root) }.value) ?? run
+            guard latest.interruptedByAppClose != true, let approval = latest.approval, approval.permits(latest.plan) else { return }
+            if let delivery {
+                latest.updateManaged({ state in
+                    if let path = delivery.checkoutPath, !path.isEmpty { state.worktreePath = path }
+                    if let branch = delivery.currentBranch, !branch.isEmpty { state.observedBranch = branch }
+                    if let head = delivery.head, !head.isEmpty { state.observedHead = head }
+                }, event: Self.observedDeliverySummary(delivery))
+            }
+            let continuation = CockpitContinuationPlan.make(run: latest, delivery: delivery)
+            let explanation = "Reconciled interrupted step \(stepIndex + 1) (\(step.title)) as completed: \(evidence). \(continuation.explanation)"
+            if nextIndex >= latest.plan.steps.count {
+                if latest.creditVerifiedInterruptedStep(stepID: step.id, evidence: evidence, build: build, nextIndex: nextIndex, explanation: explanation) {
+                    let finished = latest
+                    try? await Task.detached { try CockpitRunStore.save(finished, root: root) }.value
+                    self.execution = nil
+                    CockpitAdmission.release(root: self.root, owner: self)
+                    self.screen = .saved(finished.id)
+                    self.loadRuns()
+                }
+                return
+            }
+            self.evidenceNote = continuation.preservedSteps + continuation.invalidatedSteps
+            self.launch(
+                plan: latest.plan,
+                approval: approval,
+                index: nextIndex,
+                recovering: latest,
+                productionConfirmed: approval.productionConfirmed,
+                recoveryMode: .verifiedCompleted(stepID: step.id, evidence: evidence, build: build, explanation: explanation)
+            )
+
+        case .autoContinueRetry(let retryIndex, let evidence):
+            if let activeExec, activeExec.isActive {
+                try? await activeExec.control("stop")
+                for _ in 0..<100 where activeExec.isActive { try? await Task.sleep(nanoseconds: 100_000_000) }
+                if activeExec.isActive { activeExec.shutdown(appClosing: false) }
+            }
+            guard !closingProject, !Task.isCancelled else { return }
+            let root = self.root
+            var latest = (try? await Task.detached { try CockpitRunStore.load(run.id, root: root) }.value) ?? run
+            guard latest.interruptedByAppClose != true, let approval = latest.approval, approval.permits(latest.plan),
+                  latest.plan.steps.indices.contains(retryIndex) else { return }
+            if let delivery {
+                latest.updateManaged({ state in
+                    if let path = delivery.checkoutPath, !path.isEmpty { state.worktreePath = path }
+                    if let branch = delivery.currentBranch, !branch.isEmpty { state.observedBranch = branch }
+                    if let head = delivery.head, !head.isEmpty { state.observedHead = head }
+                }, event: Self.observedDeliverySummary(delivery))
+            }
+            let continuation = CockpitContinuationPlan.make(run: latest, delivery: delivery)
+            let explanation = "Verified no side effects from interruption (\(evidence)); retrying step \(retryIndex + 1) (\(step.title)). \(continuation.explanation)"
+            self.evidenceNote = continuation.preservedSteps + continuation.invalidatedSteps
+            self.launch(
+                plan: latest.plan,
+                approval: approval,
+                index: retryIndex,
+                recovering: latest,
+                productionConfirmed: approval.productionConfirmed,
+                recoveryMode: .verifiedCleanRetry(evidence: evidence, explanation: explanation)
+            )
+
+        case .requireOwnerDecision(let reason, let outcome):
+            let isManaged = run.plan.feature != nil
+            let handoff = CockpitPauseHandoff(
+                stepID: step.id,
+                stepNumber: stepIndex + 1,
+                stepTitle: step.title,
+                cause: .reconciliationUnknown,
+                causeSummary: reason,
+                triedActions: [outcome.summary],
+                neededAction: "Inspect the reconciliation evidence and choose whether to continue from evidence or adjust the remaining plan.",
+                externalAuthorizationRequired: false,
+                recommendedActions: isManaged ? [.continueFromEvidence, .openPlanForReview, .endRun] : [.openPlanForReview, .endRun],
+                preservedPassedSteps: run.steps.filter { $0.status == .passed }.count
+            )
+            if let activeExec {
+                activeExec.setPauseHandoff(handoff)
+            } else {
+                let root = self.root
+                let runID = run.id
+                try? await Task.detached {
+                    var saved = try CockpitRunStore.load(runID, root: root)
+                    saved.setPauseHandoff(handoff)
+                    try CockpitRunStore.save(saved, root: root)
+                }.value
+                self.loadRuns()
+            }
+        }
     }
 
     /// The latest report of any running step is the run's current progress; it is saved with the step it comes from.
@@ -473,12 +1013,29 @@ final class CockpitSession: ObservableObject {
         try await execution.saveProgress(progress, stepID: stepID, planFingerprint: fingerprint)
     }
 
-    func applyRevision(at index: Int, reviewed: CockpitPlan, productionConfirmed: Bool) {
+    func applyRevision(at index: Int, reviewed: CockpitPlan, productionConfirmed: Bool,
+                       delegatedSubstitutions: Bool = false, blockersConfirmed: Bool = false) {
         guard !revisingExecution, let execution, execution.isActive,
               (try? preparedPlan(startingAt: index)) == reviewed,
-              let approval = CockpitApproval(plan: reviewed, productionConfirmed: productionConfirmed),
               let fingerprint = try? CockpitTemporalPlan(reviewed).fingerprint,
               pendingPlan == nil || pendingPlan == reviewed else { return }
+        let matching = matchingFeasibility(for: reviewed, startingAt: index, productionConfirmed: productionConfirmed)
+        if let matching, matching.isBlocked(startingAt: index, blockersConfirmed: blockersConfirmed) {
+            let first = matching.mandatoryBlockers.first
+            let detail = first.map { "\($0.missingPrerequisite): \($0.reason)" } ?? "Resolve the feasibility blockers before applying changes."
+            error = index > 0
+                ? "Cannot apply revision from step \(index + 1): \(detail) Resolve the blocker or confirm proceeding despite the disclosed blockers."
+                : "Cannot apply revision from step 1 while a mandatory blocker is unresolved: \(detail)"
+            return
+        }
+        guard let approval = CockpitApproval(plan: reviewed, productionConfirmed: productionConfirmed,
+                                             delegatedSubstitutions: delegatedSubstitutions,
+                                             feasibility: matching, startingStep: index,
+                                             blockersConfirmed: blockersConfirmed) else {
+            error = reviewed.approvalBlockers(productionConfirmed: productionConfirmed).first?.message
+                ?? "The revised plan could not be approved."
+            return
+        }
         if let blocker = execution.record?.revisionPrerequisiteBlocker(plan: reviewed, startingAt: index) {
             error = blocker
             return
@@ -510,10 +1067,11 @@ final class CockpitSession: ObservableObject {
 
     func cancelExecutionStartup() {
         executionTask?.cancel()
-        execution?.shutdown()
+        execution?.shutdown(appClosing: false)
     }
 
     func closeProject() {
+        closingProject = true
         persistDraft()
         CockpitAdmission.release(root: root, owner: self)
         PollingScheduler.app.stop(key: silenceKey)
@@ -579,6 +1137,7 @@ final class CockpitSession: ObservableObject {
             self.goal = selected.goal
             self.controls = selected.controls
             self.plan = selected
+            self.feasibilityReport = nil
             self.recoveryRun = run
             self.planNeedsRecheck = false
             self.screen = .plan
@@ -730,6 +1289,7 @@ final class CockpitSession: ObservableObject {
                 self?.plan = plan; self?.planNeedsRecheck = false; self?.refinement = ""; self?.busy = false
                 if feature != nil { self?.updateDraft { $0.preparation = .ready; $0.blocker = nil } }
                 self?.persistDraft()
+                self?.refreshFeasibility(startingAt: 0)
             } catch is CancellationError {
                 self?.busy = false
                 if feature != nil, self?.plan == nil { self?.updateDraft { $0.preparation = .blocked; $0.blocker = "Planning was cancelled." } }
@@ -811,6 +1371,7 @@ extension CockpitSession {
         cancel()
         draft = nil
         plan = nil
+        feasibilityReport = nil
         goal = ""
         controls = .newPlan
         startBlocker = nil
@@ -825,6 +1386,7 @@ extension CockpitSession {
         goal = target.goal
         controls = target.controls
         plan = target.plan
+        feasibilityReport = nil
         planNeedsRecheck = false
         error = nil
         startBlocker = nil
@@ -873,10 +1435,36 @@ extension CockpitSession {
     // MARK: Approve, then Start
 
     /// The person approved the exact plan on screen; it does not start (REQ-001).
-    func approveDraft(reviewed: CockpitPlan, productionConfirmed: Bool) {
-        guard draft != nil, !busy, (try? preparedPlan(startingAt: 0)) == reviewed,
-              let approval = CockpitApproval(plan: reviewed, productionConfirmed: productionConfirmed) else { return }
-        updateDraft { $0.approved = CockpitDraft.Approval(approval: approval, step: 0, productionConfirmed: productionConfirmed, plan: reviewed) }
+    func approveDraft(reviewed: CockpitPlan, productionConfirmed: Bool,
+                      delegatedSubstitutions: Bool = false, blockersConfirmed: Bool = false) {
+        guard draft != nil, !busy, (try? preparedPlan(startingAt: 0)) == reviewed else { return }
+        let matching = matchingFeasibility(for: reviewed, startingAt: 0, productionConfirmed: productionConfirmed)
+        if let matching, matching.isBlocked(startingAt: 0, blockersConfirmed: blockersConfirmed) {
+            let first = matching.mandatoryBlockers.first
+            let detail = first.map { "\($0.missingPrerequisite): \($0.reason)" } ?? "Resolve the mandatory pre-launch blockers before approving."
+            error = "Cannot approve while a mandatory blocker is unresolved: \(detail)"
+            return
+        }
+        guard let approval = CockpitApproval(plan: reviewed, productionConfirmed: productionConfirmed,
+                                             delegatedSubstitutions: delegatedSubstitutions,
+                                             feasibility: matching, startingStep: 0,
+                                             blockersConfirmed: blockersConfirmed) else {
+            error = reviewed.approvalBlockers(productionConfirmed: productionConfirmed).first?.message
+                ?? "The draft plan could not be approved."
+            return
+        }
+        error = nil
+        updateDraft {
+            $0.approved = CockpitDraft.Approval(
+                approval: approval,
+                step: 0,
+                productionConfirmed: productionConfirmed,
+                plan: reviewed,
+                delegatedSubstitutions: delegatedSubstitutions ? true : nil,
+                blockersConfirmed: blockersConfirmed ? true : nil,
+                disclosedBlockers: approval.disclosedBlockers.isEmpty ? nil : approval.disclosedBlockers
+            )
+        }
     }
 
     var draftApprovalHolds: Bool {
@@ -899,7 +1487,7 @@ extension CockpitSession {
             if let problem = Self.capabilityProblem(plan: approved.plan, agents: choices) {
                 self.startBlocker = problem; self.startingExecution = false; return
             }
-            let delivery = await CockpitDeliveryProbe.probe(root: root, branch: current.feature.branch)
+            let delivery = await CockpitDeliveryProbe.probe(root: root, branch: current.feature.branch, worktreePath: current.feature.worktreePath)
             let (index, skipped) = CockpitManagedRun.firstUnsupported(plan: approved.plan, results: [], managed: CockpitManagedState(), delivery: delivery)
             guard approved.plan.steps.indices.contains(index) else {
                 self.startBlocker = "Current evidence supports every step of this plan, so there is nothing to run."
@@ -915,6 +1503,9 @@ extension CockpitSession {
             self.launch(plan: approved.plan, approval: approved.approval, index: index, recovering: nil,
                         productionConfirmed: approved.productionConfirmed) { [weak self] runID in
                 guard let self else { return }
+                self.tasks.store(Task { [weak self] in
+                    await self?.recordObservedDelivery(delivery, on: self?.execution)
+                }, for: "observed-delivery:" + runID.uuidString)
                 if self.draft?.slug == slug { self.updateDraft { $0.runID = runID; $0.approved = nil } }
                 else if let index = self.drafts.firstIndex(where: { $0.slug == slug }) {
                     self.drafts[index].runID = runID; self.drafts[index].approved = nil
@@ -977,8 +1568,11 @@ extension CockpitSession {
             await execution?.updateManaged({ $0.delegates = [] }, event: "The processes of the earlier attempt have stopped.")
         }
         var head: String?
+        let worktreePath = execution?.record?.managed?.worktreePath ?? feature.worktreePath
         if kind.isExternalDelivery {
-            let delivery = await CockpitDeliveryProbe.probe(root: root, branch: feature.branch)
+            let delivery = await CockpitDeliveryProbe.probe(root: root, branch: feature.branch, worktreePath: worktreePath)
+            execution?.recordPreStepDelivery(delivery, forStep: step.id.uuidString)
+            await recordObservedDelivery(delivery, on: execution)
             head = delivery.head
             let managed = execution?.record?.managed ?? CockpitManagedState()
             switch CockpitManagedRun.support(for: step, feature: feature, results: [], managed: managed, delivery: delivery) {
@@ -998,7 +1592,9 @@ extension CockpitSession {
         let managed = execution?.record?.managed ?? CockpitManagedState()
         if kind.isPublishing {
             var revision = head
-            if revision == nil { revision = await CockpitDeliveryProbe.head(root: root) }
+            if revision == nil {
+                revision = await CockpitDeliveryProbe.head(root: root, branch: feature.branch, worktreePath: worktreePath)
+            }
             let blocking = managed.blockingFindings(at: revision)
             if !blocking.isEmpty {
                 await execution?.updateManaged({ _ in }, event: "\(step.title) is blocked by review findings: \(blocking.map(\.id).joined(separator: ", ")).")
@@ -1066,12 +1662,38 @@ extension CockpitSession {
         }, for: "decide")
     }
 
+    /// Formats observed worktree/branch/HEAD for the `.managed` event log (REQ-004 AC #1).
+    fileprivate static func observedDeliverySummary(_ delivery: CockpitDeliveryEvidence) -> String? {
+        var parts: [String] = []
+        if let path = delivery.checkoutPath, !path.isEmpty { parts.append("worktree \(path)") }
+        if let branch = delivery.currentBranch, !branch.isEmpty { parts.append("branch \(branch)") }
+        if let head = delivery.head, !head.isEmpty { parts.append("HEAD \(String(head.prefix(9)))") }
+        guard !parts.isEmpty else { return nil }
+        return "Observed " + parts.joined(separator: ", ") + "."
+    }
+
+    fileprivate func recordObservedDelivery(_ delivery: CockpitDeliveryEvidence, on execution: CockpitExecution?) async {
+        guard let execution else { return }
+        let prev = execution.record?.managed
+        let changed = prev?.worktreePath != delivery.checkoutPath
+            || prev?.observedBranch != delivery.currentBranch
+            || prev?.observedHead != delivery.head
+        let event = changed ? Self.observedDeliverySummary(delivery) : nil
+        await execution.updateManaged({ state in
+            if let path = delivery.checkoutPath, !path.isEmpty { state.worktreePath = path }
+            if let branch = delivery.currentBranch, !branch.isEmpty { state.observedBranch = branch }
+            if let head = delivery.head, !head.isEmpty { state.observedHead = head }
+        }, event: event)
+    }
+
     /// The person accepts the risk of one finding for the revision in the checkout, with a rationale (DEC-029, DEC-032).
     func acceptRisk(findingID: String, rationale: String) {
         guard let execution, execution.isActive else { return }
         let root = root
+        let branch = execution.record?.plan.feature?.branch
+        let worktreePath = execution.record?.managed?.worktreePath ?? execution.record?.plan.feature?.worktreePath
         tasks.store(Task { [weak self] in
-            let revision = await CockpitDeliveryProbe.head(root: root)
+            let revision = await CockpitDeliveryProbe.head(root: root, branch: branch, worktreePath: worktreePath)
             var state = execution.record?.managed ?? CockpitManagedState()
             do { try state.acceptRisk(findingID, rationale: rationale, revision: revision) }
             catch let failure as CockpitManagedState.AcceptanceFailure {
@@ -1113,18 +1735,25 @@ extension CockpitSession {
                 for _ in 0..<150 where execution.isActive { try? await Task.sleep(nanoseconds: 200_000_000) }
                 guard !execution.isActive else { self.startBlocker = "The run did not stop, so it cannot continue yet."; return }
             }
-            let latest = (try? await Task.detached { try CockpitRunStore.load(run.id, root: root) }.value) ?? run
+            var latest = (try? await Task.detached { try CockpitRunStore.load(run.id, root: root) }.value) ?? run
             guard let approval = latest.approval, approval.permits(latest.plan) else { self.startBlocker = "The run's approval no longer holds."; return }
-            let delivery = await CockpitDeliveryProbe.probe(root: root, branch: feature.branch)
-            // A review that passed while its group still ran is evidence too (REQ-006).
-            let (index, skipped) = CockpitManagedRun.firstUnsupported(plan: latest.plan, results: latest.allResults,
-                                                                       managed: latest.managed ?? CockpitManagedState(), delivery: delivery)
+            let worktreePath = latest.managed?.worktreePath ?? feature.worktreePath
+            let delivery = await CockpitDeliveryProbe.probe(root: root, branch: feature.branch, worktreePath: worktreePath)
+            latest.updateManaged({ state in
+                if let path = delivery.checkoutPath, !path.isEmpty { state.worktreePath = path }
+                if let branch = delivery.currentBranch, !branch.isEmpty { state.observedBranch = branch }
+                if let head = delivery.head, !head.isEmpty { state.observedHead = head }
+            }, event: Self.observedDeliverySummary(delivery))
+            let continuation = CockpitContinuationPlan.make(run: latest, delivery: delivery)
+            let index = continuation.continuationIndex
             guard latest.plan.steps.indices.contains(index) else {
                 self.startBlocker = "Current evidence supports every step of this run, so there is nothing left to run."
                 return
             }
-            self.evidenceNote = skipped
-            self.launch(plan: latest.plan, approval: approval, index: index, recovering: latest, productionConfirmed: false)
+            self.evidenceNote = continuation.preservedSteps + continuation.invalidatedSteps
+            self.launch(plan: latest.plan, approval: approval, index: index, recovering: latest,
+                        productionConfirmed: approval.productionConfirmed,
+                        recoveryMode: .managed(explanation: continuation.explanation))
         }, for: "continue-managed")
     }
 

@@ -19,56 +19,29 @@ struct CockpitManagedAttention: View {
     }
 
     var body: some View {
+        let canAct = live && session.execution?.state?.status == "paused"
         VStack(spacing: 8) {
-            if let delegates = run.managed?.delegates, !delegates.isEmpty { delegatesBanner(delegates) }
-            if live, phase == .needsYou, let step = failedStep { failedBanner(step) }
-            if phase == .interrupted || (!live && !phase.isFinished && phase != .running) { continueBanner }
+            if let delegates = run.managed?.delegates, !delegates.isEmpty, phase == .running { delegatesBanner(delegates) }
+            if let declined = declinedMandatoryStep, live, phase == .needsYou {
+                banner(icon: "xmark.octagon.fill", tint: palette.red, title: "Delivery is blocked by \(declined.title)",
+                       detail: "You declined it, and the project requires it for delivery.") {
+                    Button("Approve after all") { session.decide(stepID: declined.id, approved: true) }
+                    Button("Stop") { session.control("stop") }
+                }
+            } else if phase == .needsYou || phase == .interrupted || phase == .paused || (!live && !phase.isFinished && phase != .running) {
+                CockpitPauseHandoffCard(session: session, run: run, live: live, phase: phase, canAct: canAct,
+                                        liveNeededInput: live ? session.execution?.state?.neededInput : nil)
+            }
             if let blocker = session.startBlocker { banner(icon: "hand.raised.fill", tint: palette.orange, title: blocker) {} }
         }
     }
 
-    @ViewBuilder private func failedBanner(_ step: CockpitStep) -> some View {
-        let decision = run.managed?.decision(for: step.id)
-        let mandatory = step.doneItem.map { run.plan.feature?.mandatory.contains($0) ?? false } ?? false
-        let detail = run.steps.first { $0.stepID == step.id }?.detail ?? ""
-        if step.asksFirst == true, decision == nil {
-            banner(icon: "person.fill.questionmark", tint: palette.orange, title: "Waiting for your approval: \(step.title)",
-                   detail: "\(step.assignment)\n\nThe agent keeps its launch-profile permissions; Cockpit itself does nothing until you answer.") {
-                Button("Approve") { session.decide(stepID: step.id, approved: true) }.buttonStyle(.borderedProminent)
-                Button("Decline") { session.decide(stepID: step.id, approved: false) }
-            }
-        } else if decision?.approved == false, mandatory {
-            banner(icon: "xmark.octagon.fill", tint: palette.red, title: "Delivery is blocked by \(step.title)",
-                   detail: "You declined it, and the project requires it for delivery.") {
-                Button("Approve after all") { session.decide(stepID: step.id, approved: true) }
-                Button("Stop") { session.control("stop") }
-            }
-        } else if (step.kind ?? .work).isPublishing, !(run.managed?.findings ?? []).isEmpty, detail.contains("review findings") {
-            banner(icon: "exclamationmark.shield.fill", tint: palette.red, title: "\(step.title) is blocked by review findings", detail: detail) {
-                Button("Retry") { session.retryStep() }
-                Button("Fix and verify again") { session.continueManaged(run) }.disabled(session.continuingManaged)
-            }
-        } else {
-            banner(icon: "exclamationmark.circle.fill", tint: palette.red, title: "\(step.title) did not pass", detail: CockpitText.firstLine(detail)) {
-                if step.isPrerequisite {
-                    Button("Retry step") { session.retryStep() }.disabled(!(run.managed?.delegates ?? []).isEmpty)
-                }
-                Button("Continue from evidence") { session.continueManaged(run) }.disabled(session.continuingManaged)
-            }
-        }
-    }
-
-    private var continueBanner: some View {
-        let alive = !(run.managed?.delegates ?? []).isEmpty
-        let latest = run.steps.compactMap(\.progress).last ?? run.results.last?.progress
-        let evidence = latest.map { "Latest report: pass \($0.passNumber), \($0.activity)" + ($0.blockers.isEmpty ? "" : " — blockers: " + $0.blockers.joined(separator: "; ")) } ?? ""
-        return banner(icon: "arrow.uturn.forward.circle.fill", tint: palette.orange, title: "Continue this implementation run",
-                      detail: [run.waitingReason, evidence, "Cockpit reads the checkout and GitHub again and continues at the first step their evidence does not support; changes in the checkout are kept."]
-                        .filter { !$0.isEmpty }.joined(separator: "\n")) {
-            Button(session.continuingManaged ? "Checking evidence…" : "Continue") { session.continueManaged(run) }
-                .buttonStyle(.borderedProminent).disabled(alive || session.continuingManaged || session.execution?.isActive == true)
-            if !live, run.isUnfinished { Button("End run") { session.endRun(run) } }
-        }
+    private var declinedMandatoryStep: CockpitStep? {
+        guard let step = failedStep,
+              run.managed?.decision(for: step.id)?.approved == false,
+              let doneItem = step.doneItem,
+              run.plan.feature?.mandatory.contains(doneItem) == true else { return nil }
+        return step
     }
 
     private func delegatesBanner(_ delegates: [CockpitProcessRecord]) -> some View {
@@ -88,6 +61,219 @@ struct CockpitManagedAttention: View {
             Spacer(minLength: 8)
             HStack(spacing: 8) { actions() }.buttonStyle(.bordered).controlSize(.small)
         }.cockpitCard(outline: tint)
+    }
+}
+
+/// Structured, actionable pause handoff card shown whenever a run pauses and requires the owner (REQ-003).
+struct CockpitPauseHandoffCard: View {
+    @ObservedObject var session: CockpitSession
+    let run: CockpitRun
+    let live: Bool
+    let phase: CockpitRunPhase
+    let canAct: Bool
+    let liveNeededInput: String?
+    @Environment(\.palette) private var palette
+    @State private var failureResponse = ""
+    @FocusState private var failureResponseFocused: Bool
+
+    var body: some View {
+        let handoff = run.effectivePauseHandoff
+        let isManaged = run.plan.feature != nil
+        let aliveDelegates = run.managed?.delegates ?? []
+        let step = handoff.stepID.flatMap { id in run.plan.steps.first { $0.id == id } }
+        let isPrereq = step?.isPrerequisite == true
+        let tint = causeTint(handoff.cause)
+        let neededText = resolvedNeededAction(handoff)
+        let stepHeading = handoff.stepNumber.map { "Step \($0) — \(handoff.stepTitle)" } ?? handoff.stepTitle
+        let showComposer = handoff.recommendedActions.contains(.supplyInputAndRetry) && canAct
+
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: causeIcon(handoff.cause)).foregroundColor(tint)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        Text(stepHeading).uiFont(size: 12, weight: .semibold).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                        if isPrereq {
+                            CockpitChip(text: "Prerequisite", icon: "checkmark.shield", tint: palette.orange)
+                        }
+                    }
+                    if handoff.externalAuthorizationRequired {
+                        CockpitChip(text: "External authorization stays with the authorized person", icon: "lock.shield.fill", tint: palette.red)
+                    }
+                    Text(handoff.causeSummary)
+                        .uiFont(size: 12).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    Label("Completed work preserved: \(handoff.preservedPassedSteps) passed \(handoff.preservedPassedSteps == 1 ? "step" : "steps")",
+                          systemImage: "checkmark.circle")
+                        .uiFont(size: 11)
+                        .foregroundColor(handoff.preservedPassedSteps > 0 ? palette.green : palette.textDim)
+                    if !aliveDelegates.isEmpty {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Surviving background processes:").uiFont(size: 11, weight: .semibold).foregroundColor(palette.red)
+                            ForEach(aliveDelegates, id: \.pid) { proc in
+                                Text("• \(proc.command) (process \(proc.pid))").uiFont(size: 11).foregroundColor(palette.textDim)
+                            }
+                        }
+                    }
+                    if !handoff.triedActions.isEmpty {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("What Cockpit already tried").uiFont(size: 11, weight: .semibold).foregroundColor(palette.textDim)
+                            ForEach(Array(handoff.triedActions.enumerated()), id: \.offset) { _, action in
+                                HStack(alignment: .top, spacing: 6) {
+                                    Text("•").uiFont(size: 11).foregroundColor(palette.textDim)
+                                    Text(action).uiFont(size: 11).foregroundColor(palette.textDim)
+                                        .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                                }
+                            }
+                        }
+                    }
+                    neededBox(neededText, externalAuth: handoff.externalAuthorizationRequired, isPrereq: isPrereq)
+                }
+            }
+            if showComposer {
+                composerView
+                    .padding(.leading, 24)
+            }
+            actionRow(handoff: handoff, isManaged: isManaged, isPrereq: isPrereq, aliveDelegates: aliveDelegates, showComposer: showComposer)
+                .padding(.leading, 24)
+        }
+        .cockpitCard(outline: tint)
+    }
+
+    private func resolvedNeededAction(_ handoff: CockpitPauseHandoff) -> String {
+        if let liveNeeded = liveNeededInput?.trimmingCharacters(in: .whitespacesAndNewlines), !liveNeeded.isEmpty,
+           run.failedStepNeededInput == nil,
+           (handoff.cause == .needsInput || handoff.cause == .prerequisiteFailed) {
+            return liveNeeded
+        }
+        return handoff.neededAction
+    }
+
+    private func neededBox(_ text: String, externalAuth: Bool, isPrereq: Bool) -> some View {
+        let boxTint = externalAuth ? palette.red : palette.orange
+        return VStack(alignment: .leading, spacing: 3) {
+            Label("Needed to continue", systemImage: externalAuth ? "lock.shield" : "person.fill.questionmark")
+                .uiFont(size: 11, weight: .semibold).foregroundColor(boxTint)
+            Text(text).uiFont(size: 12).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            if isPrereq {
+                Text("Dependent steps remain paused until this prerequisite passes.")
+                    .uiFont(size: 10).foregroundColor(palette.textDim)
+            }
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 6).fill(boxTint.opacity(0.1)))
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(boxTint.opacity(0.35), lineWidth: 1))
+    }
+
+    private var composerView: some View {
+        DictationInput(text: $failureResponse, isFocused: { failureResponseFocused }, resetOn: run.id) { voice in
+            VStack(alignment: .leading, spacing: 4) {
+                ZStack(alignment: .topLeading) {
+                    TextEditor(text: $failureResponse).uiFont(size: 12).focused($failureResponseFocused).frame(height: 54)
+                        .accessibilityLabel("Response for failed step")
+                        .overlay(RoundedRectangle(cornerRadius: 4).stroke(palette.border))
+                        .overlay(alignment: .bottomTrailing) { voice.mic(compact: true).padding(6) }
+                    if failureResponse.isEmpty {
+                        Text("Respond with needed input, guidance, or a decision for the retry…")
+                            .uiFont(size: 11).foregroundColor(palette.textDim).padding(.horizontal, 6).padding(.vertical, 6)
+                            .allowsHitTesting(false)
+                    }
+                }
+                voice.status
+            }
+        }
+    }
+
+    private func actionRow(handoff: CockpitPauseHandoff, isManaged: Bool, isPrereq: Bool,
+                           aliveDelegates: [CockpitProcessRecord], showComposer: Bool) -> some View {
+        let actions = handoff.recommendedActions
+        let hasResponse = !failureResponse.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let canChooseOrdinaryRecovery = !isManaged && !live && (phase == .interrupted || actions.contains(.continueFromEvidence)) && (run.status == .paused || run.status == .stopped)
+        let isCurrentFailed = run.currentMembers.contains { run.steps[$0].status == .failed }
+        let canRetry = canAct && (isPrereq || isCurrentFailed)
+        return HStack(spacing: 8) {
+            if showComposer {
+                Button("Send & retry") {
+                    let text = failureResponse
+                    failureResponse = ""
+                    session.respondAndRetry(text)
+                }
+                .buttonStyle(.borderedProminent).controlSize(.small).disabled(!hasResponse)
+            }
+            if actions.contains(.stopDelegates), !aliveDelegates.isEmpty {
+                Button("Stop these processes") { session.stopDelegates(run) }
+                    .buttonStyle(.borderedProminent).controlSize(.small)
+            }
+            if actions.contains(.approveStep), live, let stepID = handoff.stepID {
+                Button("Approve") { session.decide(stepID: stepID, approved: true) }
+                    .buttonStyle(.borderedProminent).controlSize(.small)
+                Button("Decline") { session.decide(stepID: stepID, approved: false) }
+                    .buttonStyle(.bordered).controlSize(.small)
+            }
+            if actions.contains(.retryStep), canRetry {
+                Button(isPrereq ? "Retry prerequisite" : "Retry step") {
+                    if isManaged { session.retryStep() } else { session.control("retry") }
+                }
+                .buttonStyle(.bordered).controlSize(.small).disabled(!aliveDelegates.isEmpty)
+            }
+            if actions.contains(.resumeRun), canAct {
+                Button("Resume") { session.control("resume") }
+                    .buttonStyle(.borderedProminent).controlSize(.small)
+            }
+            if isManaged, actions.contains(.continueFromEvidence) {
+                Button(session.continuingManaged ? "Checking evidence…" : "Continue from evidence") { session.continueManaged(run) }
+                    .buttonStyle(.bordered).controlSize(.small)
+                    .disabled(!aliveDelegates.isEmpty || session.continuingManaged || (!live && session.execution?.isActive == true))
+            }
+            if canChooseOrdinaryRecovery {
+                Button("Choose how to continue") { session.prepareRecovery(run) }
+                    .buttonStyle(.borderedProminent).controlSize(.small)
+                    .disabled(session.loadingRecovery || session.execution?.isActive == true)
+                if run.pendingRevision != nil {
+                    Button("Review the pending plan") { session.prepareRecovery(run, usePending: true) }
+                        .buttonStyle(.bordered).controlSize(.small)
+                        .disabled(session.loadingRecovery || session.execution?.isActive == true)
+                }
+            }
+            if !isManaged, live, phase == .interrupted {
+                Text("Stop this run before choosing how to continue.")
+                    .uiFont(size: 11).foregroundColor(palette.textDim)
+            }
+            if actions.contains(.openPlanForReview) {
+                Button("Open remaining plan") { session.openPlanForRun(run) }
+                    .buttonStyle(.bordered).controlSize(.small)
+            }
+            if !live, run.isUnfinished, (actions.contains(.endRun) || phase.needsAttention) {
+                Button("End run") { session.endRun(run) }
+                    .buttonStyle(.bordered).controlSize(.small)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func causeTint(_ cause: CockpitPauseHandoff.Cause) -> Color {
+        switch cause {
+        case .externalAuthorization, .controlBlocked, .delegatesRunning, .prerequisiteFailed:
+            return palette.red
+        case .needsInput, .needsApproval, .planChangeNeeded, .disclosedBlocker,
+             .reconciliationUnknown, .appRestarted, .limitReached, .pausedByUser:
+            return palette.orange
+        }
+    }
+
+    private func causeIcon(_ cause: CockpitPauseHandoff.Cause) -> String {
+        switch cause {
+        case .needsInput: return "person.fill.questionmark"
+        case .needsApproval: return "hand.raised.fill"
+        case .externalAuthorization: return "lock.shield.fill"
+        case .controlBlocked: return "exclamationmark.shield.fill"
+        case .planChangeNeeded, .disclosedBlocker: return "exclamationmark.triangle.fill"
+        case .reconciliationUnknown, .appRestarted: return "bolt.circle.fill"
+        case .limitReached: return "hourglass"
+        case .delegatesRunning: return "person.2.badge.gearshape.fill"
+        case .prerequisiteFailed: return "exclamationmark.circle.fill"
+        case .pausedByUser: return "pause.circle.fill"
+        }
     }
 }
 

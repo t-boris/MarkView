@@ -23,9 +23,20 @@ enum ProjectToolRunner {
             }
             criteria.append(CockpitCriterionResult(criterion: criterion, met: met, evidence: evidence))
         }
+        let resolvedFailures: [String]?
+        if let rawResolved = args["resolvedFailures"] {
+            guard let list = rawResolved as? [String] else {
+                return .error("resolvedFailures must be a list of strings.")
+            }
+            let cleaned = list.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            resolvedFailures = cleaned.isEmpty ? nil : cleaned
+        } else {
+            resolvedFailures = nil
+        }
         let progress = CockpitProgress(passNumber: pass, activity: args["activity"] as? String ?? "", scenarioCoverage: coverage,
                                        bugs: bugs, fixes: fixes, latestChange: args["latestChange"] as? String ?? "",
-                                       blockers: blockers, buildLogPath: args["buildLogPath"] as? String, criteriaResults: criteria)
+                                       blockers: blockers, buildLogPath: args["buildLogPath"] as? String,
+                                       criteriaResults: criteria, resolvedFailures: resolvedFailures)
         guard await CockpitAgentRegistry.report(root: root, token: ticket, progress: progress) else {
             return .error("The ticket or progress is invalid, expired, belongs to another project, or could not be saved.")
         }

@@ -8,8 +8,6 @@ struct CockpitRunScreen: View {
     let runID: UUID?
     @State private var tab: Tab = .timeline
     @State private var selectedStepID: String?
-    @State private var failureResponse = ""
-    @FocusState private var failureResponseFocused: Bool
 
     enum Tab: String, CaseIterable, Identifiable {
         case timeline = "Timeline", steps = "Steps", questions = "Questions", findings = "Findings"
@@ -35,6 +33,9 @@ struct CockpitRunScreen: View {
                         attention(run, now: context.date)
                         cockpit(run, now: context.date)
                         if run.plan.feature != nil { CockpitDeliveryCard(run: run) }
+                        if let substitutions = run.substitutions, !substitutions.isEmpty {
+                            delegatedSubstitutionsCard(substitutions)
+                        }
                         tabs(run)
                     }.padding(20).frame(maxWidth: 1000, alignment: .leading).frame(maxWidth: .infinity)
                 }
@@ -107,15 +108,14 @@ struct CockpitRunScreen: View {
                 CockpitManagedAttention(session: session, run: run, live: activeNow, phase: phase)
             } else {
                 if let blocker = session.startBlocker, !activeNow { banner(icon: "hand.raised.fill", tint: palette.orange, title: blocker) {} }
-                if phase == .needsYou { failedStepBanner(run) }
-                if phase == .interrupted { interruptedBanner(run) }
-                if phase == .paused {
-                    banner(icon: "pause.circle.fill", tint: palette.orange, title: "The run is paused", detail: run.waitingReason) {
-                        retryButton(run)
-                        Button("Open Plan") { session.openPlanForRun(run) }
-                        endButton(run)
-                    }
+                if phase == .needsYou || phase == .interrupted || phase == .paused {
+                    CockpitPauseHandoffCard(session: session, run: run, live: activeNow, phase: phase,
+                                            canAct: activeNow && execution?.state?.status == "paused",
+                                            liveNeededInput: isLive ? execution?.state?.neededInput : nil)
                 }
+            }
+            if let explanation = run.continuationExplanation?.trimmingCharacters(in: .whitespacesAndNewlines), !explanation.isEmpty {
+                banner(icon: "arrow.uturn.forward.circle", tint: palette.blue, title: "Continuation point", detail: explanation) {}
             }
             if activeNow, phase == .running, let quiet = run.quietSeconds(now: now, activity: execution?.lastSignal, stepActivity: execution?.stepActivity ?? [:]),
                run.isSilent(now: now, activity: execution?.lastSignal, stepActivity: execution?.stepActivity ?? [:]) {
@@ -146,134 +146,83 @@ struct CockpitRunScreen: View {
         }.cockpitCard(outline: tint)
     }
 
-    private func failedStepBanner(_ run: CockpitRun) -> some View {
-        // In a group, the first member that failed.
-        let index = run.currentMembers.first { run.steps[$0].status == .failed } ?? run.currentIndex
-        let step = index.flatMap { run.plan.steps.indices.contains($0) ? run.plan.steps[$0] : nil }
-        let isPrereq = step?.isPrerequisite == true
-        let liveNeeded = isLive ? execution?.state?.neededInput?.trimmingCharacters(in: .whitespacesAndNewlines) : nil
-        let needed = (liveNeeded?.isEmpty == false ? liveNeeded : nil) ?? run.failedStepNeededInput
-        let canAct = activeNow && execution?.state?.status == "paused"
-        let hasResponse = !failureResponse.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return VStack(alignment: .leading, spacing: 10) {
+    @ViewBuilder private func outcomeBanner(_ run: CockpitRun) -> some View {
+        let verdict = run.completionVerdict
+        switch verdict.status {
+        case .succeeded:
+            let detail = successOutcomeNotes(verdict)
+            banner(icon: "checkmark.seal.fill", tint: palette.green, title: verdict.summary, detail: detail) {}
+        case .failed, .incomplete:
+            let tint = verdict.status == .failed ? palette.red : palette.orange
+            let icon = verdict.status == .failed ? "xmark.octagon.fill" : "exclamationmark.triangle.fill"
             HStack(alignment: .top, spacing: 10) {
-                Image(systemName: "exclamationmark.circle.fill").foregroundColor(palette.red)
+                Image(systemName: icon).foregroundColor(tint)
                 VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 8) {
-                        Text("A step failed").uiFont(size: 12, weight: .semibold).textSelection(.enabled)
-                        if let index, let step {
-                            Text("Step \(index + 1) of \(run.plan.steps.count) · \(step.title)")
-                                .uiFont(size: 11, weight: .medium).foregroundColor(palette.textDim).lineLimit(1)
-                        }
-                        if isPrereq { CockpitChip(text: "Prerequisite", icon: "checkmark.shield", tint: palette.orange) }
-                    }
-                    if let needed {
+                    Text(verdict.summary).uiFont(size: 12, weight: .semibold).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    if !verdict.remainingItems.isEmpty {
                         VStack(alignment: .leading, spacing: 2) {
-                            Label("Input or decision needed", systemImage: "person.fill.questionmark")
-                                .uiFont(size: 11, weight: .semibold).foregroundColor(palette.orange)
-                            Text(needed).uiFont(size: 12).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                        }
-                        .padding(8)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: 6).fill(palette.orange.opacity(0.1)))
-                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(palette.orange.opacity(0.35), lineWidth: 1))
-                    }
-                    if !run.waitingReason.isEmpty {
-                        Text(run.waitingReason).uiFont(size: 11).foregroundColor(palette.textDim)
-                            .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                    }
-                    if isPrereq {
-                        Text("Dependent steps remain paused until this prerequisite passes.")
-                            .uiFont(size: 10).foregroundColor(palette.textDim)
-                    }
-                }
-            }
-            if canAct {
-                VStack(alignment: .leading, spacing: 6) {
-                    DictationInput(text: $failureResponse, isFocused: { failureResponseFocused }, resetOn: run.id) { voice in
-                        VStack(alignment: .leading, spacing: 4) {
-                            ZStack(alignment: .topLeading) {
-                                TextEditor(text: $failureResponse).uiFont(size: 12).focused($failureResponseFocused).frame(height: 54)
-                                    .accessibilityLabel("Response for failed step")
-                                    .overlay(RoundedRectangle(cornerRadius: 4).stroke(palette.border))
-                                    .overlay(alignment: .bottomTrailing) { voice.mic(compact: true).padding(6) }
-                                if failureResponse.isEmpty {
-                                    Text("Respond with needed input, guidance, or a decision for the retry…")
-                                        .uiFont(size: 11).foregroundColor(palette.textDim).padding(.horizontal, 6).padding(.vertical, 6)
-                                        .allowsHitTesting(false)
+                            ForEach(Array(verdict.remainingItems.enumerated()), id: \.offset) { _, item in
+                                HStack(alignment: .top, spacing: 6) {
+                                    Text("•").uiFont(size: 11).foregroundColor(tint)
+                                    Text(item).uiFont(size: 11).foregroundColor(palette.textDim)
+                                        .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                                 }
                             }
-                            voice.status
                         }
                     }
-                    HStack(spacing: 8) {
-                        Button("Send & retry") {
-                            let text = failureResponse
-                            failureResponse = ""
-                            session.respondAndRetry(text)
-                        }
-                        .buttonStyle(.borderedProminent).controlSize(.small).disabled(!hasResponse)
-                        retryButton(run).buttonStyle(.bordered).controlSize(.small)
-                        Button("Open Plan") { session.openPlanForRun(run) }.buttonStyle(.bordered).controlSize(.small)
-                        Spacer(minLength: 0)
+                }
+                Spacer(minLength: 0)
+            }.cockpitCard(outline: tint)
+        }
+    }
+
+    private func successOutcomeNotes(_ verdict: CockpitCompletionVerdict) -> String {
+        var notes: [String] = []
+        if !verdict.resolvedFailures.isEmpty {
+            let items = verdict.resolvedFailures.map { failure -> String in
+                let prefix = failure.stepNumber.map { "Step \($0) (\(failure.stepTitle))" } ?? failure.stepTitle
+                let ev = failure.resolutionEvidence.map { " — \($0)" } ?? ""
+                return "\(prefix)\(ev)"
+            }
+            notes.append("Recovered & verified failures: " + items.joined(separator: "; "))
+        }
+        if verdict.delegatedSubstitutionCount > 0 {
+            let count = verdict.delegatedSubstitutionCount
+            notes.append("\(count) delegated \(count == 1 ? "substitution" : "substitutions") applied within approved limits.")
+        }
+        return notes.joined(separator: "\n")
+    }
+
+    /// Audit trail of equivalent step substitutions applied automatically under explicit plan-approval delegation (REQ-002, REQ-004).
+    private func delegatedSubstitutionsCard(_ substitutions: [CockpitSubstitutionRecord]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            CockpitSectionTitle(
+                title: "Delegated substitutions (\(substitutions.count))",
+                detail: "Equivalent remaining-step substitutions applied within the approved goal, criteria, permissions, and limits."
+            )
+            ForEach(substitutions) { sub in
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.triangle.swap").foregroundColor(palette.purple)
+                        Text("Applied from step \(sub.fromStepIndex + 1)").uiFont(size: 12, weight: .semibold)
+                        Spacer()
+                        Text(CockpitFormat.moment(sub.at)).uiFont(size: 10).foregroundColor(palette.textDim)
                     }
-                }
-                .padding(.leading, 24)
-            } else {
-                HStack(spacing: 8) {
-                    Button("Open Plan") { session.openPlanForRun(run) }
-                    endButton(run)
-                }
-                .buttonStyle(.bordered).controlSize(.small).padding(.leading, 24)
+                    if !sub.replacedStepTitles.isEmpty {
+                        Text("Replaced: " + sub.replacedStepTitles.joined(separator: ", "))
+                            .uiFont(size: 11).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    }
+                    if !sub.newStepTitles.isEmpty {
+                        Text("Replaced with: " + sub.newStepTitles.joined(separator: ", "))
+                            .uiFont(size: 11).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    }
+                    Text("Reason: \(sub.reason)")
+                        .uiFont(size: 11).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    Text("Evidence: \(sub.evidence)")
+                        .uiFont(size: 11).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                }.cockpitCard(padding: 10)
             }
-        }
-        .cockpitCard(outline: palette.red)
-    }
-
-    @ViewBuilder private func retryButton(_ run: CockpitRun) -> some View {
-        if activeNow, let state = execution?.state, state.status == "paused", run.plan.steps.indices.contains(state.current) {
-            let isPrereq = run.plan.steps[state.current].isPrerequisite
-            let isFailed = run.steps.indices.contains(state.current) && run.steps[state.current].status == .failed
-            if isPrereq || isFailed {
-                Button(isPrereq ? "Retry prerequisite" : "Retry step") { session.control("retry") }
-            }
-        }
-    }
-
-    /// A saved run that no longer runs anywhere still holds the project until it is ended (REQ-001).
-    @ViewBuilder private func endButton(_ run: CockpitRun) -> some View {
-        if !activeNow, run.isUnfinished { Button("End run") { session.endRun(run) } }
-    }
-
-    private func interruptedBanner(_ run: CockpitRun) -> some View {
-        let canContinue = !activeNow && (run.status == .paused || run.status == .stopped)
-        return banner(icon: "bolt.circle.fill", tint: palette.orange, title: "A step was interrupted; its effects may be incomplete",
-                      detail: activeNow ? "Stop this run before choosing how to continue." : "Choose a step to continue from. Separately detached background processes may still be running.") {
-            if canContinue {
-                Button("Choose how to continue") { session.prepareRecovery(run) }.disabled(session.loadingRecovery || session.execution?.isActive == true)
-                if run.pendingRevision != nil { Button("Review the pending plan") { session.prepareRecovery(run, usePending: true) }.disabled(session.loadingRecovery || session.execution?.isActive == true) }
-                endButton(run)
-            }
-        }
-    }
-
-    @ViewBuilder private func outcomeBanner(_ run: CockpitRun) -> some View {
-        let progress = run.results.last?.progress
-        let outcome = CockpitOutcome.evaluate(criteria: run.plan.successCriteria, progress: progress)
-        let failed = run.failedStepTitles
-        // A run that went on past failed steps is never called a success (BUG-130).
-        if !failed.isEmpty {
-            banner(icon: "exclamationmark.triangle.fill", tint: palette.orange,
-                   title: "Finished with \(failed.count) failed \(failed.count == 1 ? "step" : "steps"): " + failed.joined(separator: "; ")) {}
-        } else if run.plan.feature != nil, outcome == .success, !CockpitManagedRun.deliveryComplete(run) {
-            banner(icon: "exclamationmark.triangle.fill", tint: palette.orange, title: "Finished, but delivery is incomplete: see Delivery") {}
-        } else {
-        switch outcome {
-        case .success: banner(icon: "checkmark.seal.fill", tint: palette.green, title: "Success against the stated criteria") {}
-        case .blocked: banner(icon: "exclamationmark.triangle.fill", tint: palette.orange, title: "Finished with remaining blockers") {}
-        case .unverified: banner(icon: "questionmark.circle.fill", tint: palette.orange, title: "Finished, but the success criteria lack complete evidence") {}
-        }
-        }
+        }.cockpitCard(outline: palette.purple)
     }
 
     // MARK: Cockpit
@@ -330,7 +279,8 @@ struct CockpitRunScreen: View {
             ForEach(Array(run.plan.steps.enumerated()), id: \.element.id) { index, plan in
                 let record = run.steps.indices.contains(index) ? run.steps[index] : nil
                 // A member that ended before the rest of its group shows its result at once.
-                let result = run.allResults.last { $0.stepID == plan.id }
+                let attempts = run.allResults.filter { $0.stepID == plan.id }
+                let result = attempts.last
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 8) {
                         Image(systemName: (record?.status ?? .waiting).icon).foregroundColor((record?.status ?? .waiting).tint(palette))
@@ -347,11 +297,53 @@ struct CockpitRunScreen: View {
                         Text("\(result.passed ? "Passed" : "Failed"): \(result.detail)").uiFont(size: 12).textSelection(.enabled)
                         if let scenario = result.scenarioID, let id = result.qaRunID { qaButton(scenario, id) }
                     }
+                    if attempts.count > 1 {
+                        stepAttemptHistory(attempts)
+                    }
                     if let progress = record?.progress ?? result?.progress { progressBody(progress) }
                 }
                 .cockpitCard(outline: selectedStepID == plan.id.uuidString ? palette.accent : nil)
             }
         }
+    }
+
+    private func stepAttemptHistory(_ attempts: [CockpitRun.StepResult]) -> some View {
+        let labeled: [(label: String, detail: String, icon: String, tint: Color)] = {
+            var mainAttempt = 0
+            return attempts.map { entry in
+                let label: String
+                if let rec = entry.recoveryAttempt {
+                    label = "Recovery attempt \(rec) (\(entry.passed ? "passed" : "failed"))"
+                } else if entry.interrupted == true {
+                    label = "Interrupted attempt"
+                } else {
+                    mainAttempt += 1
+                    let cont = entry.continuedAfterFailure == true ? " · continued" : ""
+                    label = "Attempt \(mainAttempt) (\(entry.passed ? "passed" : "failed"))\(cont)"
+                }
+                let icon = entry.interrupted == true ? "bolt.circle.fill" : (entry.passed ? "checkmark.circle.fill" : "xmark.circle.fill")
+                let tint = entry.interrupted == true ? palette.orange : (entry.passed ? palette.green : palette.red)
+                return (label: label, detail: CockpitText.firstLine(entry.detail), icon: icon, tint: tint)
+            }
+        }()
+        return VStack(alignment: .leading, spacing: 4) {
+            Divider()
+            Text("Attempt & recovery history (\(attempts.count))")
+                .uiFont(size: 11, weight: .semibold).foregroundColor(palette.textDim)
+            ForEach(Array(labeled.enumerated()), id: \.offset) { _, item in
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: item.icon).foregroundColor(item.tint).frame(width: 14)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(item.label).uiFont(size: 11, weight: .medium)
+                        if !item.detail.isEmpty {
+                            Text(item.detail).uiFont(size: 11).foregroundColor(palette.textDim)
+                                .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.top, 2)
     }
 
     private func questionsTab(_ run: CockpitRun) -> some View {

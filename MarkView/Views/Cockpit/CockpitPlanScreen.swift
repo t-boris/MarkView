@@ -10,8 +10,12 @@ struct CockpitPlanScreen: View {
     @State private var approving = false
     @State private var reviewedPlan: CockpitPlan?
     @State private var productionConfirmed = false
+    @State private var delegatedSubstitutions = false
+    @State private var blockersConfirmed = false
     @State private var reviewedStep = 0
     @State private var reviewedProduction = false
+    @State private var reviewedDelegatedSubstitutions = false
+    @State private var reviewedBlockersConfirmed = false
     @State private var reviewingRevision = false
     @State private var reviewingRecovery = false
     @State private var expandedID: UUID?
@@ -39,30 +43,57 @@ struct CockpitPlanScreen: View {
         .onAppear {
             if session.plan != nil { showControls = false }
             applyPreferredStartStep()
+            triggerFeasibilityRefresh()
         }
         .onChange(of: session.preferredStartStep) { _ in applyPreferredStartStep() }
-        .onChange(of: session.plan?.id) { id in if id != nil { showControls = false } }
+        .onChange(of: session.plan?.id) { id in
+            if id != nil { showControls = false }
+            delegatedSubstitutions = false
+            blockersConfirmed = false
+        }
         .onChange(of: session.plan?.steps.count) { count in
             guard let count, session.recoveryRun == nil else { return }
             if count == 0 { startingStep = 0 }
             else if startingStep >= count { startingStep = count - 1 }
         }
         .onChange(of: session.goal) { _ in session.goalOrControlsChanged() }
-        .onChange(of: session.controls) { _ in session.goalOrControlsChanged() }
+        .onChange(of: session.controls) { _ in
+            session.goalOrControlsChanged()
+            blockersConfirmed = false
+            triggerFeasibilityRefresh()
+        }
         .onChange(of: session.recoveryRun?.id) { id in if id != nil { startingStep = -1 } }
-        .onChange(of: session.qaTargets) { _ in productionConfirmed = false }
-        .onChange(of: startingStep) { _ in productionConfirmed = false }
+        .onChange(of: session.qaTargets) { _ in
+            productionConfirmed = false
+            triggerFeasibilityRefresh()
+        }
+        .onChange(of: productionConfirmed) { _ in triggerFeasibilityRefresh() }
+        .onChange(of: session.agents) { _ in triggerFeasibilityRefresh() }
+        .onChange(of: startingStep) { _ in
+            productionConfirmed = false
+            blockersConfirmed = false
+            triggerFeasibilityRefresh()
+        }
         .onChange(of: session.plan) { plan in
             productionConfirmed = false
+            blockersConfirmed = false
             // A run starts at a group's first member, never inside it (REQ-002).
             if let plan, startingStep > 0 { startingStep = plan.group(containing: startingStep).lowerBound }
+            triggerFeasibilityRefresh()
         }
         .alert(reviewingRevision ? "Approve these changes?" : "Approve this plan?", isPresented: $approving) {
             Button(reviewingRevision ? "Approve changes" : (session.draft != nil ? "Approve" : "Approve and start")) {
                 if let reviewedPlan, (try? session.preparedPlan(startingAt: reviewedStep)) == reviewedPlan {
-                    if reviewingRevision { session.applyRevision(at: reviewedStep, reviewed: reviewedPlan, productionConfirmed: reviewedProduction) }
-                    else if session.draft != nil { session.approveDraft(reviewed: reviewedPlan, productionConfirmed: reviewedProduction) }
-                    else { session.start(at: reviewedStep, reviewed: reviewedPlan, productionConfirmed: reviewedProduction) }
+                    if reviewingRevision {
+                        session.applyRevision(at: reviewedStep, reviewed: reviewedPlan, productionConfirmed: reviewedProduction,
+                                              delegatedSubstitutions: reviewedDelegatedSubstitutions, blockersConfirmed: reviewedBlockersConfirmed)
+                    } else if session.draft != nil {
+                        session.approveDraft(reviewed: reviewedPlan, productionConfirmed: reviewedProduction,
+                                             delegatedSubstitutions: reviewedDelegatedSubstitutions, blockersConfirmed: reviewedBlockersConfirmed)
+                    } else {
+                        session.start(at: reviewedStep, reviewed: reviewedPlan, productionConfirmed: reviewedProduction,
+                                      delegatedSubstitutions: reviewedDelegatedSubstitutions, blockersConfirmed: reviewedBlockersConfirmed)
+                    }
                 }
                 reviewedPlan = nil
             }
@@ -98,11 +129,20 @@ struct CockpitPlanScreen: View {
 
     private func stateChip(_ plan: CockpitPlan) -> some View {
         let count = blockers(plan).blockers.count
+        let feasibility = session.feasibilityReport
+        let effectiveStart = session.draft != nil ? 0 : max(0, startingStep)
+        let feasibilityBlocked = feasibility?.isBlocked(startingAt: effectiveStart, blockersConfirmed: session.draft != nil ? false : blockersConfirmed) ?? false
+        let mandatoryCount = feasibility?.mandatoryBlockers.count ?? 0
         return Group {
             if session.planNeedsRecheck { CockpitChip(text: "Goal or controls changed", icon: "exclamationmark.triangle.fill", tint: palette.orange) }
-            else if count == 0 { CockpitChip(text: "Ready to approve", icon: "checkmark.circle.fill", tint: palette.green) }
-            else { CockpitChip(text: "\(count) to fix", icon: "exclamationmark.triangle.fill", tint: palette.orange) }
+            else if count > 0 { CockpitChip(text: "\(count) to fix", icon: "exclamationmark.triangle.fill", tint: palette.orange) }
+            else if feasibilityBlocked { CockpitChip(text: "\(mandatoryCount) blocked", icon: "xmark.octagon.fill", tint: palette.red) }
+            else { CockpitChip(text: "Ready to approve", icon: "checkmark.circle.fill", tint: palette.green) }
         }
+    }
+
+    private func triggerFeasibilityRefresh() {
+        session.refreshFeasibility(startingAt: max(0, startingStep), productionConfirmed: productionConfirmed)
     }
 
     private func summary(_ plan: CockpitPlan) -> String {
@@ -360,11 +400,12 @@ struct CockpitPlanScreen: View {
                 Spacer(minLength: 0)
             }.cockpitCard(outline: palette.orange)
         }
+        feasibilityCard
         VStack(alignment: .leading, spacing: 0) {
             CockpitSectionTitle(title: "Steps", detail: "Open a step to edit it. Changing a step, its agent or its model changes what you approve.").padding(.bottom, 10)
             ForEach(Array(plan.steps.enumerated()), id: \.element.id) { index, step in
                 CockpitStepCard(session: session, plan: plan, index: index,
-                                problems: state.blockers.filter { $0.stepID == step.id }.map(\.message), expandedID: $expandedID)
+                                problems: stepProblems(for: step.id, structural: state.blockers), expandedID: $expandedID)
             }
             Button { addStep(plan) } label: { Label("Add a step", systemImage: "plus.circle.fill") }
                 .buttonStyle(.plain).foregroundColor(palette.accent).uiFont(size: 12).padding(.top, 8).padding(.leading, 36)
@@ -387,6 +428,124 @@ struct CockpitPlanScreen: View {
         }
         refineCard
         approvalBar(plan, state: state)
+    }
+
+    private func stepProblems(for stepID: UUID, structural: [CockpitPlan.Blocker]) -> [String] {
+        var result = structural.filter { $0.stepID == stepID }.map(\.message)
+        for issue in session.feasibilityReport?.blockers(for: stepID) ?? [] {
+            let line = "\(issue.missingPrerequisite): \(issue.reason)"
+            if !result.contains(line) { result.append(line) }
+        }
+        return result
+    }
+
+    /// Pre-launch feasibility summary showing mandatory blockers, non-blocking advisories, and unverified earlier steps (REQ-001, DEC-031).
+    @ViewBuilder private var feasibilityCard: some View {
+        let report = session.feasibilityReport
+        let blockers = report?.mandatoryBlockers ?? []
+        let advisories = report?.advisories ?? []
+        let skippedEarlier = startingStep > 0
+        if !blockers.isEmpty || !advisories.isEmpty || skippedEarlier {
+            let outline: Color = !blockers.isEmpty ? palette.red : (!advisories.isEmpty ? palette.orange : palette.blue)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    CockpitSectionTitle(
+                        title: "Pre-launch feasibility",
+                        detail: !blockers.isEmpty
+                            ? "Checked against the launch profile, target workspace, effective controls, and declared prerequisites."
+                            : "Non-blocking notes for unattended execution."
+                    )
+                    Spacer(minLength: 8)
+                    if !blockers.isEmpty {
+                        CockpitChip(text: "\(blockers.count) mandatory \(blockers.count == 1 ? "blocker" : "blockers")", icon: "xmark.octagon.fill", tint: palette.red)
+                    }
+                }
+                if skippedEarlier {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "info.circle.fill").foregroundColor(palette.blue)
+                        Text(startingStep == 1
+                             ? "Starting from step 2: step 1 and its prerequisites remain unverified."
+                             : "Starting from step \(startingStep + 1): earlier steps (1–\(startingStep)) and their prerequisites remain unverified.")
+                            .uiFont(size: 11).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                if !blockers.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(blockers) { issue in
+                            feasibilityIssueRow(issue, blocking: true)
+                        }
+                    }
+                }
+                if !advisories.isEmpty {
+                    if !blockers.isEmpty || skippedEarlier { Divider() }
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Advisories (non-blocking)").uiFont(size: 11, weight: .semibold).foregroundColor(palette.textDim)
+                        ForEach(advisories) { issue in
+                            feasibilityIssueRow(issue, blocking: false)
+                        }
+                    }
+                }
+            }.cockpitCard(outline: outline)
+        }
+    }
+
+    private func feasibilityIssueRow(_ issue: CockpitFeasibilityIssue, blocking: Bool) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: blocking ? "xmark.octagon.fill" : "info.circle")
+                .foregroundColor(blocking ? palette.red : palette.orange)
+                .frame(width: 16)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(issue.stepTitle ?? issue.outcome)
+                    .uiFont(size: 12, weight: .semibold)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                if issue.stepTitle != nil, !issue.outcome.isEmpty, issue.outcome != issue.stepTitle {
+                    Text("Outcome: \(issue.outcome)")
+                        .uiFont(size: 11).foregroundColor(palette.textDim)
+                        .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                }
+                Text("Missing prerequisite: \(issue.missingPrerequisite)")
+                    .uiFont(size: 11, weight: .medium)
+                    .foregroundColor(blocking ? palette.red : palette.orange)
+                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                Text(issue.reason)
+                    .uiFont(size: 11).foregroundColor(palette.textDim)
+                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                if let alternative = issue.alternative, !alternative.isEmpty {
+                    Text("Permitted alternative: \(alternative)")
+                        .uiFont(size: 11).foregroundColor(palette.blue)
+                        .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    /// Explicit advance delegation of equivalent step substitutions with scope and hard limits always visible (REQ-001, DEC-027).
+    private func substitutionDelegationSection(disabled: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle("Allow equivalent substitutions of remaining steps", isOn: $delegatedSubstitutions)
+                .toggleStyle(.checkbox)
+                .uiFont(size: 12, weight: .medium)
+                .disabled(disabled)
+            Text(CockpitSubstitutionDelegation.scopeSummary)
+                .uiFont(size: 11).foregroundColor(palette.textDim)
+                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(CockpitSubstitutionDelegation.limitsSummary, id: \.self) { limit in
+                    HStack(alignment: .top, spacing: 5) {
+                        Text("•").uiFont(size: 10).foregroundColor(palette.textDim)
+                        Text(limit).uiFont(size: 10).foregroundColor(palette.textDim)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            .padding(.leading, 4)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 6).fill(palette.bgActive.opacity(0.45)))
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(palette.border, lineWidth: 1))
     }
 
     private var recheckBanner: some View {
@@ -492,12 +651,24 @@ struct CockpitPlanScreen: View {
     @ViewBuilder private func draftApprovalBar(_ plan: CockpitPlan, state: (prepared: CockpitPlan?, blockers: [CockpitPlan.Blocker], reason: String?)) -> some View {
         let general = state.blockers.filter { $0.stepID == nil }
         let approved = session.draftApprovalHolds
-        let canApprove = state.prepared.flatMap { CockpitApproval(plan: $0, productionConfirmed: productionConfirmed) } != nil
+        let feasibility = session.feasibilityReport
+        let feasibilityBlocked = feasibility?.isBlocked(startingAt: 0, blockersConfirmed: false) ?? false
+        let canApprove = state.prepared.flatMap {
+            CockpitApproval(plan: $0, productionConfirmed: productionConfirmed,
+                            delegatedSubstitutions: delegatedSubstitutions,
+                            feasibility: feasibility, startingStep: 0, blockersConfirmed: false)
+        } != nil
+            && !feasibilityBlocked
             && !session.busy && !session.planNeedsRecheck && !approved
         VStack(alignment: .leading, spacing: 10) {
             ForEach(general, id: \.message) { Label($0.message, systemImage: "exclamationmark.triangle.fill").uiFont(size: 12).foregroundColor(palette.orange) }
+            if feasibility?.hasMandatoryBlockers == true {
+                Label("Resolve every mandatory blocker before starting unattended from step 1.", systemImage: "xmark.octagon.fill")
+                    .uiFont(size: 12, weight: .semibold).foregroundColor(palette.red)
+            }
             if session.planNeedsRecheck { Label("Re-check the steps against the new goal or controls first.", systemImage: "arrow.triangle.2.circlepath").uiFont(size: 12).foregroundColor(palette.orange) }
             Text(Self.limitsSummary(plan)).uiFont(size: 11).foregroundColor(palette.textDim)
+            substitutionDelegationSection(disabled: approved)
             startNotes
             HStack(spacing: 12) {
                 if approved { CockpitChip(text: "Approved", icon: "checkmark.seal.fill", tint: palette.green) }
@@ -512,6 +683,8 @@ struct CockpitPlanScreen: View {
                         reviewedPlan = state.prepared
                         reviewedStep = 0
                         reviewedProduction = productionConfirmed
+                        reviewedDelegatedSubstitutions = delegatedSubstitutions
+                        reviewedBlockersConfirmed = false
                         reviewingRevision = false
                         reviewingRecovery = false
                         approving = reviewedPlan != nil
@@ -549,7 +722,15 @@ struct CockpitPlanScreen: View {
         let active = session.execution?.isActive == true
         let mayRevise = active && ["running", "paused"].contains(session.execution?.state?.status ?? "") && session.runningPlan != state.prepared
         let prereqBlocker = active ? session.execution?.record?.revisionPrerequisiteBlocker(plan: state.prepared ?? plan, startingAt: startingStep) : nil
-        let canApprove = state.prepared.flatMap { CockpitApproval(plan: $0, productionConfirmed: productionConfirmed) } != nil
+        let feasibility = session.feasibilityReport
+        let effectiveStart = max(0, startingStep)
+        let feasibilityBlocked = feasibility?.isBlocked(startingAt: effectiveStart, blockersConfirmed: blockersConfirmed) ?? false
+        let canApprove = state.prepared.flatMap {
+            CockpitApproval(plan: $0, productionConfirmed: productionConfirmed,
+                            delegatedSubstitutions: delegatedSubstitutions,
+                            feasibility: feasibility, startingStep: effectiveStart, blockersConfirmed: blockersConfirmed)
+        } != nil
+            && !feasibilityBlocked
             && !session.busy && !session.startingExecution && !session.revisingExecution && (!active || mayRevise)
             && plan.steps.indices.contains(startingStep) && !session.planNeedsRecheck && prereqBlocker == nil
             && (session.pendingPlan == nil || session.pendingPlan == state.prepared)
@@ -565,10 +746,20 @@ struct CockpitPlanScreen: View {
             if let prereqBlocker {
                 Label(prereqBlocker, systemImage: "exclamationmark.shield.fill").uiFont(size: 12).foregroundColor(palette.red)
             }
+            if let feasibility, feasibility.hasMandatoryBlockers {
+                if startingStep == 0 {
+                    Label("Resolve every mandatory blocker before starting unattended from step 1.", systemImage: "xmark.octagon.fill")
+                        .uiFont(size: 12, weight: .semibold).foregroundColor(palette.red)
+                } else if startingStep > 0 {
+                    disclosedBlockersBox(feasibility.mandatoryBlockers, startingStep: startingStep)
+                }
+            }
             if session.planNeedsRecheck { Label("Re-check the steps against the new goal or controls first, or choose \"Keep my edits\" above.", systemImage: "arrow.triangle.2.circlepath").uiFont(size: 12).foregroundColor(palette.orange) }
             if active, !mayRevise, prereqBlocker == nil, general.isEmpty, !session.planNeedsRecheck, !session.busy {
                 Text("Edit a step or revise the plan above to apply changes to the active run.").uiFont(size: 11).foregroundColor(palette.textDim)
             }
+            Text(Self.limitsSummary(plan)).uiFont(size: 11).foregroundColor(palette.textDim)
+            substitutionDelegationSection(disabled: false)
             HStack(spacing: 12) {
                 if !plan.steps.isEmpty {
                     Picker("Start from", selection: $startingStep) {
@@ -584,6 +775,8 @@ struct CockpitPlanScreen: View {
                     reviewedPlan = state.prepared
                     reviewedStep = startingStep
                     reviewedProduction = productionConfirmed
+                    reviewedDelegatedSubstitutions = delegatedSubstitutions
+                    reviewedBlockersConfirmed = blockersConfirmed
                     reviewingRevision = mayRevise
                     reviewingRecovery = session.recoveryRun != nil
                     approving = reviewedPlan != nil
@@ -591,5 +784,32 @@ struct CockpitPlanScreen: View {
             }
         }.cockpitCard()
         }
+    }
+
+    private func disclosedBlockersBox(_ blockers: [CockpitFeasibilityIssue], startingStep: Int) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("Disclosed mandatory blockers from step \(startingStep + 1)", systemImage: "exclamationmark.triangle.fill")
+                .uiFont(size: 12, weight: .semibold).foregroundColor(palette.orange)
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(blockers) { issue in
+                    HStack(alignment: .top, spacing: 6) {
+                        Text("•").uiFont(size: 11).foregroundColor(palette.orange)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("\(issue.stepTitle ?? issue.outcome) — \(issue.missingPrerequisite)")
+                                .uiFont(size: 11, weight: .semibold).fixedSize(horizontal: false, vertical: true)
+                            Text(issue.reason)
+                                .uiFont(size: 11).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+            }
+            Toggle("Proceed unattended from step \(startingStep + 1) despite these disclosed blockers (approved completion criteria and permissions remain in effect)", isOn: $blockersConfirmed)
+                .toggleStyle(.checkbox)
+                .uiFont(size: 12, weight: .medium)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 6).fill(palette.orange.opacity(0.08)))
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(palette.orange.opacity(0.45), lineWidth: 1))
     }
 }

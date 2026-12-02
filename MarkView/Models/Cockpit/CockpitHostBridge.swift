@@ -16,6 +16,8 @@ struct CockpitHostResult: Codable, Equatable, Sendable {
     var neededInput: String? = nil
     /// Set to 1...N when this result came from an authorized bounded prerequisite recovery attempt.
     var recoveryAttempt: Int? = nil
+    /// Alternate authorized recovery assignment proposed by the host when a prerequisite or recovery fails (REQ-002).
+    var nextRecoveryAssignment: String? = nil
     /// True on a failed step after which the run went on: the workflow decided it, the record follows (BUG-130).
     var continuedAfterFailure: Bool? = nil
     /// A managed run's step report (`CockpitManagedRun.absorb`): confirmed review findings, checks of findings, delegated work.

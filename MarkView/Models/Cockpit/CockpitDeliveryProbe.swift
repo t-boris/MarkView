@@ -5,29 +5,102 @@ import Foundation
 /// runs through `GitHubClient.execute` (`Subprocess`), off the main thread, never prompts, and has a timeout; a command that fails
 /// leaves its part unknown rather than guessed.
 enum CockpitDeliveryProbe {
-    /// The checkout's current commit, or nil outside a git repository.
-    static func head(root: URL) async -> String? {
-        let head = await GitHubClient.execute(["rev-parse", "HEAD"], in: root, git: true, timeout: 15)
+    /// One checkout returned by `git worktree list --porcelain`.
+    struct WorktreeEntry: Equatable, Sendable {
+        var path: String
+        var head: String?
+        var branch: String?
+        var isDetached: Bool = false
+    }
+
+    /// Parses `git worktree list --porcelain` without touching the filesystem.
+    static func parseWorktrees(_ porcelain: String) -> [WorktreeEntry] {
+        var entries: [WorktreeEntry] = []
+        var current: WorktreeEntry?
+        func flush() {
+            if let entry = current, !entry.path.isEmpty { entries.append(entry) }
+            current = nil
+        }
+        for rawLine in porcelain.split(separator: "\n", omittingEmptySubsequences: false) {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            if line.isEmpty { flush(); continue }
+            if line.hasPrefix("worktree ") {
+                flush()
+                current = WorktreeEntry(path: String(line.dropFirst("worktree ".count)).trimmingCharacters(in: .whitespaces))
+            } else if line.hasPrefix("HEAD "), var entry = current {
+                entry.head = String(line.dropFirst("HEAD ".count)).trimmingCharacters(in: .whitespaces)
+                current = entry
+            } else if line.hasPrefix("branch "), var entry = current {
+                let ref = String(line.dropFirst("branch ".count)).trimmingCharacters(in: .whitespaces)
+                entry.branch = ref.hasPrefix("refs/heads/") ? String(ref.dropFirst("refs/heads/".count)) : ref
+                current = entry
+            } else if line == "detached", var entry = current {
+                entry.isDetached = true
+                current = entry
+            }
+        }
+        flush()
+        return entries
+    }
+
+    /// Resolves which checkout should be probed for `branch` (REQ-004 AC #1):
+    /// prefers an explicitly approved worktree path when present on disk, then a linked worktree currently checked out
+    /// on `branch`, and only falls back to `root` when no matching worktree exists.
+    static func resolveCheckout(root: URL, branch: String, approvedWorktreePath: String? = nil) async -> URL {
+        let fm = FileManager.default
+        if let approved = approvedWorktreePath?.trimmingCharacters(in: .whitespacesAndNewlines), !approved.isEmpty {
+            var isDir: ObjCBool = false
+            if fm.fileExists(atPath: approved, isDirectory: &isDir), isDir.boolValue {
+                return URL(fileURLWithPath: approved).standardizedFileURL
+            }
+        }
+        let listed = await GitHubClient.execute(["worktree", "list", "--porcelain"], in: root, git: true, timeout: 15)
+        if listed.status == 0 {
+            let entries = parseWorktrees(listed.stdout)
+            if let matched = entries.first(where: { $0.branch == branch }) {
+                var isDir: ObjCBool = false
+                if fm.fileExists(atPath: matched.path, isDirectory: &isDir), isDir.boolValue {
+                    return URL(fileURLWithPath: matched.path).standardizedFileURL
+                }
+            }
+        }
+        return root.standardizedFileURL
+    }
+
+    /// The checkout's current commit, or nil outside a git repository. When `branch` or `worktreePath` is given,
+    /// resolves the matching worktree so a different branch in the main checkout does not skew evidence.
+    static func head(root: URL, branch: String? = nil, worktreePath: String? = nil) async -> String? {
+        let target: URL
+        if let branch, !branch.isEmpty {
+            target = await resolveCheckout(root: root, branch: branch, approvedWorktreePath: worktreePath)
+        } else if let worktreePath, !worktreePath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            target = URL(fileURLWithPath: worktreePath).standardizedFileURL
+        } else {
+            target = root
+        }
+        let head = await GitHubClient.execute(["rev-parse", "HEAD"], in: target, git: true, timeout: 15)
         let value = head.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
         return head.status == 0 && !value.isEmpty ? value : nil
     }
 
-    static func probe(root: URL, branch: String) async -> CockpitDeliveryEvidence {
+    static func probe(root: URL, branch: String, worktreePath: String? = nil) async -> CockpitDeliveryEvidence {
+        let checkout = await resolveCheckout(root: root, branch: branch, approvedWorktreePath: worktreePath)
         var evidence = CockpitDeliveryEvidence()
-        evidence.head = await head(root: root)
-        let current = await GitHubClient.execute(["rev-parse", "--abbrev-ref", "HEAD"], in: root, git: true, timeout: 15)
+        evidence.checkoutPath = checkout.path
+        evidence.head = await head(root: checkout)
+        let current = await GitHubClient.execute(["rev-parse", "--abbrev-ref", "HEAD"], in: checkout, git: true, timeout: 15)
         if current.status == 0 { evidence.currentBranch = current.stdout.trimmingCharacters(in: .whitespacesAndNewlines) }
-        let exists = await GitHubClient.execute(["rev-parse", "--verify", "--quiet", "refs/heads/" + branch], in: root, git: true, timeout: 15)
+        let exists = await GitHubClient.execute(["rev-parse", "--verify", "--quiet", "refs/heads/" + branch], in: checkout, git: true, timeout: 15)
         evidence.branchExists = exists.status == 0
         let listed = await GitHubClient.execute(["pr", "list", "--head", branch, "--state", "all", "--limit", "5",
-                                                 "--json", "number,url,state,headRefOid,mergeCommit,statusCheckRollup"], in: root, timeout: 30)
+                                                 "--json", "number,url,state,headRefOid,mergeCommit,statusCheckRollup"], in: checkout, timeout: 30)
         guard listed.status == 0 else { return evidence }
         evidence.github = true
         guard let pr = pullRequest(fromJSON: listed.stdout) else { return evidence }
         evidence.pullRequest = pr.pullRequest
         evidence.checks = pr.checks
         if let merge = pr.pullRequest.mergeCommit, pr.pullRequest.state == "MERGED" {
-            evidence.release = await release(containing: merge, root: root)
+            evidence.release = await release(containing: merge, root: checkout)
         }
         return evidence
     }

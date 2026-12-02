@@ -1,0 +1,555 @@
+import Foundation
+
+// MARK: Interruption reconciliation & automatic continuation (REQ-004, DEC-032)
+
+/// Result of inspecting git, workspace snapshots, external delivery probes, and step evidence
+/// after an interrupted operation with possible external effects (REQ-004 AC #3–#8).
+enum CockpitReconciliationOutcome: Codable, Equatable, Sendable {
+    /// Required evidence confirms the interrupted operation completed validly.
+    case completedVerified(evidence: String, build: String?)
+    /// Verified that the interrupted operation left no local or external effects and may be retried safely.
+    case noEffectsVerified(evidence: String)
+    /// Effects were observed or external state could not be confirmed; requires explicit owner decision.
+    case unknown(evidence: String, effectsObserved: [String])
+
+    var summary: String {
+        switch self {
+        case .completedVerified(let evidence, _): return "Verified completed: \(evidence)"
+        case .noEffectsVerified(let evidence): return "Verified no side effects: \(evidence)"
+        case .unknown(let evidence, let effects):
+            let extra = effects.isEmpty ? "" : " Observed effects: " + effects.joined(separator: "; ")
+            return "Outcome unknown: \(evidence)\(extra)"
+        }
+    }
+}
+
+/// Decision on whether Cockpit may automatically continue an interrupted run while MarkView remains open
+/// or must pause for an explicit owner decision (DEC-032).
+enum CockpitReconciliationDecision: Equatable, Sendable {
+    /// Credit the interrupted step as completed and automatically continue at `nextIndex`.
+    case autoContinueCompleted(nextIndex: Int, evidence: String, build: String)
+    /// Repeat the interrupted step safely because no effects were left and limits allow retry.
+    case autoContinueRetry(stepIndex: Int, evidence: String)
+    /// Pause and require an explicit project owner decision.
+    case requireOwnerDecision(reason: String, outcome: CockpitReconciliationOutcome)
+}
+
+enum CockpitReconciliation {
+    static let defaultMaxRetries = 1
+
+    /// Evaluates whether an interrupted step completed with valid evidence, left no effects, or has an unknown outcome.
+    static func reconcile(
+        step: CockpitStep,
+        stepIndex: Int,
+        run: CockpitRun,
+        beforeSnapshot: CockpitStepAudit.Snapshot?,
+        afterSnapshot: CockpitStepAudit.Snapshot?,
+        delivery: CockpitDeliveryEvidence?,
+        preStepDelivery: CockpitDeliveryEvidence? = nil,
+        aliveDelegates: [CockpitProcessRecord] = [],
+        hadSideEffectToolCalls: Bool = false
+    ) -> CockpitReconciliationOutcome {
+        // 1. Surviving detached processes always make effects unknown.
+        if !aliveDelegates.isEmpty {
+            let names = aliveDelegates.map { "\($0.command) (pid \($0.pid))" }
+            return .unknown(
+                evidence: "Surviving background processes remain active after the interruption.",
+                effectsObserved: names
+            )
+        }
+
+        // 2. Managed external delivery step: check authoritative git/GitHub evidence first.
+        if let feature = run.plan.feature, let kind = step.kind, kind.isExternalDelivery {
+            guard let delivery else {
+                return .unknown(evidence: "External delivery state could not be probed after the interruption.", effectsObserved: [])
+            }
+            switch CockpitManagedRun.support(for: step, feature: feature, results: run.allResults, managed: run.managed ?? CockpitManagedState(), delivery: delivery) {
+            case .supported(let evidence):
+                return .completedVerified(evidence: evidence, build: delivery.head ?? "")
+            case .uncertain(let reason):
+                return .unknown(evidence: reason, effectsObserved: ["External service status could not be confirmed"])
+            case .unsupported:
+                // Check if external delivery state mutated partway (e.g., PR state changed, branch changed, release appeared).
+                if let pre = preStepDelivery, pre != delivery {
+                    var changes: [String] = []
+                    if pre.currentBranch != delivery.currentBranch { changes.append("branch changed from \(pre.currentBranch ?? "none") to \(delivery.currentBranch ?? "none")") }
+                    if pre.head != delivery.head { changes.append("HEAD moved") }
+                    if pre.pullRequest != delivery.pullRequest { changes.append("pull request state changed") }
+                    if pre.release != delivery.release { changes.append("release state changed") }
+                    return .unknown(evidence: "External delivery state changed without completing \(step.title).", effectsObserved: changes)
+                }
+                if !delivery.github && kind != .branch {
+                    return .unknown(evidence: "GitHub could not be queried to confirm whether \(step.title) had external effects.", effectsObserved: [])
+                }
+            }
+        }
+
+        // 3. Final step with valid complete progress criteria already reported before interruption.
+        let isFinalStep = stepIndex == run.plan.steps.count - 1
+        if isFinalStep,
+           run.steps.indices.contains(stepIndex),
+           let progress = run.steps[stepIndex].progress,
+           CockpitOutcome.evaluate(criteria: run.plan.successCriteria, progress: progress) == .success {
+            return .completedVerified(evidence: "Every approved success criterion was verified with evidence before interruption.", build: delivery?.head ?? "")
+        }
+
+        // 4. Clean-slate check: repeat ONLY if we can prove zero local and zero external effects.
+        guard let before = beforeSnapshot, let after = afterSnapshot, before.isGitRepository, after.isGitRepository else {
+            return .unknown(
+                evidence: "No complete workspace snapshot is available to verify whether the interrupted step left side effects.",
+                effectsObserved: []
+            )
+        }
+
+        var effects: [String] = []
+        if before.head != after.head {
+            effects.append("git HEAD moved from \(before.head?.prefix(9) ?? "none") to \(after.head?.prefix(9) ?? "none")")
+        }
+        let changedFiles = CockpitStepAudit.changedSources(before: before, after: after)
+        let allChanged = Set(before.files.keys).union(after.files.keys).filter { before.files[$0] != after.files[$0] }.sorted()
+        if !allChanged.isEmpty {
+            let preview = (changedFiles.isEmpty ? allChanged : changedFiles).prefix(5).joined(separator: ", ")
+            effects.append("modified files: \(preview)")
+        }
+        let addedScenarios = after.scenarios.subtracting(before.scenarios).sorted()
+        if !addedScenarios.isEmpty {
+            effects.append("created QA scenarios: \(addedScenarios.joined(separator: ", "))")
+        }
+        if hadSideEffectToolCalls {
+            effects.append("step executed side-effecting MarkView or deployment tools before interruption")
+        }
+
+        if !effects.isEmpty {
+            return .unknown(
+                evidence: "The interrupted step (\(step.title)) left observable changes and did not report valid completion evidence.",
+                effectsObserved: effects
+            )
+        }
+
+        // If this step requires explicit Ask-me approval and isn't approved yet, don't auto-retry silently.
+        if step.asksFirst == true && run.managed?.decision(for: step.id)?.approved != true {
+            return .unknown(
+                evidence: "\(step.title) requires explicit owner approval.",
+                effectsObserved: []
+            )
+        }
+
+        return .noEffectsVerified(evidence: "Workspace HEAD, files, QA scenarios, and external state are unchanged from before \(step.title) began.")
+    }
+
+    /// Decides whether Cockpit can auto-continue while MarkView remains open or must pause for the owner (DEC-032).
+    static func decide(
+        outcome: CockpitReconciliationOutcome,
+        run: CockpitRun,
+        stepIndex: Int,
+        appClosed: Bool,
+        approval: CockpitApproval?,
+        remainingTimeSeconds: Double? = nil,
+        remainingFixCycles: Int? = nil,
+        reconciliationRetriesUsed: Int = 0,
+        maxReconciliationRetries: Int = CockpitReconciliation.defaultMaxRetries
+    ) -> CockpitReconciliationDecision {
+        // Hard rule (DEC-032, REQ-004 AC #8): if MarkView closed, ALWAYS require an explicit owner decision.
+        if appClosed || run.interruptedByAppClose == true {
+            return .requireOwnerDecision(
+                reason: "MarkView closed while this run was active. Even with reconciliation evidence (\(outcome.summary)), resuming requires your explicit decision.",
+                outcome: outcome
+            )
+        }
+
+        guard let approval, approval.permits(run.plan) else {
+            return .requireOwnerDecision(
+                reason: "The run's current approval no longer matches the plan; explicit owner decision is required.",
+                outcome: outcome
+            )
+        }
+
+        if let remaining = remainingTimeSeconds, remaining <= 0 {
+            return .requireOwnerDecision(
+                reason: "The run reached its approved time limit and cannot continue automatically.",
+                outcome: outcome
+            )
+        }
+        if let remaining = remainingFixCycles, remaining <= 0 {
+            return .requireOwnerDecision(
+                reason: "The run reached its approved fix cycle limit and cannot continue automatically.",
+                outcome: outcome
+            )
+        }
+
+        switch outcome {
+        case .completedVerified(let evidence, let build):
+            return .autoContinueCompleted(nextIndex: stepIndex + 1, evidence: evidence, build: build ?? "")
+        case .noEffectsVerified(let evidence):
+            guard reconciliationRetriesUsed < maxReconciliationRetries else {
+                return .requireOwnerDecision(
+                    reason: "Automatic interruption retry limit reached (\(reconciliationRetriesUsed) of \(maxReconciliationRetries)).",
+                    outcome: outcome
+                )
+            }
+            return .autoContinueRetry(stepIndex: stepIndex, evidence: evidence)
+        case .unknown(let evidence, _):
+            return .requireOwnerDecision(
+                reason: "The interrupted step's outcome could not be verified (\(evidence)); explicit owner decision is required before continuing.",
+                outcome: outcome
+            )
+        }
+    }
+}
+
+// MARK: Evidence-based continuation planning (REQ-004 AC #1 & #2)
+
+/// Explains where a resumed run continues, which earlier results are preserved, and which were invalidated.
+struct CockpitContinuationPlan: Equatable, Sendable {
+    var continuationIndex: Int
+    var preservedSteps: [String]
+    var invalidatedSteps: [String]
+    var observedCheckoutPath: String?
+    var observedBranch: String?
+    var observedHead: String?
+    var explanation: String
+
+    /// Computes the exact continuation step and explanation for a managed or ordinary run.
+    static func make(run: CockpitRun, delivery: CockpitDeliveryEvidence? = nil) -> CockpitContinuationPlan {
+        if let feature = run.plan.feature, let delivery {
+            let managed = run.managed ?? CockpitManagedState()
+            var preserved: [String] = []
+            var invalidated: [String] = []
+            var selectedIndex = run.plan.steps.count
+            var stopReason = "All steps are supported by current evidence."
+
+            for (index, step) in run.plan.steps.enumerated() {
+                let support = CockpitManagedRun.support(for: step, feature: feature, results: run.allResults, managed: managed, delivery: delivery)
+                switch support {
+                case .supported(let reason):
+                    if selectedIndex == run.plan.steps.count {
+                        preserved.append("Step \(index + 1) (\(step.title)): \(reason)")
+                    }
+                case .unsupported:
+                    let previouslyPassed = run.allResults.last { $0.stepID == step.id && $0.recoveryAttempt == nil }?.passed == true
+                    if previouslyPassed {
+                        let rev = managed.revisions[step.id.uuidString].map { String($0.prefix(9)) } ?? "earlier revision"
+                        let head = delivery.head.map { String($0.prefix(9)) } ?? "current HEAD"
+                        invalidated.append("Step \(index + 1) (\(step.title)): rechecking because recorded evidence (\(rev)) no longer matches \(head).")
+                    }
+                    if selectedIndex == run.plan.steps.count {
+                        selectedIndex = index
+                        stopReason = previouslyPassed
+                            ? "Step \(index + 1) (\(step.title)) needs re-verification at the current revision."
+                            : "Step \(index + 1) (\(step.title)) lacks valid completion evidence."
+                    }
+                case .uncertain(let reason):
+                    if selectedIndex == run.plan.steps.count {
+                        selectedIndex = index
+                        stopReason = "Step \(index + 1) (\(step.title)): \(reason)"
+                    }
+                }
+            }
+
+            let location: String = {
+                var parts: [String] = []
+                if let path = delivery.checkoutPath, !path.isEmpty { parts.append("checkout \(path)") }
+                if let branch = delivery.currentBranch, !branch.isEmpty { parts.append("branch \(branch)") }
+                if let head = delivery.head, !head.isEmpty { parts.append("HEAD \(String(head.prefix(9)))") }
+                return parts.isEmpty ? "" : " Evaluated against " + parts.joined(separator: ", ") + "."
+            }()
+
+            let header = selectedIndex < run.plan.steps.count
+                ? "Continuing from step \(selectedIndex + 1) (\(run.plan.steps[selectedIndex].title)): \(stopReason)\(location)"
+                : "All steps have valid evidence.\(location)"
+
+            let detail = ([header] + (preserved.isEmpty ? [] : ["Preserved \(preserved.count) supported step(s)."]) + invalidated)
+                .joined(separator: " ")
+
+            return CockpitContinuationPlan(
+                continuationIndex: selectedIndex,
+                preservedSteps: preserved,
+                invalidatedSteps: invalidated,
+                observedCheckoutPath: delivery.checkoutPath,
+                observedBranch: delivery.currentBranch,
+                observedHead: delivery.head,
+                explanation: detail
+            )
+        }
+
+        // Ordinary (non-managed) run: find the first step lacking a valid passing non-recovery result in this run.
+        var preserved: [String] = []
+        var invalidated: [String] = []
+        var selectedIndex = run.plan.steps.count
+        for (index, step) in run.plan.steps.enumerated() {
+            let latest = run.allResults.last { $0.stepID == step.id && $0.recoveryAttempt == nil }
+            let passed = latest?.passed == true && latest?.interrupted != true
+            if passed && selectedIndex == run.plan.steps.count {
+                let buildSuffix = (latest?.build.isEmpty == false) ? " (build \(latest!.build))" : ""
+                preserved.append("Step \(index + 1) (\(step.title)): passed in this run\(buildSuffix).")
+            } else {
+                if selectedIndex == run.plan.steps.count {
+                    selectedIndex = index
+                } else if passed {
+                    invalidated.append("Step \(index + 1) (\(step.title)): will be rechecked after earlier step \(selectedIndex + 1).")
+                }
+            }
+        }
+        let header = selectedIndex < run.plan.steps.count
+            ? "Continuing from step \(selectedIndex + 1) (\(run.plan.steps[selectedIndex].title)), the first step lacking valid evidence. Preserved \(preserved.count) supported step(s)."
+            : "All steps have valid evidence."
+        return CockpitContinuationPlan(
+            continuationIndex: selectedIndex,
+            preservedSteps: preserved,
+            invalidatedSteps: invalidated,
+            observedCheckoutPath: delivery?.checkoutPath,
+            observedBranch: delivery?.currentBranch,
+            observedHead: delivery?.head,
+            explanation: ([header] + invalidated).joined(separator: " ")
+        )
+    }
+}
+
+// MARK: Completion verification (REQ-005, DEC-030)
+
+/// Authoritative verification verdict for a finished run (REQ-005, DEC-030).
+/// Reports success only when evidence supports every approved completion criterion, mandatory check,
+/// and required delivery action, AND verifies that any recorded failure affecting completion has been resolved.
+struct CockpitCompletionVerdict: Equatable, Sendable {
+    enum Status: String, Equatable, Sendable {
+        case succeeded
+        case incomplete
+        case failed
+    }
+
+    struct FailureRecord: Equatable, Sendable {
+        var stepID: UUID
+        var stepNumber: Int?
+        var stepTitle: String
+        var detail: String
+        var resolutionEvidence: String?
+    }
+
+    var status: Status
+    var criteriaOutcome: CockpitOutcome
+    var unmetCriteria: [String]
+    var missingEvidence: [String]
+    var unresolvedFailures: [FailureRecord]
+    var resolvedFailures: [FailureRecord]
+    var incompleteDelivery: [String]
+    var delegatedSubstitutionCount: Int
+    var summary: String
+    var remainingItems: [String]
+}
+
+enum CockpitCompletionVerifier {
+    static func evaluate(_ run: CockpitRun) -> CockpitCompletionVerdict {
+        let allResults = run.allResults
+        let finalProgress = run.steps.last?.progress ?? allResults.last(where: { $0.progress != nil })?.progress
+        let criteriaOutcome = CockpitOutcome.evaluate(criteria: run.plan.successCriteria, progress: finalProgress)
+
+        var unmetCriteria: [String] = []
+        var missingEvidence: [String] = []
+        if let progress = finalProgress {
+            let byName = Dictionary(uniqueKeysWithValues: (progress.criteriaResults ?? []).map { ($0.criterion, $0) })
+            for criterion in run.plan.successCriteria {
+                guard let result = byName[criterion] else {
+                    missingEvidence.append("Missing verification evidence for criterion: \(criterion)")
+                    continue
+                }
+                if !result.met {
+                    unmetCriteria.append("Unmet criterion: \(criterion)")
+                } else if result.evidence.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    missingEvidence.append("Empty evidence for criterion: \(criterion)")
+                }
+            }
+            for blocker in progress.blockers where !blocker.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                unmetCriteria.append("Open blocker: \(blocker)")
+            }
+        } else {
+            missingEvidence.append("Final verification did not report structured criteriaResults.")
+        }
+
+        // Analyze every recorded non-recovery failure and check whether later verification confirmed it resolved.
+        var unresolved: [CockpitCompletionVerdict.FailureRecord] = []
+        var resolved: [CockpitCompletionVerdict.FailureRecord] = []
+        var seenFailedStepIDs = Set<UUID>()
+
+        for (resultOffset, entry) in allResults.enumerated() where !entry.passed && entry.recoveryAttempt == nil && entry.interrupted != true {
+            guard seenFailedStepIDs.insert(entry.stepID).inserted else { continue }
+            let stepIndex = run.plan.steps.firstIndex { $0.id == entry.stepID }
+            let stepTitle = stepIndex.map { run.plan.steps[$0].title }
+                ?? entry.plan.steps.first(where: { $0.id == entry.stepID })?.title
+                ?? "Step"
+            let stepNumber = stepIndex.map { $0 + 1 }
+            let laterResults = Array(allResults.dropFirst(resultOffset + 1))
+
+            if let resolution = resolutionEvidence(for: entry, stepTitle: stepTitle, stepNumber: stepNumber, laterResults: laterResults, run: run, criteriaOutcome: criteriaOutcome) {
+                resolved.append(CockpitCompletionVerdict.FailureRecord(
+                    stepID: entry.stepID,
+                    stepNumber: stepNumber,
+                    stepTitle: stepTitle,
+                    detail: CockpitText.firstLine(entry.detail),
+                    resolutionEvidence: resolution
+                ))
+            } else {
+                unresolved.append(CockpitCompletionVerdict.FailureRecord(
+                    stepID: entry.stepID,
+                    stepNumber: stepNumber,
+                    stepTitle: stepTitle,
+                    detail: CockpitText.firstLine(entry.detail),
+                    resolutionEvidence: nil
+                ))
+            }
+        }
+
+        // Check mandatory prerequisites in the active plan that never passed (unless replaced by a verified substitution).
+        var missingMandatoryChecks: [String] = []
+        for (index, step) in run.plan.steps.enumerated() where step.isPrerequisite {
+            let status = run.steps.indices.contains(index) ? run.steps[index].status : .waiting
+            if status == .failed || status == .interrupted {
+                if !unresolved.contains(where: { $0.stepID == step.id }) {
+                    unresolved.append(CockpitCompletionVerdict.FailureRecord(
+                        stepID: step.id, stepNumber: index + 1, stepTitle: step.title,
+                        detail: CockpitText.firstLine(run.steps[index].detail), resolutionEvidence: nil
+                    ))
+                }
+            } else if status == .waiting {
+                missingMandatoryChecks.append("Mandatory prerequisite not run: Step \(index + 1) (\(step.title))")
+            }
+        }
+
+        // Check managed delivery completeness.
+        var incompleteDelivery: [String] = []
+        if run.plan.feature != nil {
+            for line in CockpitManagedRun.deliveryStatus(run) {
+                switch line.state {
+                case .done, .external: continue
+                case .declined(let blocking):
+                    let step = run.plan.steps.first { $0.id == line.stepID }
+                    let required = step?.doneItem.flatMap { run.plan.feature?.done.mode(of: $0) } == .require
+                    if blocking || required {
+                        incompleteDelivery.append("Required delivery step declined: \(line.title)")
+                    }
+                case .blocked(let reason):
+                    incompleteDelivery.append("Delivery step blocked (\(line.title)): \(reason)")
+                case .running, .pending:
+                    incompleteDelivery.append("Delivery step not completed: \(line.title)")
+                }
+            }
+            if let managed = run.managed {
+                let latestHead = run.plan.steps.reversed().compactMap { managed.revisions[$0.id.uuidString] }.first
+                let blocking = managed.blockingFindings(at: latestHead)
+                for finding in blocking {
+                    incompleteDelivery.append("Unresolved review finding \(finding.id): \(finding.title)")
+                }
+            }
+        }
+
+        let substitutionCount = run.substitutions?.count ?? 0
+        let remainingItems = unresolved.map { "Unresolved failure in \($0.stepNumber.map { "Step \($0): " } ?? "")\($0.stepTitle)\($0.detail.isEmpty ? "" : " — \($0.detail)")" }
+            + unmetCriteria
+            + missingEvidence
+            + missingMandatoryChecks
+            + incompleteDelivery
+
+        let status: CockpitCompletionVerdict.Status
+        let summary: String
+        if !unresolved.isEmpty || criteriaOutcome == .blocked {
+            status = .failed
+            summary = "Finished with \(unresolved.count) unresolved \(unresolved.count == 1 ? "failure" : "failures")."
+        } else if criteriaOutcome == .unverified || !incompleteDelivery.isEmpty || !missingMandatoryChecks.isEmpty || !missingEvidence.isEmpty || !unmetCriteria.isEmpty {
+            status = .incomplete
+            summary = "Finished incomplete: \(remainingItems.count) required \(remainingItems.count == 1 ? "item remains" : "items remain")."
+        } else {
+            status = .succeeded
+            if !resolved.isEmpty {
+                summary = "Success against the stated criteria (\(resolved.count) earlier \(resolved.count == 1 ? "failure" : "failures") recovered and verified)."
+            } else {
+                summary = "Success against the stated criteria."
+            }
+        }
+
+        return CockpitCompletionVerdict(
+            status: status,
+            criteriaOutcome: criteriaOutcome,
+            unmetCriteria: unmetCriteria,
+            missingEvidence: missingEvidence,
+            unresolvedFailures: unresolved,
+            resolvedFailures: resolved,
+            incompleteDelivery: incompleteDelivery,
+            delegatedSubstitutionCount: substitutionCount,
+            summary: summary,
+            remainingItems: remainingItems
+        )
+    }
+
+    private static func resolutionEvidence(
+        for failed: CockpitRun.StepResult,
+        stepTitle: String,
+        stepNumber: Int?,
+        laterResults: [CockpitRun.StepResult],
+        run: CockpitRun,
+        criteriaOutcome: CockpitOutcome
+    ) -> String? {
+        // 1. Same step subsequently passed (e.g., after prerequisite recovery or retry).
+        if let passed = laterResults.last(where: { $0.stepID == failed.stepID && $0.passed && $0.recoveryAttempt == nil }) {
+            let line = CockpitText.firstLine(passed.detail)
+            return line.isEmpty ? "Step passed on re-verification." : "Passed on re-verification: \(line)"
+        }
+
+        // 2. Step was replaced by a delegated substitution and every replacement step passed afterwards.
+        if let substitution = (run.substitutions ?? []).last(where: { $0.replacedStepIDs.contains(failed.stepID) }),
+           !substitution.newStepIDs.isEmpty {
+            let allReplacementPassed = substitution.newStepIDs.allSatisfy { newID in
+                laterResults.contains { $0.stepID == newID && $0.passed && $0.recoveryAttempt == nil }
+            }
+            if allReplacementPassed {
+                return "Resolved via delegated substitution (\(substitution.reason)); replacement step(s) passed."
+            }
+        }
+
+        // 3. Same QA scenario passed in a later step.
+        if let scenarioID = failed.scenarioID, !scenarioID.isEmpty,
+           laterResults.contains(where: { $0.scenarioID == scenarioID && $0.passed && $0.recoveryAttempt == nil }) {
+            return "QA scenario \(scenarioID) passed on re-verification."
+        }
+
+        // 4. Non-prerequisite failure where independent work continued, then later verification explicitly confirmed resolution (DEC-030).
+        if failed.continuedAfterFailure == true, criteriaOutcome == .success {
+            let needles = [
+                failed.stepID.uuidString.lowercased(),
+                stepTitle.lowercased(),
+                stepNumber.map { "step \($0)" }
+            ].compactMap { $0 }
+            let failedBugs = Set((failed.progress?.bugs ?? []).map { $0.lowercased() })
+
+            for later in laterResults where later.passed && later.recoveryAttempt == nil {
+                if let resolvedTags = later.progress?.resolvedFailures, !resolvedTags.isEmpty {
+                    let matched = resolvedTags.first { tag in
+                        let lower = tag.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+                        return lower == "all"
+                            || needles.contains { lower.contains($0) || $0.contains(lower) }
+                            || failedBugs.contains { lower.contains($0) }
+                    }
+                    if let matched {
+                        return "Verified resolved in later step: \(matched)"
+                    }
+                }
+                if !failedBugs.isEmpty {
+                    let laterFixes = Set((later.progress?.fixes ?? []).map { $0.lowercased() })
+                    if failedBugs.isSubset(of: laterFixes) {
+                        return "All bugs filed by the failed step (\(failedBugs.sorted().joined(separator: ", "))) were confirmed fixed and criteria verified."
+                    }
+                }
+            }
+
+            // Managed run: if a later `.reverify` or `.final` passed with zero open blocking findings.
+            if run.plan.feature != nil,
+               let managed = run.managed,
+               managed.findings.allSatisfy({ $0.state != .open }),
+               laterResults.contains(where: { r in
+                   r.passed && r.recoveryAttempt == nil && run.plan.steps.first(where: { $0.id == r.stepID })?.kind == .final
+               }) {
+                return "Managed re-verification and final verification confirmed all findings resolved."
+            }
+        }
+
+        return nil
+    }
+}

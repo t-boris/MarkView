@@ -36,6 +36,8 @@ struct CockpitFeatureContext: Codable, Equatable {
     var conflicts: [DeliveryConflict] = []
     /// The person read the conflicts and chose to run with the checklist as it is.
     var conflictsAcknowledged: Bool = false
+    /// Optional approved worktree path for this feature run (nil uses the window's checkout or linked branch worktree) (REQ-004).
+    var worktreePath: String? = nil
 
     static func branch(for slug: String) -> String { "feat/" + slug }
 }
@@ -136,6 +138,10 @@ struct CockpitManagedState: Codable, Equatable {
     var revisions: [String: String] = [:]
     /// The feature was recorded as started when the first step of the run began (REQ-001).
     var implementationStarted = false
+    /// The worktree path, branch, and HEAD last observed by delivery probing (REQ-004).
+    var worktreePath: String? = nil
+    var observedBranch: String? = nil
+    var observedHead: String? = nil
 
     /// The processes step `step` left behind when it ended. They replace the recorded ones, except those of the other members of its
     /// group (`group`), which ended or end on their own.
@@ -214,6 +220,8 @@ struct CockpitDeliveryEvidence: Equatable, Sendable {
     var checks: Checks = .none
     /// A published release that contains the merge commit.
     var release: String?
+    /// The filesystem path of the checkout/worktree that was actually probed (REQ-004).
+    var checkoutPath: String? = nil
 
     static let unknown = CockpitDeliveryEvidence()
 }
@@ -368,7 +376,13 @@ enum CockpitManagedRun {
                 : .supported(managed.findings.isEmpty ? "No review findings to fix." : "No open review finding.")
         case .branch:
             guard let current = delivery.currentBranch else { return .unsupported }
-            return current == feature.branch ? .supported("The checkout is on \(feature.branch).") : .unsupported
+            if current == feature.branch {
+                if let path = delivery.checkoutPath, !path.isEmpty {
+                    return .supported("The worktree (\(path)) is on \(feature.branch).")
+                }
+                return .supported("The checkout is on \(feature.branch).")
+            }
+            return .unsupported
         case .pullRequest:
             guard delivery.github else { return .uncertain("GitHub did not answer, so whether the pull request exists is unknown.") }
             guard let pr = delivery.pullRequest, pr.state != "CLOSED" else { return .unsupported }

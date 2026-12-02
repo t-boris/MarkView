@@ -151,6 +151,11 @@ struct CockpitLeverPanel: View {
         parts.append(checks.isEmpty ? "no checks" : "checks: " + CockpitSupervisor.clip(checks, to: 60))
         parts.append(controls.timeLimitMinutes.map { "\(CockpitFormat.duration(Double($0) * 60)) of agent time" } ?? "no time limit")
         parts.append(controls.fixCycleLimit.map { "\($0) fix cycle\($0 == 1 ? "" : "s")" } ?? "no fix cycle limit")
+        if let approval = run.approval, approval.delegatedSubstitutions {
+            parts.append("Substitutions: Delegated (max \(approval.substitutionLimit))")
+        } else {
+            parts.append("Substitutions: Owner approval required")
+        }
         return "Fixed by the plan (a revised plan changes them): " + parts.joined(separator: " · ")
     }
 }

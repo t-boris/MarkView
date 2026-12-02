@@ -12,7 +12,10 @@ enum CockpitRunPhase: Equatable {
         let interrupted = run.steps.contains { $0.status == .interrupted }
         switch coordinator ?? run.status.rawValue {
         case "running": self = .running
-        case "finished": self = run.failedStepTitles.isEmpty ? .finished : .finishedWithFailures
+        case "finished":
+            let verdict = run.completionVerdict
+            let hasFailure = !verdict.unresolvedFailures.isEmpty || !verdict.unmetCriteria.isEmpty || !verdict.incompleteDelivery.isEmpty
+            self = hasFailure ? .finishedWithFailures : .finished
         case "stopped": self = interrupted ? .interrupted : .stopped
         case "interrupted": self = .interrupted
         case "paused": self = failed ? .needsYou : (interrupted ? .interrupted : .paused)

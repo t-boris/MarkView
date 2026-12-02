@@ -133,6 +133,15 @@ struct CockpitStepCard: View {
                     CockpitChip(text: review.targetID, tint: review.production ? palette.orange : palette.green)
                 }
             }
+            let unavailablePrereqs = (step.prerequisites ?? []).filter { $0.available == false }
+            if !unavailablePrereqs.isEmpty {
+                HStack(spacing: 6) {
+                    ForEach(Array(unavailablePrereqs.enumerated()), id: \.offset) { _, prereq in
+                        CockpitChip(text: "Unavailable: \(prereq.name)", icon: "exclamationmark.triangle.fill", tint: palette.orange)
+                            .help(prereq.reason ?? "\(prereq.name) is unavailable before launch.")
+                    }
+                }
+            }
             if !step.assignment.isEmpty { Text(step.assignment).uiFont(size: 12).lineLimit(3).fixedSize(horizontal: false, vertical: true) }
             if !step.completionCondition.isEmpty {
                 Label(step.completionCondition, systemImage: "checkmark.circle").uiFont(size: 11).foregroundColor(palette.textDim)
