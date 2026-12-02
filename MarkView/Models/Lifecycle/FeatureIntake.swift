@@ -397,66 +397,46 @@ extension FeatureAssistant {
         }
     }
 
-    /// A discussion message: it is saved, the report is checked against main (BugValidity), and only then does the assistant reply and
-    /// investigate. An already-fixed report is closed and ends the conversation's investigation.
+    /// Whether the assistant is answering in the bug's discussion or investigating it: the report is still changing, so the bug is not
+    /// handed off until that ends (BUG-141).
+    func isWorkingOnBug(_ key: String) -> Bool {
+        ["discuss:bug:", "bug:", "validity:bug:"].contains { isRunning($0 + key) }
+    }
+
+    /// The name the user's entries in a bug discussion carry.
+    private var discussionSpeaker: String { store.defaultOwner.isEmpty ? "User" : store.defaultOwner }
+
+    /// A discussion message: saved in the report, then the assistant takes its turn (BUG-141). The report is neither checked against
+    /// main nor rewritten here; that is Investigate's work.
     func discussBug(_ url: URL, message: String, attachments: [URL] = []) async {
-        guard let bug = BugReport.load(url) else { return }
         let message = message.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !message.isEmpty || !attachments.isEmpty else { return }
-        await BugValidity.Entry.discuss(record: {
-            guard let names = await self.saveBugAttachments(attachments, for: url) else { return false }
+        guard !message.isEmpty || !attachments.isEmpty, let bug = BugReport.load(url) else { return }
+        await whilePreparing("discuss:bug:" + bug.key) {
+            guard let names = await saveBugAttachments(attachments, for: url) else { return }
             let recorded = message.isEmpty ? "Attached: " + names.joined(separator: ", ") : message
-            self.appendBugDiscussion(url, speaker: self.store.defaultOwner.isEmpty ? "User" : self.store.defaultOwner,
-                                     message: recorded, ready: false)
-            return true
-        }, gate: validityGate(for: url), reply: { passed in
-            await self.replyToBugDiscussion(url, bug: bug, validity: passed)
-        }, analyze: { passed in
-            await self.analyzeBug(url, validity: passed)
-        })
+            appendBugDiscussion(url, speaker: discussionSpeaker, message: recorded, ready: false)
+            await replyInBugDiscussion(url, latest: recorded)
+        }
     }
 
-    /// The assistant's reply to the latest discussion message. False when the call failed.
-    private func replyToBugDiscussion(_ url: URL, bug: BugReport, validity: BugValidity.Passed) async -> Bool {
-        guard let report = try? String(contentsOf: url, encoding: .utf8) else { return false }
-        let prompt = """
-        ## Bug report `\(store.relativePath(url))`
-
-        \(FrontMatter.split(report).1.prefix(40_000))
-
-        ## Validity check
-
-        \(validity.note)
-
-        Task: reply to the user's latest discussion message, rechecking the report against the
-        project's code, documents and attached images (read-only). Say what changed in your understanding.
-        Propose readiness only if the report has enough information to hand to development.
-        The user must confirm that handoff; do not change the bug's status yourself.
-        """
-        let schema: [String: Any] = ["type": "object", "properties": [
-            "reply": ["type": "string"], "ready_to_fix": ["type": "boolean"]
-        ], "required": ["reply", "ready_to_fix"]]
-        guard let object = await structured("discuss:bug:" + bug.key, prompt: prompt, schema: schema) else { return false }
-        let reply = object["reply"] as? String ?? ""
-        appendBugDiscussion(url, speaker: "AI", message: reply,
-                            ready: object["ready_to_fix"] as? Bool == true)
-        return true
-    }
-
-    /// Record the user's answer to a bug question (kept even when the AI call fails), then check the report against
-    /// main and investigate again. An empty answer means the user does not know.
+    /// An answer to one of the bug's questions; an empty answer means the user does not know. The question is marked answered or
+    /// skipped, the answer is kept in the report's Clarifications (binding for the fix, HandoffPrompt.bugRecords) and is the user's
+    /// entry in the discussion, and then the assistant takes its turn as for a message (BUG-141).
     func answerBug(_ url: URL, question id: String, answer: String, attachments: [URL] = []) async {
-        guard let names = await saveBugAttachments(attachments, for: url) else { return }
-        let recorded = answer + (names.isEmpty ? "" : "\nAttachments: " + names.joined(separator: ", "))
-        let known = !recorded.isEmpty
-        await BugValidity.Entry.answer(record: {
-            self.store.updateBug(url) { front, body in
+        guard let bug = BugReport.load(url) else { return }
+        await whilePreparing("discuss:bug:" + bug.key) {
+            guard let names = await saveBugAttachments(attachments, for: url) else { return }
+            let recorded = answer + (names.isEmpty ? "" : "\nAttachments: " + names.joined(separator: ", "))
+            let known = !recorded.isEmpty
+            var entry = ""
+            store.updateBug(url) { front, body in
                 var questions = (front["questions"]?.list ?? []).compactMap(BugQuestion.init)
                 guard let index = questions.firstIndex(where: { $0.id == id }) else { return }
                 questions[index].status = known ? "answered" : "skipped"
                 questions[index].answer = known ? recorded : "The user does not know."
                 front["questions"] = .list(questions.map(\.yaml))
-                let entry = "**\(id)** \(questions[index].text)\n→ \(questions[index].answer)"
+                front.set("ready_to_fix", nil)
+                entry = "**\(id)** \(questions[index].text)\n→ \(questions[index].answer)"
                 var sections = Self.bugSections(body)
                 if let clarifications = sections.firstIndex(where: { $0.heading == "Clarifications" }) {
                     sections[clarifications].text += "\n\n" + entry
@@ -464,19 +444,96 @@ extension FeatureAssistant {
                     let at = sections.firstIndex { $0.heading == "Original description" } ?? sections.count
                     sections.insert(("Clarifications", entry), at: at)
                 }
+                BugReportLayout.appendDiscussion(&sections, speaker: discussionSpeaker, date: FeatureStore.today, message: entry)
                 body = Self.joinBugSections(sections)
             }
-        }, gate: validityGate(for: url), analyze: { passed in
-            await self.analyzeBug(url, validity: passed)
-        })
+            guard !entry.isEmpty else { return }
+            await replyInBugDiscussion(url, latest: entry)
+        }
     }
 
-    /// Investigate a bug again with everything answered so far. Before the assistant reads anything for this, the report is checked
-    /// against main: a problem that is already fixed there closes the report and the investigation ends (BugValidity); otherwise
-    /// the analysis starts and is told the outcome.
+    /// The assistant's turn in the conversation that agrees on a bug before it is handed off (BUG-141), once the user's entry `latest`
+    /// is saved in the report. One call answers `latest`, restates the report's Agreed section, settles the open questions `latest`
+    /// answers, asks the next ones and may propose the hand-off, which the user confirms. The limits on questions and the readiness
+    /// rule are applied here, whatever the answer says.
+    private func replyInBugDiscussion(_ url: URL, latest: String) async {
+        guard let bug = BugReport.load(url), let text = try? String(contentsOf: url, encoding: .utf8) else { return }
+        let open = bug.openQuestions, answered = bug.answeredQuestions
+        let limit = max(0, min(3, Self.bugQuestionLimit - answered.count))
+        func listed(_ items: [BugQuestion], answers: Bool) -> String {
+            items.map { "- \($0.id): \($0.text)" + (answers ? " → \($0.answer)" : "") }.joined(separator: "\n")
+        }
+        let ask = limit == 0 ? "ask none ([])." : "what the user still has to tell or decide for the fix, at most \(limit), the most "
+            + "important first, none when nothing that matters is open. Give 2–4 short options when the answer is a choice, none for "
+            + "a free-text answer. Do not repeat them in `reply`: they are added under it."
+        let prompt = """
+        ## Bug report `\(store.relativePath(url))` (status: \(bug.status))
+
+        \(FrontMatter.split(text).1.prefix(40_000))
+
+        ## Open questions (asked, not answered yet)
+
+        \(open.isEmpty ? "None." : listed(open, answers: false))
+        \(answered.isEmpty ? "" : "\n## Answered questions\n\n" + listed(answered, answers: true) + "\n")
+        ## The user's latest entry in the discussion
+
+        \(latest.prefix(8_000))
+
+        Task: you and the user are agreeing on this bug before it is handed to development; the report's Discussion is the \
+        conversation so far. Take your turn:
+        - Answer the user's latest entry first: each question it asks and each correction or decision it makes. Read the \
+        project's code, documentation and attached images (read-only) only where the entry needs it.
+        - Move the conversation on: do not repeat what the report or your earlier replies already say, and do not verify the \
+        report again.
+        - `agreed`: everything agreed so far for the fix (scope, expected behaviour, limits, decisions), one line each, in \
+        English. It replaces the report's Agreed section, so keep the earlier points unless the user changed them.
+        - `settled`: the ids of open questions the latest entry answers.
+        - `questions`: \(ask)
+        - `ready_to_fix`: true only when nothing that matters for the fix is open; then say in `reply` that the bug can be \
+        handed to development once the user confirms. Never change the bug's status yourself.
+        Write `reply` (concise Markdown) and the questions in the language of the user's latest entry.
+        """
+        let schema: [String: Any] = ["type": "object", "properties": [
+            "reply": ["type": "string"],
+            "agreed": ["type": "array", "items": ["type": "string"]],
+            "settled": ["type": "array", "items": ["type": "string"]],
+            "questions": Self.bugQuestionsSchema,
+            "ready_to_fix": ["type": "boolean"],
+        ], "required": ["reply", "agreed", "settled", "questions", "ready_to_fix"]]
+        guard let object = await structured("discuss:bug:" + bug.key, prompt: prompt, schema: schema) else { return }
+        store.updateBug(url) { front, body in
+            var questions = (front["questions"]?.list ?? []).compactMap(BugQuestion.init)
+            let settled = Set(object["settled"] as? [String] ?? [])
+            for index in questions.indices where questions[index].status == "open" && settled.contains(questions[index].id) {
+                questions[index].status = "answered"
+                questions[index].answer = "Settled in the discussion."
+            }
+            let stillOpen = questions.filter { $0.status == "open" }.count
+            let asked = Self.newBugQuestions(object, after: questions,
+                                             limit: max(0, min(3 - stillOpen, Self.bugQuestionLimit - questions.count)))
+            questions += asked
+            front["questions"] = questions.isEmpty ? nil : .list(questions.map(\.yaml))
+            // Ready only with nothing left to ask, whatever the answer claims.
+            let ready = object["ready_to_fix"] as? Bool == true && !questions.contains { $0.status == "open" }
+            front.set("ready_to_fix", ready ? "true" : nil)
+            var sections = Self.bugSections(body)
+            BugReportLayout.setAgreed(&sections, points: object["agreed"] as? [String] ?? [])
+            var reply = (object["reply"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !asked.isEmpty { reply += "\n\n**Questions:**\n" + asked.map { "- \($0.id) \($0.text)" }.joined(separator: "\n") }
+            BugReportLayout.appendDiscussion(&sections, speaker: "AI", date: FeatureStore.today, message: BugValidity.flatten(reply))
+            body = Self.joinBugSections(sections)
+        }
+    }
+
+    /// Investigate a bug again with everything answered and agreed so far. Before the assistant reads anything for this, the report
+    /// is checked against main: a problem that is already fixed there closes the report and the investigation ends (BugValidity);
+    /// otherwise the analysis starts and is told the outcome. The whole run counts as investigating from its first git command.
     func investigateBug(_ url: URL) async {
-        await BugValidity.Entry.investigate(gate: validityGate(for: url)) { passed in
-            await self.analyzeBug(url, validity: passed)
+        guard let bug = BugReport.load(url) else { return }
+        await whilePreparing("bug:" + bug.key) {
+            await BugValidity.Entry.investigate(gate: validityGate(for: url)) { passed in
+                await self.analyzeBug(url, validity: passed)
+            }
         }
     }
 
@@ -497,12 +554,12 @@ extension FeatureAssistant {
 
         \(validity.note)
 
-        Task: investigate this bug again, taking the clarifications into account. Read the project's code, \
-        documentation and attached images (read-only) where it helps. Rewrite the report: summary, steps to reproduce, expected and \
+        Task: investigate this bug again, taking the clarifications, the discussion and the agreed points into account. Read the \
+        project's code, documentation and attached images (read-only) where it helps. Rewrite the report: summary, steps to reproduce, expected and \
         actual behaviour, severity (critical = data loss / security / outage; high = main flow broken; medium; \
         low), environment, the suspected code (files with the reason), likely causes, and what information is \
         still missing to reproduce it or to locate the cause. In `settled`, list the ids of open questions the \
-        clarifications already answer. \(Self.bugQuestionRule(limit: allowed))
+        report already answers. \(Self.bugQuestionRule(limit: allowed))
         """
         var schema = Self.bugSchema(title: false)
         if var properties = schema["properties"] as? [String: Any], var required = schema["required"] as? [String] {
@@ -545,6 +602,14 @@ extension FeatureAssistant {
         """)
     }
 
+    /// The questions a bug answer asks the user: text, why, and options for a choice.
+    private static let bugQuestionsSchema: [String: Any] = ["type": "array", "items": ["type": "object",
+        "properties": ["text": ["type": "string"], "why": ["type": "string"],
+                       "options": ["type": "array", "items": ["type": "object",
+                           "properties": ["label": ["type": "string"], "text": ["type": "string"]],
+                           "required": ["label", "text"]]]],
+        "required": ["text", "why", "options"]]]
+
     private static func bugSchema(title: Bool) -> [String: Any] {
         var properties: [String: Any] = [
             "summary": ["type": "string"],
@@ -556,12 +621,7 @@ extension FeatureAssistant {
                 "properties": ["path": ["type": "string"], "reason": ["type": "string"]], "required": ["path", "reason"]]],
             "causes": ["type": "array", "items": ["type": "string"]],
             "missing": ["type": "array", "items": ["type": "string"]],
-            "questions": ["type": "array", "items": ["type": "object",
-                "properties": ["text": ["type": "string"], "why": ["type": "string"],
-                               "options": ["type": "array", "items": ["type": "object",
-                                   "properties": ["label": ["type": "string"], "text": ["type": "string"]],
-                                   "required": ["label", "text"]]]],
-                "required": ["text", "why", "options"]]],
+            "questions": bugQuestionsSchema,
         ]
         var required = ["summary", "steps", "expected", "actual", "severity", "environment", "suspected", "causes", "missing", "questions"]
         if title {

@@ -2,6 +2,7 @@ import Foundation
 import AppKit
 import Darwin
 import MarkViewCore
+import os
 import XCTest
 @testable import MarkView
 
@@ -773,6 +774,30 @@ extension EditorHostTests {
         flow.fixBugWithAI(root.appendingPathComponent("loose.md"), in: otherTerminal)
         XCTAssertEqual(assistant.sent.count, beforeClosed + 1)
         XCTAssertTrue(assistant.sent.last?.terminal === otherTerminal)
+
+        // BUG-141: a bug is not handed over while the assistant answers in its discussion; it is once the reply is in.
+        let talked = try flow.features.createBug(BugReportDraft(title: "Talked about", body: "## Summary\n\nA fixture", provenance: "Test"))
+        let released = OSAllocatedUnfairLock(initialState: false)
+        AIAssistantRunner.setTestRunner { _, _, _ in
+            while !released.withLock({ $0 }) { try await Task.sleep(nanoseconds: 10_000_000) }
+            return try CLICompletion.Result(text: "", structured: ["reply": "Noted.", "agreed": [String](), "settled": [String](),
+                                                                   "questions": [Any](), "ready_to_fix": false],
+                                            inputTokens: 0, outputTokens: 0, costUSD: nil)
+        }
+        defer { AIAssistantRunner.setTestRunner(nil) }
+        let turnStarted = flow.features.assistant.start("discuss:bug:" + talked.id) { await $0.discussBug(talked.url, message: "Is it urgent?") }
+        XCTAssertTrue(turnStarted)
+        for _ in 0..<500 where !flow.features.assistant.isWorkingOnBug(talked.id) { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertTrue(flow.features.assistant.isWorkingOnBug(talked.id))
+        let beforeTurn = assistant.sent.count
+        flow.fixBugWithAI(talked.url)
+        XCTAssertEqual(assistant.sent.count, beforeTurn, "No hand-off while the reply is being written")
+        XCTAssertTrue(flow.features.lastError?.contains("still answering") == true)
+        released.withLock { $0 = true }
+        for _ in 0..<500 where flow.features.assistant.isWorkingOnBug(talked.id) { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertFalse(flow.features.assistant.isWorkingOnBug(talked.id))
+        flow.fixBugWithAI(talked.url)
+        XCTAssertEqual(assistant.sent.count, beforeTurn + 1)
 
         let result = await flow.fixInPullRequest(14, prompt: "Please fix.", work: .parts)
         XCTAssertNil(result)

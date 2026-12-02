@@ -118,6 +118,14 @@ final class FeatureAssistant: ObservableObject {
 
     func isRunning(_ key: String) -> Bool { running.contains(key) || preparing.contains(key) }
 
+    /// Runs `work` with `key` shown as running from its first step, so a step that saves files or reads git before its AI call is
+    /// busy at once.
+    func whilePreparing(_ key: String, _ work: () async -> Void) async {
+        preparing.insert(key)
+        defer { preparing.remove(key) }
+        await work()
+    }
+
     /// Starts `work` as the job `key` of the project's panels and returns at once (`AR-19`): the task is kept by the store's jobs, so
     /// the folder switching or the window closing ends it. A job of that key that still runs is not started again: the answer is the
     /// one a second run of an AI step always gave ("That is already running"), and false, so that a caller that clears what the person

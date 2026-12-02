@@ -14,7 +14,12 @@ struct BugPanelView: View {
     @State private var showAnswered = false
 
     private var checking: Bool { assistant.isRunning("validity:bug:" + bug.key) }
-    private var busy: Bool { assistant.isRunning("bug:" + bug.key) || checking }
+    private var answering: Bool { assistant.isRunning("discuss:bug:" + bug.key) }
+    /// Answering in the discussion or investigating: the report is still changing (BUG-141).
+    private var busy: Bool { assistant.isWorkingOnBug(bug.key) }
+
+    /// The end of the conversation, scrolled into view when a new entry arrives.
+    static let conversationEnd = "bug-conversation-end"
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -48,30 +53,31 @@ struct BugPanelView: View {
             CycleTimeLink(kind: .bug, issue: bug.key)
             PanelSection(title: "Investigation") {
                 if busy {
-                    Working(text: checking ? "Checking whether the bug still exists on main…"
-                                           : "Investigating — reading the code and refining the report…")
-                }
-                ForEach(bug.openQuestions) { question in
-                    BugQuestionCard(bug: bug, question: question, busy: busy)
+                    Working(text: answering ? "Answering in the discussion…"
+                                : checking ? "Checking whether the bug still exists on main…"
+                                : "Investigating — reading the code and refining the report…")
                 }
                 if bug.openQuestions.isEmpty && !busy {
-                    Text(bug.answeredQuestions.isEmpty
-                         ? "No questions yet. Investigate: the AI checks the code and asks what is missing to reproduce the bug."
-                         : "Nothing more to ask — the report is ready to fix.")
+                    Text(bug.readyToFix
+                         ? "The assistant proposes handing this bug to development: confirm the handoff, or keep discussing below."
+                         : "Discuss the bug below: the assistant answers, asks what is still open, and proposes the handoff when nothing that matters is left.")
                         .uiFont(size: 10).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true)
                 }
                 FlowButtons {
-                    if bug.readyToFix && bug.status == "open" {
+                    if bug.readyToFix && store.lifecycle.canStartByHandoff(.bug, bug.key) {
                         SmallButton(title: "Confirm handoff", icon: "checkmark.circle", prominent: true) {
                             flow.fixBugWithAI(bug.url)
                         }
+                        .disabled(busy)
                         .help("Confirm the AI's readiness proposal and hand this bug to implementation")
                     }
                     SmallButton(title: "Fix with AI", icon: "hammer", prominent: true) { flow.fixBugWithAI(bug.url) }
-                        .help("The report goes to the assistant in the Terminal tab: reproduce, find the root cause, fix, verify. Status becomes Fixing.")
+                        .disabled(busy)
+                        .help(busy ? "Wait until the assistant has answered or finished investigating (or stop it); the report is still changing."
+                                   : "The report goes to the assistant in the Terminal tab: reproduce, find the root cause, fix, verify. Status becomes Fixing.")
                     SmallButton(title: "Investigate", icon: "magnifyingglass") { assistant.start("bug:" + bug.key) { await $0.investigateBug(bug.url) } }
                         .disabled(busy)
-                        .help("First checks whether the bug still exists on main (an already fixed bug is closed). Otherwise the AI reads the code again with the answers so far, rewrites the report and asks what is still missing")
+                        .help("First checks whether the bug still exists on main (an already fixed bug is closed). Otherwise the AI reads the code again with the discussion so far, rewrites the report and asks what is still missing")
                 }
             }
             if !bug.validity.isEmpty {
@@ -88,6 +94,15 @@ struct BugPanelView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
+            // The questions follow the conversation that asked them, right above the discussion box.
+            if !bug.openQuestions.isEmpty {
+                PanelSection(title: "Open questions") {
+                    ForEach(bug.openQuestions) { question in
+                        BugQuestionCard(bug: bug, question: question, busy: busy)
+                    }
+                }
+            }
+            Color.clear.frame(height: 1).id(Self.conversationEnd)
             if !bug.answeredQuestions.isEmpty {
                 Button(action: { showAnswered.toggle() }) {
                     HStack(spacing: 4) {
@@ -129,7 +144,7 @@ struct BugDiscussionInput: View {
                     .uiFont(size: 10).foregroundColor(palette.textDim)
                 Spacer()
                 voice.mic()
-                if assistant.isRunning("discuss:bug:" + bug.key) || assistant.isRunning("validity:bug:" + bug.key) {
+                if assistant.isWorkingOnBug(bug.key) {
                     ProgressView().scaleEffect(0.45).frame(width: 14, height: 14)
                 } else {
                     Button(action: send) { Image(systemName: "arrow.up.circle.fill").uiFont(size: 15).foregroundColor(palette.blue) }
@@ -246,15 +261,18 @@ struct BugQuestionCard: View {
     private func submit() {
         let text = answer.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || !attachments.isEmpty else { return }
-        answer = ""
         send(text)
     }
 
+    /// An answer is a turn of the bug's discussion: one at a time per bug, so it runs as the discussion's job (BUG-141).
     private func send(_ text: String) {
         let files = attachments
-        attachments = []
-        assistant.start("answer:bug:" + bug.key + ":" + question.id) {
+        let started = assistant.start("discuss:bug:" + bug.key) {
             await $0.answerBug(bug.url, question: question.id, answer: text, attachments: files)
+        }
+        if started {
+            answer = ""
+            attachments = []
         }
     }
 }

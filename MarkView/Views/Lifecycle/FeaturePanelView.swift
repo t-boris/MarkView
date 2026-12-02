@@ -31,14 +31,20 @@ struct FeaturePanelView: View {
             if fileTree.rootNode == nil {
                 panelEmpty("Open a folder to work on features.")
             } else if let bug = openBug {
-                // A bug report open in the editor: its investigation.
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 10) {
-                        errors
-                        actionProgress
-                        BugPanelView(store: store, bug: bug)
+                // A bug report open in the editor: its investigation and the discussion that agrees on it before the handoff.
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 10) {
+                            errors
+                            actionProgress
+                            BugPanelView(store: store, bug: bug)
+                        }
+                        .padding(10)
                     }
-                    .padding(10)
+                    // A new entry of the conversation (the user's or the assistant's) is scrolled into view.
+                    .onChange(of: bug.discussion) { _ in
+                        withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(BugPanelView.conversationEnd, anchor: .bottom) }
+                    }
                 }
                 BugDiscussionInput(bug: bug)
             } else if let feature = store.active {

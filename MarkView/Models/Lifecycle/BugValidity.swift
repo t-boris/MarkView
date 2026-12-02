@@ -398,27 +398,15 @@ enum BugValidity {
         }
     }
 
-    /// The three ways into an analysis of an existing report. Each passes through the gate before any analytical assistant call, and the
-    /// user's own input is saved first (REQ-001).
+    /// The way into an analysis of an existing report: the Investigate action, which passes through the gate before any analytical
+    /// assistant call (REQ-001). A discussion message or an answer to a question is a turn of the conversation that agrees on the bug
+    /// before it is handed off (`FeatureAssistant.replyInBugDiscussion`, BUG-141): it neither checks the report against main nor
+    /// rewrites it.
     @MainActor
     enum Entry {
         /// The Investigate action.
         static func investigate(gate: Gate, analyze: @MainActor (Passed) async -> Void) async {
             guard case .proceed(let passed) = await gate.run() else { return }
-            await analyze(passed)
-        }
-
-        /// An answer to a question: saved, checked, then the analysis.
-        static func answer(record: @MainActor () -> Bool, gate: Gate, analyze: @MainActor (Passed) async -> Void) async {
-            guard record() else { return }
-            await investigate(gate: gate, analyze: analyze)
-        }
-
-        /// A discussion message: saved, checked, then the reply to it, then the analysis (which does not check again).
-        static func discuss(record: @MainActor () async -> Bool, gate: Gate, reply: @MainActor (Passed) async -> Bool, analyze: @MainActor (Passed) async -> Void) async {
-            guard await record() else { return }
-            guard case .proceed(let passed) = await gate.run() else { return }
-            guard await reply(passed) else { return }
             await analyze(passed)
         }
     }
@@ -427,7 +415,26 @@ enum BugValidity {
 /// The layout of a bug report's body: "## " sections in order, and the ones a rewrite by the analysis keeps.
 enum BugReportLayout {
     /// What the analysis does not write and therefore keeps when it rewrites the report.
-    static let kept = [BugValidity.sectionName, "Attachments", "Clarifications", "Discussion", "Original description"]
+    static let kept = [agreedName, BugValidity.sectionName, "Attachments", "Clarifications", "Discussion", "Original description"]
+
+    /// The section that lists what the user and the assistant agreed in the discussion (BUG-141).
+    static let agreedName = "Agreed"
+
+    /// Replaces the Agreed section with `points`, creating it after the analysis's own sections. No points leave the section as it is:
+    /// the assistant restates the whole list on every turn, and an answer without one must not erase what was agreed.
+    static func setAgreed(_ sections: inout [(heading: String, text: String)], points: [String]) {
+        let lines = points.map { BugValidity.flatten($0.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)) }
+            .filter { !$0.isEmpty }
+        guard !lines.isEmpty else { return }
+        let text = "Agreed with the reporter in the discussion; where it differs from the sections above, this list applies.\n\n"
+            + lines.map { "- " + $0 }.joined(separator: "\n")
+        if let index = sections.firstIndex(where: { $0.heading == agreedName }) {
+            sections[index].text = text
+        } else {
+            let at = sections.firstIndex { kept.contains($0.heading) } ?? sections.count
+            sections.insert((agreedName, text), at: at)
+        }
+    }
 
     /// A report's "## " sections in order; the text before the first one has the heading "".
     /// "Original description" runs to the end: the user's own text may contain headings.

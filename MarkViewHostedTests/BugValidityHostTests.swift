@@ -198,6 +198,123 @@ extension EditorHostTests {
 
     }
 
+    /// BUG-141: a message or an answer in a bug's discussion is one turn of the conversation that agrees on the bug before the
+    /// hand-off. One assistant call through the app's runner, no check against main and no rewrite of the report; the turn keeps the
+    /// Agreed section, the questions and the readiness proposal under the app's own limits, and a second turn waits for the first.
+    @MainActor func testBugDiscussionIsOneConversationTurn() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("bug-discussion-" + UUID().uuidString)
+        let folder = root.appendingPathComponent("docs/bugs", isDirectory: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        let url = folder.appendingPathComponent("BUG-001-videos.md")
+        var front = FrontMatter()
+        front.set("type", "bug")
+        front.set("id", "BUG-001")
+        front.set("title", "Videos cannot be uploaded")
+        front.set("status", "open")
+        front["questions"] = .list([BugQuestion(id: "BQ-1", text: "Which formats must upload?", why: "The fix depends on it",
+                                                options: [.init(label: "A", text: "MP4"), .init(label: "B", text: "Any video")]).yaml])
+        try front.writeFile(body: "# Videos cannot be uploaded\n\n## Summary\n\nThe media library rejects videos.\n\n"
+                            + "## Expected\n\nVideos upload.\n\n## Original description\n\nVideos must upload.", to: url)
+        let store = FeatureStore()
+        store.setup(root: root)
+        defer { store.reset() }
+        let assistant = store.assistant
+
+        // Each call returns the next scripted answer; `hold` keeps a call in flight until it is released.
+        final class Script: @unchecked Sendable {
+            let lock = NSLock()
+            var requests: [CLICompletion.Request] = []
+            var answers: [[String: Any]] = []
+            var hold = false
+            func take(_ request: CLICompletion.Request) -> [String: Any] {
+                lock.lock(); defer { lock.unlock() }
+                requests.append(request)
+                return answers.isEmpty ? [:] : answers.removeFirst()
+            }
+            var held: Bool { lock.lock(); defer { lock.unlock() }; return hold }
+            func set(hold: Bool) { lock.lock(); self.hold = hold; lock.unlock() }
+            func queue(_ answer: [String: Any]) { lock.lock(); answers.append(answer); lock.unlock() }
+            var seen: [CLICompletion.Request] { lock.lock(); defer { lock.unlock() }; return requests }
+        }
+        let script = Script()
+        AIAssistantRunner.setTestRunner { request, _, _ in
+            let answer = script.take(request)
+            while script.held { try await Task.sleep(nanoseconds: 10_000_000) }
+            return try CLICompletion.Result(text: "", structured: answer, inputTokens: 0, outputTokens: 0, costUSD: nil)
+        }
+        defer { AIAssistantRunner.setTestRunner(nil) }
+        func report() throws -> (bug: BugReport, sections: [(heading: String, text: String)]) {
+            let text = try String(contentsOf: url, encoding: .utf8)
+            return (try XCTUnwrap(BugReport.load(url)), BugReportLayout.sections(FrontMatter.split(text).1))
+        }
+        func section(_ name: String) throws -> String { try report().sections.first { $0.heading == name }?.text ?? "" }
+        func question(_ text: String, _ options: [String] = []) -> [String: Any] {
+            ["text": text, "why": "It decides the fix",
+             "options": zip(["A", "B", "C", "D"], options).map { ["label": $0.0, "text": $0.1] }]
+        }
+
+        // A message: one call, answered and followed by the next question; the model's readiness is refused while one is open.
+        script.queue(["reply": "Clients will see them in the gallery.", "agreed": ["Videos also play in the client gallery."],
+                      "settled": [String](), "questions": [question("Which size limit?", ["100 MB", "200 MB"]),
+                                                   question("Second"), question("Third")], "ready_to_fix": true])
+        await assistant.discussBug(url, message: "Clients must see the videos too. What else should we decide?")
+        var seen = script.seen
+        XCTAssertEqual(seen.map(\.label), ["discuss:bug:BUG-001"], "One call for a message: no validity check, no analysis")
+        XCTAssertTrue(seen[0].prompt.contains("Clients must see the videos too. What else should we decide?"))
+        XCTAssertTrue(seen[0].prompt.contains("BQ-1: Which formats must upload?"))
+        XCTAssertFalse(seen[0].prompt.contains("Validity check against"))
+        var current = try report()
+        XCTAssertEqual(current.bug.openQuestions.map(\.id), ["BQ-1", "BQ-2", "BQ-3"], "At most three questions are open at once")
+        XCTAssertEqual(current.bug.openQuestions.last?.text, "Second")
+        XCTAssertFalse(current.bug.readyToFix, "Not ready while questions are open, whatever the answer says")
+        XCTAssertEqual(try section("Summary"), "The media library rejects videos.", "The report is not rewritten")
+        XCTAssertFalse(current.sections.contains { $0.heading == BugValidity.sectionName })
+        XCTAssertTrue(try section("Agreed").contains("- Videos also play in the client gallery."))
+        var discussion = try section("Discussion")
+        XCTAssertTrue(discussion.contains("Clients must see the videos too."))
+        XCTAssertTrue(discussion.contains("### AI · "))
+        XCTAssertTrue(discussion.contains("Clients will see them in the gallery.\n\n**Questions:**\n- BQ-2 Which size limit?\n- BQ-3 Second"))
+        XCTAssertEqual(current.sections.map(\.heading), ["", "Summary", "Expected", "Agreed", "Discussion", "Original description"])
+
+        // An answer to a card: kept as a clarification and as the user's entry, then one call; settled questions close and the
+        // Agreed section is replaced by the restated list; with nothing open the readiness proposal stands.
+        script.queue(["reply": "MP4 with a 200 MB limit is enough to start.",
+                      "agreed": ["Videos also play in the client gallery.", "MP4 only, up to 200 MB."],
+                      "settled": ["BQ-2", "BQ-3"], "questions": [Any](), "ready_to_fix": true])
+        await assistant.answerBug(url, question: "BQ-1", answer: "MP4 only")
+        seen = script.seen
+        XCTAssertEqual(seen.map(\.label), ["discuss:bug:BUG-001", "discuss:bug:BUG-001"], "One call for an answer")
+        XCTAssertTrue(seen[1].prompt.contains("**BQ-1** Which formats must upload?\n→ MP4 only"))
+        current = try report()
+        XCTAssertTrue(current.bug.openQuestions.isEmpty)
+        XCTAssertEqual(current.bug.questions.first { $0.id == "BQ-1" }?.answer, "MP4 only")
+        XCTAssertEqual(current.bug.questions.first { $0.id == "BQ-2" }?.answer, "Settled in the discussion.")
+        XCTAssertTrue(current.bug.readyToFix)
+        XCTAssertEqual(try section("Clarifications"), "**BQ-1** Which formats must upload?\n→ MP4 only")
+        XCTAssertEqual(try section("Agreed").components(separatedBy: "\n- ").count, 3, "The list is replaced, not appended to")
+        discussion = try section("Discussion")
+        XCTAssertTrue(discussion.contains("**BQ-1** Which formats must upload?\n→ MP4 only\n\n### AI · "))
+
+        // A turn in flight: the bug counts as worked on, a second turn is refused, and a message takes the readiness away; an
+        // answer without an agreed list keeps the section.
+        script.set(hold: true)
+        script.queue(["reply": "Noted.", "agreed": [String](), "settled": [String](), "questions": [Any](), "ready_to_fix": false])
+        XCTAssertTrue(assistant.start("discuss:bug:BUG-001") { await $0.discussBug(url, message: "One more thing.") })
+        for _ in 0..<500 where script.seen.count < 3 { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertTrue(assistant.isWorkingOnBug("BUG-001"))
+        XCTAssertFalse(assistant.start("discuss:bug:BUG-001") { await $0.discussBug(url, message: "Too early.") })
+        script.set(hold: false)
+        for _ in 0..<500 where assistant.isWorkingOnBug("BUG-001") { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertFalse(assistant.isWorkingOnBug("BUG-001"))
+        XCTAssertEqual(script.seen.count, 3)
+        current = try report()
+        XCTAssertFalse(current.bug.readyToFix)
+        XCTAssertTrue(try section("Agreed").contains("- MP4 only, up to 200 MB."))
+        XCTAssertFalse(try section("Discussion").contains("Too early."))
+    }
+
     @MainActor func testBugValidityAndRecordedDecisions() async throws {
         func check(_ name: String, _ condition: Bool, line: UInt = #line) {
             XCTAssertTrue(condition, name, line: line)
@@ -531,7 +648,7 @@ extension EditorHostTests {
               && !BugValidity.note(for: good, closeError: "disk full").contains("closed automatically"))
         check("the note for a present bug says so", BugValidity.note(for: BugValidity.Verdict(outcome: .stillPresent, reason: "crash", baseline: base)).contains("still present"))
 
-        // MARK: - The gate and the three ways in (REQ-001, REQ-003, REQ-004, DEC-004)
+        // MARK: - The gate and the way in (REQ-001, REQ-003, REQ-004, DEC-004; a discussion turn does not check, BUG-141)
 
         final class Trace { var events: [String] = []; var notes: [String] = [] }
 
@@ -552,10 +669,7 @@ extension EditorHostTests {
                 precondition(Thread.isMainThread)
                 return nil
             })
-            await BugValidity.Entry.answer(record: {
-                precondition(Thread.isMainThread)
-                return true
-            }, gate: gate, analyze: { _ in
+            await BugValidity.Entry.investigate(gate: gate, analyze: { _ in
                 precondition(Thread.isMainThread)
             })
             return true
@@ -584,47 +698,6 @@ extension EditorHostTests {
         await BugValidity.Entry.investigate(gate: gate(t, verdict: nil)) { _ in t.events.append("analyze") }
         check("a stopped check runs nothing else", t.events == ["verify"])
 
-        // Answering a question.
-        t = Trace()
-        await BugValidity.Entry.answer(record: { t.events.append("record"); return true }, gate: gate(t, verdict: present1)) { _ in t.events.append("analyze") }
-        check("answer: the answer is saved, then the check, then the analysis", t.events == ["record", "verify", "save:still-present", "analyze"])
-
-        t = Trace()
-        await BugValidity.Entry.answer(record: { t.events.append("record"); return true }, gate: gate(t, verdict: good)) { _ in t.events.append("analyze") }
-        check("answer: an already-fixed report keeps the user's answer and stops", t.events == ["record", "verify", "save:already-fixed"])
-
-        t = Trace()
-        await BugValidity.Entry.answer(record: { t.events.append("record"); return false }, gate: gate(t, verdict: present1)) { _ in t.events.append("analyze") }
-        check("answer: when the answer could not be saved nothing else runs", t.events == ["record"])
-
-        // A discussion message.
-        t = Trace()
-        await BugValidity.Entry.discuss(record: { t.events.append("record"); return true }, gate: gate(t, verdict: present1),
-                                        reply: { p in t.events.append("reply"); t.notes.append(p.note); return true },
-                                        analyze: { p in t.events.append("analyze"); t.notes.append(p.note) })
-        check("discussion: message saved, then the check, and only then the reply and the analysis", t.events == ["record", "verify", "save:still-present", "reply", "analyze"])
-        check("discussion: the check runs once and the reply and the analysis share its outcome", t.events.filter { $0 == "verify" }.count == 1 && t.notes.count == 2 && t.notes[0] == t.notes[1])
-
-        t = Trace()
-        await BugValidity.Entry.discuss(record: { t.events.append("record"); return true }, gate: gate(t, verdict: good),
-                                        reply: { _ in t.events.append("reply"); return true }, analyze: { _ in t.events.append("analyze") })
-        check("discussion: an already-fixed report gets no reply and no analysis, and the message stays", t.events == ["record", "verify", "save:already-fixed"])
-
-        t = Trace()
-        await BugValidity.Entry.discuss(record: { t.events.append("record"); return true }, gate: gate(t, verdict: inconclusive),
-                                        reply: { _ in t.events.append("reply"); return true }, analyze: { _ in t.events.append("analyze") })
-        check("discussion: an inconclusive check still answers and analyses", t.events == ["record", "verify", "save:inconclusive", "reply", "analyze"])
-
-        t = Trace()
-        await BugValidity.Entry.discuss(record: { t.events.append("record"); return false }, gate: gate(t, verdict: present1),
-                                        reply: { _ in t.events.append("reply"); return true }, analyze: { _ in t.events.append("analyze") })
-        check("discussion: a message that could not be saved runs nothing", t.events == ["record"])
-
-        t = Trace()
-        await BugValidity.Entry.discuss(record: { t.events.append("record"); return true }, gate: gate(t, verdict: present1),
-                                        reply: { _ in t.events.append("reply"); return false }, analyze: { _ in t.events.append("analyze") })
-        check("discussion: a failed reply ends the flow as before", t.events == ["record", "verify", "save:still-present", "reply"])
-
         // MARK: - The wiring in the sources
 
         let repositoryRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
@@ -637,11 +710,10 @@ extension EditorHostTests {
             .map { source("MarkView/Views/Lifecycle/" + $0) }.joined(separator: "\n")
         let validity = source("MarkView/Models/Lifecycle/BugValidity.swift") + source("MarkView/Models/Lifecycle/FeatureBugValidity.swift")
         check("the sources are readable", !intake.isEmpty && !panel.isEmpty && !validity.isEmpty)
-        check("the three entry points go through the gate", count("validityGate(for: url)", in: intake) == 3
-              && intake.contains("BugValidity.Entry.discuss") && intake.contains("BugValidity.Entry.answer") && intake.contains("BugValidity.Entry.investigate"))
-        check("the analysis is reached only through the entries", count("analyzeBug(url, validity:", in: intake) == 3 && !panel.contains("analyzeBug("))
+        check("Investigate is the one entry point through the gate", count("validityGate(for: url)", in: intake) == 1
+              && intake.contains("BugValidity.Entry.investigate"))
+        check("the analysis is reached only through Investigate", count("analyzeBug(url, validity:", in: intake) == 1 && !panel.contains("analyzeBug("))
         check("selecting a bug starts no analysis: the only call from the panel is the Investigate button", count("investigateBug(", in: panel) == 1 && panel.contains("SmallButton(title: \"Investigate\""))
-        check("the reply to a discussion message is made only after the check", count("replyToBugDiscussion(", in: intake) == 2 && intake.contains("reply: { passed in"))
         check("automatic closure never touches GitHub", !validity.contains("createIssue") && !validity.contains("commentOnIssue") && !validity.contains("closeIssue")
               && !validity.contains("updateIssue") && !validity.contains("gitHubClient(") && !validity.contains("IssueSync"))
         check("the verification reads the export, not the project", source("MarkView/Models/Lifecycle/FeatureBugValidity.swift").contains("readable: export.tree"))

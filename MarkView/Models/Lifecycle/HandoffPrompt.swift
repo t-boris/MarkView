@@ -14,7 +14,7 @@ enum HandoffPrompt {
         + "into the specification (the question's answer or a new decision) before you finish."
 
     /// Where a bug report keeps its answers.
-    static let bugRecords = "The answered questions in the report's front matter (questions, their answer) and its "
+    static let bugRecords = "The report's ## Agreed, the answered questions in its front matter (questions, their answer) and its "
         + "## Clarifications are binding: use them and do not ask them again. Ask only about what the report leaves open, "
         + "and add every new answer from me to its ## Clarifications before you finish."
 
