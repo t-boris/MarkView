@@ -2,7 +2,7 @@
 type: feature
 id: reliable-unattended-co-pilot-runs
 title: Reliable Unattended Co-Pilot Runs
-status: in-progress
+status: done
 owner: Boris Tsekinovsky
 created: 2026-12-02
 provenance: Created from the feature intake
