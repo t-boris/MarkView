@@ -448,8 +448,14 @@ answers what he says and asks the questions that matter; today every message see
 - [x] Debug build, `run.sh --tier pure` (9 passed; `--changed` maps these files only to a gui suite), architecture lint,
       SwiftLint 49/49; 7.22.0; PR #483 merged (46466f31).
 - [x] Release v7.22.0 published 2026-12-02 (Latest, notarized, spctl accepted, codesign ok; copy in build/); `Build & Release`
-      of 46466f31 green. BUG-141 in-review: not run in the installed app (7.21.9 is installed). PR #483 CI still running at
-      release time; read it before the next push.
+      of 46466f31 green; PR #483 CI all green (read after the release).
+- [x] Real app, invisibly (app-probe, Debug build of 21a3e3c2, BUG-740's state after the turn as a fixture, Claude Code default
+      model): choosing "100 МБ" on a card made one call (`discuss:bug:BUG-740`, 11 s, about 10 k input tokens); while it ran Fix
+      with AI and Investigate were disabled and Stop was shown; the reply accepted the limit, named its assumptions, kept BQ-2/BQ-3
+      open and did not re-verify; the panel scrolled to the reply with the open cards under it; Agreed gained the 100 MB point and
+      Clarifications the answer. No crash report.
+- [ ] BUG-141 stays in-review until Boris installs 7.22.0 (7.21.9 runs). Seen in the probe and not changed (it was so before
+      7.22.0): the discussion shows its entry headings as raw `### Name · date` text; a fix needs Boris's approval.
 
 Review (2026-11-27):
 - CI: the unused-import step now takes about a minute (55 s on PR #474) instead of timing out at 35 minutes.
