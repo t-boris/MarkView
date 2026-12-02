@@ -414,6 +414,33 @@ Boris's screenshot (broker-fabric, "Process answers"): `--effort is not supporte
       green, `Build & Release` of bea4abc4 green. BUG-140 in-review: not run in the installed app (7.21.9 is installed).
 - Not covered: agy's own default set to an Orchestrator model would still refuse a Default run with an effort.
 
+## BUG-141: a bug discussion re-checks and rewrites the report instead of negotiating (2026-12-02)
+
+Goal from Boris: the discussion a new bug opens in the Tasks panel has to be a negotiation before the bug starts: the assistant
+answers what he says and asks the questions that matter; today every message seems to process the bug again.
+
+- [x] Cause (code, and vivaa-platform BUG-740 in `ai-calls.jsonl`): a discussion message runs `BugValidity.Entry.discuss`: the
+      validity check against main (git archive + a call, 50-61 s), the reply (37-48 s), then the full rewrite of the report
+      (37-54 s): 11 Codex calls and about 2.7 M input tokens for three messages. The reply prompt asks for a recheck against the
+      code and gets the validity note, so each reply repeats the verification; nothing tracks what is agreed, and the reply's
+      questions are not question cards. An answer to a card runs the check and the rewrite with no reply. The discussion box
+      stays open while Investigate rewrites the report; Fix with AI started 18 s before the third reply was written, and the
+      rewrite ran on the report Antigravity was fixing. "Confirm handoff" needs the literal status "open".
+- [x] Boris chose (2026-12-02): one conversation turn per message or answer; Fix with AI blocked until the reply is in.
+- [ ] `discussBug`/`answerBug`: record the message or answer in the Discussion, then one call `discuss:bug:<key>` (reply, agreed,
+      settled, questions, ready_to_fix). No validity check, no rewrite; `BugValidity.Entry.discuss`/`.answer` and the old reply
+      prompt are removed. Investigate keeps the check and the rewrite.
+- [ ] Report: an `Agreed` section the turn replaces (Investigate's rewrite keeps it); the asked questions close the assistant's
+      entry; answers are entries of the Discussion (no new Clarifications entries).
+- [ ] Panel: "Answering…" during a turn; the open question cards follow the discussion; inputs, Fix with AI and Confirm handoff
+      wait while a turn or Investigate runs; Confirm handoff for every status a hand-off can start from.
+- [ ] `fixBugWithAI` (button, Confirm handoff, `markview_flow_fix_bug`) and the bug basket refuse a bug the assistant is still
+      answering in or investigating.
+- [ ] bug-validity-check-before-analysis: record through MarkView that the check no longer runs before a message or an answer.
+- [ ] Hosted tests through the app's path (`AIAssistantRunner` test runner): one call per message and per answer, no validity or
+      analysis call, the report's sections, questions and ready flag; the hand-off refused while a turn is in flight.
+- [ ] Build, `swift test`, `run.sh --tier pure`, `--changed`, SwiftLint ratchet, architecture lint; minor bump; PR; release.
+
 Review (2026-11-27):
 - CI: the unused-import step now takes about a minute (55 s on PR #474) instead of timing out at 35 minutes.
 - BUG-138 step 1 left the real app's holder; step 2 (7.21.9) found it: the view's own strong `@State` window. Closed windows and

@@ -613,3 +613,13 @@ runs with the same name share a home folder and end each other; the probe's app 
 stays `NSApp.currentEvent` and holds the window it names (the `close` step now posts an empty event); compare with a build of
 main before calling a holder fixed. SwiftUI's own structures (focused values, menu items, a captured view) can keep a closed
 window alive too.
+
+## A conversation with the assistant is one turn, not the pipeline behind a button (2026-12-02)
+
+Boris: in the bug discussion "it re-processes the existing bug instead of answering my questions and asking the right ones"
+(BUG-141). Each message ran the validity check, a reply and a full rewrite of the report, because the discussion had been wired
+into the same gate as Investigate. Three calls, 2.5 minutes, and replies that repeated the verification. When a person talks
+to the assistant, the turn answers what they said, records what is agreed and asks the next question, in one call. Heavy steps
+(checks against main, rewrites) stay behind their own buttons. Before wiring a chat into an existing pipeline, read
+`ai-calls.jsonl` for a real conversation and count the calls per message.
+
