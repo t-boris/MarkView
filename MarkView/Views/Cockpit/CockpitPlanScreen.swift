@@ -460,6 +460,27 @@ struct CockpitPlanScreen: View {
                         CockpitChip(text: "\(blockers.count) mandatory \(blockers.count == 1 ? "blocker" : "blockers")", icon: "xmark.octagon.fill", tint: palette.red)
                     }
                 }
+                if !blockers.isEmpty {
+                    HStack(spacing: 8) {
+                        Button {
+                            reviseToResolve(blockers)
+                        } label: {
+                            Label("Resolve with Copilot", systemImage: "sparkles")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .disabled(session.busy)
+
+                        Button {
+                            session.refreshFeasibility(startingAt: max(0, startingStep), productionConfirmed: productionConfirmed)
+                        } label: {
+                            Label("Re-check", systemImage: "arrow.clockwise")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(session.busy)
+                    }
+                }
                 if skippedEarlier {
                     HStack(alignment: .top, spacing: 8) {
                         Image(systemName: "info.circle.fill").foregroundColor(palette.blue)
@@ -512,13 +533,86 @@ struct CockpitPlanScreen: View {
                     .uiFont(size: 11).foregroundColor(palette.textDim)
                     .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 if let alternative = issue.alternative, !alternative.isEmpty {
-                    Text("Permitted alternative: \(alternative)")
+                    Text("Suggested resolution: \(alternative)")
                         .uiFont(size: 11).foregroundColor(palette.blue)
                         .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                }
+                if blocking {
+                    feasibilityIssueActions(issue)
                 }
             }
             Spacer(minLength: 0)
         }
+    }
+
+    @ViewBuilder private func feasibilityIssueActions(_ issue: CockpitFeasibilityIssue) -> some View {
+        HStack(spacing: 6) {
+            if let fix = issue.controlFix {
+                switch fix {
+                case .enableFileBugs:
+                    Button("Enable File bugs") {
+                        session.controls.fileBugs = true
+                        session.editPlan { $0.controls.fileBugs = true }
+                        session.acknowledgePlanRecheck()
+                        session.refreshFeasibility(startingAt: max(0, startingStep), productionConfirmed: productionConfirmed)
+                    }.buttonStyle(.bordered).controlSize(.mini).disabled(session.busy)
+                case .enableFixBugs:
+                    Button("Enable Fix bugs") {
+                        session.controls.fixBugs = true
+                        session.editPlan { $0.controls.fixBugs = true }
+                        session.acknowledgePlanRecheck()
+                        session.refreshFeasibility(startingAt: max(0, startingStep), productionConfirmed: productionConfirmed)
+                    }.buttonStyle(.bordered).controlSize(.mini).disabled(session.busy)
+                case .openDeploymentControls:
+                    Button("Open Controls") {
+                        showControls = true
+                    }.buttonStyle(.bordered).controlSize(.mini)
+                case .acknowledgeConflicts:
+                    Button("Acknowledge conflicts") {
+                        session.editPlan { $0.feature?.conflictsAcknowledged = true }
+                        session.refreshFeasibility(startingAt: max(0, startingStep), productionConfirmed: productionConfirmed)
+                    }.buttonStyle(.bordered).controlSize(.mini).disabled(session.busy)
+                }
+            }
+            if let altAgent = issue.suggestedAgent, let stepID = issue.stepID {
+                Button("Switch to \(altAgent)") {
+                    session.editPlan { $0.setAgent(altAgent, forStep: stepID) }
+                    session.refreshFeasibility(startingAt: max(0, startingStep), productionConfirmed: productionConfirmed)
+                }.buttonStyle(.bordered).controlSize(.mini).disabled(session.busy)
+            }
+            if let prereqIndex = issue.prerequisiteIndex, let stepID = issue.stepID {
+                Button("Mark ready") {
+                    session.editPlan { plan in
+                        if let stepIndex = plan.steps.firstIndex(where: { $0.id == stepID }),
+                           var prereqs = plan.steps[stepIndex].prerequisites,
+                           prereqs.indices.contains(prereqIndex) {
+                            prereqs[prereqIndex].available = true
+                            plan.steps[stepIndex].prerequisites = prereqs
+                        }
+                    }
+                    session.refreshFeasibility(startingAt: max(0, startingStep), productionConfirmed: productionConfirmed)
+                }.buttonStyle(.bordered).controlSize(.mini).disabled(session.busy)
+            }
+            if let stepID = issue.stepID {
+                Button("Edit step") {
+                    expandedID = stepID
+                }.buttonStyle(.bordered).controlSize(.mini)
+            }
+            Button("Fix with Copilot") {
+                reviseToResolve([issue])
+            }.buttonStyle(.bordered).controlSize(.mini).disabled(session.busy)
+        }
+        .padding(.top, 3)
+    }
+
+    private func reviseToResolve(_ issues: [CockpitFeasibilityIssue]) {
+        let lines = issues.map { issue -> String in
+            let target = issue.stepTitle ?? issue.outcome
+            let alt = issue.alternative.map { " Suggested: \($0)" } ?? ""
+            return "- \(target) [\(issue.missingPrerequisite)]: \(issue.reason)\(alt)"
+        }
+        session.refinement = "Resolve these pre-launch feasibility blockers within the current controls so the plan is executable unattended (adapt, split, or remove blocked steps, and mark conditional checks as status \"unverified\" rather than \"unavailable\"):\n" + lines.joined(separator: "\n")
+        session.generate(refining: true)
     }
 
     /// Explicit advance delegation of equivalent step substitutions with scope and hard limits always visible (REQ-001, DEC-027).
