@@ -482,16 +482,22 @@ struct CodexUsage: AssistantUsageSupport {
         let marker = Data(#""token_count""#.utf8)
 
         func read(line: Data, dates: ISO8601DateFormatter, lastTotal: inout Int) -> UsageLineReading {
-            guard let (date, total) = Self.parse(line, dates: dates) else { return .unrecognised }
-            guard total >= 0 else { return .counted(key: nil, event: nil) }
+            guard let parsed = Self.parseDetailed(line, dates: dates) else { return .unrecognised }
+            guard parsed.total >= 0 else { return .counted(key: nil, event: nil) }
             // A total below the last one means a new counter (e.g. a resumed session).
-            let delta = total >= lastTotal ? total - lastTotal : total
-            lastTotal = total
-            return .counted(key: nil, event: delta > 0 ? UsageEvent(date: date, tokens: delta, costUSD: nil) : nil)
+            let delta = parsed.total >= lastTotal ? parsed.total - lastTotal : parsed.total
+            lastTotal = parsed.total
+            guard delta > 0 else { return .counted(key: nil, event: nil) }
+            return .counted(key: nil, event: UsageEvent(date: parsed.date, tokens: delta, costUSD: nil,
+                                                        inputTokens: parsed.lastInput, outputTokens: parsed.lastOutput, cachedTokens: parsed.lastCached))
         }
 
         /// A Codex `token_count` event: the session's cumulative total so far.
         static func parse(_ line: Data, dates: ISO8601DateFormatter) -> (date: Date, total: Int)? {
+            parseDetailed(line, dates: dates).map { ($0.date, $0.total) }
+        }
+
+        private static func parseDetailed(_ line: Data, dates: ISO8601DateFormatter) -> (date: Date, total: Int, lastInput: Int?, lastOutput: Int?, lastCached: Int?)? {
             guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
                   let payload = object["payload"] as? [String: Any],
                   payload["type"] as? String == "token_count",
@@ -499,8 +505,12 @@ struct CodexUsage: AssistantUsageSupport {
             // `info` is null before the first model call of a session.
             guard let info = payload["info"] as? [String: Any],
                   let total = info["total_token_usage"] as? [String: Any],
-                  let tokens = (total["total_tokens"] as? NSNumber)?.intValue else { return (date, -1) }
-            return (date, tokens)
+                  let tokens = (total["total_tokens"] as? NSNumber)?.intValue else { return (date, -1, nil, nil, nil) }
+            let last = info["last_token_usage"] as? [String: Any]
+            let lastInput = (last?["input_tokens"] as? NSNumber)?.intValue
+            let lastOutput = (last?["output_tokens"] as? NSNumber)?.intValue
+            let lastCached = (last?["cached_input_tokens"] as? NSNumber)?.intValue
+            return (date, tokens, lastInput, lastOutput, lastCached)
         }
     }
 }

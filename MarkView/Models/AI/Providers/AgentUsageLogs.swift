@@ -9,6 +9,18 @@ struct UsageEvent: Sendable {
     let date: Date
     let tokens: Int
     let costUSD: Double?
+    let inputTokens: Int?
+    let outputTokens: Int?
+    let cachedTokens: Int?
+
+    init(date: Date, tokens: Int, costUSD: Double?, inputTokens: Int? = nil, outputTokens: Int? = nil, cachedTokens: Int? = nil) {
+        self.date = date
+        self.tokens = tokens
+        self.costUSD = costUSD
+        self.inputTokens = inputTokens
+        self.outputTokens = outputTokens
+        self.cachedTokens = cachedTokens
+    }
 }
 
 enum UsageLogError: Error, Equatable {

@@ -439,12 +439,17 @@ struct ClaudeUsage: AssistantUsageSupport {
                   let message = object["message"] as? [String: Any],
                   let usage = message["usage"] as? [String: Any],
                   let date = UsageLogLine.date(object["timestamp"], dates) else { return nil }
-            let fields = ["input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"]
-            let tokens = fields.reduce(0) { $0 + ((usage[$1] as? NSNumber)?.intValue ?? 0) }
+            let input = (usage["input_tokens"] as? NSNumber)?.intValue ?? 0
+            let output = (usage["output_tokens"] as? NSNumber)?.intValue ?? 0
+            let cacheCreation = (usage["cache_creation_input_tokens"] as? NSNumber)?.intValue ?? 0
+            let cacheRead = (usage["cache_read_input_tokens"] as? NSNumber)?.intValue ?? 0
+            let cached = cacheCreation + cacheRead
+            let tokens = input + output + cached
             let id = message["id"] as? String ?? object["uuid"] as? String ?? ""
             let request = object["requestId"] as? String ?? ""
             let cost = (object["costUSD"] as? NSNumber)?.doubleValue
-            return ("\(id):\(request)", UsageEvent(date: date, tokens: tokens, costUSD: cost))
+            return ("\(id):\(request)", UsageEvent(date: date, tokens: tokens, costUSD: cost,
+                                                   inputTokens: input, outputTokens: output, cachedTokens: cached))
         }
     }
 }

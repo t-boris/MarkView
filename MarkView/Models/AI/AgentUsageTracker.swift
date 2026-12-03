@@ -55,6 +55,10 @@ final class AgentUsageTracker: ObservableObject {
     /// Advances every tick so countdowns and "updated N min ago" stay current.
     @Published private(set) var now = Date()
     @Published private(set) var refreshing: Set<CLITool> = []
+    /// Incremented whenever any local usage log scan completes so live telemetry views refresh automatically.
+    @Published private(set) var localVersion: Int = 0
+    /// Earliest timestamp requested by a live Cockpit telemetry view (so overnight runs are covered in scans).
+    private var telemetryHorizon: Date?
 
     private struct OfficialState {
         var windows: [QuotaWindow]?
@@ -301,16 +305,42 @@ final class AgentUsageTracker: ObservableObject {
         scanDueLocal()
     }
 
+    /// Returns cached local model-call usage events for `agent` within `[start, end]`.
+    func localEvents(for agent: CLITool, from start: Date, to end: Date) -> [UsageEvent] {
+        guard let events = local[agent]?.events else { return [] }
+        return events.filter { $0.date >= start && $0.date <= end }
+    }
+
+    /// Ensures local CLI logs for all log-capable agents are scanned back to `since` (used by Cockpit live telemetry).
+    func ensureLocalLogsScanned(since: Date) {
+        if let existing = telemetryHorizon {
+            if since < existing { telemetryHorizon = since }
+        } else {
+            telemetryHorizon = since
+        }
+        let refreshCutoff: TimeInterval = 5
+        for agent in CLITool.usageTracked where agent.hasLocalLogs {
+            let state = local[agent] ?? LocalState()
+            let needsEarlier = state.scannedSince.map { since < $0 } ?? true
+            let needsFresh = state.events == nil || (state.dirty && Date().timeIntervalSince(state.lastScan) >= refreshCutoff)
+            if needsEarlier || needsFresh {
+                scanLocal(agent)
+            }
+        }
+    }
+
     private func scanDueLocal() {
-        for agent in shownAgents where agent.hasLocalLogs {
+        let agentsToScan = Set(shownAgents).union(telemetryHorizon != nil ? CLITool.usageTracked : [])
+        for agent in agentsToScan where agent.hasLocalLogs {
             let state = local[agent] ?? LocalState()
             if state.dirty && now.timeIntervalSince(state.lastScan) >= Self.localDebounce { scanLocal(agent) }
         }
     }
 
-    /// The earliest date any shown figure needs: midnight, the user's window, the official windows.
+    /// The earliest date any shown figure needs: midnight, the user's window, the official windows, and any active Cockpit run.
     private func requiredSince(_ agent: CLITool) -> Date {
         var since = Calendar.current.startOfDay(for: now)
+        if let horizon = telemetryHorizon { since = min(since, horizon) }
         if let limit = Self.limit(for: agent), limit.isValid {
             since = min(since, limit.window(containing: now).start)
         }
@@ -349,6 +379,7 @@ final class AgentUsageTracker: ObservableObject {
             AppLog.workspace.debug("agent usage: \(agent.rawValue) local logs: \(state.error ?? "")")
         }
         local[agent] = state
+        localVersion &+= 1
         rebuild(agent)
         // A limit or window set meanwhile may need older lines.
         if requiredSince(agent) < since { scanLocal(agent) }
