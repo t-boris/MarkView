@@ -305,6 +305,10 @@ struct CockpitRunScreen: View {
                     if let result {
                         Text("\(result.passed ? "Passed" : "Failed"): \(result.detail)").uiFont(size: 12).textSelection(.enabled)
                         if let scenario = result.scenarioID, let id = result.qaRunID { qaButton(scenario, id) }
+                    } else if let detail = record?.detail.trimmingCharacters(in: .whitespacesAndNewlines), !detail.isEmpty {
+                        Text(detail).uiFont(size: 12)
+                            .foregroundColor(record?.status == .interrupted ? palette.orange : palette.textDim)
+                            .textSelection(.enabled)
                     }
                     if attempts.count > 1 {
                         stepAttemptHistory(attempts)

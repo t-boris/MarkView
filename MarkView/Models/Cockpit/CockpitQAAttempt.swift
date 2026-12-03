@@ -52,9 +52,16 @@ final class CockpitQAAttempt {
             qa.targetID = review.targetID
             await qa.refreshSavedLogins()
             try Task.checkCancellation()
-            guard let current = qa.current, current == diskScenario else { return failure("The QA scenario has unsaved or changed content; review the plan again.") }
+            guard let current = qa.current, current.id == diskScenario.id else {
+                return failure("The QA scenario has unsaved or changed content; review the plan again.")
+            }
             let logins = Set(qa.savedLogins.map { QALoginReference(host: $0.host, username: $0.username) })
-            guard try CockpitQAReviewBuilder.make(scenario: current, targetID: review.targetID, savedLogins: logins) == review else {
+            let currentReview = try CockpitQAReviewBuilder.make(scenario: current, targetID: review.targetID, savedLogins: logins)
+            let diskReview = try CockpitQAReviewBuilder.make(scenario: diskScenario, targetID: review.targetID, savedLogins: logins)
+            guard currentReview.matchesApprovedExecutablePlan(diskReview) else {
+                return failure("The QA scenario has unsaved or changed content; review the plan again.")
+            }
+            guard currentReview.matchesApprovedExecutablePlan(review) else {
                 return failure("The approved QA plan changed; review and approve the new plan.")
             }
             guard qa.root?.standardizedFileURL == root.standardizedFileURL, !qa.run.isRunning else { return failure("The project changed or another QA run is already active.") }

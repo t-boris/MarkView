@@ -687,7 +687,7 @@ final class CockpitExecution: ObservableObject {
         defer { mutatingRecord = false }
         guard var next = record else { throw Failure.unavailable }
         if state.results.count < next.results.count {
-            if state.status == "interrupted" { next.prepareAfterRestart(reason: limitReason, appClosed: shutdownRequested) }
+            if state.status == "interrupted" { next.prepareAfterRestart(reason: interruptionReason(from: state), appClosed: shutdownRequested) }
             else if state.status == "stopped" { next.stop() }
             else { return false }
             try await save(next)
@@ -735,7 +735,7 @@ final class CockpitExecution: ObservableObject {
             pendingSubstitution = nil
             next.discardPendingRevision(reason: state.reason)
         }
-        if state.status == "interrupted" { next.prepareAfterRestart(reason: limitReason, appClosed: shutdownRequested) }
+        if state.status == "interrupted" { next.prepareAfterRestart(reason: interruptionReason(from: state), appClosed: shutdownRequested) }
         if state.status == "stopped" { next.stop() }
         if ["finished", "stopped"].contains(state.status), next.pendingRevision != nil {
             pendingSubstitution = nil
@@ -753,5 +753,13 @@ final class CockpitExecution: ObservableObject {
         if state.status == "interrupted" { notifyUnexpectedInterruptionIfNeeded(next) }
         if let seenStatus { loggedStatus = seenStatus }
         return true
+    }
+
+    private func interruptionReason(from state: CockpitExecutionState) -> String? {
+        if let limitReason, !limitReason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return limitReason
+        }
+        let stateReason = state.reason.trimmingCharacters(in: .whitespacesAndNewlines)
+        return stateReason.isEmpty ? nil : stateReason
     }
 }

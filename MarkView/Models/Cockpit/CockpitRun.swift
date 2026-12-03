@@ -545,6 +545,9 @@ struct CockpitRun: Codable, Equatable {
             if offset >= index, kept.contains(step.id), let old = before.first(where: { $0.stepID == step.id }), newPlan.members(from: index).contains(offset) {
                 return StepRecord(stepID: step.id, status: .passed, detail: old.detail, progress: old.progress, startedAt: old.startedAt, endedAt: old.endedAt)
             }
+            if offset < index, before.indices.contains(offset), before[offset].stepID == step.id, before[offset].status == .passed {
+                return before[offset]
+            }
             return StepRecord(stepID: step.id, status: offset < index ? .skipped : .waiting)
         }
         currentIndex = index
@@ -758,19 +761,25 @@ struct CockpitRun: Codable, Equatable {
         return true
     }
 
+    static let genericInterruptionReason = "The previous step was interrupted; its outcome is unknown. Separately detached background processes may still be running."
+
     /// A process recovered after the app exited must not run by itself. An in-flight step may
     /// have had partial effects, so its outcome remains unknown until recovery is decided.
-    /// `reason` replaces the standard text when the step was stopped on purpose, for example because a limit was reached.
+    /// `reason` replaces the standard text when the step was stopped on purpose or failed with a known error.
     /// `appClosed` is true when triggered by MarkView closing or reloading a running run on launch (DEC-032).
     mutating func prepareAfterRestart(reason: String? = nil, appClosed: Bool = true, now: Date = Date()) {
         guard status == .running else { return }
+        let trimmedReason = reason?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         for index in currentMembers where steps[index].status == .running {
             steps[index].status = .interrupted
             steps[index].endedAt = now
+            if !trimmedReason.isEmpty, steps[index].detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                steps[index].detail = trimmedReason
+            }
         }
         status = .paused
         if appClosed { interruptedByAppClose = true }
-        waitingReason = reason ?? "The previous step was interrupted; its outcome is unknown. Separately detached background processes may still be running."
+        waitingReason = trimmedReason.isEmpty ? Self.genericInterruptionReason : trimmedReason
         pauseHandoff = CockpitPauseHandoff.make(for: self)
         log(.paused, step: currentIndex, waitingReason, at: now)
     }

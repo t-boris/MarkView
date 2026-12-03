@@ -18,6 +18,7 @@ struct CockpitPlanScreen: View {
     @State private var reviewedBlockersConfirmed = false
     @State private var reviewingRevision = false
     @State private var reviewingRecovery = false
+    @State private var reviewingInterruptedContinuation = false
     @State private var expandedID: UUID?
     @State private var showingGuardNote = false
     /// The Start confirmation of an approved feature draft, with the launch-profile warning (REQ-004).
@@ -81,12 +82,15 @@ struct CockpitPlanScreen: View {
             if let plan, startingStep > 0 { startingStep = plan.group(containing: startingStep).lowerBound }
             triggerFeasibilityRefresh()
         }
-        .alert(reviewingRevision ? "Approve these changes?" : "Approve this plan?", isPresented: $approving) {
-            Button(reviewingRevision ? "Approve changes" : (session.draft != nil ? "Approve" : "Approve and start")) {
+        .alert(reviewingRevision ? "Approve these changes?" : (reviewingInterruptedContinuation ? "Approve and continue?" : "Approve this plan?"), isPresented: $approving) {
+            Button(reviewingRevision ? "Approve changes" : (reviewingInterruptedContinuation ? "Approve and continue" : (session.draft != nil ? "Approve" : "Approve and start"))) {
                 if let reviewedPlan, (try? session.preparedPlan(startingAt: reviewedStep)) == reviewedPlan {
                     if reviewingRevision {
                         session.applyRevision(at: reviewedStep, reviewed: reviewedPlan, productionConfirmed: reviewedProduction,
                                               delegatedSubstitutions: reviewedDelegatedSubstitutions, blockersConfirmed: reviewedBlockersConfirmed)
+                    } else if reviewingInterruptedContinuation {
+                        session.continueInterruptedFromPlan(at: reviewedStep, reviewed: reviewedPlan, productionConfirmed: reviewedProduction,
+                                                            delegatedSubstitutions: reviewedDelegatedSubstitutions, blockersConfirmed: reviewedBlockersConfirmed)
                     } else if session.draft != nil {
                         session.approveDraft(reviewed: reviewedPlan, productionConfirmed: reviewedProduction,
                                              delegatedSubstitutions: reviewedDelegatedSubstitutions, blockersConfirmed: reviewedBlockersConfirmed)
@@ -100,7 +104,7 @@ struct CockpitPlanScreen: View {
             Button("Cancel", role: .cancel) { reviewedPlan = nil }
         } message: {
             Text(session.draft != nil ? "Approving does not start the run. You start it separately, when the project has no other unfinished run."
-                 : reviewingRecovery ? "Your chosen step and all following steps may run with your full permissions. Repeating a step may repeat partial actions, and detached background processes may still be running." : "The selected step and all following steps may run with your full permissions. Controls are advisory. Detached background processes may continue after a pause or after MarkView closes.")
+                 : (reviewingRecovery || reviewingInterruptedContinuation) ? "Your chosen step and all following steps may run with your full permissions. Repeating a step may repeat partial actions, and detached background processes may still be running." : "The selected step and all following steps may run with your full permissions. Controls are advisory. Detached background processes may continue after a pause or after MarkView closes.")
         }
         .alert("Start this run?", isPresented: $confirmingStart) {
             Button("Start") { session.startDraft() }
@@ -192,18 +196,31 @@ struct CockpitPlanScreen: View {
             Image(systemName: phase.icon).foregroundColor(phase.tint(palette))
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    Text("Editing plan for the active run").uiFont(size: 12, weight: .semibold)
+                    Text(phase == .interrupted ? "Interrupted run — edit and continue" : "Editing plan for the active run")
+                        .uiFont(size: 12, weight: .semibold)
                     CockpitChip(text: phase.title, icon: phase.icon, tint: phase.tint(palette))
                 }
                 if let currentTitle {
                     Text(currentTitle + (run.isPausedOnFailedPrerequisite ? " (prerequisite failed — dependent steps stay paused until it passes)" : ""))
                         .uiFont(size: 11).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true)
                 }
-                Text("Edit steps directly or ask the Copilot to revise this plan below, then approve changes to apply them to this run.")
-                    .uiFont(size: 11).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true)
+                if phase == .interrupted {
+                    Text(run.effectivePauseHandoff.causeSummary)
+                        .uiFont(size: 11).foregroundColor(palette.orange).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    Text("Edit any step or choose a starting step below, then click \"Review and continue\" to stop the interrupted worker and resume.")
+                        .uiFont(size: 11).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("Edit steps directly or ask the Copilot to revise this plan below, then approve changes to apply them to this run.")
+                        .uiFont(size: 11).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true)
+                }
             }
             Spacer(minLength: 8)
-            Button("Back to run") { session.screen = .live }.buttonStyle(.bordered).controlSize(.small)
+            HStack(spacing: 6) {
+                if phase == .interrupted {
+                    Button("End run") { session.stopAndEndRun(run) }.buttonStyle(.bordered).controlSize(.small)
+                }
+                Button("Back to run") { session.screen = .live }.buttonStyle(.bordered).controlSize(.small)
+            }
         }.cockpitCard(outline: phase.tint(palette))
     }
 
@@ -814,8 +831,10 @@ struct CockpitPlanScreen: View {
     @ViewBuilder private func approvalBar(_ plan: CockpitPlan, state: (prepared: CockpitPlan?, blockers: [CockpitPlan.Blocker], reason: String?)) -> some View {
         let general = state.blockers.filter { $0.stepID == nil }
         let active = session.execution?.isActive == true
-        let mayRevise = active && ["running", "paused"].contains(session.execution?.state?.status ?? "") && session.runningPlan != state.prepared
-        let prereqBlocker = active ? session.execution?.record?.revisionPrerequisiteBlocker(plan: state.prepared ?? plan, startingAt: startingStep) : nil
+        let activeStatus = session.execution?.state?.status ?? ""
+        let mayRevise = active && ["running", "paused"].contains(activeStatus) && session.runningPlan != state.prepared
+        let canContinueInterrupted = active && activeStatus == "interrupted" && session.execution?.record?.plan.feature == nil
+        let prereqBlocker = (active && !canContinueInterrupted) ? session.execution?.record?.revisionPrerequisiteBlocker(plan: state.prepared ?? plan, startingAt: startingStep) : nil
         let feasibility = session.feasibilityReport
         let effectiveStart = max(0, startingStep)
         let feasibilityBlocked = feasibility?.isBlocked(startingAt: effectiveStart, blockersConfirmed: blockersConfirmed) ?? false
@@ -825,7 +844,7 @@ struct CockpitPlanScreen: View {
                             feasibility: feasibility, startingStep: effectiveStart, blockersConfirmed: blockersConfirmed)
         } != nil
             && !feasibilityBlocked
-            && !session.busy && !session.startingExecution && !session.revisingExecution && (!active || mayRevise)
+            && !session.busy && !session.startingExecution && !session.revisingExecution && (!active || mayRevise || canContinueInterrupted)
             && plan.steps.indices.contains(startingStep) && !session.planNeedsRecheck && prereqBlocker == nil
             && (session.pendingPlan == nil || session.pendingPlan == state.prepared)
         if session.draft != nil && !mayRevise { draftApprovalBar(plan, state: state) } else {
@@ -849,7 +868,10 @@ struct CockpitPlanScreen: View {
                 }
             }
             if session.planNeedsRecheck { Label("Re-check the steps against the new goal or controls first, or choose \"Keep my edits\" above.", systemImage: "arrow.triangle.2.circlepath").uiFont(size: 12).foregroundColor(palette.orange) }
-            if active, !mayRevise, prereqBlocker == nil, general.isEmpty, !session.planNeedsRecheck, !session.busy {
+            if canContinueInterrupted {
+                Text("Approving stops the interrupted worker and continues this run from step \(effectiveStart + 1), keeping completed steps.")
+                    .uiFont(size: 11).foregroundColor(palette.textDim)
+            } else if active, !mayRevise, prereqBlocker == nil, general.isEmpty, !session.planNeedsRecheck, !session.busy {
                 Text("Edit a step or revise the plan above to apply changes to the active run.").uiFont(size: 11).foregroundColor(palette.textDim)
             }
             Text(Self.limitsSummary(plan)).uiFont(size: 11).foregroundColor(palette.textDim)
@@ -865,7 +887,7 @@ struct CockpitPlanScreen: View {
                     }.fixedSize().accessibilityLabel("Start from step")
                 }
                 Spacer()
-                Button(mayRevise ? "Review and approve changes" : (session.recoveryRun != nil ? "Review and continue" : "Review and approve")) {
+                Button(mayRevise ? "Review and approve changes" : ((session.recoveryRun != nil || canContinueInterrupted) ? "Review and continue" : "Review and approve")) {
                     reviewedPlan = state.prepared
                     reviewedStep = startingStep
                     reviewedProduction = productionConfirmed
@@ -873,6 +895,7 @@ struct CockpitPlanScreen: View {
                     reviewedBlockersConfirmed = blockersConfirmed
                     reviewingRevision = mayRevise
                     reviewingRecovery = session.recoveryRun != nil
+                    reviewingInterruptedContinuation = canContinueInterrupted
                     approving = reviewedPlan != nil
                 }.buttonStyle(.borderedProminent).controlSize(.large).disabled(!canApprove)
             }
