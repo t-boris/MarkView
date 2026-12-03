@@ -300,15 +300,31 @@ struct CockpitRunScreen: View {
                     if let started = record?.startedAt {
                         Text("Started \(CockpitFormat.moment(started))" + (record?.endedAt.map { " · \(CockpitFormat.duration($0.timeIntervalSince(started)))" } ?? "")).uiFont(size: 11).foregroundColor(palette.textDim)
                     }
-                    Text(plan.assignment).uiFont(size: 12).textSelection(.enabled)
+                    CockpitMarkdownView(text: plan.assignment, fontSize: 12)
                     Label(plan.completionCondition, systemImage: "checkmark.circle").uiFont(size: 11).foregroundColor(palette.textDim)
                     if let result {
-                        Text("\(result.passed ? "Passed" : "Failed"): \(result.detail)").uiFont(size: 12).textSelection(.enabled)
-                        if let scenario = result.scenarioID, let id = result.qaRunID { qaButton(scenario, id) }
+                        VStack(alignment: .leading, spacing: 6) {
+                            Divider()
+                            HStack(spacing: 8) {
+                                CockpitChip(
+                                    text: result.passed ? "Passed" : "Failed",
+                                    icon: result.passed ? "checkmark.circle.fill" : "xmark.circle.fill",
+                                    tint: result.passed ? palette.green : palette.red
+                                )
+                                if let scenario = result.scenarioID, let id = result.qaRunID { qaButton(scenario, id) }
+                                Spacer(minLength: 0)
+                            }
+                            if !result.detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                CockpitMarkdownView(text: result.detail, fontSize: 12)
+                            }
+                        }
+                        .padding(.top, 2)
                     } else if let detail = record?.detail.trimmingCharacters(in: .whitespacesAndNewlines), !detail.isEmpty {
-                        Text(detail).uiFont(size: 12)
-                            .foregroundColor(record?.status == .interrupted ? palette.orange : palette.textDim)
-                            .textSelection(.enabled)
+                        CockpitMarkdownView(
+                            text: detail,
+                            fontSize: 12,
+                            textColor: record?.status == .interrupted ? palette.orange : palette.textDim
+                        )
                     }
                     if attempts.count > 1 {
                         stepAttemptHistory(attempts)
@@ -372,8 +388,12 @@ struct CockpitRunScreen: View {
                         Spacer()
                         Text(CockpitFormat.moment(item.asked)).uiFont(size: 10).foregroundColor(palette.textDim)
                     }
-                    Text("Q: " + item.question).uiFont(size: 12).textSelection(.enabled)
-                    Text("A: " + item.answer).uiFont(size: 12).foregroundColor(item.outOfScope || item.failed ? palette.orange : palette.text).textSelection(.enabled)
+                    CockpitMarkdownView(text: "**Q:** " + item.question, fontSize: 12)
+                    CockpitMarkdownView(
+                        text: "**A:** " + item.answer,
+                        fontSize: 12,
+                        textColor: item.outOfScope || item.failed ? palette.orange : palette.text
+                    )
                     if item.outOfScope { CockpitChip(text: "Outside the plan", tint: palette.orange) }
                     if item.failed { CockpitChip(text: "Could not be answered", tint: palette.orange) }
                 }.cockpitCard(padding: 10)

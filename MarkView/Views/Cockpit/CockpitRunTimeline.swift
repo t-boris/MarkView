@@ -34,7 +34,14 @@ struct CockpitRunTimeline: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("This run began before the timeline was recorded. Its saved results:").uiFont(size: 12).foregroundColor(palette.textDim)
             ForEach(Array(run.results.enumerated()), id: \.offset) { _, result in
-                Text("\(result.interrupted == true ? "Interrupted" : (result.passed ? "Passed" : "Failed")): \(result.detail)").uiFont(size: 12).textSelection(.enabled)
+                VStack(alignment: .leading, spacing: 4) {
+                    CockpitChip(
+                        text: result.interrupted == true ? "Interrupted" : (result.passed ? "Passed" : "Failed"),
+                        icon: result.interrupted == true ? "bolt.circle.fill" : (result.passed ? "checkmark.circle.fill" : "xmark.circle.fill"),
+                        tint: result.interrupted == true ? palette.orange : (result.passed ? palette.green : palette.red)
+                    )
+                    CockpitMarkdownView(text: result.detail, fontSize: 12)
+                }
             }
         }
     }

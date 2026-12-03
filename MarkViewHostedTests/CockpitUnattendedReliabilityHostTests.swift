@@ -756,4 +756,49 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
         XCTAssertTrue(approvedReview.matchesApprovedExecutablePlan(refreshedSummaryReview))
         XCTAssertFalse(approvedReview.matchesApprovedExecutablePlan(changedFingerprintReview))
     }
+
+    func testCockpitMarkdownParserHandlesHeadingsListsTablesCodeBlocksAndEscapedPipes() {
+        let report = """
+        STEP RESULT: PASSED. Read-only inventory.
+
+        ## ACCESS CHECKS
+        - `gh auth status`: YES
+        - Working tree: clean
+
+        ## A. OPEN MARKVIEW BUGS (2)
+        | ID | Title | Classification |
+        |---|---|---|
+        | BUG-741 | Test packages (`a | b`) | needs data change |
+        | BUG-750 | Category \\| locale | wont-fix |
+
+        1. First action
+        2. Second action
+
+        > Supervisor note
+
+        ```bash
+        git status --short
+        ```
+        """
+
+        let blocks = CockpitMarkdownBlock.parse(report)
+        XCTAssertEqual(blocks.count, 8)
+        XCTAssertEqual(blocks[0], .paragraph("STEP RESULT: PASSED. Read-only inventory."))
+        XCTAssertEqual(blocks[1], .heading(level: 2, text: "ACCESS CHECKS"))
+        XCTAssertEqual(blocks[2], .bulletList(["`gh auth status`: YES", "Working tree: clean"]))
+        XCTAssertEqual(blocks[3], .heading(level: 2, text: "A. OPEN MARKVIEW BUGS (2)"))
+        XCTAssertEqual(blocks[4], .table(
+            headers: ["ID", "Title", "Classification"],
+            rows: [
+                ["BUG-741", "Test packages (`a | b`)", "needs data change"],
+                ["BUG-750", "Category | locale", "wont-fix"],
+            ]
+        ))
+        XCTAssertEqual(blocks[5], .orderedList([
+            .init(number: "1", text: "First action"),
+            .init(number: "2", text: "Second action"),
+        ]))
+        XCTAssertEqual(blocks[6], .blockquote("Supervisor note"))
+        XCTAssertEqual(blocks[7], .codeBlock(language: "bash", code: "git status --short"))
+    }
 }
