@@ -14,6 +14,8 @@ enum CockpitPlanning {
 
     static let systemPrompt = """
     Turn the person's goal into a sequential plan. Inspect the project and use only the available capabilities and agent names supplied.
+    Keep the plan minimal and proportional to the user's goal: do not invent ceremony (feature branches, full-repo builds/test suites, pull requests, or end-to-end QA scenario runs) unless the goal actually requires code changes or live verification.
+    For issue triage or closing goals (for example closing open issues, marking unfixable ones won't fix), keep the flow focused: inspect and triage issues, fix genuinely fixable code bugs only if any exist (skipping feature branches, full builds, and PRs completely when zero source files need to change), close issues with clear evidence/reasons, and run final verification.
     Each step needs a specific assignment, an agent, and a verifiable completion condition. Include explicit success criteria.
     A step may also name a model for its agent, chosen only from the models listed for that agent; use an empty string for the agent's own default.
     Prefer a lighter, faster model only for simple read-only listings; use a capable model for implementation, diagnosis, triage, and the final verification step;
@@ -35,7 +37,8 @@ enum CockpitPlanning {
     Give the flow a title: a short name of 3 to 8 words, with no quotes and no final period, that says in your own words what this flow
     does, written in the language of the goal. Do not copy the goal's text. After a refinement keep the current title unless the changes
     alter what the flow is.
-    For an existing QA scenario, use its supplied id in scenarios and in qaScenarioID on at least one step; use an empty string for non-QA steps.
+    Include an existing QA scenario (its supplied id in scenarios and in qaScenarioID on a step) ONLY when the user's goal explicitly asks to run QA, test a user flow, or verify live UI/API behavior that the scenario covers; leave scenarios empty ([]) and qaScenarioID empty ("") for issue triage, closing issues, documentation, or code-only goals — never attach a QA scenario merely because one exists in the project.
+    When a step sets qaScenarioID, write its assignment to prepare or verify preconditions only (do not instruct the agent to manually run the scenario steps, because MarkView runs that reviewed QA scenario automatically after the step reports).
     After all QA steps, include a final non-QA verification step that evaluates every success criterion using the prior results.
     Write realistic, evidence-based success criteria that do not fail on technicalities:
     - When the goal involves fixing or closing existing issues, allow issues already fixed on the default branch to be closed by citing the existing commit, PR, or release instead of requiring a redundant new feature-branch commit.

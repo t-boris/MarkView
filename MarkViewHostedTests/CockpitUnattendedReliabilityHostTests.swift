@@ -855,5 +855,10 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
         let staleResult = await CockpitQAAttempt.preflightCheck(root: root, plan: plan, scenarioID: scenario.id, productionConfirmed: false, savedLogins: [])
         XCTAssertNotNil(staleResult)
         XCTAssertTrue(staleResult?.contains("changed on disk") == true, staleResult ?? "")
+
+        // Planner system prompt keeps plans proportional and QA opt-in without self-contradictory QA assignments.
+        XCTAssertTrue(CockpitPlanning.systemPrompt.contains("Keep the plan minimal and proportional"))
+        XCTAssertTrue(CockpitPlanning.systemPrompt.contains("never attach a QA scenario merely because one exists"))
+        XCTAssertTrue(CockpitPlanning.systemPrompt.contains("do not instruct the agent to manually run the scenario steps"))
     }
 }

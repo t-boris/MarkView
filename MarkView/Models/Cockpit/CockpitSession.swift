@@ -1260,7 +1260,7 @@ final class CockpitSession: ObservableObject {
                 if controls.allowDelegation { prompt += CockpitPlanning.delegationRule + "\n" }
                 // A managed run's implementation steps write, so only a plain plan is told about groups (DEC-002).
                 if controls.parallelSteps, feature == nil { prompt += CockpitPlanning.groupRule + "\n" }
-                prompt += "Existing QA scenarios and targets (JSON): \(String(decoding: scenarioData, as: UTF8.self))\n"
+                prompt += "Optional existing QA scenarios and targets (JSON; include ONLY if the goal needs live QA verification): \(String(decoding: scenarioData, as: UTF8.self))\n"
                 prompt += "Available project actions include the MarkView MCP project, browser and control tools and the user's agent terminal. Check project capabilities before asserting an action is available.\n"
                 if refining, var previous {
                     // A managed plan's delivery steps are MarkView's: the planner revises only the implementation steps and gets those
