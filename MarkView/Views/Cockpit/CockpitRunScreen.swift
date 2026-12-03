@@ -237,8 +237,9 @@ struct CockpitRunScreen: View {
         let notes = isLive ? (execution?.liveNotes ?? run.notes ?? []) : (run.notes ?? [])
         let signal = isLive ? (execution?.lastSignal ?? run.lastSignal) : run.lastSignal
         return VStack(alignment: .leading, spacing: 12) {
-            CockpitSectionTitle(title: "Cockpit", detail: "Real readings of this run. Hover a dial to see what it measures.")
+            CockpitSectionTitle(title: "Cockpit", detail: "Real readings and live telemetry of this run. Hover a dial to see what it measures.")
             CockpitInstrumentPanel(readings: readings, live: activeNow)
+            CockpitTelemetryPanel(run: run, live: activeNow, now: now)
             CockpitFlightPath(run: run, tint: phase.tint(palette), selectedStepID: $selectedStepID)
             CockpitFlightStrip(run: run, now: now, lastSignal: signal, activeNow: activeNow) { session.showAgentTerminal() }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 340), spacing: 12, alignment: .top)], alignment: .leading, spacing: 12) {
@@ -275,9 +276,13 @@ struct CockpitRunScreen: View {
     }
 
     private func stepsTab(_ run: CockpitRun) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let telemetry = CockpitRunTelemetry.build(run: run, live: activeNow, now: Date(),
+                                                  eventsByAgent: CockpitRunTelemetry.liveEventsByAgent(for: run, now: Date()))
+        return VStack(alignment: .leading, spacing: 10) {
             ForEach(Array(run.plan.steps.enumerated()), id: \.element.id) { index, plan in
                 let record = run.steps.indices.contains(index) ? run.steps[index] : nil
+                let stepStats = telemetry.byStep[plan.id]
+                let category = stepStats?.category ?? CockpitWorkCategory.classify(plan)
                 // A member that ended before the rest of its group shows its result at once.
                 let attempts = run.allResults.filter { $0.stepID == plan.id }
                 let result = attempts.last
@@ -285,7 +290,11 @@ struct CockpitRunScreen: View {
                     HStack(spacing: 8) {
                         Image(systemName: (record?.status ?? .waiting).icon).foregroundColor((record?.status ?? .waiting).tint(palette))
                         Text("\(index + 1). \(plan.title)").uiFont(size: 13, weight: .semibold)
+                        CockpitChip(text: category.shortLabel, icon: category.icon, tint: palette.purple)
                         Spacer()
+                        if let stepStats, stepStats.tokens > 0 || stepStats.requests > 0 {
+                            CockpitChip(text: "\(stepStats.requests) req · \(CockpitRunTelemetry.formatTokens(stepStats.tokens))", icon: "gauge.with.dots.needle.67percent", tint: palette.cyan)
+                        }
                         CockpitChip(text: "\(plan.agent) · \(plan.chosenModel ?? "default model")", icon: "cpu")
                     }
                     if let started = record?.startedAt {

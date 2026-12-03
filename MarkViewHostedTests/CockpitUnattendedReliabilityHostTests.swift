@@ -620,4 +620,81 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
         XCTAssertFalse(verdict.remainingItems.isEmpty)
         XCTAssertEqual(CockpitRunPhase(run: run, coordinator: nil), .finishedWithFailures)
     }
+
+    // MARK: Live & Historical Run Telemetry
+
+    func testTelemetryClassifiesWorkCategoriesAggregatesTokensRequestsCostAndPersistsPerStep() throws {
+        let designStep = step("Architecture & spec design", agent: "Claude Code")
+        let codingStep = step("Implement checkout service", agent: "Codex")
+        let testStep = step("Run automated tests", agent: "Codex", kind: .tests)
+        let reviewStep = step("Independent review", agent: "Claude Code", kind: .review)
+        let fixStep = step("Fix review findings", agent: "Codex", kind: .fix)
+        let deployStep = step("Release and deploy", agent: "Codex", kind: .release)
+
+        XCTAssertEqual(CockpitWorkCategory.classify(designStep), .design)
+        XCTAssertEqual(CockpitWorkCategory.classify(codingStep), .coding)
+        XCTAssertEqual(CockpitWorkCategory.classify(testStep), .testing)
+        XCTAssertEqual(CockpitWorkCategory.classify(reviewStep), .review)
+        XCTAssertEqual(CockpitWorkCategory.classify(fixStep), .fixing)
+        XCTAssertEqual(CockpitWorkCategory.classify(deployStep), .delivery)
+
+        let plan = makePlan(steps: [designStep, codingStep, testStep, reviewStep, fixStep, deployStep])
+        let approval = try XCTUnwrap(CockpitApproval(plan: plan, productionConfirmed: false))
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        var run = CockpitRun(plan: plan)
+        XCTAssertTrue(run.start(approval: approval, at: 0, now: t0))
+        XCTAssertTrue(run.completeCurrent(passed: true, detail: "Designed", build: "b1", now: t0.addingTimeInterval(120)))
+        XCTAssertTrue(run.completeCurrent(passed: true, detail: "Coded", build: "b2", now: t0.addingTimeInterval(420)))
+
+        let eventsByAgent: [String: [UsageEvent]] = [
+            "Claude Code": [
+                UsageEvent(date: t0.addingTimeInterval(30), tokens: 12_000, costUSD: 0.18, inputTokens: 8_000, outputTokens: 2_000, cachedTokens: 2_000),
+                UsageEvent(date: t0.addingTimeInterval(90), tokens: 8_000, costUSD: 0.12, inputTokens: 5_000, outputTokens: 1_500, cachedTokens: 1_500)
+            ],
+            "Codex": [
+                UsageEvent(date: t0.addingTimeInterval(200), tokens: 50_000, costUSD: nil, inputTokens: 30_000, outputTokens: 10_000, cachedTokens: 10_000),
+                UsageEvent(date: t0.addingTimeInterval(350), tokens: 30_000, costUSD: nil, inputTokens: 20_000, outputTokens: 5_000, cachedTokens: 5_000),
+                // Live running step (step 3: testStep, running at t0+420..t0+480)
+                UsageEvent(date: t0.addingTimeInterval(450), tokens: 10_000, costUSD: nil, inputTokens: 7_000, outputTokens: 2_000, cachedTokens: 1_000)
+            ]
+        ]
+
+        let liveTelemetry = CockpitRunTelemetry.build(
+            run: run,
+            live: true,
+            now: t0.addingTimeInterval(480),
+            eventsByAgent: eventsByAgent,
+            logSupportedAgents: ["Claude Code", "Codex"]
+        )
+
+        XCTAssertEqual(liveTelemetry.modelRequests, 5)
+        XCTAssertEqual(liveTelemetry.totalTokens, 110_000)
+        XCTAssertEqual(liveTelemetry.inputTokens, 70_000)
+        XCTAssertEqual(liveTelemetry.outputTokens, 20_500)
+        XCTAssertEqual(liveTelemetry.cachedTokens, 19_500)
+        XCTAssertEqual(liveTelemetry.totalCostUSD ?? 0, 0.30, accuracy: 0.0001)
+        XCTAssertTrue(liveTelemetry.untrackedAgents.isEmpty)
+
+        let codingRow = try XCTUnwrap(liveTelemetry.byCategory.first { $0.category == .coding })
+        XCTAssertEqual(codingRow.tokens, 80_000)
+        XCTAssertEqual(codingRow.requests, 2)
+        XCTAssertEqual(codingRow.durationSeconds, 300, accuracy: 0.1)
+
+        let designRow = try XCTUnwrap(liveTelemetry.byCategory.first { $0.category == .design })
+        XCTAssertEqual(designRow.tokens, 20_000)
+        XCTAssertEqual(designRow.requests, 2)
+
+        // Persisting step telemetry keeps historical numbers even when live logs are no longer passed.
+        for stepTelemetry in liveTelemetry.byStep.values {
+            run.recordStepTelemetry(stepTelemetry)
+        }
+        let encoded = try JSONEncoder().encode(run)
+        let decoded = try JSONDecoder().decode(CockpitRun.self, from: encoded)
+        let historical = CockpitRunTelemetry.build(run: decoded, live: false, now: t0.addingTimeInterval(900), eventsByAgent: [:])
+        XCTAssertEqual(historical.modelRequests, 5)
+        XCTAssertEqual(historical.totalTokens, 110_000)
+        XCTAssertEqual(CockpitRunTelemetry.formatTokens(1_420_000), "1.42M")
+        XCTAssertEqual(CockpitRunTelemetry.formatTokens(48_500), "48.5K")
+        XCTAssertEqual(CockpitRunTelemetry.formatCost(0.3), "$0.30")
+    }
 }

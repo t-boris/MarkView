@@ -87,6 +87,8 @@ struct CockpitRun: Codable, Equatable {
     private(set) var reconciliationRetriesUsed: Int? = nil
     /// Explanation of the last evidence-based continuation point selected (REQ-004 AC #2).
     private(set) var continuationExplanation: String? = nil
+    /// Persisted per-step resource telemetry (requests, tokens, cost, duration, work category) keyed by step UUID string.
+    private(set) var stepTelemetry: [String: CockpitStepTelemetry]? = nil
 
     /// The steps running now, or that the run stands at: the members of the current group from `currentIndex`, or the current step.
     var currentMembers: Range<Int> {
@@ -377,6 +379,13 @@ struct CockpitRun: Codable, Equatable {
 
     mutating func setPauseHandoff(_ handoff: CockpitPauseHandoff?) {
         pauseHandoff = handoff
+    }
+
+    /// Persists measured resource telemetry for one step so completed runs retain their token/request/category breakdown.
+    mutating func recordStepTelemetry(_ telemetry: CockpitStepTelemetry) {
+        var map = stepTelemetry ?? [:]
+        map[telemetry.stepID.uuidString] = telemetry
+        stepTelemetry = map
     }
 
     /// Marks that MarkView closed while this run was unfinished so resuming requires explicit owner confirmation (DEC-032).
