@@ -697,4 +697,63 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
         XCTAssertEqual(CockpitRunTelemetry.formatTokens(48_500), "48.5K")
         XCTAssertEqual(CockpitRunTelemetry.formatCost(0.3), "$0.30")
     }
+
+    func testInterruptedRunPreservesRealReasonPassedStepsAndIgnoresQASummaryDrift() throws {
+        let step1 = CockpitStep(title: "Inventory issues", agent: "Claude Code", assignment: "Inventory", completionCondition: "Done")
+        let step2 = CockpitStep(title: "Run dev scenario", agent: "Claude Code", assignment: "Run QA", completionCondition: "Done")
+        let step3 = CockpitStep(title: "Fix issues", agent: "Claude Code", assignment: "Fix", completionCondition: "Done")
+        let plan = CockpitPlan(
+            goal: "Resolve issues on dev",
+            controls: CockpitControls(),
+            scenarios: [],
+            steps: [step1, step2, step3],
+            successCriteria: ["Done"],
+            unavailableOutcomes: [],
+            alternatives: []
+        )
+        let approval = try XCTUnwrap(CockpitApproval(plan: plan, productionConfirmed: false))
+        var run = CockpitRun(plan: plan)
+        XCTAssertTrue(run.start(approval: approval, at: 0))
+        XCTAssertTrue(run.complete(stepID: step1.id, passed: true, detail: "Inventory complete", build: ""))
+
+        let actualCause = "The approved QA plan changed; review and approve the new plan."
+        run.prepareAfterRestart(reason: actualCause, appClosed: false)
+
+        XCTAssertEqual(run.waitingReason, actualCause)
+        XCTAssertEqual(run.steps[1].status, .interrupted)
+        XCTAssertEqual(run.steps[1].detail, actualCause)
+        let handoff = run.effectivePauseHandoff
+        XCTAssertEqual(handoff.causeSummary, actualCause)
+        XCTAssertTrue(handoff.recommendedActions.contains(.retryStep))
+        XCTAssertTrue(handoff.recommendedActions.contains(.openPlanForReview))
+        XCTAssertTrue(handoff.recommendedActions.contains(.endRun))
+
+        // Continuing from step 2 (retry) or step 3 (skip) keeps previously passed step 1 as passed.
+        var retried = run
+        XCTAssertTrue(retried.continueAfterInterruption(plan: plan, approval: approval, at: 1))
+        XCTAssertEqual(retried.steps[0].status, .passed)
+        XCTAssertEqual(retried.steps[1].status, .running)
+
+        var skipped = run
+        XCTAssertTrue(skipped.continueAfterInterruption(plan: plan, approval: approval, at: 2))
+        XCTAssertEqual(skipped.steps[0].status, .passed)
+        XCTAssertEqual(skipped.steps[1].status, .skipped)
+        XCTAssertEqual(skipped.steps[2].status, .running)
+
+        // QA executable plan match ignores non-executable summary/timestamp drift in exactPlan.
+        let approvedReview = CockpitQAReview(
+            scenarioID: "scenario", targetID: "development", fingerprint: "abc123",
+            production: false, exactPlan: "{\"updated\":1}", dataChangingActions: [], productionConfirmationRequired: false
+        )
+        let refreshedSummaryReview = CockpitQAReview(
+            scenarioID: "scenario", targetID: "development", fingerprint: "abc123",
+            production: false, exactPlan: "{\"updated\":2,\"summary\":\"new\"}", dataChangingActions: [], productionConfirmationRequired: false
+        )
+        let changedFingerprintReview = CockpitQAReview(
+            scenarioID: "scenario", targetID: "development", fingerprint: "def456",
+            production: false, exactPlan: "{\"updated\":2}", dataChangingActions: [], productionConfirmationRequired: false
+        )
+        XCTAssertTrue(approvedReview.matchesApprovedExecutablePlan(refreshedSummaryReview))
+        XCTAssertFalse(approvedReview.matchesApprovedExecutablePlan(changedFingerprintReview))
+    }
 }

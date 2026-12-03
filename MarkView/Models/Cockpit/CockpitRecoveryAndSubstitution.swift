@@ -512,9 +512,11 @@ struct CockpitPauseHandoff: Codable, Equatable, Sendable {
                 cause: .reconciliationUnknown,
                 causeSummary: waiting.isEmpty ? "The step was interrupted and its outcome could not be confirmed automatically." : waiting,
                 triedActions: tried,
-                neededAction: "Inspect the known results and choose whether to continue from evidence or adjust the remaining plan.",
+                neededAction: isManaged
+                    ? "Inspect the known results and choose whether to continue from evidence or adjust the remaining plan."
+                    : "Retry the interrupted step, skip to the next step, edit the remaining plan, or end this run.",
                 externalAuthorizationRequired: false,
-                recommendedActions: isManaged ? [.continueFromEvidence, .openPlanForReview, .endRun] : [.openPlanForReview, .endRun],
+                recommendedActions: isManaged ? [.continueFromEvidence, .openPlanForReview, .endRun] : [.retryStep, .openPlanForReview, .endRun],
                 preservedPassedSteps: passedCount
             )
         }

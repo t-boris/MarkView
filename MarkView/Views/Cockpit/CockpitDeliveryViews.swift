@@ -188,7 +188,13 @@ struct CockpitPauseHandoffCard: View {
                            aliveDelegates: [CockpitProcessRecord], showComposer: Bool) -> some View {
         let actions = handoff.recommendedActions
         let hasResponse = !failureResponse.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let canChooseOrdinaryRecovery = !isManaged && !live && (phase == .interrupted || actions.contains(.continueFromEvidence)) && (run.status == .paused || run.status == .stopped)
+        let isOrdinaryInterrupted = !isManaged && phase == .interrupted && (run.status == .paused || run.status == .stopped)
+        let interruptedIndex = run.currentMembers.first(where: { run.steps[$0].status == .interrupted }) ?? run.currentIndex
+        let nextAfterInterrupted: Int? = interruptedIndex.flatMap { idx in
+            let upper = run.plan.group(containing: idx).upperBound
+            return run.plan.steps.indices.contains(upper) ? upper : nil
+        }
+        let blockedByOtherLiveRun = !live && session.execution?.isActive == true
         let isCurrentFailed = run.currentMembers.contains { run.steps[$0].status == .failed }
         let canRetry = canAct && (isPrereq || isCurrentFailed)
         return HStack(spacing: 8) {
@@ -210,42 +216,62 @@ struct CockpitPauseHandoffCard: View {
                 Button("Decline") { session.decide(stepID: stepID, approved: false) }
                     .buttonStyle(.bordered).controlSize(.small)
             }
-            if actions.contains(.retryStep), canRetry {
-                Button(isPrereq ? "Retry prerequisite" : "Retry step") {
-                    if isManaged { session.retryStep() } else { session.control("retry") }
+            if isOrdinaryInterrupted {
+                if let interruptedIndex {
+                    Button("Retry step \(interruptedIndex + 1)") {
+                        session.retryInterruptedStep(run, skipToNext: false)
+                    }
+                    .buttonStyle(.borderedProminent).controlSize(.small)
+                    .disabled(session.startingExecution || blockedByOtherLiveRun)
                 }
-                .buttonStyle(.bordered).controlSize(.small).disabled(!aliveDelegates.isEmpty)
-            }
-            if actions.contains(.resumeRun), canAct {
-                Button("Resume") { session.control("resume") }
-                    .buttonStyle(.borderedProminent).controlSize(.small)
-            }
-            if isManaged, actions.contains(.continueFromEvidence) {
-                Button(session.continuingManaged ? "Checking evidence…" : "Continue from evidence") { session.continueManaged(run) }
+                if let nextIndex = nextAfterInterrupted {
+                    Button("Skip to step \(nextIndex + 1)") {
+                        session.retryInterruptedStep(run, skipToNext: true)
+                    }
                     .buttonStyle(.bordered).controlSize(.small)
-                    .disabled(!aliveDelegates.isEmpty || session.continuingManaged || (!live && session.execution?.isActive == true))
-            }
-            if canChooseOrdinaryRecovery {
-                Button("Choose how to continue") { session.prepareRecovery(run) }
-                    .buttonStyle(.borderedProminent).controlSize(.small)
-                    .disabled(session.loadingRecovery || session.execution?.isActive == true)
+                    .disabled(session.startingExecution || blockedByOtherLiveRun)
+                }
+                Button("Edit plan & continue") {
+                    if live { session.stopAndPrepareRecovery(run) }
+                    else { session.prepareRecovery(run) }
+                }
+                .buttonStyle(.bordered).controlSize(.small)
+                .disabled(session.loadingRecovery || blockedByOtherLiveRun)
                 if run.pendingRevision != nil {
-                    Button("Review the pending plan") { session.prepareRecovery(run, usePending: true) }
+                    Button("Review pending plan") {
+                        if live { session.stopAndPrepareRecovery(run, usePending: true) }
+                        else { session.prepareRecovery(run, usePending: true) }
+                    }
+                    .buttonStyle(.bordered).controlSize(.small)
+                    .disabled(session.loadingRecovery || blockedByOtherLiveRun)
+                }
+            } else {
+                if actions.contains(.retryStep), canRetry {
+                    Button(isPrereq ? "Retry prerequisite" : "Retry step") {
+                        if isManaged { session.retryStep() } else { session.control("retry") }
+                    }
+                    .buttonStyle(.bordered).controlSize(.small).disabled(!aliveDelegates.isEmpty)
+                }
+                if actions.contains(.resumeRun), canAct {
+                    Button("Resume") { session.control("resume") }
+                        .buttonStyle(.borderedProminent).controlSize(.small)
+                }
+                if isManaged, actions.contains(.continueFromEvidence) {
+                    Button(session.continuingManaged ? "Checking evidence…" : "Continue from evidence") { session.continueManaged(run) }
+                        .buttonStyle(.borderedProminent).controlSize(.small)
+                        .disabled(!aliveDelegates.isEmpty || session.continuingManaged || blockedByOtherLiveRun)
+                }
+                if actions.contains(.openPlanForReview) {
+                    Button("Open remaining plan") { session.openPlanForRun(run) }
                         .buttonStyle(.bordered).controlSize(.small)
-                        .disabled(session.loadingRecovery || session.execution?.isActive == true)
                 }
             }
-            if !isManaged, live, phase == .interrupted {
-                Text("Stop this run before choosing how to continue.")
-                    .uiFont(size: 11).foregroundColor(palette.textDim)
-            }
-            if actions.contains(.openPlanForReview) {
-                Button("Open remaining plan") { session.openPlanForRun(run) }
-                    .buttonStyle(.bordered).controlSize(.small)
-            }
-            if !live, run.isUnfinished, (actions.contains(.endRun) || phase.needsAttention) {
-                Button("End run") { session.endRun(run) }
-                    .buttonStyle(.bordered).controlSize(.small)
+            if run.isUnfinished, (actions.contains(.endRun) || phase.needsAttention), (!live || phase == .interrupted) {
+                Button("End run") {
+                    if live { session.stopAndEndRun(run) } else { session.endRun(run) }
+                }
+                .buttonStyle(.bordered).controlSize(.small)
+                .disabled(session.startingExecution)
             }
             Spacer(minLength: 0)
         }

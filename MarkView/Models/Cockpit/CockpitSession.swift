@@ -979,16 +979,23 @@ final class CockpitSession: ObservableObject {
 
         case .requireOwnerDecision(let reason, let outcome):
             let isManaged = run.plan.feature != nil
+            let underlying = run.waitingReason.trimmingCharacters(in: .whitespacesAndNewlines)
+            let hasSpecificUnderlying = !underlying.isEmpty
+                && underlying != CockpitRun.genericInterruptionReason
+                && !reason.localizedCaseInsensitiveContains(underlying)
+            let summary = hasSpecificUnderlying ? "\(underlying) (\(reason))" : reason
             let handoff = CockpitPauseHandoff(
                 stepID: step.id,
                 stepNumber: stepIndex + 1,
                 stepTitle: step.title,
                 cause: .reconciliationUnknown,
-                causeSummary: reason,
+                causeSummary: summary,
                 triedActions: [outcome.summary],
-                neededAction: "Inspect the reconciliation evidence and choose whether to continue from evidence or adjust the remaining plan.",
+                neededAction: isManaged
+                    ? "Inspect the reconciliation evidence and choose whether to continue from evidence or adjust the remaining plan."
+                    : "Retry step \(stepIndex + 1), skip to the next step, edit the remaining plan, or end this run.",
                 externalAuthorizationRequired: false,
-                recommendedActions: isManaged ? [.continueFromEvidence, .openPlanForReview, .endRun] : [.openPlanForReview, .endRun],
+                recommendedActions: isManaged ? [.continueFromEvidence, .openPlanForReview, .endRun] : [.retryStep, .openPlanForReview, .endRun],
                 preservedPassedSteps: run.steps.filter { $0.status == .passed }.count
             )
             if let activeExec {
@@ -1797,5 +1804,133 @@ extension CockpitSession {
             } catch { self?.error = "The run could not be ended: \(error.localizedDescription)" }
             self?.loadRuns()
         }, for: "end-run")
+    }
+
+    /// Stops an active execution matching `runID`, waiting briefly for its worker to exit before forcing local shutdown.
+    private func stopActiveExecutionIfMatching(_ runID: UUID) async {
+        guard let activeExec = self.execution, activeExec.runID == runID, activeExec.isActive else { return }
+        try? await activeExec.control("stop")
+        for _ in 0..<100 where activeExec.isActive {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        if activeExec.isActive {
+            activeExec.shutdown(appClosing: false)
+        }
+        CockpitAdmission.release(root: self.root, owner: self)
+    }
+
+    /// Stops an interrupted run's waiting worker (if still active) and immediately relaunches from the interrupted step
+    /// or the next step after it, preserving previously passed steps.
+    func retryInterruptedStep(_ run: CockpitRun, skipToNext: Bool = false) {
+        guard run.plan.feature == nil, !startingExecution, run.isUnfinished else { return }
+        guard let interruptedIndex = run.currentMembers.first(where: { run.steps[$0].status == .interrupted }) ?? run.currentIndex,
+              run.plan.steps.indices.contains(interruptedIndex) else { return }
+        let group = run.plan.group(containing: interruptedIndex)
+        let targetIndex = skipToNext ? group.upperBound : group.lowerBound
+        guard run.plan.steps.indices.contains(targetIndex) else {
+            error = "There is no remaining step after step \(interruptedIndex + 1). End the run or edit the plan."
+            return
+        }
+        error = nil
+        startBlocker = nil
+        let root = root
+        tasks.store(Task { [weak self] in
+            guard let self else { return }
+            await self.stopActiveExecutionIfMatching(run.id)
+            guard !self.closingProject, !Task.isCancelled else { return }
+            let latest = (try? await Task.detached { try CockpitRunStore.load(run.id, root: root) }.value) ?? run
+            let productionConfirmed = latest.approval?.productionConfirmed ?? false
+            guard let approval = latest.approval ?? CockpitApproval(plan: latest.plan, productionConfirmed: productionConfirmed),
+                  approval.permits(latest.plan) else {
+                self.error = "This plan needs to be reviewed before continuing. Opening the plan editor."
+                self.prepareRecovery(latest)
+                return
+            }
+            self.launch(plan: latest.plan, approval: approval, index: targetIndex, recovering: latest,
+                        productionConfirmed: approval.productionConfirmed)
+        }, for: "retry-interrupted:" + run.id.uuidString)
+    }
+
+    /// Stops an interrupted run's waiting worker (if active) and opens the Plan screen directly in recovery mode
+    /// so the owner can edit steps and approve continuation without manually hunting for Stop first.
+    func stopAndPrepareRecovery(_ run: CockpitRun, usePending: Bool = false) {
+        guard run.plan.feature == nil else { openPlanForRun(run); return }
+        error = nil
+        startBlocker = nil
+        let root = root
+        tasks.store(Task { [weak self] in
+            guard let self else { return }
+            await self.stopActiveExecutionIfMatching(run.id)
+            guard !self.closingProject, !Task.isCancelled else { return }
+            let latest = (try? await Task.detached { try CockpitRunStore.load(run.id, root: root) }.value) ?? run
+            self.loadRuns()
+            self.prepareRecovery(latest, usePending: usePending)
+        }, for: "stop-prepare-recovery:" + run.id.uuidString)
+    }
+
+    /// Stops an active live run (if still alive, e.g. waiting in `interrupted`) and ends it cleanly.
+    func stopAndEndRun(_ run: CockpitRun) {
+        guard run.isUnfinished else { return }
+        error = nil
+        startBlocker = nil
+        let root = root
+        tasks.store(Task { [weak self] in
+            guard let self else { return }
+            await self.stopActiveExecutionIfMatching(run.id)
+            guard !self.closingProject, !Task.isCancelled else { return }
+            do {
+                try await Task.detached {
+                    var saved = try CockpitRunStore.load(run.id, root: root)
+                    saved.end()
+                    try CockpitRunStore.save(saved, root: root)
+                }.value
+                self.startBlocker = nil
+                self.execution = nil
+                self.screen = .saved(run.id)
+            } catch {
+                self.error = "The run could not be ended: \(error.localizedDescription)"
+            }
+            self.loadRuns()
+        }, for: "stop-end-run:" + run.id.uuidString)
+    }
+
+    /// Stops the live interrupted execution and immediately continues it using the newly reviewed plan and chosen starting step.
+    func continueInterruptedFromPlan(at index: Int, reviewed: CockpitPlan, productionConfirmed: Bool,
+                                     delegatedSubstitutions: Bool = false, blockersConfirmed: Bool = false) {
+        guard !startingExecution,
+              let liveRun = execution?.record,
+              execution?.state?.status == "interrupted",
+              liveRun.plan.feature == nil,
+              (try? preparedPlan(startingAt: index)) == reviewed,
+              reviewed.steps.indices.contains(index) else { return }
+        let matching = matchingFeasibility(for: reviewed, startingAt: index, productionConfirmed: productionConfirmed)
+        if let matching, matching.isBlocked(startingAt: index, blockersConfirmed: blockersConfirmed) {
+            let first = matching.mandatoryBlockers.first
+            let detail = first.map { "\($0.missingPrerequisite): \($0.reason)" } ?? "Resolve the mandatory pre-launch blockers before continuing."
+            error = index > 0
+                ? "Cannot continue from step \(index + 1): \(detail) Resolve the blocker or confirm proceeding despite the disclosed blockers."
+                : "Cannot continue from step 1 while a mandatory blocker is unresolved: \(detail)"
+            return
+        }
+        guard let approval = CockpitApproval(plan: reviewed, productionConfirmed: productionConfirmed,
+                                             delegatedSubstitutions: delegatedSubstitutions,
+                                             feasibility: matching, startingStep: index,
+                                             blockersConfirmed: blockersConfirmed) else {
+            error = reviewed.approvalBlockers(productionConfirmed: productionConfirmed).first?.message
+                ?? "The plan could not be approved."
+            return
+        }
+        error = nil
+        startBlocker = nil
+        let root = root
+        let runID = liveRun.id
+        tasks.store(Task { [weak self] in
+            guard let self else { return }
+            await self.stopActiveExecutionIfMatching(runID)
+            guard !self.closingProject, !Task.isCancelled else { return }
+            let latest = (try? await Task.detached { try CockpitRunStore.load(runID, root: root) }.value) ?? liveRun
+            self.launch(plan: reviewed, approval: approval, index: index, recovering: latest,
+                        productionConfirmed: productionConfirmed)
+        }, for: "continue-interrupted-plan:" + runID.uuidString)
     }
 }

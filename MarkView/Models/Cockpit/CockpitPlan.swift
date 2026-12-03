@@ -181,6 +181,17 @@ struct CockpitQAReview: Codable, Equatable {
     var exactPlan: String
     var dataChangingActions: [String]
     var productionConfirmationRequired: Bool = false
+
+    /// True when both reviews describe the same approved executable QA plan (scenario, target, executable fingerprint,
+    /// production mode, and data-changing confirmations), ignoring non-executable metadata like cached summaries or timestamps.
+    func matchesApprovedExecutablePlan(_ other: CockpitQAReview) -> Bool {
+        scenarioID == other.scenarioID
+            && targetID == other.targetID
+            && fingerprint == other.fingerprint
+            && production == other.production
+            && dataChangingActions == other.dataChangingActions
+            && productionConfirmationRequired == other.productionConfirmationRequired
+    }
 }
 
 /// A bounded recovery step authorized by the approved plan when a prerequisite check fails.
