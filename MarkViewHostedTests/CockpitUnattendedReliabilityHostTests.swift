@@ -92,11 +92,76 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
         let blocker = try? XCTUnwrap(report.mandatoryBlockers.first)
         XCTAssertEqual(blocker?.stepID, bugStep.id)
         XCTAssertEqual(blocker?.kind, .controlConflict)
+        XCTAssertEqual(blocker?.controlFix, .enableFileBugs)
         XCTAssertTrue(blocker?.missingPrerequisite.contains("File bugs") == true)
         XCTAssertNotNil(blocker?.alternative)
         XCTAssertTrue(report.isBlocked(startingAt: 0, blockersConfirmed: false))
         XCTAssertTrue(report.isBlocked(startingAt: 0, blockersConfirmed: true), "step 0 always blocks mandatory blockers")
         XCTAssertNil(CockpitApproval(plan: plan, productionConfirmed: false, feasibility: report, startingStep: 0, blockersConfirmed: true))
+    }
+
+    func testUnavailableOutcomesOnExecutablePlanDoNotFalselyBlockAndUnverifiedPrerequisitesAreAdvisories() throws {
+        // Planner disclaimers in unavailableOutcomes must NOT block a plan that already has valid executable steps.
+        let conditionalStep = step(
+            "Release and deploy",
+            prerequisite: true,
+            prerequisites: [
+                CockpitStepPrerequisite(kind: .approval, name: "ACH verification", available: nil, reason: "Will be checked in step 1"),
+                CockpitStepPrerequisite(kind: .account, name: "Confirmed missing prod token", available: false, reason: "Token absent")
+            ]
+        )
+        let executablePlan = makePlan(
+            steps: [step("Inventory", prerequisite: true), conditionalStep],
+            unavailable: ["Deployment outside prod is disabled", "New QA scenarios are disabled"],
+            alternatives: ["Use existing scenarios"]
+        )
+        let report = CockpitFeasibility.evaluate(plan: executablePlan, startingAt: 0, environment: env())
+        XCTAssertEqual(report.mandatoryBlockers.count, 1, "only confirmed unavailable prerequisite blocks; unavailableOutcomes disclosures and unverified checks do not")
+        XCTAssertEqual(report.mandatoryBlockers.first?.missingPrerequisite, "Confirmed missing prod token")
+        XCTAssertEqual(report.mandatoryBlockers.first?.prerequisiteIndex, 1)
+        XCTAssertEqual(report.advisories.count, 1)
+        XCTAssertEqual(report.advisories.first?.missingPrerequisite, "ACH verification")
+
+        // Marking the confirmed prerequisite ready clears the blocker.
+        var resolvedPlan = executablePlan
+        resolvedPlan.steps[1].prerequisites?[1].available = true
+        let afterMarkReady = CockpitFeasibility.evaluate(plan: resolvedPlan, startingAt: 0, environment: env())
+        XCTAssertTrue(afterMarkReady.mandatoryBlockers.isEmpty)
+
+        // Explanation-only infeasible plan (no executable steps) still blocks on unavailableOutcomes.
+        let infeasibleOnly = makePlan(steps: [], unavailable: ["Nothing can run"], alternatives: ["Enable controls"])
+        let infeasibleReport = CockpitFeasibility.evaluate(plan: infeasibleOnly, startingAt: 0, environment: env())
+        XCTAssertEqual(infeasibleReport.mandatoryBlockers.count, 1)
+        XCTAssertEqual(infeasibleReport.mandatoryBlockers.first?.kind, .unavailableOutcome)
+
+        // Parser maps status: unverified -> nil, unavailable -> false, available -> true.
+        let rawPlan: [String: Any] = [
+            "title": "Sample",
+            "scenarios": [],
+            "steps": [[
+                "title": "Deploy",
+                "agent": "Codex",
+                "model": "",
+                "assignment": "Deploy",
+                "completionCondition": "Deployed",
+                "isPrerequisite": true,
+                "qaScenarioID": "",
+                "prerequisites": [
+                    ["kind": "approval", "name": "Conditional gate", "status": "unverified", "reason": "Checked at step 1"],
+                    ["kind": "account", "name": "Missing token", "status": "unavailable", "reason": "Confirmed missing"],
+                    ["kind": "tool", "name": "git", "status": "available"]
+                ]
+            ]],
+            "successCriteria": ["Done"],
+            "unavailableOutcomes": [],
+            "alternatives": []
+        ]
+        let parsed = try CockpitPlanning.parse(rawPlan, goal: "Deploy", controls: CockpitControls(), availableAgents: ["Codex"])
+        let parsedPrereqs = try XCTUnwrap(parsed.steps.first?.prerequisites)
+        XCTAssertEqual(parsedPrereqs.count, 3)
+        XCTAssertNil(parsedPrereqs[0].available)
+        XCTAssertEqual(parsedPrereqs[1].available, false)
+        XCTAssertEqual(parsedPrereqs[2].available, true)
     }
 
     func testMandatoryLateStepMissingApprovalAccountEnvironmentOrEvidenceIsNamedBeforeLaunch() {

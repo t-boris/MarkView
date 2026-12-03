@@ -42,7 +42,7 @@ enum CockpitPlanning {
     deploying anywhere but the named environment, starting other agents), the project is compared before and after each agent step for source
     changes and new scenarios the controls forbid, and a time limit (minutes of agent work in total) or fix cycle limit stops the run.
     Never plan a step that needs a forbidden capability (for example, do not require filing MarkView bug records when fileBugs is false; propose a permitted alternative such as recording findings in the step report, or list the outcome in unavailableOutcomes with an alternative). Size the steps to fit a limit.
-    Before proposing any late mandatory step, identify whether it needs an approval, account, environment, tool, or evidence source that is unavailable before launch: declare it in that step's optional prerequisites array (kind, name, available: false, reason) and explain the impact in unavailableOutcomes and alternatives.
+    Before proposing any late mandatory step, identify whether it needs an approval, account, environment, tool, or evidence source. In that step's optional prerequisites array (kind, name, status, reason): set status to "unavailable" ONLY when you confirmed before launch that the prerequisite is definitely missing or blocked; set status to "unverified" when it is conditional or will be checked during an earlier step (never mark an unverified/conditional check as "unavailable").
     When an earlier non-prerequisite step may fail and a later step resolves it, instruct the final verification step to verify resolution and list resolved step titles or bug IDs in resolvedFailures alongside criteriaResults.
     Build and Checks are instructions only. Starting other agents is never available to a step.
     While a step runs its agent may ask the supervisor (this Copilot) questions through markview_cockpit_ask when the supervisor control is on; the supervisor
@@ -82,6 +82,7 @@ enum CockpitPlanning {
         let prerequisite: [String: Any] = ["type": "object", "required": ["kind", "name"], "properties": [
             "kind": ["type": "string", "enum": ["approval", "account", "environment", "evidence", "tool"]],
             "name": string,
+            "status": ["type": "string", "enum": ["available", "unverified", "unavailable"]],
             "available": ["type": "boolean"],
             "reason": string
         ]]
@@ -143,7 +144,17 @@ enum CockpitPlanning {
                           let kind = CockpitStepPrerequisite.Kind(rawValue: kindRaw),
                           let name = (item["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { return nil }
                     let reason = (item["reason"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-                    return CockpitStepPrerequisite(kind: kind, name: name, available: item["available"] as? Bool,
+                    let available: Bool?
+                    if let status = (item["status"] as? String)?.lowercased() {
+                        switch status {
+                        case "available": available = true
+                        case "unavailable": available = false
+                        default: available = nil
+                        }
+                    } else {
+                        available = item["available"] as? Bool
+                    }
+                    return CockpitStepPrerequisite(kind: kind, name: name, available: available,
                                                    reason: (reason?.isEmpty == false) ? reason : nil)
                 }
                 if !items.isEmpty { parsedPrereqs = items }

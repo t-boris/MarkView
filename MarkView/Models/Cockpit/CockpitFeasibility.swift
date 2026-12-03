@@ -55,6 +55,13 @@ struct CockpitFeasibilityIssue: Codable, Equatable, Hashable, Sendable, Identifi
         case plannedAskGate
     }
 
+    enum ControlFix: String, Codable, Equatable, Hashable, Sendable {
+        case enableFileBugs
+        case enableFixBugs
+        case openDeploymentControls
+        case acknowledgeConflicts
+    }
+
     var id: String
     var stepID: UUID?
     var stepTitle: String?
@@ -68,6 +75,12 @@ struct CockpitFeasibilityIssue: Codable, Equatable, Hashable, Sendable, Identifi
     var reason: String
     /// A feasible permitted alternative, when one exists.
     var alternative: String? = nil
+    /// Direct 1-click control fix when the blocker is a run control or unacknowledged conflict.
+    var controlFix: ControlFix? = nil
+    /// Direct 1-click replacement agent when the step's agent is unavailable or interactive-only.
+    var suggestedAgent: String? = nil
+    /// Index into `step.prerequisites` when this issue came from a declared step prerequisite.
+    var prerequisiteIndex: Int? = nil
 }
 
 /// The environment, workspace, tools, and approvals observed for pre-launch feasibility evaluation (REQ-001).
@@ -136,21 +149,26 @@ enum CockpitFeasibility {
         var issues: [CockpitFeasibilityIssue] = []
 
         // 1. Plan-level unavailable outcomes declared by the planner.
-        for (offset, unavailable) in plan.unavailableOutcomes.enumerated() {
-            let trimmed = unavailable.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { continue }
-            let alt = offset < plan.alternatives.count ? plan.alternatives[offset].trimmingCharacters(in: .whitespacesAndNewlines) : nil
-            issues.append(CockpitFeasibilityIssue(
-                id: "plan:unavailable:\(offset)",
-                stepID: nil,
-                stepTitle: nil,
-                kind: .unavailableOutcome,
-                mandatory: true,
-                outcome: trimmed,
-                missingPrerequisite: "Required capability or prerequisite unavailable",
-                reason: "The plan identifies an unavailable outcome: \(trimmed)",
-                alternative: (alt?.isEmpty == false) ? alt : plan.alternatives.first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-            ))
+        // Only hard-block when the planner could not produce executable steps (explanation-only infeasible plan).
+        // When the plan already has valid steps working around those exclusions, they are already disclosed in the
+        // Unavailable outcomes section and must not falsely block launch.
+        if plan.steps.isEmpty {
+            for (offset, unavailable) in plan.unavailableOutcomes.enumerated() {
+                let trimmed = unavailable.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { continue }
+                let alt = offset < plan.alternatives.count ? plan.alternatives[offset].trimmingCharacters(in: .whitespacesAndNewlines) : nil
+                issues.append(CockpitFeasibilityIssue(
+                    id: "plan:unavailable:\(offset)",
+                    stepID: nil,
+                    stepTitle: nil,
+                    kind: .unavailableOutcome,
+                    mandatory: true,
+                    outcome: trimmed,
+                    missingPrerequisite: "Executable plan steps",
+                    reason: "No feasible execution steps could be proposed for this outcome.",
+                    alternative: (alt?.isEmpty == false) ? alt : nil
+                ))
+            }
         }
 
         // 2. Unacknowledged managed delivery conflicts.
@@ -165,7 +183,8 @@ enum CockpitFeasibility {
                     outcome: conflict.itemID,
                     missingPrerequisite: "Checklist alignment with project delivery rules",
                     reason: conflict.message,
-                    alternative: "Update the Definition of Done checklist or acknowledge the conflict before approving."
+                    alternative: "Update the Definition of Done checklist or acknowledge the conflict before approving.",
+                    controlFix: .acknowledgeConflicts
                 ))
             }
         }
@@ -201,7 +220,8 @@ enum CockpitFeasibility {
                         outcome: step.completionCondition,
                         missingPrerequisite: "\(step.agent) CLI with MarkView MCP enabled",
                         reason: "\(stepLabel) uses \(step.agent), which is not installed or does not have MarkView MCP enabled.",
-                        alternative: altAgent.map { "Switch \(stepLabel) to \($0), which is ready for unattended runs." }
+                        alternative: altAgent.map { "Switch \(stepLabel) to \($0), which is ready for unattended runs." },
+                        suggestedAgent: altAgent
                     ))
                 } else if let args = environment.agentFullAccessArgs[step.agent], args.isEmpty {
                     let altAgent = environment.availableAgents.first { !(environment.agentFullAccessArgs[$0] ?? []).isEmpty }
@@ -214,7 +234,8 @@ enum CockpitFeasibility {
                         outcome: step.completionCondition,
                         missingPrerequisite: "Unattended launch profile for \(step.agent)",
                         reason: "\(stepLabel) uses \(step.agent), which cannot run unattended without interactive permission prompts.",
-                        alternative: altAgent.map { "Switch \(stepLabel) to \($0), which supports unattended execution." }
+                        alternative: altAgent.map { "Switch \(stepLabel) to \($0), which supports unattended execution." },
+                        suggestedAgent: altAgent
                     ))
                 }
             }
@@ -231,7 +252,8 @@ enum CockpitFeasibility {
                     outcome: step.completionCondition,
                     missingPrerequisite: "File bugs permission (currently disabled)",
                     reason: "\(stepLabel) requires creating a bug record, but File bugs is disabled in Controls.",
-                    alternative: "Enable File bugs in Controls, or revise the step to record issues in its step report instead of filing MarkView bugs."
+                    alternative: "Enable File bugs in Controls, or revise the step to record issues in its step report instead of filing MarkView bugs.",
+                    controlFix: .enableFileBugs
                 ))
             }
 
@@ -247,7 +269,8 @@ enum CockpitFeasibility {
                         outcome: step.completionCondition,
                         missingPrerequisite: "Fix bugs permission for CI repair",
                         reason: "\(stepLabel) verifies CI with repair expectations, but Fix bugs is off so Cockpit cannot repair failing checks.",
-                        alternative: "Enable Fix bugs in Controls, or remove automatic CI repair from this step."
+                        alternative: "Enable Fix bugs in Controls, or remove automatic CI repair from this step.",
+                        controlFix: .enableFixBugs
                     ))
                 } else if !allowsStepWrite, requiresBugFixing(stepText) || requiresBugFixing(recoveryText) {
                     issues.append(CockpitFeasibilityIssue(
@@ -259,7 +282,8 @@ enum CockpitFeasibility {
                         outcome: step.completionCondition,
                         missingPrerequisite: "Fix bugs permission (currently disabled)",
                         reason: "\(stepLabel) requires fixing bugs or modifying source code, but Fix bugs is disabled in Controls.",
-                        alternative: "Enable Fix bugs in Controls, or narrow the step to diagnosis and reporting."
+                        alternative: "Enable Fix bugs in Controls, or narrow the step to diagnosis and reporting.",
+                        controlFix: .enableFixBugs
                     ))
                 }
             }
@@ -275,7 +299,8 @@ enum CockpitFeasibility {
                     outcome: step.completionCondition,
                     missingPrerequisite: "Repair permission for verification recovery",
                     reason: "\(stepLabel) configures bounded recovery, but repair permissions are unavailable.",
-                    alternative: "Enable Fix bugs or remove bounded recovery from \(stepLabel)."
+                    alternative: "Enable Fix bugs or remove bounded recovery from \(stepLabel).",
+                    controlFix: .enableFixBugs
                 ))
             }
 
@@ -292,7 +317,8 @@ enum CockpitFeasibility {
                         outcome: step.completionCondition,
                         missingPrerequisite: "Deployment permission (currently Disabled)",
                         reason: "\(stepLabel) requires running a deployment, but Deployment is disabled in Controls.",
-                        alternative: "Set a target Deployment environment in Controls, or remove the deployment requirement from the step."
+                        alternative: "Set a target Deployment environment in Controls, or remove the deployment requirement from the step.",
+                        controlFix: .openDeploymentControls
                     ))
                 } else if !environment.deploymentEnvironments.isEmpty,
                           !environment.deploymentEnvironments.contains(where: { $0.caseInsensitiveCompare(effective.deployment) == .orderedSame }) {
@@ -305,13 +331,14 @@ enum CockpitFeasibility {
                         outcome: step.completionCondition,
                         missingPrerequisite: "Configured deployment environment \"\(effective.deployment)\"",
                         reason: "\(stepLabel) targets deployment environment \"\(effective.deployment)\", which is not among the configured environments (\(environment.deploymentEnvironments.joined(separator: ", "))).",
-                        alternative: "Choose one of the configured deployment environments in Controls."
+                        alternative: "Choose one of the configured deployment environments in Controls.",
+                        controlFix: .openDeploymentControls
                     ))
                 }
             }
 
-            // 3f. Declared step prerequisites (unavailable approval, account, environment, evidence, or tool) (REQ-001 AC #2).
-            for (pOffset, prereq) in (step.prerequisites ?? []).enumerated() where prereq.available == false {
+            // 3f. Declared step prerequisites (unavailable = mandatory blocker; unverified/nil = non-blocking advisory) (REQ-001 AC #2).
+            for (pOffset, prereq) in (step.prerequisites ?? []).enumerated() where prereq.available != true {
                 let kind: CockpitFeasibilityIssue.Kind
                 switch prereq.kind {
                 case .approval: kind = .missingApproval
@@ -321,16 +348,22 @@ enum CockpitFeasibility {
                 case .tool: kind = .missingTool
                 }
                 let detail = prereq.reason?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let knownUnavailable = prereq.available == false
                 issues.append(CockpitFeasibilityIssue(
                     id: "\(step.id.uuidString):prereq:\(pOffset)",
                     stepID: step.id,
                     stepTitle: stepLabel,
                     kind: kind,
-                    mandatory: step.isPrerequisite || step.kind != nil || prereq.kind == .approval || prereq.kind == .account || prereq.kind == .environment || prereq.kind == .evidence,
+                    mandatory: knownUnavailable && (step.isPrerequisite || step.kind != nil || prereq.kind == .approval || prereq.kind == .account || prereq.kind == .environment || prereq.kind == .evidence),
                     outcome: step.completionCondition,
                     missingPrerequisite: prereq.name,
-                    reason: (detail?.isEmpty == false) ? detail! : "\(stepLabel) requires \(prereq.name), which is unavailable before launch.",
-                    alternative: "Provide \(prereq.name) before launching, or revise the plan to use an available equivalent."
+                    reason: (detail?.isEmpty == false) ? detail! : (knownUnavailable
+                        ? "\(stepLabel) requires \(prereq.name), which is unavailable before launch."
+                        : "\(stepLabel) depends on \(prereq.name), which will be checked during the run."),
+                    alternative: knownUnavailable
+                        ? "Confirm \(prereq.name) is ready, or revise the plan to adapt or omit this step."
+                        : nil,
+                    prerequisiteIndex: pOffset
                 ))
             }
 
