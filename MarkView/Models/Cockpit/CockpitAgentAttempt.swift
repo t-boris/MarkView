@@ -52,6 +52,10 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
     var group: CockpitGroupAudit.Member?
     /// Optional resolved worktree/checkout root for snapshots when a managed run works in a separate worktree; defaults to `root`.
     var checkoutRoot: URL? = nil
+    /// Timestamp when this Cockpit run started, used so verification steps never attribute pre-run external activity to this run.
+    var runStartedAt: Date? = nil
+    /// Steps explicitly skipped by the owner before continuing, so the final verifier treats their criteria as owner-waived.
+    var ownerSkippedSteps: [String] = []
     /// Called once the pre-step workspace snapshot is captured before the agent starts (for interruption reconciliation).
     private let onBeforeSnapshot: (@MainActor (CockpitStepAudit.Snapshot) -> Void)?
     /// Called after the step's terminal finishes stopping, with the post-step snapshot (if captured) and whether side-effecting MarkView tools ran.
@@ -146,6 +150,7 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
                     let recoveryNote = task.recoveryAttempt.map {
                         "This is authorized bounded recovery attempt \($0) for a failed prerequisite. Inspect the prior failure in priorResults, resolve the blocker within the approved controls so the prerequisite can be re-checked, and call markview_cockpit_complete_step with passed true when ready (or passed false with neededInput stating the exact input or decision needed from the person if the blocker persists).\n"
                     } ?? ""
+                    let runContextBlock = Self.runContextNote(startedAt: self.runStartedAt, skippedSteps: self.ownerSkippedSteps, isFinalStep: task.isFinalStep == true)
                     let prompt = """
                     \(recoveryNote)This is one step of a user-approved Copilot Cockpit plan. Work only on the assignment below.
                     The controls in the assignment bind you. MarkView refuses the MarkView tools they forbid and compares the project before and after your step:
@@ -162,6 +167,7 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
                     If this assignment names qaScenarioID, MarkView will run that exact reviewed QA scenario after your report; do not run it separately.
                     A prior result with continuedAfterFailure true is a step that failed and that the run went on past: take its blockers and the bugs it filed (progress.bugs) into account, and record a blocker when your assignment needs what it did not achieve.
                     If isFinalStep is true, explicitly evaluate each success criterion against evidence, report unmet criteria as blockers, and report passed only if the criteria are met.
+                    \(runContextBlock)
                     Use the available MarkView project and browser tools as appropriate. Once you have finished this step, call markview_cockpit_complete_step
                     with ticket \(ticket.uuidString), passed, detail (evidence and blockers), build (the build identifier or an empty string), and neededInput (when passed is false and you need specific input, credentials, or a decision from the person before retrying).
                     While working, call markview_cockpit_report_progress with the same ticket to report the pass number, activity, scenario coverage, bugs, confirmed fixes, latest change, blockers, and build log path where known. On the final step include criteriaResults for every stated success criterion, with exact criterion text, met or unmet, and supporting evidence, and list any earlier recorded failures or bugs verified resolved in resolvedFailures.
@@ -232,6 +238,7 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
         let auditRoot = snapshotRoot
         let base = reported
         let seen = delegates.stop()
+        let allowDelegation = self.delegation != nil
         let survivorsSeen = onSurvivors
         let stepEnded = onStepEnded
         let group = self.group
@@ -240,6 +247,12 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
         terminationTask = Task {
             await reaping?.value
             await exited?.wait()
+            // When delegation is off, cleanly reap any lingering shell/polling children (e.g. `sleep` or `gh pr checks`)
+            // left behind after complete_step before auditing survivors, so harmless poll shells never fail a passing step.
+            var survivors = await Task.detached { CockpitDelegateWatch.alive(seen) }.value
+            if !survivors.isEmpty && !allowDelegation {
+                survivors = await CockpitDelegateWatch.stop(survivors, grace: 1)
+            }
             var finalized = base
             var after: CockpitStepAudit.Snapshot?
             if audit == nil { group?.abandon() } else if let group { after = await group.after() } else { after = await Self.snapshot(of: auditRoot) }
@@ -259,7 +272,6 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
             }
             stepEnded?(after, hadSideEffects)
             // What the step started and the end of its group did not stop: a delegate that may still write to the checkout (REQ-003).
-            let survivors = await Task.detached { CockpitDelegateWatch.alive(seen) }.value
             survivorsSeen(survivors)
             if !survivors.isEmpty, finalized.error.isEmpty {
                 finalized.result.passed = false
@@ -302,6 +314,23 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
         let scenarios = await Task.detached { Set(QAStore.loadScenarios(root).scenarios.map(\.id)) }.value
         return CockpitStepAudit.Snapshot(isGitRepository: working.gitRoot != nil, head: working.head,
                                          files: working.files.mapValues { $0 ?? "deleted" }, scenarios: scenarios)
+    }
+
+    static func runContextNote(startedAt: Date?, skippedSteps: [String], isFinalStep: Bool) -> String {
+        var lines: [String] = []
+        if let startedAt {
+            let iso = ISO8601DateFormatter()
+            iso.formatOptions = [.withInternetDateTime]
+            let utc = iso.string(from: startedAt)
+            lines.append("Run started at (UTC): \(utc). Only attribute external actions (deployments, workflow runs, commits, PRs, issue closures) created at or after \(utc) to this run; pre-run activity happened before this run began and must not be treated as a violation.")
+        }
+        if !skippedSteps.isEmpty {
+            lines.append("Steps explicitly skipped by the owner: \(skippedSteps.joined(separator: "; ")). Do not fail the run or mark a success criterion unmet solely because an owner-skipped step did not run; mark such criteria as met (waived by owner skip) with that explanation.")
+        }
+        if isFinalStep {
+            lines.append("Final verification rules: if an issue was already fixed on the default branch before this run started and was closed citing that existing commit/PR/release, treat it as verified fixed rather than failing for lacking a duplicate commit on a new feature branch. Only mark a criterion unmet when the actual user goal or an unwaived requirement failed.")
+        }
+        return lines.joined(separator: "\n")
     }
 
     private static func failure(_ message: String) -> CockpitHostReply {

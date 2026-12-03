@@ -24,6 +24,36 @@ final class CockpitQAAttempt {
         self.onProgress = onProgress
     }
 
+    /// Fast pre-step check before launching the step's agent so stale QA approvals fail immediately
+    /// instead of burning a full agent turn before discovering that the QA scenario changed on disk.
+    static func preflightCheck(root: URL, plan: CockpitPlan, scenarioID: String, productionConfirmed: Bool,
+                               savedLogins: Set<QALoginReference>? = nil) async -> String? {
+        guard let review = plan.qaReviews?.first(where: { $0.scenarioID == scenarioID }),
+              CockpitApproval(plan: plan, productionConfirmed: productionConfirmed)?.permits(plan) == true else {
+            return "The selected QA plan is not approved."
+        }
+        let listing = await Task.detached { QAStore.loadScenarios(root) }.value
+        guard let diskScenario = listing.scenarios.first(where: { $0.id == scenarioID }) else {
+            return "The approved QA scenario '\(scenarioID)' no longer exists."
+        }
+        let logins: Set<QALoginReference>
+        if let savedLogins {
+            logins = savedLogins
+        } else {
+            let loaded = await Task.detached { BrowserPasswordStore.shared.all() }.value
+            logins = Set(loaded.map { QALoginReference(host: $0.host, username: $0.username) })
+        }
+        do {
+            let diskReview = try CockpitQAReviewBuilder.make(scenario: diskScenario, targetID: review.targetID, savedLogins: logins)
+            guard diskReview.matchesApprovedExecutablePlan(review) else {
+                return "The approved QA scenario '\(scenarioID)' changed on disk since this plan was approved. Click 'Edit plan & continue' to approve the updated scenario, or skip this step."
+            }
+            return nil
+        } catch {
+            return "The approved QA scenario '\(scenarioID)' can no longer be approved: \(error.localizedDescription)"
+        }
+    }
+
     func run(scenarioID: String, previous: CockpitHostReply) async -> CockpitHostReply {
         guard previous.error.isEmpty, previous.result.passed, let workspace,
               let review = plan.qaReviews?.first(where: { $0.scenarioID == scenarioID }),

@@ -801,4 +801,59 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
         XCTAssertEqual(blocks[6], .blockquote("Supervisor note"))
         XCTAssertEqual(blocks[7], .codeBlock(language: "bash", code: "git status --short"))
     }
+
+    @MainActor func testHumanReadableTemporalReasonRunContextNoteAndQAPreflight() async throws {
+        let raw = "activity error (type: cockpit.run-step, scheduledEventID: 15, startedEventID: 16, identity: 17627@Boris-Studio.local@): host: The approved QA plan changed; review and approve the new plan."
+        XCTAssertEqual(
+            CockpitExecution.humanReadableReason(raw),
+            "The approved QA plan changed; review and approve the new plan."
+        )
+        XCTAssertEqual(CockpitExecution.humanReadableReason("Simple reason"), "Simple reason")
+
+        let startedAt = Date(timeIntervalSince1970: 1_796_279_056) // 2026-12-03T06:24:16Z
+        let contextNote = CockpitAgentAttempt.runContextNote(
+            startedAt: startedAt,
+            skippedSteps: ["Step 2: Run package scenario on dev as baseline"],
+            isFinalStep: true
+        )
+        XCTAssertTrue(contextNote.contains("Run started at (UTC): 2026-12-03T06:24:16Z"))
+        XCTAssertTrue(contextNote.contains("Steps explicitly skipped by the owner: Step 2: Run package scenario on dev as baseline"))
+        XCTAssertTrue(contextNote.contains("already fixed on the default branch"))
+
+        // QA preflight check catches stale scenario.json on disk before running the step agent.
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("cockpit-preflight-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let node = QANode(id: "check", kind: .check, title: "Check", detail: "Check", changesData: .no, api: QAAPIRequest(path: "/health"))
+        var scenario = QAScenario(
+            id: "dev-smoke", title: "Dev Smoke", goal: "Check dev", appKind: .api,
+            apps: [QAApp(id: "app", name: "App")],
+            targets: [QATarget(id: "dev", kind: .development, name: "Dev", locations: ["app": QALocation(url: "https://dev.example.com")])],
+            actors: [QAActor(id: "client", name: "Client", app: "app", createTestAccount: false)],
+            nodes: [node], start: node.id,
+            created: startedAt, updated: startedAt
+        )
+        scenario.selected = scenario.enumerateBranches().branches.map(\.id)
+        try QAStore.saveScenario(scenario, root: root)
+
+        let review = try CockpitQAReviewBuilder.make(scenario: scenario, targetID: "dev", savedLogins: [])
+        let qaStep = CockpitStep(title: "Run QA", agent: "Claude Code", assignment: "Run QA", completionCondition: "Done", qaScenarioID: scenario.id)
+        let verifyStep = CockpitStep(title: "Verify", agent: "Claude Code", assignment: "Verify", completionCondition: "Done")
+        var plan = CockpitPlan(
+            goal: "Test", controls: CockpitControls(), scenarios: [scenario.id], steps: [qaStep, verifyStep],
+            successCriteria: ["Done"], unavailableOutcomes: [], alternatives: []
+        )
+        plan.qaReviews = [review]
+
+        let cleanResult = await CockpitQAAttempt.preflightCheck(root: root, plan: plan, scenarioID: scenario.id, productionConfirmed: false, savedLogins: [])
+        XCTAssertNil(cleanResult)
+
+        // Mutate executable node on disk and confirm preflight catches it immediately.
+        scenario.nodes[0].detail = "Updated health check assertion"
+        try QAStore.saveScenario(scenario, root: root)
+        let staleResult = await CockpitQAAttempt.preflightCheck(root: root, plan: plan, scenarioID: scenario.id, productionConfirmed: false, savedLogins: [])
+        XCTAssertNotNil(staleResult)
+        XCTAssertTrue(staleResult?.contains("changed on disk") == true, staleResult ?? "")
+    }
 }

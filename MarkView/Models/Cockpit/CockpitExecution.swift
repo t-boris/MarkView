@@ -759,7 +759,23 @@ final class CockpitExecution: ObservableObject {
         if let limitReason, !limitReason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return limitReason
         }
-        let stateReason = state.reason.trimmingCharacters(in: .whitespacesAndNewlines)
-        return stateReason.isEmpty ? nil : stateReason
+        let cleaned = Self.humanReadableReason(state.reason)
+        return cleaned.isEmpty ? nil : cleaned
+    }
+
+    /// Strips internal Temporal activity wrapper prefixes (for example
+    /// `activity error (type: cockpit.run-step, ...): host: <message>`) so users see the real cause directly.
+    static func humanReadableReason(_ raw: String) -> String {
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return "" }
+        if let hostRange = text.range(of: ": host: ") {
+            text = String(text[hostRange.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        } else if text.hasPrefix("activity error ("), let colonRange = text.range(of: "): ") {
+            text = String(text[colonRange.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if text.hasPrefix("host: ") {
+                text = String(text.dropFirst("host: ".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+        return text
     }
 }
