@@ -619,6 +619,16 @@ final class CockpitSession: ObservableObject {
             do { try await publishProgress(progress, stepID: stepID, fingerprint: task.planFingerprint) }
             catch { return CockpitHostReply(result: CockpitHostResult(passed: false, detail: "", build: ""), error: "Progress could not be saved.") }
         }
+        if task.recoveryAttempt == nil, let scenarioID = task.step.qaScenarioID, !scenarioID.isEmpty {
+            if let preflightProblem = await CockpitQAAttempt.preflightCheck(
+                root: root,
+                plan: reviewed.plan,
+                scenarioID: scenarioID,
+                productionConfirmed: reviewed.productionConfirmed
+            ) {
+                return CockpitHostReply(result: CockpitHostResult(passed: false, detail: "", build: ""), error: preflightProblem)
+            }
+        }
         let attempt = makeAttempt(for: task, assistants: workspace.assistants)
         attempt.group = group
         // The runtime does not carry the model (it only knows the fields it declares), so it comes from the approved plan by the step's id.
@@ -626,6 +636,13 @@ final class CockpitSession: ObservableObject {
         attempt.planOutline = reviewed.plan.steps.map { "\($0.title) (\($0.agent))" }
         attempt.supervisorTool = CLITool.allCases.first { $0.displayName == reviewed.plan.controls.supervisorAgent }
         attempt.supervisorModel = reviewed.plan.controls.supervisorModel
+        attempt.runStartedAt = execution?.record?.began
+        if let rec = execution?.record {
+            attempt.ownerSkippedSteps = rec.plan.steps.enumerated().compactMap { idx, step in
+                guard rec.steps.indices.contains(idx), rec.steps[idx].status == .skipped else { return nil }
+                return "Step \(idx + 1): \(step.title)"
+            }
+        }
         let managedStep = reviewed.plan.feature != nil ? reviewed.plan.steps.first { $0.id.uuidString == task.step.id } : nil
         attempt.delegation = reviewed.plan.delegation(forStep: task.step.id)
         if let feature = reviewed.plan.feature, let step = managedStep {
@@ -1843,6 +1860,20 @@ extension CockpitSession {
             guard let approval = latest.approval ?? CockpitApproval(plan: latest.plan, productionConfirmed: productionConfirmed),
                   approval.permits(latest.plan) else {
                 self.error = "This plan needs to be reviewed before continuing. Opening the plan editor."
+                self.prepareRecovery(latest)
+                return
+            }
+            if !skipToNext,
+               latest.plan.steps.indices.contains(targetIndex),
+               let scenarioID = latest.plan.steps[targetIndex].qaScenarioID,
+               !scenarioID.isEmpty,
+               let preflightProblem = await CockpitQAAttempt.preflightCheck(
+                root: root,
+                plan: latest.plan,
+                scenarioID: scenarioID,
+                productionConfirmed: approval.productionConfirmed
+               ) {
+                self.error = preflightProblem
                 self.prepareRecovery(latest)
                 return
             }

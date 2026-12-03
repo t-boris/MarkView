@@ -16,7 +16,7 @@ enum CockpitPlanning {
     Turn the person's goal into a sequential plan. Inspect the project and use only the available capabilities and agent names supplied.
     Each step needs a specific assignment, an agent, and a verifiable completion condition. Include explicit success criteria.
     A step may also name a model for its agent, chosen only from the models listed for that agent; use an empty string for the agent's own default.
-    Prefer a lighter, faster model for checks, listings and the final verification and the most capable one for implementation and diagnosis;
+    Prefer a lighter, faster model only for simple read-only listings; use a capable model for implementation, diagnosis, triage, and the final verification step;
     when unsure leave it empty. The person can change any agent or model before approving.
     State outcomes you know cannot be achieved and offer alternatives; do not present them as achievable. If a prerequisite is uncertain,
     a first step may check it. Use a prerequisite step only for a check whose failure must pause later steps.
@@ -37,6 +37,10 @@ enum CockpitPlanning {
     alter what the flow is.
     For an existing QA scenario, use its supplied id in scenarios and in qaScenarioID on at least one step; use an empty string for non-QA steps.
     After all QA steps, include a final non-QA verification step that evaluates every success criterion using the prior results.
+    Write realistic, evidence-based success criteria that do not fail on technicalities:
+    - When the goal involves fixing or closing existing issues, allow issues already fixed on the default branch to be closed by citing the existing commit, PR, or release instead of requiring a redundant new feature-branch commit.
+    - Make branch, pull request, and CI criteria conditional on code changes actually being needed (do not force a dummy docs-only PR if zero code changes are required).
+    - Scope "no deployment / production unchanged" criteria to actions performed during this run (at or after the run's start time), not pre-existing runs from earlier.
     Do not claim that an unknown or not-yet-created QA scenario can run without a later review of its exact plan.
     The controls are enforced by MarkView while the plan runs: its tools refuse what a control forbids (filing bugs, moving a bug into fixing,
     deploying anywhere but the named environment, starting other agents), the project is compared before and after each agent step for source
