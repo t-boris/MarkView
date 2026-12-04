@@ -13,7 +13,10 @@
         return node;
     }
 
-    const indexes = new WeakMap(), signaturesByView = new WeakMap();
+    let indexes = new WeakMap(), signaturesByView = new WeakMap();
+    function beginSnapshot() {
+        indexes = new WeakMap(); signaturesByView = new WeakMap();
+    }
     function index(graph) {
         if (!indexes.has(graph)) indexes.set(graph, new Map((graph.nodes || []).map(function(node) { return [node.id, node]; })));
         return indexes.get(graph);
@@ -96,6 +99,6 @@
     function levelKey(scenario, parent) { return scenario.id + '|' + (parent || ''); }
     function sourceKey(scenario, node, source) { return scenario.id + '|' + node.id + '|' + source; }
 
-    Object.assign(P, { element: element, button: button, index: index, children: children, ancestors: ancestors,
+    Object.assign(P, { beginSnapshot: beginSnapshot, element: element, button: button, index: index, children: children, ancestors: ancestors,
         relations: relations, bundle: bundle, isStale: isStale, levelKey: levelKey, sourceKey: sourceKey });
 })(window['MVProcess'] = {});

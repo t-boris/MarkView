@@ -291,7 +291,7 @@
         A.ui.payload.processState = state;
         if (A.ui.view === 'process') render(A.ui.payload);
     };
-    Object.assign(A, { process: { setTarget: setTarget, render: render, fit: surface.fit, reset: function() { reset(); setTarget(null, null); },
+    Object.assign(A, { process: { beginSnapshot: P.beginSnapshot, setTarget: setTarget, render: render, fit: surface.fit, reset: function() { reset(); setTarget(null, null); },
         hide: function() { active = false; remember(); root.hidden = true; main.classList.remove('process-mode'); },
         ask: function() { question.focus(); } } });
 })(window['MVProcess'], window['MVArchitecture']);

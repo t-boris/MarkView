@@ -244,6 +244,8 @@
             }
 
             window.showArchitecture = function(payload) {
+                A.beginSnapshot();
+                if (A.process) A.process.beginSnapshot();
                 enter();
                 if (payload && !payload.processState && ui.payload && payload.root === ui.payload.root) {
                     payload.processState = ui.payload.processState;

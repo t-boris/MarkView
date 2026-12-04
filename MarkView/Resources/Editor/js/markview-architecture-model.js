@@ -13,7 +13,7 @@
         // X-Ray tab, part 1 of 5: the tab's elements and state, library loading, the views (PR, book, code), overlays, ratings, labels and the graph elements.
         (function (A) {
             Object.assign(A, {
-                ago, aiFilters, bookColor, bookImportance, bookText, buildElements, buildFullPRView, buildPRView,
+                ago, aiFilters, beginSnapshot, bookColor, bookImportance, bookText, buildElements, buildFullPRView, buildPRView,
                 changeShown, codeOverview, currentFilter, currentView, descendantsFiles, expandedSet, fileKey,
                 formatCount, hiddenTags, indexView, isAIFilter, isBook, isHidden, isSearch, isTransparent, kindLabel,
                 levelColor, levelRank, loadELK, loadLibraries, overlayApplies, overlayInfo, palette, post, prByNode, ratingOf,
@@ -249,7 +249,9 @@
                 return { id: base.view.id, nodes: base.view.nodes.concat(changeExtras(snap, pr, base)), edges: base.view.edges };
             }
 
-            const viewIndexes = new WeakMap();
+            let viewIndexes = new WeakMap();
+            // A caller can update an existing tree in place and submit it again.
+            function beginSnapshot() { viewIndexes = new WeakMap(); }
             function indexView(view) {
                 if (viewIndexes.has(view)) return viewIndexes.get(view);
                 const byId = new Map(), children = new Map();

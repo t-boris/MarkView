@@ -6064,6 +6064,7 @@ window.MVPanels = {
   Object.assign(A, {
     ago,
     aiFilters,
+    beginSnapshot,
     bookColor,
     bookImportance,
     bookText,
@@ -6399,7 +6400,10 @@ window.MVPanels = {
     if (!pr) return base.view;
     return { id: base.view.id, nodes: base.view.nodes.concat(changeExtras(snap, pr, base)), edges: base.view.edges };
   }
-  const viewIndexes = /* @__PURE__ */ new WeakMap();
+  let viewIndexes = /* @__PURE__ */ new WeakMap();
+  function beginSnapshot() {
+    viewIndexes = /* @__PURE__ */ new WeakMap();
+  }
   function indexView(view) {
     if (viewIndexes.has(view)) return viewIndexes.get(view);
     const byId = /* @__PURE__ */ new Map(), children = /* @__PURE__ */ new Map();
@@ -10276,7 +10280,11 @@ window.MVPanels = {
     node.addEventListener("click", action);
     return node;
   }
-  const indexes = /* @__PURE__ */ new WeakMap(), signaturesByView = /* @__PURE__ */ new WeakMap();
+  let indexes = /* @__PURE__ */ new WeakMap(), signaturesByView = /* @__PURE__ */ new WeakMap();
+  function beginSnapshot() {
+    indexes = /* @__PURE__ */ new WeakMap();
+    signaturesByView = /* @__PURE__ */ new WeakMap();
+  }
   function index(graph) {
     if (!indexes.has(graph)) indexes.set(graph, new Map((graph.nodes || []).map(function(node) {
       return [node.id, node];
@@ -10369,6 +10377,7 @@ window.MVPanels = {
     return scenario.id + "|" + node.id + "|" + source;
   }
   Object.assign(P, {
+    beginSnapshot,
     element,
     button,
     index,
@@ -11406,6 +11415,7 @@ window.MVPanels = {
     if (A.ui.view === "process") render(A.ui.payload);
   };
   Object.assign(A, { process: {
+    beginSnapshot: P.beginSnapshot,
     setTarget,
     render,
     fit: surface.fit,
@@ -11724,6 +11734,8 @@ window.MVPanels = {
     });
   }
   window.showArchitecture = function(payload) {
+    A.beginSnapshot();
+    if (A.process) A.process.beginSnapshot();
     enter();
     if (payload && !payload.processState && ui.payload && payload.root === ui.payload.root) {
       payload.processState = ui.payload.processState;
