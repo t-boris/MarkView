@@ -17,6 +17,8 @@ protocol ArchitectureHost: AnyObject {
     var status: String? { get }
     /// A scan or an AI pass of the store is running.
     var isBusy: Bool { get }
+    /// The same Code or Logical tree the reader used to choose a process scope.
+    func processView(_ view: String) async -> ArchView?
     /// What the file at `path` is made of, when it has been outlined.
     func outline(for path: String) -> XRayContent.Outline?
     /// Make `next` the architecture and save it to the project's database in the order commits were made.

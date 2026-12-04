@@ -192,8 +192,8 @@ final class ArchitectureStore: ObservableObject {
     /// never holds the main thread; a snapshot that arrived meanwhile (or another project) wins.
     private func loadStoredSnapshot(db: SemanticDatabase?, root: URL) async {
         guard snapshot == nil else { return }
-        let stored = await db?.loadArchitecture()
-        guard !Task.isCancelled, snapshot == nil, rootPath == root.standardizedFileURL.path, let found = stored ?? loadPersisted() else { return }
+        let stored = await storedSnapshot(db: db)
+        guard !Task.isCancelled, snapshot == nil, rootPath == root.standardizedFileURL.path, let found = stored else { return }
         snapshot = found
         revision += 1
     }
@@ -287,7 +287,7 @@ final class ArchitectureStore: ObservableObject {
                                         deploymentHints: result.deploymentHints, scannedAt: Date(),
                                         enrichedAt: previous?.enrichedAt, gitHead: result.gitHead,
                                         codeSequences: previous?.codeSequences, codeModel: previous?.codeModel,
-                                        processGraphs: previous?.processGraphs)
+                                        processGraphs: previous?.processGraphs, processCatalogs: previous?.processCatalogs)
         let model = previous?.codeModel
         let sourceFileCount = automaticSourceFileCount(result.modules)
         next.codeCoverage = await Task.detached(priority: .userInitiated) {
@@ -334,29 +334,33 @@ final class ArchitectureStore: ObservableObject {
         revision += 1
     }
 
-    private static let snapshotEncoder: JSONEncoder = {
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        return encoder
-    }()
-
-    /// Write a folder X-Ray to its JSON file (off the main thread; one-off filter ratings left out).
+    /// Folder writes finish in commit order, including a save still in flight while the tab reopens.
     private func persist(_ snapshot: ArchitectureSnapshot, to file: URL) {
-        var stored = snapshot
-        stored.ratings = stored.ratings.filter { !ImportanceRater.isTemporary($0.key) }
-        guard let data = try? Self.snapshotEncoder.encode(stored) else { return }
-        // task: writes the bytes already encoded; it ends on its own and must reach the disk even when the window closes meanwhile
-        Task.detached(priority: .utility) {
-            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? AtomicFile.write(data, to: file)
+        let previous = databaseSave
+        databaseSave = Task.detached(priority: .utility) {
+            await previous?.value
+            var stored = snapshot
+            stored.ratings = stored.ratings.filter { !ImportanceRater.isTemporary($0.key) }
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            do {
+                let data = try encoder.encode(stored)
+                try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try AtomicFile.write(data, to: file)
+            } catch { AppLog.store.error("Could not save the folder X-Ray: \(error.localizedDescription)") }
         }
     }
 
-    private func loadPersisted() -> ArchitectureSnapshot? {
-        guard let file = persistenceFile, let data = try? Data(contentsOf: file) else { return nil }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        return StoredJSON.decode(ArchitectureSnapshot.self, from: data, using: decoder, owner: "X-Ray snapshot")
+    private func storedSnapshot(db: SemanticDatabase?) async -> ArchitectureSnapshot? {
+        if let stored = await db?.loadArchitecture() { return stored }
+        guard let file = persistenceFile else { return nil }
+        await databaseSave?.value
+        return await Task.detached(priority: .userInitiated) {
+            guard let data = try? Data(contentsOf: file) else { return nil as ArchitectureSnapshot? }
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            return StoredJSON.decode(ArchitectureSnapshot.self, from: data, using: decoder, owner: "X-Ray snapshot")
+        }.value
     }
 
     /// Where AI answers for this X-Ray are cached.
@@ -864,7 +868,7 @@ final class ArchitectureStore: ObservableObject {
         commit(next, db: db)
     }
 
-    private func withCodeArchitecture(_ snapshot: ArchitectureSnapshot) -> ArchitectureSnapshot {
+    nonisolated private static func withCodeArchitecture(_ snapshot: ArchitectureSnapshot) -> ArchitectureSnapshot {
         var next = snapshot
         next.views.removeAll { $0.id == "code" }
         next.views.append(CodeArchitecture.view(snapshot))
@@ -1239,9 +1243,9 @@ final class ArchitectureStore: ObservableObject {
         show(.scanning)
         // The saved architecture, read on the database's actor so the open does not block the UI.
         if snapshot == nil {
-            let stored = await db?.loadArchitecture()
+            let stored = await storedSnapshot(db: db)
             guard token == runToken, !Task.isCancelled else { return }
-            if snapshot == nil, let stored = stored ?? loadPersisted() {
+            if snapshot == nil, let stored {
                 snapshot = stored
                 revision += 1
             }
@@ -1346,25 +1350,7 @@ final class ArchitectureStore: ObservableObject {
 
     /// The snapshot with each file's contents under its Logical-view box.
     private func withContents(_ snapshot: ArchitectureSnapshot) -> ArchitectureSnapshot {
-        guard !outlines.isEmpty, let index = snapshot.views.firstIndex(where: { $0.id == "logical" })
-            ?? snapshot.views.firstIndex(where: { $0.id == "modules" }) else { return snapshot }
-        var next = snapshot
-        var added: [ArchNode] = []
-        // What the assistant read first, then declarations; within a budget so a large
-        // project stays quick to draw.
-        let files = snapshot.views[index].nodes.filter { $0.kind == "file" && $0.path.flatMap { outlines[$0] } != nil }
-            .sorted { a, b in
-                let aiA = outlines[a.path!]?.source == "ai", aiB = outlines[b.path!]?.source == "ai"
-                return aiA != aiB ? aiA : a.path! < b.path!
-            }
-        for node in files {
-            let path = node.path!
-            let nodes = XRayContent.nodes(for: outlines[path]!, path: path, fileId: node.id)
-            guard added.count + nodes.count <= XRayContent.maxDrawnNodes else { break }
-            added += nodes
-        }
-        next.views[index].nodes += added
-        return next
+        XRayContent.addingOutlines(to: snapshot, outlines: outlines)
     }
 
     /// Files of the Logical view with their language and size.
@@ -1667,10 +1653,10 @@ final class ArchitectureStore: ObservableObject {
     }
 
     /// Everything the Architecture tab renders, as a JSON object literal.
-    func payloadJSON(mode: String? = nil) -> String {
+    func payloadJSON(mode: String? = nil) async -> String {
         struct Payload: Encodable {
             let mode: String?
-            let snapshot: ArchitectureSnapshot?
+            var snapshot: ArchitectureSnapshot?
             let status: String?
             let error: String?
             let prSources: [PRSource]
@@ -1691,7 +1677,7 @@ final class ArchitectureStore: ObservableObject {
             let understandingAnswers: [String: XRayFilterStore.UnderstandingState]
             /// The AI's explanations of links (arrows), by "view|source|target".
             let edgeNotes: [String: EdgeNote]
-            let codeSequenceDiagrams: [String]
+            var codeSequenceDiagrams: [String] = []
             /// The automatic code analysis, for the Code view's status line.
             let automaticState: AutomaticStatePayload
             /// The automatic pipeline applies to this X-Ray (the project's, not a folder's):
@@ -1699,26 +1685,35 @@ final class ArchitectureStore: ObservableObject {
             let automaticAnalysis: Bool
             /// One entry per `snapshot.codeSequences`, in the same order: what the scenario
             /// list shows (the snapshot's own sequences carry the diagram and citations).
-            let codeSequenceInfo: [CodeSequenceInfo]
-            let processState: ProcessGraphStore.State
+            var codeSequenceInfo: [CodeSequenceInfo] = []
+            let processLanguages: [String: String]
         }
-        let modules = snapshot?.view("modules")
-        let payload = Payload(mode: mode, snapshot: snapshot.map { withCodeArchitecture(withContents(filters.withUnderstandingEvidence($0))) }, status: status, error: error,
+        let payload = Payload(mode: mode, snapshot: snapshot.map(filters.withUnderstandingEvidence), status: status, error: error,
                               prSources: review.prSources, pr: review.prOverlay.map(review.withChangeNotes), history: review.historyPicker, busy: busy, describing: Array(describing),
                               filters: Array(filters.allFilters.dropFirst()),
                               root: rootPath, outlining: Array(outlining), activateFilter: filters.activateFilter,
                               searchSummaries: filters.searchSummaries, searchAnswers: filters.searchAnswers,
                               understandingAnswers: filters.understandingAnswers, edgeNotes: edgeNotes,
-                              codeSequenceDiagrams: (snapshot?.codeSequences ?? []).map { DiagramAI.sequenceMermaid($0.diagram) },
                               automaticState: AutomaticStatePayload(automaticState),
                               automaticAnalysis: projectRoot == nil,
-                              codeSequenceInfo: (snapshot?.codeSequences ?? []).map { sequence in
-                                  CodeSequenceInfo(title: sequence.diagram.title, scope: sequence.scope, auto: sequence.auto,
-                                                   stale: modules.map { sequence.isStale(modules: $0) } ?? false, createdAt: sequence.createdAt)
-                              }, processState: processes.state)
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        return (try? encoder.encode(payload)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+                              processLanguages: Dictionary(uniqueKeysWithValues: ActionOutputLanguage.options))
+        let outlines = self.outlines
+        return (try? await ProcessGraphSource.offMain {
+            var prepared = payload
+            if let sequences = prepared.snapshot?.codeSequences, !sequences.isEmpty {
+                let modules = prepared.snapshot?.view("modules")
+                prepared.codeSequenceDiagrams = sequences.map { DiagramAI.sequenceMermaid($0.diagram) }
+                prepared.codeSequenceInfo = sequences.map { sequence in
+                    CodeSequenceInfo(title: sequence.diagram.title, scope: sequence.scope, auto: sequence.auto,
+                                     stale: modules.map { sequence.isStale(modules: $0) } ?? false, createdAt: sequence.createdAt)
+                }
+            }
+            prepared.snapshot = prepared.snapshot.map { Self.withCodeArchitecture(XRayContent.addingOutlines(to: $0, outlines: outlines)) }
+            try Task.checkCancellation()
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            return String(decoding: try encoder.encode(prepared), as: UTF8.self)
+        }) ?? "{}"
     }
 
     // MARK: - Book
@@ -1974,6 +1969,15 @@ final class ArchitectureStore: ObservableObject {
 
 extension ArchitectureStore: ArchitectureHost {
     var isBusy: Bool { busy }
+
+    func processView(_ view: String) async -> ArchView? {
+        guard let snapshot else { return nil }
+        let outlines = self.outlines
+        return try? await ProcessGraphSource.offMain {
+            let detailed = XRayContent.addingOutlines(to: snapshot, outlines: outlines)
+            return view == "code" ? CodeArchitecture.view(detailed) : detailed.view(view)
+        }
+    }
 
     func outline(for path: String) -> XRayContent.Outline? { outlines[path] }
 

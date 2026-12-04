@@ -216,6 +216,7 @@ struct ArchitectureSnapshot: Codable {
     /// Per-language understanding report; nil for snapshots saved before it existed.
     var codeCoverage: CodeCoverage? = nil
     var processGraphs: [ProcessScenario]? = nil
+    var processCatalogs: [ProcessCatalog]? = nil
 
     func view(_ id: String) -> ArchView? { views.first { $0.id == id } }
 }

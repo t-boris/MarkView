@@ -13,8 +13,10 @@
         return node;
     }
 
+    const indexes = new WeakMap(), signaturesByView = new WeakMap();
     function index(graph) {
-        return new Map((graph.nodes || []).map(function(node) { return [node.id, node]; }));
+        if (!indexes.has(graph)) indexes.set(graph, new Map((graph.nodes || []).map(function(node) { return [node.id, node]; })));
+        return indexes.get(graph);
     }
 
     function children(graph, parent) {
@@ -80,8 +82,12 @@
     function isStale(scenario, snapshot) {
         const modules = (snapshot.views || []).find(function(view) { return view.id === 'modules'; });
         if (!modules) return false;
-        const signatures = new Map(modules.nodes.filter(function(node) { return node.path; })
-            .map(function(node) { return [node.path, node.signature]; }));
+        let signatures = signaturesByView.get(modules);
+        if (!signatures) {
+            signatures = new Map(modules.nodes.filter(function(node) { return node.path; })
+                .map(function(node) { return [node.path, node.signature]; }));
+            signaturesByView.set(modules, signatures);
+        }
         return Object.keys(scenario.signatures || {}).some(function(path) {
             return signatures.get(path) !== scenario.signatures[path];
         });

@@ -5,6 +5,10 @@ import MarkViewCore
 final class ProcessGraphStore {
     struct State: Encodable {
         var tracing = false
+        var checkedCatalog: String?
+        var checkedScan: Date?
+        var selectedScenario: String?
+        var selectionRevision = 0
         var loading: String?
         var snippets: [String: ProcessSourceSnippet] = [:]
         var errors: [String: String] = [:]
@@ -17,6 +21,7 @@ final class ProcessGraphStore {
     private var sourceGeneration = 0
     private var sourceOrder: [String] = []
     private var levelOrder: [String] = []
+    @Published private(set) var revision = 0
     private(set) var state = State()
 
     init(host: ArchitectureHost) { self.host = host }
@@ -32,58 +37,132 @@ final class ProcessGraphStore {
 
     func cancel() { tasks.cancel(key: "trace") }
 
+    enum Operation {
+        case trace(String)
+        case discover
+        case translate(String)
+
+        var status: String {
+            switch self {
+            case .trace: return "Tracing process from source"
+            case .discover: return "Finding flows in the selected source"
+            case .translate: return "Translating the process diagram and explanations"
+            }
+        }
+    }
+
     @discardableResult
-    func trace(question: String, root: URL, db: SemanticDatabase?) -> Task<Void, Never>? {
-        let question = question.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let host, !host.isBusy, !question.isEmpty, question.count <= 4000,
-              let modules = host.snapshot?.view("modules") else { return nil }
-        let paths = Self.sourcePaths(modules)
-        guard !paths.isEmpty else { return nil }
+    func trace(question: String, target: ProcessTarget = .init(), language: String = "document", root: URL, db: SemanticDatabase?) -> Task<Void, Never>? {
+        run(.trace(question), target: target, language: language, root: root, db: db)
+    }
+
+    @discardableResult
+    func run(_ operation: Operation, target: ProcessTarget, language: String,
+             root: URL, db: SemanticDatabase?) -> Task<Void, Never>? {
+        guard let host, !host.isBusy, host.snapshot != nil else { return nil }
         let run = host.beginRun()
         generation += 1
         let ticket = generation
         state.tracing = true
-        host.setStatus("Tracing process from source")
-        host.bump()
+        host.setStatus(operation.status)
         let task = Task<Void, Never> { [weak self, weak host] in
             guard let self, let host else { return }
             defer {
+                if self.generation == ticket { self.state.tracing = false; self.revision += 1 }
                 host.endRun(run)
-                if self.generation == ticket { self.state.tracing = false; host.bump() }
             }
             do {
-                try Task.checkCancellation()
-                guard self.generation == ticket, host.rootPath == root.standardizedFileURL.path else { return }
-                let signature = modules.nodes.first(where: { $0.id == "m:" })?.signature ?? ""
-                let (graph, inspection) = try await self.generate(question: question, paths: paths, signature: signature,
-                                                                 root: root, db: db, host: host)
-                try Task.checkCancellation()
-                guard self.generation == ticket, host.rootPath == root.standardizedFileURL.path,
-                      var next = host.snapshot else { return }
-                var saved = next.processGraphs ?? []
-                let previous = saved.first { $0.graph.question == question }
-                if let id = previous?.id {
-                    self.sourceGeneration += 1
-                    self.tasks.cancel(key: "source")
-                    self.state.loading = nil
-                    self.state.levels = self.state.levels.filter { !$0.key.hasPrefix(id + "|") }
-                    self.state.snippets = self.state.snippets.filter { !$0.key.hasPrefix(id + "|") }
+                try self.check(ticket, root: root, host: host)
+                if case .translate(let id) = operation {
+                    try await self.translate(id, language: language, target: target, root: root, db: db, ticket: ticket, host: host)
+                    return
                 }
-                saved.removeAll { $0.graph.question == question }
-                saved.append(ProcessScenario(id: previous?.id ?? UUID().uuidString, graph: graph,
-                                             signatures: inspection.signatures, sourceHashes: inspection.hashes))
-                next.processGraphs = Array(saved.suffix(20))
-                host.commit(next, db: db)
+                let domain = try await ProcessDomain.resolve(target, host: host)
+                try self.check(ticket, root: root, host: host)
+                switch operation {
+                case .discover:
+                    self.state.checkedCatalog = nil
+                    if host.snapshot?.processCatalogs?.contains(where: {
+                        $0.scope == target.key && $0.language == language && $0.signature == domain.signature
+                    }) == true {
+                        self.state.checkedCatalog = target.key + "|" + language
+                        self.state.checkedScan = host.snapshot?.scannedAt
+                        return
+                    }
+                    let flows = try await domain.discover(language: language, root: root, db: db, host: host)
+                    try self.check(ticket, root: root, host: host)
+                    guard var next = host.snapshot else { return }
+                    var catalogs = next.processCatalogs ?? []
+                    catalogs.removeAll { $0.scope == target.key && $0.language == language }
+                    catalogs.append(ProcessCatalog(scope: target.key, language: language, signature: domain.signature, scannedAt: next.scannedAt, flows: flows))
+                    next.processCatalogs = Array(catalogs.suffix(80))
+                    host.commit(next, db: db)
+                case .trace(let question):
+                    if let saved = host.snapshot?.processGraphs?.last(where: {
+                        $0.scope == target.key && $0.language == language && $0.scopeSignature == domain.signature && $0.graph.question == question
+                    }) { self.select(saved.id); return }
+                    let (graph, inspection) = try await self.generate(question: question, domain: domain, language: language,
+                                                                     root: root, db: db, host: host)
+                    try self.check(ticket, root: root, host: host)
+                    var scenario = ProcessScenario(graph: graph, signatures: inspection.signatures, sourceHashes: inspection.hashes)
+                    scenario.scope = target.key
+                    scenario.scopeSignature = domain.signature
+                    scenario.language = language
+                    scenario.originalID = scenario.id
+                    self.save(scenario, host: host, db: db)
+                case .translate: break
+                }
             } catch is CancellationError {
                 return
             } catch {
                 guard self.generation == ticket, host.rootPath == root.standardizedFileURL.path else { return }
-                host.setError("Could not map the process: " + error.localizedDescription)
-                host.bump()
+                host.setError(error.localizedDescription)
             }
         }
         tasks.store(task, for: "trace")
         return task
+    }
+
+    private func check(_ ticket: Int, root: URL, host: ArchitectureHost) throws {
+        try Task.checkCancellation()
+        guard generation == ticket, host.rootPath == root.standardizedFileURL.path else { throw CancellationError() }
+    }
+
+    private func select(_ id: String) {
+        state.selectedScenario = id
+        state.selectionRevision += 1
+        revision += 1
+    }
+
+    private func save(_ scenario: ProcessScenario, host: ArchitectureHost, db: SemanticDatabase?) {
+        guard var next = host.snapshot else { return }
+        var saved = next.processGraphs ?? []
+        saved.removeAll {
+            ($0.scope ?? "") == (scenario.scope ?? "") && $0.language == scenario.language
+                && $0.graph.question == scenario.graph.question
+        }
+        saved.append(scenario)
+        next.processGraphs = Array(saved.suffix(20))
+        host.commit(next, db: db)
+        select(scenario.id)
+    }
+
+    private func translate(_ id: String, language: String, target: ProcessTarget, root: URL,
+                           db: SemanticDatabase?, ticket: Int, host: ArchitectureHost) async throws {
+        guard language != ActionOutputLanguage.documentLanguage,
+              var saved = host.snapshot?.processGraphs?.first(where: { $0.id == id && ($0.scope ?? "") == target.key }) else { return }
+        let original = saved.originalID ?? saved.id
+        if let existing = host.snapshot?.processGraphs?.first(where: { ($0.originalID ?? $0.id) == original && $0.language == language }) {
+            select(existing.id)
+            return
+        }
+        saved.graph = try await ProcessTranslation.translate(saved.graph, language: language, root: root, db: db, host: host)
+        try check(ticket, root: root, host: host)
+        saved.id = UUID().uuidString
+        saved.originalID = original
+        saved.createdAt = Date()
+        saved.language = language
+        save(saved, host: host, db: db)
     }
 
     func loadLevel(scenario id: String, parent: String?) {
@@ -94,7 +173,7 @@ final class ProcessGraphStore {
         levelOrder.removeAll { $0 == key }
         levelOrder.append(key)
         while levelOrder.count > 24 { state.levels[levelOrder.removeFirst()] = nil }
-        host.bump()
+        revision += 1
     }
 
     @discardableResult
@@ -117,11 +196,11 @@ final class ProcessGraphStore {
             state.snippets[removed] = nil
             state.errors[removed] = nil
         }
-        host.bump()
+        revision += 1
         let task = Task<Void, Never> { [weak self, weak host] in
             guard let self, let host else { return }
             defer {
-                if self.sourceGeneration == ticket { self.state.loading = nil; host.bump() }
+                if self.sourceGeneration == ticket { self.state.loading = nil; self.revision += 1 }
             }
             do {
                 try Task.checkCancellation()
@@ -145,16 +224,18 @@ final class ProcessGraphStore {
         return task
     }
 
-    private func generate(question: String, paths: Set<String>, signature: String, root: URL, db: SemanticDatabase?,
+    private func generate(question: String, domain: ProcessDomain, language: String, root: URL, db: SemanticDatabase?,
                           host: ArchitectureHost) async throws -> (ProcessGraph, ProcessGraphSource.Inspection) {
-        let base = ProcessGraphPrompt.prompt(question: question, files: paths.sorted(), language: ArchitectureStore.graphLanguageLine)
-            + "\nSource snapshot: " + signature
+        let paths = domain.paths
+        let base = ProcessGraphPrompt.prompt(question: question, inventory: domain.fileInventory, language: ProcessDomain.languageLine(language))
+            + "\n" + domain.instructions
         var prompt = base
         for attempt in 0...1 {
             var request = CLICompletion.Request(project: host.project ?? root, prompt: prompt,
                 systemPrompt: "Read the source without modifying it. Return only the requested process graph JSON.",
                 jsonSchema: ProcessGraphPrompt.schema, readableFolder: root)
             request.label = "process-graph"
+            request.subagents = false
             request.timeout = 900
             let object = try await host.assistantCall(request, root: root, db: db, call: 0, fresh: true)
             try Task.checkCancellation()
@@ -164,7 +245,10 @@ final class ProcessGraphStore {
                 graph.question = question
                 let candidate = graph
                 let inspection = try await ProcessGraphSource.offMain {
-                    try ProcessGraphSource.inspect(candidate, root: root, allowedPaths: paths)
+                    guard candidate.nodes.flatMap(\.sources).contains(where: domain.containsEntry) else {
+                        throw ProcessGraphSource.Failure(message: "The process has no source evidence inside this block.")
+                    }
+                    return try ProcessGraphSource.inspect(candidate, root: root, allowedPaths: paths)
                 }
                 return (graph, inspection)
             } catch is CancellationError {

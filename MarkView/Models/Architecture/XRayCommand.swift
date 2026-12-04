@@ -71,7 +71,9 @@ enum XRayCommand: Equatable {
     case explainEdge(view: String, source: String, target: String, kind: String, label: String?, again: Bool)
     case refreshCode
     case traceCode(scope: String, question: String)
-    case traceProcess(question: String)
+    case traceProcess(question: String, target: ProcessTarget = .init(), language: String = "document")
+    case discoverProcesses(ProcessTarget, language: String)
+    case translateProcess(String, target: ProcessTarget, language: String)
     case processLevel(scenario: String, parent: String?)
     case processSource(scenario: String, node: String, index: Int)
     case describe(view: String, id: String)
@@ -192,10 +194,18 @@ enum XRayCommand: Equatable {
         case "traceCode":
             guard let scope = p["scope"] as? String, let question = p["question"] as? String else { return nil }
             return .traceCode(scope: scope, question: question)
-        case "traceProcess":
+        case "discoverProcesses", "translateProcess", "traceProcess":
+            let language = p["language"] as? String ?? ActionOutputLanguage.documentLanguage
+            guard let target = ProcessTarget.parse(p), ActionOutputLanguage.options.contains(where: { $0.value == language }) else { return nil }
+            if action == "discoverProcesses" { return .discoverProcesses(target, language: language) }
+            if action == "translateProcess" {
+                let scenario = text("scenario")
+                guard !scenario.isEmpty, scenario.count <= 128, language != ActionOutputLanguage.documentLanguage else { return nil }
+                return .translateProcess(scenario, target: target, language: language)
+            }
             let question = text("question").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !question.isEmpty, question.count <= 4000 else { return nil }
-            return .traceProcess(question: question)
+            return .traceProcess(question: question, target: target, language: language)
         case "processLevel":
             let scenario = text("scenario")
             guard !scenario.isEmpty, scenario.count <= 128 else { return nil }

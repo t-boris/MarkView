@@ -743,6 +743,7 @@ final class XRayFilterStore {
     /// Scans and analysis may finish while the answer runs. Keep transient evidence
     /// outside their persisted snapshots, and project it onto the current graph.
     func withUnderstandingEvidence(_ value: ArchitectureSnapshot) -> ArchitectureSnapshot {
+        guard !understandingRatings.isEmpty || !understandingAnswers.isEmpty else { return value }
         var next = value
         let sections = ArchitectureStore.bookSections(in: value)
         for (id, ratings) in understandingRatings {

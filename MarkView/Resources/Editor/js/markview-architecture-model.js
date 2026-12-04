@@ -16,7 +16,7 @@
                 ago, aiFilters, bookColor, bookImportance, bookText, buildElements, buildFullPRView, buildPRView,
                 changeShown, codeOverview, currentFilter, currentView, descendantsFiles, expandedSet, fileKey,
                 formatCount, hiddenTags, indexView, isAIFilter, isBook, isHidden, isSearch, isTransparent, kindLabel,
-                levelColor, levelRank, loadLibraries, overlayApplies, overlayInfo, palette, post, prByNode, ratingOf,
+                levelColor, levelRank, loadELK, loadLibraries, overlayApplies, overlayInfo, palette, post, prByNode, ratingOf,
                 representative, scales, stateKey, undescribedChapters
             });
 
@@ -112,10 +112,15 @@
                 });
             }
 
+            let elkLibrary;
+            function loadELK() {
+                if (!elkLibrary) elkLibrary = loadScript('vendor/js/elk.bundled.js').catch(function(error) { elkLibrary = null; throw error; });
+                return elkLibrary;
+            }
+
             function loadLibraries() {
                 if (libs) return libs;
-                libs = loadScript('vendor/js/cytoscape.min.js')
-                    .then(function() { return loadScript('vendor/js/elk.bundled.js'); })
+                libs = Promise.all([loadScript('vendor/js/cytoscape.min.js'), loadELK()])
                     .then(function() { return loadScript('vendor/js/cytoscape-elk.js'); })
                     .then(function() { cytoscape.use(cytoscapeElk); })
                     .catch(function(error) { libs = null; throw error; });
@@ -244,7 +249,9 @@
                 return { id: base.view.id, nodes: base.view.nodes.concat(changeExtras(snap, pr, base)), edges: base.view.edges };
             }
 
+            const viewIndexes = new WeakMap();
             function indexView(view) {
+                if (viewIndexes.has(view)) return viewIndexes.get(view);
                 const byId = new Map(), children = new Map();
                 view.nodes.forEach(function(n) { byId.set(n.id, n); });
                 view.nodes.forEach(function(n) {
@@ -254,7 +261,9 @@
                         children.get(p).push(n.id);
                     }
                 });
-                return { byId: byId, children: children };
+                const result = { byId: byId, children: children };
+                viewIndexes.set(view, result);
+                return result;
             }
 
             /** Roots of kind "root" are never drawn; their children form the top level. */

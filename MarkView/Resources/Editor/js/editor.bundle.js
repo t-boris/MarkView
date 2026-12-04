@@ -6088,6 +6088,7 @@ window.MVPanels = {
     kindLabel,
     levelColor,
     levelRank,
+    loadELK,
     loadLibraries,
     overlayApplies,
     overlayInfo,
@@ -6209,11 +6210,17 @@ window.MVPanels = {
       document.head.appendChild(s);
     });
   }
+  let elkLibrary;
+  function loadELK() {
+    if (!elkLibrary) elkLibrary = loadScript("vendor/js/elk.bundled.js").catch(function(error) {
+      elkLibrary = null;
+      throw error;
+    });
+    return elkLibrary;
+  }
   function loadLibraries() {
     if (libs) return libs;
-    libs = loadScript("vendor/js/cytoscape.min.js").then(function() {
-      return loadScript("vendor/js/elk.bundled.js");
-    }).then(function() {
+    libs = Promise.all([loadScript("vendor/js/cytoscape.min.js"), loadELK()]).then(function() {
       return loadScript("vendor/js/cytoscape-elk.js");
     }).then(function() {
       cytoscape.use(cytoscapeElk);
@@ -6392,7 +6399,9 @@ window.MVPanels = {
     if (!pr) return base.view;
     return { id: base.view.id, nodes: base.view.nodes.concat(changeExtras(snap, pr, base)), edges: base.view.edges };
   }
+  const viewIndexes = /* @__PURE__ */ new WeakMap();
   function indexView(view) {
+    if (viewIndexes.has(view)) return viewIndexes.get(view);
     const byId = /* @__PURE__ */ new Map(), children = /* @__PURE__ */ new Map();
     view.nodes.forEach(function(n) {
       byId.set(n.id, n);
@@ -6404,7 +6413,9 @@ window.MVPanels = {
         children.get(p).push(n.id);
       }
     });
-    return { byId, children };
+    const result = { byId, children };
+    viewIndexes.set(view, result);
+    return result;
   }
   function isTransparent(node) {
     return node && node.kind === "root" && node.parent == null;
@@ -10265,10 +10276,12 @@ window.MVPanels = {
     node.addEventListener("click", action);
     return node;
   }
+  const indexes = /* @__PURE__ */ new WeakMap(), signaturesByView = /* @__PURE__ */ new WeakMap();
   function index(graph) {
-    return new Map((graph.nodes || []).map(function(node) {
+    if (!indexes.has(graph)) indexes.set(graph, new Map((graph.nodes || []).map(function(node) {
       return [node.id, node];
-    }));
+    })));
+    return indexes.get(graph);
   }
   function children(graph, parent) {
     return graph.nodes.filter(function(node) {
@@ -10336,11 +10349,15 @@ window.MVPanels = {
       return view.id === "modules";
     });
     if (!modules) return false;
-    const signatures = new Map(modules.nodes.filter(function(node) {
-      return node.path;
-    }).map(function(node) {
-      return [node.path, node.signature];
-    }));
+    let signatures = signaturesByView.get(modules);
+    if (!signatures) {
+      signatures = new Map(modules.nodes.filter(function(node) {
+        return node.path;
+      }).map(function(node) {
+        return [node.path, node.signature];
+      }));
+      signaturesByView.set(modules, signatures);
+    }
     return Object.keys(scenario.signatures || {}).some(function(path) {
       return signatures.get(path) !== scenario.signatures[path];
     });
@@ -10783,12 +10800,12 @@ window.MVPanels = {
         const rawKind = node.kind || (count ? "group" : "action");
         const kind = rawKind.charAt(0).toUpperCase() + rawKind.slice(1);
         button.append(
-          P.element("span", "process-node-kind", kind + (count ? ", " + count + " steps" : "")),
+          P.element("span", "process-node-kind", kind + (count ? " \xB7 Open " + count + " steps" : " \xB7 Leaf")),
           P.element("span", "process-node-title", node.title)
         );
         button.dataset.processNode = id;
-        button.title = node.title + (count ? "\nDouble-click to open the group" : "");
-        button.setAttribute("aria-label", node.title + (count ? ", group with " + count + " steps" : ""));
+        button.title = node.title + (count ? "\nDouble-click to open the group" : "\nNo nested steps");
+        button.setAttribute("aria-label", node.title + (count ? ", group with " + count + " steps" : ", no nested steps"));
         Object.assign(button.style, { left: at.x + "px", top: at.y + "px", width: at.width + "px", height: at.height + "px" });
         button.addEventListener("dblclick", function(event) {
           if (!count) return;
@@ -10913,6 +10930,31 @@ window.MVPanels = {
   stop.hidden = true;
   const picker = P.element("select");
   picker.setAttribute("aria-label", "Saved process");
+  const language = P.element("select");
+  language.setAttribute("aria-label", "Process language");
+  const translate = P.button("Translate map", function() {
+    if (current()) A.post("translateProcess", fields({ scenario: current().id }));
+  });
+  const scopeLabel = P.element("strong");
+  const discover = P.button("Find flows", function() {
+    A.post("discoverProcesses", fields({}));
+  });
+  const catalog = P.element("div", "process-flow-list");
+  const discovery = P.element("div", "process-discovery");
+  const back = P.button("Back to parent flow", function() {
+    const last = scopeHistory.pop();
+    if (!last) return;
+    remember();
+    target = last.target;
+    activeID = last.activeID;
+    parent = last.parent;
+    selected = last.selected;
+    source = last.source;
+    question.value = last.question;
+    requestedSource = "";
+    render(payload);
+  });
+  discovery.append(back, scopeLabel, discover, language, translate);
   const formActions = P.element("div", "process-question-actions");
   formActions.append(picker, submit, stop);
   form.append(question, formActions);
@@ -10961,22 +11003,45 @@ window.MVPanels = {
   const openGroup = P.button("Open group", function() {
     drill(selected);
   });
-  context.append(summary, focusLabel, openGroup);
+  const groupFlows = P.button("Find flows in this group", function() {
+    const scenario = current(), group = scenario && P.index(scenario.graph).get(parent);
+    if (!group || payload.busy) return;
+    scopeHistory.push({ target, activeID, parent, selected, source, question: question.value });
+    remember();
+    target = { key: "process|" + activeID + "|" + parent, view: "process", node: parent, scenario: activeID, name: group.title };
+    activeID = null;
+    parent = null;
+    selected = null;
+    question.value = "";
+    render(payload);
+    A.post("discoverProcesses", fields({}));
+  });
+  context.append(summary, focusLabel, openGroup, groupFlows);
   const canvas = P.element("div", "process-map");
   const message = P.element("p", "process-map-message");
   message.setAttribute("role", "status");
   const returns = P.element("div", "process-returns");
   const caption = P.element("div", "process-map-caption");
-  caption.append(
-    P.element("span", "arch-muted", "Drag to pan. Pinch or Ctrl+wheel to zoom. Double-click a group to enter."),
-    P.button("Code + Explain", function() {
-      panel.element.scrollIntoView({ block: "start" });
-    })
-  );
-  root.append(form, scopeInfo, tools, context, message, canvas, returns, caption);
+  const inspectorToggle = P.button("Hide Code + Explain", function() {
+    collapsed = !collapsed;
+    try {
+      localStorage.setItem("markview-process-inspector-collapsed", collapsed ? "1" : "0");
+    } catch (e) {
+    }
+    render(payload);
+  });
+  let collapsed = false;
+  try {
+    collapsed = localStorage.getItem("markview-process-inspector-collapsed") === "1";
+  } catch (e) {
+  }
+  caption.append(P.element("span", "arch-muted", "Drag to pan. Pinch or Ctrl+wheel to zoom. Double-click a group to enter."), inspectorToggle);
+  root.append(discovery, catalog, form, scopeInfo, tools, context, message, canvas, returns, caption);
+  let target = { key: "", name: "Project" }, appliedSelection = 0, renderedCatalog = null;
   let payload = {}, project = null, activeID = null, parent = null, selected = null, source = 0;
-  let requestedSource = "", savedChoices = "", savedVersion = "", awaiting = false, active = false;
+  let requestedSource = "", savedChoices = "", active = false;
   let renderedKey = "", pendingKey = "", layoutToken = 0;
+  const scopeHistory = [];
   const layouts = /* @__PURE__ */ new Map(), poses = /* @__PURE__ */ new Map(), scopeSelections = /* @__PURE__ */ new Map(), pendingLevels = /* @__PURE__ */ new Set();
   const surface = P.makeViewport(canvas, {
     select,
@@ -11001,7 +11066,68 @@ window.MVPanels = {
     }
   });
   function scenarios() {
-    return payload.snapshot && payload.snapshot.processGraphs || [];
+    return (payload.snapshot && payload.snapshot.processGraphs || []).filter(function(item) {
+      return (item.scope || "") === target.key;
+    });
+  }
+  function fields(extra) {
+    if (target.key) {
+      extra.view = target.view;
+      extra.node = target.node;
+    }
+    if (target.scenario) extra.withinScenario = target.scenario;
+    extra.language = language.value;
+    return extra;
+  }
+  function setTarget(view, node) {
+    const next = node && node.kind !== "root" ? { view, node: node.id, key: view + "|" + node.id, name: node.name } : { key: "", name: "Project" };
+    if (next.key !== target.key) {
+      question.value = "";
+      remember();
+      activeID = null;
+    }
+    target = next;
+    scopeHistory.length = 0;
+  }
+  function renderDiscovery(busy) {
+    if (!language.options.length) {
+      const options = payload.processLanguages || { document: "Source language", English: "English" };
+      Object.keys(options).sort().forEach(function(value) {
+        const option = P.element("option", "", value === "document" ? "Language from code" : options[value]);
+        option.value = value;
+        language.append(option);
+      });
+      language.value = "document";
+    }
+    back.hidden = !scopeHistory.length;
+    groupFlows.hidden = !parent || !current();
+    groupFlows.disabled = busy;
+    scopeLabel.textContent = "Flows in " + target.name;
+    discover.disabled = busy || !canTrace();
+    translate.hidden = !current() || language.value === "document" || current().language === language.value;
+    translate.disabled = busy;
+    const entry = (payload.snapshot && payload.snapshot.processCatalogs || []).find(function(item) {
+      return item.scope === target.key && item.language === language.value;
+    });
+    const state2 = payload.processState || {};
+    const checked = state2.checkedCatalog === target.key + "|" + language.value && payload.snapshot && state2.checkedScan === payload.snapshot.scannedAt;
+    discover.textContent = entry && entry.scannedAt !== payload.snapshot.scannedAt && !checked ? "Recheck saved flows" : "Find flows";
+    if (entry !== renderedCatalog) {
+      renderedCatalog = entry;
+      catalog.textContent = "";
+      if (entry && !entry.flows.length) catalog.append(P.element("span", "arch-muted", "No flows found in this scope."));
+      (entry && entry.flows || []).forEach(function(flow) {
+        const link = P.button(flow.title, function() {
+          question.value = flow.question;
+          requestTrace();
+        });
+        link.title = flow.question + "\n" + flow.source.path + ":" + flow.source.line;
+        catalog.append(link);
+      });
+    }
+    Array.from(catalog.querySelectorAll("button")).forEach(function(button) {
+      button.disabled = busy;
+    });
   }
   function canTrace() {
     const modules = payload.snapshot && (payload.snapshot.views || []).find(function(view) {
@@ -11029,8 +11155,9 @@ window.MVPanels = {
     source = 0;
     requestedSource = "";
     savedChoices = "";
-    savedVersion = "";
-    awaiting = false;
+    appliedSelection = 0;
+    renderedCatalog = null;
+    catalog.textContent = "";
     renderedKey = "";
     pendingKey = "";
     layoutToken += 1;
@@ -11042,8 +11169,7 @@ window.MVPanels = {
   }
   function requestTrace() {
     if (payload.busy || !canTrace() || !question.value.trim()) return;
-    awaiting = true;
-    A.post("traceProcess", { question: question.value.trim() });
+    A.post("traceProcess", fields({ question: question.value.trim() }));
   }
   function select(id) {
     selected = id;
@@ -11106,7 +11232,7 @@ window.MVPanels = {
     surface.clear();
     renderedKey = "";
     returns.textContent = "";
-    A.loadLibraries().then(function() {
+    A.loadELK().then(function() {
       return P.layout(level, new window["ELK"](), direction.value);
     }).then(function(drawing) {
       if (ticket !== layoutToken) return;
@@ -11135,20 +11261,36 @@ window.MVPanels = {
     const version = saved.map(function(item) {
       return item.id + "|" + item.createdAt;
     }).join(";");
-    if (!saved.some(function(item) {
+    const result = payload.processState || {};
+    const requested = result.selectionRevision !== appliedSelection && saved.find(function(item) {
+      return item.id === result.selectedScenario;
+    });
+    if (requested || !saved.some(function(item) {
       return item.id === activeID;
-    }) || awaiting && version !== savedVersion) {
+    })) {
+      if (requested) appliedSelection = result.selectionRevision;
       remember();
-      const latest = saved[saved.length - 1];
+      const latest = requested || saved[saved.length - 1];
       activeID = latest ? latest.id : null;
       parent = null;
       selected = null;
       source = 0;
       requestedSource = "";
-      awaiting = false;
+      if (latest) question.value = latest.graph.question;
+      if (!latest) {
+        surface.clear();
+        renderedKey = "";
+        pendingKey = "";
+        layoutToken += 1;
+      }
     }
-    savedVersion = version;
     const scenario = current();
+    renderDiscovery(!!payload.busy);
+    root.classList.toggle("process-inspector-collapsed", collapsed);
+    inspectorToggle.hidden = !scenario;
+    inspectorToggle.textContent = collapsed ? "Show Code + Explain" : "Hide Code + Explain";
+    inspectorToggle.setAttribute("aria-expanded", String(!collapsed));
+    inspectorToggle.setAttribute("aria-controls", panel.element.id);
     scopeInfo.hidden = !scenario;
     takeaway.textContent = scenario ? scenario.graph.takeaway : "";
     omitted.textContent = scenario && scenario.graph.omitted ? "Not mapped: " + scenario.graph.omitted : "";
@@ -11157,7 +11299,8 @@ window.MVPanels = {
       picker.textContent = "";
       savedChoices = version;
       saved.forEach(function(item) {
-        const option = P.element("option", "", item.graph.title);
+        const suffix = item.language && item.language !== "document" ? " (" + item.language + ")" : "";
+        const option = P.element("option", "", item.graph.title + suffix);
         option.value = item.id;
         picker.append(option);
       });
@@ -11166,8 +11309,8 @@ window.MVPanels = {
     picker.value = activeID || "";
     if (!question.value && scenario) question.value = scenario.graph.question;
     submit.disabled = !!payload.busy || !canTrace() || !question.value.trim();
-    submit.title = canTrace() ? "Read the source again and trace this process" : "Scan a project with source files first";
-    submit.textContent = (payload.processState || {}).tracing ? "Tracing..." : "Trace process";
+    submit.title = canTrace() ? "Open the saved trace or trace this process from the selected source" : "Scan a project with source files first";
+    submit.textContent = "Trace process";
     stop.hidden = !(payload.processState || {}).tracing;
     breadcrumbs.textContent = "";
     breadcrumbs.append(P.button(scenario ? scenario.graph.title : "Process", function() {
@@ -11179,7 +11322,7 @@ window.MVPanels = {
       returns.textContent = "";
       panel.render({ node: null });
       message.hidden = false;
-      message.textContent = canTrace() ? "Describe a process to map its branches, joins and returns from source code." : "Scan a project with source files to build a process map.";
+      message.textContent = canTrace() ? "Find the main flows in this scope or enter a process to trace." : "Scan a project with source files to build a process map.";
       summary.textContent = "Source interpretation";
       openGroup.hidden = true;
       return;
@@ -11219,8 +11362,8 @@ window.MVPanels = {
       message.textContent = level ? "This group has no internal steps." : "Opening the group...";
     }
     surface.highlight(selected, focus.checked);
-    panel.render({ node, scenario, payload, level, source });
-    if (node && (node.sources || [])[source]) {
+    panel.render({ node: collapsed ? null : node, scenario, payload, level, source });
+    if (!collapsed && node && (node.sources || [])[source]) {
       const stamp = P.sourceKey(scenario, node, source) + "|" + scenario.createdAt + "|" + payload.snapshot.scannedAt;
       if (requestedSource !== stamp) {
         requestedSource = stamp;
@@ -11228,6 +11371,9 @@ window.MVPanels = {
       }
     }
   }
+  language.addEventListener("change", function() {
+    render(payload);
+  });
   question.addEventListener("input", function() {
     submit.disabled = !!payload.busy || !canTrace() || !question.value.trim();
   });
@@ -11253,10 +11399,20 @@ window.MVPanels = {
   focus.addEventListener("change", function() {
     surface.highlight(selected, focus.checked);
   });
+  panel.element.id = "process-code-explain";
+  window["setProcessState"] = function(rootPath, state2) {
+    if (!A.ui.payload || (A.ui.payload.root || "") !== rootPath) return;
+    A.ui.payload.processState = state2;
+    if (A.ui.view === "process") render(A.ui.payload);
+  };
   Object.assign(A, { process: {
+    setTarget,
     render,
     fit: surface.fit,
-    reset,
+    reset: function() {
+      reset();
+      setTarget(null, null);
+    },
     hide: function() {
       active = false;
       remember();
@@ -11569,6 +11725,9 @@ window.MVPanels = {
   }
   window.showArchitecture = function(payload) {
     enter();
+    if (payload && !payload.processState && ui.payload && payload.root === ui.payload.root) {
+      payload.processState = ui.payload.processState;
+    }
     ui.payload = payload || {};
     if ((ui.payload.root || null) !== ui.root) resetForRoot(ui.payload.root || null);
     if (ui.payload.mode === "pr") {
@@ -11653,7 +11812,7 @@ window.MVPanels = {
       }
     }
     loadLibraries().then(function() {
-      if (ui.view === "process") return;
+      if (ui.view === "process" || snap !== ui.payload.snapshot) return;
       ensureCy();
       const shape = (snap.components || []).map(function(c) {
         return c.id + "<" + c.parent;
@@ -11681,7 +11840,13 @@ window.MVPanels = {
   el.views.forEach(function(b) {
     b.addEventListener("click", function() {
       hideCodeSequence();
-      ui.view = b.getAttribute("data-arch-view");
+      const next = b.getAttribute("data-arch-view");
+      if (next === "process" && ui.view !== next && A.process) {
+        const view = (ui.view === "code" || ui.view === "logical") && currentView();
+        const node = view && indexView(view).byId.get(ui.selected || ui.focus[stateKey()]);
+        A.process.setTarget(ui.view, node);
+      }
+      ui.view = next;
       ui.viewChosen = true;
       ui.selectedEdge = null;
       ui.selected = null;

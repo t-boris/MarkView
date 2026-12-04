@@ -241,6 +241,11 @@ public struct ProcessScenario: Codable, Equatable, Sendable {
     public var createdAt: Date
     public var signatures: [String: String]
     public var sourceHashes: [String: String]
+    public var scope: String?
+    public var scopeSignature: String?
+    public var language: String?
+    /// Identifies translations of this particular revision of a trace.
+    public var originalID: String?
 
     public init(id: String = UUID().uuidString, graph: ProcessGraph, createdAt: Date = Date(),
                 signatures: [String: String], sourceHashes: [String: String]) {

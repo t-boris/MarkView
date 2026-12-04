@@ -404,4 +404,26 @@ enum XRayContent {
         }
         return nodes
     }
+
+    static func addingOutlines(to snapshot: ArchitectureSnapshot, outlines: [String: Outline]) -> ArchitectureSnapshot {
+        guard !outlines.isEmpty, let index = snapshot.views.firstIndex(where: { $0.id == "logical" })
+            ?? snapshot.views.firstIndex(where: { $0.id == "modules" }) else { return snapshot }
+        var next = snapshot
+        var added: [ArchNode] = []
+        // What the assistant read first, then declarations; within a budget so a large
+        // project stays quick to draw.
+        let files = snapshot.views[index].nodes.filter { $0.kind == "file" && $0.path.flatMap { outlines[$0] } != nil }
+            .sorted { a, b in
+                let aiA = outlines[a.path!]?.source == "ai", aiB = outlines[b.path!]?.source == "ai"
+                return aiA != aiB ? aiA : a.path! < b.path!
+            }
+        for node in files {
+            let path = node.path!
+            let nodes = XRayContent.nodes(for: outlines[path]!, path: path, fileId: node.id)
+            guard added.count + nodes.count <= XRayContent.maxDrawnNodes else { break }
+            added += nodes
+        }
+        next.views[index].nodes += added
+        return next
+    }
 }

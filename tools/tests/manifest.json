@@ -642,6 +642,8 @@
         "tools/tests/ProcessGraphWebFixture.swift",
         "tools/tests/process-graph-web-checks.js",
         "MarkView/Resources/Editor/css/process.css",
+        "MarkView/Models/Architecture/ProcessDiscovery.swift",
+        "MarkView/Models/Architecture/ProcessTranslation.swift",
         "MarkView/Models/Architecture/ProcessGraphSource.swift",
         "MarkView/Models/Architecture/ProcessGraphStore.swift",
         "Packages/MarkViewCore/Sources/MarkViewCore/ProcessGraph.swift",

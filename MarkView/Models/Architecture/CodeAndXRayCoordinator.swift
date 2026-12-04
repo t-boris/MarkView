@@ -606,8 +606,12 @@ final class CodeAndXRayCoordinator: ObservableObject {
             architecture.refreshCode(root: root, db: db)
         case .traceCode(let traceScope, let question):
             architecture.traceCode(scope: traceScope, question: question, root: root, db: db)
-        case .traceProcess(let question):
-            architecture.processes.trace(question: question, root: root, db: db)
+        case .traceProcess(let question, let target, let language):
+            architecture.processes.trace(question: question, target: target, language: language, root: root, db: db)
+        case .discoverProcesses(let target, let language):
+            architecture.processes.run(.discover, target: target, language: language, root: root, db: db)
+        case .translateProcess(let id, let target, let language):
+            architecture.processes.run(.translate(id), target: target, language: language, root: root, db: db)
         case .processLevel(let scenario, let parent):
             architecture.processes.loadLevel(scenario: scenario, parent: parent)
         case .processSource(let scenario, let node, let index):

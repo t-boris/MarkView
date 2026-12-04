@@ -93,11 +93,11 @@
                 const button = P.button('', function() { actions.select(id); }, 'process-node');
                 const rawKind = node.kind || (count ? 'group' : 'action');
                 const kind = rawKind.charAt(0).toUpperCase() + rawKind.slice(1);
-                button.append(P.element('span', 'process-node-kind', kind + (count ? ', ' + count + ' steps' : '')),
+                button.append(P.element('span', 'process-node-kind', kind + (count ? ' · Open ' + count + ' steps' : ' · Leaf')),
                     P.element('span', 'process-node-title', node.title));
                 button.dataset.processNode = id;
-                button.title = node.title + (count ? '\nDouble-click to open the group' : '');
-                button.setAttribute('aria-label', node.title + (count ? ', group with ' + count + ' steps' : ''));
+                button.title = node.title + (count ? '\nDouble-click to open the group' : '\nNo nested steps');
+                button.setAttribute('aria-label', node.title + (count ? ', group with ' + count + ' steps' : ', no nested steps'));
                 Object.assign(button.style, { left: at.x + 'px', top: at.y + 'px', width: at.width + 'px', height: at.height + 'px' });
                 button.addEventListener('dblclick', function(event) {
                     if (!count) return;

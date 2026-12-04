@@ -245,6 +245,9 @@
 
             window.showArchitecture = function(payload) {
                 enter();
+                if (payload && !payload.processState && ui.payload && payload.root === ui.payload.root) {
+                    payload.processState = ui.payload.processState;
+                }
                 ui.payload = payload || {};
                 if ((ui.payload.root || null) !== ui.root) resetForRoot(ui.payload.root || null);
                 // The PR X-Ray tab shows the change inside the X-Ray: on the focused map (the parts it touches, with the
@@ -304,7 +307,7 @@
                     }
                 }
                 loadLibraries().then(function() {
-                    if (ui.view === 'process') return;
+                    if (ui.view === 'process' || snap !== ui.payload.snapshot) return;
                     ensureCy();
                     // The structure grows live during an analysis: redraw when it changes.
                     const shape = (snap.components || []).map(function(c) { return c.id + '<' + c.parent; }).join(',')
@@ -327,7 +330,13 @@
             el.views.forEach(function(b) {
                 b.addEventListener('click', function() {
                     hideCodeSequence();
-                    ui.view = b.getAttribute('data-arch-view');
+                    const next = b.getAttribute('data-arch-view');
+                    if (next === 'process' && ui.view !== next && A.process) {
+                        const view = (ui.view === 'code' || ui.view === 'logical') && currentView();
+                        const node = view && indexView(view).byId.get(ui.selected || ui.focus[stateKey()]);
+                        A.process.setTarget(ui.view, node);
+                    }
+                    ui.view = next;
                     ui.viewChosen = true;
                     ui.selectedEdge = null;
                     ui.selected = null;

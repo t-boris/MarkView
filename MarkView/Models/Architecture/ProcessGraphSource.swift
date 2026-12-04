@@ -101,13 +101,18 @@ enum ProcessGraphSource {
 }
 
 enum ProcessGraphPrompt {
+    static func object(_ properties: [String: Any]) -> [String: Any] {
+        ["type": "object", "additionalProperties": false, "properties": properties, "required": properties.keys.sorted()]
+    }
+
+    private static func text(_ limit: Int) -> [String: Any] { ["type": "string", "maxLength": limit] }
+
+    static var source: [String: Any] {
+        object(["path": text(1000), "note": text(2000), "line": ["type": "integer", "minimum": 1],
+                "endLine": ["type": "integer", "minimum": 1]])
+    }
+
     static var schema: [String: Any] {
-        func text(_ limit: Int) -> [String: Any] { ["type": "string", "maxLength": limit] }
-        func object(_ properties: [String: Any]) -> [String: Any] {
-            ["type": "object", "additionalProperties": false, "properties": properties, "required": properties.keys.sorted()]
-        }
-        let source = object(["path": text(1000), "note": text(2000), "line": ["type": "integer", "minimum": 1],
-                             "endLine": ["type": "integer", "minimum": 1]])
         let citations: [String: Any] = ["type": "array", "maxItems": 8, "items": source]
         let node = object([
             "id": text(96), "parent": ["type": ["string", "null"]],
@@ -128,7 +133,7 @@ enum ProcessGraphPrompt {
         ])
     }
 
-    static func prompt(question: String, files: [String], language: String) -> String {
+    static func prompt(question: String, inventory: String, language: String) -> String {
         """
         Read the source to map this process: \(question)
 
@@ -162,8 +167,8 @@ enum ProcessGraphPrompt {
 
         \(language)
 
-        Candidate source files; follow real calls into other scanned source files as needed:
-        \(files.prefix(250).joined(separator: "\n"))
+        Source files in this scope:
+        \(inventory)
         """
     }
 }

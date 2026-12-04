@@ -117,13 +117,16 @@ enum CodeArchitecture {
             var copy = edge; copy.source = from; copy.target = to; return copy
         }
         if let model = snapshot.codeModel {
-            for dependency in model.dependencies ?? [] {
-                func representative(_ id: String) -> ArchNode? {
-                    let ownLayer = model.components.first { $0.id == id }?.layer
-                    let candidates = nodes.filter { $0.kind == "component" && $0.component == id }
-                    return candidates.first { $0.role == ownLayer } ?? candidates.first
+            let layersByID = Dictionary(model.components.map { ($0.id, $0.layer) }, uniquingKeysWith: { first, _ in first })
+            var representative: [String: ArchNode] = [:]
+            for node in nodes where node.kind == "component" {
+                guard let id = node.component else { continue }
+                if representative[id] == nil || (node.role == layersByID[id] && representative[id]?.role != node.role) {
+                    representative[id] = node
                 }
-                if let from = representative(dependency.source), let to = representative(dependency.target), from.id != to.id {
+            }
+            for dependency in model.dependencies ?? [] {
+                if let from = representative[dependency.source], let to = representative[dependency.target], from.id != to.id {
                     edges.append(ArchEdge(source: from.id, target: to.id, kind: "calls", label: dependency.label, evidence: dependency.evidence))
                 }
             }

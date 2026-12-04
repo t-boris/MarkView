@@ -188,9 +188,20 @@ class WebViewBridge: NSObject {
             what: "setting content", in: webView, completion: completion)
     }
 
-    /// Render the Architecture tab (markview-architecture-*.js). `json` is a JSON object text.
+    /// A level or source update travels independently of the architecture snapshot.
+    func setProcessState(_ state: ProcessGraphStore.State, root: String?, in webView: WKWebView) {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        guard let json = JS.JSONText(encoding: state, encoder: encoder) else { return }
+        run(JS.call("window.setProcessState", args: [root ?? "", json], ifDefined: true), what: "updating the process map", in: webView)
+    }
+
     func showArchitecture(_ json: String, in webView: WKWebView) {
-        run(JS.call("window.showArchitecture", args: [JS.JSONText(json)], ifDefined: true), what: "rendering architecture", in: webView)
+        // Pass already encoded data as a WebKit argument. Quoting the entire snapshot as
+        // JavaScript on the main actor took another full pass over large projects.
+        webView.callAsyncJavaScript("window.showArchitecture(JSON.parse(snapshot))", arguments: ["snapshot": json], in: nil, in: .page) { result in
+            if case .failure(let error) = result { AppLog.bridge.error("Error rendering architecture: \(error)") }
+        }
     }
 
     /// Live AI-analysis progress for the Architecture tab. `json` is a JSON object text or "null".
