@@ -128,6 +128,7 @@ struct EditorView: NSViewRepresentable {
         /// Re-renders the Architecture tab whenever `ArchitectureStore` changes.
         private var architectureCancellable: AnyCancellable?
         /// Which X-Ray the subscription above follows ("" = the project's).
+        private weak var architectureStore: ArchitectureStore?
         private var architectureScope = ""
         private var architectureOperationsRoot: String?
         /// Pushes margin notes for the file in the code viewer.
@@ -233,6 +234,7 @@ struct EditorView: NSViewRepresentable {
         func loadEditorPage() {
             guard let webView = webView, let html = editorHTML else { return }
             isEditorReady = false
+            architectureCancellable = nil
             lastLoadedContent = ""
             // The page starts at the current interface scale, so its chrome never flashes at 100%.
             appliedUIScale = uiScale
@@ -402,9 +404,6 @@ struct EditorView: NSViewRepresentable {
                 routeInsight(session: session, webView: webView)
                 return
             case .architecture(let scope):
-                if let script = JS.call("window.leaveDataView", ifDefined: true) { webView.evaluateJavaScript(script) }
-                lastLoadedTabID = nil
-                bridge.clearDocument(in: webView)
                 routeArchitecture(scope: scope, webView: webView)
                 return
             case .terminal, .image, .pdf, .archive, .tool, .github, .browser, .prototype, .uiStudio, .cockpit:
@@ -538,14 +537,26 @@ struct EditorView: NSViewRepresentable {
             lastLoadedContent = ""   // a file opened afterwards must reload into the editor
             let store = parent.codeXRay.xrayStore(for: scope)
             let operations = scope.isEmpty ? parent.window?.projectOperations : nil
-            if architectureCancellable == nil || architectureScope != scope || architectureOperationsRoot != operations?.root.path {
+            if architectureCancellable == nil || architectureScope != scope || architectureOperationsRoot != operations?.root.path || architectureStore !== store {
+                architectureCancellable?.cancel()
+                architectureStore = store
+                if let script = JS.call("window.leaveDataView", ifDefined: true) { webView.evaluateJavaScript(script) }
+                lastLoadedTabID = nil
+                bridge.clearDocument(in: webView)
                 architectureScope = scope
                 architectureOperationsRoot = operations?.root.path
+                var rendering: Task<Void, Never>?
                 let content = store.$revision
-                    .receive(on: DispatchQueue.main)
+                    .debounce(for: .milliseconds(30), scheduler: DispatchQueue.main)
                     .sink { [weak self, weak webView, weak store] _ in
                         guard let self, let webView, let store else { return }
-                        self.bridge.showArchitecture(store.payloadJSON(mode: XRayScope.mode(scope: scope)), in: webView)
+                        rendering?.cancel()
+                        rendering = Task {
+                            let json = await store.payloadJSON(mode: XRayScope.mode(scope: scope))
+                            guard !Task.isCancelled else { return }
+                            self.bridge.showArchitecture(json, in: webView)
+                            self.bridge.setProcessState(store.processes.state, root: store.rootPath, in: webView)
+                        }
                     }
                 // Analysis progress changes with every file the assistant reads: send it
                 // on its own, at most a few times a second.
@@ -555,6 +566,13 @@ struct EditorView: NSViewRepresentable {
                         guard let self, let webView, let store else { return }
                         self.bridge.setArchitectureProgress(store.progressJSON(), in: webView)
                     }
+                let processChanges = store.processes.$revision
+                    .dropFirst()
+                    .debounce(for: .milliseconds(8), scheduler: DispatchQueue.main)
+                    .sink { [weak self, weak store, weak webView] _ in
+                        guard let self, let store, let webView else { return }
+                        self.bridge.setProcessState(store.processes.state, root: store.rootPath, in: webView)
+                    }
                 let operationChanges = operations?.$revision
                     .receive(on: DispatchQueue.main)
                     .sink { [weak self, weak webView, weak operations] _ in
@@ -562,11 +580,8 @@ struct EditorView: NSViewRepresentable {
                         self.bridge.setProjectOperations(operations.payloadJSON(), in: webView)
                     }
                 architectureCancellable = AnyCancellable {
-                    content.cancel(); progress.cancel(); operationChanges?.cancel()
+                    content.cancel(); progress.cancel(); processChanges.cancel(); rendering?.cancel(); operationChanges?.cancel()
                 }
-            } else {
-                bridge.showArchitecture(store.payloadJSON(mode: XRayScope.mode(scope: scope)), in: webView)
-                if let operations { bridge.setProjectOperations(operations.payloadJSON(), in: webView) }
             }
         }
 

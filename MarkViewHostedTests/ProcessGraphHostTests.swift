@@ -31,6 +31,9 @@ private final class ProcessTestHost: ArchitectureHost {
     var isBusy = false
     var response: ProcessGraph
     var calls = 0
+    var pageRevisions = 0
+    var error: String?
+    var reply: ((CLICompletion.Request) throws -> [String: Any])?
     private var token = 0
 
     init(root: URL, graph: ProcessGraph, modules: ArchView) {
@@ -40,12 +43,13 @@ private final class ProcessTestHost: ArchitectureHost {
         snapshot = ArchitectureSnapshot(views: [modules], coverage: [:], deploymentHints: [], scannedAt: Date())
     }
 
+    func processView(_ view: String) -> ArchView? { snapshot?.view(view) }
     func outline(for path: String) -> XRayContent.Outline? { nil }
     func commit(_ next: ArchitectureSnapshot, db: SemanticDatabase?) { snapshot = next }
     func show(_ next: ArchitectureSnapshot) { snapshot = next }
     func answerCache(_ root: URL) -> URL { root }
-    func bump() {}
-    func setError(_ message: String?) {}
+    func bump() { pageRevisions += 1 }
+    func setError(_ message: String?) { error = message }
     func setStatus(_ text: String?) { status = text }
     func beginRun() -> Int { token += 1; isBusy = true; return token }
     func endRun(_ run: Int) { if run == token { isBusy = false } }
@@ -53,6 +57,7 @@ private final class ProcessTestHost: ArchitectureHost {
                        call: Int, fresh: Bool) async throws -> [String: Any] {
         try request.validateSchema()
         calls += 1
+        if let reply { return try reply(request) }
         let data = try JSONEncoder().encode(response)
         return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
@@ -111,6 +116,7 @@ extension EditorHostTests {
         let key = saved.id + "|entry|0"
         XCTAssertEqual(store.state.snippets[key]?.path, "flow.py")
         XCTAssertFalse(try XCTUnwrap(store.state.snippets[key]?.stale))
+        XCTAssertEqual(host.pageRevisions, 0, "Level and source selection must not rebuild the architecture payload")
         XCTAssertNil(store.loadSource(scenario: saved.id, node: "unknown", index: 0, root: root))
         XCTAssertNil(store.loadSource(scenario: saved.id, node: "entry", index: 7, root: root))
     }
@@ -139,9 +145,102 @@ extension EditorHostTests {
         XCTAssertEqual(restored.processGraphs, snapshot.processGraphs)
     }
 
+    @MainActor func testProcessDiscoveryAndTraceReuseOnlyTheSameScannedScope() async throws {
+        let (root, graph, modules) = try processFixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let host = ProcessTestHost(root: root, graph: graph, modules: modules)
+        let store = ProcessGraphStore(host: host)
+        let target = ProcessTarget(view: "logical", node: "billing")
+        var files = modules
+        files.nodes.append(ArchNode(id: "other", kind: "file", name: "unrelated", path: "other.py", language: "python", signature: "v1"))
+        var owned = modules.nodes[1]
+        owned.parent = "billing"
+        let logical = ArchView(id: "logical", nodes: [ArchNode(id: "billing", kind: "component", name: "Billing"), owned], edges: [])
+        host.snapshot?.views = [files, logical]
+        var entry = "flow.py"
+        host.reply = { request in
+            XCTAssertTrue(request.prompt.contains("Billing"))
+            XCTAssertFalse(request.prompt.contains("other.py"))
+            return ["flows": [["title": "Handle request", "question": graph.question,
+                               "source": ["path": entry, "line": 1, "endLine": 5, "note": "Entry"]]]]
+        }
+        func find() async { await store.run(.discover, target: target, language: "document", root: root, db: nil)?.value }
+        await find()
+        XCTAssertEqual(host.snapshot?.processCatalogs?.first?.flows.first?.source.path, "flow.py")
+        let db = try await SemanticDatabase.open(workspacePath: root)
+        try await db.saveArchitecture(try XCTUnwrap(host.snapshot))
+        host.snapshot = await db.loadArchitecture()
+        await find()
+        XCTAssertEqual(host.calls, 1, "Reopening the persisted catalog is a cache hit")
+        let modulesIndex = try XCTUnwrap(host.snapshot?.views.firstIndex { $0.id == "modules" })
+        let otherIndex = try XCTUnwrap(host.snapshot?.views[modulesIndex].nodes.firstIndex { $0.path == "other.py" })
+        host.snapshot?.views[modulesIndex].nodes[otherIndex].signature = "changed elsewhere"
+        await find()
+        XCTAssertEqual(host.calls, 1)
+        let fileIndex = try XCTUnwrap(host.snapshot?.views[modulesIndex].nodes.firstIndex { $0.path == "flow.py" })
+        host.snapshot?.views[modulesIndex].nodes[fileIndex].signature = "changed inside"
+        await find()
+        XCTAssertEqual(host.calls, 2)
+        entry = "other.py"
+        await store.run(.discover, target: target, language: "French", root: root, db: nil)?.value
+        XCTAssertEqual(host.snapshot?.processCatalogs?.count, 1, "An invalid cross-scope answer must not replace a saved catalog")
+        XCTAssertNotNil(host.error)
+        host.reply = nil
+        await store.trace(question: graph.question, target: target, root: root, db: nil)?.value
+        let scoped = try XCTUnwrap(store.state.selectedScenario)
+        await store.trace(question: graph.question, target: target, root: root, db: nil)?.value
+        XCTAssertEqual(host.calls, 4)
+        XCTAssertEqual(scoped, store.state.selectedScenario)
+        await store.trace(question: graph.question, root: root, db: nil)?.value
+        XCTAssertNotEqual(scoped, store.state.selectedScenario)
+        XCTAssertEqual(host.snapshot?.processGraphs?.count, 2)
+    }
+
+    @MainActor func testProcessSymbolDiscoveryRequiresEvidenceInsideSelectedDeclaration() async throws {
+        let (root, graph, modules) = try processFixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let host = ProcessTestHost(root: root, graph: graph, modules: modules)
+        host.snapshot?.views.append(ArchView(id: "code", nodes: [
+            ArchNode(id: "first", kind: "entity", name: "first", path: "flow.py", line: 4),
+            ArchNode(id: "second", kind: "entity", name: "second", path: "flow.py", line: 12)
+        ], edges: []))
+        let domain = try await ProcessDomain.resolve(.init(view: "code", node: "first"), host: host)
+        XCTAssertTrue(domain.containsEntry(.init(path: "flow.py", line: 7, endLine: 9)))
+        XCTAssertFalse(domain.containsEntry(.init(path: "flow.py", line: 12, endLine: 14)))
+    }
+
+    @MainActor func testProcessTranslationKeepsCitationsAndGraphStructure() async throws {
+        let (root, graph, modules) = try processFixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let host = ProcessTestHost(root: root, graph: graph, modules: modules)
+        let store = ProcessGraphStore(host: host)
+        await store.trace(question: graph.question, root: root, db: nil)?.value
+        let original = try XCTUnwrap(store.state.selectedScenario)
+        host.reply = { request in
+            let json = try XCTUnwrap(request.prompt.components(separatedBy: "\n").last)
+            let strings = try JSONDecoder().decode([String].self, from: Data(json.utf8))
+            return ["strings": strings.map { "FR " + $0 }]
+        }
+        await store.run(.translate(original), target: .init(), language: "French", root: root, db: nil)?.value
+        let saved = try XCTUnwrap(host.snapshot?.processGraphs?.last)
+        XCTAssertEqual(saved.graph.title, "FR " + graph.title)
+        XCTAssertEqual(saved.graph.nodes[0].explanation, "FR " + graph.nodes[0].explanation)
+        XCTAssertEqual(saved.graph.edges[0].label, "FR " + graph.edges[0].label)
+        XCTAssertEqual(saved.graph.nodes[0].sources[0].note, "FR The selected source range.")
+        XCTAssertEqual(saved.graph.nodes.map(\.id), graph.nodes.map(\.id))
+        XCTAssertEqual(saved.graph.edges[0].from, graph.edges[0].from)
+        XCTAssertEqual(saved.graph.nodes[0].sources[0].line, graph.nodes[0].sources[0].line)
+        await store.run(.translate(original), target: .init(), language: "French", root: root, db: nil)?.value
+        XCTAssertEqual(store.state.selectedScenario, saved.id)
+        XCTAssertEqual(host.calls, 2)
+    }
+
     func testProcessCommandsRejectMalformedSelection() {
         XCTAssertEqual(XRayCommand.parse("traceProcess", payload: ["question": "  Process?  "]), .traceProcess(question: "Process?"))
         XCTAssertNil(XRayCommand.parse("traceProcess", payload: ["question": " "]))
+        XCTAssertNil(XRayCommand.parse("discoverProcesses", payload: ["view": "code"]))
+        XCTAssertNil(XRayCommand.parse("traceProcess", payload: ["question": "Q", "node": "part"]))
+        XCTAssertNil(XRayCommand.parse("translateProcess", payload: ["scenario": "id", "language": "unknown"]))
         XCTAssertEqual(XRayCommand.parse("processLevel", payload: ["scenario": "saved"]), .processLevel(scenario: "saved", parent: nil))
         XCTAssertNil(XRayCommand.parse("processSource", payload: ["scenario": "saved", "node": "entry", "index": -1]))
         XCTAssertNil(XRayCommand.parse("processSource", payload: ["scenario": "saved", "node": "entry", "index": 8]))

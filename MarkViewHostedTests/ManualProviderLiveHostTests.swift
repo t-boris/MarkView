@@ -124,6 +124,46 @@ final class ManualProviderLiveHostTests: XCTestCase {
         print("X-Ray analysis: \(seconds) s, \(count) calls, \(kept.components.count) components, \(paths) paths, \(dependencies) dependencies")
     }
 
+    func testManualProcessDiscoveryTraceAndTranslation() async throws {
+        guard ProcessInfo.processInfo.environment["MARKVIEW_MANUAL_PROCESS"] == "1" else { throw XCTSkip("Manual process check is not enabled.") }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = "invoice.py"
+        try """
+        def price(items):
+            return sum(items)
+        def issue_invoice(items):
+            if not items:
+                raise ValueError("No items")
+            total = price(items)
+            return {"amount": total, "status": "issued"}
+        """.write(to: root.appendingPathComponent(file), atomically: true, encoding: .utf8)
+        let store = ArchitectureStore()
+        store.restoreCached(root: root, db: nil)
+        defer { store.reset() }
+        store.show(.init(views: [.init(id: "modules", nodes: [.init(id: "f", kind: "file", name: file, path: file, language: "python", signature: "v1")], edges: [])], coverage: [:], deploymentHints: [], scannedAt: Date()))
+        let oldChoices = Settings.standard.stored(Setting.projectAI)
+        ProjectAIChoice.update(root) { $0.backend = "codex" }
+        defer { Settings.standard.set(oldChoices, for: Setting.projectAI) }
+        AIAssistantRunner.setTestRunner { request, delta, activity in
+            try await CLICompletion.run(request, onDelta: delta, onActivity: activity)
+        }
+        defer { AIAssistantRunner.setTestRunner(nil) }
+        await store.processes.run(.discover, target: .init(), language: "document", root: root, db: nil)?.value
+        let flow = try XCTUnwrap(store.snapshot?.processCatalogs?.first?.flows.first, store.error ?? "")
+        XCTAssertEqual(flow.source.path, file)
+        await store.processes.trace(question: flow.question, root: root, db: nil)?.value
+        let original = try XCTUnwrap(store.snapshot?.processGraphs?.first, store.error ?? "")
+        await store.processes.run(.translate(original.id), target: .init(), language: "Russian", root: root, db: nil)?.value
+        let translated = try XCTUnwrap(store.snapshot?.processGraphs?.last, store.error ?? "")
+        XCTAssertEqual(translated.language, "Russian")
+        for text in [translated.graph.title, translated.graph.nodes[0].explanation, translated.graph.edges[0].label] {
+            XCTAssertNotNil(text.range(of: "[А-Яа-я]", options: .regularExpression))
+        }
+        XCTAssertEqual(translated.graph.nodes.map(\.id), original.graph.nodes.map(\.id))
+    }
+
     func testManualCopilot() async throws {
         let env = ProcessInfo.processInfo.environment
         guard env["MARKVIEW_MANUAL_COPILOT"] == "1" else { throw XCTSkip("Manual Copilot is not enabled.") }

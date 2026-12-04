@@ -7,16 +7,16 @@
             if (action === 'processLevel') {
                 const key = fields.scenario + '|' + (fields.parent || '');
                 payload.processState.levels[key] = fixture.levels[key];
-                queueMicrotask(function() { global.showArchitecture(payload); });
+                queueMicrotask(function() { global.setProcessState(payload.root, payload.processState); });
             } else if (action === 'processSource') {
                 const key = fields.scenario + '|' + fields.node + '|' + fields.index;
                 payload.processState.loading = key;
                 queueMicrotask(function() {
-                    global.showArchitecture(payload);
+                    global.setProcessState(payload.root, payload.processState);
                     queueMicrotask(function() {
                         payload.processState.snippets[key] = fixture.snippets[key];
                         payload.processState.loading = null;
-                        global.showArchitecture(payload);
+                        global.setProcessState(payload.root, payload.processState);
                     });
                 });
             }
@@ -78,6 +78,24 @@
         global.showArchitecture(state.payload);
         check(q('.process-source-path').textContent === 'rules.py:10-12', 'Returning to X-Ray preserves the selected excerpt');
         check(q('.process-breadcrumbs').textContent.includes('Imports'), 'Returning preserves the nested group');
+        check(node('11.2.1').textContent.includes('Leaf'), 'Leaf blocks visibly identify that they have no internal steps');
+        const sourceReads = () => state.requests.filter(item => item.action === 'processSource').length;
+        clickText('Hide Code + Explain');
+        check(q('.process-inspector').hidden, 'The code and explanation panel collapses');
+        const collapsedMap = q('.process-map').getBoundingClientRect();
+        check(Math.abs(q('.process-viewport').getBoundingClientRect().height - collapsedMap.height) < 3
+            && root.getBoundingClientRect().bottom - collapsedMap.bottom < 120, 'The collapsed map uses the available vertical space');
+        const reads = sourceReads();
+        node('11.2.2').click();
+        check(sourceReads() === reads, 'A hidden inspector does not request any source');
+        clickText('Show Code + Explain');
+        await until(() => sourceCode().includes('stage_11_2_2'), 'Restoring the panel opens the selected block');
+        clickText('Find flows in this group');
+        const nested = state.requests.at(-1);
+        check(nested.action === 'discoverProcesses' && nested.fields.withinScenario === 'process-fixture'
+            && nested.fields.node === '11.2', 'Discovery inside a nested group carries the exact process context');
+        clickText('Back to parent flow');
+        await until(() => !!node('11.2.2'), 'Returning from discovery restores the same nested map');
         clickText('1:1');
         check(q('.process-zoom').textContent === '100%', 'Actual size makes the graph readable');
         clickText('+');
@@ -100,6 +118,28 @@
         check(Array.from(root.querySelectorAll('.process-edge-group')).some(function(edge) { return edge.style.display === 'none'; }), 'Focus hides unrelated connections without moving blocks');
         check(root.querySelectorAll('.process-node').length === 14, 'Focus retains the surrounding structure');
         checkbox.checked = false; checkbox.dispatchEvent(new Event('change'));
+        const lang = q('[aria-label="Process language"]');
+        lang.value = 'English'; lang.dispatchEvent(new Event('change'));
+        clickText('Translate map');
+        check(state.requests.at(-1).action === 'translateProcess' && state.requests.at(-1).fields.language === 'English', 'Translation names the map and target language');
+        const A = global.MVArchitecture;
+        for (const view of ['code', 'logical']) {
+            const child = { id: 'sub-' + view, parent: 'root', kind: 'component', name: 'Billing' };
+            state.payload.snapshot.views.push({ id: view, nodes: [{ id: 'root', kind: 'root', name: 'Project' }, child], edges: [] });
+            document.querySelector('[data-arch-view="' + view + '"]').click();
+            A.ui.selected = child.id;
+            document.querySelector('[data-arch-view="process"]').click();
+            check(!q('.process-node') && q('.process-discovery').textContent.includes('Billing'), 'No project-wide graph leaks into ' + view + ' scope');
+            clickText('Find flows');
+            const action = state.requests.at(-1);
+            check(action.action === 'discoverProcesses' && action.fields.node === child.id && action.fields.view === view, 'Discovery uses the selected ' + view + ' node');
+            state.payload.snapshot.processCatalogs = [{ scope: view + '|' + child.id, language: 'English', flows: [
+                {title: 'Invoice entry', question: 'How is an invoice received?', source: { path: 'flow.py', line: 2 }}] }];
+            global.showArchitecture(state.payload);
+            clickText('Invoice entry');
+            check(state.requests.at(-1).action === 'traceProcess' && state.requests.at(-1).fields.question === 'How is an invoice received?'
+                && state.requests.at(-1).fields.node === child.id, 'Choosing a discovered flow traces inside its scope');
+        }
         return { passed: count, requests: state.requests.length, blocks: state.payload.snapshot.processGraphs[0].graph.nodes.length };
     }
 

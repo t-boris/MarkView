@@ -101,3 +101,9 @@
     .process-question textarea { min-width: 100%; }
 }
 @media (pointer: coarse) { .arch-process button, .arch-process select { min-height: 44px; } }
+.process-discovery, .process-flow-list { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 8px; }
+.process-flow-list:empty { display: none; }
+.arch-process.process-inspector-collapsed { display: flex; flex-direction: column; }
+.process-inspector-collapsed > * { flex-shrink: 0; }
+.process-inspector-collapsed .process-map { flex: 1 0 180px; display: flex; }
+.process-inspector-collapsed .process-viewport { flex: 1; height: auto; }

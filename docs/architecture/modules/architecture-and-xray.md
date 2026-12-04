@@ -26,11 +26,20 @@ paths/symlinks and invalid citation lines are rejected. Unassigned source files 
 Layers contain components, files and available local/AI symbol outlines; source dependencies
 are lifted to visible ancestors as the reader drills down.
 
-The **Process** view maps a question into a nested control-flow graph rather than an import graph
+The **Process** view maps a question into a nested control-flow graph
 (`ProcessGraphStore.swift`, `ProcessGraphSource.swift`, `MarkViewCore/ProcessGraph.swift`). It uses the existing
 read-only assistant boundary, checks every cited path and line range against the scanned project, rejects
 invalid hierarchy and unmarked cycles, and saves up to 20 scenarios in optional snapshot and `arch_meta` fields.
-The map is an interpretation of source, not a runtime recording; **Process context** exposes its summary and
+Entering Process from Code or Logical carries the selected node or current level into both **Find flows**
+and **Trace process**. At the root, discovery lists the main processes across the project. Inside a component,
+file or symbol, it uses the owned source and checks the suggested entry citations. A discovered title opens
+its trace. Within a process group, **Find flows in this group** uses the group's source evidence and keeps
+a route back to the parent flow. Catalogs and traces are reused by scope, scanned source signature and
+output language. The default uses English unless the scoped code predominantly uses another language.
+**Translate map** creates a saved version with translated labels, conditions, explanations and citation
+notes. Both versions share the same code identifiers, topology and line references.
+
+The map interprets the source; **Process context** exposes its summary and
 omitted scope. A failed or cancelled trace leaves the previous successful map available.
 
 A single click selects a block. A double-click enters a block with children; **Open group** provides the same
@@ -41,7 +50,10 @@ returns use separate outer corridors and retain their complete conditions below 
 hides unrelated edges without moving blocks. The map supports left-to-right or top-to-bottom layout, pan,
 pinch or Ctrl+wheel zoom, Fit, 1:1, and expansion. Scope-specific positions and zoom survive navigation.
 
-The read-only **Code excerpt** and **Explain** panels stay together below the map. Excerpts are read off the
+**Hide Code + Explain** collapses the inspector and lets the map fill the available height. Restoring it
+opens the selected block. Group labels show their number of internal steps and terminal blocks say **Leaf**.
+Level and excerpt updates travel to the editor independently of the architecture snapshot.
+The read-only **Code excerpt** and **Explain** panels appear together below the map. Excerpts are read off the
 main thread from the saved node's citations, with real source line numbers, a maximum of 80 lines and 600
 characters per line. Switching a citation changes both its code and its excerpt explanation. **Open full file**
 uses the existing source viewer; returning to X-Ray preserves the selected group and excerpt. File hashes

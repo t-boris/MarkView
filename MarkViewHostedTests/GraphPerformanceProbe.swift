@@ -11,6 +11,28 @@ private struct GraphProbePrompts: UserPrompts {
 /// Optional real-project probes receive TEST_RUNNER_MARKVIEW_GRAPH_PROFILE_ROOT or TEST_RUNNER_MARKVIEW_TOC_PROFILE_ROOT
 /// from xcodebuild; the accessibility checks use temporary synthetic documents and run without either variable.
 final class GraphPerformanceProbe: XCTestCase {
+    /// Supply a scratch copy of a project database containing a saved process.
+    @MainActor func testProcessUpdateSizeOnSavedArchitecture() async throws {
+        guard let path = ProcessInfo.processInfo.environment["MARKVIEW_PROCESS_PROFILE_ROOT"] else { throw XCTSkip("No process profile fixture.") }
+        let db = try await SemanticDatabase.open(workspacePath: URL(fileURLWithPath: path))
+        let loaded = await db.loadArchitecture()
+        let snapshot = try XCTUnwrap(loaded)
+        let scenario = try XCTUnwrap(snapshot.processGraphs?.first)
+        let store = ArchitectureStore()
+        store.show(snapshot)
+        let start = Date()
+        let full = await store.payloadJSON()
+        let fullTime = Date().timeIntervalSince(start)
+        let revision = store.revision
+        let select = Date()
+        store.processes.loadLevel(scenario: scenario.id, parent: nil)
+        let delta = try JSONEncoder().encode(store.processes.state)
+        let selectionTime = Date().timeIntervalSince(select)
+        XCTAssertEqual(store.revision, revision)
+        XCTAssertLessThan(delta.count, full.utf8.count)
+        print("Process profile: \(snapshot.views.reduce(0) { $0 + $1.nodes.count }) architecture nodes; full payload \(full.utf8.count) bytes in \(fullTime) s; process level \(delta.count) bytes in \(selectionTime) s")
+    }
+
     @MainActor func testContentsAccessibilityAndSelection() async throws {
         let headings = (0..<120).map { HeadingItem(id: "heading-\($0)", level: 1, text: "Fixture heading \($0)") }
         let tab = OpenTab(url: URL(fileURLWithPath: "/tmp/toc-accessibility.md"), content: "", originalContent: "", headings: headings)
