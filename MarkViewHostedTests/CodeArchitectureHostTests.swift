@@ -764,10 +764,10 @@ extension XRayContentHostTests {
         await new Promise(r => setTimeout(r, 200));
         return document.getElementById('arch-details').innerText;
         """)
-        check(text.contains("service.py") && text.contains("Zoom out of this"), "file drill-down and its controls render", text)
+        check(text.contains("service.py") && text.contains("Hide file outline"), "the expanded file exposes its outline control", text)
         text = js("""
         const buttons = [...document.getElementById('arch-details').querySelectorAll('button')];
-        buttons.find(b => b.textContent === 'Zoom out of this').click();
+        buttons.find(b => b.textContent === 'Hide file outline').click();
         await new Promise(r => setTimeout(r, 300));
         window.architectureFocus('code:s:symbol:method');
         await new Promise(r => setTimeout(r, 100));

@@ -254,16 +254,38 @@
             function beginSnapshot() { viewIndexes = new WeakMap(); }
             function indexView(view) {
                 if (viewIndexes.has(view)) return viewIndexes.get(view);
+                const source = new Map(view.nodes.map(function(n) { return [n.id, n]; }));
+                const promoted = new Map();
+                if (view.id === 'logical') {
+                    // Only a component with exactly one child, itself a component, is a redundant shell.
+                    const onlyChild = new Map();
+                    view.nodes.forEach(function(n) {
+                        if (source.get(n.parent)?.kind === 'component') onlyChild.set(n.parent, onlyChild.has(n.parent) ? null : n);
+                    });
+                    onlyChild.forEach(function(child, parent) {
+                        if (child?.kind === 'component') promoted.set(parent, child.id);
+                    });
+                    promoted.forEach(function(child, parent) {
+                        while (promoted.has(child)) child = promoted.get(child);
+                        promoted.set(parent, child);
+                    });
+                }
                 const byId = new Map(), children = new Map();
-                view.nodes.forEach(function(n) { byId.set(n.id, n); });
                 view.nodes.forEach(function(n) {
-                    const p = n.parent;
-                    if (p != null && byId.has(p)) {
-                        if (!children.has(p)) children.set(p, []);
-                        children.get(p).push(n.id);
+                    if (promoted.has(n.id)) return;
+                    let parent = n.parent, role = n.role;
+                    while (promoted.has(parent)) {
+                        const wrapper = source.get(parent);
+                        role = role || wrapper.role;
+                        parent = wrapper.parent;
+                    }
+                    byId.set(n.id, parent === n.parent ? n : Object.assign({}, n, { parent, role }));
+                    if (parent != null && source.has(parent)) {
+                        if (!children.has(parent)) children.set(parent, []);
+                        children.get(parent).push(n.id);
                     }
                 });
-                const result = { byId: byId, children: children };
+                const result = { byId, children, promoted };
                 viewIndexes.set(view, result);
                 return result;
             }
@@ -274,7 +296,7 @@
             /** Drawn node that stands in for `id`: walk down from the top while expanded. */
             function representative(id, idx, expanded) {
                 const path = [];
-                let cur = idx.byId.get(id);
+                let cur = idx.byId.get(idx.promoted.get(id) || id);
                 while (cur) { path.unshift(cur); cur = cur.parent != null ? idx.byId.get(cur.parent) : null; }
                 for (let i = 0; i < path.length; i++) {
                     const n = path[i];
@@ -889,7 +911,6 @@
                 const prEdges = ui.view !== 'pr' && ((overlayApplies() && ui.overlay === 'pr') || (ui.prTab && ui.payload.pr && codeViews[ui.view]))
                     ? prDependencyEdges(ui.view === 'logical' ? 'l:f:' : 'm:') : [];
                 view.edges.concat(prEdges).forEach(function(e) {
-                    if (!idx.byId.has(e.source) || !idx.byId.has(e.target)) return;
                     const s = representative(e.source, idx, expanded), t = representative(e.target, idx, expanded);
                     if (!s || !t || s === t || !drawnIds.has(s) || !drawnIds.has(t)) return;
                     // Related sections the AI found are many; they are drawn for the selected box only
