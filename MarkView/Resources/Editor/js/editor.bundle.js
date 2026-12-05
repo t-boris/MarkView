@@ -6406,18 +6406,39 @@ window.MVPanels = {
   }
   function indexView(view) {
     if (viewIndexes.has(view)) return viewIndexes.get(view);
+    const source = new Map(view.nodes.map(function(n) {
+      return [n.id, n];
+    }));
+    const promoted = /* @__PURE__ */ new Map();
+    if (view.id === "logical") {
+      const onlyChild = /* @__PURE__ */ new Map();
+      view.nodes.forEach(function(n) {
+        if (source.get(n.parent)?.kind === "component") onlyChild.set(n.parent, onlyChild.has(n.parent) ? null : n);
+      });
+      onlyChild.forEach(function(child, parent) {
+        if (child?.kind === "component") promoted.set(parent, child.id);
+      });
+      promoted.forEach(function(child, parent) {
+        while (promoted.has(child)) child = promoted.get(child);
+        promoted.set(parent, child);
+      });
+    }
     const byId = /* @__PURE__ */ new Map(), children = /* @__PURE__ */ new Map();
     view.nodes.forEach(function(n) {
-      byId.set(n.id, n);
-    });
-    view.nodes.forEach(function(n) {
-      const p = n.parent;
-      if (p != null && byId.has(p)) {
-        if (!children.has(p)) children.set(p, []);
-        children.get(p).push(n.id);
+      if (promoted.has(n.id)) return;
+      let parent = n.parent, role = n.role;
+      while (promoted.has(parent)) {
+        const wrapper = source.get(parent);
+        role = role || wrapper.role;
+        parent = wrapper.parent;
+      }
+      byId.set(n.id, parent === n.parent ? n : Object.assign({}, n, { parent, role }));
+      if (parent != null && source.has(parent)) {
+        if (!children.has(parent)) children.set(parent, []);
+        children.get(parent).push(n.id);
       }
     });
-    const result = { byId, children };
+    const result = { byId, children, promoted };
     viewIndexes.set(view, result);
     return result;
   }
@@ -6426,7 +6447,7 @@ window.MVPanels = {
   }
   function representative(id, idx, expanded) {
     const path = [];
-    let cur = idx.byId.get(id);
+    let cur = idx.byId.get(idx.promoted.get(id) || id);
     while (cur) {
       path.unshift(cur);
       cur = cur.parent != null ? idx.byId.get(cur.parent) : null;
@@ -7142,7 +7163,6 @@ window.MVPanels = {
     const agg = /* @__PURE__ */ new Map();
     const prEdges = ui.view !== "pr" && (overlayApplies() && ui.overlay === "pr" || ui.prTab && ui.payload.pr && codeViews[ui.view]) ? prDependencyEdges(ui.view === "logical" ? "l:f:" : "m:") : [];
     view.edges.concat(prEdges).forEach(function(e) {
-      if (!idx.byId.has(e.source) || !idx.byId.has(e.target)) return;
       const s = representative(e.source, idx, expanded), t = representative(e.target, idx, expanded);
       if (!s || !t || s === t || !drawnIds.has(s) || !drawnIds.has(t)) return;
       if (e.kind === "related") return;
@@ -7336,6 +7356,7 @@ window.MVPanels = {
         "text-background-opacity": 1,
         "text-background-padding": 2
       } },
+      { selector: "edge.denseOverview", style: { "opacity": 0.22 } },
       { selector: "edge.faded", style: { "opacity": ui.view === "code" ? 0 : 0.12 } },
       { selector: "node.appearing", style: { "opacity": 0 } },
       // Links a pull request adds (green) or removes (red, dashed).
@@ -7351,9 +7372,12 @@ window.MVPanels = {
     ];
   }
   function layeredBands(keepView, fitTo) {
-    const tops = A.cy.nodes().orphans().filter(function(n) {
-      return n.data("kind") === "layer";
+    const logical = ui.view === "logical";
+    const roots = A.cy.nodes().orphans();
+    const tops = roots.filter(function(n) {
+      return n.data("kind") === (logical ? "component" : "layer");
     });
+    if (logical && (ui.overlay === "size" || tops.length > 20 || A.cy.nodes().length > 150 || roots.length !== tops.length + roots.filter('[kind = "externalGroup"]').length)) return false;
     if (!tops.length) return false;
     const byRole = function(roles) {
       return roles.map(function(r) {
@@ -7364,8 +7388,9 @@ window.MVPanels = {
         return a.concat(b);
       }, []);
     };
-    const bands = byRole(bandRoles);
-    const columns = byRole(crossRoles);
+    const bands = byRole(logical ? ["presentation", "ui", "api", "application", "domain", "integration", "data"] : bandRoles);
+    const columns = byRole(logical ? ["docs", "tooling", "tests", "config", "platform", "shared", "infra", "infrastructure"] : crossRoles);
+    if (logical && !bands.length) return false;
     const known = new Set(bands.concat(columns).map(function(n) {
       return n.id();
     }));
@@ -7397,7 +7422,7 @@ window.MVPanels = {
     const fill = function(node, left, top, width, minHeight, gridCols) {
       const kids = node.children();
       if (!kids.length) {
-        const h = Math.max(44, minHeight || 44);
+        const h = Math.max(logical ? partHeight([node], width) : 44, minHeight || 44);
         node.data({ w: width, h, tw: width - 24 }).addClass("fitLabel");
         node.position({ x: left + width / 2, y: top + h / 2 });
         return h;
@@ -7497,6 +7522,14 @@ window.MVPanels = {
       });
       const stackHeight = Math.max(1, y - gap);
       let x = bandWidth2 + 48, height = stackHeight;
+      if (logical && columns.length) {
+        const width = Math.max(240, Math.min(420, bandWidth2 * 0.55));
+        let sideY = 0;
+        columns.forEach(function(column) {
+          sideY += fill(column, x, sideY, width, 0) + gap;
+        });
+        return { height: Math.max(height, sideY - gap), cross: 48 + width };
+      }
       columns.forEach(function(column) {
         const grid = columnGrid(column, stackHeight);
         height = Math.max(height, fill(column, x, 0, grid.width, stackHeight, grid.cols));
@@ -7522,7 +7555,8 @@ window.MVPanels = {
       return n.data("kind") === "externalGroup";
     });
     external.forEach(function(group, i) {
-      fill(group, 0, placed.height + gap + i * 80, fullWidth, 0);
+      const width = logical && !group.isParent() ? Math.min(bandWidth, 180) : fullWidth;
+      fill(group, width === fullWidth ? 0 : (bandWidth - width) / 2, placed.height + gap + i * 80, width, 0);
     });
     const target = fitTo ? A.cy.getElementById(fitTo) : null;
     if (target && target.length) A.cy.fit(target.union(target.descendants()), 40);
@@ -7531,8 +7565,14 @@ window.MVPanels = {
   }
   function layout(fitTo, keepView) {
     if (!A.cy) return;
+    const token = ++A.flowToken;
     const count = A.cy.nodes().length;
-    if (ui.view === "code" && count && layeredBands(keepView, fitTo)) return;
+    if ((ui.view === "code" || ui.view === "logical") && count && layeredBands(keepView, fitTo)) {
+      A.cy.edges().toggleClass("denseOverview", ui.view === "logical" && A.cy.edges().length > count);
+      A.cy.nodes(".appearing").removeClass("appearing");
+      return;
+    }
+    A.cy.edges(".denseOverview").removeClass("denseOverview");
     const flowLimit = 20;
     function sparse(children) {
       if (children.length > flowLimit) return true;
@@ -7609,7 +7649,6 @@ window.MVPanels = {
       run(bands ? void 0 : ui.flow);
       return;
     }
-    const token = ++A.flowToken;
     const width = A.cy.width(), height = A.cy.height();
     const scaleOf = function(direction) {
       return new Promise(function(resolve) {
@@ -7708,7 +7747,7 @@ window.MVPanels = {
     A.cy.style(stylesheet());
     A.cy.endBatch();
     if (ui.selected && A.cy.getElementById(ui.selected).length) A.cy.getElementById(ui.selected).select();
-    if (ui.view === "code") highlightNeighbourhood(ui.selected ? A.cy.getElementById(ui.selected) : null);
+    if (ui.view === "code" || ui.view === "logical") highlightNeighbourhood(ui.selected ? A.cy.getElementById(ui.selected) : null);
     else showRelated(ui.selected);
     layout(fitTo);
     A.renderCrumbs();
@@ -7728,7 +7767,7 @@ window.MVPanels = {
         const d = fresh.get(n.id());
         if (!d) return;
         if (n.data("w") !== d.w || n.data("h") !== d.h) resized = true;
-        n.data({ label: d.label, fill: d.fill, dimmed: d.dimmed, changed: d.changed, removed: d.removed, w: d.w, h: d.h });
+        n.data({ label: d.label, tw: d.tw, fill: d.fill, dimmed: d.dimmed, changed: d.changed, removed: d.removed, w: d.w, h: d.h });
       });
       A.cy.style(stylesheet());
     });
@@ -7853,18 +7892,18 @@ window.MVPanels = {
     });
     if (!view) return;
     const idx = indexView(view);
-    (snap.components || []).forEach(function(c) {
-      if (c.parent) return;
-      const kids = (idx.children.get("l:c:" + c.id) || []).map(function(k) {
+    idx.byId.forEach(function(n) {
+      if (n.kind !== "component" || idx.byId.get(n.parent)?.kind === "component") return;
+      const kids = (idx.children.get(n.id) || []).map(function(k) {
         return idx.byId.get(k);
       });
       const parts = kids.filter(function(k) {
         return k && k.kind === "component";
       }).length;
-      if (parts && kids.length - parts <= 40) ui.expanded.logical.add("l:c:" + c.id);
+      if (parts && kids.length - parts <= 40) ui.expanded.logical.add(n.id);
     });
   }
-  function activate(id) {
+  function activate(id, inspectContents = false) {
     ui.userNavigated = true;
     const view = currentView();
     if (!view) return;
@@ -7874,6 +7913,10 @@ window.MVPanels = {
     });
     const node = idx.byId.get(id);
     if (!node) return;
+    if (!inspectContents && (ui.view === "logical" || ui.view === "code") && node.kind === "file" && node.path) {
+      post("openFile", { path: node.path, explain: true });
+      return;
+    }
     const kids = idx.children.get(id) || [];
     const expanded = ui.expanded[stateKey()];
     if (kids.length) {
@@ -9040,8 +9083,10 @@ window.MVPanels = {
     const kids = idx.children.get(node.id) || [];
     if (kids.length) {
       const expanded = expandedSet(idx).has(node.id);
-      d.appendChild(linkButton(expanded ? "Zoom out of this" : "Zoom into this", function() {
-        activate(node.id);
+      const file = node.kind === "file" && (ui.view === "logical" || ui.view === "code");
+      const title = file ? expanded ? "Hide file outline" : "Show file outline" : expanded ? "Zoom out of this" : "Zoom into this";
+      d.appendChild(linkButton(title, function() {
+        activate(node.id, true);
       }, "arch-action"));
     }
     if (isBook()) {
@@ -11670,6 +11715,7 @@ window.MVPanels = {
     const view = currentView();
     if (!view) return false;
     const idx = indexView(view);
+    id = idx.promoted.get(id) || id;
     let node = idx.byId.get(id);
     if (!node) return false;
     if (ui.view === "code" && isHidden(node, idx)) {

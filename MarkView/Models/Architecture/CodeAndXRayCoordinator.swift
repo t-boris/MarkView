@@ -669,6 +669,7 @@ final class CodeAndXRayCoordinator: ObservableObject {
             return
         }
         guard FileManager.default.fileExists(atPath: url.path) else { return }
+        if request.explain { host?.explainFile(url); return }
         show(url, line: request.line, endLine: request.endLine, find: request.find)
     }
 

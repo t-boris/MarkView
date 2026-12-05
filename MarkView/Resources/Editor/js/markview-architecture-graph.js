@@ -68,6 +68,7 @@
                         'target-arrow-shape': 'triangle', 'arrow-scale': 0.7, 'curve-style': 'bezier', 'opacity': ui.view === 'code' ? 0 : 0.85, 'events': ui.view === 'code' ? 'no' : 'yes' } },
                     { selector: 'edge[label != ""]', style: { 'label': 'data(label)', 'font-size': 9, 'color': c.mute,
                         'text-background-color': c.bg, 'text-background-opacity': 1, 'text-background-padding': 2 } },
+                    { selector: 'edge.denseOverview', style: { 'opacity': 0.22 } },
                     { selector: 'edge.faded', style: { 'opacity': ui.view === 'code' ? 0 : 0.12 } },
                     { selector: 'node.appearing', style: { 'opacity': 0 } },
                     // Links a pull request adds (green) or removes (red, dashed).
@@ -83,19 +84,26 @@
                 ];
             }
 
-            /** The Code overview as a layered diagram: full-width bands for the layers of the
+            /** Code layers and role-labelled Logical components follow their architectural roles.
+             *  Logical support components stack beside the flow. Code uses full-width bands for the layers of the
              *  flow, stacked in order, with the cross-cutting layers as columns running down
              *  beside them; Users sit above the stack and the external dependencies below it.
              *  Every box is placed by hand so the picture stays the same between redraws. */
             function layeredBands(keepView, fitTo) {
-                const tops = A.cy.nodes().orphans().filter(function(n) { return n.data('kind') === 'layer'; });
+                const logical = ui.view === 'logical';
+                const roots = A.cy.nodes().orphans();
+                const tops = roots.filter(function(n) { return n.data('kind') === (logical ? 'component' : 'layer'); });
+                // Keep the dependency layout for large maps, proportional sizes and mixed top-level nodes.
+                if (logical && (ui.overlay === 'size' || tops.length > 20 || A.cy.nodes().length > 150 ||
+                    roots.length !== tops.length + roots.filter('[kind = "externalGroup"]').length)) return false;
                 if (!tops.length) return false;
                 const byRole = function(roles) {
                     return roles.map(function(r) { return tops.filter(function(n) { return n.data('role') === r; }).toArray(); })
                         .reduce(function(a, b) { return a.concat(b); }, []);
                 };
-                const bands = byRole(bandRoles);
-                const columns = byRole(crossRoles);
+                const bands = byRole(logical ? ['presentation', 'ui', 'api', 'application', 'domain', 'integration', 'data'] : bandRoles);
+                const columns = byRole(logical ? ['docs', 'tooling', 'tests', 'config', 'platform', 'shared', 'infra', 'infrastructure'] : crossRoles);
+                if (logical && !bands.length) return false;
                 const known = new Set(bands.concat(columns).map(function(n) { return n.id(); }));
                 tops.forEach(function(n) { if (!known.has(n.id())) bands.push(n); });
                 if (!bands.length) return false;
@@ -133,7 +141,7 @@
                 const fill = function(node, left, top, width, minHeight, gridCols) {
                     const kids = node.children();
                     if (!kids.length) {
-                        const h = Math.max(44, minHeight || 44);
+                        const h = Math.max(logical ? partHeight([node], width) : 44, minHeight || 44);
                         node.data({ w: width, h: h, tw: width - 24 }).addClass('fitLabel');
                         node.position({ x: left + width / 2, y: top + h / 2 });
                         return h;
@@ -248,6 +256,12 @@
                     bands.forEach(function(band) { y += fill(band, 0, y, bandWidth, 0) + gap; });
                     const stackHeight = Math.max(1, y - gap);
                     let x = bandWidth + 48, height = stackHeight;
+                    if (logical && columns.length) {
+                        const width = Math.max(240, Math.min(420, bandWidth * 0.55));
+                        let sideY = 0;
+                        columns.forEach(function(column) { sideY += fill(column, x, sideY, width, 0) + gap; });
+                        return { height: Math.max(height, sideY - gap), cross: 48 + width };
+                    }
                     columns.forEach(function(column) {
                         // A cross-cutting layer spans the whole stack: its parts share that height.
                         const grid = columnGrid(column, stackHeight);
@@ -277,7 +291,8 @@
                 const external = A.cy.nodes().orphans().filter(function(n) { return n.data('kind') === 'externalGroup'; });
                 // Below everything above it: the stack and every column.
                 external.forEach(function(group, i) {
-                    fill(group, 0, placed.height + gap + i * 80, fullWidth, 0);
+                    const width = logical && !group.isParent() ? Math.min(bandWidth, 180) : fullWidth;
+                    fill(group, width === fullWidth ? 0 : (bandWidth - width) / 2, placed.height + gap + i * 80, width, 0);
                 });
                 const target = fitTo ? A.cy.getElementById(fitTo) : null;
                 if (target && target.length) A.cy.fit(target.union(target.descendants()), 40);
@@ -288,8 +303,14 @@
             /** Lay the graph out; `fitTo` zooms to that node afterwards, `keepView` leaves pan and zoom alone. */
             function layout(fitTo, keepView) {
                 if (!A.cy) return;
+                const token = ++A.flowToken;
                 const count = A.cy.nodes().length;
-                if (ui.view === 'code' && count && layeredBands(keepView, fitTo)) return;
+                if ((ui.view === 'code' || ui.view === 'logical') && count && layeredBands(keepView, fitTo)) {
+                    A.cy.edges().toggleClass('denseOverview', ui.view === 'logical' && A.cy.edges().length > count);
+                    A.cy.nodes('.appearing').removeClass('appearing');
+                    return;
+                }
+                A.cy.edges('.denseOverview').removeClass('denseOverview');
                 // Every box is laid out on its own: children with few links between them (a
                 // notes folder, a list of files) are packed into a rectangle instead of one tall
                 // column; linked ones follow the flow of their links. The top level is packed to
@@ -356,7 +377,6 @@
                 const choosing = !topSparse && !bands && ui.view !== 'code' && !fitTo && !keepView
                     && A.cy.nodes().orphans().length > 2 && count <= 150;
                 if (!choosing) { run(bands ? undefined : ui.flow); return; }
-                const token = ++A.flowToken;
                 const width = A.cy.width(), height = A.cy.height();
                 // Each direction is tried on a copy of the graph that is never drawn; the one that can be shown larger wins.
                 const scaleOf = function(direction) {
@@ -446,7 +466,7 @@
                 A.cy.style(stylesheet());
                 A.cy.endBatch();
                 if (ui.selected && A.cy.getElementById(ui.selected).length) A.cy.getElementById(ui.selected).select();
-                if (ui.view === 'code') highlightNeighbourhood(ui.selected ? A.cy.getElementById(ui.selected) : null);
+                if (ui.view === 'code' || ui.view === 'logical') highlightNeighbourhood(ui.selected ? A.cy.getElementById(ui.selected) : null);
                 else showRelated(ui.selected);
                 layout(fitTo);
                 A.renderCrumbs();
@@ -466,7 +486,7 @@
                         const d = fresh.get(n.id());
                         if (!d) return;
                         if (n.data('w') !== d.w || n.data('h') !== d.h) resized = true;
-                        n.data({ label: d.label, fill: d.fill, dimmed: d.dimmed, changed: d.changed, removed: d.removed, w: d.w, h: d.h });
+                        n.data({ label: d.label, tw: d.tw, fill: d.fill, dimmed: d.dimmed, changed: d.changed, removed: d.removed, w: d.w, h: d.h });
                     });
                     A.cy.style(stylesheet());
                 });
@@ -565,15 +585,15 @@
                 const view = snap.views.find(function(v) { return v.id === 'logical'; });
                 if (!view) return;
                 const idx = indexView(view);
-                (snap.components || []).forEach(function(c) {
-                    if (c.parent) return;
-                    const kids = (idx.children.get('l:c:' + c.id) || []).map(function(k) { return idx.byId.get(k); });
+                idx.byId.forEach(function(n) {
+                    if (n.kind !== 'component' || idx.byId.get(n.parent)?.kind === 'component') return;
+                    const kids = (idx.children.get(n.id) || []).map(function(k) { return idx.byId.get(k); });
                     const parts = kids.filter(function(k) { return k && k.kind === 'component'; }).length;
-                    if (parts && kids.length - parts <= 40) ui.expanded.logical.add('l:c:' + c.id);
+                    if (parts && kids.length - parts <= 40) ui.expanded.logical.add(n.id);
                 });
             }
 
-            function activate(id) {
+            function activate(id, inspectContents = false) {
                 ui.userNavigated = true;
                 const view = currentView(); if (!view) return;
                 const idx = indexView(view);
@@ -581,6 +601,10 @@
                 // so opening one part does not hide the rest of the diagram.
                 if (codeOverview()) expandedSet(idx).forEach(function(open) { ui.expanded.code.add(open); });
                 const node = idx.byId.get(id); if (!node) return;
+                if (!inspectContents && (ui.view === 'logical' || ui.view === 'code') && node.kind === 'file' && node.path) {
+                    post('openFile', { path: node.path, explain: true });
+                    return;
+                }
                 const kids = idx.children.get(id) || [];
                 const expanded = ui.expanded[stateKey()];
                 if (kids.length) {

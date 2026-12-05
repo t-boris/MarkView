@@ -314,6 +314,43 @@ extension XRayContentHostTests {
         check(s.graph[0] > s.graph[1] * 2.5, "a wide, low canvas keeps the rightward flow, which fits it", text)
         check(s.zoom >= 0.68, "and the labels there stay as large as before (0.69 with the rightward flow)", text)
 
+        // An expanded Logical map with two redundant subsystem levels, a branching subsystem and a file outline.
+        text = js("""
+        const p = window.make({ project: true, noChange: true });
+        const logical = p.snapshot.views.find(v => v.id === 'logical');
+        const part = (id, parent, role) => ({ id, parent, kind: 'component', name: id, role });
+        logical.nodes.push(part('outer', 'l:', 'application'), part('middle', 'outer', 'application'),
+            part('docs', 'l:', 'docs'), part('guide', 'docs', 'docs'), part('reference', 'docs', 'docs'),
+            {id:'symbol', parent:'l:f:src/core/engine.js', kind:'entity', name:'run', path:'src/core/engine.js', line:3});
+        logical.nodes.find(n => n.id === 'l:c:core').parent = 'middle';
+        logical.nodes.find(n => n.id === 'l:c:ui').role = 'presentation';
+        logical.edges = [{ source:'l:c:ui', target:'outer', kind:'imports', weight:1 }];
+        window.showArchitecture(p);
+        await window.settle(3);
+        const core = 'l:c:core', ui = 'l:c:ui', file = 'l:f:src/core/engine.js';
+        const bounds = id => window.node(id).boundingBox();
+        const ordered = () => bounds(ui).y2 < bounds(core).y1 && bounds(docsId).x1 > bounds(core).x2;
+        const docsId = 'docs';
+        const checks = [!node('outer').length && !node('middle').length, node(core).isOrphan(), ordered(),
+            window.cyNow().edges().some(e => e.source().id() === ui && e.target().id() === core)];
+        node(docsId).emit('dbltap');
+        checks.push(node('guide').parent().id() === docsId && node('reference').parent().id() === docsId && ordered());
+        window.architectureFocus('outer', 'logical');
+        checks.push(node(file).parent().id() === core && node(core).selected());
+        node(file).emit('tap');
+        node(file).emit('dbltap');
+        checks.push(!node('symbol').length);
+        const outline = Array.from(document.querySelectorAll('#arch-details button')).find(b => b.textContent === 'Show file outline');
+        if (outline) outline.click();
+        checks.push(node('symbol').parent().id() === file);
+        return checks.join(',');
+        """)
+        check(text == Array(repeating: "true", count: 8).joined(separator: ","),
+              "Logical layout promotes single children, preserves dependencies and exposes file outlines on request", text)
+        let request = bridge.sent("openFile").last
+        check(request?["path"] as? String == "src/core/engine.js" && request?["explain"] as? Bool == true,
+              "a Logical file with an outline opens in Explain on double-click")
+
     }
 }
 
@@ -340,6 +377,9 @@ private enum XRayCommandChecks {
         check(parse("operationRejectProposal", ["index": 3]) == .operation(.rejectProposal(index: 3)), "operationRejectProposal carries the index")
         check(parse("operationAddUnknown", ["index": 0]) == .operation(.addUnknown(index: 0)), "operationAddUnknown carries the index")
 
+        check(parse("openFile", ["path": "a/b.swift", "explain": true])
+              == .openFile(.init(path: "a/b.swift", fromSearch: false, fromPR: false, explain: true)),
+              "openFile carries the request for Explain notes")
         check(parse("openFile", ["path": "a/b.swift", "line": 7, "endLine": 9, "find": "x", "fromSearch": true, "fromPR": true])
               == .openFile(.init(path: "a/b.swift", line: 7, endLine: 9, find: "x", fromSearch: true, fromPR: true)),
               "openFile carries the places, the text to find and where the request came from")

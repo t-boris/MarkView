@@ -190,6 +190,7 @@
                 if (viewId && viewId !== ui.view) { ui.view = viewId; ui.graphKey = null; }
                 const view = currentView(); if (!view) return false;
                 const idx = indexView(view);
+                id = idx.promoted.get(id) || id;
                 let node = idx.byId.get(id); if (!node) return false;
                 if (ui.view === 'code' && isHidden(node, idx)) {
                     ui.codeHidden.clear(); ui.codeFilterInitialized = true; renderToolbar();

@@ -191,7 +191,9 @@
                 const kids = idx.children.get(node.id) || [];
                 if (kids.length) {
                     const expanded = expandedSet(idx).has(node.id);
-                    d.appendChild(linkButton(expanded ? 'Zoom out of this' : 'Zoom into this', function() { activate(node.id); }, 'arch-action'));
+                    const file = node.kind === 'file' && (ui.view === 'logical' || ui.view === 'code');
+                    const title = file ? (expanded ? 'Hide file outline' : 'Show file outline') : (expanded ? 'Zoom out of this' : 'Zoom into this');
+                    d.appendChild(linkButton(title, function() { activate(node.id, true); }, 'arch-action'));
                 }
 
                 if (isBook()) { renderBookRefs(d, node, idx, view); }

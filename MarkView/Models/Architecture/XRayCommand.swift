@@ -22,6 +22,7 @@ enum XRayCommand: Equatable {
         var fromSearch: Bool
         /// From the PR X-Ray: the viewer opens on the change.
         var fromPR: Bool
+        var explain = false
     }
 
     /// An answer's source (document, pull request or commit) the person opened.
@@ -127,7 +128,8 @@ enum XRayCommand: Equatable {
         case "openFile":
             guard let path = p["path"] as? String, !path.isEmpty else { return nil }
             return .openFile(OpenFile(path: path, line: p["line"] as? Int, endLine: p["endLine"] as? Int, find: p["find"] as? String,
-                                      fromSearch: p["fromSearch"] as? Bool == true, fromPR: p["fromPR"] as? Bool == true))
+                                      fromSearch: p["fromSearch"] as? Bool == true, fromPR: p["fromPR"] as? Bool == true,
+                                      explain: p["explain"] as? Bool == true))
         case "rescan": return .rescan
         case "analyze": return .analyze
         case "describeBook": return .describeBook(path: p["path"] as? String)
