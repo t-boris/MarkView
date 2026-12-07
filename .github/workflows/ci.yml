@@ -83,6 +83,32 @@ jobs:
           while IFS= read -r suite; do selected+=("$suite"); done <<< "$suites"
           ./tools/tests/run.sh --tier pure "${selected[@]}"
 
+  playwright-regression-export:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Restore Playwright Chromium cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: markview-playwright-${{ runner.os }}-${{ runner.arch }}-1.59.1
+      - name: Install Playwright test runner and Chromium
+        run: |
+          mkdir -p "$RUNNER_TEMP/markview-playwright-runner"
+          cat > "$RUNNER_TEMP/markview-playwright-runner/package.json" <<'EOF'
+          {"name":"markview-playwright-runner","private":true,"dependencies":{"@playwright/test":"1.59.1"}}
+          EOF
+          npm --prefix "$RUNNER_TEMP/markview-playwright-runner" install --no-audit --no-fund
+          "$RUNNER_TEMP/markview-playwright-runner/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Run standalone Playwright regression export E2E suite
+        env:
+          QA_PLAYWRIGHT_DIR: ${{ runner.temp }}/markview-playwright-runner
+        run: ./tools/tests/run.sh qa-playwright-export-e2e
+
   hosted-build:
     runs-on: macos-latest
     timeout-minutes: 15
