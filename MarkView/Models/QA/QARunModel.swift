@@ -184,6 +184,7 @@ final class QARunModel: ObservableObject {
 
     var isRunning: Bool { phase == .running }
     var activeRunID: String? { isRunning ? runID : nil }
+    var projectRoot: URL? { root }
     /// The branch in progress when only one is: "Continue from step" picks a step of it, and Cockpit names it.
     var currentBranch: String? { running.count == 1 ? running.first : nil }
     var currentNode: String? { currentBranch.flatMap { runningNodes[$0] } }
@@ -224,6 +225,47 @@ final class QARunModel: ObservableObject {
         self.record = outcome.record
         findings = outcome.record.findings
         notice = outcome.notice
+    }
+
+    /// Records the exported Playwright regression test path on a finding and saves `run.json` off the main thread.
+    func recordRegressionExport(findingID: String, relativePath: String) {
+        let cleaned = relativePath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return }
+        if let index = findings.firstIndex(where: { $0.id == findingID }) {
+            findings[index].regressionTestPath = cleaned
+        }
+        if var current = record, let index = current.findings.firstIndex(where: { $0.id == findingID }) {
+            current.findings[index].regressionTestPath = cleaned
+            record = current
+        }
+        let previous = triageTail
+        triageTail = Task { [weak self] in
+            await previous?.value
+            await self?.persistRegressionExport(findingID: findingID, relativePath: cleaned)
+        }
+    }
+
+    private func persistRegressionExport(findingID: String, relativePath: String) async {
+        guard var current = record, let root else { return }
+        if let index = current.findings.firstIndex(where: { $0.id == findingID }) {
+            current.findings[index].regressionTestPath = relativePath
+            record = current
+        }
+        if let index = findings.firstIndex(where: { $0.id == findingID }) {
+            findings[index].regressionTestPath = relativePath
+        }
+        let saved = current
+        do {
+            try await Task.detached(priority: .utility) { try QAStore.saveRun(saved, root: root) }.value
+        } catch {
+            notice = "The run could not be saved: \(error.localizedDescription)"
+        }
+    }
+
+    /// The picture file of a finding's screen, when the file exists on disk.
+    func frame(of finding: QAFinding) -> URL? {
+        guard let root, let record, let url = QABugDrafts.frameURL(finding.frame, in: QAStore.runFolder(root, runID: record.id)) else { return nil }
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
     // MARK: Start and stop

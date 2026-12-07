@@ -10,6 +10,7 @@ struct QALiveRunView: View {
     @ObservedObject var run: QARunModel
     let onClose: () -> Void
     @State private var showUncovered = false
+    @State private var exportingFinding: QAFinding?
     var onRestart: (QAStartPoint) -> Void = { _ in }
 
     var body: some View {
@@ -31,6 +32,22 @@ struct QALiveRunView: View {
             }
         }
         .background(palette.bg)
+        .sheet(item: $exportingFinding) { finding in
+            if let scenario = run.scenario, let record = run.record {
+                QARegressionExportSheet(
+                    finding: finding,
+                    run: record,
+                    scenario: scenario,
+                    projectRoot: run.projectRoot,
+                    bugFiler: run.bugFiler,
+                    findingFrameURL: run.frame(of: finding),
+                    onExported: { relativePath in
+                        run.recordRegressionExport(findingID: finding.id, relativePath: relativePath)
+                    },
+                    onClose: { exportingFinding = nil }
+                )
+            }
+        }
     }
 
     // MARK: Status
@@ -196,7 +213,25 @@ struct QALiveRunView: View {
                         Text("Better: " + finding.proposal).uiFont(size: 10.5).foregroundColor(palette.text).fixedSize(horizontal: false, vertical: true)
                     }
                     if run.phase == .finished {
-                        QAFindingTriageBar(finding: finding) { state, note in run.mark(finding.id, state, note: note) }
+                        HStack(alignment: .center, spacing: 8) {
+                            QAFindingTriageBar(finding: finding) { state, note in run.mark(finding.id, state, note: note) }
+                            if run.scenario?.appKind == .web, run.record != nil {
+                                Button {
+                                    exportingFinding = finding
+                                } label: {
+                                    Label("Save as regression test", systemImage: "testtube.2")
+                                }
+                                .controlSize(.small)
+                                .uiFont(size: 10.5)
+                                .accessibilityLabel("Save as regression test")
+                            }
+                        }
+                        if let savedPath = finding.regressionTestPath, !savedPath.isEmpty {
+                            Label("Regression test: \(savedPath)", systemImage: "checkmark.circle.fill")
+                                .uiFont(size: 10)
+                                .foregroundColor(palette.green)
+                                .textSelection(.enabled)
+                        }
                     }
                 }
             }

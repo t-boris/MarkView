@@ -125,6 +125,52 @@ final class QARunArchive: ObservableObject {
         notice = outcome.notice
     }
 
+    /// Records the exported Playwright regression test path on a finding and saves `run.json` off the main thread.
+    func recordRegressionExport(runID: String, findingID: String, relativePath: String) {
+        let cleaned = relativePath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return }
+        if let runIndex = runs.firstIndex(where: { $0.id == runID }),
+           let findingIndex = runs[runIndex].findings.firstIndex(where: { $0.id == findingID }) {
+            runs[runIndex].findings[findingIndex].regressionTestPath = cleaned
+        }
+        if var current = opened, current.id == runID,
+           let findingIndex = current.findings.firstIndex(where: { $0.id == findingID }) {
+            current.findings[findingIndex].regressionTestPath = cleaned
+            opened = current
+        }
+        let previous = triageTail
+        triageTail = Task { [weak self] in
+            await previous?.value
+            await self?.persistRegressionExport(runID: runID, findingID: findingID, relativePath: cleaned)
+        }
+    }
+
+    private func persistRegressionExport(runID: String, findingID: String, relativePath: String) async {
+        guard let root else { return }
+        var target: QARunRecord?
+        if var current = opened, current.id == runID {
+            if let index = current.findings.firstIndex(where: { $0.id == findingID }) {
+                current.findings[index].regressionTestPath = relativePath
+            }
+            opened = current
+            target = current
+        }
+        if let runIndex = runs.firstIndex(where: { $0.id == runID }) {
+            if let index = runs[runIndex].findings.firstIndex(where: { $0.id == findingID }) {
+                runs[runIndex].findings[index].regressionTestPath = relativePath
+            }
+            if target == nil {
+                target = runs[runIndex]
+            }
+        }
+        guard let saved = target else { return }
+        do {
+            try await Task.detached(priority: .userInitiated) { try QAStore.saveRun(saved, root: root) }.value
+        } catch {
+            notice = "The run could not be saved: \(error.localizedDescription)"
+        }
+    }
+
     // MARK: Files of a run
 
     /// The recording of a branch of the run, when the file is there: the run writes `branch-<n>.mp4`, n counting the selected branches from 1.
