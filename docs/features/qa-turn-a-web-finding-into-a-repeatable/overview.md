@@ -2,7 +2,7 @@
 type: feature
 id: qa-turn-a-web-finding-into-a-repeatable
 title: "QA: turn a web finding into a repeatable Playwright regression test"
-status: in-progress
+status: done
 owner: Boris Tsekinovsky
 created: 2026-12-07
 provenance: "Created by an AI agent through MarkView from MarkView product research, GitHub issue #496"
