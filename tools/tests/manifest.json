@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "suiteCount": 33,
+  "suiteCount": 35,
   "suites": [
     {
       "name": "process-graph-layout-tests",
@@ -912,7 +912,15 @@
         "MarkView/Models/Lifecycle/ImplementationLaunch.swift",
         "MarkViewHostedTests/CockpitManagedRunHostTests.swift",
         "MarkViewHostedTests/CockpitUnattendedReliabilityHostTests.swift",
-        "MarkViewHostedTests/CockpitParallelStepsHostTests.swift"
+        "MarkViewHostedTests/CockpitParallelStepsHostTests.swift",
+        "MarkView/Models/QA/QARecordedAction.swift",
+        "MarkView/Models/QA/QARegressionTest.swift",
+        "MarkView/Models/QA/QAVisualDiff.swift",
+        "MarkView/Models/QA/QARegressionExporter.swift",
+        "MarkView/Models/QA/QARegressionReplay.swift",
+        "MarkView/Models/QA/QARegressionExportModel.swift",
+        "MarkView/Views/QA/QARegressionExportView.swift",
+        "MarkViewHostedTests/QARegressionExportHostTests.swift"
       ]
     },
     {
@@ -1611,6 +1619,65 @@
         "MarkView/Models/AI/Providers/CodexProvider.swift",
         "MarkView/Models/AI/Providers/ClaudeProvider.swift",
         "MarkViewHostedTests/ManualProviderLiveHostTests.swift"
+      ]
+    },
+    {
+      "name": "qa-playwright-export-tests",
+      "script": "tools/tests/qa-playwright-export-tests.sh",
+      "tier": "pure",
+      "sources": [
+        "MarkView/Models/QA/QARecordedAction.swift",
+        "MarkView/Models/QA/QARegressionTest.swift",
+        "MarkView/Models/QA/QAVisualDiff.swift",
+        "MarkView/Models/QA/QARegressionExporter.swift",
+        "MarkView/Models/QA/QAEffort.swift",
+        "MarkView/Models/QA/QARun.swift",
+        "MarkView/Models/QA/QAScenario.swift",
+        "MarkView/Models/QA/QAStore.swift",
+        "MarkView/Models/QA/QATestImage.swift",
+        "MarkView/Models/QA/QACredentials.swift",
+        "MarkView/Models/QA/QAInputMark.swift",
+        "MarkView/Models/QA/QATriage.swift",
+        "MarkView/Models/QA/QAActions.swift",
+        "MarkView/Models/QA/QAAPI.swift",
+        "MarkView/Models/QA/QAPageEvidence.swift",
+        "MarkView/Models/QA/QAAttachments.swift",
+        "MarkView/Models/Shared/SchemaVersionedStore.swift",
+        "Packages/MarkViewCore/Sources/MarkViewCore/CoreFiles.swift",
+        "Packages/MarkViewCore/Sources/MarkViewCore/AppLog.swift",
+        "Packages/MarkViewCore/Sources/MarkViewCore/StoredJSON.swift",
+        "Tests/Fixtures/qa-regression/expected-heading.png",
+        "tools/tests/qa-playwright-export-tests.sh"
+      ]
+    },
+    {
+      "name": "qa-playwright-export-e2e",
+      "script": "tools/tests/qa-playwright-export-e2e.sh",
+      "tier": "live",
+      "timeoutSeconds": 600,
+      "sources": [
+        "MarkView/Models/QA/QARecordedAction.swift",
+        "MarkView/Models/QA/QARegressionTest.swift",
+        "MarkView/Models/QA/QAVisualDiff.swift",
+        "MarkView/Models/QA/QARegressionExporter.swift",
+        "MarkView/Models/QA/QAEffort.swift",
+        "MarkView/Models/QA/QARun.swift",
+        "MarkView/Models/QA/QAScenario.swift",
+        "MarkView/Models/QA/QAStore.swift",
+        "MarkView/Models/QA/QATestImage.swift",
+        "MarkView/Models/QA/QACredentials.swift",
+        "MarkView/Models/QA/QAInputMark.swift",
+        "MarkView/Models/QA/QATriage.swift",
+        "MarkView/Models/QA/QAActions.swift",
+        "MarkView/Models/QA/QAAPI.swift",
+        "MarkView/Models/QA/QAPageEvidence.swift",
+        "MarkView/Models/QA/QAAttachments.swift",
+        "MarkView/Models/Shared/SchemaVersionedStore.swift",
+        "Packages/MarkViewCore/Sources/MarkViewCore/CoreFiles.swift",
+        "Packages/MarkViewCore/Sources/MarkViewCore/AppLog.swift",
+        "Packages/MarkViewCore/Sources/MarkViewCore/StoredJSON.swift",
+        "Tests/Fixtures/qa-regression/expected-heading.png",
+        "tools/tests/qa-playwright-export-e2e.sh"
       ]
     }
   ]

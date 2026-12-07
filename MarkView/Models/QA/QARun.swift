@@ -211,6 +211,8 @@ struct QARunRecord: Codable, Equatable, Identifiable {
     /// What the review found on the screens of the run: defects become bugs, the rest stays here as suggestions.
     var findings: [QAFinding] = []
     var startPoint: QAStartPoint? = nil
+    /// Structured replayable web actions recorded during the run. Absent in older run files.
+    var recordedSteps: [QARecordedStep]? = nil
 
     /// Stores the result of a selected branch. A branch that was not selected, or already has its result, is refused.
     @discardableResult

@@ -18,6 +18,8 @@ protocol QAActorDriver: AnyObject, Sendable {
     func perform(_ action: QAAction) async throws -> String
     func screenshot() async -> Data?
     func inputMark(for action: QAAction) async -> QAInputMark
+    /// Captures live DOM locator candidates and field metadata for a web action right before execution.
+    func recordedTarget(for action: QAAction) async -> QARecordedTargetCapture?
     /// Makes the session's requests fail, wait or answer with a status; the fault is armed before the page loads.
     func arm(_ fault: QAFault) async throws
     /// How many requests the armed faults have met so far.
@@ -32,6 +34,7 @@ extension QAActorDriver {
     func sessionIdentity() async -> String? { nil }
     func measure() async -> QAPageEvidence? { nil }
     func inputMark(for action: QAAction) async -> QAInputMark { QAInputMark(kind: action.kind, direction: action.direction) }
+    func recordedTarget(for action: QAAction) async -> QARecordedTargetCapture? { nil }
 }
 
 struct QADriverRequest: Sendable {
@@ -246,6 +249,7 @@ actor QARunner {
     private let asking = SideBySide.Slots(limit: 1)
     private var startedAt = Date()
     private var timeline: [QATimelineEntry] = []
+    private var recordedSteps: [QARecordedStep] = []
 
     init(scenario: QAScenario, plan: QAExecutionPlan, gate: QAGate, factory: QADriverFactory, assistant: QAAssistant, runID: String,
          confirm: @escaping @Sendable (QAConfirmation) async -> Bool, observer: QARunObserver? = nil, now: @escaping () -> Date = Date.init,
@@ -280,6 +284,7 @@ actor QARunner {
 
     func run() async -> QARunRecord {
         startedAt = now()
+        recordedSteps = []
         var record = QARunRecord(id: runID, scenarioID: scenario.id, targetID: plan.target?.id ?? "", targetKind: plan.target?.kind ?? .local,
                                  selected: plan.branches.map(\.id), startedAt: startedAt)
         record.startPoint = config.startPoint
@@ -309,6 +314,7 @@ actor QARunner {
         await sessions.closeAttached()
         record.finishedAt = now()
         record.timeline = timeline
+        record.recordedSteps = recordedSteps.isEmpty ? nil : recordedSteps
         emit(.runFinished(record))
         return record
     }
@@ -647,10 +653,16 @@ actor QARunner {
                 var mark = await driver.inputMark(for: action)
                 let before = config.captureInputs ? await driver.screenshot() : nil
                 if config.captureInputs { emit(.input(branch: branch.id, actor: actor, mark: mark, png: before)) }
+                let shouldRecordWebStep = scenario.appKind == .web && action.kind != .http && action.kind != .inspect
+                let capture = shouldRecordWebStep ? await driver.recordedTarget(for: action) : nil
                 do {
                     let outcome = try await driver.perform(action)
                     failed = 0
                     if node != nil { action.addEffort(to: &tally.effort) }
+                    if shouldRecordWebStep {
+                        recordWebAction(action, task: task, branch: branch, node: node, actor: actor,
+                                        narration: decision.narration, observation: observation, capture: capture)
+                    }
                     history.append(QAHistoryItem(narration: decision.narration, action: action.summary, result: outcome))
                 } catch is CancellationError {
                     return .interrupted
@@ -687,10 +699,137 @@ actor QARunner {
             ? "attach|\(scenario.id)|\(plan.target?.id ?? "")|\(address)|\(key)" : "\(lane.branch.id)|\(key)"
         let created = try await sessions.session(key: sessionKey, request: request, factory: factory)
         lane.drivers[key] = created
+        if scenario.appKind == .web {
+            recordInitialNavigation(branch: lane.branch, actor: owner?.id, app: app, address: request.address)
+        }
         if let identity = await created.sessionIdentity() {
             note(lane.branch, nil, actor?.id, .preparation, identity)
         }
         return created
+    }
+
+    private func recordInitialNavigation(branch: QABranch, actor: String?, app: QAApp, address: String) {
+        let scrubbed = QASecretGuard.scrubURL(address)
+        guard !scrubbed.url.isEmpty else { return }
+        let alreadyRecorded = recordedSteps.contains {
+            $0.branch == branch.id && $0.kind == .navigate && $0.node == nil && $0.value == scrubbed.url
+        }
+        guard !alreadyRecorded else { return }
+        recordedSteps.append(QARecordedStep(
+            id: "rec-\(recordedSteps.count + 1)",
+            time: max(0, now().timeIntervalSince(startedAt)),
+            branch: branch.id,
+            node: nil,
+            actor: actor,
+            app: app.id,
+            kind: .navigate,
+            description: app.name.isEmpty ? "Open application" : "Open \(app.name)",
+            pageURL: scrubbed.url,
+            value: scrubbed.url,
+            secretRedacted: scrubbed.redacted,
+            changesData: .no,
+            source: .recorded
+        ))
+    }
+
+    private func recordWebAction(_ action: QAAction, task: QAStepTask, branch: QABranch, node: String?, actor: String?,
+                                 narration: String, observation: QAObservation, capture: QARecordedTargetCapture?) {
+        let rawPageURL = (capture?.pageURL.isEmpty == false ? capture?.pageURL : nil) ?? observation.address
+        let scrubbedPage = QASecretGuard.scrubURL(rawPageURL)
+        var value = ""
+        var valueKind: QARecordedValueKind = .plain
+        var envVarName: String? = nil
+        var direction = "down"
+        var amount = 0
+        var valueRedacted = false
+
+        switch action.kind {
+        case .fill:
+            let sanitized = QASecretGuard.sanitizeInputValue(
+                action.text,
+                isSecretField: capture?.isSecretField == true,
+                fieldName: capture?.fieldName
+            )
+            value = sanitized.value
+            valueKind = sanitized.kind
+            envVarName = sanitized.envVarName
+            valueRedacted = sanitized.redacted
+        case .click:
+            if capture?.isFileInput == true {
+                valueKind = .fileUpload
+                value = QATestImage.fileName
+            }
+        case .navigate:
+            let scrubbedTarget = QASecretGuard.scrubURL(action.url)
+            value = scrubbedTarget.url
+            valueRedacted = scrubbedTarget.redacted
+        case .select, .key:
+            let sanitized = QASecretGuard.sanitizeInputValue(
+                action.text,
+                isSecretField: false,
+                fieldName: nil
+            )
+            value = sanitized.value
+            valueKind = sanitized.kind
+            envVarName = sanitized.envVarName
+            valueRedacted = sanitized.redacted
+        case .scroll:
+            direction = action.direction.isEmpty ? "down" : action.direction
+        case .wait:
+            amount = action.amount
+        case .inspect, .http:
+            return
+        }
+
+        let changesData: QADataChange
+        if let node, let scenarioNode = scenario.node(node) {
+            changesData = scenarioNode.kind == .check ? .no : scenarioNode.changesData
+        } else if plan.preparation.first(where: { $0.id == task.id })?.kind == .createAccount {
+            changesData = .yes
+        } else {
+            changesData = .no
+        }
+
+        let description: String
+        if !narration.isEmpty && QASecretGuard.detectLeakedSecrets(in: narration).isEmpty {
+            description = narration
+        } else if valueRedacted || !QASecretGuard.detectLeakedSecrets(in: action.summary).isEmpty {
+            switch action.kind {
+            case .fill:
+                description = "Fill \(capture?.locator?.summary ?? "field") from $\(envVarName ?? "QA_SECRET")"
+            case .navigate:
+                description = "open \(value)"
+            case .select:
+                description = "Select option"
+            case .key:
+                description = "Press key"
+            default:
+                description = action.summary
+            }
+        } else {
+            description = narration.isEmpty ? action.summary : narration
+        }
+
+        recordedSteps.append(QARecordedStep(
+            id: "rec-\(recordedSteps.count + 1)",
+            time: max(0, now().timeIntervalSince(startedAt)),
+            branch: branch.id,
+            node: node,
+            actor: actor,
+            app: node.flatMap { scenario.node($0).flatMap { scenario.appID(of: $0) } },
+            kind: action.kind,
+            description: description,
+            pageURL: scrubbedPage.url,
+            locator: capture?.locator,
+            value: value,
+            valueKind: valueKind,
+            envVarName: envVarName,
+            direction: direction,
+            amount: amount,
+            secretRedacted: scrubbedPage.redacted || valueRedacted,
+            changesData: changesData,
+            source: .recorded
+        ))
     }
 
     /// nil means proceed. A jump is accepted only within the branch's own approved steps, never during preparation.

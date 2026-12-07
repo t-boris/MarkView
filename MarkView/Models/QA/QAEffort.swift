@@ -4,7 +4,7 @@ import Foundation
 // and the findings of the step-by-step review. Foundation only.
 
 /// The interactions a person would need, counted by the runner (never estimated by the assistant).
-struct QAEffort: Codable, Equatable {
+struct QAEffort: Codable, Equatable, Sendable {
     var clicks = 0
     var fills = 0
     var scrolls = 0
@@ -23,7 +23,7 @@ struct QAEffort: Codable, Equatable {
     }
 }
 
-enum QAFindingKind: String, Codable, CaseIterable {
+enum QAFindingKind: String, Codable, CaseIterable, Sendable {
     case layout
     case typography
     case missingControl
@@ -36,14 +36,14 @@ enum QAFindingKind: String, Codable, CaseIterable {
     case other
 }
 
-enum QAFindingSeverity: String, Codable, CaseIterable {
+enum QAFindingSeverity: String, Codable, CaseIterable, Sendable {
     case high
     case medium
     case low
 }
 
 /// One thing the review noticed on a screen, with what to do about it.
-struct QAFinding: Codable, Equatable, Identifiable {
+struct QAFinding: Codable, Equatable, Identifiable, Sendable {
     var id: String
     /// The step of the scenario the screen belongs to.
     var node: String?
@@ -69,4 +69,6 @@ struct QAFinding: Codable, Equatable, Identifiable {
     /// The words of a workaround.
     var triageNote: String? = nil
     var triagedAt: Date? = nil
+    /// Relative path of an exported Playwright regression test, if saved. Absent in older run files.
+    var regressionTestPath: String? = nil
 }

@@ -164,6 +164,13 @@
 		505E407B6DE7B607F9EC823B /* CockpitPlanning.swift in Sources */ = {isa = PBXBuildFile; fileRef = 544FA79A3A63EC5D3235A7FF /* CockpitPlanning.swift */; };
 		50C9811EB6493D805B5FA933 /* ImageAttachments.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17A43E6F411BFA9317576340 /* ImageAttachments.swift */; };
 		50D251A1681AFC25E03D6ADE /* QATriage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83C8AE85C96F4CB7538464D4 /* QATriage.swift */; };
+		3060E29A67F5D2A2225BF17C /* QARecordedAction.swift in Sources */ = {isa = PBXBuildFile; fileRef = 723D1D4D64F94457F3BFFA7C /* QARecordedAction.swift */; };
+		391D43DDEB4B213045AE5A37 /* QARegressionTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D744A1E08C410B367181C84 /* QARegressionTest.swift */; };
+		B4696394B95438F5B8E4D146 /* QAVisualDiff.swift in Sources */ = {isa = PBXBuildFile; fileRef = D232BC5EEAE0EBAC6BBC1500 /* QAVisualDiff.swift */; };
+		AC2803956E0AB2611517C45A /* QARegressionExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = A13E3388E30B03A2B841A9D3 /* QARegressionExporter.swift */; };
+		6635C5FCB23CDBB200FC86A3 /* QARegressionReplay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4379AC5441162A09A7A69672 /* QARegressionReplay.swift */; };
+		2100512E012DCB5FCD461C8E /* QARegressionExportModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4ED940CD32D480F427DF7F6 /* QARegressionExportModel.swift */; };
+		74B9180B4C9AF73C63087DBA /* QARegressionExportView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF2C389DC54575124CCBFBDA /* QARegressionExportView.swift */; };
 		51B9668C9837BB172207FCF7 /* AppTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8092DC6E5F714F3D3FCECDA6 /* AppTheme.swift */; };
 		FC23C53CC58B8C4823CA32DC /* ThemeCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 859D442D26FFA14CBAAC4CA9 /* ThemeCatalog.swift */; };
 		C6AA1BB96A823FAF0EFF7B8A /* ThemeDefinition.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43CE70B29B8B41798599E7A3 /* ThemeDefinition.swift */; };
@@ -581,6 +588,7 @@
 		5B72C033A148D35BAD39C366 /* GitHubClient+Lifecycle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C3DC7970F1547304F5EC541 /* GitHubClient+Lifecycle.swift */; };
 		79CFBF599DB81A644A8F40ED /* SemanticDatabase+Architecture.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1E7B92D5AC1540B56D94175 /* SemanticDatabase+Architecture.swift */; };
 		2160A77CBC30DE1DF620DA38 /* QAWebFaultTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64AEC1226F48F9DF18415C70 /* QAWebFaultTests.swift */; };
+		6E679A54D62B5796B4449227 /* QARegressionExportHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9D0A7F5F1792741B1043CCF /* QARegressionExportHostTests.swift */; };
 		698EA768F99E5859772A9DB6 /* Cocoa.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = E42C20AB8A45BCBDDF7DCBDE /* Cocoa.framework */; };
 		F00000000000000000000101 /* EditorHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000102 /* EditorHostTests.swift */; };
 		650928E0410D416BAAF02AFA /* WorkspaceAppearanceHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F4A3B5E864347E5B88C8903 /* WorkspaceAppearanceHostTests.swift */; };
@@ -1010,6 +1018,13 @@
 		83A467FF2FEC9862D7D5B972 /* markview-init.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = "markview-init.js"; sourceTree = "<group>"; };
 		83C35CD22C10D06C9DB15AA4 /* CockpitQAReview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CockpitQAReview.swift; sourceTree = "<group>"; };
 		83C8AE85C96F4CB7538464D4 /* QATriage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QATriage.swift; sourceTree = "<group>"; };
+		723D1D4D64F94457F3BFFA7C /* QARecordedAction.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QARecordedAction.swift; sourceTree = "<group>"; };
+		1D744A1E08C410B367181C84 /* QARegressionTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QARegressionTest.swift; sourceTree = "<group>"; };
+		D232BC5EEAE0EBAC6BBC1500 /* QAVisualDiff.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QAVisualDiff.swift; sourceTree = "<group>"; };
+		A13E3388E30B03A2B841A9D3 /* QARegressionExporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QARegressionExporter.swift; sourceTree = "<group>"; };
+		4379AC5441162A09A7A69672 /* QARegressionReplay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QARegressionReplay.swift; sourceTree = "<group>"; };
+		D4ED940CD32D480F427DF7F6 /* QARegressionExportModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QARegressionExportModel.swift; sourceTree = "<group>"; };
+		DF2C389DC54575124CCBFBDA /* QARegressionExportView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QARegressionExportView.swift; sourceTree = "<group>"; };
 		83D82BEDE854FFB9C40E29EC /* WindowSessionController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowSessionController.swift; sourceTree = "<group>"; };
 		8421855E8332BB08B24E2153 /* PrototypeFidelity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrototypeFidelity.swift; sourceTree = "<group>"; };
 		846A676C9FEEE0794E4C125C /* DiscussionsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscussionsView.swift; sourceTree = "<group>"; };
@@ -1380,6 +1395,7 @@
 		1C3DC7970F1547304F5EC541 /* GitHubClient+Lifecycle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "GitHubClient+Lifecycle.swift"; sourceTree = "<group>"; };
 		B1E7B92D5AC1540B56D94175 /* SemanticDatabase+Architecture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SemanticDatabase+Architecture.swift"; sourceTree = "<group>"; };
 		64AEC1226F48F9DF18415C70 /* QAWebFaultTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = QAWebFaultTests.swift; sourceTree = "<group>"; };
+		A9D0A7F5F1792741B1043CCF /* QARegressionExportHostTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = QARegressionExportHostTests.swift; sourceTree = "<group>"; };
 		E42C20AB8A45BCBDDF7DCBDE /* Cocoa.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Cocoa.framework; path = Platforms/MacOSX.platform/Developer/SDKs/MacOSX15.0.sdk/System/Library/Frameworks/Cocoa.framework; sourceTree = DEVELOPER_DIR; };
 		FDC4E2EE931C68C12939307E /* MarkViewHostedTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MarkViewHostedTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		F00000000000000000000102 /* EditorHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorHostTests.swift; sourceTree = "<group>"; };
@@ -1940,6 +1956,12 @@
 				90FCA2443C336463EAA203D9 /* QAScenarioEdit.swift */,
 				00D71797461F43394D99C212 /* QAStore.swift */,
 				83C8AE85C96F4CB7538464D4 /* QATriage.swift */,
+				723D1D4D64F94457F3BFFA7C /* QARecordedAction.swift */,
+				1D744A1E08C410B367181C84 /* QARegressionTest.swift */,
+				D232BC5EEAE0EBAC6BBC1500 /* QAVisualDiff.swift */,
+				A13E3388E30B03A2B841A9D3 /* QARegressionExporter.swift */,
+				4379AC5441162A09A7A69672 /* QARegressionReplay.swift */,
+				D4ED940CD32D480F427DF7F6 /* QARegressionExportModel.swift */,
 				D2F367DDF19DFC9F487BE4CC /* QATriageService.swift */,
 				F3352D93C2368769940952CA /* QAVideoWriter.swift */,
 				DC7A1A132DEAF268C60F70CA /* QAWebActor.swift */,
@@ -2290,6 +2312,7 @@
 				72AB51EB3ECAD81FF35625CF /* QAAPIRequestEditor.swift */,
 				20C09F7CEBCE9717896EDDD7 /* QANativePermissionsView.swift */,
 				1A5ACB41B09A7CAA9487E146 /* QARunReportViews.swift */,
+				DF2C389DC54575124CCBFBDA /* QARegressionExportView.swift */,
 				C10E4370A98A5B1B660C9C42 /* QARunViews.swift */,
 				A30641E2E975FB73B547CA90 /* QAViews.swift */,
 				30F638D998FE61AFADA97341 /* QAWebWindow.swift */,
@@ -2695,6 +2718,7 @@
 			isa = PBXGroup;
 			children = (
 				64AEC1226F48F9DF18415C70 /* QAWebFaultTests.swift */,
+				A9D0A7F5F1792741B1043CCF /* QARegressionExportHostTests.swift */,
 				F00000000000000000000102 /* EditorHostTests.swift */,
 				7F4A3B5E864347E5B88C8903 /* WorkspaceAppearanceHostTests.swift */,
 				710A68D699C341249C252BD0 /* WorkspaceStateHostTests.swift */,
@@ -3462,6 +3486,13 @@
 				DD6A29657B7E4CC7281A193B /* QAScenarioEdit.swift in Sources */,
 				0CCC032B9600AD6CB0206242 /* QAStore.swift in Sources */,
 				50D251A1681AFC25E03D6ADE /* QATriage.swift in Sources */,
+				3060E29A67F5D2A2225BF17C /* QARecordedAction.swift in Sources */,
+				391D43DDEB4B213045AE5A37 /* QARegressionTest.swift in Sources */,
+				B4696394B95438F5B8E4D146 /* QAVisualDiff.swift in Sources */,
+				AC2803956E0AB2611517C45A /* QARegressionExporter.swift in Sources */,
+				6635C5FCB23CDBB200FC86A3 /* QARegressionReplay.swift in Sources */,
+				2100512E012DCB5FCD461C8E /* QARegressionExportModel.swift in Sources */,
+				74B9180B4C9AF73C63087DBA /* QARegressionExportView.swift in Sources */,
 				ADC917FEF6129655640DB28B /* QATriageService.swift in Sources */,
 				D97476FD8AA623E1C09DEBB1 /* QAVideoWriter.swift in Sources */,
 				D9CE97A6173FC86C6BEFA7A6 /* QAViews.swift in Sources */,
@@ -3639,6 +3670,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				2160A77CBC30DE1DF620DA38 /* QAWebFaultTests.swift in Sources */,
+				6E679A54D62B5796B4449227 /* QARegressionExportHostTests.swift in Sources */,
 				F00000000000000000000101 /* EditorHostTests.swift in Sources */,
 				650928E0410D416BAAF02AFA /* WorkspaceAppearanceHostTests.swift in Sources */,
 				EEF54C9D03BF4C1BB64ABE38 /* WorkspaceStateHostTests.swift in Sources */,
@@ -3784,7 +3816,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 7.26.0;
+				CURRENT_PROJECT_VERSION = 7.27.0;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -3799,7 +3831,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MarkView/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 7.26.0;
+				MARKETING_VERSION = 7.27.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = MarkView;
@@ -3867,7 +3899,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 7.26.0;
+				CURRENT_PROJECT_VERSION = 7.27.0;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -3888,7 +3920,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MarkView/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 7.26.0;
+				MARKETING_VERSION = 7.27.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -3989,7 +4021,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 7.26.0;
+				CURRENT_PROJECT_VERSION = 7.27.0;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -4010,7 +4042,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MarkView/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 7.26.0;
+				MARKETING_VERSION = 7.27.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;

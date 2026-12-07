@@ -370,6 +370,7 @@ struct QARunReportView: View {
     let record: QARunRecord
     let onClose: () -> Void
     @State private var showUncovered = false
+    @State private var exportingFinding: QAFinding?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -392,6 +393,20 @@ struct QARunReportView: View {
             }
         }
         .background(palette.bg)
+        .sheet(item: $exportingFinding) { finding in
+            QARegressionExportSheet(
+                finding: finding,
+                run: record,
+                scenario: scenario,
+                projectRoot: archive.root,
+                bugFiler: archive.bugFiler,
+                findingFrameURL: archive.frame(of: finding, in: record),
+                onExported: { relativePath in
+                    archive.recordRegressionExport(runID: record.id, findingID: finding.id, relativePath: relativePath)
+                },
+                onClose: { exportingFinding = nil }
+            )
+        }
     }
 
     // MARK: Branches
@@ -461,7 +476,25 @@ struct QARunReportView: View {
                         Text("\(finding.severity.rawValue) · \(finding.isDefect ? "defect" : "suggestion")").uiFont(size: 10).foregroundColor(palette.textDim)
                         if !finding.detail.isEmpty { Text(finding.detail).uiFont(size: 10.5).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true) }
                         if !finding.proposal.isEmpty { Text("Better: " + finding.proposal).uiFont(size: 10.5).fixedSize(horizontal: false, vertical: true) }
-                        QAFindingTriageBar(finding: finding) { state, note in archive.mark(finding.id, state, note: note) }
+                        HStack(alignment: .center, spacing: 8) {
+                            QAFindingTriageBar(finding: finding) { state, note in archive.mark(finding.id, state, note: note) }
+                            if scenario.appKind == .web {
+                                Button {
+                                    exportingFinding = finding
+                                } label: {
+                                    Label("Save as regression test", systemImage: "testtube.2")
+                                }
+                                .controlSize(.small)
+                                .uiFont(size: 10.5)
+                                .accessibilityLabel("Save as regression test")
+                            }
+                        }
+                        if let savedPath = finding.regressionTestPath, !savedPath.isEmpty {
+                            Label("Regression test: \(savedPath)", systemImage: "checkmark.circle.fill")
+                                .uiFont(size: 10)
+                                .foregroundColor(palette.green)
+                                .textSelection(.enabled)
+                        }
                     }
                     Spacer(minLength: 0)
                 }
