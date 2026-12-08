@@ -24,10 +24,27 @@ struct DeploymentEnvironment: Codable, Identifiable, Equatable, Sendable {
     var notes = ""
     /// Databases connected to this environment (nil in files written before they existed).
     var databaseList: [DatabaseTarget]?
+    /// Optional GitHub Deployments environment name when it differs from `name` (nil in older files).
+    var githubEnvironment: String?
+    /// Optional read-only version probe used to observe which revision is serving this environment (nil in older files).
+    var versionProbe: DeploymentVersionProbe?
     /// Where in the project this was found ("`.github/workflows/deploy.yml`: host PROD_HOST").
     var evidence: [String] = []
 
     var databases: [DatabaseTarget] { databaseList ?? [] }
+
+    /// The GitHub Deployments environment name to query for this environment.
+    var effectiveGitHubEnvironment: String {
+        let explicit = (githubEnvironment ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !explicit.isEmpty { return explicit }
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmedName.isEmpty ? id : trimmedName
+    }
+
+    /// IDs of configured checks marked required for the environment's smoke-check result (DEC-003).
+    var requiredSmokeCheckIDs: [String] {
+        checks.filter(\.isRequiredSmokeCheck).map(\.id)
+    }
 
     /// `user@host`, as ssh takes it.
     var destination: String { user.isEmpty ? host : "\(user)@\(host)" }
@@ -45,6 +62,9 @@ struct DeploymentEnvironment: Codable, Identifiable, Equatable, Sendable {
             if !identityFile.isEmpty && (identityFile.hasPrefix("-") || identityFile.contains("\n")) { found.append("The key file path is not valid.") }
         }
         if kind == .cloud && provider.isEmpty { found.append("A cloud environment needs a provider.") }
+        if let probe = versionProbe, probe.isConfigured {
+            found.append(contentsOf: probe.problems)
+        }
         return found
     }
 
@@ -96,6 +116,78 @@ struct DeploymentCheck: Codable, Identifiable, Equatable, Sendable {
     var target: String = ""
     /// http: the status codes that count (`200`, `2xx`; empty = any 2xx or 3xx); command: text the output must hold.
     var expect = ""
+    /// Whether this check is required for the environment's smoke-check result (DEC-003; nil in older files = false).
+    var requiredForSmoke: Bool?
+
+    var isRequiredSmokeCheck: Bool {
+        get { requiredForSmoke ?? false }
+        set { requiredForSmoke = newValue ? true : nil }
+    }
+}
+
+/// Configurable read-only version probe used to observe which revision is serving an environment (REQ-001 AC #2).
+struct DeploymentVersionProbe: Codable, Equatable, Sendable {
+    enum Kind: String, Codable, CaseIterable, Sendable {
+        case http
+        case command
+
+        var displayTitle: String {
+            switch self {
+            case .http: return "HTTP GET"
+            case .command: return "Read-only command"
+            }
+        }
+    }
+
+    var kind: Kind = .http
+    /// http: GET URL (e.g. https://staging.example.com/version); command: a read-only shell command.
+    var target: String = ""
+    /// Optional dot-separated JSON key path (e.g. "revision" or "build.sha"); empty reads plain text or common JSON fields.
+    var jsonPath: String = ""
+    /// http: optional HTTP response header name (e.g. "X-App-Revision") to read instead of the body.
+    var header: String = ""
+    /// Optional regular expression (capture group 1 or whole match) to extract the revision string.
+    var pattern: String = ""
+
+    var isConfigured: Bool {
+        !target.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// Syntax and safety validation for a configured probe. Command read-only policy is enforced at execution time
+    /// so non-read-only commands never run unattended.
+    var problems: [String] {
+        guard isConfigured else { return [] }
+        var found: [String] = []
+        let trimmedTarget = target.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedTarget.contains("\n") || trimmedTarget.contains("\r") || trimmedTarget.contains("\0") {
+            found.append("The version probe target cannot contain line breaks.")
+        }
+        if header.contains("\n") || header.contains("\r") || header.contains("\0") {
+            found.append("The version probe header name is not valid.")
+        }
+        if jsonPath.contains("\n") || jsonPath.contains("\r") || jsonPath.contains("\0") {
+            found.append("The version probe JSON path is not valid.")
+        }
+        if kind == .http {
+            if trimmedTarget.hasPrefix("-") {
+                found.append("The version probe URL is not valid.")
+            } else if let url = URL(string: trimmedTarget),
+                      let scheme = url.scheme?.lowercased(),
+                      (scheme == "http" || scheme == "https"),
+                      let host = url.host, !host.isEmpty {
+                // Valid HTTP(S) URL.
+            } else {
+                found.append("An HTTP version probe needs an http:// or https:// URL.")
+            }
+        }
+        let trimmedPattern = pattern.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedPattern.isEmpty {
+            if (try? NSRegularExpression(pattern: trimmedPattern)) == nil {
+                found.append("The version probe regular expression is not valid.")
+            }
+        }
+        return found
+    }
 }
 
 struct LogSource: Codable, Identifiable, Equatable, Sendable {

@@ -142,6 +142,10 @@ struct CockpitManagedState: Codable, Equatable {
     var worktreePath: String? = nil
     var observedBranch: String? = nil
     var observedHead: String? = nil
+    /// Qualifying environment verification evidence attached to the release criterion (DEC-002).
+    var environmentVerification: CockpitEnvironmentVerificationEvidence? = nil
+    /// The delivery revision (PR merge commit, PR head, or branch HEAD) last observed by delivery probing.
+    var observedDeliveryRevision: String? = nil
 
     /// The processes step `step` left behind when it ended. They replace the recorded ones, except those of the other members of its
     /// group (`group`), which ended or end on their own.
@@ -222,6 +226,18 @@ struct CockpitDeliveryEvidence: Equatable, Sendable {
     var release: String?
     /// The filesystem path of the checkout/worktree that was actually probed (REQ-004).
     var checkoutPath: String? = nil
+    /// Qualifying environment verification evidence for the run's target environment and delivery revision (DEC-002).
+    var environmentVerification: CockpitEnvironmentVerificationEvidence? = nil
+
+    /// The revision delivered by this branch: PR merge commit when merged, else PR head SHA, else checkout HEAD.
+    var deliveryRevision: String? {
+        for candidate in [pullRequest?.mergeCommit, pullRequest?.headSHA, head] {
+            if let value = candidate?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty {
+                return value
+            }
+        }
+        return nil
+    }
 
     static let unknown = CockpitDeliveryEvidence()
 }
@@ -396,8 +412,9 @@ enum CockpitManagedRun {
             guard let pr = delivery.pullRequest, pr.state == "MERGED" else { return .unsupported }
             return .supported("Pull request #\(pr.number) is merged" + (pr.mergeCommit.map { " as \(String($0.prefix(9)))." } ?? "."))
         case .release:
-            if let tag = delivery.release { return .supported("Release \(tag) contains the merged work.") }
-            return passed ? .supported("Passed in this run.") : .unsupported
+            let envSuffix = delivery.environmentVerification.map { " " + $0.summary } ?? ""
+            if let tag = delivery.release { return .supported("Release \(tag) contains the merged work.\(envSuffix)") }
+            return passed ? .supported("Passed in this run.\(envSuffix)") : .unsupported
         }
     }
 
@@ -423,6 +440,7 @@ enum CockpitManagedRun {
         var stepID: UUID
         var title: String
         var state: State
+        var environmentVerification: CockpitEnvironmentVerificationEvidence? = nil
         var id: UUID { stepID }
     }
 
@@ -430,6 +448,13 @@ enum CockpitManagedRun {
     static func deliveryStatus(_ run: CockpitRun) -> [DeliveryLine] {
         guard let feature = run.plan.feature else { return [] }
         let managed = run.managed ?? CockpitManagedState()
+        let qualifiedEnvVerification: CockpitEnvironmentVerificationEvidence? = {
+            guard let ev = managed.environmentVerification,
+                  ev.applies(toTarget: run.plan.controls.deployment, deliveryRevision: managed.observedDeliveryRevision) else {
+                return nil
+            }
+            return ev
+        }()
         return run.plan.steps.enumerated().compactMap { index, step in
             guard (step.kind ?? .work).isDelivery, step.kind != .final else { return nil }
             let record = run.steps.indices.contains(index) ? run.steps[index] : nil
@@ -442,8 +467,31 @@ enum CockpitManagedRun {
             else if record?.status == .failed || record?.status == .interrupted {
                 state = .blocked(CockpitText.firstLine(record?.detail ?? "").isEmpty ? "Interrupted." : CockpitText.firstLine(record?.detail ?? ""))
             } else { state = .pending }
-            return DeliveryLine(stepID: step.id, title: step.title, state: state)
+            return DeliveryLine(
+                stepID: step.id,
+                title: step.title,
+                state: state,
+                environmentVerification: step.kind == .release ? qualifiedEnvVerification : nil
+            )
         }
+    }
+
+    /// Applies newly probed delivery observations to `state`, replacing any stale environment verification evidence.
+    static func applyObservedDelivery(_ delivery: CockpitDeliveryEvidence, to state: inout CockpitManagedState) {
+        if let path = delivery.checkoutPath, !path.isEmpty { state.worktreePath = path }
+        if let branch = delivery.currentBranch, !branch.isEmpty { state.observedBranch = branch }
+        if let head = delivery.head, !head.isEmpty { state.observedHead = head }
+        state.observedDeliveryRevision = delivery.deliveryRevision
+        state.environmentVerification = delivery.environmentVerification
+    }
+
+    /// True when newly probed delivery observations differ from what is already stored in `previous`.
+    static func observedDeliveryChanged(from previous: CockpitManagedState?, to delivery: CockpitDeliveryEvidence) -> Bool {
+        previous?.worktreePath != delivery.checkoutPath
+            || previous?.observedBranch != delivery.currentBranch
+            || previous?.observedHead != delivery.head
+            || previous?.observedDeliveryRevision != delivery.deliveryRevision
+            || previous?.environmentVerification != delivery.environmentVerification
     }
 
     /// A managed run reports success only when the stated criteria are met and every mandatory and required delivery action is done.

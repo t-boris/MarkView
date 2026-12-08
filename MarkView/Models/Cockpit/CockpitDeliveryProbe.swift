@@ -83,7 +83,14 @@ enum CockpitDeliveryProbe {
         return head.status == 0 && !value.isEmpty ? value : nil
     }
 
-    static func probe(root: URL, branch: String, worktreePath: String? = nil) async -> CockpitDeliveryEvidence {
+    static func probe(
+        root: URL,
+        branch: String,
+        worktreePath: String? = nil,
+        targetEnvironment: String? = nil,
+        observations: [EnvironmentVerificationObservation]? = nil,
+        currentExpectedRevisions: [String: String?]? = nil
+    ) async -> CockpitDeliveryEvidence {
         let checkout = await resolveCheckout(root: root, branch: branch, approvedWorktreePath: worktreePath)
         var evidence = CockpitDeliveryEvidence()
         evidence.checkoutPath = checkout.path
@@ -94,15 +101,97 @@ enum CockpitDeliveryProbe {
         evidence.branchExists = exists.status == 0
         let listed = await GitHubClient.execute(["pr", "list", "--head", branch, "--state", "all", "--limit", "5",
                                                  "--json", "number,url,state,headRefOid,mergeCommit,statusCheckRollup"], in: checkout, timeout: 30)
-        guard listed.status == 0 else { return evidence }
-        evidence.github = true
-        guard let pr = pullRequest(fromJSON: listed.stdout) else { return evidence }
-        evidence.pullRequest = pr.pullRequest
-        evidence.checks = pr.checks
-        if let merge = pr.pullRequest.mergeCommit, pr.pullRequest.state == "MERGED" {
-            evidence.release = await release(containing: merge, root: checkout)
+        if listed.status == 0 {
+            evidence.github = true
+            if let pr = pullRequest(fromJSON: listed.stdout) {
+                evidence.pullRequest = pr.pullRequest
+                evidence.checks = pr.checks
+                if let merge = pr.pullRequest.mergeCommit, pr.pullRequest.state == "MERGED" {
+                    evidence.release = await release(containing: merge, root: checkout)
+                }
+            }
+        }
+        if let target = targetEnvironment, !CockpitStepPolicy.isDeploymentDisabled(target) {
+            let allObservations = observations ?? Array(DeploymentVerificationStore.load(root: root).values)
+            let matching = CockpitEnvironmentVerificationEvidence.latestObservationsPerEnvironment(from: allObservations, matching: target)
+            if !matching.isEmpty {
+                let expectedOverrides: [String: String?]
+                if let supplied = currentExpectedRevisions {
+                    expectedOverrides = supplied
+                } else {
+                    expectedOverrides = await fetchCurrentExpectedRevisions(
+                        for: matching,
+                        in: checkout,
+                        targetEnvironment: target,
+                        deliveryRevision: evidence.deliveryRevision
+                    )
+                }
+                evidence.environmentVerification = resolveEnvironmentVerification(
+                    observations: allObservations,
+                    currentExpectedRevisions: expectedOverrides,
+                    targetEnvironment: target,
+                    deliveryRevision: evidence.deliveryRevision
+                )
+            }
         }
         return evidence
+    }
+
+    /// Pure selector for qualifying environment verification evidence, exposed for deterministic unit testing.
+    static func resolveEnvironmentVerification(
+        observations: [EnvironmentVerificationObservation],
+        currentExpectedRevisions: [String: String?]?,
+        targetEnvironment: String?,
+        deliveryRevision: String?
+    ) -> CockpitEnvironmentVerificationEvidence? {
+        CockpitEnvironmentVerificationEvidence.selectQualifying(
+            from: observations,
+            currentExpectedRevisions: currentExpectedRevisions,
+            targetEnvironment: targetEnvironment,
+            deliveryRevision: deliveryRevision
+        )
+    }
+
+    /// Queries the live latest GitHub deployment revision for locally qualifying observations so a newly registered
+    /// deployment supersedes any earlier Pass observation (REQ-001 AC #20). Fails closed (`nil`) when none or unavailable.
+    private static func fetchCurrentExpectedRevisions(
+        for observations: [EnvironmentVerificationObservation],
+        in checkout: URL,
+        targetEnvironment: String,
+        deliveryRevision: String?
+    ) async -> [String: String?] {
+        var overrides: [String: String?] = [:]
+        var fetchedByGitHubEnv: [String: String?] = [:]
+        for obs in observations {
+            guard CockpitEnvironmentVerificationEvidence.qualifying(
+                observation: obs,
+                currentExpectedRevision: obs.expectedRevision,
+                targetEnvironment: targetEnvironment,
+                deliveryRevision: deliveryRevision
+            ) != nil else {
+                overrides.updateValue(nil, forKey: obs.environmentID)
+                continue
+            }
+            let ghEnv = obs.githubEnvironment.trimmingCharacters(in: .whitespacesAndNewlines)
+            let cacheKey = ghEnv.lowercased()
+            let resolvedSHA: String?
+            if let cached = fetchedByGitHubEnv[cacheKey] {
+                resolvedSHA = cached
+            } else if ghEnv.isEmpty {
+                resolvedSHA = nil
+                fetchedByGitHubEnv.updateValue(nil, forKey: cacheKey)
+            } else {
+                switch await GitHubDeploymentResolver.fetchLatest(in: checkout, environment: ghEnv) {
+                case .found(let dep):
+                    resolvedSHA = dep.sha
+                case .none, .unavailable:
+                    resolvedSHA = nil
+                }
+                fetchedByGitHubEnv.updateValue(resolvedSHA, forKey: cacheKey)
+            }
+            overrides.updateValue(resolvedSHA, forKey: obs.environmentID)
+        }
+        return overrides
     }
 
     /// The newest pull request of `gh pr list --json number,url,state,headRefOid,mergeCommit,statusCheckRollup`, with the state of its

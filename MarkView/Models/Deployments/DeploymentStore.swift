@@ -52,6 +52,17 @@ enum DeploymentRunOutcome {
     }
 }
 
+/// Builds the command executor for an environment (injected for deterministic verification tests).
+protocol DeploymentExecutorFactory: Sendable {
+    func make(for env: DeploymentEnvironment, projectRoot: URL?) -> DeploymentExecutor
+}
+
+struct DefaultDeploymentExecutorFactory: DeploymentExecutorFactory {
+    func make(for env: DeploymentEnvironment, projectRoot: URL?) -> DeploymentExecutor {
+        DeploymentExecutors.make(for: env, projectRoot: projectRoot)
+    }
+}
+
 /// The environments of a project and what is known about them. One per window; the file is
 /// `.dde/deployments.json` (no secrets), the commands that ran are noted in `.dde/deployments-log.jsonl`.
 @MainActor
@@ -68,6 +79,7 @@ final class DeploymentStore: ObservableObject {
         var history: [Sample] = []
         var updated: Date?
         var note: String?
+        var verification: EnvironmentVerificationObservation?
     }
 
     /// What a cloud place runs, as a list of things with a state (see `CloudServices`).
@@ -116,6 +128,14 @@ final class DeploymentStore: ObservableObject {
     /// opening another folder cancels them (`AR-19`).
     let tasks = TaskBag()
     private var queue: [DeploymentApproval] = []
+    private let executorFactory: any DeploymentExecutorFactory
+    private let githubDeployments: any GitHubDeploymentFetching
+
+    init(executorFactory: any DeploymentExecutorFactory = DefaultDeploymentExecutorFactory(),
+         githubDeployments: any GitHubDeploymentFetching = GitHubCLIDeploymentFetcher()) {
+        self.executorFactory = executorFactory
+        self.githubDeployments = githubDeployments
+    }
 
     // MARK: Files
 
@@ -140,12 +160,34 @@ final class DeploymentStore: ObservableObject {
         guard let decoded = result.value else { return }
         environments = decoded.environments
         selected = environments.first?.id
+        if let url {
+            let persisted = DeploymentVerificationStore.load(root: url)
+            for env in environments {
+                if let observation = persisted[env.id] {
+                    states[env.id] = State(phase: .idle, verification: observation.reevaluatingSmokeChecks(for: env))
+                }
+            }
+        }
     }
 
     private func save() {
         guard let file else { return }
         do { try Self.fileStore.save(DeploymentsFile(environments: environments), to: file) }
         catch { lastError = "Could not save the environments: \(error.localizedDescription)" }
+    }
+
+    private func persistVerifications() {
+        guard let root else { return }
+        var map: [String: EnvironmentVerificationObservation] = [:]
+        for (id, state) in states {
+            if let verification = state.verification {
+                map[id] = verification
+            }
+        }
+        if map.isEmpty && !FileManager.default.fileExists(atPath: DeploymentVerificationStore.fileURL(root: root).path) {
+            return
+        }
+        DeploymentVerificationStore.save(map, root: root)
     }
 
     private func loadLog() {
@@ -179,6 +221,24 @@ final class DeploymentStore: ObservableObject {
         guard let index = environments.firstIndex(where: { $0.id == env.id }) else { return }
         environments[index] = env
         save()
+        if var state = states[env.id], let current = state.verification {
+            state.verification = current.reevaluatingSmokeChecks(for: env)
+            states[env.id] = state
+            persistVerifications()
+        }
+    }
+
+    func setSmokeCheckRequired(environmentID: String, checkID: String, required: Bool) {
+        guard let envIndex = environments.firstIndex(where: { $0.id == environmentID }),
+              let checkIndex = environments[envIndex].checks.firstIndex(where: { $0.id == checkID }) else { return }
+        environments[envIndex].checks[checkIndex].isRequiredSmokeCheck = required
+        let updatedEnv = environments[envIndex]
+        save()
+        if var state = states[environmentID], let current = state.verification {
+            state.verification = current.reevaluatingSmokeChecks(for: updatedEnv)
+            states[environmentID] = state
+            persistVerifications()
+        }
     }
 
     func remove(_ id: String) {
@@ -188,6 +248,7 @@ final class DeploymentStore: ObservableObject {
         databaseStates = databaseStates.filter { !$0.key.hasPrefix(id + "|") }
         if selected == id { selected = environments.first?.id }
         save()
+        persistVerifications()
     }
 
     /// Replace the whole list (an assistant proposed environments and the person accepted them).
@@ -221,7 +282,9 @@ final class DeploymentStore: ObservableObject {
 
     // MARK: Looking
 
-    func executor(for env: DeploymentEnvironment) -> DeploymentExecutor { DeploymentExecutors.make(for: env, projectRoot: root) }
+    func executor(for env: DeploymentEnvironment) -> DeploymentExecutor {
+        executorFactory.make(for: env, projectRoot: root)
+    }
 
     /// Looks at every environment; a look still running at one is replaced by the new one.
     func refreshAll() {
@@ -278,8 +341,38 @@ final class DeploymentStore: ObservableObject {
         }
         // The window closed or the folder changed while the machine was being asked: the answer is of no one now.
         guard !Task.isCancelled else { return }
-        result.updated = Date()
+
+        // Collect check results strictly from THIS observation (never carry over earlier observations).
+        let currentCheckResults = result.snapshot?.checks.map(ObservedCheckResult.init) ?? []
+
+        let probeOutcome: VersionProbeOutcome
+        if env.kind == .ssh, let problem = result.problem, env.versionProbe?.isConfigured == true {
+            probeOutcome = .unavailable(reason: problem.message)
+        } else {
+            probeOutcome = await VersionProbeRunner.run(probe: env.versionProbe, executor: exec)
+        }
+        guard !Task.isCancelled else { return }
+
+        let resolution: GitHubDeploymentResolution
+        if let root {
+            resolution = await githubDeployments.fetchLatest(in: root, environment: env.effectiveGitHubEnvironment)
+        } else {
+            resolution = .unavailable(reason: "No project folder open.")
+        }
+        guard !Task.isCancelled, let latestEnv = environment(id) else { return }
+
+        let observedAt = Date()
+        let observation = EnvironmentVerificationObservation.make(
+            environment: latestEnv,
+            resolution: resolution,
+            probeOutcome: probeOutcome,
+            currentCheckResults: currentCheckResults,
+            observedAt: observedAt
+        )
+        result.verification = observation
+        result.updated = observation.observedAt
         states[id] = result
+        persistVerifications()
     }
 
     /// The things a cloud place runs: the provider's own list commands (read-only, JSON), then a reachability look at the
@@ -506,6 +599,11 @@ final class DeploymentStore: ObservableObject {
                     for container in snap.containers { lines.append("  container \(container.name): \(container.status)") }
                 }
                 for check in state.snapshot?.checks ?? [] { lines.append("  check \(check.id): \(check.status.rawValue)\(check.detail.isEmpty ? "" : " (\(check.detail))")") }
+                if let verification = state.verification {
+                    lines.append("  expected revision: \(verification.expectedRevision.map(DeploymentRevision.short) ?? "unknown") (GitHub status: \(verification.deploymentStatus.displayTitle))")
+                    lines.append("  observed running revision: \(verification.observedRevision.map(DeploymentRevision.short) ?? "unknown") (\(verification.comparison.displayTitle))")
+                    lines.append("  smoke check: \(verification.smokeCheckResult.rawValue) at \(verification.observedAt.formatted(date: .omitted, time: .standard))")
+                }
                 if let updated = state.updated { lines.append("  looked at \(updated.formatted(date: .omitted, time: .standard))") }
             } else { lines.append("  not looked at yet") }
             lines += databaseReport(for: env)

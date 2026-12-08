@@ -319,6 +319,24 @@ struct CockpitDeliveryCard: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(line.title).uiFont(size: 12)
                         Text(text(line.state)).uiFont(size: 11).foregroundColor(palette.textDim).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                        if let envEvidence = line.environmentVerification {
+                            HStack(alignment: .top, spacing: 5) {
+                                Image(systemName: "checkmark.shield.fill")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundColor(palette.green)
+                                    .padding(.top, 2)
+                                Text("Environment verified: \(envEvidence.displayEnvironment) serving \(DeploymentRevision.short(envEvidence.observedRevision)) · Smoke check: \(envEvidence.smokeCheckResult.rawValue) · \(envEvidence.observedAt.formatted(date: .abbreviated, time: .standard))")
+                                    .uiFont(size: 11)
+                                    .foregroundColor(palette.green)
+                                    .textSelection(.enabled)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 4)
+                            .background(RoundedRectangle(cornerRadius: 5).fill(palette.green.opacity(0.12)))
+                            .overlay(RoundedRectangle(cornerRadius: 5).stroke(palette.green.opacity(0.3), lineWidth: 1))
+                            .padding(.top, 2)
+                        }
                     }
                 }
             }
