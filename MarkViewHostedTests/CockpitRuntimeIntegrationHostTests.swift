@@ -478,6 +478,920 @@ final class CockpitRuntimeIntegrationHostTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(seconds, 2.0, "the slow member's time counts")
         XCTAssertLessThan(seconds, 3.0, "the group counts by the clock, not as 2 s + 1.2 s")
     }
+
+    /// Exercises the packaged Go Temporal runtime with `CockpitExecution`, `CockpitRunStore`, `CockpitRecoveryPlanner`,
+    /// and `CockpitCompletionVerifier` across four end-to-end unattended continuation scenarios:
+    /// 1) 3-attempt fallback B with fresh evidence vs. skipped B without new evidence (AC 1 & AC 2, DEC-039),
+    /// 2) negated-auth lint repair vs. immediate pause on real auth challenge (AC 3 & AC 4),
+    /// 3) post-final-verification read-only evidence gathering and recheck in the same run (AC 5 & AC 6, DEC-038),
+    /// 4) post-final-verification owner-gated write approval and same-run replan preserving history (AC 7 & AC 8, DEC-038).
+    @MainActor func testUnattendedRecoveryAuthRoutingAndFinalVerificationContinuation() async throws {
+        #if arch(arm64)
+        let architecture = "arm64"
+        #else
+        let architecture = "amd64"
+        #endif
+        let path = ProcessInfo.processInfo.environment["MARKVIEW_TEST_RUNTIME"]
+            ?? Bundle.main.resourceURL?.appendingPathComponent("Cockpit/" + architecture).path
+        let runtime = try XCTUnwrap(path, "The packaged runtime path is unavailable")
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("cockpit-unattended-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        defer { if AgentProcesses.count == 0 { try? FileManager.default.removeItem(at: root) } }
+
+        let service = CockpitService(root: root, bundled: URL(fileURLWithPath: runtime))
+        var activeExecutions: [CockpitExecution] = []
+        defer {
+            for execution in activeExecutions { execution.shutdown(appClosing: false) }
+            service.stop()
+        }
+
+        // MARK: Scenario 1 — Three-attempt fallback B with fresh evidence vs. skipped B without new evidence (AC 1 & AC 2, DEC-039)
+        do {
+            let primary = "Restart local proxy on port 8080"
+            let altA = "Switch to fallback staging port 9090"
+            let altB = "Clear stale build cache and rebuild artifacts"
+            let prereq = CockpitStep(
+                title: "Start local proxy",
+                agent: "Codex",
+                assignment: "Verify local proxy on port 8080",
+                completionCondition: "Proxy responds",
+                isPrerequisite: true,
+                recovery: CockpitStepRecovery(assignment: primary, maxAttempts: 3, alternateAssignments: [altA, altB])
+            )
+            let verify = CockpitStep(
+                title: "Verify",
+                agent: "Codex",
+                assignment: "Verify service health",
+                completionCondition: "Service healthy"
+            )
+            let plan = CockpitPlan(
+                goal: "Verify service health",
+                controls: CockpitControls(),
+                scenarios: [],
+                steps: [prereq, verify],
+                successCriteria: ["Service healthy"],
+                unavailableOutcomes: [],
+                alternatives: [],
+                productionQA: nil
+            )
+            let approval = try XCTUnwrap(CockpitApproval(plan: plan, productionConfirmed: false))
+            let prereqID = prereq.id.uuidString
+            let verifyID = verify.id.uuidString
+
+            // Run 1: new evidence supports A and then B -> 3 recovery attempts -> recheck passes -> verified unattended completion.
+            let run1Events = Events()
+            let run1Holder = ManagedHolder()
+            let run1 = CockpitExecution(root: root, service: service) { task in
+                await run1Events.add(task)
+                if let attempt = task.recoveryAttempt {
+                    await MainActor.run {
+                        run1Holder.execution?.recordTriedRemedy(task.step.assignment, forStep: task.step.id)
+                    }
+                    switch attempt {
+                    case 1:
+                        let reply = CockpitHostReply(
+                            result: CockpitHostResult(passed: false, detail: "Proxy restart failed; staging port 9090 ready", build: ""),
+                            error: ""
+                        )
+                        return await MainActor.run {
+                            guard let exec = run1Holder.execution else { return reply }
+                            return UnattendedRuntimeFixture.routePrerequisiteFailure(reply: reply, task: task, execution: exec).reply
+                        }
+                    case 2:
+                        let reply = CockpitHostReply(
+                            result: CockpitHostResult(passed: false, detail: "Staging port 9090 returned stale build cache checksum mismatch", build: ""),
+                            error: ""
+                        )
+                        return await MainActor.run {
+                            guard let exec = run1Holder.execution else { return reply }
+                            return UnattendedRuntimeFixture.routePrerequisiteFailure(reply: reply, task: task, execution: exec).reply
+                        }
+                    default:
+                        return CockpitHostReply(
+                            result: CockpitHostResult(passed: true, detail: "Cleared stale build cache and rebuilt artifacts", build: ""),
+                            error: ""
+                        )
+                    }
+                }
+                if task.step.id == prereqID {
+                    let recoveredByB = task.priorResults.contains {
+                        $0.stepID == prereqID && $0.result.recoveryAttempt == 3 && $0.result.passed
+                    }
+                    if !recoveredByB {
+                        let reply = CockpitHostReply(
+                            result: CockpitHostResult(passed: false, detail: "Port 8080 connection refused", build: ""),
+                            error: ""
+                        )
+                        return await MainActor.run {
+                            guard let exec = run1Holder.execution else { return reply }
+                            return UnattendedRuntimeFixture.routePrerequisiteFailure(reply: reply, task: task, execution: exec).reply
+                        }
+                    }
+                    return CockpitHostReply(
+                        result: CockpitHostResult(passed: true, detail: "Proxy healthy on port 8080", build: "p-ok"),
+                        error: ""
+                    )
+                }
+                return CockpitHostReply(
+                    result: CockpitHostResult(
+                        passed: true,
+                        detail: "Service healthy",
+                        build: "v-ok",
+                        progress: UnattendedRuntimeFixture.criterionProgress(criterion: "Service healthy", evidence: "Health check returned 200 OK")
+                    ),
+                    error: ""
+                )
+            }
+            run1Holder.execution = run1
+            activeExecutions.append(run1)
+            try await run1.start(plan: plan, approval: approval, step: 0)
+            try await UnattendedRuntimeFixture.waitUntil { run1.state?.status == "finished" && !run1.isActive }
+
+            let tasks1 = await run1Events.tasks
+            XCTAssertEqual(run1.state?.status, "finished")
+            XCTAssertEqual(tasks1.count, 6, "expected [prereq, recover:1:Primary, recover:2:A, recover:3:B, prereq, final]")
+            if tasks1.count == 6 {
+                XCTAssertEqual(tasks1[0].step.id, prereqID)
+                XCTAssertNil(tasks1[0].recoveryAttempt)
+                XCTAssertEqual(tasks1[1].step.id, prereqID)
+                XCTAssertEqual(tasks1[1].recoveryAttempt, 1)
+                XCTAssertEqual(tasks1[1].step.assignment, primary)
+                XCTAssertEqual(tasks1[2].step.id, prereqID)
+                XCTAssertEqual(tasks1[2].recoveryAttempt, 2)
+                XCTAssertEqual(tasks1[2].step.assignment, altA)
+                XCTAssertEqual(tasks1[3].step.id, prereqID)
+                XCTAssertEqual(tasks1[3].recoveryAttempt, 3)
+                XCTAssertEqual(tasks1[3].step.assignment, altB)
+                XCTAssertEqual(tasks1[4].step.id, prereqID)
+                XCTAssertNil(tasks1[4].recoveryAttempt)
+                XCTAssertEqual(tasks1[5].step.id, verifyID)
+                XCTAssertNil(tasks1[5].recoveryAttempt)
+                XCTAssertEqual(tasks1[5].isFinalStep, true)
+            }
+            XCTAssertEqual(tasks1.filter { $0.step.assignment == altB }.count, 1, "fallback B must run exactly once")
+            let saved1 = try CockpitRunStore.load(try XCTUnwrap(run1.runID), root: root)
+            XCTAssertEqual(saved1.status, .finished)
+            XCTAssertEqual(saved1.completionVerdict.status, .succeeded)
+            XCTAssertTrue(CockpitReliabilityMetrics.summarize(saved1).isVerifiedUnattendedCompletion)
+
+            // Run 2: no new evidence supports B after A fails -> diagnose pauses for owner without attempting B.
+            let run2Events = Events()
+            let run2Decisions = DecisionLog()
+            let run2Holder = ManagedHolder()
+            let run2 = CockpitExecution(root: root, service: service) { task in
+                await run2Events.add(task)
+                if let attempt = task.recoveryAttempt {
+                    await MainActor.run {
+                        run2Holder.execution?.recordTriedRemedy(task.step.assignment, forStep: task.step.id)
+                    }
+                    let detail = attempt == 1
+                        ? "Proxy restart failed; staging port 9090 ready"
+                        : "Staging port 9090 timed out with no new diagnostics"
+                    let reply = CockpitHostReply(result: CockpitHostResult(passed: false, detail: detail, build: ""), error: "")
+                    let routed = await MainActor.run {
+                        guard let exec = run2Holder.execution else { return RoutedPrerequisiteResult(reply: reply, decision: nil) }
+                        return UnattendedRuntimeFixture.routePrerequisiteFailure(reply: reply, task: task, execution: exec)
+                    }
+                    if let decision = routed.decision { await run2Decisions.addRecovery(decision) }
+                    return routed.reply
+                }
+                let reply = CockpitHostReply(
+                    result: CockpitHostResult(passed: false, detail: "Port 8080 connection refused", build: ""),
+                    error: ""
+                )
+                let routed = await MainActor.run {
+                    guard let exec = run2Holder.execution else { return RoutedPrerequisiteResult(reply: reply, decision: nil) }
+                    return UnattendedRuntimeFixture.routePrerequisiteFailure(reply: reply, task: task, execution: exec)
+                }
+                if let decision = routed.decision { await run2Decisions.addRecovery(decision) }
+                return routed.reply
+            }
+            run2Holder.execution = run2
+            activeExecutions.append(run2)
+            try await run2.start(plan: plan, approval: approval, step: 0)
+            try await UnattendedRuntimeFixture.waitUntil { run2.state?.status == "paused" && run2.record?.status == .paused }
+
+            let tasks2 = await run2Events.tasks
+            let decisions2 = await run2Decisions.recoveries
+            XCTAssertEqual(run2.state?.status, "paused")
+            XCTAssertEqual(tasks2.count, 3, "expected [prereq, recover:1:Primary, recover:2:A] without attempting B")
+            if tasks2.count == 3 {
+                XCTAssertEqual(tasks2[0].step.id, prereqID)
+                XCTAssertNil(tasks2[0].recoveryAttempt)
+                XCTAssertEqual(tasks2[1].recoveryAttempt, 1)
+                XCTAssertEqual(tasks2[1].step.assignment, primary)
+                XCTAssertEqual(tasks2[2].recoveryAttempt, 2)
+                XCTAssertEqual(tasks2[2].step.assignment, altA)
+            }
+            XCTAssertFalse(tasks2.contains { $0.step.assignment == altB }, "fallback B must not run without fresh supporting evidence")
+            if case .pauseForOwner = decisions2.last {
+                // Expected pauseForOwner when no fresh evidence supports B.
+            } else {
+                XCTFail("expected diagnose to return .pauseForOwner after A failed without fresh evidence, got \(String(describing: decisions2.last))")
+            }
+            try await UnattendedRuntimeFixture.stopPaused(run2)
+        }
+
+        // MARK: Scenario 2 — Negated-auth lint failure stays on repair path vs. real auth challenge pauses immediately (AC 3 & AC 4)
+        do {
+            var ciControls = CockpitControls()
+            ciControls.fixBugs = true
+            let ciStep = CockpitStep(
+                title: "Check PR CI",
+                agent: "Codex",
+                assignment: "Verify pull request CI checks",
+                completionCondition: "All CI checks green",
+                isPrerequisite: true,
+                kind: .checks,
+                recovery: .ciRepair(branch: "feat/demo")
+            )
+            let finalStep = CockpitStep(
+                title: "Verify CI",
+                agent: "Codex",
+                assignment: "Confirm CI checks are green",
+                completionCondition: "CI green"
+            )
+            let ciPlan = CockpitPlan(
+                goal: "Keep PR CI green",
+                controls: ciControls,
+                scenarios: [],
+                steps: [ciStep, finalStep],
+                successCriteria: ["CI green"],
+                unavailableOutcomes: [],
+                alternatives: [],
+                productionQA: nil
+            )
+            let ciApproval = try XCTUnwrap(CockpitApproval(plan: ciPlan, productionConfirmed: false))
+            let ciStepID = ciStep.id.uuidString
+            let finalStepID = finalStep.id.uuidString
+
+            // Run A: "No credentials are required. The lint check failed." stays on repair path and finishes verified unattended.
+            let runAEvents = Events()
+            let runADecisions = DecisionLog()
+            let runAHolder = ManagedHolder()
+            let runA = CockpitExecution(root: root, service: service) { task in
+                await runAEvents.add(task)
+                if task.recoveryAttempt != nil {
+                    await MainActor.run {
+                        runAHolder.execution?.recordTriedRemedy(task.step.assignment, forStep: task.step.id)
+                    }
+                    return CockpitHostReply(
+                        result: CockpitHostResult(passed: true, detail: "Fixed lint violations on feat/demo and pushed", build: "ci-fix"),
+                        error: ""
+                    )
+                }
+                if task.step.id == ciStepID {
+                    let repaired = task.priorResults.contains {
+                        $0.stepID == ciStepID && $0.result.recoveryAttempt == 1 && $0.result.passed
+                    }
+                    if !repaired {
+                        let reply = CockpitHostReply(
+                            result: CockpitHostResult(
+                                passed: false,
+                                detail: "No credentials are required. The lint check failed.",
+                                build: "",
+                                failureCause: .lintFailure
+                            ),
+                            error: ""
+                        )
+                        let routed = await MainActor.run {
+                            guard let exec = runAHolder.execution else { return RoutedPrerequisiteResult(reply: reply, decision: nil) }
+                            return UnattendedRuntimeFixture.routePrerequisiteFailure(reply: reply, task: task, execution: exec)
+                        }
+                        if let decision = routed.decision { await runADecisions.addRecovery(decision) }
+                        return routed.reply
+                    }
+                    return CockpitHostReply(
+                        result: CockpitHostResult(passed: true, detail: "All CI checks passed", build: "ci-green"),
+                        error: ""
+                    )
+                }
+                return CockpitHostReply(
+                    result: CockpitHostResult(
+                        passed: true,
+                        detail: "CI green",
+                        build: "ci-verified",
+                        progress: UnattendedRuntimeFixture.criterionProgress(criterion: "CI green", evidence: "All GitHub Actions checks green")
+                    ),
+                    error: ""
+                )
+            }
+            runAHolder.execution = runA
+            activeExecutions.append(runA)
+            try await runA.start(plan: ciPlan, approval: ciApproval, step: 0)
+            try await UnattendedRuntimeFixture.waitUntil { runA.state?.status == "finished" && !runA.isActive }
+
+            let tasksA = await runAEvents.tasks
+            let decisionsA = await runADecisions.recoveries
+            XCTAssertEqual(runA.state?.status, "finished")
+            XCTAssertEqual(tasksA.count, 4, "expected [ciStep, recover:1, ciStep, final]")
+            if tasksA.count == 4 {
+                XCTAssertEqual(tasksA[0].step.id, ciStepID)
+                XCTAssertNil(tasksA[0].recoveryAttempt)
+                XCTAssertEqual(tasksA[1].step.id, ciStepID)
+                XCTAssertEqual(tasksA[1].recoveryAttempt, 1)
+                XCTAssertEqual(tasksA[2].step.id, ciStepID)
+                XCTAssertNil(tasksA[2].recoveryAttempt)
+                XCTAssertEqual(tasksA[3].step.id, finalStepID)
+                XCTAssertNil(tasksA[3].recoveryAttempt)
+            }
+            if case .tryRemedy = decisionsA.first {
+                // Expected repair path, not external authorization pause.
+            } else {
+                XCTFail("expected lint failure with negated credentials text to stay on repair path, got \(String(describing: decisionsA.first))")
+            }
+            let savedA = try CockpitRunStore.load(try XCTUnwrap(runA.runID), root: root)
+            XCTAssertEqual(savedA.status, .finished)
+            XCTAssertEqual(savedA.completionVerdict.status, .succeeded)
+            XCTAssertTrue(CockpitReliabilityMetrics.summarize(savedA).isVerifiedUnattendedCompletion)
+
+            // Run B: real authentication challenge pauses immediately without running static ciRepair.
+            let runBEvents = Events()
+            let runBDecisions = DecisionLog()
+            let runBHolder = ManagedHolder()
+            let runB = CockpitExecution(root: root, service: service) { task in
+                await runBEvents.add(task)
+                let reply = CockpitHostReply(
+                    result: CockpitHostResult(
+                        passed: false,
+                        detail: "401 Unauthorized: sign-in required",
+                        build: "",
+                        neededInput: "Run gh auth login and retry",
+                        failureCause: .authenticationRequired
+                    ),
+                    error: ""
+                )
+                let routed = await MainActor.run {
+                    guard let exec = runBHolder.execution else { return RoutedPrerequisiteResult(reply: reply, decision: nil) }
+                    return UnattendedRuntimeFixture.routePrerequisiteFailure(reply: reply, task: task, execution: exec)
+                }
+                if let decision = routed.decision { await runBDecisions.addRecovery(decision) }
+                return routed.reply
+            }
+            runBHolder.execution = runB
+            activeExecutions.append(runB)
+            try await runB.start(plan: ciPlan, approval: ciApproval, step: 0)
+            try await UnattendedRuntimeFixture.waitUntil { runB.state?.status == "paused" && runB.record?.status == .paused }
+
+            let tasksB = await runBEvents.tasks
+            let decisionsB = await runBDecisions.recoveries
+            XCTAssertEqual(runB.state?.status, "paused")
+            XCTAssertEqual(tasksB.count, 1, "authentication challenge must pause immediately without running static ciRepair")
+            XCTAssertNil(tasksB.first?.recoveryAttempt)
+            XCTAssertEqual(runB.record?.effectivePauseHandoff.cause, .externalAuthorization)
+            XCTAssertEqual(runB.record?.effectivePauseHandoff.externalAuthorizationRequired, true)
+            XCTAssertEqual(runB.record?.effectivePauseHandoff.neededAction, "Run gh auth login and retry")
+            if case .pauseForOwner(let cause, _, let externalAuth) = decisionsB.first {
+                XCTAssertEqual(cause, .externalAuthorization)
+                XCTAssertTrue(externalAuth)
+            } else {
+                XCTFail("expected diagnose to return .pauseForOwner(.externalAuthorization), got \(String(describing: decisionsB.first))")
+            }
+            try await UnattendedRuntimeFixture.stopPaused(runB)
+        }
+
+        // MARK: Scenario 3 — Post-final-verification read-only evidence gathering + recheck in same run (AC 5 & AC 6, DEC-038)
+        do {
+            let implStep = CockpitStep(
+                title: "Implement",
+                agent: "Codex",
+                assignment: "Implement feature",
+                completionCondition: "Feature implemented"
+            )
+            let verifyStep = CockpitStep(
+                title: "Final verification",
+                agent: "Codex",
+                assignment: "Verify feature criteria",
+                completionCondition: "Feature verified",
+                isPrerequisite: false
+            )
+            let plan = CockpitPlan(
+                goal: "Deliver verified feature",
+                controls: CockpitControls(),
+                scenarios: [],
+                steps: [implStep, verifyStep],
+                successCriteria: ["Feature verified"],
+                unavailableOutcomes: [],
+                alternatives: [],
+                productionQA: nil
+            )
+            let approval = try XCTUnwrap(CockpitApproval(plan: plan, productionConfirmed: false))
+            let implID = implStep.id.uuidString
+            let verifyID = verifyStep.id.uuidString
+
+            let events = Events()
+            let decisions = DecisionLog()
+            let holder = ManagedHolder()
+            let execution = CockpitExecution(root: root, service: service) { task in
+                await events.add(task)
+                if task.step.id == implID {
+                    return CockpitHostReply(
+                        result: CockpitHostResult(passed: true, detail: "Feature implemented", build: "b1"),
+                        error: ""
+                    )
+                }
+                if task.recoveryAttempt != nil {
+                    await MainActor.run {
+                        holder.execution?.recordTriedRemedy(task.step.assignment, forStep: task.step.id)
+                    }
+                    return CockpitHostReply(
+                        result: CockpitHostResult(passed: true, detail: "Gathered fresh test log evidence", build: ""),
+                        error: ""
+                    )
+                }
+                let hasFreshEvidence = task.priorResults.contains {
+                    $0.stepID == verifyID && $0.result.recoveryAttempt == 1 && $0.result.passed
+                }
+                let rawReply: CockpitHostReply
+                if !hasFreshEvidence {
+                    rawReply = CockpitHostReply(
+                        result: CockpitHostResult(passed: true, detail: "Verification ran without structured criteriaResults", build: "", progress: nil),
+                        error: ""
+                    )
+                } else {
+                    rawReply = CockpitHostReply(
+                        result: CockpitHostResult(
+                            passed: true,
+                            detail: "Feature verified with fresh test logs",
+                            build: "",
+                            progress: UnattendedRuntimeFixture.criterionProgress(criterion: "Feature verified", evidence: "Fresh test log confirmed feature passes", passNumber: 2)
+                        ),
+                        error: ""
+                    )
+                }
+                let routed = await MainActor.run {
+                    guard let exec = holder.execution else {
+                        return RoutedFinalResult(reply: rawReply, verdict: nil, decision: nil)
+                    }
+                    return UnattendedRuntimeFixture.routeFinalVerification(reply: rawReply, task: task, execution: exec)
+                }
+                if let verdict = routed.verdict { await decisions.addVerdict(verdict) }
+                if let decision = routed.decision { await decisions.addPostVerification(decision) }
+                return routed.reply
+            }
+            holder.execution = execution
+            activeExecutions.append(execution)
+            try await execution.start(plan: plan, approval: approval, step: 0)
+            try await UnattendedRuntimeFixture.waitUntil { execution.state?.status == "finished" && !execution.isActive }
+
+            let tasks = await events.tasks
+            let verdicts = await decisions.verdicts
+            let postDecisions = await decisions.postVerifications
+            XCTAssertEqual(execution.state?.status, "finished")
+            XCTAssertEqual(tasks.count, 4, "expected [impl, final(missing evidence), recover:1(readOnly), final(verified)]")
+            if tasks.count == 4 {
+                XCTAssertEqual(tasks[0].step.id, implID)
+                XCTAssertNil(tasks[0].recoveryAttempt)
+                XCTAssertEqual(tasks[1].step.id, verifyID)
+                XCTAssertEqual(tasks[1].isFinalStep, true)
+                XCTAssertNil(tasks[1].recoveryAttempt)
+                XCTAssertEqual(tasks[2].step.id, verifyID)
+                XCTAssertEqual(tasks[2].recoveryAttempt, 1)
+                XCTAssertEqual(tasks[2].recoveryReadOnly, true, "evidence gathering after final verification must run read-only")
+                XCTAssertEqual(tasks[3].step.id, verifyID)
+                XCTAssertEqual(tasks[3].isFinalStep, true)
+                XCTAssertNil(tasks[3].recoveryAttempt)
+            }
+            XCTAssertEqual(verdicts.first?.status, .incomplete)
+            if case .gatherFreshEvidence = postDecisions.first {
+                // Expected read-only evidence gathering decision.
+            } else {
+                XCTFail("expected .gatherFreshEvidence after missing criteriaResults, got \(String(describing: postDecisions.first))")
+            }
+            XCTAssertEqual(verdicts.last?.status, .succeeded)
+
+            let saved = try CockpitRunStore.load(try XCTUnwrap(execution.runID), root: root)
+            XCTAssertEqual(saved.status, .finished)
+            XCTAssertEqual(saved.completionVerdict.status, .succeeded)
+            XCTAssertEqual(saved.steps.first?.status, .passed)
+            XCTAssertEqual(saved.results.first?.build, "b1")
+            XCTAssertTrue(CockpitReliabilityMetrics.summarize(saved).isVerifiedUnattendedCompletion)
+        }
+
+        // MARK: Scenario 4 — Post-final-verification new write gated by owner approval + same-run replan (AC 7 & AC 8, DEC-038)
+        do {
+            let implStep = CockpitStep(
+                title: "Implement",
+                agent: "Codex",
+                assignment: "Implement JSON export",
+                completionCondition: "JSON export implemented"
+            )
+            let verifyStep = CockpitStep(
+                title: "Final verification",
+                agent: "Codex",
+                assignment: "Verify JSON export persists",
+                completionCondition: "Export persists JSON",
+                isPrerequisite: false
+            )
+            let plan = CockpitPlan(
+                goal: "Persist JSON export",
+                controls: CockpitControls(),
+                scenarios: [],
+                steps: [implStep, verifyStep],
+                successCriteria: ["Export persists JSON"],
+                unavailableOutcomes: [],
+                alternatives: [],
+                productionQA: nil
+            )
+            let approval = try XCTUnwrap(CockpitApproval(plan: plan, productionConfirmed: false))
+            let implID = implStep.id.uuidString
+            let verifyID = verifyStep.id.uuidString
+
+            let events = Events()
+            let decisions = DecisionLog()
+            let holder = ManagedHolder()
+            let execution = CockpitExecution(root: root, service: service) { task in
+                await events.add(task)
+                if task.step.id == implID {
+                    return CockpitHostReply(
+                        result: CockpitHostResult(passed: true, detail: "Implemented initial export module", build: "b10"),
+                        error: ""
+                    )
+                }
+                if task.step.id == verifyID {
+                    let hasApprovedWrite = task.priorResults.contains {
+                        $0.stepID != implID && $0.stepID != verifyID && $0.result.passed
+                    }
+                    let rawReply: CockpitHostReply
+                    if !hasApprovedWrite {
+                        rawReply = CockpitHostReply(
+                            result: CockpitHostResult(
+                                passed: false,
+                                detail: "Export persists JSON criterion is unmet",
+                                build: "",
+                                progress: UnattendedRuntimeFixture.criterionProgress(
+                                    criterion: "Export persists JSON",
+                                    evidence: "JSON output file was not written to disk",
+                                    passNumber: 1,
+                                    met: false
+                                )
+                            ),
+                            error: ""
+                        )
+                    } else {
+                        rawReply = CockpitHostReply(
+                            result: CockpitHostResult(
+                                passed: true,
+                                detail: "Export persists JSON verified",
+                                build: "",
+                                progress: UnattendedRuntimeFixture.criterionProgress(
+                                    criterion: "Export persists JSON",
+                                    evidence: "Verified JSON file persisted and decoded cleanly",
+                                    passNumber: 2,
+                                    met: true
+                                )
+                            ),
+                            error: ""
+                        )
+                    }
+                    let routed = await MainActor.run {
+                        guard let exec = holder.execution else {
+                            return RoutedFinalResult(reply: rawReply, verdict: nil, decision: nil)
+                        }
+                        return UnattendedRuntimeFixture.routeFinalVerification(reply: rawReply, task: task, execution: exec)
+                    }
+                    if let verdict = routed.verdict { await decisions.addVerdict(verdict) }
+                    if let decision = routed.decision { await decisions.addPostVerification(decision) }
+                    return routed.reply
+                }
+                // Inserted owner-approved write step (index 1 in the revised plan).
+                return CockpitHostReply(
+                    result: CockpitHostResult(passed: true, detail: "Persisted JSON export writer and verified locally", build: "b11"),
+                    error: ""
+                )
+            }
+            holder.execution = execution
+            activeExecutions.append(execution)
+            try await execution.start(plan: plan, approval: approval, step: 0)
+            try await UnattendedRuntimeFixture.waitUntil {
+                execution.state?.status == "paused"
+                    && execution.record?.status == .paused
+                    && execution.record?.pendingWriteApproval != nil
+            }
+
+            let originalRunID = try XCTUnwrap(execution.runID)
+            let pendingWrite = try XCTUnwrap(execution.record?.pendingWriteApproval)
+            XCTAssertEqual(execution.state?.status, "paused", "unmet final criterion requiring a new write must pause, not finish")
+            XCTAssertNotEqual(execution.state?.status, "finished")
+            XCTAssertEqual(execution.record?.steps.first?.status, .passed)
+            XCTAssertNil(pendingWrite.approved)
+            XCTAssertEqual(pendingWrite.missingCriteria, ["Export persists JSON"])
+            XCTAssertEqual(execution.record?.effectivePauseHandoff.cause, .needsApproval)
+            let initialPostDecisions = await decisions.postVerifications
+            if case .requestOwnerWriteApproval = initialPostDecisions.first {
+                // Expected owner write approval gate.
+            } else {
+                XCTFail("expected .requestOwnerWriteApproval for unmet criterion without authorized repair, got \(String(describing: initialPostDecisions.first))")
+            }
+
+            let revised = CockpitCompletionVerifier.revisedPlanForApprovedWrite(
+                plan: plan,
+                approvedWrite: pendingWrite,
+                finalStepIndex: 1
+            )
+            XCTAssertEqual(revised.steps.count, 3)
+            XCTAssertEqual(revised.steps[1].ownerApprovedWrite, true)
+            let insertedWriteStepID = revised.steps[1].id
+            let revisedApproval = try XCTUnwrap(CockpitApproval(plan: revised, productionConfirmed: false, startingStep: 1))
+
+            await execution.decidePendingWriteApproval(approved: true)
+            XCTAssertEqual(execution.record?.pendingWriteApproval?.approved, true)
+            try await execution.replan(revised, approval: revisedApproval, step: 1)
+            try await UnattendedRuntimeFixture.waitUntil { execution.state?.status == "finished" && !execution.isActive }
+
+            let tasks = await events.tasks
+            XCTAssertEqual(execution.state?.status, "finished")
+            XCTAssertEqual(tasks.count, 4, "expected [impl, final(unmet), ownerApprovedWrite, final(verified)]")
+            if tasks.count == 4 {
+                XCTAssertEqual(tasks[0].step.id, implID)
+                XCTAssertEqual(tasks[1].step.id, verifyID)
+                XCTAssertEqual(tasks[2].step.id, insertedWriteStepID.uuidString)
+                XCTAssertEqual(tasks[3].step.id, verifyID)
+                XCTAssertEqual(tasks[3].isFinalStep, true)
+            }
+
+            let saved = try CockpitRunStore.load(originalRunID, root: root)
+            XCTAssertEqual(saved.id, originalRunID, "owner-approved write replan must resume the same run ID")
+            XCTAssertEqual(saved.status, .finished)
+            XCTAssertEqual(saved.completionVerdict.status, .succeeded)
+            XCTAssertEqual(saved.steps.count, 3)
+            if saved.steps.count == 3, saved.plan.steps.count == 3 {
+                XCTAssertEqual(saved.steps[0].stepID, implStep.id)
+                XCTAssertEqual(saved.steps[0].status, .passed)
+                XCTAssertEqual(saved.steps[1].stepID, insertedWriteStepID)
+                XCTAssertEqual(saved.steps[1].status, .passed)
+                XCTAssertEqual(saved.plan.steps[1].ownerApprovedWrite, true)
+                XCTAssertEqual(saved.steps[2].stepID, verifyStep.id)
+                XCTAssertEqual(saved.steps[2].status, .passed)
+            }
+            XCTAssertEqual(saved.results.count, 4)
+            XCTAssertEqual(saved.results.first?.build, "b10")
+            if saved.results.count == 4 {
+                XCTAssertEqual(saved.results[0].stepID, implStep.id)
+                XCTAssertTrue(saved.results[0].passed)
+                XCTAssertEqual(saved.results[1].stepID, verifyStep.id)
+                XCTAssertFalse(saved.results[1].passed)
+                XCTAssertEqual(saved.results[1].progress?.criteriaResults?.first?.met, false)
+                XCTAssertEqual(saved.results[2].stepID, insertedWriteStepID)
+                XCTAssertTrue(saved.results[2].passed)
+                XCTAssertEqual(saved.results[2].build, "b11")
+                XCTAssertEqual(saved.results[3].stepID, verifyStep.id)
+                XCTAssertTrue(saved.results[3].passed)
+                XCTAssertEqual(saved.results[3].progress?.criteriaResults?.first?.met, true)
+            }
+            XCTAssertEqual(saved.completionVerdict.resolvedFailures.count, 1)
+            XCTAssertEqual(saved.completionVerdict.resolvedFailures.first?.stepID, verifyStep.id)
+            XCTAssertTrue(saved.events?.contains(where: { $0.kind == .managed && $0.text.hasPrefix("Owner approved new write action:") }) == true)
+            XCTAssertTrue(saved.events?.contains(where: { $0.kind == .revised }) == true)
+        }
+
+        for execution in activeExecutions where execution.isActive {
+            execution.shutdown(appClosing: false)
+        }
+        service.stop()
+        for _ in 0..<300 where AgentProcesses.count != 0 { try await Task.sleep(nanoseconds: 100_000_000) }
+        XCTAssertEqual(AgentProcesses.count, 0, "local helper processes did not stop")
+    }
+}
+
+private struct RoutedPrerequisiteResult: Sendable {
+    var reply: CockpitHostReply
+    var decision: CockpitRecoveryDecision?
+}
+
+private struct RoutedFinalResult: Sendable {
+    var reply: CockpitHostReply
+    var verdict: CockpitCompletionVerdict?
+    var decision: CockpitPostVerificationDecision?
+}
+
+/// Shared strict-concurrency-safe helpers for the unattended continuation packaged-runtime integration test.
+private enum UnattendedRuntimeFixture {
+    @MainActor
+    static func waitUntil(timeoutSeconds: Double = 20, _ condition: @MainActor () -> Bool) async throws {
+        let iterations = Int(timeoutSeconds * 10)
+        for _ in 0..<iterations where !condition() {
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+    }
+
+    @MainActor
+    static func stopPaused(_ execution: CockpitExecution) async throws {
+        try await execution.control("stop")
+        try await waitUntil { !execution.isActive }
+        XCTAssertFalse(execution.isActive, "paused execution did not stop cleanly")
+    }
+
+    static func criterionProgress(
+        criterion: String,
+        evidence: String,
+        passNumber: Int = 1,
+        met: Bool = true
+    ) -> CockpitProgress {
+        CockpitProgress(
+            passNumber: passNumber,
+            activity: "Final verification",
+            scenarioCoverage: [],
+            bugs: [],
+            fixes: [],
+            latestChange: evidence,
+            blockers: [],
+            buildLogPath: nil,
+            criteriaResults: [CockpitCriterionResult(criterion: criterion, met: met, evidence: evidence)]
+        )
+    }
+
+    @MainActor
+    static func routePrerequisiteFailure(
+        reply initialReply: CockpitHostReply,
+        task: CockpitHostTask,
+        execution: CockpitExecution
+    ) -> RoutedPrerequisiteResult {
+        var reply = initialReply
+        guard let run = execution.record,
+              let stepID = UUID(uuidString: task.step.id),
+              let stepIndex = run.plan.steps.firstIndex(where: { $0.id == stepID }) else {
+            return RoutedPrerequisiteResult(reply: reply, decision: nil)
+        }
+        let step = run.plan.steps[stepIndex]
+        let tried = execution.triedRemedies(forStep: task.step.id)
+        let priorFailureDetails = run.allResults
+            .filter { $0.stepID == stepID && !$0.passed }
+            .map(\.detail)
+        let attemptsUsed = task.recoveryAttempt ?? (run.recoveryAttempts ?? 0)
+        let maxAttempts = step.recovery?.boundedAttempts ?? CockpitStepRecovery.maxAllowedAttempts
+        let decision = CockpitRecoveryPlanner.diagnose(
+            step: step,
+            plan: run.plan,
+            failureDetail: reply.result.detail,
+            neededInput: reply.result.neededInput,
+            liveSwitches: execution.liveCuts,
+            attemptsUsed: attemptsUsed,
+            maxAttempts: maxAttempts,
+            triedRemedies: tried,
+            remainingTimeSeconds: execution.remainingTimeSeconds(),
+            remainingFixCycles: execution.remainingFixCycles(),
+            failureCause: reply.result.failureCause,
+            priorFailureDetails: priorFailureDetails
+        )
+        switch decision {
+        case .tryRemedy(let assignment, _):
+            if task.recoveryAttempt == nil,
+               let primary = step.recovery?.trimmedAssignment,
+               !primary.isEmpty,
+               !tried.contains(primary) {
+                reply.result.nextRecoveryAssignment = primary
+                reply.result.pauseForOwner = nil
+                return RoutedPrerequisiteResult(reply: reply, decision: decision)
+            }
+            reply.result.nextRecoveryAssignment = assignment
+            reply.result.pauseForOwner = nil
+        case .proposeSubstitution:
+            reply.result.pauseForOwner = true
+            reply.result.nextRecoveryAssignment = nil
+            reply.result.nextRecoveryReadOnly = nil
+        case .pauseForOwner(let cause, let neededAction, let externalAuth):
+            reply.result.pauseForOwner = true
+            reply.result.nextRecoveryAssignment = nil
+            reply.result.nextRecoveryReadOnly = nil
+            if reply.result.neededInput?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true {
+                reply.result.neededInput = neededAction
+            }
+            let passedCount = run.steps.filter { $0.status == .passed }.count
+            let summary = CockpitText.firstLine(reply.result.detail)
+            execution.setPauseHandoff(CockpitPauseHandoff(
+                stepID: stepID,
+                stepNumber: stepIndex + 1,
+                stepTitle: step.title,
+                cause: cause,
+                causeSummary: summary.isEmpty ? "\(step.title) could not proceed." : summary,
+                triedActions: [],
+                neededAction: neededAction,
+                externalAuthorizationRequired: externalAuth,
+                recommendedActions: [.supplyInputAndRetry, .retryStep, .openPlanForReview],
+                preservedPassedSteps: passedCount
+            ))
+        }
+        return RoutedPrerequisiteResult(reply: reply, decision: decision)
+    }
+
+    @MainActor
+    static func routeFinalVerification(
+        reply initialReply: CockpitHostReply,
+        task: CockpitHostTask,
+        execution: CockpitExecution
+    ) -> RoutedFinalResult {
+        var reply = initialReply
+        guard let run = execution.record,
+              let stepID = UUID(uuidString: task.step.id),
+              let stepIndex = run.plan.steps.firstIndex(where: { $0.id == stepID }) else {
+            return RoutedFinalResult(reply: reply, verdict: nil, decision: nil)
+        }
+        let finalStep = run.plan.steps[stepIndex]
+        let preview = run.previewingStepResult(
+            stepID: stepID,
+            passed: reply.result.passed,
+            detail: reply.result.detail,
+            build: reply.result.build,
+            scenarioID: reply.result.scenarioID,
+            qaRunID: reply.result.qaRunID,
+            progress: reply.result.progress,
+            neededInput: reply.result.neededInput,
+            recoveryAttempt: nil,
+            failureCause: reply.result.failureCause
+        )
+        let verdict = CockpitCompletionVerifier.evaluate(preview)
+        if verdict.status == .succeeded && reply.result.passed {
+            if run.pendingWriteApproval != nil {
+                execution.setPendingWriteApproval(nil)
+            }
+            return RoutedFinalResult(reply: reply, verdict: verdict, decision: .verified)
+        }
+        let decision = CockpitCompletionVerifier.planPostVerification(
+            run: preview,
+            finalStep: finalStep,
+            verdict: verdict,
+            failureDetail: reply.result.detail,
+            neededInput: reply.result.neededInput,
+            failureCause: reply.result.failureCause,
+            liveSwitches: execution.liveCuts,
+            attemptsUsed: run.recoveryAttempts ?? 0,
+            maxAttempts: CockpitStepRecovery.maxAllowedAttempts,
+            triedRemedies: execution.triedRemedies(forStep: task.step.id),
+            remainingTimeSeconds: execution.remainingTimeSeconds(),
+            remainingFixCycles: execution.remainingFixCycles()
+        )
+        let passedCount = preview.steps.prefix(stepIndex).filter { $0.status == .passed }.count
+        switch decision {
+        case .verified:
+            break
+        case .gatherFreshEvidence(let assignment, _, _):
+            reply.result.passed = false
+            reply.result.nextRecoveryAssignment = assignment
+            reply.result.nextRecoveryReadOnly = true
+            reply.result.pauseForOwner = nil
+        case .invokeAuthorizedRepair(let assignment, _, _):
+            reply.result.passed = false
+            reply.result.nextRecoveryAssignment = assignment
+            reply.result.nextRecoveryReadOnly = false
+            reply.result.pauseForOwner = nil
+        case .requestOwnerWriteApproval(let proposedAction, let missingCriteria, let reason):
+            reply.result.passed = false
+            reply.result.nextRecoveryAssignment = nil
+            reply.result.nextRecoveryReadOnly = nil
+            reply.result.pauseForOwner = true
+            reply.result.neededInput = proposedAction
+            let request = CockpitPendingWriteApproval(
+                stepID: finalStep.id,
+                missingCriteria: missingCriteria,
+                proposedAction: proposedAction,
+                reason: reason
+            )
+            execution.setPendingWriteApproval(request)
+            let handoff = CockpitPauseHandoff.makeForPendingWrite(
+                stepID: finalStep.id,
+                stepNumber: stepIndex + 1,
+                stepTitle: finalStep.title,
+                missingCriteria: missingCriteria,
+                proposedAction: proposedAction,
+                reason: reason,
+                triedActions: [],
+                preservedPassedSteps: passedCount
+            )
+            execution.setPauseHandoff(handoff)
+        case .pauseForOwner(let cause, let neededAction, let externalAuth):
+            reply.result.passed = false
+            reply.result.nextRecoveryAssignment = nil
+            reply.result.nextRecoveryReadOnly = nil
+            reply.result.pauseForOwner = true
+            if reply.result.neededInput?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true {
+                reply.result.neededInput = neededAction
+            }
+            execution.setPauseHandoff(CockpitPauseHandoff(
+                stepID: finalStep.id,
+                stepNumber: stepIndex + 1,
+                stepTitle: finalStep.title,
+                cause: cause,
+                causeSummary: verdict.summary,
+                triedActions: [],
+                neededAction: neededAction,
+                externalAuthorizationRequired: externalAuth,
+                recommendedActions: [.retryStep, .openPlanForReview],
+                preservedPassedSteps: passedCount
+            ))
+        }
+        return RoutedFinalResult(reply: reply, verdict: verdict, decision: decision)
+    }
+}
+
+/// Captures planner and completion-verifier decisions emitted inside host task handlers.
+private actor DecisionLog {
+    private(set) var recoveries: [CockpitRecoveryDecision] = []
+    private(set) var verdicts: [CockpitCompletionVerdict] = []
+    private(set) var postVerifications: [CockpitPostVerificationDecision] = []
+    func addRecovery(_ decision: CockpitRecoveryDecision) { recoveries.append(decision) }
+    func addVerdict(_ verdict: CockpitCompletionVerdict) { verdicts.append(verdict) }
+    func addPostVerification(_ decision: CockpitPostVerificationDecision) { postVerifications.append(decision) }
 }
 
 /// When each host task of a run began and ended, by step id.
