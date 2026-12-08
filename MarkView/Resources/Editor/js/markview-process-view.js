@@ -85,7 +85,10 @@
         changed: function(value) { zoomText.textContent = Math.round(value * 100) + '%'; } });
     const panel = P.makePanel(root, { source: function(index) { source = index; requestedSource = ''; render(payload); },
         navigate: navigate, locate: function() { surface.focus(selected); canvas.scrollIntoView({ block: 'nearest' }); },
-        open: function(snippet) { A.post('openFile', { path: snippet.path, line: snippet.line, endLine: snippet.requestedEndLine }); } });
+        open: function(snippet) { A.post('openFile', { path: snippet.path, line: snippet.line, endLine: snippet.requestedEndLine }); },
+        setQALink: function(workflowID, stepID, scenarioID) { A.post('setProcessStepQALink', { workflowID: workflowID, stepID: stepID, scenarioID: scenarioID }); },
+        removeQALink: function(workflowID, stepID) { A.post('removeProcessStepQALink', { workflowID: workflowID, stepID: stepID }); },
+        openQAScenario: function(id) { A.post('openQAScenario', { id: id }); } });
 
     function scenarios() {
         return (payload.snapshot && payload.snapshot.processGraphs || []).filter(function(item) { return (item.scope || '') === target.key; });

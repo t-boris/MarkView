@@ -17,6 +17,8 @@ protocol CodeXRayHost: AnyObject {
     func openFile(_ url: URL, line: Int?, endLine: Int?)
     /// Show the X-Ray tab of `scope` (the project's, a folder's or the pull request's), opening it when it is not there yet.
     func showXRayTab(scope: String, root: URL)
+    /// Open the QA tool tab and select the scenario with `id` (`DEC-002`).
+    func openQAScenario(_ id: String)
     /// Open a text file with its Explain notes.
     func explainFile(_ url: URL)
     /// Scroll the open document to `text`.
@@ -616,6 +618,35 @@ final class CodeAndXRayCoordinator: ObservableObject {
             architecture.processes.loadLevel(scenario: scenario, parent: parent)
         case .processSource(let scenario, let node, let index):
             architecture.processes.loadSource(scenario: scenario, node: node, index: index, root: root)
+        case .setProcessStepQALink(let workflowID, let stepID, let scenarioID):
+            let qaRoot = project.root ?? root
+            let task = architecture.processes.setStepQALink(
+                workflowID: workflowID,
+                stepID: stepID,
+                scenarioID: scenarioID,
+                root: qaRoot
+            )
+            tasks.store(Task { [weak self] in
+                await task.value
+                guard let self, !Task.isCancelled else { return }
+                self.architecture.review.refreshWorkflowImpactQALinks(root: qaRoot)
+                if architecture !== self.architecture {
+                    architecture.review.refreshWorkflowImpactQALinks(root: qaRoot)
+                }
+            }, for: "workflow-qa-sync")
+        case .removeProcessStepQALink(let workflowID, let stepID):
+            let qaRoot = project.root ?? root
+            let task = architecture.processes.removeStepQALink(workflowID: workflowID, stepID: stepID, root: qaRoot)
+            tasks.store(Task { [weak self] in
+                await task.value
+                guard let self, !Task.isCancelled else { return }
+                self.architecture.review.refreshWorkflowImpactQALinks(root: qaRoot)
+                if architecture !== self.architecture {
+                    architecture.review.refreshWorkflowImpactQALinks(root: qaRoot)
+                }
+            }, for: "workflow-qa-sync")
+        case .openQAScenario(let id):
+            host?.openQAScenario(id)
         case .describe(let view, let id):
             architecture.describe(viewId: view, nodeId: id, root: root, db: db)
         }

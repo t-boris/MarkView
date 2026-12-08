@@ -24,11 +24,45 @@
         const explainHead = P.element('div', 'process-panel-head');
         explainHead.append(P.element('h4', '', 'Explain'), P.element('span', 'arch-muted', 'For the selected block and excerpt'));
         const explanation = P.element('div', 'process-explanation'); explanation.setAttribute('aria-live', 'polite');
-        explanationPanel.append(explainHead, explanation);
+        const qaSection = P.element('div', 'process-qa-section');
+        qaSection.setAttribute('data-process-qa', 'true');
+        const qaHeading = P.element('h5', '', 'QA scenario');
+        const qaStatus = P.element('div', 'process-qa-status');
+        qaStatus.setAttribute('data-qa-state', 'noLink');
+        const qaControls = P.element('div', 'process-qa-controls');
+        const qaSelect = P.element('select', 'process-qa-select');
+        qaSelect.setAttribute('aria-label', 'Linked QA scenario');
+        const qaOpen = P.button('Open QA scenario', function() {
+            if (currentExistingScenarioID && actions.openQAScenario) actions.openQAScenario(currentExistingScenarioID);
+        }, 'arch-btn process-qa-open');
+        qaOpen.hidden = true;
+        const qaRemove = P.button('Remove link', function() {
+            if (currentWorkflowID && currentStepID && currentHasLink && actions.removeQALink) {
+                actions.removeQALink(currentWorkflowID, currentStepID);
+            }
+        }, 'arch-btn process-qa-remove');
+        qaRemove.hidden = true;
+        qaControls.append(qaSelect, qaOpen, qaRemove);
+        const qaEmptyHint = P.element('div', 'process-qa-hint arch-muted', 'No QA scenarios in this project yet.');
+        qaEmptyHint.hidden = true;
+        const qaError = P.element('div', 'process-qa-error process-warning');
+        qaError.hidden = true;
+        qaSection.append(qaHeading, qaStatus, qaControls, qaEmptyHint, qaError);
+        explanationPanel.append(explainHead, explanation, qaSection);
         columns.append(codePanel, explanationPanel);
         const related = P.element('div', 'process-related');
         host.append(heading, columns, related); parent.append(host);
         let viewer = null, viewerGeneration = 0, codeStamp = '', tabsStamp = '', selectedSnippet = null;
+        let qaScenariosStamp = null, currentWorkflowID = null, currentStepID = null, currentHasLink = false, currentExistingScenarioID = null;
+
+        qaSelect.addEventListener('change', function() {
+            if (!currentWorkflowID || !currentStepID) return;
+            if (qaSelect.value) {
+                if (actions.setQALink) actions.setQALink(currentWorkflowID, currentStepID, qaSelect.value);
+            } else if (currentHasLink) {
+                if (actions.removeQALink) actions.removeQALink(currentWorkflowID, currentStepID);
+            }
+        });
 
         function showCode(snippet, key) {
             const stamp = key + '|' + (snippet ? snippet.path + '|' + snippet.language + '|' + snippet.line + '|' + snippet.code : '');
@@ -57,7 +91,11 @@
         function render(context) {
             const node = context.node;
             host.hidden = !node;
-            if (!node) { selectedSnippet = null; showCode(null, 'empty'); return; }
+            if (!node) {
+                selectedSnippet = null; currentWorkflowID = null; currentStepID = null;
+                currentHasLink = false; currentExistingScenarioID = null;
+                showCode(null, 'empty'); return;
+            }
             const scenario = context.scenario, source = (node.sources || [])[context.source];
             const key = P.sourceKey(scenario, node, context.source), state = context.payload.processState || {};
             const error = (state.errors || {})[key];
@@ -94,6 +132,56 @@
                 const part = P.element('div', 'process-explain-item');
                 part.append(P.element('h5', '', pair[0]), P.element('p', '', pair[1])); explanation.append(part);
             });
+            const workflowID = (scenario.originalID && scenario.originalID.length) ? scenario.originalID : scenario.id;
+            const stepID = node.id;
+            const qaLinks = state.qaLinks != null ? state.qaLinks : (context.payload.qaLinks || []);
+            const qaScenarios = state.qaScenarios != null ? state.qaScenarios : (context.payload.qaScenarios || []);
+            const link = qaLinks.find(function(item) { return item.workflowID === workflowID && item.stepID === stepID; }) || null;
+            const existing = link ? (qaScenarios.find(function(item) { return item.id === link.scenarioID; }) || null) : null;
+            currentWorkflowID = workflowID;
+            currentStepID = stepID;
+            currentHasLink = !!link;
+            currentExistingScenarioID = existing ? existing.id : null;
+            if (link && existing) {
+                qaStatus.setAttribute('data-qa-state', 'linked');
+                qaStatus.classList.remove('process-warning');
+                qaStatus.textContent = 'Linked: ' + (existing.title && existing.title.trim() ? existing.title : existing.id);
+            } else if (link && !existing) {
+                qaStatus.setAttribute('data-qa-state', 'deleted');
+                qaStatus.classList.add('process-warning');
+                qaStatus.textContent = 'Linked QA scenario deleted: ' + (link.scenarioTitle || link.scenarioID);
+            } else {
+                qaStatus.setAttribute('data-qa-state', 'noLink');
+                qaStatus.classList.remove('process-warning');
+                qaStatus.textContent = 'No QA scenario linked';
+            }
+            const nextQAStamp = JSON.stringify(qaScenarios.map(function(item) { return [item.id, item.title || '']; }));
+            if (qaScenariosStamp !== nextQAStamp) {
+                qaScenariosStamp = nextQAStamp;
+                qaSelect.textContent = '';
+                const placeholder = P.element('option', '', qaScenarios.length ? 'Select QA scenario\u2026' : 'No QA scenario linked');
+                placeholder.value = '';
+                qaSelect.append(placeholder);
+                const titleCounts = new Map();
+                qaScenarios.forEach(function(item) {
+                    const base = item.title && item.title.trim() ? item.title : item.id;
+                    titleCounts.set(base, (titleCounts.get(base) || 0) + 1);
+                });
+                qaScenarios.forEach(function(item) {
+                    const base = item.title && item.title.trim() ? item.title : item.id;
+                    const label = titleCounts.get(base) > 1 ? base + ' (' + item.id + ')' : base;
+                    const option = P.element('option', '', label);
+                    option.value = item.id;
+                    qaSelect.append(option);
+                });
+            }
+            qaSelect.value = existing ? existing.id : '';
+            qaSelect.disabled = qaScenarios.length === 0;
+            qaOpen.hidden = !existing;
+            qaRemove.hidden = !link;
+            qaEmptyHint.hidden = qaScenarios.length > 0;
+            qaError.textContent = state.qaLinkError || '';
+            qaError.hidden = !state.qaLinkError;
             related.textContent = '';
             const connections = P.relations(scenario.graph, context.level || { edges: [], boundary: [] }, node.id);
             const byID = P.index(scenario.graph);

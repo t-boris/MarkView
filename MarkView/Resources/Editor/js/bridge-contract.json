@@ -44,15 +44,16 @@
               "type": "string",
               "enum": [
                 "analyze", "analyzePR", "askBook", "askPR", "cancelAnalysis", "compareWithCommit", "copyPRTasks",
-                "createFilter", "deleteFilter", "describe", "describeBook", "explainEdge", "explainPRFile",
-                "filterSearch", "historyCommits", "openFile", "openPRNumber", "openPRXRay", "openURL",
-                "openUnderstandingSource", "operationAcceptProposal", "operationAdd", "operationAddUnknown",
-                "operationAdopt", "operationCancelDiscovery", "operationDiscover", "operationDismissReport",
-                "operationEdit", "operationOpen", "operationRejectProposal", "operationRun", "outlineFile",
-                "prAction", "prFileDiff", "prFindingComment", "prFindingDismiss", "prFindingExplain", "prFindingFix",
-                "prFindingIssue", "prFixAll", "prTasksToTerminal", "rateImportance", "recursiveInsight",
-                "refreshCode", "refreshPRSources", "rescan", "retryUnderstanding", "reviewPR", "saveSearchAnswer",
-                "setComponent", "showPR", "tempFilter", "traceCode", "traceProcess", "discoverProcesses", "translateProcess", "processLevel", "processSource"
+                "createFilter", "deleteFilter", "describe", "describeBook", "discoverProcesses", "explainEdge",
+                "explainPRFile", "filterSearch", "historyCommits", "openFile", "openPRNumber", "openPRXRay",
+                "openQAScenario", "openURL", "openUnderstandingSource", "operationAcceptProposal", "operationAdd",
+                "operationAddUnknown", "operationAdopt", "operationCancelDiscovery", "operationDiscover",
+                "operationDismissReport", "operationEdit", "operationOpen", "operationRejectProposal", "operationRun",
+                "outlineFile", "prAction", "prFileDiff", "prFindingComment", "prFindingDismiss", "prFindingExplain",
+                "prFindingFix", "prFindingIssue", "prFixAll", "prTasksToTerminal", "processLevel", "processSource",
+                "rateImportance", "recursiveInsight", "refreshCode", "refreshPRSources", "removeProcessStepQALink",
+                "rescan", "retryUnderstanding", "reviewPR", "saveSearchAnswer", "setComponent", "setProcessStepQALink",
+                "showPR", "tempFilter", "traceCode", "traceProcess", "translateProcess"
               ]
             }
           }

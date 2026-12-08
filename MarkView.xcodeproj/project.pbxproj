@@ -355,6 +355,8 @@
 		D4A783B0616C4C01A83E0001 /* ProcessDiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4A783B0616C4C01A83E0011 /* ProcessDiscovery.swift */; };
 		D4A783B0616C4C02A83E0001 /* ProcessTranslation.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4A783B0616C4C02A83E0011 /* ProcessTranslation.swift */; };
 		D4A783B0616C4CCBA83E0002 /* ProcessGraphStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4A783B0616C4CCBA83E0012 /* ProcessGraphStore.swift */; };
+		F495A0010000000000000001 /* WorkflowQALinkStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F495A0010000000000000011 /* WorkflowQALinkStore.swift */; };
+		F495A0010000000000000002 /* PRWorkflowImpactRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = F495A0010000000000000012 /* PRWorkflowImpactRunner.swift */; };
 		CC040EEDBE1D899D1CE0810B /* ChangeSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = D463840F256163AB414C09D0 /* ChangeSource.swift */; };
 		264465EC6A74D4C147CFD5D3 /* ChangeDiff.swift in Sources */ = {isa = PBXBuildFile; fileRef = ADE081C518141989A6900227 /* ChangeDiff.swift */; };
 		3A993557374111460A125A73 /* ChangeReviewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B61AEFBC284DC7A8097B46AD /* ChangeReviewModel.swift */; };
@@ -622,6 +624,7 @@
 		A4DD9A6FAE364D6387E23DF7 /* CodeArchitectureHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4DD9A6FAE364D6387E23DF8 /* CodeArchitectureHostTests.swift */; };
 		D4A783B0616C4CCBA83E0004 /* ProcessGraphWebFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4A783B0616C4CCBA83E0014 /* ProcessGraphWebFixture.swift */; };
 		D4A783B0616C4CCBA83E0003 /* ProcessGraphHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4A783B0616C4CCBA83E0013 /* ProcessGraphHostTests.swift */; };
+		F495A0010000000000000003 /* PRWorkflowImpactHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F495A0010000000000000013 /* PRWorkflowImpactHostTests.swift */; };
 		A4DD9A6FAE364D6387E23DF9 /* WorkflowDiagramHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4DD9A6FAE364D6387E23DFA /* WorkflowDiagramHostTests.swift */; };
 		A4DD9A6FAE364D6387E23DFB /* XRayComparisonHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4DD9A6FAE364D6387E23DFC /* XRayComparisonHostTests.swift */; };
 		A4DD9A6FAE364D6387E23DFD /* InsightPageHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4DD9A6FAE364D6387E23DFE /* InsightPageHostTests.swift */; };
@@ -1091,6 +1094,8 @@
 		D4A783B0616C4C01A83E0011 /* ProcessDiscovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessDiscovery.swift; sourceTree = "<group>"; };
 		D4A783B0616C4C02A83E0011 /* ProcessTranslation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessTranslation.swift; sourceTree = "<group>"; };
 		D4A783B0616C4CCBA83E0012 /* ProcessGraphStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessGraphStore.swift; sourceTree = "<group>"; };
+		F495A0010000000000000011 /* WorkflowQALinkStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkflowQALinkStore.swift; sourceTree = "<group>"; };
+		F495A0010000000000000012 /* PRWorkflowImpactRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PRWorkflowImpactRunner.swift; sourceTree = "<group>"; };
 		D463840F256163AB414C09D0 /* ChangeSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChangeSource.swift; sourceTree = "<group>"; };
 		ADE081C518141989A6900227 /* ChangeDiff.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChangeDiff.swift; sourceTree = "<group>"; };
 		B61AEFBC284DC7A8097B46AD /* ChangeReviewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChangeReviewModel.swift; sourceTree = "<group>"; };
@@ -1435,6 +1440,7 @@
 		A4DD9A6FAE364D6387E23DF8 /* CodeArchitectureHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodeArchitectureHostTests.swift; sourceTree = "<group>"; };
 		D4A783B0616C4CCBA83E0014 /* ProcessGraphWebFixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = tools/tests/ProcessGraphWebFixture.swift; sourceTree = SOURCE_ROOT; };
 		D4A783B0616C4CCBA83E0013 /* ProcessGraphHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessGraphHostTests.swift; sourceTree = "<group>"; };
+		F495A0010000000000000013 /* PRWorkflowImpactHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PRWorkflowImpactHostTests.swift; sourceTree = "<group>"; };
 		A4DD9A6FAE364D6387E23DFA /* WorkflowDiagramHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkflowDiagramHostTests.swift; sourceTree = "<group>"; };
 		A4DD9A6FAE364D6387E23DFC /* XRayComparisonHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XRayComparisonHostTests.swift; sourceTree = "<group>"; };
 		A4DD9A6FAE364D6387E23DFE /* InsightPageHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InsightPageHostTests.swift; sourceTree = "<group>"; };
@@ -1663,6 +1669,8 @@
 				D4A783B0616C4C01A83E0011 /* ProcessDiscovery.swift */,
 				D4A783B0616C4C02A83E0011 /* ProcessTranslation.swift */,
 				D4A783B0616C4CCBA83E0012 /* ProcessGraphStore.swift */,
+				F495A0010000000000000011 /* WorkflowQALinkStore.swift */,
+				F495A0010000000000000012 /* PRWorkflowImpactRunner.swift */,
 				D463840F256163AB414C09D0 /* ChangeSource.swift */,
 				ADE081C518141989A6900227 /* ChangeDiff.swift */,
 				B61AEFBC284DC7A8097B46AD /* ChangeReviewModel.swift */,
@@ -2775,6 +2783,7 @@
 				A4DD9A6FAE364D6387E23DFA /* WorkflowDiagramHostTests.swift */,
 				A4DD9A6FAE364D6387E23DF8 /* CodeArchitectureHostTests.swift */,
 				D4A783B0616C4CCBA83E0013 /* ProcessGraphHostTests.swift */,
+				F495A0010000000000000013 /* PRWorkflowImpactHostTests.swift */,
 				D4A783B0616C4CCBA83E0014 /* ProcessGraphWebFixture.swift */,
 				A4DD9A6FAE364D6387E23DF6 /* DiagramAIHostTests.swift */,
 				A4DD9A6FAE364D6387E23DF4 /* ScriptedPrompts.swift */,
@@ -3170,6 +3179,8 @@
 				D4A783B0616C4C01A83E0001 /* ProcessDiscovery.swift in Sources */,
 				D4A783B0616C4C02A83E0001 /* ProcessTranslation.swift in Sources */,
 				D4A783B0616C4CCBA83E0002 /* ProcessGraphStore.swift in Sources */,
+				F495A0010000000000000001 /* WorkflowQALinkStore.swift in Sources */,
+				F495A0010000000000000002 /* PRWorkflowImpactRunner.swift in Sources */,
 				CC040EEDBE1D899D1CE0810B /* ChangeSource.swift in Sources */,
 				264465EC6A74D4C147CFD5D3 /* ChangeDiff.swift in Sources */,
 				3A993557374111460A125A73 /* ChangeReviewModel.swift in Sources */,
@@ -3732,6 +3743,7 @@
 				A4DD9A6FAE364D6387E23DF9 /* WorkflowDiagramHostTests.swift in Sources */,
 				A4DD9A6FAE364D6387E23DF7 /* CodeArchitectureHostTests.swift in Sources */,
 				D4A783B0616C4CCBA83E0003 /* ProcessGraphHostTests.swift in Sources */,
+				F495A0010000000000000003 /* PRWorkflowImpactHostTests.swift in Sources */,
 				D4A783B0616C4CCBA83E0004 /* ProcessGraphWebFixture.swift in Sources */,
 				A4DD9A6FAE364D6387E23DF5 /* DiagramAIHostTests.swift in Sources */,
 				A4DD9A6FAE364D6387E23DF3 /* ScriptedPrompts.swift in Sources */,
@@ -3836,7 +3848,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 7.29.0;
+				CURRENT_PROJECT_VERSION = 7.30.0;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -3851,7 +3863,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MarkView/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 7.29.0;
+				MARKETING_VERSION = 7.30.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = MarkView;
@@ -3919,7 +3931,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 7.29.0;
+				CURRENT_PROJECT_VERSION = 7.30.0;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -3940,7 +3952,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MarkView/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 7.29.0;
+				MARKETING_VERSION = 7.30.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -4041,7 +4053,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 7.29.0;
+				CURRENT_PROJECT_VERSION = 7.30.0;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -4062,7 +4074,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MarkView/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 7.29.0;
+				MARKETING_VERSION = 7.30.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
