@@ -2,7 +2,7 @@
 type: feature
 id: deployments-verify-which-release-is-actually-serving-an
 title: "Deployments: verify which release is actually serving an environment"
-status: in-progress
+status: done
 owner: Boris Tsekinovsky
 created: 2026-12-07
 provenance: "Created by an AI agent through MarkView from MarkView product research, GitHub issue #498"
