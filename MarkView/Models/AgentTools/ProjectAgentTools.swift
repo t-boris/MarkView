@@ -60,6 +60,11 @@ enum ProjectAgentTools {
               "detail": ["type": "string", "description": "Results, evidence and blockers for the next step"],
               "build": ["type": "string", "description": "Identifier of the build under which the result was obtained, or empty"],
               "neededInput": ["type": "string", "description": "When passed is false, the specific input, credentials, or decision needed from the person before retrying"],
+              "failureCause": [
+                  "type": "string",
+                  "enum": CockpitFailureCause.allCases.map(\.rawValue),
+                  "description": "When passed is false, optional typed cause of the failure (prefer authentication_required only for an actual login/MFA/credential/external authorization challenge; use lint_failure, test_failure, build_failure, ci_failure, transient_failure, missing_evidence, approval_required, control_blocked, unknown_side_effects, needs_input, or other)"
+              ],
               "findings": ["type": "array", "items": ["type": "object", "properties": [
                   "title": ["type": "string"], "detail": ["type": "string"],
                   "basis": ["type": "string", "enum": ["criterion", "rule"], "description": "An acceptance criterion of the feature, or a mandatory project rule"],

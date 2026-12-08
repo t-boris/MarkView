@@ -10,6 +10,8 @@ struct CockpitStepPolicy: Equatable {
     var fixBugs: Bool
     /// The environment the step may deploy to (lower-cased); nil when deployment is disabled.
     var deploymentTarget: String?
+    /// When true, the step is restricted to read-only operations and step progress/completion reports.
+    var readOnly: Bool = false
 
     enum Decision: Equatable {
         case allow
@@ -63,22 +65,40 @@ struct CockpitStepPolicy: Equatable {
         "markview_flow_implement": .otherAgent, "markview_flow_fix_bug": .otherAgent, "markview_flow_stop": .otherAgent,
     ]
 
+    /// Browser tools that only inspect state without navigating or mutating the page.
+    static let readOnlyBrowserTools: Set<String> = [
+        "browser_tabs", "browser_snapshot", "browser_screenshot", "browser_console", "browser_wait_for",
+    ]
+
     /// The text of a deployment control that means "nowhere".
     static func isDeploymentDisabled(_ text: String) -> Bool {
         ["", "disabled", "none", "no", "off"].contains(text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
     }
 
-    init(controls: CockpitControls) {
-        fileBugs = controls.fileBugs
-        fixBugs = controls.fixBugs
-        deploymentTarget = Self.isDeploymentDisabled(controls.deployment)
-            ? nil : controls.deployment.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    init(controls: CockpitControls, readOnly: Bool = false) {
+        self.readOnly = readOnly
+        if readOnly {
+            fileBugs = false
+            fixBugs = false
+            deploymentTarget = nil
+        } else {
+            fileBugs = controls.fileBugs
+            fixBugs = controls.fixBugs
+            deploymentTarget = Self.isDeploymentDisabled(controls.deployment)
+                ? nil : controls.deployment.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        }
     }
 
     /// The policy with the levers the person switched off during the run applied. A cut only removes what the step may do; the gate
     /// asks for this on every call, so a cut bites at the agent's next call, even in the middle of a step.
     func narrowed(by cuts: CockpitLiveSwitches) -> CockpitStepPolicy {
         var narrowed = self
+        if readOnly {
+            narrowed.fileBugs = false
+            narrowed.fixBugs = false
+            narrowed.deploymentTarget = nil
+            return narrowed
+        }
         if cuts.fileBugsCut { narrowed.fileBugs = false }
         if cuts.fixBugsCut { narrowed.fixBugs = false }
         if cuts.deploymentCut { narrowed.deploymentTarget = nil }
@@ -90,10 +110,25 @@ struct CockpitStepPolicy: Equatable {
     /// `environmentNames` gives the names an environment id goes by, so "Production" in the controls matches the id `prod`.
     func decision(tool: String, arguments: [String: Any], isFixingStatus: (String) -> Bool,
                   environmentNames: (String) -> [String]) -> Decision {
-        // The browser tools only act on the pages the step works with.
-        if tool.hasPrefix("browser_") { return .allow }
+        // The browser tools only act on the pages the step works with, except in read-only mode where write/navigation tools are refused.
+        if tool.hasPrefix("browser_") {
+            if readOnly {
+                return Self.readOnlyBrowserTools.contains(tool)
+                    ? .allow
+                    : .refuse("Final verification is read-only: \(tool) performs a write or navigation action and is not allowed.")
+            }
+            return .allow
+        }
         guard let kind = Self.classes[tool] else {
             return .refuse("\(tool) is not known to the Cockpit policy, so it is refused during a Cockpit step.")
+        }
+        if readOnly {
+            switch kind {
+            case .report, .read:
+                return .allow
+            case .record, .fileBug, .bugStatus, .deploy, .deployPropose, .delivery, .otherAgent:
+                return .refuse("This verification step is read-only: \(tool) is not permitted. Only read operations and step progress/completion reports are allowed.")
+            }
         }
         switch kind {
         case .report, .read, .record:

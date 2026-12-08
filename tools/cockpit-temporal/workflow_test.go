@@ -793,3 +793,599 @@ func TestFailedPrerequisiteWithoutStaticRecoveryUsesNextRecoveryAssignment(t *te
 		t.Fatalf("unexpected final state: %+v", state)
 	}
 }
+
+func TestThreeAttemptFallbackBRunsOnceAndRechecksPrerequisite(t *testing.T) {
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	var sequence []string
+	prereqRuns := 0
+	bRuns := 0
+	env.RegisterActivityWithOptions(func(_ context.Context, task StepTask) (Result, error) {
+		if task.RecoveryAttempt > 0 {
+			sequence = append(sequence, fmt.Sprintf("recover:%d:%s", task.RecoveryAttempt, task.Step.Assignment))
+			switch task.RecoveryAttempt {
+			case 1:
+				if task.Step.Assignment != "primary" {
+					t.Errorf("expected primary on attempt 1, got %q", task.Step.Assignment)
+				}
+				return Result{
+					Passed:                 false,
+					Detail:                 "primary failed",
+					NextRecoveryAssignment: "A",
+				}, nil
+			case 2:
+				if task.Step.Assignment != "A" {
+					t.Errorf("expected A on attempt 2, got %q", task.Step.Assignment)
+				}
+				return Result{
+					Passed:                 false,
+					Detail:                 "A failed",
+					NextRecoveryAssignment: "B",
+				}, nil
+			case 3:
+				if task.Step.Assignment != "B" {
+					t.Errorf("expected B on attempt 3, got %q", task.Step.Assignment)
+				}
+				bRuns++
+				return Result{Passed: true, Detail: "B succeeded"}, nil
+			default:
+				t.Errorf("unexpected recovery attempt %d", task.RecoveryAttempt)
+			}
+		}
+		sequence = append(sequence, "step:"+task.Step.ID)
+		if task.Step.ID == "pre" {
+			prereqRuns++
+			if prereqRuns == 1 {
+				return Result{Passed: false, Detail: "Prerequisite down"}, nil
+			}
+		}
+		return Result{Passed: true, Detail: "Passed"}, nil
+	}, activity.RegisterOptions{Name: "cockpit.run-step"})
+
+	plan := Plan{Fingerprint: "fp-three-fallback", Steps: []Step{
+		{ID: "pre", Title: "Check backend", Agent: "Codex", Assignment: "Ping backend", CompletionCondition: "200 OK", Prerequisite: true,
+			Recovery: &StepRecovery{Assignment: "primary", MaxAttempts: 3}},
+		{ID: "dep", Title: "Run work", Agent: "Codex", Assignment: "Do work", CompletionCondition: "Done"},
+	}}
+	env.RegisterDelayedCallback(func() { env.SignalWorkflow("approve", Start{Fingerprint: "fp-three-fallback", Step: 0}) }, time.Second)
+
+	env.ExecuteWorkflow(Execute, plan)
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatal(err)
+	}
+	var state State
+	if err := env.GetWorkflowResult(&state); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"step:pre", "recover:1:primary", "recover:2:A", "recover:3:B", "step:pre", "step:dep"}
+	if !reflect.DeepEqual(sequence, want) {
+		t.Fatalf("unexpected recovery sequence: got %v, want %v", sequence, want)
+	}
+	if bRuns != 1 {
+		t.Fatalf("expected fallback B to run exactly once, got %d", bRuns)
+	}
+	if state.Status != "finished" || len(state.Results) != 6 || state.Results[3].Result.RecoveryAttempt != 3 || !state.Results[4].Result.Passed {
+		t.Fatalf("unexpected final state: %+v", state)
+	}
+}
+
+func TestPauseForOwnerSuppressesStaticRecoveryOnAuthChallenge(t *testing.T) {
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	var sequence []string
+	var recoveryCalls atomic.Int32
+	var retried atomic.Bool
+	env.RegisterActivityWithOptions(func(_ context.Context, task StepTask) (Result, error) {
+		if task.RecoveryAttempt > 0 {
+			recoveryCalls.Add(1)
+			sequence = append(sequence, fmt.Sprintf("recover:%d:%s", task.RecoveryAttempt, task.Step.Assignment))
+			return Result{Passed: true, Detail: "Unexpected recovery"}, nil
+		}
+		sequence = append(sequence, "step:"+task.Step.ID)
+		if task.Step.ID == "pre" && !retried.Load() {
+			return Result{
+				Passed:        false,
+				Detail:        "SSO sign-in challenge detected",
+				FailureCause:  "authentication_required",
+				NeededInput:   "Sign in to staging",
+				PauseForOwner: true,
+			}, nil
+		}
+		return Result{Passed: true, Detail: "Authenticated"}, nil
+	}, activity.RegisterOptions{Name: "cockpit.run-step"})
+
+	plan := Plan{Fingerprint: "fp-auth-pause", Steps: []Step{
+		{ID: "pre", Title: "Check staging", Agent: "Codex", Assignment: "Open staging", CompletionCondition: "Signed in", Prerequisite: true,
+			Recovery: &StepRecovery{Assignment: "Restart local proxy", MaxAttempts: 3}},
+		{ID: "dep", Title: "Verify app", Agent: "Codex", Assignment: "Verify", CompletionCondition: "Done"},
+	}}
+	env.RegisterDelayedCallback(func() { env.SignalWorkflow("approve", Start{Fingerprint: "fp-auth-pause", Step: 0}) }, time.Second)
+	var paused State
+	env.RegisterDelayedCallback(func() {
+		if value, err := env.QueryWorkflow("state"); err != nil || value.Get(&paused) != nil {
+			t.Errorf("query failed: %v", err)
+		}
+		retried.Store(true)
+		env.SignalWorkflow("control", "retry")
+	}, 2*time.Second)
+
+	env.ExecuteWorkflow(Execute, plan)
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatal(err)
+	}
+	var state State
+	if err := env.GetWorkflowResult(&state); err != nil {
+		t.Fatal(err)
+	}
+	if recoveryCalls.Load() != 0 {
+		t.Fatalf("expected static recovery to be suppressed on PauseForOwner, got %d recovery calls", recoveryCalls.Load())
+	}
+	if paused.Status != "paused" || paused.RecoveryAttempts != 0 || paused.NeededInput != "Sign in to staging" ||
+		len(paused.Results) != 1 || paused.Results[0].Result.FailureCause != "authentication_required" || !paused.Results[0].Result.PauseForOwner {
+		t.Fatalf("expected immediate owner pause without recovery, got %+v", paused)
+	}
+	want := []string{"step:pre", "step:pre", "step:dep"}
+	if !reflect.DeepEqual(sequence, want) {
+		t.Fatalf("unexpected sequence: got %v, want %v", sequence, want)
+	}
+	if state.Status != "finished" || len(state.Results) != 3 {
+		t.Fatalf("unexpected final state: %+v", state)
+	}
+}
+
+func TestPassedRemedyNotRepeatedWhenRecheckFails(t *testing.T) {
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	var sequence []string
+	prereqRuns := 0
+	primaryRuns := 0
+	aRuns := 0
+	env.RegisterActivityWithOptions(func(_ context.Context, task StepTask) (Result, error) {
+		if task.RecoveryAttempt > 0 {
+			sequence = append(sequence, fmt.Sprintf("recover:%d:%s", task.RecoveryAttempt, task.Step.Assignment))
+			if task.Step.Assignment == "primary" {
+				primaryRuns++
+				return Result{Passed: true, Detail: "Ran primary recovery"}, nil
+			}
+			if task.Step.Assignment == "A" {
+				aRuns++
+				return Result{Passed: true, Detail: "Ran fallback A"}, nil
+			}
+			t.Errorf("unexpected remedy %q", task.Step.Assignment)
+		}
+		sequence = append(sequence, "step:"+task.Step.ID)
+		if task.Step.ID == "pre" {
+			prereqRuns++
+			switch prereqRuns {
+			case 1:
+				return Result{Passed: false, Detail: "Initial failure"}, nil
+			case 2:
+				return Result{Passed: false, Detail: "Still failing after primary", NextRecoveryAssignment: "A"}, nil
+			}
+		}
+		return Result{Passed: true, Detail: "Passed"}, nil
+	}, activity.RegisterOptions{Name: "cockpit.run-step"})
+
+	plan := Plan{Fingerprint: "fp-no-repeat-passed", Steps: []Step{
+		{ID: "pre", Title: "Check env", Agent: "Codex", Assignment: "Check env", CompletionCondition: "Ready", Prerequisite: true,
+			Recovery: &StepRecovery{Assignment: "primary", MaxAttempts: 3}},
+		{ID: "dep", Title: "Run task", Agent: "Codex", Assignment: "Work", CompletionCondition: "Done"},
+	}}
+	env.RegisterDelayedCallback(func() { env.SignalWorkflow("approve", Start{Fingerprint: "fp-no-repeat-passed", Step: 0}) }, time.Second)
+
+	env.ExecuteWorkflow(Execute, plan)
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatal(err)
+	}
+	var state State
+	if err := env.GetWorkflowResult(&state); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"step:pre", "recover:1:primary", "step:pre", "recover:2:A", "step:pre", "step:dep"}
+	if !reflect.DeepEqual(sequence, want) {
+		t.Fatalf("unexpected sequence: got %v, want %v", sequence, want)
+	}
+	if primaryRuns != 1 || aRuns != 1 {
+		t.Fatalf("expected each remedy to run once, got primary=%d A=%d", primaryRuns, aRuns)
+	}
+	if state.Status != "finished" || len(state.Results) != 6 {
+		t.Fatalf("unexpected final state: %+v", state)
+	}
+}
+
+func TestPassedPrimaryRemedyNotRepeatedWhenRecheckHasNoNewRemedy(t *testing.T) {
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	var sequence []string
+	prereqRuns := 0
+	env.RegisterActivityWithOptions(func(_ context.Context, task StepTask) (Result, error) {
+		if task.RecoveryAttempt > 0 {
+			sequence = append(sequence, fmt.Sprintf("recover:%d:%s", task.RecoveryAttempt, task.Step.Assignment))
+			return Result{Passed: true, Detail: "Ran primary"}, nil
+		}
+		sequence = append(sequence, "step:"+task.Step.ID)
+		prereqRuns++
+		if prereqRuns == 1 {
+			return Result{Passed: false, Detail: "Failed first"}, nil
+		}
+		return Result{Passed: false, Detail: "Recheck still failed", NeededInput: "Manual fix needed"}, nil
+	}, activity.RegisterOptions{Name: "cockpit.run-step"})
+
+	plan := Plan{Fingerprint: "fp-no-repeat-static", Steps: []Step{
+		{ID: "pre", Title: "Check env", Agent: "Codex", Assignment: "Check env", CompletionCondition: "Ready", Prerequisite: true,
+			Recovery: &StepRecovery{Assignment: "primary", MaxAttempts: 3}},
+		{ID: "dep", Title: "Run task", Agent: "Codex", Assignment: "Work", CompletionCondition: "Done"},
+	}}
+	env.RegisterDelayedCallback(func() { env.SignalWorkflow("approve", Start{Fingerprint: "fp-no-repeat-static", Step: 0}) }, time.Second)
+	var paused State
+	env.RegisterDelayedCallback(func() {
+		if value, err := env.QueryWorkflow("state"); err != nil || value.Get(&paused) != nil {
+			t.Errorf("query failed: %v", err)
+		}
+		env.SignalWorkflow("control", "stop")
+	}, 2*time.Second)
+
+	env.ExecuteWorkflow(Execute, plan)
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"step:pre", "recover:1:primary", "step:pre"}
+	if !reflect.DeepEqual(sequence, want) {
+		t.Fatalf("primary remedy must not repeat after passing when recheck fails with no new remedy: got %v, want %v", sequence, want)
+	}
+	if paused.Status != "paused" || paused.RecoveryAttempts != 1 || paused.NeededInput != "Manual fix needed" {
+		t.Fatalf("expected paused state after recheck failure, got %+v", paused)
+	}
+}
+
+func TestRecoveryAttemptPauseForOwnerStopsFallbackLoop(t *testing.T) {
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	var sequence []string
+	env.RegisterActivityWithOptions(func(_ context.Context, task StepTask) (Result, error) {
+		if task.RecoveryAttempt > 0 {
+			sequence = append(sequence, fmt.Sprintf("recover:%d:%s", task.RecoveryAttempt, task.Step.Assignment))
+			return Result{
+				Passed:                 false,
+				Detail:                 "Recovery hit permission prompt",
+				NeededInput:            "Approve permission",
+				PauseForOwner:          true,
+				NextRecoveryAssignment: "Fallback should not run",
+			}, nil
+		}
+		sequence = append(sequence, "step:"+task.Step.ID)
+		return Result{Passed: false, Detail: "Prereq failed"}, nil
+	}, activity.RegisterOptions{Name: "cockpit.run-step"})
+
+	plan := Plan{Fingerprint: "fp-rec-pause", Steps: []Step{
+		{ID: "pre", Title: "Check prereq", Agent: "Codex", Assignment: "Check", CompletionCondition: "Ok", Prerequisite: true,
+			Recovery: &StepRecovery{Assignment: "primary", MaxAttempts: 3}},
+		{ID: "dep", Title: "Work", Agent: "Codex", Assignment: "Work", CompletionCondition: "Done"},
+	}}
+	env.RegisterDelayedCallback(func() { env.SignalWorkflow("approve", Start{Fingerprint: "fp-rec-pause", Step: 0}) }, time.Second)
+	var paused State
+	env.RegisterDelayedCallback(func() {
+		if value, err := env.QueryWorkflow("state"); err != nil || value.Get(&paused) != nil {
+			t.Errorf("query failed: %v", err)
+		}
+		env.SignalWorkflow("control", "stop")
+	}, 2*time.Second)
+
+	env.ExecuteWorkflow(Execute, plan)
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"step:pre", "recover:1:primary"}
+	if !reflect.DeepEqual(sequence, want) {
+		t.Fatalf("recovery loop must stop immediately when recResult.PauseForOwner is true: got %v, want %v", sequence, want)
+	}
+	if paused.Status != "paused" || paused.RecoveryAttempts != 1 || paused.NeededInput != "Approve permission" {
+		t.Fatalf("expected paused state for owner after recovery PauseForOwner, got %+v", paused)
+	}
+}
+
+func TestFinalStepRecoverableMissingCriterionGathersReadOnlyEvidenceAndRechecks(t *testing.T) {
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	var sequence []string
+	verifyRuns := 0
+	env.RegisterActivityWithOptions(func(_ context.Context, task StepTask) (Result, error) {
+		if task.RecoveryAttempt > 0 {
+			sequence = append(sequence, fmt.Sprintf("recover:%d:ro=%t:%s", task.RecoveryAttempt, task.RecoveryReadOnly, task.Step.Assignment))
+			if task.IsFinalStep {
+				t.Errorf("recovery task must not have IsFinalStep=true")
+			}
+			if !task.RecoveryReadOnly {
+				t.Errorf("expected read-only recovery task, got RecoveryReadOnly=false")
+			}
+			wantTitle := "Recover final verification: Final verification (attempt 1/3)"
+			if task.Step.Title != wantTitle {
+				t.Errorf("unexpected recovery title: got %q, want %q", task.Step.Title, wantTitle)
+			}
+			wantCond := `Gap resolved so final verification "Final verification" can be re-checked.`
+			if task.Step.CompletionCondition != wantCond {
+				t.Errorf("unexpected recovery completion condition: got %q, want %q", task.Step.CompletionCondition, wantCond)
+			}
+			if len(task.PriorResults) != 2 {
+				t.Errorf("expected earlier completed step + failed final step in PriorResults, got %+v", task.PriorResults)
+			}
+			return Result{Passed: true, Detail: "Collected read-only logs for criterion 2"}, nil
+		}
+		sequence = append(sequence, "step:"+task.Step.ID)
+		if task.Step.ID == "impl" {
+			return Result{Passed: true, Detail: "Implemented feature", Build: "build-42"}, nil
+		}
+		if task.Step.ID == "verify" {
+			verifyRuns++
+			if !task.IsFinalStep || task.RecoveryAttempt != 0 || task.RecoveryReadOnly {
+				t.Errorf("final verification step task fields invalid on run %d: IsFinalStep=%t RecoveryAttempt=%d RecoveryReadOnly=%t",
+					verifyRuns, task.IsFinalStep, task.RecoveryAttempt, task.RecoveryReadOnly)
+			}
+			if !task.ContinuesAfterFailure {
+				t.Errorf("non-prerequisite final step must preserve ContinuesAfterFailure=true before execution")
+			}
+			if verifyRuns == 1 {
+				return Result{
+					Passed:                 false,
+					Detail:                 "Missing evidence for criterion 2",
+					NextRecoveryAssignment: "Collect read-only telemetry for criterion 2",
+					NextRecoveryReadOnly:   true,
+				}, nil
+			}
+			if len(task.PriorResults) != 3 {
+				t.Errorf("final recheck did not receive prior recovery evidence: %+v", task.PriorResults)
+			}
+			return Result{Passed: true, Detail: "All criteria met"}, nil
+		}
+		return Result{Passed: true}, nil
+	}, activity.RegisterOptions{Name: "cockpit.run-step"})
+
+	plan := Plan{Fingerprint: "fp-final-ro", Steps: []Step{
+		{ID: "impl", Title: "Implement change", Agent: "Codex", Assignment: "Implement", CompletionCondition: "Implemented"},
+		{ID: "verify", Title: "Final verification", Agent: "Codex", Assignment: "Verify all criteria", CompletionCondition: "All criteria met"},
+	}}
+	env.RegisterDelayedCallback(func() { env.SignalWorkflow("approve", Start{Fingerprint: "fp-final-ro", Step: 0}) }, time.Second)
+
+	env.ExecuteWorkflow(Execute, plan)
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatal(err)
+	}
+	var state State
+	if err := env.GetWorkflowResult(&state); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"step:impl",
+		"step:verify",
+		"recover:1:ro=true:Collect read-only telemetry for criterion 2",
+		"step:verify",
+	}
+	if !reflect.DeepEqual(sequence, want) {
+		t.Fatalf("unexpected final-step read-only continuation sequence: got %v, want %v", sequence, want)
+	}
+	if state.Status != "finished" || len(state.Results) != 4 {
+		t.Fatalf("unexpected final state: %+v", state)
+	}
+	if state.Results[0].StepID != "impl" || !state.Results[0].Result.Passed || state.Results[0].Result.Build != "build-42" {
+		t.Fatalf("earlier completed step result did not survive: %+v", state.Results[0])
+	}
+	if state.Results[1].Result.Passed || state.Results[1].Result.ContinuedAfterFailure {
+		t.Fatalf("failed final step requesting continuation must not be marked ContinuedAfterFailure: %+v", state.Results[1])
+	}
+	if state.Results[2].Result.RecoveryAttempt != 1 || !state.Results[2].Result.Passed || !state.Results[3].Result.Passed {
+		t.Fatalf("unexpected recovery and recheck results: %+v", state.Results)
+	}
+}
+
+func TestFinalStepAuthorizedRepairThenRecheck(t *testing.T) {
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	var sequence []string
+	verifyRuns := 0
+	env.RegisterActivityWithOptions(func(_ context.Context, task StepTask) (Result, error) {
+		if task.RecoveryAttempt > 0 {
+			sequence = append(sequence, fmt.Sprintf("recover:%d:ro=%t:%s", task.RecoveryAttempt, task.RecoveryReadOnly, task.Step.Assignment))
+			if task.RecoveryReadOnly {
+				t.Errorf("expected repair recovery with RecoveryReadOnly=false")
+			}
+			if task.IsFinalStep {
+				t.Errorf("recovery task must not have IsFinalStep=true")
+			}
+			return Result{Passed: true, Detail: "Repaired stale fixture"}, nil
+		}
+		sequence = append(sequence, "step:"+task.Step.ID)
+		if task.Step.ID == "verify" {
+			verifyRuns++
+			if verifyRuns == 1 {
+				return Result{
+					Passed:                 false,
+					Detail:                 "Smoke test failed due to stale fixture",
+					NextRecoveryAssignment: "Update stale fixture and re-run build",
+					NextRecoveryReadOnly:   false,
+				}, nil
+			}
+			if !task.IsFinalStep || task.RecoveryAttempt != 0 || task.RecoveryReadOnly {
+				t.Errorf("unexpected task fields on final recheck: %+v", task)
+			}
+		}
+		return Result{Passed: true, Detail: "Passed"}, nil
+	}, activity.RegisterOptions{Name: "cockpit.run-step"})
+
+	plan := Plan{Fingerprint: "fp-final-repair", Steps: []Step{
+		{ID: "impl", Title: "Implement", Agent: "Codex", Assignment: "Implement", CompletionCondition: "Done"},
+		{ID: "verify", Title: "Final verification", Agent: "Codex", Assignment: "Verify", CompletionCondition: "All green"},
+	}}
+	env.RegisterDelayedCallback(func() { env.SignalWorkflow("approve", Start{Fingerprint: "fp-final-repair", Step: 0}) }, time.Second)
+
+	env.ExecuteWorkflow(Execute, plan)
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatal(err)
+	}
+	var state State
+	if err := env.GetWorkflowResult(&state); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"step:impl",
+		"step:verify",
+		"recover:1:ro=false:Update stale fixture and re-run build",
+		"step:verify",
+	}
+	if !reflect.DeepEqual(sequence, want) {
+		t.Fatalf("unexpected final-step repair sequence: got %v, want %v", sequence, want)
+	}
+	if state.Status != "finished" || state.Fingerprint != "fp-final-repair" || len(state.Results) != 4 {
+		t.Fatalf("unexpected final state: %+v", state)
+	}
+	for _, entry := range state.Results {
+		if entry.PlanFingerprint != "fp-final-repair" {
+			t.Fatalf("expected all entries to remain in same workflow fingerprint, got %+v", entry)
+		}
+	}
+}
+
+func TestFinalStepPauseForOwnerWriteApprovalAndReplanResumesSameWorkflow(t *testing.T) {
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	var sequence []string
+	env.RegisterActivityWithOptions(func(_ context.Context, task StepTask) (Result, error) {
+		if task.RecoveryAttempt > 0 {
+			t.Errorf("recovery must not run when final step requests PauseForOwner")
+		}
+		sequence = append(sequence, task.Step.ID+":"+task.PlanFingerprint)
+		if task.Step.ID == "impl" {
+			return Result{Passed: true, Detail: "Analysis complete", Build: "build-orig"}, nil
+		}
+		if task.Step.ID == "verify" && task.PlanFingerprint == "fp-orig" {
+			if !task.IsFinalStep || !task.ContinuesAfterFailure {
+				t.Errorf("unexpected task fields on initial final verification: %+v", task)
+			}
+			return Result{
+				Passed:        false,
+				Detail:        "Repair requires write approval outside read-only plan",
+				FailureCause:  "write_approval_required",
+				NeededInput:   "Approve write step to apply patch",
+				PauseForOwner: true,
+			}, nil
+		}
+		if task.Step.ID == "write-fix" {
+			if task.IsFinalStep || len(task.PriorResults) != 2 || task.PriorResults[0].PlanFingerprint != "fp-orig" {
+				t.Errorf("approved write step did not receive preserved prior results: %+v", task)
+			}
+			return Result{Passed: true, Detail: "Applied approved write fix"}, nil
+		}
+		if task.Step.ID == "verify" && task.PlanFingerprint == "fp-revised" {
+			if !task.IsFinalStep || len(task.PriorResults) != 3 {
+				t.Errorf("revised final step did not receive full history: %+v", task)
+			}
+			return Result{Passed: true, Detail: "All criteria verified"}, nil
+		}
+		return Result{Passed: true}, nil
+	}, activity.RegisterOptions{Name: "cockpit.run-step"})
+
+	initial := Plan{Fingerprint: "fp-orig", Steps: []Step{
+		{ID: "impl", Title: "Audit", Agent: "Codex", Assignment: "Audit codebase", CompletionCondition: "Audit ready"},
+		{ID: "verify", Title: "Final verification", Agent: "Codex", Assignment: "Verify criteria", CompletionCondition: "All criteria met"},
+	}}
+	revised := Plan{Fingerprint: "fp-revised", Steps: []Step{
+		{ID: "impl", Title: "Audit", Agent: "Codex", Assignment: "Audit codebase", CompletionCondition: "Audit ready"},
+		{ID: "write-fix", Title: "Apply approved patch", Agent: "Codex", Assignment: "Patch config", CompletionCondition: "Patched"},
+		{ID: "verify", Title: "Final verification", Agent: "Codex", Assignment: "Verify criteria", CompletionCondition: "All criteria met"},
+	}}
+
+	env.RegisterDelayedCallback(func() { env.SignalWorkflow("approve", Start{Fingerprint: "fp-orig", Step: 0}) }, time.Second)
+	var paused State
+	env.RegisterDelayedCallback(func() {
+		if value, err := env.QueryWorkflow("state"); err != nil || value.Get(&paused) != nil {
+			t.Errorf("query failed: %v", err)
+		}
+		env.SignalWorkflow("replan", Revision{ExpectedFingerprint: "fp-orig", Plan: revised, Step: 1})
+	}, 2*time.Second)
+
+	env.ExecuteWorkflow(Execute, initial)
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatal(err)
+	}
+	var state State
+	if err := env.GetWorkflowResult(&state); err != nil {
+		t.Fatal(err)
+	}
+	if paused.Status != "paused" || paused.Current != 1 || paused.Fingerprint != "fp-orig" ||
+		paused.NeededInput != "Approve write step to apply patch" || len(paused.Results) != 2 ||
+		paused.Results[0].StepID != "impl" || !paused.Results[0].Result.Passed || paused.Results[1].Result.ContinuedAfterFailure {
+		t.Fatalf("final step PauseForOwner must pause workflow with earlier results preserved, got %+v", paused)
+	}
+	want := []string{"impl:fp-orig", "verify:fp-orig", "write-fix:fp-revised", "verify:fp-revised"}
+	if !reflect.DeepEqual(sequence, want) {
+		t.Fatalf("unexpected execution order across replan: got %v, want %v", sequence, want)
+	}
+	if state.Status != "finished" || state.Fingerprint != "fp-revised" || len(state.Results) != 4 {
+		t.Fatalf("unexpected final state after replan: %+v", state)
+	}
+	if state.Results[0].PlanFingerprint != "fp-orig" || state.Results[0].Result.Build != "build-orig" ||
+		state.Results[1].PlanFingerprint != "fp-orig" || !state.Results[1].Result.PauseForOwner ||
+		state.Results[1].Result.FailureCause != "write_approval_required" ||
+		state.Results[2].PlanFingerprint != "fp-revised" || state.Results[3].PlanFingerprint != "fp-revised" {
+		t.Fatalf("original results or fingerprints were not preserved: %+v", state.Results)
+	}
+}
+
+func TestRunStartedBeforeFinalVerificationContinuationKeepsLegacyBehavior(t *testing.T) {
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	env.OnGetVersion(finalVerificationContinuationV1, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+	var sequence []string
+	prereqRuns := 0
+	env.RegisterActivityWithOptions(func(_ context.Context, task StepTask) (Result, error) {
+		if task.RecoveryAttempt > 0 {
+			sequence = append(sequence, fmt.Sprintf("recover:%d:%s", task.RecoveryAttempt, task.Step.Assignment))
+			if task.RecoveryReadOnly {
+				t.Errorf("legacy version must not set RecoveryReadOnly")
+			}
+			return Result{Passed: true, Detail: "Legacy recovery succeeded"}, nil
+		}
+		sequence = append(sequence, "step:"+task.Step.ID)
+		if task.Step.ID == "pre" {
+			prereqRuns++
+			if prereqRuns == 1 {
+				return Result{
+					Passed:        false,
+					Detail:        "Transient auth blip",
+					FailureCause:  "authentication_required",
+					PauseForOwner: true,
+				}, nil
+			}
+			return Result{Passed: true, Detail: "Prerequisite ok"}, nil
+		}
+		return Result{
+			Passed:                 false,
+			Detail:                 "Missing final criterion",
+			NextRecoveryAssignment: "Collect read-only evidence",
+			NextRecoveryReadOnly:   true,
+			PauseForOwner:          true,
+		}, nil
+	}, activity.RegisterOptions{Name: "cockpit.run-step"})
+
+	plan := Plan{Fingerprint: "fp-legacy-final", Steps: []Step{
+		{ID: "pre", Title: "Check prereq", Agent: "Codex", Assignment: "Check", CompletionCondition: "Ok", Prerequisite: true,
+			Recovery: &StepRecovery{Assignment: "Legacy remedy", MaxAttempts: 2}},
+		{ID: "verify", Title: "Final verification", Agent: "Codex", Assignment: "Verify", CompletionCondition: "All criteria met"},
+	}}
+	env.RegisterDelayedCallback(func() { env.SignalWorkflow("approve", Start{Fingerprint: "fp-legacy-final", Step: 0}) }, time.Second)
+
+	env.ExecuteWorkflow(Execute, plan)
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatal(err)
+	}
+	var state State
+	if err := env.GetWorkflowResult(&state); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"step:pre", "recover:1:Legacy remedy", "step:pre", "step:verify"}
+	if !reflect.DeepEqual(sequence, want) {
+		t.Fatalf("legacy workflow must keep pre-finalVerificationContinuationV1 behavior: got %v, want %v", sequence, want)
+	}
+	if state.Status != "finished" || len(state.Results) != 4 || state.Results[3].Result.Passed || !state.Results[3].Result.ContinuedAfterFailure {
+		t.Fatalf("legacy non-prerequisite final step must record ContinuedAfterFailure and finish: %+v", state)
+	}
+}

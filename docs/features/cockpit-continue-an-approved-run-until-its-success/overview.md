@@ -2,7 +2,7 @@
 type: feature
 id: cockpit-continue-an-approved-run-until-its-success
 title: "Cockpit: continue an approved run until its success criteria are verified"
-status: backlog
+status: in-review
 owner: Boris Tsekinovsky
 created: 2026-12-07
 provenance: "Created by an AI agent through MarkView from MarkView product research, GitHub issue #494"

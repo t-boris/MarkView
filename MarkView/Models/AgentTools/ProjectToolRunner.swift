@@ -81,6 +81,22 @@ enum ProjectToolRunner {
         return (findings, checks, delegates)
     }
 
+    /// Parses the optional typed `failureCause` argument for `markview_cockpit_complete_step`.
+    /// Returns `nil` when absent or empty; throws `ProjectAgentTools.Invalid` when present and invalid.
+    nonisolated static func cockpitFailureCause(_ args: [String: Any]) throws -> CockpitFailureCause? {
+        guard let raw = args["failureCause"] else { return nil }
+        let allowed = CockpitFailureCause.allCases.map(\.rawValue).joined(separator: ", ")
+        guard let rawCause = raw as? String else {
+            throw ProjectAgentTools.Invalid(message: "failureCause must be one of: \(allowed).")
+        }
+        let trimmed = rawCause.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        guard let cause = CockpitFailureCause(rawValue: trimmed) else {
+            throw ProjectAgentTools.Invalid(message: "failureCause must be one of: \(allowed).")
+        }
+        return cause
+    }
+
     /// A step agent's question for the supervisor. The reply is the answer, or the instruction to decide alone.
     static func askCockpitSupervisor(_ args: [String: Any], store: FeatureStore) async -> BrowserAgentTools.Reply {
         guard let root = store.root else { return .error("This window has no project folder open.") }
@@ -113,6 +129,7 @@ enum ProjectToolRunner {
                 if let needed = (args["neededInput"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !needed.isEmpty {
                     result.neededInput = String(needed.prefix(2_000))
                 }
+                result.failureCause = try cockpitFailureCause(args)
                 guard let report = cockpitReport(args) else {
                     return .error("findings, findingChecks and delegates must be lists of objects with the fields their schema names.")
                 }

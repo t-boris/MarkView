@@ -24,6 +24,12 @@ struct CockpitHostResult: Codable, Equatable, Sendable {
     var findings: [CockpitReportedFinding]? = nil
     var findingChecks: [CockpitFindingCheck]? = nil
     var delegates: [CockpitDelegatedWork]? = nil
+    /// Optional typed failure cause reported by the tool or step so recovery routing does not guess from free text.
+    var failureCause: CockpitFailureCause? = nil
+    /// True when the next proposed recovery assignment is strictly read-only (e.g., gathering fresh evidence after final verification).
+    var nextRecoveryReadOnly: Bool? = nil
+    /// True when the host determined the run must pause immediately for the owner (e.g., authentication challenge, new write approval, exhausted budget) without running static recovery.
+    var pauseForOwner: Bool? = nil
 }
 struct CockpitHostEntry: Codable, Equatable, Sendable { var stepID: String; var result: CockpitHostResult; var planFingerprint: String? = nil }
 struct CockpitHostTask: Codable, Equatable, Sendable {
@@ -39,6 +45,8 @@ struct CockpitHostTask: Codable, Equatable, Sendable {
     var continuesAfterFailure: Bool? = nil
     /// The steps the workflow started together with this one, this one included, in plan order; nil for a step that runs on its own.
     var groupMembers: [String]? = nil
+    /// True when this recovery attempt is strictly read-only (e.g., gathering fresh evidence after final verification).
+    var recoveryReadOnly: Bool? = nil
 }
 struct CockpitHostReply: Codable, Sendable { var result: CockpitHostResult; var error: String }
 

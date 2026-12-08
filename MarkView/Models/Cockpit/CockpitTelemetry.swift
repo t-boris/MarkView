@@ -171,6 +171,8 @@ struct CockpitRunTelemetry: Equatable, Sendable {
     var totalBugsFiled: Int
     var totalFixesConfirmed: Int
     var delegatedSubstitutions: Int
+    var verifiedUnattendedCompletion: Bool
+    var pausesResolvedByRetryAlone: Int
     var hasAnyTokenData: Bool
     var untrackedAgents: [String]
     var byCategory: [CategoryBreakdown]
@@ -359,6 +361,8 @@ struct CockpitRunTelemetry: Equatable, Sendable {
             )
         }
 
+        let reliability = CockpitReliabilityMetrics.summarize(run)
+
         return CockpitRunTelemetry(
             modelRequests: modelRequests,
             supervisorQuestions: exchanges.count,
@@ -375,6 +379,8 @@ struct CockpitRunTelemetry: Equatable, Sendable {
             totalBugsFiled: totalBugs,
             totalFixesConfirmed: totalFixes,
             delegatedSubstitutions: run.substitutions?.count ?? 0,
+            verifiedUnattendedCompletion: reliability.isVerifiedUnattendedCompletion,
+            pausesResolvedByRetryAlone: reliability.pausesResolvedByRetryAlone,
             hasAnyTokenData: totalTokens > 0 || modelRequests > 0,
             untrackedAgents: untracked.sorted(),
             byCategory: byCategory,
@@ -488,4 +494,516 @@ struct CockpitRunTelemetry: Equatable, Sendable {
         if usd < 0.01 && usd > 0 { return "<$0.01" }
         return String(format: "$%.2f", usd)
     }
+}
+
+/// Reliability outcome summary for a single Cockpit run (REQ-001, I-5):
+/// whether the run achieved verified completion without owner intervention,
+/// how many times it paused for the owner, and how many pauses were resolved by retry alone.
+struct CockpitRunReliabilitySummary: Equatable, Sendable {
+    var isVerifiedUnattendedCompletion: Bool
+    var ownerPauseCount: Int
+    var pausesResolvedByRetryAlone: Int
+}
+
+/// Aggregated evaluation metrics across a set of Cockpit runs (REQ-001 AC #10, I-5).
+struct CockpitReliabilityMetrics: Equatable, Sendable {
+    var totalRuns: Int
+    var finishedRuns: Int
+    var verifiedCompletions: Int
+    var verifiedUnattendedCompletions: Int
+    var verifiedUnattendedRate: Double
+    var totalOwnerPauses: Int
+    var pausesResolvedByRetryAlone: Int
+    var retryOnlyPauseRate: Double
+
+    private static let ownerManagedEventPrefixes = [
+        "You approved ",
+        "You declined ",
+        "You accepted the risk",
+        "Owner approved ",
+        "Owner declined "
+    ]
+
+    private static let stepResponseNotePrefix = "Response for failed step:"
+    private static let continuedAfterFailureMarker = " The run goes on with step "
+    private static let recoveryAttemptStartPrefixes = [
+        "Prerequisite failed; attempting recovery (",
+        "Final verification failed; attempting recovery ("
+    ]
+    private static let recoveryAttemptFailedPrefix = "Recovery attempt "
+
+    private struct PauseEpisode {
+        var startIndex: Int
+        var pauseAt: Date
+        var stepIDs: Set<String>
+        var absorbedIndices: Set<Int>
+    }
+
+    static func summarize(_ run: CockpitRun) -> CockpitRunReliabilitySummary {
+        let events = run.events ?? []
+        let notes = run.notes ?? []
+        let decisions = run.managed?.decisions ?? []
+        let findings = run.managed?.findings ?? []
+
+        let isVerifiedCompletion = run.status == .finished && run.completionVerdict.status == .succeeded
+        let hadOwnerIntervention = detectedOwnerIntervention(
+            run: run,
+            events: events,
+            notes: notes,
+            decisions: decisions,
+            findings: findings
+        )
+        let isVerifiedUnattendedCompletion = isVerifiedCompletion && !hadOwnerIntervention
+
+        let episodes = detectPauseEpisodes(run: run, events: events)
+        var ownerPauseCount = episodes.count
+        if run.status == .paused {
+            ownerPauseCount = max(ownerPauseCount, 1)
+        }
+
+        let pausesResolvedByRetryAlone = countPausesResolvedByRetryAlone(
+            episodes: episodes,
+            events: events,
+            notes: notes,
+            decisions: decisions,
+            findings: findings
+        )
+
+        return CockpitRunReliabilitySummary(
+            isVerifiedUnattendedCompletion: isVerifiedUnattendedCompletion,
+            ownerPauseCount: ownerPauseCount,
+            pausesResolvedByRetryAlone: pausesResolvedByRetryAlone
+        )
+    }
+
+    static func evaluate(_ runs: [CockpitRun]) -> CockpitReliabilityMetrics {
+        let totalRuns = runs.count
+        var finishedRuns = 0
+        var verifiedCompletions = 0
+        var verifiedUnattendedCompletions = 0
+        var totalOwnerPauses = 0
+        var pausesResolvedByRetryAlone = 0
+
+        for run in runs {
+            if run.status == .finished {
+                finishedRuns += 1
+                if run.completionVerdict.status == .succeeded {
+                    verifiedCompletions += 1
+                }
+            }
+            let summary = summarize(run)
+            if summary.isVerifiedUnattendedCompletion {
+                verifiedUnattendedCompletions += 1
+            }
+            totalOwnerPauses += summary.ownerPauseCount
+            pausesResolvedByRetryAlone += summary.pausesResolvedByRetryAlone
+        }
+
+        let verifiedUnattendedRate = totalRuns > 0
+            ? Double(verifiedUnattendedCompletions) / Double(totalRuns)
+            : 0
+        let retryOnlyPauseRate = totalOwnerPauses > 0
+            ? Double(pausesResolvedByRetryAlone) / Double(totalOwnerPauses)
+            : 0
+
+        return CockpitReliabilityMetrics(
+            totalRuns: totalRuns,
+            finishedRuns: finishedRuns,
+            verifiedCompletions: verifiedCompletions,
+            verifiedUnattendedCompletions: verifiedUnattendedCompletions,
+            verifiedUnattendedRate: verifiedUnattendedRate,
+            totalOwnerPauses: totalOwnerPauses,
+            pausesResolvedByRetryAlone: pausesResolvedByRetryAlone,
+            retryOnlyPauseRate: retryOnlyPauseRate
+        )
+    }
+
+    static func compare(
+        baseline: CockpitReliabilityMetrics,
+        candidate: CockpitReliabilityMetrics
+    ) -> CockpitReliabilityComparison {
+        let verifiedUnattendedDelta = candidate.verifiedUnattendedCompletions - baseline.verifiedUnattendedCompletions
+        let verifiedUnattendedRateDelta = candidate.verifiedUnattendedRate - baseline.verifiedUnattendedRate
+        let retryOnlyPausesDelta = candidate.pausesResolvedByRetryAlone - baseline.pausesResolvedByRetryAlone
+        let retryOnlyPauseRateDelta = candidate.retryOnlyPauseRate - baseline.retryOnlyPauseRate
+        let improved = verifiedUnattendedDelta >= 0
+            && retryOnlyPausesDelta <= 0
+            && (verifiedUnattendedDelta > 0 || retryOnlyPausesDelta < 0)
+
+        return CockpitReliabilityComparison(
+            baseline: baseline,
+            candidate: candidate,
+            verifiedUnattendedDelta: verifiedUnattendedDelta,
+            verifiedUnattendedRateDelta: verifiedUnattendedRateDelta,
+            retryOnlyPausesDelta: retryOnlyPausesDelta,
+            retryOnlyPauseRateDelta: retryOnlyPauseRateDelta,
+            improved: improved
+        )
+    }
+
+    private static func isOwnerManagedEvent(_ event: CockpitRunEvent) -> Bool {
+        guard event.kind == .managed else { return false }
+        return ownerManagedEventPrefixes.contains { event.text.hasPrefix($0) }
+    }
+
+    private static func isStepResponseEvent(_ event: CockpitRunEvent) -> Bool {
+        event.kind == .note && event.text.hasPrefix(stepResponseNotePrefix)
+    }
+
+    private static func isOwnerChangeEvent(_ event: CockpitRunEvent) -> Bool {
+        switch event.kind {
+        case .revised, .switched:
+            return true
+        case .note:
+            return isStepResponseEvent(event)
+        case .managed:
+            return isOwnerManagedEvent(event)
+        default:
+            return false
+        }
+    }
+
+    private static func detectedOwnerIntervention(
+        run: CockpitRun,
+        events: [CockpitRunEvent],
+        notes: [CockpitCuratorNote],
+        decisions: [CockpitGateDecision],
+        findings: [CockpitReviewFinding]
+    ) -> Bool {
+        let hasInterventionEvent = events.contains { event in
+            switch event.kind {
+            case .paused, .resumed, .revised:
+                return true
+            case .note:
+                return isStepResponseEvent(event)
+            case .managed:
+                return isOwnerManagedEvent(event)
+            default:
+                return false
+            }
+        }
+        if hasInterventionEvent { return true }
+
+        if notes.contains(where: { $0.kind == .stepResponse }) {
+            return true
+        }
+
+        let began = run.began
+        if decisions.contains(where: { decision in
+            guard let began else { return true }
+            return decision.at >= began
+        }) {
+            return true
+        }
+
+        if findings.contains(where: { $0.acceptance != nil }) {
+            return true
+        }
+
+        if run.pendingWriteApproval?.approved != nil {
+            return true
+        }
+
+        return false
+    }
+
+    private static func detectPauseEpisodes(
+        run: CockpitRun,
+        events: [CockpitRunEvent]
+    ) -> [PauseEpisode] {
+        var nonRecoveryFailureResults: [String: [CockpitRun.StepResult]] = [:]
+        for result in run.allResults where !result.passed && result.recoveryAttempt == nil {
+            nonRecoveryFailureResults[result.stepID.uuidString, default: []].append(result)
+        }
+
+        var nonRecoveryStepFailedIndices: [String: [Int]] = [:]
+        for (index, event) in events.enumerated()
+        where event.kind == .stepFailed && !event.text.hasPrefix(recoveryAttemptFailedPrefix) {
+            if let stepID = event.stepID {
+                nonRecoveryStepFailedIndices[stepID, default: []].append(index)
+            }
+        }
+
+        var parallelGroupByStepID: [String: Int] = [:]
+        for (groupIndex, range) in run.plan.parallelGroups.enumerated() {
+            for stepIndex in range where run.plan.steps.indices.contains(stepIndex) {
+                parallelGroupByStepID[run.plan.steps[stepIndex].id.uuidString] = groupIndex
+            }
+        }
+
+        func isSameParallelGroup(_ lhs: String?, _ rhs: String?) -> Bool {
+            guard let lhs, let rhs,
+                  let leftGroup = parallelGroupByStepID[lhs],
+                  let rightGroup = parallelGroupByStepID[rhs] else {
+                return false
+            }
+            return leftGroup == rightGroup
+        }
+
+        func isContinuedAfterFailure(at index: Int) -> Bool {
+            let event = events[index]
+            guard event.kind == .stepFailed else { return false }
+            if event.text.contains(continuedAfterFailureMarker) { return true }
+            if event.text.hasPrefix(recoveryAttemptFailedPrefix) { return false }
+            if recoveryAttemptStartPrefixes.contains(where: { event.text.hasPrefix($0) }) { return false }
+            guard let stepID = event.stepID,
+                  let failures = nonRecoveryFailureResults[stepID], !failures.isEmpty else {
+                return false
+            }
+            let indices = nonRecoveryStepFailedIndices[stepID] ?? []
+            if failures.count == indices.count, let ordinal = indices.firstIndex(of: index) {
+                return failures[ordinal].continuedAfterFailure == true
+            }
+            if failures.allSatisfy({ $0.continuedAfterFailure == true }) {
+                return true
+            }
+            return failures.contains { result in
+                guard result.continuedAfterFailure == true else { return false }
+                let firstLine = CockpitText.firstLine(result.detail)
+                return !firstLine.isEmpty && (event.text == firstLine || event.text.hasPrefix(firstLine))
+            }
+        }
+
+        func didStepFailedPauseRun(at index: Int) -> Bool {
+            let event = events[index]
+            guard event.kind == .stepFailed else { return false }
+            if recoveryAttemptStartPrefixes.contains(where: { event.text.hasPrefix($0) }) { return false }
+            if isContinuedAfterFailure(at: index) { return false }
+
+            let stepID = event.stepID
+            for nextIndex in (index + 1)..<events.count {
+                let next = events[nextIndex]
+                let isExactSameStep = stepID == nil || next.stepID == nil || next.stepID == stepID
+                let sameGroup = isSameParallelGroup(stepID, next.stepID)
+                switch next.kind {
+                case .recovered:
+                    if isExactSameStep { return false }
+                case .substituted, .stepStarted, .finished:
+                    return false
+                case .stepPassed:
+                    if isExactSameStep { return false }
+                case .stepFailed:
+                    if sameGroup && next.stepID != stepID { continue }
+                    return false
+                case .paused:
+                    if isExactSameStep || sameGroup { return true }
+                    return false
+                case .resumed, .revised, .stopped:
+                    return true
+                default:
+                    break
+                }
+            }
+
+            if run.status == .paused {
+                guard let stepID else { return true }
+                let members = run.currentMembers
+                if members.isEmpty { return true }
+                return members.contains { run.steps[$0].stepID.uuidString == stepID }
+            }
+            return false
+        }
+
+        var episodes: [PauseEpisode] = []
+        var consumedIndices = Set<Int>()
+
+        for index in events.indices {
+            if consumedIndices.contains(index) { continue }
+            let event = events[index]
+
+            if event.kind == .paused {
+                let stepIDs: Set<String> = event.stepID.map { [$0] } ?? []
+                episodes.append(PauseEpisode(
+                    startIndex: index,
+                    pauseAt: event.at,
+                    stepIDs: stepIDs,
+                    absorbedIndices: []
+                ))
+                continue
+            }
+
+            guard event.kind == .stepFailed, didStepFailedPauseRun(at: index) else { continue }
+
+            var stepIDs: Set<String> = event.stepID.map { [$0] } ?? []
+            var absorbed = Set<Int>()
+
+            coalesceLoop: for nextIndex in (index + 1)..<events.count {
+                let next = events[nextIndex]
+                switch next.kind {
+                case .stepStarted, .resumed, .revised, .stopped, .recovered, .substituted, .finished:
+                    break coalesceLoop
+                case .stepPassed:
+                    if event.stepID == nil || next.stepID == nil || next.stepID == event.stepID {
+                        break coalesceLoop
+                    }
+                case .paused:
+                    let matchesSameStep = event.stepID == nil
+                        || next.stepID == nil
+                        || next.stepID == event.stepID
+                        || (next.stepID.map { stepIDs.contains($0) } ?? false)
+                        || isSameParallelGroup(event.stepID, next.stepID)
+                    if matchesSameStep {
+                        absorbed.insert(nextIndex)
+                        consumedIndices.insert(nextIndex)
+                    } else {
+                        break coalesceLoop
+                    }
+                case .stepFailed:
+                    if let nextStepID = next.stepID,
+                       !stepIDs.contains(nextStepID),
+                       isSameParallelGroup(event.stepID, nextStepID),
+                       didStepFailedPauseRun(at: nextIndex) {
+                        stepIDs.insert(nextStepID)
+                        absorbed.insert(nextIndex)
+                        consumedIndices.insert(nextIndex)
+                    } else {
+                        break coalesceLoop
+                    }
+                default:
+                    break
+                }
+            }
+
+            episodes.append(PauseEpisode(
+                startIndex: index,
+                pauseAt: event.at,
+                stepIDs: stepIDs,
+                absorbedIndices: absorbed
+            ))
+        }
+
+        return episodes
+    }
+
+    private static func countPausesResolvedByRetryAlone(
+        episodes: [PauseEpisode],
+        events: [CockpitRunEvent],
+        notes: [CockpitCuratorNote],
+        decisions: [CockpitGateDecision],
+        findings: [CockpitReviewFinding]
+    ) -> Int {
+        guard !episodes.isEmpty else { return 0 }
+
+        let loggedStepResponseDates = Set(events.filter(isStepResponseEvent).map(\.at))
+        let loggedOwnerManagedDates = Set(events.filter(isOwnerManagedEvent).map(\.at))
+        let stepResponseNotes = notes.filter { $0.kind == .stepResponse }
+        let acceptances = findings.compactMap(\.acceptance)
+
+        func hasUnloggedOwnerRecord(from pauseAt: Date, to endAt: Date) -> Bool {
+            if stepResponseNotes.contains(where: { note in
+                !loggedStepResponseDates.contains(note.at) && note.at >= pauseAt && note.at <= endAt
+            }) {
+                return true
+            }
+            if decisions.contains(where: { decision in
+                !loggedOwnerManagedDates.contains(decision.at) && decision.at >= pauseAt && decision.at <= endAt
+            }) {
+                return true
+            }
+            if acceptances.contains(where: { acceptance in
+                !loggedOwnerManagedDates.contains(acceptance.at) && acceptance.at >= pauseAt && acceptance.at <= endAt
+            }) {
+                return true
+            }
+            return false
+        }
+
+        var retryOnlyCount = 0
+
+        for (episodeIndex, episode) in episodes.enumerated() {
+            let bound = episodeIndex + 1 < episodes.count ? episodes[episodeIndex + 1].startIndex : events.count
+
+            var hadOwnerChangeBeforeResume = false
+            var resumeIndex: Int? = nil
+
+            for index in (episode.startIndex + 1)..<bound {
+                if episode.absorbedIndices.contains(index) { continue }
+                let event = events[index]
+                if isOwnerChangeEvent(event) {
+                    hadOwnerChangeBeforeResume = true
+                    break
+                }
+                if event.kind == .stopped {
+                    break
+                }
+                if event.kind == .resumed {
+                    resumeIndex = index
+                    break
+                }
+            }
+
+            guard !hadOwnerChangeBeforeResume, let resumeIdx = resumeIndex else { continue }
+            let resumeEvent = events[resumeIdx]
+            if hasUnloggedOwnerRecord(from: episode.pauseAt, to: resumeEvent.at) {
+                continue
+            }
+
+            var remainingStepIDs = episode.stepIDs
+            if remainingStepIDs.isEmpty, let resumedStepID = resumeEvent.stepID {
+                remainingStepIDs = [resumedStepID]
+            }
+
+            var resolvedByRetryAlone = false
+            var finalPassedAt: Date? = nil
+
+            outcomeLoop: for index in (resumeIdx + 1)..<bound {
+                let event = events[index]
+                if isOwnerChangeEvent(event) {
+                    resolvedByRetryAlone = false
+                    finalPassedAt = nil
+                    break outcomeLoop
+                }
+                switch event.kind {
+                case .paused, .stopped:
+                    resolvedByRetryAlone = false
+                    finalPassedAt = nil
+                    break outcomeLoop
+                case .stepFailed:
+                    let matchesTarget = remainingStepIDs.isEmpty
+                        || event.stepID == nil
+                        || (event.stepID.map { remainingStepIDs.contains($0) } ?? false)
+                    if matchesTarget {
+                        resolvedByRetryAlone = false
+                        finalPassedAt = nil
+                        break outcomeLoop
+                    }
+                case .stepPassed:
+                    if remainingStepIDs.isEmpty || event.stepID == nil {
+                        resolvedByRetryAlone = true
+                        finalPassedAt = event.at
+                        break outcomeLoop
+                    }
+                    if let stepID = event.stepID, remainingStepIDs.contains(stepID) {
+                        remainingStepIDs.remove(stepID)
+                        if remainingStepIDs.isEmpty {
+                            resolvedByRetryAlone = true
+                            finalPassedAt = event.at
+                            break outcomeLoop
+                        }
+                    }
+                default:
+                    break
+                }
+            }
+
+            if resolvedByRetryAlone,
+               let passedAt = finalPassedAt,
+               !hasUnloggedOwnerRecord(from: episode.pauseAt, to: passedAt) {
+                retryOnlyCount += 1
+            }
+        }
+
+        return retryOnlyCount
+    }
+}
+
+/// Comparison of candidate reliability metrics against a baseline across equivalent scenarios (I-5).
+struct CockpitReliabilityComparison: Equatable, Sendable {
+    var baseline: CockpitReliabilityMetrics
+    var candidate: CockpitReliabilityMetrics
+    var verifiedUnattendedDelta: Int
+    var verifiedUnattendedRateDelta: Double
+    var retryOnlyPausesDelta: Int
+    var retryOnlyPauseRateDelta: Double
+    var improved: Bool
 }

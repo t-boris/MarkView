@@ -75,10 +75,11 @@ enum CockpitStepAudit {
                 found.append("\(changes.reason), but a commit was made (\(was.prefix(7)) to \(now.prefix(7))).")
             }
         }
-        if !controls.createScenarios || changes == .group {
+        if !controls.createScenarios || changes == .group || changes == .forbidden {
             let created = after.scenarios.subtracting(before.scenarios).sorted()
             if !created.isEmpty {
-                found.append("\(changes == .group ? changes.reason : "Create scenarios is off"), but the step created scenario(s): \(created.joined(separator: ", ")).")
+                let why = (changes == .group || changes == .forbidden) ? changes.reason : "Create scenarios is off"
+                found.append("\(why), but the step created scenario(s): \(created.joined(separator: ", ")).")
             }
         }
         return found
