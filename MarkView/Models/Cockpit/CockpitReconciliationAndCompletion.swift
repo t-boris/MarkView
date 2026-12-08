@@ -337,6 +337,37 @@ struct CockpitCompletionVerdict: Equatable, Sendable {
     var remainingItems: [String]
 }
 
+// MARK: Post-verification continuation & owner-approved write (REQ-001, DEC-038)
+
+/// Pending owner approval required before Cockpit may execute any new write action discovered
+/// after final verification (DEC-038, REQ-001).
+struct CockpitPendingWriteApproval: Codable, Equatable, Sendable {
+    var id: UUID = UUID()
+    var stepID: UUID
+    var missingCriteria: [String]
+    var proposedAction: String
+    var reason: String
+    var requestedAt: Date = Date()
+    var approvedAt: Date? = nil
+    var approved: Bool? = nil
+}
+
+/// Next action chosen when final verification finishes with missing evidence, unmet criteria,
+/// or unresolved failures (DEC-038, REQ-001).
+enum CockpitPostVerificationDecision: Equatable, Sendable {
+    /// Every approved criterion, mandatory check, and delivery requirement is verified.
+    case verified
+    /// Gather fresh evidence using strictly read-only operations, then recheck final verification.
+    case gatherFreshEvidence(assignment: String, criteria: [String], reason: String)
+    /// Invoke an already-authorized repair path from the approved plan (such as CI recovery under DEC-037),
+    /// then recheck final verification in the same run.
+    case invokeAuthorizedRepair(assignment: String, sourceStepID: UUID?, reason: String)
+    /// A new write action outside already-authorized repair paths is required; pause and obtain explicit owner approval first (DEC-038).
+    case requestOwnerWriteApproval(proposedAction: String, missingCriteria: [String], reason: String)
+    /// Cannot continue automatically (exhausted limits, external authentication, unknown side effects, declined mandatory step); produce actionable handoff.
+    case pauseForOwner(cause: CockpitPauseHandoff.Cause, neededAction: String, externalAuthorization: Bool)
+}
+
 enum CockpitCompletionVerifier {
     static func evaluate(_ run: CockpitRun) -> CockpitCompletionVerdict {
         let allResults = run.allResults
@@ -551,5 +582,434 @@ enum CockpitCompletionVerifier {
         }
 
         return nil
+    }
+
+    // MARK: Post-verification planning & owner-approved write revision (REQ-001, DEC-038)
+
+    static func planPostVerification(
+        run: CockpitRun,
+        finalStep: CockpitStep,
+        verdict: CockpitCompletionVerdict,
+        failureDetail: String,
+        neededInput: String?,
+        failureCause: CockpitFailureCause? = nil,
+        liveSwitches: CockpitLiveSwitches = CockpitLiveSwitches(),
+        attemptsUsed: Int,
+        maxAttempts: Int = CockpitStepRecovery.maxAllowedAttempts,
+        triedRemedies: [String] = [],
+        remainingTimeSeconds: Double? = nil,
+        remainingFixCycles: Int? = nil
+    ) -> CockpitPostVerificationDecision {
+        // 1. Every criterion, mandatory check, and delivery obligation is verified.
+        if verdict.status == .succeeded {
+            return .verified
+        }
+
+        // 2. Hard limits (AC 8).
+        if let remaining = remainingTimeSeconds, remaining <= 0 {
+            return .pauseForOwner(
+                cause: .limitReached,
+                neededAction: "The run reached its time limit with \(verdict.remainingItems.count) remaining item(s). Raise the time limit in Plan or review the completed work.",
+                externalAuthorization: false
+            )
+        }
+        if let remaining = remainingFixCycles, remaining <= 0 {
+            return .pauseForOwner(
+                cause: .limitReached,
+                neededAction: "The run reached its fix cycle limit with \(verdict.remainingItems.count) remaining item(s). Raise the fix cycle limit in Plan or review the current state.",
+                externalAuthorization: false
+            )
+        }
+
+        let explicitNeed = neededInput?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasExplicitNeed = (explicitNeed?.isEmpty == false)
+        let combinedText = [failureDetail, neededInput ?? ""].joined(separator: "\n")
+
+        // 3. Typed failureCause & authentication / unknown side effects (ACs 3, 4, 8).
+        switch failureCause {
+        case .authenticationRequired:
+            return .pauseForOwner(
+                cause: .externalAuthorization,
+                neededAction: CockpitRecoveryPlanner.specificAuthenticationRequest(
+                    step: finalStep,
+                    failureDetail: failureDetail,
+                    neededInput: neededInput
+                ),
+                externalAuthorization: true
+            )
+        case .unknownSideEffects:
+            let need = hasExplicitNeed
+                ? explicitNeed!
+                : "Inspect the workspace and external state for \(finalStep.title) to confirm what changed, then choose how to continue."
+            return .pauseForOwner(
+                cause: .reconciliationUnknown,
+                neededAction: need,
+                externalAuthorization: false
+            )
+        case .controlBlocked:
+            let need = hasExplicitNeed
+                ? explicitNeed!
+                : "Open the remaining plan to adjust effective controls or revise \(finalStep.title), then retry."
+            return .pauseForOwner(
+                cause: .controlBlocked,
+                neededAction: need,
+                externalAuthorization: false
+            )
+        case .approvalRequired:
+            if run.steps.contains(where: { $0.status == .interrupted }) {
+                return .pauseForOwner(
+                    cause: .reconciliationUnknown,
+                    neededAction: "An earlier step was interrupted with unknown side effects. Review the reconciliation evidence before continuing.",
+                    externalAuthorization: false
+                )
+            }
+            let criteria = extractActionableRemainingCriteria(from: verdict, excludingStepID: finalStep.id, includeMissingEvidenceFallback: true)
+            let proposedAction: String = {
+                if hasExplicitNeed {
+                    return explicitNeed!
+                }
+                if !criteria.isEmpty {
+                    return "Perform a targeted write/repair step to resolve the remaining criteria (\(criteria.joined(separator: "; "))), then rerun read-only final verification."
+                }
+                let firstLine = CockpitText.firstLine(failureDetail)
+                if !firstLine.isEmpty {
+                    return firstLine
+                }
+                return "Perform the required write/repair action for \(finalStep.title), then rerun read-only final verification."
+            }()
+            return .requestOwnerWriteApproval(
+                proposedAction: proposedAction,
+                missingCriteria: criteria,
+                reason: "Final verification reported that a new write action requires explicit owner approval before proceeding."
+            )
+        case .none, .other, .needsInput:
+            if CockpitRecoveryPlanner.requiresExternalAuthorization(combinedText) {
+                return .pauseForOwner(
+                    cause: .externalAuthorization,
+                    neededAction: CockpitRecoveryPlanner.specificAuthenticationRequest(
+                        step: finalStep,
+                        failureDetail: failureDetail,
+                        neededInput: neededInput
+                    ),
+                    externalAuthorization: true
+                )
+            }
+        case .lintFailure, .testFailure, .buildFailure, .ciFailure, .transientFailure, .missingEvidence:
+            // Explicitly repairable or evidence-gathering causes must never be misclassified as external auth.
+            break
+        }
+
+        if run.steps.contains(where: { $0.status == .interrupted }) {
+            return .pauseForOwner(
+                cause: .reconciliationUnknown,
+                neededAction: "An earlier step was interrupted with unknown side effects. Review the reconciliation evidence before continuing.",
+                externalAuthorization: false
+            )
+        }
+
+        // 4. Declined mandatory delivery step (cannot recover without owner approval).
+        if verdict.incompleteDelivery.contains(where: { $0.hasPrefix("Required delivery step declined:") }) {
+            return .pauseForOwner(
+                cause: .needsApproval,
+                neededAction: "Approve the declined required delivery step or update the checklist before continuing.",
+                externalAuthorization: false
+            )
+        }
+
+        // 5. Post-verification recovery budget.
+        if attemptsUsed >= maxAttempts {
+            return .pauseForOwner(
+                cause: .limitReached,
+                neededAction: "Post-verification recovery reached its attempt limit (\(attemptsUsed) of \(maxAttempts)). Remaining items: \(verdict.remainingItems.joined(separator: "; ")).",
+                externalAuthorization: false
+            )
+        }
+
+        // 6. Normalize tried remedies.
+        let normalizedTried = Set(
+            triedRemedies
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+        )
+
+        // 7. Gather fresh evidence (strictly read-only, AC 6, DEC-038).
+        let priorUnresolvedFailures = verdict.unresolvedFailures.filter { $0.stepID != finalStep.id }
+        if (!verdict.missingEvidence.isEmpty || failureCause == .missingEvidence)
+            && verdict.unmetCriteria.isEmpty
+            && priorUnresolvedFailures.isEmpty
+            && verdict.incompleteDelivery.isEmpty
+            && failureCause?.isRepairableCodeOrCI != true {
+            let missingCriteria = extractMissingEvidenceCriteria(from: verdict, plan: run.plan)
+            let criteriaList = missingCriteria.isEmpty
+                ? "all stated success criteria"
+                : missingCriteria.joined(separator: "; ")
+            let assignment = "Gather fresh read-only verification evidence for the missing success criteria without editing any source files, committing, filing bugs, or deploying: \(criteriaList). Inspect the workspace, git history, test/CI logs, and priorResults, then report the concrete evidence in detail so final verification can recheck each criterion."
+            if !normalizedTried.contains(assignment.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                return .gatherFreshEvidence(
+                    assignment: assignment,
+                    criteria: missingCriteria,
+                    reason: "Final verification left recoverable missing evidence; gathering fresh read-only evidence before rechecking."
+                )
+            }
+        }
+
+        // 8. Invoke an already-authorized repair path (AC 6, DEC-038, DEC-037).
+        // 8a. Authorized CI recovery.
+        if let ciStep = run.plan.steps.first(where: { $0.verifiesCI && $0.recovery?.isConfigured == true }),
+           let ciRecovery = ciStep.recovery,
+           run.plan.allowsRepair(by: liveSwitches) {
+            let ciGapTexts = [failureDetail] + verdict.unmetCriteria + verdict.missingEvidence + verdict.incompleteDelivery
+            let isCIGap = failureCause == .ciFailure
+                || failureCause == .lintFailure
+                || verdict.unresolvedFailures.contains(where: { $0.stepID == ciStep.id })
+                || ciGapTexts.contains(where: { referencesCIOrChecks($0, ciStepTitle: ciStep.title) })
+            if isCIGap {
+                let primary = ciRecovery.trimmedAssignment
+                if !normalizedTried.contains(primary) {
+                    return .invokeAuthorizedRepair(
+                        assignment: primary,
+                        sourceStepID: ciStep.id,
+                        reason: "Final verification found a recoverable CI gap covered by the run's authorized CI recovery path."
+                    )
+                }
+                let combinedGapDetail = ([failureDetail] + verdict.remainingItems)
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+                    .joined(separator: "\n")
+                let diagnosis = CockpitRecoveryPlanner.diagnose(
+                    step: ciStep,
+                    plan: run.plan,
+                    failureDetail: combinedGapDetail,
+                    neededInput: neededInput,
+                    liveSwitches: liveSwitches,
+                    attemptsUsed: attemptsUsed,
+                    maxAttempts: maxAttempts,
+                    triedRemedies: triedRemedies,
+                    remainingTimeSeconds: remainingTimeSeconds,
+                    remainingFixCycles: remainingFixCycles,
+                    failureCause: failureCause
+                )
+                if case .tryRemedy(let altAssignment, let reason) = diagnosis {
+                    let trimmedAlt = altAssignment.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmedAlt.isEmpty && !normalizedTried.contains(trimmedAlt) {
+                        return .invokeAuthorizedRepair(
+                            assignment: altAssignment,
+                            sourceStepID: ciStep.id,
+                            reason: reason
+                        )
+                    }
+                }
+            }
+        }
+
+        // 8b. Other already-authorized step recovery in the approved plan.
+        let effective = run.plan.controls.narrowed(by: liveSwitches)
+        for failure in verdict.unresolvedFailures {
+            guard let matchingStep = run.plan.steps.first(where: { $0.id == failure.stepID }),
+                  let recovery = matchingStep.recovery,
+                  recovery.isConfigured else {
+                continue
+            }
+            if matchingStep.verifiesCI && !run.plan.allowsRepair(by: liveSwitches) {
+                continue
+            }
+            let recoveryLower = recovery.trimmedAssignment.lowercased()
+            if !effective.fileBugs && recoveryLower.contains("markview_create_bug") {
+                continue
+            }
+            if CockpitStepPolicy.isDeploymentDisabled(effective.deployment) && recoveryLower.contains("markview_deployments_run") {
+                continue
+            }
+            if !normalizedTried.contains(recovery.trimmedAssignment) {
+                return .invokeAuthorizedRepair(
+                    assignment: recovery.trimmedAssignment,
+                    sourceStepID: matchingStep.id,
+                    reason: "Final verification found unresolved failure in \(matchingStep.title) with an already-authorized recovery path."
+                )
+            }
+        }
+
+        // 9. New write action requires explicit owner approval (AC 7, DEC-038).
+        if !verdict.unmetCriteria.isEmpty || !verdict.unresolvedFailures.isEmpty || !verdict.incompleteDelivery.isEmpty {
+            let missingCriteria = extractActionableRemainingCriteria(from: verdict, excludingStepID: finalStep.id, includeMissingEvidenceFallback: false)
+            if !missingCriteria.isEmpty {
+                let proposedAction = "Perform a targeted write/repair step to resolve the remaining criteria (\(missingCriteria.joined(separator: "; "))), then rerun read-only final verification."
+                let reason = "Final verification found remaining criteria that require a new write action outside the run's already-authorized recovery paths. Owner approval is required before writing."
+                return .requestOwnerWriteApproval(
+                    proposedAction: proposedAction,
+                    missingCriteria: missingCriteria,
+                    reason: reason
+                )
+            }
+        }
+
+        // 10. Fallback actionable pause naming remaining items.
+        let remainingSummary = verdict.remainingItems
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: "; ")
+        let neededAction: String = {
+            if let explicit = explicitNeed, !explicit.isEmpty {
+                if !remainingSummary.isEmpty && !explicit.contains(remainingSummary) {
+                    return "\(explicit) Remaining items: \(remainingSummary)."
+                }
+                return explicit
+            }
+            if !remainingSummary.isEmpty {
+                return "Review the remaining verification items before continuing: \(remainingSummary)."
+            }
+            return "Review the final verification outcome for \(finalStep.title) before continuing."
+        }()
+        return .pauseForOwner(
+            cause: .prerequisiteFailed,
+            neededAction: neededAction,
+            externalAuthorization: false
+        )
+    }
+
+    static func revisedPlanForApprovedWrite(
+        plan: CockpitPlan,
+        approvedWrite: CockpitPendingWriteApproval,
+        finalStepIndex: Int
+    ) -> CockpitPlan {
+        var copy = plan
+        guard copy.steps.indices.contains(finalStepIndex) else { return copy }
+        let implementer = plan.steps.first(where: { $0.kind == .work })?.agent ?? plan.steps[finalStepIndex].agent
+        let assignment = "Owner-approved write action after final verification.\n\nAction: \(approvedWrite.proposedAction)\nMissing criteria to satisfy:\n"
+            + approvedWrite.missingCriteria.map { "- \($0)" }.joined(separator: "\n")
+            + "\n\nApply only the approved changes within the run's goal, verify locally, and report evidence so read-only final verification can recheck every criterion."
+        let repairStep = CockpitStep(
+            title: "Owner-approved repair for missing criteria",
+            agent: implementer,
+            assignment: assignment,
+            completionCondition: "The approved write action is completed with evidence so final verification can recheck the missing criteria.",
+            isPrerequisite: true,
+            kind: plan.feature != nil ? .fix : nil,
+            ownerApprovedWrite: true
+        )
+        copy.steps.insert(repairStep, at: finalStepIndex)
+        copy.normalizeGroups()
+        return copy
+    }
+
+    private static func extractMissingEvidenceCriteria(
+        from verdict: CockpitCompletionVerdict,
+        plan: CockpitPlan
+    ) -> [String] {
+        let prefixes = [
+            "Missing verification evidence for criterion: ",
+            "Empty evidence for criterion: "
+        ]
+        var cleaned: [String] = []
+        for item in verdict.missingEvidence {
+            var value = item
+            for prefix in prefixes where value.hasPrefix(prefix) {
+                value = String(value.dropFirst(prefix.count))
+                break
+            }
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty && !cleaned.contains(trimmed) {
+                cleaned.append(trimmed)
+            }
+        }
+        if cleaned.isEmpty {
+            let fallback = verdict.remainingItems
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            if !fallback.isEmpty {
+                return fallback
+            }
+            return plan.successCriteria
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+        }
+        return cleaned
+    }
+
+    private static func extractActionableRemainingCriteria(
+        from verdict: CockpitCompletionVerdict,
+        excludingStepID: UUID? = nil,
+        includeMissingEvidenceFallback: Bool
+    ) -> [String] {
+        var items: [String] = []
+        func appendUnique(_ raw: String) {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty && !items.contains(trimmed) {
+                items.append(trimmed)
+            }
+        }
+
+        for entry in verdict.unmetCriteria {
+            if entry.hasPrefix("Unmet criterion: ") {
+                appendUnique(String(entry.dropFirst("Unmet criterion: ".count)))
+            } else {
+                appendUnique(entry)
+            }
+        }
+        for failure in verdict.unresolvedFailures where failure.stepID != excludingStepID {
+            let prefix = failure.stepNumber.map { "Step \($0): " } ?? ""
+            let suffix = failure.detail.isEmpty ? "" : " — \(failure.detail)"
+            appendUnique("\(prefix)\(failure.stepTitle)\(suffix)")
+        }
+        for delivery in verdict.incompleteDelivery {
+            appendUnique(delivery)
+        }
+        if items.isEmpty {
+            for failure in verdict.unresolvedFailures where failure.stepID == excludingStepID {
+                let prefix = failure.stepNumber.map { "Step \($0): " } ?? ""
+                let suffix = failure.detail.isEmpty ? "" : " — \(failure.detail)"
+                appendUnique("\(prefix)\(failure.stepTitle)\(suffix)")
+            }
+        }
+        if items.isEmpty && includeMissingEvidenceFallback {
+            for entry in verdict.missingEvidence {
+                var value = entry
+                for prefix in ["Missing verification evidence for criterion: ", "Empty evidence for criterion: "] where value.hasPrefix(prefix) {
+                    value = String(value.dropFirst(prefix.count))
+                    break
+                }
+                appendUnique(value)
+            }
+        }
+        if items.isEmpty {
+            for entry in verdict.remainingItems {
+                appendUnique(entry)
+            }
+        }
+        return items
+    }
+
+    private static func referencesCIOrChecks(_ text: String, ciStepTitle: String) -> Bool {
+        let lower = text.lowercased()
+        guard !lower.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        let words = Set(lower.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init))
+        let titleLower = ciStepTitle.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !titleLower.isEmpty {
+            if titleLower.count >= 4 {
+                if lower.contains(titleLower) { return true }
+            } else if words.contains(titleLower) {
+                return true
+            }
+        }
+        let exactWords: Set<String> = [
+            "ci", "checks", "lint", "linter", "linting", "swiftlint", "workflow", "workflows", "pipeline", "pipelines"
+        ]
+        if !words.isDisjoint(with: exactWords) {
+            return true
+        }
+        let phrases = [
+            "continuous integration",
+            "github actions",
+            "status check",
+            "pull request check",
+            "pr check",
+            "ci check",
+            "architecture-lint",
+            "build check",
+            "failing check",
+            "failed check",
+            "check failed"
+        ]
+        return phrases.contains { lower.contains($0) }
     }
 }

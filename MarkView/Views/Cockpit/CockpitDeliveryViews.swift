@@ -100,6 +100,9 @@ struct CockpitPauseHandoffCard: View {
                     if handoff.externalAuthorizationRequired {
                         CockpitChip(text: "External authorization stays with the authorized person", icon: "lock.shield.fill", tint: palette.red)
                     }
+                    if let pendingWrite = run.pendingWriteApproval, pendingWrite.approved == nil {
+                        CockpitChip(text: "New write action requires owner approval", icon: "pencil.and.outline", tint: palette.orange)
+                    }
                     Text(handoff.causeSummary)
                         .uiFont(size: 12).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                     Label("Completed work preserved: \(handoff.preservedPassedSteps) passed \(handoff.preservedPassedSteps == 1 ? "step" : "steps")",
@@ -215,6 +218,14 @@ struct CockpitPauseHandoffCard: View {
                     .buttonStyle(.borderedProminent).controlSize(.small)
                 Button("Decline") { session.decide(stepID: stepID, approved: false) }
                     .buttonStyle(.bordered).controlSize(.small)
+            }
+            if actions.contains(.approveWriteAction), let pendingWrite = run.pendingWriteApproval, pendingWrite.approved == nil {
+                Button("Approve write & resume") { session.approvePendingWriteAndResume(run) }
+                    .buttonStyle(.borderedProminent).controlSize(.small)
+                    .disabled(session.revisingExecution || session.startingExecution || blockedByOtherLiveRun || !aliveDelegates.isEmpty)
+                Button("Decline") { session.declinePendingWrite(run) }
+                    .buttonStyle(.bordered).controlSize(.small)
+                    .disabled(session.revisingExecution || session.startingExecution)
             }
             if isOrdinaryInterrupted {
                 if let interruptedIndex {

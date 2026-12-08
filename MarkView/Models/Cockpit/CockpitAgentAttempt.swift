@@ -47,6 +47,9 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
     /// verification step may not (BUG-132), and every step of a plan made outside Build follows Fix bugs. The session sets it before
     /// each step.
     var changes: CockpitStepAudit.ChangeRule = .fixBugsControl
+    /// When true, enforces strictly read-only tool policy and checkout audit (no source edits, commits, scenario creation,
+    /// or mutating MarkView/browser tools). Always enforced for final verification and read-only evidence recovery (DEC-038, REQ-001).
+    var readOnly = false
     /// The group the step runs in, when it runs at the same time as other steps: the project is pictured once before the group and
     /// once after its last member (REQ-005). nil for a step on its own.
     var group: CockpitGroupAudit.Member?
@@ -104,7 +107,9 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
         }
         onBeforeSnapshot?(before)
         // The file audit holds the step to the controls with the cuts in force when it begins; a cut made during the step is the gate's.
-        audited = (before, CockpitControls(storedJSON: task.controls).narrowed(by: liveCuts()), changes)
+        let enforceReadOnly = readOnly || (task.isFinalStep == true && task.recoveryAttempt == nil) || task.recoveryReadOnly == true
+        let effectiveChanges: CockpitStepAudit.ChangeRule = enforceReadOnly ? .forbidden : changes
+        audited = (before, CockpitControls(storedJSON: task.controls).narrowed(by: liveCuts()), effectiveChanges)
         session = terminal
         progress = nil
         // One attempt object serves every step of the run: what a step asked the supervisor is not carried into the next.
@@ -136,7 +141,7 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
                     await self?.supervise(question, task: task) ?? CockpitSupervisor.failureReply("the step has ended")
                 }, waitForShutdown: { [weak self] in await self?.terminationTask?.value }) { [weak self] reply in self?.finish(reply) }
                 self.ticket = ticket
-                CockpitAgentRegistry.restrict(ticket, policy: CockpitStepPolicy(controls: CockpitControls(storedJSON: task.controls)),
+                CockpitAgentRegistry.restrict(ticket, policy: CockpitStepPolicy(controls: CockpitControls(storedJSON: task.controls), readOnly: enforceReadOnly),
                                               cuts: { [weak self] in self?.liveCuts() ?? CockpitLiveSwitches() }, shell: pty.shell,
                                               onFixCycle: { [weak self] count in self?.onFixCycle(count) },
                                               onActivity: { [weak self] tool, refusal in self?.onGate(tool, refusal) })
@@ -147,10 +152,17 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
                 do {
                     let data = try JSONEncoder().encode(task)
                     let assignment = String(decoding: data, as: UTF8.self)
-                    let recoveryNote = task.recoveryAttempt.map {
-                        "This is authorized bounded recovery attempt \($0) for a failed prerequisite. Inspect the prior failure in priorResults, resolve the blocker within the approved controls so the prerequisite can be re-checked, and call markview_cockpit_complete_step with passed true when ready (or passed false with neededInput stating the exact input or decision needed from the person if the blocker persists).\n"
+                    let recoveryNote = task.recoveryAttempt.map { attempt in
+                        if task.recoveryReadOnly == true {
+                            return "This is authorized read-only evidence recovery attempt \(attempt) after final verification. Perform ONLY read operations (do not edit source files, commit, create scenarios, file or update bugs, or deploy). Gather fresh evidence for the missing criteria from the workspace, priorResults, git, tests, or CI logs, then call markview_cockpit_complete_step with passed true and the evidence in detail so final verification can recheck.\n"
+                        }
+                        return "This is authorized bounded recovery attempt \(attempt) for a failed prerequisite or verification gap. Inspect the prior failure in priorResults, resolve the blocker within the approved controls so verification can re-check, and call markview_cockpit_complete_step with passed true when ready (or passed false with failureCause and neededInput stating the exact input or decision needed from the person if the blocker persists).\n"
                     } ?? ""
-                    let runContextBlock = Self.runContextNote(startedAt: self.runStartedAt, skippedSteps: self.ownerSkippedSteps, isFinalStep: task.isFinalStep == true)
+                    let isFinalVerification = task.isFinalStep == true && task.recoveryAttempt == nil
+                    let readOnlyStepNote = (enforceReadOnly && task.recoveryAttempt == nil && !isFinalVerification)
+                        ? "This step is strictly read-only: perform ONLY read operations (do not edit source files, commit, create scenarios, modify bugs/issues, or deploy). MarkView enforces a read-only tool policy and audits the checkout before and after this step.\n"
+                        : ""
+                    let runContextBlock = Self.runContextNote(startedAt: self.runStartedAt, skippedSteps: self.ownerSkippedSteps, isFinalStep: isFinalVerification)
                     let prompt = """
                     \(recoveryNote)This is one step of a user-approved Copilot Cockpit plan. Work only on the assignment below.
                     The controls in the assignment bind you. MarkView refuses the MarkView tools they forbid and compares the project before and after your step:
@@ -167,9 +179,9 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
                     If this assignment names qaScenarioID, MarkView will run that exact reviewed QA scenario after your report; do not run it separately.
                     A prior result with continuedAfterFailure true is a step that failed and that the run went on past: take its blockers and the bugs it filed (progress.bugs) into account, and record a blocker when your assignment needs what it did not achieve.
                     If isFinalStep is true, explicitly evaluate each success criterion against evidence, report unmet criteria as blockers, and report passed only if the criteria are met.
-                    \(runContextBlock)
+                    \(readOnlyStepNote)\(runContextBlock)
                     Use the available MarkView project and browser tools as appropriate. Once you have finished this step, call markview_cockpit_complete_step
-                    with ticket \(ticket.uuidString), passed, detail (evidence and blockers), build (the build identifier or an empty string), and neededInput (when passed is false and you need specific input, credentials, or a decision from the person before retrying).
+                    with ticket \(ticket.uuidString), passed, detail (evidence and blockers), build (the build identifier or an empty string), neededInput (when passed is false and you need specific input, credentials, or a decision from the person before retrying), and failureCause (when passed is false, choose the typed cause such as lint_failure, test_failure, build_failure, ci_failure, transient_failure, missing_evidence, authentication_required, approval_required, control_blocked, unknown_side_effects, needs_input, or other; use authentication_required ONLY for an actual login/MFA/credential/external authorization challenge).
                     While working, call markview_cockpit_report_progress with the same ticket to report the pass number, activity, scenario coverage, bugs, confirmed fixes, latest change, blockers, and build log path where known. On the final step include criteriaResults for every stated success criterion, with exact criterion text, met or unmet, and supporting evidence, and list any earlier recorded failures or bugs verified resolved in resolvedFailures.
                     Report whether the completion condition was actually met. Your terminal session ends after your report; do not start subsequent steps.
                     \(CockpitCuratorNote.block(liveNotes()).map { "\n" + $0 + "\n" } ?? "")
@@ -329,6 +341,7 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
         }
         if isFinalStep {
             lines.append("Final verification rules: if an issue was already fixed on the default branch before this run started and was closed citing that existing commit/PR/release, treat it as verified fixed rather than failing for lacking a duplicate commit on a new feature branch. Only mark a criterion unmet when the actual user goal or an unwaived requirement failed.")
+            lines.append("Final verification is strictly read-only: perform ONLY read operations (do not edit source files, commit, create scenarios, modify bugs/issues, or deploy). MarkView enforces a read-only tool policy and audits the checkout before and after this step.")
         }
         return lines.joined(separator: "\n")
     }

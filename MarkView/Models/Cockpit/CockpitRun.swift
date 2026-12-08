@@ -30,6 +30,8 @@ struct CockpitRun: Codable, Equatable {
         var recoveryAttempt: Int? = nil
         /// True when the step failed and the run went on to the next step (a step that is not a prerequisite, BUG-130).
         var continuedAfterFailure: Bool? = nil
+        /// Optional typed failure cause reported by the tool or step so recovery routing does not guess from free text.
+        var failureCause: CockpitFailureCause? = nil
     }
     struct Revision: Codable, Equatable {
         var plan: CockpitPlan
@@ -89,6 +91,8 @@ struct CockpitRun: Codable, Equatable {
     private(set) var continuationExplanation: String? = nil
     /// Persisted per-step resource telemetry (requests, tokens, cost, duration, work category) keyed by step UUID string.
     private(set) var stepTelemetry: [String: CockpitStepTelemetry]? = nil
+    /// Pending owner approval for a newly discovered write action required to satisfy final verification criteria (DEC-038, REQ-001).
+    private(set) var pendingWriteApproval: CockpitPendingWriteApproval? = nil
 
     /// The steps running now, or that the run stands at: the members of the current group from `currentIndex`, or the current step.
     var currentMembers: Range<Int> {
@@ -215,6 +219,7 @@ struct CockpitRun: Codable, Equatable {
         self.disclosedBlockers = approval.disclosedBlockers.isEmpty ? nil : approval.disclosedBlockers
         self.interruptedByAppClose = nil
         self.pauseHandoff = nil
+        self.pendingWriteApproval = nil
         self.continuationExplanation = nil
         for i in steps.indices { steps[i] = StepRecord(stepID: plan.steps[i].id, status: i < index ? .skipped : .waiting) }
         currentIndex = index; waitingReason = ""; neededInput = nil; recoveryAttempts = nil; status = .running; groupResults = nil
@@ -233,13 +238,14 @@ struct CockpitRun: Codable, Equatable {
     /// the run (Retry runs the failed members again), and otherwise the run goes on after the group (REQ-003).
     mutating func complete(stepID: UUID, passed: Bool, detail: String, build: String, scenarioID: String? = nil, qaRunID: String? = nil,
                            progress: CockpitProgress? = nil, neededInput: String? = nil, recoveryAttempt: Int? = nil,
-                           continuedAfterFailure: Bool = false, nextRecoveryPlanned: Bool = false, now: Date = Date()) -> Bool {
+                           continuedAfterFailure: Bool = false, nextRecoveryPlanned: Bool = false,
+                           failureCause: CockpitFailureCause? = nil, pauseForOwner: Bool = false, now: Date = Date()) -> Bool {
         guard status == .running, let first = currentIndex, steps.indices.contains(first) else { return false }
         guard isAtGroup else {
             guard steps[first].stepID == stepID else { return false }
             return completeCurrent(passed: passed, detail: detail, build: build, scenarioID: scenarioID, qaRunID: qaRunID, progress: progress,
                                    neededInput: neededInput, recoveryAttempt: recoveryAttempt, continuedAfterFailure: continuedAfterFailure,
-                                   nextRecoveryPlanned: nextRecoveryPlanned, now: now)
+                                   nextRecoveryPlanned: nextRecoveryPlanned, failureCause: failureCause, pauseForOwner: pauseForOwner, now: now)
         }
         let members = currentMembers
         guard recoveryAttempt == nil, let index = members.first(where: { steps[$0].stepID == stepID }), steps[index].status == .running else { return false }
@@ -247,7 +253,7 @@ struct CockpitRun: Codable, Equatable {
         let goesOn = !passed && continuedAfterFailure && !plan.steps[index].isPrerequisite
         groupResults = (groupResults ?? []) + [StepResult(plan: plan, stepID: stepID, passed: passed, detail: detail, build: build,
             scenarioID: scenarioID, qaRunID: qaRunID, progress: progress, neededInput: (needed?.isEmpty ?? true) ? nil : needed,
-            continuedAfterFailure: goesOn ? true : nil)]
+            continuedAfterFailure: goesOn ? true : nil, failureCause: failureCause)]
         steps[index].status = passed ? .passed : .failed
         steps[index].detail = detail
         steps[index].endedAt = now
@@ -276,7 +282,7 @@ struct CockpitRun: Codable, Equatable {
     /// finishes, otherwise the run pauses so the user can respond, revise the plan, or retry. A failed step that is not a prerequisite
     /// pauses too, unless the workflow went on past it (`continuedAfterFailure`, BUG-130): then the failure is recorded and the next
     /// step begins.
-    mutating func completeCurrent(passed: Bool, detail: String, build: String, scenarioID: String? = nil, qaRunID: String? = nil, progress: CockpitProgress? = nil, neededInput: String? = nil, recoveryAttempt: Int? = nil, continuedAfterFailure: Bool = false, nextRecoveryPlanned: Bool = false, now: Date = Date()) -> Bool {
+    mutating func completeCurrent(passed: Bool, detail: String, build: String, scenarioID: String? = nil, qaRunID: String? = nil, progress: CockpitProgress? = nil, neededInput: String? = nil, recoveryAttempt: Int? = nil, continuedAfterFailure: Bool = false, nextRecoveryPlanned: Bool = false, failureCause: CockpitFailureCause? = nil, pauseForOwner: Bool = false, now: Date = Date()) -> Bool {
         guard status == .running, let index = currentIndex, steps.indices.contains(index), steps[index].status == .running else { return false }
         let normalizedNeeded = neededInput?.trimmingCharacters(in: .whitespacesAndNewlines)
         var keptNeeded = (normalizedNeeded?.isEmpty ?? true) ? nil : normalizedNeeded
@@ -287,17 +293,21 @@ struct CockpitRun: Codable, Equatable {
                 + (keptNeeded.map { " The agent reported: \($0)" } ?? "")
         }
         let stepPlan = plan.steps.indices.contains(index) ? plan.steps[index] : nil
-        // Only the workflow lets a run go on after a failure, and never after a prerequisite or a recovery attempt.
-        let goesOn = !passed && continuedAfterFailure && stepPlan.map { !$0.isPrerequisite } == true && recoveryAttempt == nil
+        let isFinalStep = index == steps.count - 1
+        // Only the workflow lets a run go on after a failure, and never after a prerequisite, a recovery attempt,
+        // an explicit owner pause, or a final-step post-verification recovery.
+        let goesOn = !passed && !pauseForOwner && !(isFinalStep && nextRecoveryPlanned) && continuedAfterFailure && stepPlan.map { !$0.isPrerequisite } == true && recoveryAttempt == nil
         results.append(StepResult(plan: plan, stepID: steps[index].stepID, passed: passed, detail: detail, build: build,
                                   scenarioID: scenarioID, qaRunID: qaRunID, progress: progress,
-                                  neededInput: keptNeeded, recoveryAttempt: recoveryAttempt, continuedAfterFailure: goesOn ? true : nil))
+                                  neededInput: keptNeeded, recoveryAttempt: recoveryAttempt,
+                                  continuedAfterFailure: goesOn ? true : nil, failureCause: failureCause))
         if let attempt = recoveryAttempt {
             recoveryAttempts = attempt
             steps[index].detail = detail
             if passed {
-                log(.recovered, step: index, "Recovery attempt \(attempt) passed; re-checking prerequisite.", at: now, signal: true)
-            } else if nextRecoveryPlanned, pendingRevision == nil {
+                let target = (isFinalStep && stepPlan?.isPrerequisite != true) ? "final verification" : "prerequisite"
+                log(.recovered, step: index, "Recovery attempt \(attempt) passed; re-checking \(target).", at: now, signal: true)
+            } else if !pauseForOwner, nextRecoveryPlanned, pendingRevision == nil {
                 // New evidence supports a different authorized remedy within remaining limits (REQ-002 AC #1).
                 if let keptNeeded { self.neededInput = keptNeeded }
                 log(.recovered, step: index, "Recovery attempt \(attempt) failed; trying an alternate authorized remedy: " + CockpitText.firstLine(detail), at: now, signal: true)
@@ -321,14 +331,19 @@ struct CockpitRun: Codable, Equatable {
             log(.stepFailed, step: index, CockpitText.firstLine(detail) + next, at: now, signal: true)
             advance(after: index, at: now)
         } else if !passed {
-            let used = recoveryAttempts ?? 0
-            let hasConfiguredRecovery = (stepPlan?.recovery?.isConfigured == true) && used < (stepPlan?.recovery?.boundedAttempts ?? 0)
-            if stepPlan?.isPrerequisite == true, (hasConfiguredRecovery || nextRecoveryPlanned), pendingRevision == nil {
-                steps[index].detail = detail
-                self.neededInput = keptNeeded
-                let maxAttempts = stepPlan?.recovery?.boundedAttempts ?? CockpitStepRecovery.maxAllowedAttempts
-                log(.stepFailed, step: index, "Prerequisite failed; attempting recovery (\(used + 1) of \(maxAttempts)): " + CockpitText.firstLine(detail), at: now, signal: true)
-                return true
+            if !pauseForOwner {
+                let used = recoveryAttempts ?? 0
+                let hasConfiguredRecovery = (stepPlan?.recovery?.isConfigured == true) && used < (stepPlan?.recovery?.boundedAttempts ?? 0)
+                let allowsRecovery = (stepPlan?.isPrerequisite == true && (hasConfiguredRecovery || nextRecoveryPlanned))
+                    || (isFinalStep && nextRecoveryPlanned)
+                if allowsRecovery, pendingRevision == nil {
+                    steps[index].detail = detail
+                    self.neededInput = keptNeeded
+                    let maxAttempts = stepPlan?.recovery?.boundedAttempts ?? CockpitStepRecovery.maxAllowedAttempts
+                    let label = (isFinalStep && stepPlan?.isPrerequisite != true) ? "Final verification" : "Prerequisite"
+                    log(.stepFailed, step: index, "\(label) failed; attempting recovery (\(used + 1) of \(maxAttempts)): " + CockpitText.firstLine(detail), at: now, signal: true)
+                    return true
+                }
             }
             steps[index].status = .failed
             steps[index].detail = detail
@@ -345,6 +360,7 @@ struct CockpitRun: Codable, Equatable {
             recoveryAttempts = nil
             self.neededInput = nil
             pauseHandoff = nil
+            if isFinalStep { pendingWriteApproval = nil }
             log(.stepPassed, step: index, CockpitText.firstLine(detail), at: now, signal: true)
             advance(after: index, at: now)
         }
@@ -379,6 +395,57 @@ struct CockpitRun: Codable, Equatable {
 
     mutating func setPauseHandoff(_ handoff: CockpitPauseHandoff?) {
         pauseHandoff = handoff
+    }
+
+    mutating func setPendingWriteApproval(_ request: CockpitPendingWriteApproval?, now: Date = Date()) {
+        pendingWriteApproval = request
+    }
+
+    mutating func decidePendingWriteApproval(approved: Bool, now: Date = Date()) {
+        guard var pending = pendingWriteApproval else { return }
+        pending.approved = approved
+        pending.approvedAt = now
+        pendingWriteApproval = pending
+        let message = approved
+            ? "Owner approved new write action: \(CockpitText.firstLine(pending.proposedAction))"
+            : "Owner declined proposed write action: \(CockpitText.firstLine(pending.proposedAction))"
+        log(.managed, step: currentIndex, message, at: now)
+    }
+
+    /// Returns a non-mutating copy with the given step result applied so completion verification can be evaluated
+    /// before acknowledging the final step to Temporal (DEC-038, REQ-001).
+    func previewingStepResult(
+        stepID: UUID,
+        passed: Bool,
+        detail: String,
+        build: String,
+        scenarioID: String? = nil,
+        qaRunID: String? = nil,
+        progress: CockpitProgress? = nil,
+        neededInput: String? = nil,
+        recoveryAttempt: Int? = nil,
+        failureCause: CockpitFailureCause? = nil
+    ) -> CockpitRun {
+        var copy = self
+        copy.results.append(StepResult(
+            plan: plan,
+            stepID: stepID,
+            passed: passed,
+            detail: detail,
+            build: build,
+            scenarioID: scenarioID,
+            qaRunID: qaRunID,
+            progress: progress,
+            neededInput: neededInput,
+            recoveryAttempt: recoveryAttempt,
+            failureCause: failureCause
+        ))
+        if let idx = copy.steps.firstIndex(where: { $0.stepID == stepID }) {
+            copy.steps[idx].status = passed ? .passed : .failed
+            copy.steps[idx].detail = detail
+            if let progress { copy.steps[idx].progress = progress }
+        }
+        return copy
     }
 
     /// Persists measured resource telemetry for one step so completed runs retain their token/request/category breakdown.
@@ -558,6 +625,7 @@ struct CockpitRun: Codable, Equatable {
         pendingRevision = nil
         pauseHandoff = nil
         interruptedByAppClose = nil
+        pendingWriteApproval = nil
         log(.recovered, step: index, "Continuing from step \(index + 1) after an interruption.", at: now)
         beginMembers(from: index, at: now)
         return true
@@ -618,6 +686,7 @@ struct CockpitRun: Codable, Equatable {
         pendingRevision = nil
         pauseHandoff = nil
         interruptedByAppClose = nil
+        pendingWriteApproval = nil
         let message = (explanation?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
             ? explanation!.trimmingCharacters(in: .whitespacesAndNewlines)
             : "Continuing from step \(index + 1), the first step current evidence does not support."
@@ -756,8 +825,45 @@ struct CockpitRun: Codable, Equatable {
         pendingRevision = nil
         groupResults = nil
         pauseHandoff = nil
+        pendingWriteApproval = nil
         log(.revised, step: revision.step, "The approved changes were applied from step \(revision.step + 1).", at: now)
         beginMembers(from: revision.step, at: now)
+        return true
+    }
+
+    /// Resumes the same run (preserving run ID, history, completed steps, and evidence) after the owner
+    /// explicitly approves a new write action discovered at final verification (DEC-038, REQ-001).
+    mutating func resumeWithApprovedWrite(
+        plan newPlan: CockpitPlan,
+        approval newApproval: CockpitApproval,
+        at index: Int,
+        actionSummary: String,
+        now: Date = Date()
+    ) -> Bool {
+        guard (status == .paused || status == .stopped), newApproval.permits(newPlan), newPlan.steps.indices.contains(index) else { return false }
+        let before = steps
+        plan = newPlan
+        approval = newApproval
+        steps = newPlan.steps.enumerated().map { offset, step in
+            if offset < index, let prior = before.first(where: { $0.stepID == step.id && $0.status == .passed }) {
+                return prior
+            }
+            return StepRecord(stepID: step.id, status: offset < index ? .skipped : .waiting)
+        }
+        currentIndex = index
+        status = .running
+        waitingReason = ""
+        neededInput = nil
+        recoveryAttempts = nil
+        pendingRevision = nil
+        groupResults = nil
+        pauseHandoff = nil
+        interruptedByAppClose = nil
+        pendingWriteApproval = nil
+        let preservedCount = steps.prefix(index).filter { $0.status == .passed }.count
+        continuationExplanation = "Owner approved new write action; resuming same run at step \(index + 1) with \(preservedCount) completed step(s) preserved."
+        log(.revised, step: index, "Owner approved new write action and resumed run at step \(index + 1): \(CockpitText.firstLine(actionSummary))", at: now)
+        beginMembers(from: index, at: now)
         return true
     }
 

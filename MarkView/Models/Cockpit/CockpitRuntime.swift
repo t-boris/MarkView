@@ -40,7 +40,7 @@ struct CockpitTemporalPlan: Codable {
                 result: CockpitHostResult(passed: result.passed, detail: result.detail, build: result.build, scenarioID: result.scenarioID,
                                           qaRunID: result.qaRunID, progress: result.progress, interrupted: result.interrupted,
                                           neededInput: result.neededInput, recoveryAttempt: result.recoveryAttempt,
-                                          continuedAfterFailure: result.continuedAfterFailure), planFingerprint: oldFingerprint)
+                                          continuedAfterFailure: result.continuedAfterFailure, failureCause: result.failureCause), planFingerprint: oldFingerprint)
         }
     }
 }

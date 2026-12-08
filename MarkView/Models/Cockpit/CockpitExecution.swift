@@ -34,6 +34,7 @@ final class CockpitExecution: ObservableObject {
         case managed(explanation: String?)
         case verifiedCompleted(stepID: UUID, evidence: String, build: String, explanation: String)
         case verifiedCleanRetry(evidence: String, explanation: String)
+        case approvedWrite(actionSummary: String)
     }
 
     private struct PendingSubstitution {
@@ -153,6 +154,11 @@ final class CockpitExecution: ObservableObject {
                   initial.continueManaged(at: step, explanation: explanation) else {
                 throw Failure.approval
             }
+        case .approvedWrite(let actionSummary):
+            guard recovering != nil,
+                  initial.resumeWithApprovedWrite(plan: plan, approval: approval, at: step, actionSummary: actionSummary) else {
+                throw Failure.approval
+            }
         case .normal:
             if let recovering, recovering.plan.feature != nil, recovering.plan == plan {
                 // A managed run continues its own approved plan from the step evidence selected (DEC-027).
@@ -186,7 +192,10 @@ final class CockpitExecution: ObservableObject {
                 await self?.stepEnded(task)
                 guard reply.error.isEmpty else { return reply }
                 // The workflow said before the step whether the run goes on after its failure; the record follows it (BUG-130).
-                if !reply.result.passed, task.continuesAfterFailure == true { reply.result.continuedAfterFailure = true }
+                let hasNextRecovery = !(reply.result.nextRecoveryAssignment?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                if !reply.result.passed, task.continuesAfterFailure == true, reply.result.pauseForOwner != true, !hasNextRecovery {
+                    reply.result.continuedAfterFailure = true
+                }
                 guard let self, let stepID = UUID(uuidString: task.step.id) else {
                     return CockpitHostReply(result: reply.result, error: "The step result could not be saved.")
                 }
@@ -323,6 +332,18 @@ final class CockpitExecution: ObservableObject {
         saveInBackground({ $0.setPauseHandoff(handoff) }, failure: "The pause handoff could not be saved")
     }
 
+    func setPendingWriteApproval(_ request: CockpitPendingWriteApproval?) {
+        if !mutatingRecord, var current = record {
+            current.setPendingWriteApproval(request)
+            record = current
+        }
+        saveInBackground({ $0.setPendingWriteApproval(request) }, failure: "The pending write approval could not be saved")
+    }
+
+    func decidePendingWriteApproval(approved: Bool) async {
+        await updateRecord({ $0.decidePendingWriteApproval(approved: approved) }, failure: "The write approval decision could not be saved")
+    }
+
     /// Applies an authorized delegated substitution at a safe step boundary and signals Temporal to adopt it via `replan`.
     func applyDelegatedSubstitution(_ substitution: CockpitSubstitutionRecord, plan: CockpitPlan, approval: CockpitApproval,
                                     step: Int, explanation: String) async throws {
@@ -415,7 +436,9 @@ final class CockpitExecution: ObservableObject {
                             scenarioID: result.scenarioID, qaRunID: result.qaRunID, progress: result.progress,
                             neededInput: result.neededInput, recoveryAttempt: recoveryAttempt ?? result.recoveryAttempt,
                             continuedAfterFailure: result.continuedAfterFailure == true,
-                            nextRecoveryPlanned: nextRecoveryPlanned) else { throw Failure.unavailable }
+                            nextRecoveryPlanned: nextRecoveryPlanned,
+                            failureCause: result.failureCause,
+                            pauseForOwner: result.pauseForOwner == true) else { throw Failure.unavailable }
         if let stepIndex = next.plan.steps.firstIndex(where: { $0.id == stepID }) {
             let stepRecord = next.steps.indices.contains(stepIndex) ? next.steps[stepIndex] : nil
             let telemetry = CockpitRunTelemetry.snapshotStep(step: next.plan.steps[stepIndex], record: stepRecord, run: next)
@@ -721,7 +744,9 @@ final class CockpitExecution: ObservableObject {
                                 scenarioID: entry.result.scenarioID, qaRunID: entry.result.qaRunID, progress: entry.result.progress,
                                 neededInput: entry.result.neededInput, recoveryAttempt: entry.result.recoveryAttempt,
                                 continuedAfterFailure: entry.result.continuedAfterFailure == true,
-                                nextRecoveryPlanned: nextRecoveryPlanned) else { throw Failure.unavailable }
+                                nextRecoveryPlanned: nextRecoveryPlanned,
+                                failureCause: entry.result.failureCause,
+                                pauseForOwner: entry.result.pauseForOwner == true) else { throw Failure.unavailable }
         }
         if state.fingerprint != (try CockpitTemporalPlan(next.plan).fingerprint) {
             if let pendingSub = pendingSubstitution, pendingSub.fingerprint == state.fingerprint {

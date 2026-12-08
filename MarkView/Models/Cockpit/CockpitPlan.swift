@@ -270,6 +270,9 @@ struct CockpitStep: Codable, Equatable, Identifiable {
     var prerequisites: [CockpitStepPrerequisite]? = nil
     /// Optional step IDs this step explicitly depends on (REQ-002).
     var dependsOn: [UUID]? = nil
+    /// True when this step was added with explicit owner approval to perform a new write action after final verification (DEC-038).
+    /// nil on all normal steps (omitted from JSON so existing plan fingerprints are unchanged).
+    var ownerApprovedWrite: Bool? = nil
 
     /// `parallelGroup` with an empty label read as none.
     var groupLabel: String? {
@@ -470,6 +473,7 @@ struct CockpitPlan: Codable, Equatable {
         copy.isPrerequisite = false
         copy.recovery = nil
         copy.parallelGroup = nil
+        copy.ownerApprovedWrite = nil
         steps.insert(copy, at: group(containing: index).upperBound)
         normalizeScenarios()
         normalizeGroups()
