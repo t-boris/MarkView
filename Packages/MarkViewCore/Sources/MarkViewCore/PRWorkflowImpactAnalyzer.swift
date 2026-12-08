@@ -1,5 +1,3 @@
-import Foundation
-
 /// Unified deterministic workflow impact analyzer for PR X-Ray (`REQ-001`, `DEC-001`, `DEC-002`, `DEC-003`).
 ///
 /// Combines:

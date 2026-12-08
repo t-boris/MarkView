@@ -1,5 +1,3 @@
-import Foundation
-
 // MARK: - Lightweight Local & Property Type Binding Extractor
 
 struct LocalScopeInfo {
