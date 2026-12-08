@@ -273,6 +273,7 @@ private struct YAMLParser {
                 if escaping {
                     switch character {
                     case "n": out.append("\n")
+                    case "r": out.append("\r")
                     case "t": out.append("\t")
                     default: out.append(character)
                     }
@@ -342,7 +343,7 @@ private enum YAMLWriter {
     static func needsQuotes(_ s: String) -> Bool {
         if s.isEmpty { return true }
         if s != s.trimmingCharacters(in: .whitespaces) { return true }
-        if s.contains(": ") || s.hasSuffix(":") || s.contains(" #") || s.contains("\n") { return true }
+        if s.contains(": ") || s.hasSuffix(":") || s.contains(" #") || s.contains("\n") || s.contains("\r") || s.contains("\t") { return true }
         if let first = s.first, "[]{}#&*!|>'\"%@`-?,".contains(first) { return true }
         if ["true", "false", "null", "yes", "no", "~"].contains(s.lowercased()) { return false }
         return false
@@ -357,7 +358,10 @@ private enum YAMLWriter {
     }
 
     static func quoted(_ s: String) -> String {
-        "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
-            .replacingOccurrences(of: "\n", with: "\\n") + "\""
+        "\"" + s.replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+            .replacingOccurrences(of: "\n", with: "\\n")
+            .replacingOccurrences(of: "\r", with: "\\r")
+            .replacingOccurrences(of: "\t", with: "\\t") + "\""
     }
 }
