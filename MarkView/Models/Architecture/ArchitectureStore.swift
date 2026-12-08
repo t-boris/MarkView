@@ -195,6 +195,7 @@ final class ArchitectureStore: ObservableObject {
         let stored = await storedSnapshot(db: db)
         guard !Task.isCancelled, snapshot == nil, rootPath == root.standardizedFileURL.path, let found = stored else { return }
         snapshot = found
+        if !(found.processGraphs ?? []).isEmpty { review.recomputeWorkflowImpact(root: root) }
         revision += 1
     }
 
@@ -308,6 +309,7 @@ final class ArchitectureStore: ObservableObject {
     private var databaseSave: Task<Void, Never>?
 
     func commit(_ next: ArchitectureSnapshot, db: SemanticDatabase?) {
+        let graphsChanged = snapshot?.processGraphs != next.processGraphs
         snapshot = next
         showsUnsaved = false
         if let db {
@@ -320,6 +322,7 @@ final class ArchitectureStore: ObservableObject {
             }
         }
         if db == nil, let file = persistenceFile { persist(next, to: file) }
+        if graphsChanged, let root = rootPath { review.recomputeWorkflowImpact(root: URL(fileURLWithPath: root, isDirectory: true)) }
         revision += 1
     }
 
@@ -1660,7 +1663,7 @@ final class ArchitectureStore: ObservableObject {
             let status: String?
             let error: String?
             let prSources: [PRSource]
-            let pr: PROverlay?
+            var pr: PROverlay?
             /// The commits of the day chosen in the PR X-Ray's date picker.
             let history: HistoryPicker?
             let busy: Bool
@@ -1687,6 +1690,7 @@ final class ArchitectureStore: ObservableObject {
             /// list shows (the snapshot's own sequences carry the diagram and citations).
             var codeSequenceInfo: [CodeSequenceInfo] = []
             let processLanguages: [String: String]
+            var qaLinks: [WorkflowQALink] = [], qaScenarios: [QAScenarioSummary] = []
         }
         let payload = Payload(mode: mode, snapshot: snapshot.map(filters.withUnderstandingEvidence), status: status, error: error,
                               prSources: review.prSources, pr: review.prOverlay.map(review.withChangeNotes), history: review.historyPicker, busy: busy, describing: Array(describing),
@@ -1697,9 +1701,10 @@ final class ArchitectureStore: ObservableObject {
                               automaticState: AutomaticStatePayload(automaticState),
                               automaticAnalysis: projectRoot == nil,
                               processLanguages: Dictionary(uniqueKeysWithValues: ActionOutputLanguage.options))
-        let outlines = self.outlines
+        let outlines = self.outlines, qaRoot = project ?? rootPath.map { URL(fileURLWithPath: $0, isDirectory: true) }
         return (try? await ProcessGraphSource.offMain {
             var prepared = payload
+            if let qaRoot { (prepared.qaLinks, prepared.qaScenarios) = PRWorkflowImpactRunner.applyQALinks(root: qaRoot, to: &prepared.pr) }
             if let sequences = prepared.snapshot?.codeSequences, !sequences.isEmpty {
                 let modules = prepared.snapshot?.view("modules")
                 prepared.codeSequenceDiagrams = sequences.map { DiagramAI.sequenceMermaid($0.diagram) }

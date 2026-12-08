@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(MarkViewCore)
+import MarkViewCore
+#endif
 
 // The values of the Pull request X-Ray (`ChangeReviewStore`): what the page draws and what is saved with a review.
 // The shapes are the page's JSON contract and the stored review's (`SemanticDatabase.loadArchitectureReview`).
@@ -120,6 +123,8 @@ struct PROverlay: Codable {
     var reviewOutdated: Bool?
     /// The pull request on GitHub (nil for local changes).
     var info: PRInfo?
+    /// Deterministic impact of this change on saved Process Explorer workflows (`REQ-001`, `DEC-001`).
+    var workflowImpact: PRWorkflowImpactReport?
 }
 
 struct PRFileDiff: Codable {

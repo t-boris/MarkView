@@ -1201,6 +1201,43 @@
         .arch-badges span.arch-ok { color: var(--ok-text); }
         .arch-badges span.arch-warn { color: var(--warn-text); }
         .arch-badges span.arch-bad { color: var(--bad-text); }
+        .arch-wf-section { margin: 10px 0 12px; padding-top: 8px; border-top: 1px solid var(--border-color); }
+        .arch-wf-section > h5:first-child { margin-top: 0; }
+        .arch-wf-empty { color: var(--text-secondary); font-size: calc(11.5px * var(--ui-scale, 1)); margin: 4px 0 6px; }
+        .arch-wf-group { margin: 8px 0; }
+        .arch-wf-group-head { font-size: calc(11px * var(--ui-scale, 1)); font-weight: 600; color: var(--text-secondary); margin: 6px 0 5px; }
+        .arch-wf-card { border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-secondary); padding: 8px 9px; margin: 6px 0; }
+        .arch-wf-card .arch-badges { margin-bottom: 4px; }
+        .arch-wf-badge { border: 1px solid var(--border-color); }
+        .arch-wf-badge.arch-wf-direct { color: var(--accent-primary); border-color: color-mix(in srgb, var(--accent-primary) 45%, var(--border-color)); background: color-mix(in srgb, var(--accent-primary) 10%, var(--bg-secondary)); }
+        .arch-wf-badge.arch-wf-indirect { color: var(--text-primary); border-style: dashed; background: var(--bg-primary); }
+        .arch-wf-badge.arch-wf-stale { color: var(--warn-text); border-color: color-mix(in srgb, var(--warn-text) 45%, var(--border-color)); background: color-mix(in srgb, var(--warn-text) 10%, var(--bg-secondary)); }
+        .arch-wf-title { font-size: calc(12px * var(--ui-scale, 1)); color: var(--text-primary); overflow-wrap: anywhere; margin-bottom: 2px; }
+        .arch-wf-meta { font-family: "SF Mono", Menlo, monospace; font-size: calc(10.5px * var(--ui-scale, 1)); overflow-wrap: anywhere; margin-bottom: 4px; }
+        .arch-wf-note { font-size: calc(11px * var(--ui-scale, 1)); color: var(--warn-text); margin: 4px 0; overflow-wrap: anywhere; }
+        .arch-wf-diff-row { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; }
+        .arch-wf-diff-link { font-family: "SF Mono", Menlo, monospace; font-size: calc(11px * var(--ui-scale, 1)); word-break: break-word; }
+        .arch-wf-hunk-toggle { margin-top: 2px; width: auto; font-size: calc(11px * var(--ui-scale, 1)); }
+        .arch-wf-hunk { margin-top: 4px; }
+        .arch-wf-hunk .arch-diff { max-height: 220px; }
+        .arch-wf-chain-wrap { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--border-color); }
+        .arch-wf-chain { margin: 4px 0 0; padding-left: 16px; display: flex; flex-direction: column; gap: 4px; }
+        .arch-wf-chain li { font-size: calc(11px * var(--ui-scale, 1)); color: var(--text-secondary); }
+        .arch-wf-chain-link { font-size: calc(11px * var(--ui-scale, 1)); padding: 1px 0; overflow-wrap: anywhere; }
+        .arch-wf-chain-expr { display: block; margin-top: 2px; font-family: "SF Mono", Menlo, monospace; font-size: calc(10.5px * var(--ui-scale, 1)); color: var(--text-secondary); overflow-wrap: anywhere; }
+        .arch-wf-qa { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 8px; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--border-color); font-size: calc(11px * var(--ui-scale, 1)); }
+        .arch-wf-qa-label { overflow-wrap: anywhere; }
+        .arch-wf-qa-linked .arch-wf-qa-label { color: var(--ok-text); }
+        .arch-wf-qa-deleted .arch-wf-qa-label { color: var(--bad-text); font-weight: 500; }
+        .arch-wf-qa-noLink .arch-wf-qa-label { color: var(--text-secondary); }
+        .arch-wf-qa-open { width: auto; margin-top: 0; font-size: calc(11px * var(--ui-scale, 1)); }
+        .arch-wf-coverage { margin-top: 8px; padding: 8px 9px; border: 1px solid var(--border-color); border-color: color-mix(in srgb, var(--warn-text) 45%, var(--border-color)); border-left: 3px solid var(--warn-text); border-radius: 5px; background: color-mix(in srgb, var(--warn-text) 8%, var(--bg-secondary)); }
+        .arch-wf-coverage-head { font-size: calc(11.5px * var(--ui-scale, 1)); font-weight: 600; color: var(--warn-text); margin-bottom: 3px; }
+        .arch-wf-coverage-item { margin-top: 6px; font-size: calc(11.5px * var(--ui-scale, 1)); overflow-wrap: anywhere; }
+        .arch-wf-gap { margin-top: 2px; overflow-wrap: anywhere; }
+        .arch-wf-stale-list { margin-top: 8px; font-size: calc(11px * var(--ui-scale, 1)); }
+        .arch-wf-stale-list summary { cursor: pointer; color: var(--warn-text); font-weight: 500; }
+        .arch-wf-stale-item { margin-top: 6px; padding-left: 8px; border-left: 2px solid var(--border-color); overflow-wrap: anywhere; }
         .arch-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 4px 12px; font-size: calc(10.5px * var(--ui-scale, 1)); color: var(--text-secondary); border-top: 1px solid var(--border-color); min-height: 22px; }
         .arch-legend span { display: inline-flex; gap: 5px; align-items: center; }
         .arch-legend i { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }

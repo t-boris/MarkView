@@ -77,6 +77,9 @@ enum XRayCommand: Equatable {
     case translateProcess(String, target: ProcessTarget, language: String)
     case processLevel(scenario: String, parent: String?)
     case processSource(scenario: String, node: String, index: Int)
+    case setProcessStepQALink(workflowID: String, stepID: String, scenarioID: String)
+    case removeProcessStepQALink(workflowID: String, stepID: String)
+    case openQAScenario(id: String)
     case describe(view: String, id: String)
 
     /// The pull-request operations the page may ask for.
@@ -219,6 +222,25 @@ enum XRayCommand: Equatable {
             guard !scenario.isEmpty, scenario.count <= 128, !node.isEmpty, node.count <= 96,
                   let index = p["index"] as? Int, (0..<8).contains(index) else { return nil }
             return .processSource(scenario: scenario, node: node, index: index)
+        case "setProcessStepQALink":
+            let workflowID = text("workflowID"), stepID = text("stepID"), scenarioID = text("scenarioID")
+            guard !workflowID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, workflowID.count <= 128,
+                  WorkflowQALinkStore.isValidStepID(stepID),
+                  !scenarioID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, scenarioID.count <= 128 else {
+                return nil
+            }
+            return .setProcessStepQALink(workflowID: workflowID, stepID: stepID, scenarioID: scenarioID)
+        case "removeProcessStepQALink":
+            let workflowID = text("workflowID"), stepID = text("stepID")
+            guard !workflowID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, workflowID.count <= 128,
+                  WorkflowQALinkStore.isValidStepID(stepID) else { return nil }
+            return .removeProcessStepQALink(workflowID: workflowID, stepID: stepID)
+        case "openQAScenario":
+            let scenarioID = text("id")
+            guard !scenarioID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, scenarioID.count <= 128 else {
+                return nil
+            }
+            return .openQAScenario(id: scenarioID)
         case "describe": return .describe(view: p["view"] as? String ?? "modules", id: text("id"))
         default: return nil
         }

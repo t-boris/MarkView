@@ -741,6 +741,8 @@ extension WorkspaceManager: CodeXRayHost {
         layout.workspaceArea = .projectMap
         tabs.showArchitectureTab(scope: scope, root: root)
     }
+
+    func openQAScenario(_ id: String) { toolTabs.openQAScenario(id) }
 }
 
 

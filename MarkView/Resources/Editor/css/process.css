@@ -91,6 +91,14 @@
 .process-explain-item { display: grid; gap: 4px; }
 .process-explain-item h5, .process-connection-list h5 { font-size: calc(11px * var(--ui-scale, 1)); font-weight: 400; color: var(--text-secondary); }
 .process-explain-item p { line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.process-qa-section { display: grid; gap: 8px; padding: 12px; border-top: 1px solid var(--border-color); }
+.process-qa-section h5 { font-size: calc(11px * var(--ui-scale, 1)); font-weight: 400; color: var(--text-secondary); }
+.process-qa-status { font-size: calc(12px * var(--ui-scale, 1)); color: var(--text-primary); overflow-wrap: anywhere; }
+.process-qa-status[data-qa-state="noLink"] { color: var(--text-secondary); }
+.process-qa-status.process-warning, .process-qa-error.process-warning { color: var(--warn-text); }
+.process-qa-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.process-qa-select { flex: 1 1 160px; min-width: 0; max-width: 100%; }
+.process-qa-hint, .process-qa-error { font-size: calc(11px * var(--ui-scale, 1)); overflow-wrap: anywhere; }
 .process-related { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; padding: 11px 12px; border-top: 1px solid var(--border-color); }
 .process-connection-list { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .process-reference { border: 0; background: transparent; padding: 2px 0; color: var(--accent-primary); text-align: left; font: inherit; font-size: 11px; overflow-wrap: anywhere; }

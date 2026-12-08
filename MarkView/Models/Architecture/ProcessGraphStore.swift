@@ -13,12 +13,16 @@ final class ProcessGraphStore {
         var snippets: [String: ProcessSourceSnippet] = [:]
         var errors: [String: String] = [:]
         var levels: [String: ProcessGraph.Level] = [:]
+        var qaLinks: [WorkflowQALink]?
+        var qaScenarios: [QAScenarioSummary]?
+        var qaLinkError: String?
     }
 
     private weak var host: ArchitectureHost?
     private let tasks = TaskBag()
     private var generation = 0
     private var sourceGeneration = 0
+    private var qaGeneration = 0
     private var sourceOrder: [String] = []
     private var levelOrder: [String] = []
     @Published private(set) var revision = 0
@@ -29,6 +33,7 @@ final class ProcessGraphStore {
     func reset() {
         generation += 1
         sourceGeneration += 1
+        qaGeneration += 1
         tasks.cancelAll()
         state = State()
         sourceOrder = []
@@ -221,6 +226,98 @@ final class ProcessGraphStore {
             }
         }
         tasks.store(task, for: "source")
+        return task
+    }
+
+    @discardableResult
+    func refreshQALinks(root: URL) -> Task<Void, Never> {
+        qaGeneration += 1
+        let ticket = qaGeneration
+        let task = Task<Void, Never> { [weak self] in
+            guard let self else { return }
+            do {
+                let (links, scenarios) = try await ProcessGraphSource.offMain {
+                    (WorkflowQALinkStore.links(root: root), WorkflowQALinkStore.loadScenarios(root: root))
+                }
+                guard !Task.isCancelled, self.qaGeneration == ticket else { return }
+                self.state.qaLinks = links
+                self.state.qaScenarios = scenarios
+                self.state.qaLinkError = nil
+                self.revision += 1
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled, self.qaGeneration == ticket else { return }
+                self.state.qaLinkError = error.localizedDescription
+                self.revision += 1
+            }
+        }
+        tasks.store(task, for: "qa-links")
+        return task
+    }
+
+    @discardableResult
+    func setStepQALink(workflowID: String, stepID: String, scenarioID: String, root: URL) -> Task<Void, Never> {
+        qaGeneration += 1
+        let ticket = qaGeneration
+        let task = Task<Void, Never> { [weak self] in
+            guard let self else { return }
+            do {
+                let (updated, scenarios) = try await ProcessGraphSource.offMain {
+                    let updated = try WorkflowQALinkStore.setLink(
+                        workflowID: workflowID,
+                        stepID: stepID,
+                        scenarioID: scenarioID,
+                        root: root
+                    )
+                    return (updated, WorkflowQALinkStore.loadScenarios(root: root))
+                }
+                guard !Task.isCancelled, self.qaGeneration == ticket else { return }
+                self.state.qaLinks = updated
+                self.state.qaScenarios = scenarios
+                self.state.qaLinkError = nil
+                self.revision += 1
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled, self.qaGeneration == ticket else { return }
+                self.state.qaLinkError = error.localizedDescription
+                self.revision += 1
+            }
+        }
+        tasks.store(task, for: "qa-links")
+        return task
+    }
+
+    @discardableResult
+    func removeStepQALink(workflowID: String, stepID: String, root: URL) -> Task<Void, Never> {
+        qaGeneration += 1
+        let ticket = qaGeneration
+        let task = Task<Void, Never> { [weak self] in
+            guard let self else { return }
+            do {
+                let (updated, scenarios) = try await ProcessGraphSource.offMain {
+                    let updated = try WorkflowQALinkStore.removeLink(
+                        workflowID: workflowID,
+                        stepID: stepID,
+                        root: root
+                    )
+                    return (updated, WorkflowQALinkStore.loadScenarios(root: root))
+                }
+                guard !Task.isCancelled, self.qaGeneration == ticket else { return }
+                self.state.qaLinks = updated
+                self.state.qaScenarios = scenarios
+                self.state.qaLinkError = nil
+                self.revision += 1
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled, self.qaGeneration == ticket else { return }
+                self.state.qaLinkError = error.localizedDescription
+                self.revision += 1
+            }
+        }
+        tasks.store(task, for: "qa-links")
         return task
     }
 

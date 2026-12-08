@@ -252,19 +252,40 @@ final class ChangeReviewStore {
         prCheckout = checkout
         prBase = base
         prRepo = source.id.hasPrefix("gh:") ? repo : nil
-        let files = host.snapshot?.view("modules")?.nodes.filter { $0.kind == "file" }.compactMap(\.path) ?? []
+        let modulesNodes = host.snapshot?.view("modules")?.nodes ?? []
+        let files = modulesNodes.filter { $0.kind == "file" }.compactMap(\.path)
+        let scenarios = host.snapshot?.processGraphs ?? []
+        let signatures = Dictionary(
+            modulesNodes.compactMap { node in node.path.flatMap { path in node.signature.map { (path, $0) } } },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let projectRoot = host.project ?? root
+        let headCommit = checkout?.head
         // A diff against an old commit can be tens of megabytes: read it off the main thread.
-        let (dependencies, parsedFiles, fileDiffs) = await Task.detached { () -> ([PRDependency], [PRFileChange], [String: String]) in
+        let (dependencies, parsedFiles, fileDiffs, workflowImpact) = await Task.detached { () -> ([PRDependency], [PRFileChange], [String: String], PRWorkflowImpactReport) in
             let dependencies = ArchitectureScanner.dependencyChanges(lines: ChangeDiff.lines(diff), projectFiles: files)
                 .map { PRDependency(source: $0.source, target: $0.target, change: $0.added ? "added" : "removed") }
-            return (dependencies, ChangeDiff.files(diff), ChangeDiff.split(diff))
+            let impact = PRWorkflowImpactRunner.run(
+                diffText: diff,
+                scenarios: scenarios,
+                baseCommit: base,
+                headCommit: headCommit,
+                modulesFiles: files,
+                currentSignatures: signatures,
+                root: root,
+                projectRoot: projectRoot
+            )
+            return (dependencies, ChangeDiff.files(diff), ChangeDiff.split(diff), impact)
         }.value
         guard !Task.isCancelled else { return false }
+        tasks.cancel(key: "workflow-impact")
+        tasks.cancel(key: "workflow-qa-links")
         let previous = prOverlay?.source.id == source.id ? prOverlay : nil
         let changed = diff != prDiffText
         prDiffText = diff
         prFileDiffs = fileDiffs
         var overlay = PROverlay(source: source, files: parsedFiles, reviewed: false, dependencies: dependencies)
+        overlay.workflowImpact = workflowImpact
         overlay.chat = previous?.chat ?? []
         // A reload after the code changed keeps the review, marked outdated.
         if keepReview, let previous {
@@ -287,6 +308,53 @@ final class ChangeReviewStore {
         host.setStatus(nil)
         if source.id.hasPrefix("gh:"), let number = Int(source.id.dropFirst(3)) { loadPRInfo(number, root: root) }
         return true
+    }
+
+    /// Recomputes deterministic workflow impact for the currently loaded PR when saved process workflows change.
+    func recomputeWorkflowImpact(root: URL) {
+        guard let sourceID = prOverlay?.source.id else { return }
+        let diff = prDiffText
+        let base = prBase
+        let head = prCheckout?.head
+        let scenarios = host.snapshot?.processGraphs ?? []
+        let modulesNodes = host.snapshot?.view("modules")?.nodes ?? []
+        let files = modulesNodes.filter { $0.kind == "file" }.compactMap(\.path)
+        let signatures = Dictionary(
+            modulesNodes.compactMap { node in node.path.flatMap { path in node.signature.map { (path, $0) } } },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let projectRoot = host.project ?? root
+        tasks.store(Task {
+            let report = await Task.detached {
+                PRWorkflowImpactRunner.run(
+                    diffText: diff,
+                    scenarios: scenarios,
+                    baseCommit: base,
+                    headCommit: head,
+                    modulesFiles: files,
+                    currentSignatures: signatures,
+                    root: root,
+                    projectRoot: projectRoot
+                )
+            }.value
+            guard !Task.isCancelled, prOverlay?.source.id == sourceID, prDiffText == diff else { return }
+            prOverlay?.workflowImpact = report
+            host.bump()
+        }, for: "workflow-impact")
+    }
+
+    /// Re-resolves QA scenario links on the loaded workflow impact report without recomputing diff/dependency analysis.
+    func refreshWorkflowImpactQALinks(root: URL) {
+        guard let sourceID = prOverlay?.source.id, prOverlay?.workflowImpact != nil else { return }
+        let qaRoot = host.project ?? root
+        tasks.store(Task {
+            let (links, scenarios) = await Task.detached {
+                (WorkflowQALinkStore.links(root: qaRoot), WorkflowQALinkStore.loadScenarios(root: qaRoot))
+            }.value
+            guard !Task.isCancelled, prOverlay?.source.id == sourceID, let current = prOverlay?.workflowImpact else { return }
+            prOverlay?.workflowImpact = current.applyingQALinks(links, scenarios: scenarios)
+            host.bump()
+        }, for: "workflow-qa-links")
     }
 
     /// The code changed, or the review should be redone: read the change again, then
@@ -648,6 +716,7 @@ final class ChangeReviewStore {
                let data = cached.data(using: .utf8),
                var reviewed = StoredJSON.decode(PROverlay.self, from: data, owner: "change review cache") {
                 reviewed.info = prOverlay?.info
+                reviewed.workflowImpact = prOverlay?.workflowImpact
                 prOverlay = reviewed
                 host.setStatus(nil)
                 return
@@ -722,7 +791,9 @@ final class ChangeReviewStore {
                 next.reviewed = true
                 next.reviewSummary = object["summary"] as? String
                 prOverlay = next
-                if let data = try? JSONEncoder().encode(next) {
+                var persisted = next
+                persisted.workflowImpact = nil
+                if let data = try? JSONEncoder().encode(persisted) {
                     saveReview(key: key, json: String(decoding: data, as: UTF8.self), db: db)
                 }
             } catch is CancellationError {
@@ -745,6 +816,7 @@ final class ChangeReviewStore {
         overlay.info = nil
         overlay.analyzing = nil
         overlay.fileDiff = nil
+        overlay.workflowImpact = nil
         for f in overlay.files.indices {
             overlay.files[f].explaining = nil
             for i in (overlay.files[f].findings ?? []).indices { overlay.files[f].findings?[i].explaining = nil }

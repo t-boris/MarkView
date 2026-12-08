@@ -9843,12 +9843,13 @@ window.MVPanels = {
     }
     d.appendChild(p);
   }
-  function renderDiffBox(d, path, range) {
+  function renderDiffBox(d, path, range, useBaseLines) {
     const pr = ui.payload.pr;
     const diff = pr.fileDiff && pr.fileDiff.path === path ? pr.fileDiff.text : null;
     if (diff == null) {
-      if (ui.diffRequested !== path) {
-        ui.diffRequested = path;
+      const reqKey = (pr.source ? pr.source.id : "") + "|" + path;
+      if (ui.diffRequested !== reqKey) {
+        ui.diffRequested = reqKey;
         post("prFileDiff", { path });
       }
       const p = document.createElement("p");
@@ -9859,18 +9860,56 @@ window.MVPanels = {
     }
     const box = document.createElement("div");
     box.className = "arch-diff";
+    let oldLine = 0;
     let newLine = 0;
+    let seenHunk = false;
     let hunk = null;
     diff.split("\n").forEach(function(line) {
       const row = document.createElement("div");
       const num = document.createElement("b");
       if (line.indexOf("@@") === 0) {
-        const m = /\+(\d+)/.exec(line);
-        newLine = m ? parseInt(m[1], 10) : newLine;
+        seenHunk = true;
+        const om = /-(\d+)/.exec(line);
+        oldLine = om ? parseInt(om[1], 10) : oldLine;
+        const nm = /\+(\d+)/.exec(line);
+        newLine = nm ? parseInt(nm[1], 10) : newLine;
         row.className = "hunk";
         row.textContent = line;
         hunk = row;
         if (!range) box.appendChild(row);
+        return;
+      }
+      if (useBaseLines) {
+        if (!seenHunk) return;
+        let oldAt = null;
+        if (line[0] === "-") {
+          row.className = "del";
+          oldAt = oldLine++;
+          num.textContent = String(oldAt);
+        } else if (line[0] === "+") {
+          row.className = "add";
+          newLine++;
+        } else if (line[0] === "\\") {
+          row.className = "hunk";
+        } else {
+          oldAt = oldLine++;
+          newLine++;
+          num.textContent = String(oldAt);
+        }
+        if (range) {
+          const position = oldAt != null ? oldAt : oldLine;
+          if (position < range[0] || position > range[1]) return;
+          if (hunk) {
+            box.appendChild(hunk);
+            hunk = null;
+          }
+        }
+        row.appendChild(num);
+        row.appendChild(document.createTextNode(line));
+        if (oldAt != null) row.onclick = function() {
+          post("openFile", { path, line: oldAt, endLine: oldAt });
+        };
+        box.appendChild(row);
         return;
       }
       let at = null;
@@ -9880,8 +9919,10 @@ window.MVPanels = {
         num.textContent = at;
       } else if (line[0] === "-") {
         row.className = "del";
+        if (seenHunk) oldLine++;
       } else {
         at = newLine++;
+        if (seenHunk) oldLine++;
         num.textContent = at;
       }
       if (range) {
@@ -9899,7 +9940,280 @@ window.MVPanels = {
       };
       box.appendChild(row);
     });
+    if (range && !box.childNodes.length) {
+      const p = document.createElement("p");
+      p.className = "arch-muted";
+      p.textContent = "No diff lines matched " + range[0] + (range[1] > range[0] ? "\u2013" + range[1] : "") + ".";
+      d.appendChild(p);
+      return;
+    }
     d.appendChild(box);
+  }
+  function formatLineRange(path, line, endLine) {
+    if (!path) return "";
+    if (!line) return path;
+    return path + ":" + line + (endLine && endLine > line ? "\u2013" + endLine : "");
+  }
+  function renderWorkflowHitCard(pr, hit, groupKind) {
+    const kind = hit.kind === "indirect" ? "indirect" : groupKind || "direct";
+    const card = document.createElement("div");
+    card.className = "arch-wf-card";
+    card.setAttribute("data-wf-hit-kind", kind);
+    card.setAttribute("data-workflow-id", hit.workflowID || "");
+    card.setAttribute("data-step-id", hit.stepID || "");
+    const badges = document.createElement("div");
+    badges.className = "arch-badges";
+    const kindBadge = document.createElement("span");
+    if (kind === "indirect") {
+      kindBadge.className = "arch-wf-badge arch-wf-indirect";
+      kindBadge.textContent = "Indirect hit \xB7 static dependency";
+    } else {
+      kindBadge.className = "arch-wf-badge arch-wf-direct";
+      kindBadge.textContent = "Direct hit";
+    }
+    badges.appendChild(kindBadge);
+    if (hit.isStale) {
+      const staleBadge = document.createElement("span");
+      staleBadge.className = "arch-wf-badge arch-warn arch-wf-stale";
+      staleBadge.setAttribute("data-wf-stale-hit", "true");
+      staleBadge.textContent = "Stale source evidence";
+      staleBadge.title = hit.evidenceNote || "";
+      badges.appendChild(staleBadge);
+    }
+    card.appendChild(badges);
+    const titleEl = document.createElement("div");
+    titleEl.className = "arch-wf-title";
+    const wfStrong = document.createElement("strong");
+    wfStrong.textContent = hit.workflowTitle || hit.workflowID || "";
+    titleEl.appendChild(wfStrong);
+    if (hit.stepTitle) titleEl.appendChild(document.createTextNode(" \xB7 " + hit.stepTitle));
+    card.appendChild(titleEl);
+    const citedRange = formatLineRange(hit.citedPath, hit.citedLine, hit.citedEndLine);
+    const metaParts = [];
+    if (hit.stepSymbol) metaParts.push(hit.stepSymbol);
+    if (citedRange) metaParts.push(citedRange);
+    if (metaParts.length) {
+      const meta = document.createElement("div");
+      meta.className = "arch-muted arch-wf-meta";
+      meta.textContent = metaParts.join(" \xB7 ");
+      card.appendChild(meta);
+    }
+    if (hit.isStale && hit.evidenceNote) {
+      const note = document.createElement("div");
+      note.className = "arch-wf-note arch-warn";
+      note.textContent = hit.evidenceNote;
+      card.appendChild(note);
+    }
+    if (hit.diff && hit.diff.path) {
+      const diffRow = document.createElement("div");
+      diffRow.className = "arch-wf-diff-row";
+      const diffFile = hit.diff.path.split("/").pop();
+      const diffLine = hit.diff.line || 1;
+      const diffEndLine = hit.diff.endLine && hit.diff.endLine >= diffLine ? hit.diff.endLine : diffLine;
+      const diffRangeText = diffLine + (diffEndLine > diffLine ? "\u2013" + diffEndLine : "");
+      const diffLabel = (hit.diff.deleted ? "Supporting diff (deleted): " : "Supporting diff: ") + diffFile + ":" + diffRangeText;
+      const diffBtn = linkButton(diffLabel, function() {
+        post("openFile", { path: hit.diff.path, line: diffLine, endLine: diffEndLine });
+      }, "arch-wf-diff-link");
+      diffBtn.type = "button";
+      diffBtn.setAttribute("data-wf-action", "open-diff");
+      diffBtn.title = hit.diff.path + ":" + diffRangeText + (hit.diff.hunkHeader ? "\n" + hit.diff.hunkHeader : "");
+      diffRow.appendChild(diffBtn);
+      const hitKey = (pr.source ? pr.source.id : "") + "|" + (hit.id || kind + "|" + (hit.workflowID || "") + "|" + (hit.stepID || "") + "|" + hit.diff.path + ":" + diffLine);
+      const isOpen = ui.wfOpenDiffKey === hitKey;
+      const toggleBtn = linkButton(isOpen ? "Hide diff hunk" : "Preview diff hunk", function() {
+        const prevScroll = el.details ? el.details.scrollTop : 0;
+        ui.wfOpenDiffKey = ui.wfOpenDiffKey === hitKey ? null : hitKey;
+        renderDetails();
+        if (el.details) el.details.scrollTop = prevScroll;
+      }, "arch-action arch-wf-hunk-toggle");
+      toggleBtn.type = "button";
+      toggleBtn.setAttribute("aria-expanded", String(isOpen));
+      toggleBtn.setAttribute("data-wf-action", "toggle-hunk");
+      diffRow.appendChild(toggleBtn);
+      card.appendChild(diffRow);
+      if (isOpen) {
+        const hunkHost = document.createElement("div");
+        hunkHost.className = "arch-wf-hunk";
+        renderDiffBox(hunkHost, hit.diff.path, [diffLine, diffEndLine], !!hit.diff.deleted);
+        card.appendChild(hunkHost);
+      }
+    }
+    if (kind === "indirect" && Array.isArray(hit.chain) && hit.chain.length > 0) {
+      const chainWrap = document.createElement("div");
+      chainWrap.className = "arch-wf-chain-wrap";
+      const chainHead = document.createElement("div");
+      chainHead.className = "arch-muted";
+      chainHead.textContent = "Traceable static chain (" + hit.chain.length + (hit.chain.length === 1 ? " link" : " links") + "):";
+      chainWrap.appendChild(chainHead);
+      const list = document.createElement("ol");
+      list.className = "arch-wf-chain";
+      hit.chain.forEach(function(link) {
+        const li = document.createElement("li");
+        const fromFile = (link.fromPath || "").split("/").pop();
+        const toFile = (link.toPath || "").split("/").pop();
+        const verb = link.kind === "reference" ? "references " : "calls ";
+        const text = (link.fromSymbol || "") + " (" + fromFile + ":" + link.fromLine + ") \u2192 " + verb + (link.toSymbol || "") + " (" + toFile + ":" + link.toLine + ")";
+        const linkBtn = linkButton(text, function() {
+          post("openFile", { path: link.fromPath, line: link.fromLine, endLine: link.fromLine });
+        }, "arch-wf-chain-link");
+        linkBtn.type = "button";
+        linkBtn.setAttribute("data-wf-chain-link", "true");
+        linkBtn.title = (link.fromPath || "") + ":" + link.fromLine + " \u2192 " + (link.toPath || "") + ":" + link.toLine;
+        li.appendChild(linkBtn);
+        const expr = (link.expression || "").trim();
+        if (expr && expr !== link.toSymbol && expr !== link.fromSymbol) {
+          const code = document.createElement("code");
+          code.className = "arch-wf-chain-expr";
+          code.textContent = expr;
+          li.appendChild(code);
+        }
+        list.appendChild(li);
+      });
+      chainWrap.appendChild(list);
+      card.appendChild(chainWrap);
+    }
+    const qa = hit.qaScenario || { state: "noLink" };
+    const qaState = qa.state === "linked" || qa.state === "deleted" ? qa.state : "noLink";
+    const qaBox = document.createElement("div");
+    qaBox.className = "arch-wf-qa arch-wf-qa-" + qaState;
+    qaBox.setAttribute("data-qa-state", qaState);
+    const qaLabel = document.createElement("span");
+    qaLabel.className = "arch-wf-qa-label";
+    if (qaState === "linked") {
+      qaLabel.textContent = "QA scenario: " + (qa.scenarioTitle || qa.scenarioID || "");
+      qaBox.appendChild(qaLabel);
+      const qaBtn = linkButton("Open QA scenario", function() {
+        if (qa.scenarioID) post("openQAScenario", { id: qa.scenarioID });
+      }, "arch-action arch-wf-qa-open");
+      qaBtn.type = "button";
+      qaBtn.setAttribute("data-wf-action", "open-qa");
+      qaBox.appendChild(qaBtn);
+    } else if (qaState === "deleted") {
+      const name = qa.scenarioTitle || qa.scenarioID;
+      qaLabel.textContent = "Linked QA scenario deleted" + (name ? ": " + name : "");
+      qaBox.appendChild(qaLabel);
+    } else {
+      qaLabel.className += " arch-muted";
+      qaLabel.textContent = "No QA scenario linked";
+      qaBox.appendChild(qaLabel);
+    }
+    card.appendChild(qaBox);
+    return card;
+  }
+  function renderPRWorkflowImpact(d, pr) {
+    if (!pr || !pr.workflowImpact) return;
+    const impact = pr.workflowImpact;
+    const section = document.createElement("section");
+    section.className = "arch-wf-section";
+    section.setAttribute("data-wf-impact", "true");
+    section.setAttribute("aria-label", "Affected user workflows");
+    const heading = document.createElement("h5");
+    heading.textContent = "Affected user workflows";
+    section.appendChild(heading);
+    const direct = impact.directHits || [];
+    const indirect = impact.indirectHits || [];
+    const incomplete = impact.incompleteWorkflows || [];
+    const stale = impact.staleEvidence || [];
+    if (impact.evaluatedWorkflowCount === 0) {
+      const p = document.createElement("p");
+      p.className = "arch-muted";
+      p.setAttribute("data-wf-empty", "none-saved");
+      p.textContent = "No saved workflows to check. Trace a user workflow in Process Explorer to map PR impact.";
+      section.appendChild(p);
+      d.appendChild(section);
+      return;
+    }
+    if (impact.coverageComplete && direct.length === 0 && indirect.length === 0) {
+      const p = document.createElement("p");
+      p.className = "arch-wf-empty";
+      p.setAttribute("data-wf-empty", "complete");
+      p.textContent = impact.emptyStateMessage || "No affected workflows found";
+      section.appendChild(p);
+    }
+    if (direct.length > 0) {
+      const group = document.createElement("div");
+      group.className = "arch-wf-group";
+      group.setAttribute("data-wf-group", "direct");
+      const head = document.createElement("div");
+      head.className = "arch-wf-group-head";
+      head.textContent = "Direct hits (" + direct.length + ")";
+      group.appendChild(head);
+      direct.forEach(function(hit) {
+        group.appendChild(renderWorkflowHitCard(pr, hit, "direct"));
+      });
+      section.appendChild(group);
+    }
+    if (indirect.length > 0) {
+      const group = document.createElement("div");
+      group.className = "arch-wf-group";
+      group.setAttribute("data-wf-group", "indirect");
+      const head = document.createElement("div");
+      head.className = "arch-wf-group-head";
+      head.textContent = "Indirect hits \xB7 static dependency (" + indirect.length + ")";
+      group.appendChild(head);
+      indirect.forEach(function(hit) {
+        group.appendChild(renderWorkflowHitCard(pr, hit, "indirect"));
+      });
+      section.appendChild(group);
+    }
+    if (incomplete.length > 0 || !impact.coverageComplete) {
+      const cov = document.createElement("div");
+      cov.className = "arch-wf-coverage";
+      cov.setAttribute("data-wf-coverage", "incomplete");
+      const covHead = document.createElement("div");
+      covHead.className = "arch-wf-coverage-head";
+      covHead.textContent = "Incomplete workflow coverage";
+      cov.appendChild(covHead);
+      const covNote = document.createElement("div");
+      covNote.className = "arch-muted";
+      covNote.textContent = "Unverified line-number matches are omitted. Verify or refresh the process maps below:";
+      cov.appendChild(covNote);
+      incomplete.forEach(function(wf) {
+        const item = document.createElement("div");
+        item.className = "arch-wf-coverage-item";
+        item.setAttribute("data-incomplete-workflow-id", wf.workflowID || "");
+        const strong = document.createElement("strong");
+        strong.textContent = wf.workflowTitle || wf.workflowID || "";
+        item.appendChild(strong);
+        (wf.gaps || []).forEach(function(gap) {
+          const g = document.createElement("div");
+          g.className = "arch-muted arch-wf-gap";
+          const loc = formatLineRange(gap.path, gap.line, gap.endLine);
+          const prefix = (gap.stepTitle ? gap.stepTitle + (loc ? " \xB7 " : "") : "") + loc;
+          g.textContent = prefix ? prefix + (gap.reason ? " \u2014 " + gap.reason : "") : gap.reason || "";
+          item.appendChild(g);
+        });
+        cov.appendChild(item);
+      });
+      section.appendChild(cov);
+    }
+    if (stale.length > 0) {
+      const details = document.createElement("details");
+      details.className = "arch-wf-stale-list";
+      details.setAttribute("data-wf-stale-count", String(stale.length));
+      const sum = document.createElement("summary");
+      sum.textContent = "Stale source evidence (" + stale.length + ")";
+      details.appendChild(sum);
+      stale.forEach(function(item) {
+        const row = document.createElement("div");
+        row.className = "arch-wf-stale-item";
+        const title = document.createElement("strong");
+        title.textContent = (item.workflowTitle || item.workflowID || "") + (item.stepTitle ? " \xB7 " + item.stepTitle : "");
+        row.appendChild(title);
+        const loc = formatLineRange(item.path, item.line, item.endLine);
+        const detailText = [loc, item.reason].filter(Boolean).join(" \u2014 ");
+        if (detailText) {
+          const meta = document.createElement("div");
+          meta.className = "arch-muted";
+          meta.textContent = detailText;
+          row.appendChild(meta);
+        }
+        details.appendChild(row);
+      });
+      section.appendChild(details);
+    }
+    d.appendChild(section);
   }
   function renderPRPanel(d, snap, idx) {
     const pr = ui.payload.pr;
@@ -9978,6 +10292,7 @@ window.MVPanels = {
         });
       }
     }
+    renderPRWorkflowImpact(d, pr);
     renderPRTasks(d, pr);
     const ask = document.createElement("h5");
     ask.textContent = "Ask AI";
@@ -10617,12 +10932,45 @@ window.MVPanels = {
     explainHead.append(P.element("h4", "", "Explain"), P.element("span", "arch-muted", "For the selected block and excerpt"));
     const explanation = P.element("div", "process-explanation");
     explanation.setAttribute("aria-live", "polite");
-    explanationPanel.append(explainHead, explanation);
+    const qaSection = P.element("div", "process-qa-section");
+    qaSection.setAttribute("data-process-qa", "true");
+    const qaHeading = P.element("h5", "", "QA scenario");
+    const qaStatus = P.element("div", "process-qa-status");
+    qaStatus.setAttribute("data-qa-state", "noLink");
+    const qaControls = P.element("div", "process-qa-controls");
+    const qaSelect = P.element("select", "process-qa-select");
+    qaSelect.setAttribute("aria-label", "Linked QA scenario");
+    const qaOpen = P.button("Open QA scenario", function() {
+      if (currentExistingScenarioID && actions.openQAScenario) actions.openQAScenario(currentExistingScenarioID);
+    }, "arch-btn process-qa-open");
+    qaOpen.hidden = true;
+    const qaRemove = P.button("Remove link", function() {
+      if (currentWorkflowID && currentStepID && currentHasLink && actions.removeQALink) {
+        actions.removeQALink(currentWorkflowID, currentStepID);
+      }
+    }, "arch-btn process-qa-remove");
+    qaRemove.hidden = true;
+    qaControls.append(qaSelect, qaOpen, qaRemove);
+    const qaEmptyHint = P.element("div", "process-qa-hint arch-muted", "No QA scenarios in this project yet.");
+    qaEmptyHint.hidden = true;
+    const qaError = P.element("div", "process-qa-error process-warning");
+    qaError.hidden = true;
+    qaSection.append(qaHeading, qaStatus, qaControls, qaEmptyHint, qaError);
+    explanationPanel.append(explainHead, explanation, qaSection);
     columns.append(codePanel, explanationPanel);
     const related = P.element("div", "process-related");
     host.append(heading, columns, related);
     parent.append(host);
     let viewer = null, viewerGeneration = 0, codeStamp = "", tabsStamp = "", selectedSnippet = null;
+    let qaScenariosStamp = null, currentWorkflowID = null, currentStepID = null, currentHasLink = false, currentExistingScenarioID = null;
+    qaSelect.addEventListener("change", function() {
+      if (!currentWorkflowID || !currentStepID) return;
+      if (qaSelect.value) {
+        if (actions.setQALink) actions.setQALink(currentWorkflowID, currentStepID, qaSelect.value);
+      } else if (currentHasLink) {
+        if (actions.removeQALink) actions.removeQALink(currentWorkflowID, currentStepID);
+      }
+    });
     function showCode(snippet, key) {
       const stamp = key + "|" + (snippet ? snippet.path + "|" + snippet.language + "|" + snippet.line + "|" + snippet.code : "");
       if (stamp === codeStamp) return;
@@ -10661,6 +11009,10 @@ window.MVPanels = {
       host.hidden = !node;
       if (!node) {
         selectedSnippet = null;
+        currentWorkflowID = null;
+        currentStepID = null;
+        currentHasLink = false;
+        currentExistingScenarioID = null;
         showCode(null, "empty");
         return;
       }
@@ -10707,6 +11059,62 @@ window.MVPanels = {
         part.append(P.element("h5", "", pair[0]), P.element("p", "", pair[1]));
         explanation.append(part);
       });
+      const workflowID = scenario.originalID && scenario.originalID.length ? scenario.originalID : scenario.id;
+      const stepID = node.id;
+      const qaLinks = state2.qaLinks != null ? state2.qaLinks : context.payload.qaLinks || [];
+      const qaScenarios = state2.qaScenarios != null ? state2.qaScenarios : context.payload.qaScenarios || [];
+      const link = qaLinks.find(function(item) {
+        return item.workflowID === workflowID && item.stepID === stepID;
+      }) || null;
+      const existing = link ? qaScenarios.find(function(item) {
+        return item.id === link.scenarioID;
+      }) || null : null;
+      currentWorkflowID = workflowID;
+      currentStepID = stepID;
+      currentHasLink = !!link;
+      currentExistingScenarioID = existing ? existing.id : null;
+      if (link && existing) {
+        qaStatus.setAttribute("data-qa-state", "linked");
+        qaStatus.classList.remove("process-warning");
+        qaStatus.textContent = "Linked: " + (existing.title && existing.title.trim() ? existing.title : existing.id);
+      } else if (link && !existing) {
+        qaStatus.setAttribute("data-qa-state", "deleted");
+        qaStatus.classList.add("process-warning");
+        qaStatus.textContent = "Linked QA scenario deleted: " + (link.scenarioTitle || link.scenarioID);
+      } else {
+        qaStatus.setAttribute("data-qa-state", "noLink");
+        qaStatus.classList.remove("process-warning");
+        qaStatus.textContent = "No QA scenario linked";
+      }
+      const nextQAStamp = JSON.stringify(qaScenarios.map(function(item) {
+        return [item.id, item.title || ""];
+      }));
+      if (qaScenariosStamp !== nextQAStamp) {
+        qaScenariosStamp = nextQAStamp;
+        qaSelect.textContent = "";
+        const placeholder = P.element("option", "", qaScenarios.length ? "Select QA scenario\u2026" : "No QA scenario linked");
+        placeholder.value = "";
+        qaSelect.append(placeholder);
+        const titleCounts = /* @__PURE__ */ new Map();
+        qaScenarios.forEach(function(item) {
+          const base = item.title && item.title.trim() ? item.title : item.id;
+          titleCounts.set(base, (titleCounts.get(base) || 0) + 1);
+        });
+        qaScenarios.forEach(function(item) {
+          const base = item.title && item.title.trim() ? item.title : item.id;
+          const label = titleCounts.get(base) > 1 ? base + " (" + item.id + ")" : base;
+          const option = P.element("option", "", label);
+          option.value = item.id;
+          qaSelect.append(option);
+        });
+      }
+      qaSelect.value = existing ? existing.id : "";
+      qaSelect.disabled = qaScenarios.length === 0;
+      qaOpen.hidden = !existing;
+      qaRemove.hidden = !link;
+      qaEmptyHint.hidden = qaScenarios.length > 0;
+      qaError.textContent = state2.qaLinkError || "";
+      qaError.hidden = !state2.qaLinkError;
       related.textContent = "";
       const connections = P.relations(scenario.graph, context.level || { edges: [], boundary: [] }, node.id);
       const byID = P.index(scenario.graph);
@@ -10716,16 +11124,16 @@ window.MVPanels = {
         if (!pair[1].length) section.append(P.element("span", "arch-muted", "No connection at this level"));
         pair[1].forEach(function(item) {
           const target = byID.get(item.other);
-          const link = P.button(
+          const link2 = P.button(
             (target ? target.title : item.other) + ": " + item.edge.label,
             function() {
               actions.navigate(item.other);
             },
             "process-reference"
           );
-          link.classList.toggle("is-return", item.edge.kind === "return");
-          if (item.boundary) link.title = "Connection outside the current group";
-          section.append(link);
+          link2.classList.toggle("is-return", item.edge.kind === "return");
+          if (item.boundary) link2.title = "Connection outside the current group";
+          section.append(link2);
         });
         related.append(section);
       });
@@ -11117,6 +11525,15 @@ window.MVPanels = {
     },
     open: function(snippet) {
       A.post("openFile", { path: snippet.path, line: snippet.line, endLine: snippet.requestedEndLine });
+    },
+    setQALink: function(workflowID, stepID, scenarioID) {
+      A.post("setProcessStepQALink", { workflowID, stepID, scenarioID });
+    },
+    removeQALink: function(workflowID, stepID) {
+      A.post("removeProcessStepQALink", { workflowID, stepID });
+    },
+    openQAScenario: function(id) {
+      A.post("openQAScenario", { id });
     }
   });
   function scenarios() {

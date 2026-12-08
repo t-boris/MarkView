@@ -32,6 +32,7 @@ final class ToolTabsRouter: ToolOpening {
     private let requests: WindowRequests
     let features: FeatureStore
     private let terminals: any AssistantProviding & AssistantPrompting
+    private let tasks = TaskBag()
 
     /// Where the project runs and how each place is doing (the Deployments tab), and the assistant questions about it.
     private(set) lazy var deployments = DeploymentsHost(project: project, assistants: terminals, showTab: { [weak self] in self?.open(.deployments) })
@@ -63,6 +64,28 @@ final class ToolTabsRouter: ToolOpening {
     func prepareCockpitImplementation(_ feature: CockpitFeatureContext, goal: String) {
         open(.cockpit)
         cockpit.prepareImplementation(feature, goal: goal)
+    }
+
+    /// Opens the QA tool tab and selects the scenario with `id` (`DEC-002`), waiting for a fresh reload when needed.
+    func openQAScenario(_ id: String) {
+        guard !id.isEmpty, QAStore.safeID(id) == id, project.root != nil else { return }
+        open(.qa)
+        tasks.cancel(key: "open-qa-scenario")
+        if qa.scenarios.contains(where: { $0.id == id }) {
+            qa.open(id)
+            return
+        }
+        qa.reload()
+        tasks.store(Task { [weak self] in
+            for _ in 0..<100 {
+                try? await Task.sleep(nanoseconds: 50_000_000)
+                guard !Task.isCancelled, let self else { return }
+                if self.qa.scenarios.contains(where: { $0.id == id }) {
+                    self.qa.open(id)
+                    return
+                }
+            }
+        }, for: "open-qa-scenario")
     }
 
     /// What opening the tool does beyond showing its tab. Every tool of the registry that is not listed opens as a plain `.tool` tab.
@@ -118,6 +141,7 @@ final class ToolTabsRouter: ToolOpening {
 
     /// The window lets go of its folder: the stores forget it and the Cockpit ends its session for it.
     func projectClosed() {
+        tasks.cancelAll()
         cockpit.projectClosed()
         deployments.projectClosed()
         discussions.projectClosed()
@@ -125,6 +149,7 @@ final class ToolTabsRouter: ToolOpening {
 
     /// The window closes: the answers and records the tools started stop with it.
     func close() {
+        tasks.cancelAll()
         discussions.close()
         uiStudio.close()
         deployments.close()
