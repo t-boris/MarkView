@@ -290,9 +290,15 @@ private struct EnvironmentDetail: View {
             VStack(alignment: .leading, spacing: 14) {
                 header
                 if let problem = state.problem { problemBanner(problem) }
+                EnvironmentVerificationCard(
+                    env: env,
+                    observation: state.verification,
+                    isLoading: state.phase == .loading,
+                    onEdit: edit
+                )
                 assistantCard
                 if let snap = state.snapshot, snap.os != "cloud" { system(snap) }
-                if let snap = state.snapshot, !snap.checks.isEmpty || !state.held.isEmpty { checks(snap) }
+                if !env.checks.isEmpty { checks(state.snapshot) }
                 if let snap = state.snapshot, snap.os != "cloud", !snap.containers.isEmpty || !snap.failedUnits.isEmpty { services(snap) }
                 if env.kind == .cloud { cloud }
                 DatabaseCard(store: store, env: env, installPsql: { install(ProviderHints.hints["psql"]!) })
@@ -423,21 +429,45 @@ private struct EnvironmentDetail: View {
         }.frame(height: 8)
     }
 
-    private func checks(_ snap: SystemSnapshot) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text("CHECKS").uiFont(size: 9, weight: .semibold).foregroundColor(palette.textDim)
+    private func checks(_ snap: SystemSnapshot?) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("CHECKS").uiFont(size: 9, weight: .semibold).foregroundColor(palette.textDim)
+                Spacer()
+                Text("Required checks determine the release smoke-check result")
+                    .uiFont(size: 9).foregroundColor(palette.textDim)
+            }
             ForEach(env.checks) { check in
-                let result = snap.checks.first { $0.id == check.id }
-                HStack(alignment: .top, spacing: 8) {
+                let result = snap?.checks.first { $0.id == check.id }
+                HStack(alignment: .center, spacing: 8) {
                     Image(systemName: result?.status == .ok ? "checkmark.circle.fill" : result?.status == .fail ? "xmark.octagon.fill" : "questionmark.circle")
                         .foregroundColor(result?.status == .ok ? palette.green : result?.status == .fail ? palette.red : palette.textDim)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(check.title.isEmpty ? check.id : check.title).uiFont(size: 11).foregroundColor(palette.text)
+                        HStack(spacing: 6) {
+                            Text(check.title.isEmpty ? check.id : check.title).uiFont(size: 11).foregroundColor(palette.text)
+                            if check.isRequiredSmokeCheck {
+                                Text("Required")
+                                    .uiFont(size: 9, weight: .semibold)
+                                    .foregroundColor(palette.blue)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(palette.blue.opacity(0.14))
+                                    .cornerRadius(3)
+                            }
+                        }
                         Text("\(check.kind.rawValue) \(check.target)").uiFont(size: 10, design: .monospaced).foregroundColor(palette.textDim).lineLimit(1).truncationMode(.middle)
                     }
                     Spacer(minLength: 4)
                     if let detail = result?.detail, !detail.isEmpty { Text(detail).uiFont(size: 10).foregroundColor(palette.textDim).lineLimit(2).multilineTextAlignment(.trailing).frame(maxWidth: 140, alignment: .trailing) }
                     if state.held.contains(where: { $0.id == check.id }) { Text("needs your OK").uiFont(size: 10).foregroundColor(palette.orange).help("This command is not on the read-only list, so it does not run by itself. Run it from the command box.") }
+                    Toggle("Required", isOn: Binding(
+                        get: { check.isRequiredSmokeCheck },
+                        set: { store.setSmokeCheckRequired(environmentID: env.id, checkID: check.id, required: $0) }
+                    ))
+                    .toggleStyle(.checkbox)
+                    .controlSize(.small)
+                    .uiFont(size: 10)
+                    .help("Require this check to pass in the current observation for the smoke-check result to Pass")
                 }
             }
         }
@@ -751,20 +781,85 @@ private struct ApprovalSheet: View {
 // MARK: - Editor
 
 private struct EnvironmentEditor: View {
+    private enum VersionProbeMode: String, CaseIterable {
+        case none
+        case http
+        case command
+
+        var title: String {
+            switch self {
+            case .none: return "None"
+            case .http: return "HTTP GET"
+            case .command: return "Read-only command"
+            }
+        }
+    }
+
     @Environment(\.palette) private var palette
     @ObservedObject var store: DeploymentStore
     @State var env: DeploymentEnvironment
     let isNew: Bool
     let close: () -> Void
     @State private var portText: String
+    @State private var probeMode: VersionProbeMode
+    @State private var probeDraft: DeploymentVersionProbe
     @State private var confirmDelete = false
 
     init(store: DeploymentStore, original: DeploymentEnvironment, isNew: Bool, close: @escaping () -> Void) {
         self.store = store
         _env = State(initialValue: original)
         _portText = State(initialValue: String(original.port))
+        if let probe = original.versionProbe, probe.isConfigured {
+            _probeMode = State(initialValue: probe.kind == .http ? .http : .command)
+            _probeDraft = State(initialValue: probe)
+        } else {
+            _probeMode = State(initialValue: .none)
+            _probeDraft = State(initialValue: original.versionProbe ?? DeploymentVersionProbe(kind: .http))
+        }
         self.isNew = isNew
         self.close = close
+    }
+
+    private var githubEnvironmentBinding: Binding<String> {
+        Binding(
+            get: { env.githubEnvironment ?? "" },
+            set: { newValue in
+                let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                env.githubEnvironment = trimmed.isEmpty ? nil : newValue
+            }
+        )
+    }
+
+    private var probeModeBinding: Binding<VersionProbeMode> {
+        Binding(
+            get: { probeMode },
+            set: { mode in
+                probeMode = mode
+                switch mode {
+                case .none:
+                    env.versionProbe = nil
+                case .http:
+                    probeDraft.kind = .http
+                    env.versionProbe = probeDraft
+                case .command:
+                    probeDraft.kind = .command
+                    env.versionProbe = probeDraft
+                }
+            }
+        )
+    }
+
+    private func probeFieldBinding(_ keyPath: WritableKeyPath<DeploymentVersionProbe, String>) -> Binding<String> {
+        Binding(
+            get: { probeDraft[keyPath: keyPath] },
+            set: { value in
+                probeDraft[keyPath: keyPath] = value
+                if probeMode != .none {
+                    probeDraft.kind = probeMode == .http ? .http : .command
+                    env.versionProbe = probeDraft
+                }
+            }
+        )
     }
 
     var body: some View {
@@ -802,13 +897,16 @@ private struct EnvironmentEditor: View {
                             }
                         }
                     }
+                    releaseVerificationSection
                     if env.kind != .cloud {
                         listEditor("Checks", add: { env.checks.append(DeploymentCheck(id: UUID().uuidString.prefix(6).lowercased(), title: "", kind: .systemd)) }) {
                             ForEach($env.checks) { $c in
-                                HStack {
-                                    TextField("Title", text: $c.title).textFieldStyle(.roundedBorder).frame(width: 130)
-                                    Picker("", selection: $c.kind) { ForEach(DeploymentCheck.Kind.allCases, id: \.self) { Text($0.rawValue).tag($0) } }.labelsHidden().frame(width: 100)
+                                HStack(spacing: 6) {
+                                    TextField("Title", text: $c.title).textFieldStyle(.roundedBorder).frame(width: 120)
+                                    Picker("", selection: $c.kind) { ForEach(DeploymentCheck.Kind.allCases, id: \.self) { Text($0.rawValue).tag($0) } }.labelsHidden().frame(width: 96)
                                     TextField(targetHint(c.kind), text: $c.target).textFieldStyle(.roundedBorder)
+                                    Toggle("Required", isOn: $c.isRequiredSmokeCheck).toggleStyle(.checkbox).controlSize(.small).uiFont(size: 10)
+                                        .help("Require this check to pass in the current observation for the smoke-check result")
                                     Button { env.checks.removeAll { $0.id == c.id } } label: { Image(systemName: "minus.circle") }.buttonStyle(.plain)
                                 }
                             }
@@ -825,10 +923,12 @@ private struct EnvironmentEditor: View {
                     } else {
                         listEditor("Checks from this Mac (http, port)", add: { env.checks.append(DeploymentCheck(id: UUID().uuidString.prefix(6).lowercased(), title: "", kind: .http)) }) {
                             ForEach($env.checks) { $c in
-                                HStack {
-                                    TextField("Title", text: $c.title).textFieldStyle(.roundedBorder).frame(width: 130)
-                                    Picker("", selection: $c.kind) { ForEach([DeploymentCheck.Kind.http, .port], id: \.self) { Text($0.rawValue).tag($0) } }.labelsHidden().frame(width: 90)
+                                HStack(spacing: 6) {
+                                    TextField("Title", text: $c.title).textFieldStyle(.roundedBorder).frame(width: 120)
+                                    Picker("", selection: $c.kind) { ForEach([DeploymentCheck.Kind.http, .port], id: \.self) { Text($0.rawValue).tag($0) } }.labelsHidden().frame(width: 86)
                                     TextField(targetHint(c.kind), text: $c.target).textFieldStyle(.roundedBorder)
+                                    Toggle("Required", isOn: $c.isRequiredSmokeCheck).toggleStyle(.checkbox).controlSize(.small).uiFont(size: 10)
+                                        .help("Require this check to pass in the current observation for the smoke-check result")
                                     Button { env.checks.removeAll { $0.id == c.id } } label: { Image(systemName: "minus.circle") }.buttonStyle(.plain)
                                 }
                             }
@@ -848,15 +948,112 @@ private struct EnvironmentEditor: View {
                 Spacer()
                 Button("Cancel") { close() }.keyboardShortcut(.cancelAction)
                 Button(isNew ? "Add" : "Save") {
-                    if isNew { store.add(env); if let id = store.selected { store.startRefresh(id) } } else { store.update(env); store.startRefresh(env.id) }
+                    let normalized = normalizedEnvironmentForSave()
+                    if isNew { store.add(normalized); if let id = store.selected { store.startRefresh(id) } } else { store.update(normalized); store.startRefresh(normalized.id) }
                     close()
                 }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(!env.problems.isEmpty)
             }.padding(12)
         }
-        .frame(width: 620, height: 640)
+        .frame(width: 680, height: 680)
         .confirmationDialog("Delete \(env.name)?", isPresented: $confirmDelete) {
             Button("Delete", role: .destructive) { store.remove(env.id); close() }
         } message: { Text("Only the entry in this project's deployments.json goes. Nothing on the server changes.") }
+    }
+
+    private var releaseVerificationSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("RELEASE VERIFICATION")
+                .uiFont(size: 10, weight: .semibold)
+                .foregroundColor(palette.textDim)
+            field("GitHub environment (optional)") {
+                TextField(env.name.isEmpty ? "e.g. staging" : env.name, text: githubEnvironmentBinding)
+                    .textFieldStyle(.roundedBorder)
+            }
+            field("Version probe") {
+                Picker("", selection: probeModeBinding) {
+                    ForEach(VersionProbeMode.allCases, id: \.self) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+            }
+            if probeMode != .none {
+                field(probeMode == .http ? "Target URL" : "Read-only command") {
+                    TextField(
+                        probeMode == .http ? "https://staging.example.com/version" : "cat /srv/app/REVISION",
+                        text: probeFieldBinding(\.target)
+                    )
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 11, design: .monospaced))
+                }
+                probeCommandPolicyView
+                HStack(alignment: .top, spacing: 8) {
+                    field("JSON path (optional)") {
+                        TextField("e.g. revision or build.sha", text: probeFieldBinding(\.jsonPath))
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 11, design: .monospaced))
+                    }
+                    if probeMode == .http {
+                        field("Response header (optional)") {
+                            TextField("e.g. X-App-Revision", text: probeFieldBinding(\.header))
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 11, design: .monospaced))
+                        }
+                    }
+                }
+                field("Regex pattern (optional)") {
+                    TextField("e.g. commit=([0-9a-f]{7,40})", text: probeFieldBinding(\.pattern))
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 11, design: .monospaced))
+                }
+            }
+        }
+        .padding(10)
+        .background(palette.bgSidebar)
+        .cornerRadius(6)
+    }
+
+    @ViewBuilder private var probeCommandPolicyView: some View {
+        let cmd = probeDraft.target.trimmingCharacters(in: .whitespacesAndNewlines)
+        if probeMode == .command, !cmd.isEmpty {
+            switch CommandPolicy.classify(cmd) {
+            case .readOnly:
+                Label("Read-only: runs on refresh", systemImage: "eye")
+                    .uiFont(size: 10)
+                    .foregroundColor(palette.green)
+            case .needsConfirmation(let why):
+                Label("Not read-only (\(why)): will not run automatically on refresh", systemImage: "exclamationmark.triangle")
+                    .uiFont(size: 10)
+                    .foregroundColor(palette.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            case .blocked(let why):
+                Label("Blocked (\(why)): will not run on refresh", systemImage: "nosign")
+                    .uiFont(size: 10)
+                    .foregroundColor(palette.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func normalizedEnvironmentForSave() -> DeploymentEnvironment {
+        var copy = env
+        if let gh = copy.githubEnvironment?.trimmingCharacters(in: .whitespacesAndNewlines) {
+            copy.githubEnvironment = gh.isEmpty ? nil : gh
+        }
+        if probeMode == .none {
+            copy.versionProbe = nil
+        } else if var probe = copy.versionProbe, probe.isConfigured {
+            probe.kind = probeMode == .http ? .http : .command
+            probe.target = probe.target.trimmingCharacters(in: .whitespacesAndNewlines)
+            probe.jsonPath = probe.jsonPath.trimmingCharacters(in: .whitespacesAndNewlines)
+            probe.header = probe.kind == .http ? probe.header.trimmingCharacters(in: .whitespacesAndNewlines) : ""
+            probe.pattern = probe.pattern.trimmingCharacters(in: .whitespacesAndNewlines)
+            copy.versionProbe = probe
+        } else {
+            copy.versionProbe = nil
+        }
+        return copy
     }
 
     private func targetHint(_ kind: DeploymentCheck.Kind) -> String {

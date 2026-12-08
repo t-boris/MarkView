@@ -646,10 +646,13 @@ final class CockpitSession: ObservableObject {
         let managedStep = reviewed.plan.feature != nil ? reviewed.plan.steps.first { $0.id.uuidString == task.step.id } : nil
         attempt.delegation = reviewed.plan.delegation(forStep: task.step.id)
         if let feature = reviewed.plan.feature, let step = managedStep {
-            if let early = await managedGate(step: step, feature: feature) { return early }
+            if let early = await managedGate(step: step, feature: feature, plan: reviewed.plan) { return early }
             let worktreePath = execution?.record?.managed?.worktreePath ?? feature.worktreePath
             attempt.checkoutRoot = await CockpitDeliveryProbe.resolveCheckout(root: root, branch: feature.branch, approvedWorktreePath: worktreePath)
-            attempt.managedBrief = Self.managedBrief(step, branch: feature.branch, repairing: task.recoveryAttempt != nil)
+            let envEvidence = execution?.record?.managed?.environmentVerification.flatMap {
+                $0.applies(toTarget: effectiveDeploymentTarget(for: reviewed.plan), deliveryRevision: execution?.record?.managed?.observedDeliveryRevision) ? $0 : nil
+            }
+            attempt.managedBrief = Self.managedBrief(step, branch: feature.branch, repairing: task.recoveryAttempt != nil, environmentVerification: envEvidence)
             attempt.changes = CockpitManagedRun.changeRule(for: step.kind ?? .work, recoveryAttempt: task.recoveryAttempt)
             markImplementationStarted(feature: feature, agent: step.agent)
         }
@@ -671,6 +674,10 @@ final class CockpitSession: ObservableObject {
             })
             if reported > 0 { await execution?.updateManaged({ _ in }, event: "The review reported \(reported) finding(s).") }
             result.result = absorbed
+            if step.kind == .release, result.result.passed, let feature = reviewed.plan.feature {
+                let delivery = await CockpitDeliveryProbe.probe(root: root, branch: feature.branch, worktreePath: worktreePath, targetEnvironment: effectiveDeploymentTarget(for: reviewed.plan))
+                await recordObservedDelivery(delivery, on: execution)
+            }
         }
         if result.error.isEmpty, result.result.passed, task.recoveryAttempt == nil, let id = task.step.qaScenarioID, !id.isEmpty {
             let fingerprint = task.planFingerprint
@@ -889,7 +896,7 @@ final class CockpitSession: ObservableObject {
         let delivery: CockpitDeliveryEvidence?
         if let feature = run.plan.feature {
             let worktreePath = run.managed?.worktreePath ?? feature.worktreePath
-            let probed = await CockpitDeliveryProbe.probe(root: root, branch: feature.branch, worktreePath: worktreePath)
+            let probed = await CockpitDeliveryProbe.probe(root: root, branch: feature.branch, worktreePath: worktreePath, targetEnvironment: run.plan.controls.deployment)
             delivery = probed
             checkoutRoot = probed.checkoutPath.map { URL(fileURLWithPath: $0).standardizedFileURL } ?? root
         } else {
@@ -935,11 +942,7 @@ final class CockpitSession: ObservableObject {
             var latest = (try? await Task.detached { try CockpitRunStore.load(run.id, root: root) }.value) ?? run
             guard latest.interruptedByAppClose != true, let approval = latest.approval, approval.permits(latest.plan) else { return }
             if let delivery {
-                latest.updateManaged({ state in
-                    if let path = delivery.checkoutPath, !path.isEmpty { state.worktreePath = path }
-                    if let branch = delivery.currentBranch, !branch.isEmpty { state.observedBranch = branch }
-                    if let head = delivery.head, !head.isEmpty { state.observedHead = head }
-                }, event: Self.observedDeliverySummary(delivery))
+                latest.updateManaged({ CockpitManagedRun.applyObservedDelivery(delivery, to: &$0) }, event: Self.observedDeliverySummary(delivery))
             }
             let continuation = CockpitContinuationPlan.make(run: latest, delivery: delivery)
             let explanation = "Reconciled interrupted step \(stepIndex + 1) (\(step.title)) as completed: \(evidence). \(continuation.explanation)"
@@ -976,11 +979,7 @@ final class CockpitSession: ObservableObject {
             guard latest.interruptedByAppClose != true, let approval = latest.approval, approval.permits(latest.plan),
                   latest.plan.steps.indices.contains(retryIndex) else { return }
             if let delivery {
-                latest.updateManaged({ state in
-                    if let path = delivery.checkoutPath, !path.isEmpty { state.worktreePath = path }
-                    if let branch = delivery.currentBranch, !branch.isEmpty { state.observedBranch = branch }
-                    if let head = delivery.head, !head.isEmpty { state.observedHead = head }
-                }, event: Self.observedDeliverySummary(delivery))
+                latest.updateManaged({ CockpitManagedRun.applyObservedDelivery(delivery, to: &$0) }, event: Self.observedDeliverySummary(delivery))
             }
             let continuation = CockpitContinuationPlan.make(run: latest, delivery: delivery)
             let explanation = "Verified no side effects from interruption (\(evidence)); retrying step \(retryIndex + 1) (\(step.title)). \(continuation.explanation)"
@@ -1511,7 +1510,7 @@ extension CockpitSession {
             if let problem = Self.capabilityProblem(plan: approved.plan, agents: choices) {
                 self.startBlocker = problem; self.startingExecution = false; return
             }
-            let delivery = await CockpitDeliveryProbe.probe(root: root, branch: current.feature.branch, worktreePath: current.feature.worktreePath)
+            let delivery = await CockpitDeliveryProbe.probe(root: root, branch: current.feature.branch, worktreePath: current.feature.worktreePath, targetEnvironment: approved.plan.controls.deployment)
             let (index, skipped) = CockpitManagedRun.firstUnsupported(plan: approved.plan, results: [], managed: CockpitManagedState(), delivery: delivery)
             guard approved.plan.steps.indices.contains(index) else {
                 self.startBlocker = "Current evidence supports every step of this plan, so there is nothing to run."
@@ -1573,10 +1572,15 @@ extension CockpitSession {
 
     // MARK: Gates of a managed step
 
+    private func effectiveDeploymentTarget(for plan: CockpitPlan) -> String? {
+        guard execution?.liveCuts.deploymentCut != true, !CockpitStepPolicy.isDeploymentDisabled(plan.controls.deployment) else { return nil }
+        return plan.controls.deployment
+    }
+
     /// What a managed step meets before its agent runs (REQ-002, REQ-004): a delivery action already done outside Cockpit is recorded
     /// and skipped, one whose state cannot be read stays pending, merge and release wait for unresolved review findings, and an Ask me
     /// action waits for the person. nil when the agent may run.
-    fileprivate func managedGate(step: CockpitStep, feature: CockpitFeatureContext) async -> CockpitHostReply? {
+    fileprivate func managedGate(step: CockpitStep, feature: CockpitFeatureContext, plan: CockpitPlan) async -> CockpitHostReply? {
         let kind = step.kind ?? .work
         func reply(_ passed: Bool, _ detail: String) -> CockpitHostReply {
             CockpitHostReply(result: CockpitHostResult(passed: passed, detail: detail, build: ""), error: "")
@@ -1594,7 +1598,7 @@ extension CockpitSession {
         var head: String?
         let worktreePath = execution?.record?.managed?.worktreePath ?? feature.worktreePath
         if kind.isExternalDelivery {
-            let delivery = await CockpitDeliveryProbe.probe(root: root, branch: feature.branch, worktreePath: worktreePath)
+            let delivery = await CockpitDeliveryProbe.probe(root: root, branch: feature.branch, worktreePath: worktreePath, targetEnvironment: effectiveDeploymentTarget(for: plan))
             execution?.recordPreStepDelivery(delivery, forStep: step.id.uuidString)
             await recordObservedDelivery(delivery, on: execution)
             head = delivery.head
@@ -1643,7 +1647,8 @@ extension CockpitSession {
     }
 
     /// What a managed step's agent is told on top of the step prompt.
-    fileprivate static func managedBrief(_ step: CockpitStep, branch: String, repairing: Bool = false) -> String {
+    fileprivate static func managedBrief(_ step: CockpitStep, branch: String, repairing: Bool = false,
+                                         environmentVerification: CockpitEnvironmentVerificationEvidence? = nil) -> String {
         var lines = ["This step belongs to a managed implementation run. If the prior results show an interrupted attempt of this step, its changes are still in this checkout: continue from them and do not discard, reset or stash them."]
         // DEC-036: the steps that write or deliver the change may change source and commit; the verifiers may not. DEC-037: the repair
         // attempt of a verification may, because the verification then checks again.
@@ -1659,6 +1664,9 @@ extension CockpitSession {
         case .fix, .reverify: lines.append("Report findingChecks for the findings you checked: their ids are R1, R2, … as the prior results list them.")
         case .branch, .pullRequest, .checks, .merge, .release: lines.append("If this action turns out to be done already, verify it and report it with evidence instead of repeating it.")
         default: break
+        }
+        if let ev = environmentVerification, step.kind == .release || step.kind == .final {
+            lines.append("Supplementary environment verification evidence attached to the release criterion: \(ev.summary)")
         }
         return lines.joined(separator: " ")
     }
@@ -1686,28 +1694,22 @@ extension CockpitSession {
         }, for: "decide")
     }
 
-    /// Formats observed worktree/branch/HEAD for the `.managed` event log (REQ-004 AC #1).
+    /// Formats observed worktree/branch/HEAD and environment verification for the `.managed` event log (REQ-004 AC #1, DEC-002).
     fileprivate static func observedDeliverySummary(_ delivery: CockpitDeliveryEvidence) -> String? {
         var parts: [String] = []
         if let path = delivery.checkoutPath, !path.isEmpty { parts.append("worktree \(path)") }
         if let branch = delivery.currentBranch, !branch.isEmpty { parts.append("branch \(branch)") }
         if let head = delivery.head, !head.isEmpty { parts.append("HEAD \(String(head.prefix(9)))") }
-        guard !parts.isEmpty else { return nil }
-        return "Observed " + parts.joined(separator: ", ") + "."
+        let base = parts.isEmpty ? nil : "Observed " + parts.joined(separator: ", ") + "."
+        guard let env = delivery.environmentVerification else { return base }
+        return base.map { "\($0) \(env.summary)" } ?? env.summary
     }
 
     fileprivate func recordObservedDelivery(_ delivery: CockpitDeliveryEvidence, on execution: CockpitExecution?) async {
         guard let execution else { return }
-        let prev = execution.record?.managed
-        let changed = prev?.worktreePath != delivery.checkoutPath
-            || prev?.observedBranch != delivery.currentBranch
-            || prev?.observedHead != delivery.head
+        let changed = CockpitManagedRun.observedDeliveryChanged(from: execution.record?.managed, to: delivery)
         let event = changed ? Self.observedDeliverySummary(delivery) : nil
-        await execution.updateManaged({ state in
-            if let path = delivery.checkoutPath, !path.isEmpty { state.worktreePath = path }
-            if let branch = delivery.currentBranch, !branch.isEmpty { state.observedBranch = branch }
-            if let head = delivery.head, !head.isEmpty { state.observedHead = head }
-        }, event: event)
+        await execution.updateManaged({ CockpitManagedRun.applyObservedDelivery(delivery, to: &$0) }, event: event)
     }
 
     /// The person accepts the risk of one finding for the revision in the checkout, with a rationale (DEC-029, DEC-032).
@@ -1762,12 +1764,8 @@ extension CockpitSession {
             var latest = (try? await Task.detached { try CockpitRunStore.load(run.id, root: root) }.value) ?? run
             guard let approval = latest.approval, approval.permits(latest.plan) else { self.startBlocker = "The run's approval no longer holds."; return }
             let worktreePath = latest.managed?.worktreePath ?? feature.worktreePath
-            let delivery = await CockpitDeliveryProbe.probe(root: root, branch: feature.branch, worktreePath: worktreePath)
-            latest.updateManaged({ state in
-                if let path = delivery.checkoutPath, !path.isEmpty { state.worktreePath = path }
-                if let branch = delivery.currentBranch, !branch.isEmpty { state.observedBranch = branch }
-                if let head = delivery.head, !head.isEmpty { state.observedHead = head }
-            }, event: Self.observedDeliverySummary(delivery))
+            let delivery = await CockpitDeliveryProbe.probe(root: root, branch: feature.branch, worktreePath: worktreePath, targetEnvironment: latest.plan.controls.deployment)
+            latest.updateManaged({ CockpitManagedRun.applyObservedDelivery(delivery, to: &$0) }, event: Self.observedDeliverySummary(delivery))
             let continuation = CockpitContinuationPlan.make(run: latest, delivery: delivery)
             let index = continuation.continuationIndex
             guard latest.plan.steps.indices.contains(index) else {
