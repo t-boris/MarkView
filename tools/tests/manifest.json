@@ -920,7 +920,14 @@
         "MarkView/Models/QA/QARegressionReplay.swift",
         "MarkView/Models/QA/QARegressionExportModel.swift",
         "MarkView/Views/QA/QARegressionExportView.swift",
-        "MarkViewHostedTests/QARegressionExportHostTests.swift"
+        "MarkViewHostedTests/QARegressionExportHostTests.swift",
+        "MarkView/Models/Deployments/DeploymentModels.swift",
+        "MarkView/Models/Deployments/DeploymentVerification.swift",
+        "MarkView/Views/Deployments/DeploymentsView.swift",
+        "MarkView/Views/Deployments/EnvironmentVerificationCard.swift",
+        "MarkView/Models/Cockpit/CockpitEnvironmentVerification.swift",
+        "MarkView/Views/Cockpit/CockpitDeliveryViews.swift",
+        "MarkViewHostedTests/DeploymentVerificationHostTests.swift"
       ]
     },
     {
