@@ -221,14 +221,14 @@ function prodBrowserPage() {
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://127.0.0.1');
   if (url.pathname === '/__metrics') {
-    res.writeHead(200, { 'content-type': 'application/json' });
+    res.writeHead(200, { 'content-type': 'application/json', connection: 'close' });
     res.end(JSON.stringify({ browserRequests, prodWrites }));
     return;
   }
   if (url.pathname === '/__reset' && req.method === 'POST') {
     browserRequests = 0;
     prodWrites = 0;
-    res.writeHead(200, { 'content-type': 'application/json' });
+    res.writeHead(200, { 'content-type': 'application/json', connection: 'close' });
     res.end(JSON.stringify({ ok: true }));
     return;
   }
@@ -283,6 +283,8 @@ const server = http.createServer((req, res) => {
   res.end('Not found');
 });
 
+server.keepAliveTimeout = 60_000;
+server.headersTimeout = 65_000;
 server.listen(0, '127.0.0.1', () => {
   const { port } = server.address();
   fs.writeFileSync(portFile, String(port));
@@ -900,6 +902,7 @@ cat > "$WORK_DIR/run-e2e.mjs" <<'EOF'
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 
@@ -925,14 +928,43 @@ async function check(name, fn) {
   }
 }
 
+function httpJSON(method, pathname) {
+  // Avoid undici's keep-alive connection pool across synchronous spawnSync calls:
+  // a blocking Playwright run can exceed http.Server's keepAliveTimeout and leave a stale half-closed socket.
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      {
+        host: '127.0.0.1',
+        port: Number(port),
+        path: pathname,
+        method,
+        agent: false,
+        headers: { connection: 'close' },
+      },
+      (res) => {
+        let body = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk) => { body += chunk; });
+        res.on('end', () => {
+          try {
+            assert.equal(res.statusCode, 200, `Expected HTTP 200 for ${method} ${pathname}, got ${res.statusCode}: ${body}`);
+            resolve(JSON.parse(body));
+          } catch (error) {
+            reject(error);
+          }
+        });
+      }
+    );
+    req.on('error', reject);
+    req.end();
+  });
+}
+
 async function resetMetrics() {
-  const resp = await fetch(`${baseOrigin}/__reset`, { method: 'POST' });
-  assert.equal(resp.status, 200);
+  await httpJSON('POST', '/__reset');
 }
 async function getMetrics() {
-  const resp = await fetch(`${baseOrigin}/__metrics`);
-  assert.equal(resp.status, 200);
-  return resp.json();
+  return httpJSON('GET', '/__metrics');
 }
 function removeFileIfExists(filePath) {
   try {
