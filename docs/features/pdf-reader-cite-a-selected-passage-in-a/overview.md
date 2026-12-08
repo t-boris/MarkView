@@ -2,7 +2,7 @@
 type: feature
 id: pdf-reader-cite-a-selected-passage-in-a
 title: "PDF reader: cite a selected passage in a requirement or research note"
-status: in-progress
+status: done
 owner: Boris Tsekinovsky
 created: 2026-12-07
 provenance: "Created by an AI agent through MarkView from MarkView product research, GitHub issue #497"
