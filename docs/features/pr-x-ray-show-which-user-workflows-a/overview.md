@@ -2,7 +2,7 @@
 type: feature
 id: pr-x-ray-show-which-user-workflows-a
 title: "PR X-Ray: show which user workflows a change affects and what to test"
-status: in-progress
+status: done
 owner: Boris Tsekinovsky
 created: 2026-12-07
 provenance: "Created by an AI agent through MarkView from MarkView product research, GitHub issue #495"
