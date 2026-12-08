@@ -61,6 +61,7 @@ class WorkspaceManager: ObservableObject, FeatureFlowTabs, WindowSessionWindow, 
     var codeXRay: CodeAndXRayCoordinator { composition.codeXRay }
     var insight: InsightCoordinator { composition.insight }
     var toolTabs: ToolTabsRouter { composition.toolTabs }
+    var pdfCitations: PDFCitationCoordinator { composition.pdfCitations }
 
     // MARK: - Tool tabs
 
@@ -358,6 +359,11 @@ class WorkspaceManager: ObservableObject, FeatureFlowTabs, WindowSessionWindow, 
         if case .pdf(let reader)? = tabs.activeTab?.kind { reader.openPageWhenReady(page) }
     }
 
+    /// Open a saved PDF passage citation referenced from `noteURL` and highlight its passage.
+    func openPDFCitation(id: String, fromNote noteURL: URL?) {
+        pdfCitations.openCitation(id: id, fromNote: noteURL)
+    }
+
     /// Show a key of a JSON / YAML file picked in the Contents panel: the file's tab comes forward and
     /// its tree viewer scrolls to the node (a source view to the line).
     func revealStructure(_ url: URL, item: StructureOutline.Item) {
@@ -366,9 +372,13 @@ class WorkspaceManager: ObservableObject, FeatureFlowTabs, WindowSessionWindow, 
                                         userInfo: ["url": url, "path": item.pathJSON, "line": item.line])
     }
 
-    /// Open `url`, honouring a GitHub-style line fragment: `L42` or `L40-L60`.
+    /// Open `url`, honouring a PDF `#page=N` fragment or a GitHub-style line fragment (`L42` or `L40-L60`).
     func openFile(_ url: URL, lineFragment fragment: String?) {
         let target = URL(fileURLWithPath: url.path)
+        if FileType.from(url: target) == .pdf, let page = PDFCitationLink.pageNumber(in: fragment) {
+            openPDF(target, page: page)
+            return
+        }
         guard let fragment,
               let match = fragment.range(of: #"^L(\d+)(?:-L?(\d+))?$"#, options: .regularExpression) else {
             openFile(target)

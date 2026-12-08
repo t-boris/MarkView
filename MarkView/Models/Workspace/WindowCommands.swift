@@ -18,6 +18,8 @@ protocol WindowCommands: ProjectOperationsPresenter {
     func openFile(_ url: URL, line: Int?, endLine: Int?)
     /// Show the PDF at `url` open at `page` (the reader scrolls there once the document is loaded).
     func openPDF(_ url: URL, page: Int)
+    /// Open a saved PDF passage citation referenced from `noteURL` and highlight its passage.
+    func openPDFCitation(id: String, fromNote noteURL: URL?)
     /// Show a key of a JSON / YAML file picked in the Contents panel: its tab comes forward and the viewer scrolls to the node.
     func revealStructure(_ url: URL, item: StructureOutline.Item)
     /// Open the tab of a tool of `ToolRegistry`, or return to it.

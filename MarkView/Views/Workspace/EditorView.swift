@@ -350,6 +350,13 @@ struct EditorView: NSViewRepresentable {
 
             // Local .md/.canvas file links → open in a new tab
             if scheme == "file" {
+                if let citationID = PDFCitationLink.citationID(in: url.fragment) {
+                    decisionHandler(.cancel)
+                    Task { @MainActor in
+                        self.parent.window?.openPDFCitation(id: citationID, fromNote: self.parent.tabs.activeTab?.url)
+                    }
+                    return
+                }
                 if FileType.isOpenable(url) {
                     decisionHandler(.cancel)
                     Task { @MainActor in
@@ -924,7 +931,9 @@ extension EditorView.Coordinator: WebViewBridgeDelegate {
             let scheme = url.scheme?.lowercased() ?? ""
 
             if scheme == "file" {
-                if FileType.isOpenable(url) {
+                if let citationID = PDFCitationLink.citationID(in: url.fragment) {
+                    self.parent.window?.openPDFCitation(id: citationID, fromNote: self.parent.tabs.activeTab?.url)
+                } else if FileType.isOpenable(url) {
                     self.parent.window?.openFile(url, lineFragment: url.fragment)
                 } else {
                     NSWorkspace.shared.open(url)

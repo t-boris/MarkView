@@ -204,6 +204,8 @@
 		5C987E1F79D333237A661FE4 /* ResearchViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2B2061839C6FC000555491E /* ResearchViews.swift */; };
 		5CAE8E69834D69CFCD886C56 /* BugReportWriter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B9B7C71F9506E1F39D08A0F /* BugReportWriter.swift */; };
 		5D260F266D5E80ED3B1B2C78 /* PDFReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52C44D6E1296CFE8E4DB1688 /* PDFReader.swift */; };
+		A1C70401E2B449C0A1000001 /* PDFCitation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C70401E2B449C0A1000002 /* PDFCitation.swift */; };
+		A1C70401E2B449C0A1000003 /* PDFCitationCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C70401E2B449C0A1000004 /* PDFCitationCoordinator.swift */; };
 		5D816BB3AF275CF0801D77B5 /* DictationViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7EF62FDEADD2FAE576E0E24D /* DictationViews.swift */; };
 		5764862E15E647DA33C362CD /* FileOperationsController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DF526550AC4E9DA96CBCC01 /* FileOperationsController.swift */; };
 		5DE70A75F9FD2FF271E22FBB /* IntakeTextEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA781698B8CEDAAB7EE8028A /* IntakeTextEditor.swift */; };
@@ -686,6 +688,7 @@
 		F00000000000000000000132 /* UIStudioSessionHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000133 /* UIStudioSessionHostTests.swift */; };
 		F00000000000000000000134 /* GraphPerformanceProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000135 /* GraphPerformanceProbe.swift */; };
 		B673AF73950749CCBBD68E31 /* PDFReaderHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6BF4A9A480E74E72BD10CEEA /* PDFReaderHostTests.swift */; };
+		A1C70401E2B449C0A1000005 /* PDFCitationHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C70401E2B449C0A1000006 /* PDFCitationHostTests.swift */; };
 		45E2058BEA6345D0A3E281AC /* BrowserFrameHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 346045F40CC0459C941B568B /* BrowserFrameHostTests.swift */; };
 		DD01AB9E5E2B4E5E94B72D74 /* PDFExportHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6D3FAEDC62A4B9AA637C21F /* PDFExportHostTests.swift */; };
 		EEB7F8AF131F41798AFA12A7 /* TerminalLayoutHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C2E18BE1BFB4077B0C32A30 /* TerminalLayoutHostTests.swift */; };
@@ -895,6 +898,8 @@
 		513F6F29F8CDE62ED212FBFD /* WelcomeActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WelcomeActions.swift; sourceTree = "<group>"; };
 		52ABB6A927274482AD06DBCC /* GitHubClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitHubClient.swift; sourceTree = "<group>"; };
 		52C44D6E1296CFE8E4DB1688 /* PDFReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PDFReader.swift; sourceTree = "<group>"; };
+		A1C70401E2B449C0A1000002 /* PDFCitation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PDFCitation.swift; sourceTree = "<group>"; };
+		A1C70401E2B449C0A1000004 /* PDFCitationCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PDFCitationCoordinator.swift; sourceTree = "<group>"; };
 		52DC2D0783E00801AB365DA7 /* RemoteWorkspace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteWorkspace.swift; sourceTree = "<group>"; };
 		532F3E12BF8941192E531B0B /* markview-edit.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = "markview-edit.js"; sourceTree = "<group>"; };
 		534BBEA6C51F184621BBDE91 /* StructuralIndexer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StructuralIndexer.swift; sourceTree = "<group>"; };
@@ -1502,6 +1507,7 @@
 		F00000000000000000000133 /* UIStudioSessionHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIStudioSessionHostTests.swift; sourceTree = "<group>"; };
 		F00000000000000000000135 /* GraphPerformanceProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GraphPerformanceProbe.swift; sourceTree = "<group>"; };
 		6BF4A9A480E74E72BD10CEEA /* PDFReaderHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PDFReaderHostTests.swift; sourceTree = "<group>"; };
+		A1C70401E2B449C0A1000006 /* PDFCitationHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PDFCitationHostTests.swift; sourceTree = "<group>"; };
 		346045F40CC0459C941B568B /* BrowserFrameHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserFrameHostTests.swift; sourceTree = "<group>"; };
 		B6D3FAEDC62A4B9AA637C21F /* PDFExportHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PDFExportHostTests.swift; sourceTree = "<group>"; };
 		9C2E18BE1BFB4077B0C32A30 /* TerminalLayoutHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalLayoutHostTests.swift; sourceTree = "<group>"; };
@@ -1705,6 +1711,7 @@
 				58204F3C068030E1598BED42 /* BookPDFExportModel.swift */,
 				35B1419B5CA931083661B6F3 /* BookPDFSource.swift */,
 				3EE660973A59C47670C4496C /* BookPDFTransform.swift */,
+				A1C70401E2B449C0A1000002 /* PDFCitation.swift */,
 				52C44D6E1296CFE8E4DB1688 /* PDFReader.swift */,
 			);
 			path = Book;
@@ -2093,6 +2100,7 @@
 				7931D7DB40181B2F5E656CF1 /* EditorPage.swift */,
 				22188BA397123474A73BE844 /* ExcludedFolders.swift */,
 				696888538866AF51CA1996D3 /* FeatureFlowCoordinator.swift */,
+				A1C70401E2B449C0A1000004 /* PDFCitationCoordinator.swift */,
 				862321C68A3C85F6ACC3EF95 /* PrototypeStudioHost.swift */,
 				D39AAA206B981629959A05EF /* ToolOpener.swift */,
 				A6E0167483A13431C669BD03 /* ToolRegistry.swift */,
@@ -2831,6 +2839,7 @@
 				F00000000000000000000133 /* UIStudioSessionHostTests.swift */,
 				F00000000000000000000135 /* GraphPerformanceProbe.swift */,
 				6BF4A9A480E74E72BD10CEEA /* PDFReaderHostTests.swift */,
+				A1C70401E2B449C0A1000006 /* PDFCitationHostTests.swift */,
 				346045F40CC0459C941B568B /* BrowserFrameHostTests.swift */,
 				B6D3FAEDC62A4B9AA637C21F /* PDFExportHostTests.swift */,
 				9C2E18BE1BFB4077B0C32A30 /* TerminalLayoutHostTests.swift */,
@@ -3412,6 +3421,8 @@
 				86D1B21329392380CD700C4C /* OnDeviceSpeech.swift in Sources */,
 				6DE4C29D60E2575CF5D4CCD9 /* OutputLanguage.swift in Sources */,
 				FC165556724BC49AFB71FF4E /* PDFExporter.swift in Sources */,
+				A1C70401E2B449C0A1000001 /* PDFCitation.swift in Sources */,
+				A1C70401E2B449C0A1000003 /* PDFCitationCoordinator.swift in Sources */,
 				5D260F266D5E80ED3B1B2C78 /* PDFReader.swift in Sources */,
 				842B5F4585A98851E24FA132 /* PDFReaderView.swift in Sources */,
 				7793396F1E2AD46E05AEC4DE /* PanelLayout.swift in Sources */,
@@ -3791,6 +3802,7 @@
 				F00000000000000000000132 /* UIStudioSessionHostTests.swift in Sources */,
 				F00000000000000000000134 /* GraphPerformanceProbe.swift in Sources */,
 				B673AF73950749CCBBD68E31 /* PDFReaderHostTests.swift in Sources */,
+				A1C70401E2B449C0A1000005 /* PDFCitationHostTests.swift in Sources */,
 				45E2058BEA6345D0A3E281AC /* BrowserFrameHostTests.swift in Sources */,
 				DD01AB9E5E2B4E5E94B72D74 /* PDFExportHostTests.swift in Sources */,
 				EEB7F8AF131F41798AFA12A7 /* TerminalLayoutHostTests.swift in Sources */,
@@ -3848,7 +3860,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 7.30.0;
+				CURRENT_PROJECT_VERSION = 7.31.0;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -3863,7 +3875,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MarkView/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 7.30.0;
+				MARKETING_VERSION = 7.31.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = MarkView;
@@ -3931,7 +3943,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 7.30.0;
+				CURRENT_PROJECT_VERSION = 7.31.0;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -3952,7 +3964,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MarkView/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 7.30.0;
+				MARKETING_VERSION = 7.31.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -4053,7 +4065,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 7.30.0;
+				CURRENT_PROJECT_VERSION = 7.31.0;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -4074,7 +4086,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MarkView/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 7.30.0;
+				MARKETING_VERSION = 7.31.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
