@@ -742,7 +742,7 @@ private struct WorkspaceWindow: View {
                         ImageViewerView(url: activeTab.url)
                             .id(activeTab.id)
                     } else if case .pdf(let reader) = activeTab.kind {
-                        PDFReaderView(url: activeTab.url, reader: reader)
+                        PDFReaderView(url: activeTab.url, reader: reader, citationHost: workspaceManager.pdfCitations)
                             .id(activeTab.id)
                     } else if let tool = activeTab.kind.toolID {
                         ToolTabViews.view(for: tool, context: .init(workspace: workspaceManager, tab: activeTab, changeReview: changeReview))

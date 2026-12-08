@@ -69,6 +69,8 @@ final class WindowComposition {
     /// The tools of the window: the tab of each tool of `ToolRegistry`, and the stores that need the project.
     private(set) lazy var toolTabs = ToolTabsRouter(window: host, project: project, tabs: tabs, layout: layout, chrome: chrome,
                                                     requests: requests, features: flow.features, assistants: terminals)
+    /// PDF passage citations: saving selections into feature notes and reopening them from Markdown.
+    private(set) lazy var pdfCitations = PDFCitationCoordinator(host: host, project: project, tabs: tabs, features: flow.features)
 
     /// Builds the plain parts. The other parts are made when first used, and `connect()` joins them; both come after the host is ready to
     /// answer, which is why the host's own init does not call them.
