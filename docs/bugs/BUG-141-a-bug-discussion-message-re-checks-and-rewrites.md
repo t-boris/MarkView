@@ -2,7 +2,7 @@
 type: bug
 id: BUG-141
 title: A bug discussion message re-checks and rewrites the report instead of answering
-status: in-review
+status: done
 severity: high
 reporter: Boris Tsekinovsky
 created: 2026-12-02
