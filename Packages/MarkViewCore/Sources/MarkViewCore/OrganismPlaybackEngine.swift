@@ -1,5 +1,3 @@
-import Foundation
-
 // MARK: - Playback State Models (REQ-005)
 
 /// Causal pulse category rendered on the 3D organism during trace playback.
