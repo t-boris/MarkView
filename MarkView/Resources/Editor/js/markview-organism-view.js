@@ -134,6 +134,18 @@
 
     // Right utility group
     const viewGroup = mkEl('div', 'organism-group organism-group-right');
+    const staticImportsBtn = mkButton('Imports', function () {
+        setShowStaticImports(!showStaticImports);
+    }, 'arch-btn on', 'Show or hide static compile-time import lines (hide to focus exclusively on runtime calls, HTTP, gRPC, Bridge, IPC & SQL channels)');
+    staticImportsBtn.setAttribute('aria-pressed', 'true');
+    staticImportsBtn.dataset.organismControl = 'static-imports';
+
+    const backboneBtn = mkButton('Backbone', function () {
+        setShowBackbone(!showBackbone);
+    }, 'arch-btn on', 'Show or hide the structural Foundation Backbone (click it in 3D to inspect anchored Foundation modules)');
+    backboneBtn.setAttribute('aria-pressed', 'true');
+    backboneBtn.dataset.organismControl = 'backbone-toggle';
+
     const labelsBtn = mkButton('Labels', function () {
         labelsVisible = !labelsVisible;
         labelsBtn.setAttribute('aria-pressed', String(labelsVisible));
@@ -154,7 +166,7 @@
     }, 'arch-btn on', 'Show or hide the organism inspector panel');
     inspectorToggleBtn.setAttribute('aria-pressed', 'true');
 
-    viewGroup.append(labelsBtn, secondaryToggleBtn, inspectorToggleBtn);
+    viewGroup.append(staticImportsBtn, backboneBtn, labelsBtn, secondaryToggleBtn, inspectorToggleBtn);
     topBar.append(liveGroup, atlasStrip, flowGroup, viewGroup);
 
     // 2. Collapsible Secondary Bar: "Traces & Snapshots" (hidden by default in Live Local Mode!)
@@ -279,10 +291,69 @@
     idBody.append(idSummary, idCompBar, idCompLabels, idBoundaries, idProtocols, idExcluded, idTicker);
     identityCard.append(idHeader, idBody);
 
-    // Floating Stage Camera Navigation HUD (bottom-right: Orbit / Move Pan + Pan Arrows + Zoom + Fit)
+    // Floating Inside-Only Focus Banner (top-right of stage, shown when inspecting inside a centered module)
+    const insideBanner = mkEl('div', 'organism-inside-banner');
+    insideBanner.setAttribute('role', 'region');
+    insideBanner.setAttribute('aria-label', 'Inside module focus view');
+    insideBanner.hidden = true;
+    const insideInfo = mkEl('div', 'organism-inside-info');
+    const insideTitle = mkEl('span', 'organism-inside-title', '◎ Inside');
+    const insideMeta = mkEl('span', 'organism-inside-meta', '');
+    insideInfo.append(insideTitle, insideMeta);
+    const insideActions = mkEl('div', 'organism-inside-actions');
+    const soloShellToggleBtn = mkButton('◯ Shell Outline', function () {
+        if (shellMode !== 'inside' || !insideModuleId) return;
+        showSoloShell = !showSoloShell;
+        syncShellModeUI();
+        if (sceneApi && typeof sceneApi.setShellMode === 'function') {
+            sceneApi.setShellMode('inside', insideModuleId, showSoloShell);
+        }
+        renderInspector();
+    }, 'organism-nav-btn', 'Show or hide this module’s translucent outer shell around its expanded interior (clicks still select inner elements)');
+    soloShellToggleBtn.setAttribute('aria-pressed', 'false');
+    soloShellToggleBtn.dataset.organismControl = 'solo-shell-toggle';
+    const insideRefocusBtn = mkButton('⌖ Refocus', function () {
+        if (sceneApi && insideModuleId && typeof sceneApi.focusInsideModule === 'function') {
+            sceneApi.focusInsideModule(insideModuleId);
+        }
+    }, 'organism-nav-btn', 'Re-center camera onto this module’s expanded interior');
+    const exitInsideBtn = mkButton('✕ Exit Inside', function () {
+        setShellMode('shell', { fitAfterExit: true });
+    }, 'organism-nav-btn organism-inside-exit', 'Return to full system view with outer shell (Shortcut: Esc or I)');
+    exitInsideBtn.dataset.organismControl = 'exit-inside';
+    insideActions.append(soloShellToggleBtn, insideRefocusBtn, exitInsideBtn);
+    insideBanner.append(insideInfo, insideActions);
+
+    // Floating Stage Camera & Shell Navigation HUD (bottom-right: Shell/Peel/Inside + Orbit/Move + Pan + Zoom + Fit)
     const navHud = mkEl('div', 'organism-nav-hud');
     navHud.setAttribute('role', 'toolbar');
-    navHud.setAttribute('aria-label', 'Camera pan, orbit, and zoom controls');
+    navHud.setAttribute('aria-label', 'Shell visibility, camera pan, orbit, and zoom controls');
+
+    const shellGroup = mkEl('div', 'organism-nav-seg');
+    shellGroup.setAttribute('role', 'group');
+    shellGroup.setAttribute('aria-label', 'Shell inspection mode');
+    const shellModeBtn = mkButton('◯ Shell', function () {
+        setShellMode('shell', { fitAfterExit: shellMode === 'inside' });
+    }, 'organism-nav-btn on', 'Show full system with outer shell and translucent membranes');
+    shellModeBtn.setAttribute('aria-pressed', 'true');
+    shellModeBtn.dataset.organismControl = 'shell-mode';
+
+    const peelModeBtn = mkButton('⊘ Peel', function () {
+        setShellMode(shellMode === 'peel' ? 'shell' : 'peel', { fitAfterExit: shellMode === 'inside' });
+    }, 'organism-nav-btn', 'Peel off outer shell and selected module membrane while keeping surrounding modules visible (Shortcut: P)');
+    peelModeBtn.setAttribute('aria-pressed', 'false');
+    peelModeBtn.dataset.organismControl = 'peel-mode';
+
+    const insideModeBtn = mkButton('◎ Inside', function () {
+        if (shellMode === 'inside') {
+            setShellMode('shell', { fitAfterExit: true });
+        } else {
+            setShellMode('inside', { openInspector: true });
+        }
+    }, 'organism-nav-btn', 'Make selected module primary, center it, and view only its expanded inner files & functions (Shortcut: I or double-click a module)');
+    insideModeBtn.setAttribute('aria-pressed', 'false');
+    insideModeBtn.dataset.organismControl = 'inside-mode';
+    shellGroup.append(shellModeBtn, peelModeBtn, insideModeBtn);
 
     const modeGroup = mkEl('div', 'organism-nav-seg');
     const orbitModeBtn = mkButton('↻ Orbit', function () {
@@ -308,17 +379,17 @@
     const zoomGroup = mkEl('div', 'organism-nav-seg');
     const zoomOutBtn = mkButton('−', function () { if (sceneApi) sceneApi.zoomBy(1.24); }, 'organism-nav-btn organism-nav-icon', 'Zoom out');
     const zoomInBtn = mkButton('+', function () { if (sceneApi) sceneApi.zoomBy(0.8); }, 'organism-nav-btn organism-nav-icon', 'Zoom in');
-    const fitAllBtn = mkButton('⌖ Fit', function () { if (sceneApi) sceneApi.fitCamera(); }, 'organism-nav-btn', 'Frame entire system including outer I/O nodes (Shortcut: F)');
+    const fitAllBtn = mkButton('⌖ Fit', function () { if (sceneApi) sceneApi.fitCamera(); }, 'organism-nav-btn', 'Frame entire system or focused interior (Shortcut: F)');
     fitAllBtn.dataset.organismControl = 'fit-all';
     zoomGroup.append(zoomOutBtn, zoomInBtn, fitAllBtn);
 
-    navHud.append(modeGroup, panPad, zoomGroup);
+    navHud.append(shellGroup, modeGroup, panPad, zoomGroup);
 
     const emptyOverlay = mkEl('div', 'organism-empty');
     emptyOverlay.hidden = true;
     const legendBar = mkEl('div', 'organism-legend');
     legendBar.setAttribute('aria-label', 'Architecture layers and protocols legend');
-    stageWrap.append(canvasHost, identityCard, navHud, emptyOverlay, legendBar);
+    stageWrap.append(canvasHost, identityCard, insideBanner, navHud, emptyOverlay, legendBar);
 
     const resizer = mkEl('div', 'mv-resizer organism-resizer');
     const inspector = mkEl('aside', 'organism-inspector');
@@ -453,6 +524,11 @@
     let activeLayer = 'all';
     let activeFlowId = 'all';
     /** @type {'orbit'|'pan'} */ let interactionMode = 'orbit';
+    /** @type {'shell'|'peel'|'inside'} */ let shellMode = 'shell';
+    /** @type {string|null} */ let insideModuleId = null;
+    let showSoloShell = false;
+    let showStaticImports = true;
+    let showBackbone = true;
     /** @type {{ kind: string, id: string }|null} */ let neighborFocus = null;
     let searchQuery = '';
     let moduleFileFilter = '';
@@ -581,12 +657,146 @@
         }
     }
 
+    /** @param {boolean} vis */
+    function setShowStaticImports(vis) {
+        showStaticImports = Boolean(vis);
+        staticImportsBtn.classList.toggle('on', showStaticImports);
+        staticImportsBtn.setAttribute('aria-pressed', String(showStaticImports));
+        if (sceneApi && typeof sceneApi.setShowStaticImports === 'function') {
+            sceneApi.setShowStaticImports(showStaticImports);
+        }
+        renderInspector();
+    }
+
+    /** @param {boolean} vis */
+    function setShowBackbone(vis) {
+        showBackbone = Boolean(vis);
+        backboneBtn.classList.toggle('on', showBackbone);
+        backboneBtn.setAttribute('aria-pressed', String(showBackbone));
+        if (sceneApi && typeof sceneApi.setShowBackbone === 'function') {
+            sceneApi.setShowBackbone(showBackbone);
+        }
+        renderInspector();
+    }
+
     /** @param {{ kind: string, id: string }|null} focusSpec */
     function setNeighborFocus(focusSpec) {
         neighborFocus = focusSpec && focusSpec.id ? focusSpec : null;
         if (sceneApi && typeof sceneApi.setNeighborFocus === 'function') {
             sceneApi.setNeighborFocus(neighborFocus);
         }
+        syncInspectorHeader();
+        renderInspector();
+    }
+
+    /**
+     * Resolve the best target module when entering Inside Only mode:
+     * selected module -> parent module of selected file/function/entry -> current inside target -> largest module.
+     */
+    function resolveTargetModuleForInside() {
+        if (!visibleModel || !visibleIdx) return null;
+        if (selection && selection.kind === 'module' && selection.item) {
+            return visibleIdx.modulesById.get(selection.id) || selection.item;
+        }
+        if (selection && selection.item && selection.item.moduleId) {
+            const parent = visibleIdx.modulesById.get(selection.item.moduleId);
+            if (parent) return parent;
+        }
+        if (insideModuleId && visibleIdx.modulesById.has(insideModuleId)) {
+            return visibleIdx.modulesById.get(insideModuleId);
+        }
+        const mods = (visibleModel.modules || []).slice();
+        if (!mods.length) return null;
+        mods.sort(function (a, b) { return (b.loc || 0) - (a.loc || 0); });
+        return mods[0];
+    }
+
+    function syncShellModeUI() {
+        shellModeBtn.classList.toggle('on', shellMode === 'shell');
+        shellModeBtn.setAttribute('aria-pressed', String(shellMode === 'shell'));
+        peelModeBtn.classList.toggle('on', shellMode === 'peel');
+        peelModeBtn.setAttribute('aria-pressed', String(shellMode === 'peel'));
+        insideModeBtn.classList.toggle('on', shellMode === 'inside');
+        insideModeBtn.setAttribute('aria-pressed', String(shellMode === 'inside'));
+
+        const insideMod = (shellMode === 'inside' && insideModuleId && visibleIdx)
+            ? visibleIdx.modulesById.get(insideModuleId)
+            : null;
+        if (insideMod) {
+            const modFiles = visibleIdx.filesByModule.get(insideMod.id) || [];
+            const modFns = visibleIdx.functionsByModule.get(insideMod.id) || [];
+            insideTitle.textContent = '◎ Inside: ' + insideMod.name;
+            insideMeta.textContent = modFiles.length + (modFiles.length === 1 ? ' file' : ' files') +
+                ' · ' + modFns.length + (modFns.length === 1 ? ' fn' : ' fns');
+            soloShellToggleBtn.classList.toggle('on', showSoloShell);
+            soloShellToggleBtn.setAttribute('aria-pressed', String(showSoloShell));
+            soloShellToggleBtn.textContent = showSoloShell ? '◉ Shell Outline' : '◯ Shell Outline';
+            insideBanner.hidden = false;
+        } else {
+            insideBanner.hidden = true;
+        }
+    }
+
+    /**
+     * Switch shell visibility / inspection mode (DEC-017):
+     * - 'shell': full system with outer shell & translucent membranes
+     * - 'peel': strip outer shell & selected module membrane while keeping surroundings visible
+     * - 'inside': center target module as sole primary subject with expanded interior & optional Shell Outline
+     * @param {'shell'|'peel'|'inside'} nextMode
+     * @param {{ moduleId?: string, showSoloShell?: boolean, fitAfterExit?: boolean, openInspector?: boolean }=} opts
+     */
+    function setShellMode(nextMode, opts) {
+        const prevMode = shellMode;
+        if (nextMode === 'inside') {
+            const targetMod = (opts && opts.moduleId && visibleIdx && visibleIdx.modulesById.get(opts.moduleId)) ||
+                resolveTargetModuleForInside();
+            if (!targetMod) {
+                shellMode = 'peel';
+                insideModuleId = null;
+                showSoloShell = false;
+            } else {
+                shellMode = 'inside';
+                insideModuleId = targetMod.id;
+                if (opts && typeof opts.showSoloShell === 'boolean') {
+                    showSoloShell = opts.showSoloShell;
+                }
+                const selInTarget = selection && (
+                    (selection.kind === 'module' && selection.id === targetMod.id) ||
+                    ((selection.kind === 'file' || selection.kind === 'function' || selection.kind === 'fileDependency') &&
+                        selection.item && (selection.item.moduleId === targetMod.id || selection.kind === 'fileDependency'))
+                );
+                if (!selInTarget) {
+                    selection = { kind: 'module', id: targetMod.id, item: targetMod };
+                    moduleFileFilter = '';
+                }
+                if (opts && opts.openInspector && inspectorCollapsed) {
+                    setInspectorCollapsed(false);
+                }
+                if (inspectorMode === 'mappings') inspectorMode = 'inspect';
+                if (sceneApi) {
+                    sceneApi.setSelection(selection);
+                    if (typeof sceneApi.setShellMode === 'function') {
+                        sceneApi.setShellMode('inside', insideModuleId, showSoloShell);
+                    }
+                    if (typeof sceneApi.focusInsideModule === 'function') {
+                        sceneApi.focusInsideModule(insideModuleId);
+                    }
+                }
+            }
+        } else {
+            shellMode = nextMode === 'peel' ? 'peel' : 'shell';
+            insideModuleId = null;
+            showSoloShell = false;
+            if (sceneApi) {
+                if (typeof sceneApi.setShellMode === 'function') {
+                    sceneApi.setShellMode(shellMode, null, false);
+                }
+                if (prevMode === 'inside' && (!opts || opts.fitAfterExit !== false)) {
+                    sceneApi.fitCamera();
+                }
+            }
+        }
+        syncShellModeUI();
         syncInspectorHeader();
         renderInspector();
     }
@@ -606,10 +816,35 @@
         }
         if (inspectorMode === 'mappings') inspectorMode = 'inspect';
         if (inspectorCollapsed) setInspectorCollapsed(false);
+
+        // Keep Inside Only mode seamlessly synchronized when navigating to another module or external node
+        let switchedInsideTarget = false;
+        if (shellMode === 'inside') {
+            if (hit.kind === 'module' && hit.id && hit.id !== insideModuleId) {
+                insideModuleId = hit.id;
+                switchedInsideTarget = true;
+            } else if ((hit.kind === 'file' || hit.kind === 'function') && hit.item && hit.item.moduleId && hit.item.moduleId !== insideModuleId) {
+                insideModuleId = hit.item.moduleId;
+                switchedInsideTarget = true;
+            } else if (hit.kind === 'externalExchange' || hit.kind === 'vessel') {
+                shellMode = 'shell';
+                insideModuleId = null;
+                showSoloShell = false;
+                if (sceneApi && typeof sceneApi.setShellMode === 'function') {
+                    sceneApi.setShellMode('shell', null, false);
+                }
+            }
+        }
+
         if (sceneApi) {
             sceneApi.setSelection(selection);
+            if (switchedInsideTarget && typeof sceneApi.setShellMode === 'function') {
+                sceneApi.setShellMode('inside', insideModuleId, showSoloShell);
+            }
             if (!opts || opts.focusCamera !== false) {
-                if (hit.kind === 'module') sceneApi.focusModule(hit.id);
+                if (shellMode === 'inside' && hit.kind === 'module' && typeof sceneApi.focusInsideModule === 'function') {
+                    sceneApi.focusInsideModule(hit.id);
+                } else if (hit.kind === 'module') sceneApi.focusModule(hit.id);
                 else if (hit.kind === 'externalExchange') sceneApi.focusExternalExchange(hit.id);
                 else if (hit.kind === 'file' && sceneApi.focusFile) sceneApi.focusFile(hit.id);
                 else if (hit.kind === 'function' && hit.item && hit.item.fileId && sceneApi.focusFile) sceneApi.focusFile(hit.item.fileId);
@@ -619,6 +854,7 @@
         if (opts && opts.stimulate && hit.id) {
             stimulateTarget(hit.id);
         }
+        syncShellModeUI();
         syncInspectorHeader();
         renderInspector();
     }
@@ -723,6 +959,9 @@
                 syncInspectorHeader();
                 renderInspector();
             },
+            onEnterInside: function (moduleId) {
+                setShellMode('inside', { moduleId: moduleId, openInspector: true });
+            },
             onCameraChange: function (cam) {
                 const snapId = currentSnapshotId();
                 if (!snapId || !cam) return;
@@ -744,6 +983,9 @@
         sceneApi.setLabelsVisible(labelsVisible);
         sceneApi.setAtlasLayer(activeLayer);
         if (sceneApi.setNeighborFocus) sceneApi.setNeighborFocus(neighborFocus);
+        if (sceneApi.setShellMode) sceneApi.setShellMode(shellMode, insideModuleId, showSoloShell);
+        if (sceneApi.setShowStaticImports) sceneApi.setShowStaticImports(showStaticImports);
+        if (sceneApi.setShowBackbone) sceneApi.setShowBackbone(showBackbone);
         if (sceneApi.setInteractionMode) sceneApi.setInteractionMode(interactionMode);
         sceneApi.setVitalFlow(activeFlowId, stimulatedTargetId, vitalFlowPlaying);
         renderedModelKey = '';
@@ -814,10 +1056,17 @@
 
         if (modelKey !== renderedModelKey) {
             renderedModelKey = modelKey;
+            if (shellMode === 'inside' && (!insideModuleId || !visibleIdx || !visibleIdx.modulesById.has(insideModuleId))) {
+                shellMode = 'shell';
+                insideModuleId = null;
+                showSoloShell = false;
+            }
             sceneApi.setData(visibleModel, visibleLayout);
             sceneApi.setSelection(selection);
             sceneApi.setAtlasLayer(activeLayer);
+            if (sceneApi.setShellMode) sceneApi.setShellMode(shellMode, insideModuleId, showSoloShell);
             sceneApi.setVitalFlow(activeFlowId, stimulatedTargetId, vitalFlowPlaying);
+            syncShellModeUI();
             const snapId = (visibleModel && visibleModel.snapshotId) || '';
             if (snapId && snapId !== restoredCameraSnapshotId) {
                 restoredCameraSnapshotId = snapId;
@@ -1246,7 +1495,7 @@
             addItem('', pal.icon, pal.label, pal.membrane);
         });
         legendBar.append(mkEl('span', 'organism-legend-sep', '|'));
-        ['inProcess', 'bridge', 'httpRpc', 'grpc', 'ipcQueue', 'storage'].forEach(function (protoId) {
+        ['inProcess', 'bridge', 'httpRpc', 'grpc', 'ipcQueue', 'storage', 'staticImport'].forEach(function (protoId) {
             const ps = M.protocolStyle(protoId, dark);
             addItem('', ps.symbol, ps.label, ps.color);
         });
@@ -1719,6 +1968,8 @@
         const snapId = currentSnapshotId();
         if (selection.kind === 'module') {
             renderModuleInspector(selection.item, snapId);
+        } else if (selection.kind === 'backbone') {
+            renderBackboneInspector();
         } else if (selection.kind === 'externalExchange') {
             renderExternalExchangeInspector(selection.item, snapId);
         } else if (selection.kind === 'file') {
@@ -2173,12 +2424,42 @@
         }
         inspectorBody.append(hero);
 
-        // Quick Action Bar: Center + Isolate Neighbors + Trace Signal + Open Source
+        // Quick Action Bar: Enter Inside + Peel Shell + Center + Isolate Neighbors + Trace Signal + Open Source
         const actionRow = mkEl('div', 'organism-action-row');
         const isStim = stimulatedTargetId === mod.id;
         const isIso = Boolean(neighborFocus && neighborFocus.kind === 'module' && neighborFocus.id === mod.id);
+        const isInsideHere = shellMode === 'inside' && insideModuleId === mod.id;
+        const isPeelHere = shellMode === 'peel';
+
+        const insideBtn = mkButton(isInsideHere ? '✕ Exit Inside' : '◎ Enter Inside', function () {
+            if (isInsideHere) setShellMode('shell', { fitAfterExit: true });
+            else setShellMode('inside', { moduleId: mod.id, openInspector: true });
+        }, 'arch-btn ' + (isInsideHere ? 'on' : 'organism-primary-btn'),
+        isInsideHere ? 'Return to full system view (Shortcut: Esc or I)' : 'Center this module as primary subject and inspect only its expanded inner files & functions (Shortcut: I)');
+        insideBtn.dataset.organismControl = 'inspector-enter-inside';
+        actionRow.append(insideBtn);
+
+        if (isInsideHere) {
+            const outlineBtn = mkButton(showSoloShell ? '◉ Shell Outline' : '◯ Shell Outline', function () {
+                showSoloShell = !showSoloShell;
+                syncShellModeUI();
+                if (sceneApi && typeof sceneApi.setShellMode === 'function') {
+                    sceneApi.setShellMode('inside', insideModuleId, showSoloShell);
+                }
+                renderInspector();
+            }, 'arch-btn' + (showSoloShell ? ' on' : ''), 'Toggle translucent outer shell contour around this module while keeping interior clickable');
+            actionRow.append(outlineBtn);
+        } else {
+            const peelBtn = mkButton(isPeelHere ? '◯ Show Shell' : '⊘ Peel Shell', function () {
+                setShellMode(isPeelHere ? 'shell' : 'peel');
+            }, 'arch-btn' + (isPeelHere ? ' on' : ''), 'Remove outer shell & this module’s membrane while keeping surrounding context visible (Shortcut: P)');
+            peelBtn.dataset.organismControl = 'inspector-peel-shell';
+            actionRow.append(peelBtn);
+        }
+
         actionRow.append(mkButton('⌖ Center', function () {
-            if (sceneApi) sceneApi.focusModule(mod.id);
+            if (isInsideHere && sceneApi && sceneApi.focusInsideModule) sceneApi.focusInsideModule(mod.id);
+            else if (sceneApi) sceneApi.focusModule(mod.id);
         }, 'arch-btn', 'Center 3D camera on this module'));
         actionRow.append(mkButton(isIso ? '◎ Show All' : '◎ Isolate', function () {
             setNeighborFocus(isIso ? null : { kind: 'module', id: mod.id });
@@ -2186,7 +2467,7 @@
         actionRow.append(mkButton(isStim ? '⚡ Stop' : '⚡ Trace', function () {
             if (isStim) clearStimulation();
             else stimulateTarget(mod.id);
-        }, 'arch-btn organism-primary-btn', 'Trace live signal propagation downstream from this module'));
+        }, 'arch-btn', 'Trace live signal propagation downstream from this module'));
 
         const primaryEp = (mod.entryPoints || [])[0];
         const primaryFile = metrics.largestFiles[0];
@@ -2296,20 +2577,28 @@
          */
         function renderConnectionSection(title, entries, dir) {
             if (!entries.length) return;
-            const sec = mkSection(title, entries.length, true);
-            const maxL = Math.max(1, entries.reduce(function (a, e) { return Math.max(a, e.lines || 1); }, 1));
+            // Sort real runtime channels before compile-time static imports!
+            const ordered = entries.slice().sort(function (a, b) {
+                const ia = M.classifyChannelInfo(a.vessel, a.channel, dark);
+                const ib = M.classifyChannelInfo(b.vessel, b.channel, dark);
+                if (ia.isRuntime !== ib.isRuntime) return ia.isRuntime ? -1 : 1;
+                return (b.lines || 0) - (a.lines || 0);
+            });
+            const sec = mkSection(title, ordered.length, true);
+            const maxL = Math.max(1, ordered.reduce(function (a, e) { return Math.max(a, e.lines || 1); }, 1));
             const organsMap = (anatomy && anatomy.organs) || {};
             const list = mkEl('div', 'organism-card-list');
-            entries.forEach(function (entry) {
+            ordered.forEach(function (entry) {
                 const v = entry.vessel;
                 const ch = entry.channel;
-                const ps = M.protocolStyle(ch && ch.primaryProtocol, dark);
+                const chInfo = M.classifyChannelInfo(v, ch, dark);
+                const ps = chInfo.style;
                 const otherId = v.sourceModuleId === mod.id ? v.targetModuleId : v.sourceModuleId;
                 const other = visibleIdx.modulesById.get(otherId);
                 const otherOa = organsMap[otherId];
                 const otherPal = otherOa ? M.systemPalette(otherOa.system, dark) : null;
 
-                const card = mkEl('div', 'organism-conn-card');
+                const card = mkEl('div', 'organism-conn-card' + (chInfo.isStaticImport ? ' is-static-import' : ''));
                 card.style.borderLeftColor = ps.color;
                 const top = mkEl('div', 'organism-hit-top');
                 const peerBtn = mkButton('', function () {
@@ -2323,18 +2612,22 @@
                 const arrow = (ch && ch.isBidirectional) ? '⇄ ' : (dir === 'out' ? '→ ' : '← ');
                 peerBtn.append(document.createTextNode(arrow + (other ? other.name : otherId)));
 
-                const evBtn = mkButton(entry.lines + 'L ↗', function () {
+                const evBtn = mkButton(chInfo.isStaticImport ? (entry.lines + ' refs ↗') : ('⚡ ' + entry.lines + 'L ↗'), function () {
                     selectAndInspect({ kind: 'vessel', id: v.id, item: v }, { focusCamera: true });
-                }, 'arch-btn organism-btn-xs', 'Inspect channel details and source code evidence');
+                }, 'arch-btn organism-btn-xs', chInfo.isStaticImport ? 'Inspect static import details' : 'Inspect channel and stream flowing elements in 3D');
                 top.append(peerBtn, evBtn);
 
                 const metaRow = mkEl('div', 'organism-conn-meta');
-                const pTag = mkEl('span', 'organism-mini-badge', ps.label);
+                const pTag = mkEl('span', 'organism-mini-badge' + (chInfo.isStaticImport ? ' is-static-tag' : ''), ps.symbol + ' ' + chInfo.badgeLabel);
                 pTag.style.borderColor = ps.color;
                 pTag.style.color = ps.color;
                 metaRow.append(pTag);
-                if (ch && ch.payloadLabel) metaRow.append(mkEl('span', 'organism-hit-sub', ch.payloadLabel));
-                if (v.confidence === 'inferred') metaRow.append(mkEl('span', 'organism-mini-badge', 'inferred'));
+                const firstEl = chInfo.elements[0];
+                if (firstEl && firstEl.name) {
+                    metaRow.append(mkEl('span', 'organism-hit-sub', firstEl.name + (chInfo.elements.length > 1 ? ' (+' + (chInfo.elements.length - 1) + ')' : '')));
+                } else if (ch && ch.payloadLabel) {
+                    metaRow.append(mkEl('span', 'organism-hit-sub', ch.payloadLabel));
+                }
 
                 const bar = mkEl('div', 'organism-meter-track organism-meter-thin');
                 const fill = mkEl('div', 'organism-meter-fill');
@@ -2552,6 +2845,13 @@
         actions.append(mkButton('⌖ Center', function () {
             if (sceneApi && sceneApi.focusFile) sceneApi.focusFile(file.id);
         }, 'arch-btn'));
+        if (parentMod) {
+            const insideParent = shellMode === 'inside' && insideModuleId === parentMod.id;
+            actions.append(mkButton(insideParent ? '✕ Exit Inside' : ('◎ Inside ' + parentMod.name), function () {
+                if (insideParent) setShellMode('shell', { fitAfterExit: true });
+                else setShellMode('inside', { moduleId: parentMod.id, openInspector: true });
+            }, 'arch-btn' + (insideParent ? ' on' : '')));
+        }
         inspectorBody.append(actions);
 
         if (fns.length) {
@@ -2649,6 +2949,11 @@
             openSource(fn.filePath, line || 1, endLine, snapId);
         }, 'arch-btn organism-primary-btn'));
         if (parentMod) {
+            const insideParent = shellMode === 'inside' && insideModuleId === parentMod.id;
+            actions.append(mkButton(insideParent ? '✕ Exit Inside' : ('◎ Inside ' + parentMod.name), function () {
+                if (insideParent) setShellMode('shell', { fitAfterExit: true });
+                else setShellMode('inside', { moduleId: parentMod.id, openInspector: true });
+            }, 'arch-btn' + (insideParent ? ' on' : '')));
             actions.append(mkButton('Inspect Module', function () {
                 selectAndInspect({ kind: 'module', id: parentMod.id, item: parentMod }, { focusCamera: true });
             }, 'arch-btn'));
@@ -2680,7 +2985,122 @@
     }
 
     /**
-     * Rich Communication Channel / Dependency Inspector with clickable visual endpoint flow card.
+     * Interactive Foundation Backbone (Spine) Inspector (DEC-018).
+     * Explains what the structural backbone represents and lists every anchored Foundation module & dependent consumer.
+     */
+    function renderBackboneInspector() {
+        if (!visibleModel || !visibleIdx) return;
+        const dark = isDark();
+        const pal = M.systemPalette('skeletal', dark);
+        const organsMap = (visibleModel.anatomy && visibleModel.anatomy.organs) || {};
+        const mods = visibleModel.modules || [];
+        const vessels = visibleModel.moduleVessels || [];
+
+        const foundationMods = mods.filter(function (m) {
+            return organsMap[m.id] && organsMap[m.id].system === 'skeletal';
+        }).sort(function (a, b) {
+            return (b.loc || 0) - (a.loc || 0);
+        });
+        const foundationIds = new Set(foundationMods.map(function (m) { return m.id; }));
+
+        /** @type {Map<string, number>} */
+        const consumerHits = new Map();
+        /** @type {Map<string, number>} */
+        const foundationInCount = new Map();
+        vessels.forEach(function (v) {
+            if (foundationIds.has(v.targetModuleId) && !foundationIds.has(v.sourceModuleId)) {
+                consumerHits.set(v.sourceModuleId, (consumerHits.get(v.sourceModuleId) || 0) + (v.distinctLineCount || 1));
+                foundationInCount.set(v.targetModuleId, (foundationInCount.get(v.targetModuleId) || 0) + 1);
+            }
+        });
+
+        const sharedFiles = foundationMods.reduce(function (a, m) { return a + (m.fileCount || 0); }, 0);
+        const sharedLoc = foundationMods.reduce(function (a, m) { return a + (m.loc || 0); }, 0);
+
+        const hero = mkEl('div', 'organism-hero-card');
+        hero.style.borderLeftColor = pal.membrane;
+        const head = mkEl('div', 'organism-sel-head');
+        const pill = mkEl('span', 'organism-kind-pill', '❖ Structural Axis · Foundation Layer');
+        pill.style.borderColor = pal.membrane;
+        pill.style.color = pal.membrane;
+        head.append(pill);
+        hero.append(head);
+        hero.append(mkEl('h4', '', 'Foundation Backbone'));
+        hero.append(mkEl('p', 'organism-hero-summary',
+            'The central structural axis anchoring your shared Foundation layer (core types, contracts, primitives, and shared utilities) that the rest of the application depends on. Connective ribs tether each Foundation module directly to this backbone.'));
+        inspectorBody.append(hero);
+
+        const isFoundLayer = activeLayer === 'foundation';
+        const isIsoBackbone = Boolean(neighborFocus && neighborFocus.kind === 'backbone');
+        const actions = mkEl('div', 'organism-action-row');
+        actions.append(mkButton(isFoundLayer ? '❖ Show All Layers' : '❖ Filter Foundation', function () {
+            setAtlasLayer(isFoundLayer ? 'all' : 'foundation');
+        }, 'arch-btn organism-primary-btn' + (isFoundLayer ? ' on' : '')));
+        actions.append(mkButton(isIsoBackbone ? '◎ Show All' : '◎ Isolate Dependents', function () {
+            setNeighborFocus(isIsoBackbone ? null : { kind: 'backbone', id: 'backbone:spine' });
+        }, 'arch-btn' + (isIsoBackbone ? ' on' : '')));
+        actions.append(mkButton(showBackbone ? 'Hide Backbone' : 'Show Backbone', function () {
+            setShowBackbone(!showBackbone);
+        }, 'arch-btn'));
+        inspectorBody.append(actions);
+
+        inspectorBody.append(kpiGrid([
+            { label: 'Foundation', value: String(foundationMods.length), sub: 'anchored mods', color: pal.membrane },
+            { label: 'Consumers', value: String(consumerHits.size), sub: 'relying mods', color: dark ? '#38e8d8' : '#0c988b' },
+            { label: 'Files', value: M.formatCompactNumber(sharedFiles), sub: 'shared core', color: dark ? '#8b7cff' : '#5a48d6' },
+            { label: 'Lines', value: M.formatCompactNumber(sharedLoc), sub: 'LOC', color: dark ? '#f5a623' : '#c27a08' }
+        ]));
+
+        if (foundationMods.length) {
+            const sec = mkSection('Anchored Foundation Modules', foundationMods.length, true);
+            const list = mkEl('div', 'organism-card-list');
+            foundationMods.forEach(function (mod) {
+                const oa = organsMap[mod.id];
+                const depsCount = foundationInCount.get(mod.id) || 0;
+                const btn = mkButton('', function () {
+                    selectAndInspect({ kind: 'module', id: mod.id, item: mod }, { focusCamera: true });
+                }, 'organism-hotspot-row');
+                btn.style.borderLeftColor = pal.membrane;
+                const top = mkEl('div', 'organism-hit-top');
+                top.append(mkEl('span', 'organism-hit-title', mod.name));
+                top.append(mkEl('span', 'organism-mini-badge', depsCount + (depsCount === 1 ? ' dependent' : ' dependents')));
+                btn.append(top, mkEl('div', 'organism-hit-sub',
+                    (oa && oa.organRole ? oa.organRole + ' · ' : '') + M.formatCompactNumber(mod.loc) + ' LOC · ' + (mod.fileCount || 0) + ' files'));
+                list.append(btn);
+            });
+            sec.body.append(list);
+            inspectorBody.append(sec.details);
+        } else {
+            inspectorBody.append(mkEl('p', 'arch-muted organism-tip',
+                'No dedicated Foundation modules were detected yet — this axis acts as the central spatial frame of the 3D layout. You can hide it anytime with "Hide Backbone".'));
+        }
+
+        if (consumerHits.size) {
+            const topConsumers = Array.from(consumerHits.entries()).sort(function (a, b) { return b[1] - a[1]; }).slice(0, 12);
+            const sec = mkSection('Modules Depending on Backbone', consumerHits.size, true);
+            const list = mkEl('div', 'organism-card-list');
+            topConsumers.forEach(function (pair) {
+                const mod = visibleIdx.modulesById.get(pair[0]);
+                if (!mod) return;
+                const oa = organsMap[mod.id];
+                const mPal = oa ? M.systemPalette(oa.system, dark) : M.languagePalette(mod.primaryLanguage, dark);
+                const btn = mkButton('', function () {
+                    selectAndInspect({ kind: 'module', id: mod.id, item: mod }, { focusCamera: true });
+                }, 'organism-hotspot-row');
+                btn.style.borderLeftColor = mPal.membrane;
+                const top = mkEl('div', 'organism-hit-top');
+                top.append(mkEl('span', 'organism-hit-title', mod.name));
+                top.append(mkEl('span', 'organism-mini-badge', pair[1] + ' refs'));
+                btn.append(top, mkEl('div', 'organism-hit-sub', mPal.label + (oa && oa.organRole ? ' · ' + oa.organRole : '')));
+                list.append(btn);
+            });
+            sec.body.append(list);
+            inspectorBody.append(sec.details);
+        }
+    }
+
+    /**
+     * Rich Communication Channel / Static Import Inspector with live flowing elements list & 3D streaming status (DEC-018).
      * @param {any} vessel
      * @param {'vessel'|'fileDependency'} kind
      * @param {string|null} snapId
@@ -2690,25 +3110,46 @@
         const dark = isDark();
         const isInf = vessel.confidence === 'inferred';
         const ch = kind === 'vessel' ? M.resolveVesselChannel(vessel, visibleModel) : null;
-        const ps = ch ? M.protocolStyle(ch.primaryProtocol, dark) : null;
+        const chInfo = kind === 'vessel' ? M.classifyChannelInfo(vessel, ch, dark) : null;
+        const ps = chInfo ? chInfo.style : null;
 
         const pills = mkEl('div', 'organism-pill-row');
-        if (ps) {
-            const pBadge = mkEl('span', 'organism-kind-pill', ps.symbol + ' ' + ps.label);
+        if (chInfo && ps) {
+            const pBadge = mkEl('span', 'organism-kind-pill' + (chInfo.isStaticImport ? ' is-inferred' : ''),
+                ps.symbol + ' ' + chInfo.badgeLabel);
             pBadge.style.borderColor = ps.color;
             pBadge.style.color = ps.color;
             pills.append(pBadge);
+
+            const typePill = mkEl('span', 'organism-kind-pill' + (chInfo.isStaticImport ? ' is-static-pill' : ' is-runtime-pill'),
+                chInfo.isStaticImport ? 'Compile-Time Only' : (chInfo.channelKind === 'runtimeCall' ? '⚡ Runtime Call' : '⚡ Runtime Channel'));
+            pills.append(typePill);
+        } else {
+            pills.append(mkEl('span', 'organism-kind-pill ' + (isInf ? 'is-inferred' : 'is-confirmed'),
+                isInf ? 'Inferred ref' : 'Confirmed import'));
         }
-        pills.append(mkEl('span', 'organism-kind-pill ' + (isInf ? 'is-inferred' : 'is-confirmed'),
-            isInf ? 'Inferred ref' : 'Confirmed import'));
         if (ch && ch.isBidirectional) {
             pills.append(mkEl('span', 'organism-kind-pill', '⇄ Bidirectional'));
         }
         inspectorBody.append(pills);
 
-        if (kind === 'vessel') {
+        if (kind === 'vessel' && chInfo) {
             const src = visibleIdx.modulesById.get(vessel.sourceModuleId);
             const dst = visibleIdx.modulesById.get(vessel.targetModuleId);
+
+            // Live Channel Status Banner: Runtime Streaming vs Static Compile-Time Import
+            const banner = mkEl('div', 'organism-channel-banner ' + (chInfo.isStaticImport ? 'is-static' : 'is-runtime'));
+            if (ps) banner.style.borderLeftColor = ps.color;
+            if (chInfo.isStaticImport) {
+                banner.append(mkEl('div', 'organism-channel-banner-title', '╌ Static Import (Compile-Time Dependency)'));
+                banner.append(mkEl('div', 'organism-hit-sub', 'Compile-time module or type import — no live runtime calls or network traffic detected on this edge.'));
+            } else {
+                const rtCount = chInfo.elements.filter(function (e) { return e.kind !== 'import' && e.kind !== 'typeRef'; }).length || chInfo.elements.length || 1;
+                banner.append(mkEl('div', 'organism-channel-banner-title', '● Live Traffic Active · ' + rtCount + (rtCount === 1 ? ' element flying in 3D' : ' elements flying in 3D')));
+                banner.append(mkEl('div', 'organism-hit-sub', chInfo.kindLabel + ' — animated packets with element labels are streaming along this conduit in the 3D scene.'));
+            }
+            inspectorBody.append(banner);
+
             // Visual clickable endpoint bridge card
             const flowBox = mkEl('div', 'organism-endpoint-flow');
             if (ps) flowBox.style.borderColor = ps.color;
@@ -2725,21 +3166,61 @@
 
             const lineCount = vessel.distinctLineCount || (vessel.evidence || []).length;
             inspectorBody.append(kpiGrid([
-                { label: 'Protocol', value: ps ? ps.label : 'In-Process', sub: ps ? ps.anatomyName : '', color: ps ? ps.color : undefined },
-                { label: 'Evidence', value: String(lineCount), sub: 'dep lines', color: dark ? '#38e8d8' : '#0c988b' }
+                { label: 'Channel', value: chInfo.badgeLabel, sub: ps ? ps.anatomyName : '', color: ps ? ps.color : undefined },
+                { label: chInfo.isStaticImport ? 'Imports' : 'Elements', value: String(chInfo.elements.length || lineCount), sub: lineCount + ' lines', color: dark ? '#38e8d8' : '#0c988b' }
             ]));
 
+            const isIsoVessel = Boolean(neighborFocus && neighborFocus.kind === 'vessel' && neighborFocus.id === vessel.id);
             const actions = mkEl('div', 'organism-action-row');
             actions.append(mkButton('⌖ Center Channel', function () {
                 if (sceneApi && sceneApi.focusVessel) sceneApi.focusVessel(vessel.id);
             }, 'arch-btn'));
+            actions.append(mkButton(isIsoVessel ? '◎ Show All' : '◎ Isolate Channel', function () {
+                setNeighborFocus(isIsoVessel ? null : { kind: 'vessel', id: vessel.id });
+            }, 'arch-btn' + (isIsoVessel ? ' on' : '')));
+            if (!chInfo.isStaticImport && src) {
+                actions.append(mkButton('⚡ Trace Downstream', function () {
+                    stimulateTarget(src.id);
+                }, 'arch-btn organism-primary-btn'));
+            }
             inspectorBody.append(actions);
+
+            // Dedicated Section: Concrete Elements Flowing Across This Channel (DEC-018)
+            if (chInfo.elements.length) {
+                const elemTitle = chInfo.isStaticImport ? 'Imported Symbols & Modules' : 'Elements Flowing Across Channel';
+                const elemSec = mkSection(elemTitle, chInfo.elements.length, true);
+                const elemList = mkEl('div', 'organism-card-list');
+                /** @type {Record<string, string>} */
+                const kindBadges = {
+                    call: 'CALL', http: 'HTTP', grpc: 'gRPC', bridge: 'BRIDGE',
+                    ipc: 'IPC', sql: 'SQL', typeRef: 'TYPE', import: 'IMPORT'
+                };
+                chInfo.elements.forEach(function (el) {
+                    const card = mkEl('div', 'organism-flow-elem-card');
+                    if (ps) card.style.borderLeftColor = ps.color;
+                    const top = mkEl('div', 'organism-hit-top');
+                    const nameBtn = mkButton(el.name, function () {
+                        openSource(el.sourceFilePath, el.line || 1, undefined, snapId);
+                    }, 'arch-link organism-flow-elem-name', 'Open exact call/reference line in editor');
+                    const kTag = mkEl('span', 'organism-mini-badge is-elem-' + (el.kind || 'call'), kindBadges[el.kind] || String(el.kind || 'REF').toUpperCase());
+                    top.append(nameBtn, kTag);
+                    const srcBase = (el.sourceFilePath || '').split('/').pop() || el.sourceFilePath;
+                    const dstBase = (el.targetFilePath || '').split('/').pop() || el.targetFilePath;
+                    const routeSub = mkEl('div', 'organism-hit-sub', srcBase + ':' + (el.line || 1) + (dstBase ? (' → ' + dstBase) : ''));
+                    card.append(top, routeSub);
+                    if (el.snippet && el.snippet !== el.name) {
+                        card.append(mkEl('code', 'organism-snippet', el.snippet));
+                    }
+                    elemList.append(card);
+                });
+                elemSec.body.append(elemList);
+                inspectorBody.append(elemSec.details);
+            }
 
             if (ch && ch.physiologicalSystem) {
                 inspectorBody.append(factRow('Layer', M.systemPalette(ch.physiologicalSystem, dark).label));
             }
-            if (ch && ch.payloadLabel) inspectorBody.append(factRow('Payload / Signal', ch.payloadLabel));
-            if (ch && ch.signalCount) inspectorBody.append(factRow('Signals detected', String(ch.signalCount)));
+            if (ch && ch.payloadLabel) inspectorBody.append(factRow('Summary', ch.payloadLabel));
             if (ch && ch.detectedProtocols && ch.detectedProtocols.length > 1) {
                 inspectorBody.append(factRow('All protocols', ch.detectedProtocols.map(function (p) {
                     return M.protocolStyle(p, dark).label;
@@ -2762,7 +3243,7 @@
         }
 
         const evidence = vessel.evidence || [];
-        const sec = mkSection('Evidence Lines', evidence.length, true);
+        const sec = mkSection('Raw Evidence Lines', evidence.length, kind !== 'vessel');
         if (!evidence.length) {
             sec.body.append(mkEl('p', 'arch-muted', 'No source lines attached.'));
         } else {
@@ -3000,7 +3481,7 @@
         }
     });
 
-    // Keyboard shortcuts for smooth pan, mode toggle (H), fit (F), and clearing isolation/selection (Esc).
+    // Keyboard shortcuts for smooth pan, mode toggle (H), shell peel (P), inside-only (I), fit (F), and Esc.
     window.addEventListener('keydown', function (ev) {
         if (!active || !sceneApi) return;
         const target = /** @type {HTMLElement|null} */ (ev.target);
@@ -3022,10 +3503,17 @@
             sceneApi.panBy(0, -1);
         } else if (ev.key === 'h' || ev.key === 'H') {
             setInteractionMode(interactionMode === 'pan' ? 'orbit' : 'pan');
+        } else if (ev.key === 'p' || ev.key === 'P') {
+            setShellMode(shellMode === 'peel' ? 'shell' : 'peel', { fitAfterExit: shellMode === 'inside' });
+        } else if (ev.key === 'i' || ev.key === 'I') {
+            if (shellMode === 'inside') setShellMode('shell', { fitAfterExit: true });
+            else setShellMode('inside', { openInspector: true });
         } else if (ev.key === 'f' || ev.key === 'F') {
             sceneApi.fitCamera();
         } else if (ev.key === 'Escape') {
-            if (neighborFocus) setNeighborFocus(null);
+            if (shellMode === 'inside') setShellMode('shell', { fitAfterExit: true });
+            else if (shellMode === 'peel') setShellMode('shell');
+            else if (neighborFocus) setNeighborFocus(null);
             else if (selection) {
                 selection = null;
                 if (sceneApi) sceneApi.setSelection(null);
@@ -3095,6 +3583,9 @@
         pausePlayback();
         selection = null;
         neighborFocus = null;
+        shellMode = 'shell';
+        insideModuleId = null;
+        showSoloShell = false;
         searchQuery = '';
         searchInput.value = '';
         searchClearBtn.hidden = true;
@@ -3117,9 +3608,11 @@
         if (sceneApi) {
             sceneApi.setSelection(null);
             if (sceneApi.setNeighborFocus) sceneApi.setNeighborFocus(null);
+            if (sceneApi.setShellMode) sceneApi.setShellMode('shell', null, false);
             sceneApi.setPlaybackState(null, null);
             sceneApi.setVitalFlow('all', null, vitalFlowPlaying);
         }
+        syncShellModeUI();
     }
 
     /** @param {string|null|undefined} p */

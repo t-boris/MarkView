@@ -662,4 +662,75 @@ check(brainMetrics.inDegree >= 1 && brainMetrics.outDegree >= 3 &&
       brainMetrics.locSharePct > 0 && brainMetrics.flows.length === 1,
     'computeModuleMetrics computes coupling degrees, LOC share, and flows for System Inspector');
 
+// ---------------------------------------------------------------------------
+// 11. DEC-017: Shell modes & centered Inside-Only interior expansion
+// ---------------------------------------------------------------------------
+check(Array.isArray(O.SHELL_MODES) &&
+      O.SHELL_MODES.map(s => s.id).join(',') === 'shell,peel,inside',
+    'SHELL_MODES defines shell, peel, and inside inspection modes');
+
+const modCenter = { x: 10, y: -4, z: 6 };
+const fileTf = { position: { x: 12, y: -2, z: 8 }, radius: 0.6 };
+const expandedFile = O.expandInteriorTransform(fileTf, modCenter, 1.4, 1.3);
+check(Math.abs(expandedFile.position.x - 12.8) < 1e-6 &&
+      Math.abs(expandedFile.position.y - (-1.2)) < 1e-6 &&
+      Math.abs(expandedFile.position.z - 8.8) < 1e-6 &&
+      Math.abs(expandedFile.radius - 0.78) < 1e-6,
+    'expandInteriorTransform deterministically expands file positions outward from module center and scales radius');
+
+// Uniform dilation preserves relative function-to-file offset direction and scales cleanly
+const fnTf = { position: { x: 12.2, y: -1.8, z: 8.1 }, radius: 0.2 };
+const expandedFn = O.expandInteriorTransform(fnTf, modCenter, 1.4, 1.35);
+check(Math.abs((expandedFn.position.x - expandedFile.position.x) - 0.28) < 1e-6 &&
+      Math.abs((expandedFn.position.y - expandedFile.position.y) - 0.28) < 1e-6 &&
+      Math.abs(expandedFn.radius - 0.27) < 1e-6,
+    'expandInteriorTransform preserves child function alignment inside its expanded parent file cell');
+
+// ---------------------------------------------------------------------------
+// 12. DEC-018: Static Import vs Runtime Channel classification, live channel packets & backbone isolation
+// ---------------------------------------------------------------------------
+const staticVessel = {
+    id: 'v:static-test',
+    sourceModuleId: 'mod:ui',
+    targetModuleId: 'mod:spine',
+    confidence: 'confirmed',
+    distinctLineCount: 4,
+    evidence: [
+        { sourceFilePath: 'app/ui/View.swift', targetFilePath: 'app/shared/Types.swift', line: 1, snippet: 'import SharedCore', confidence: 'confirmed' }
+    ]
+};
+const staticInfo = O.classifyChannelInfo(staticVessel, { primaryProtocol: 'inProcess', channelKind: 'staticImport', flowingElements: [{ name: 'import SharedCore', kind: 'import', sourceFilePath: 'app/ui/View.swift', targetFilePath: 'app/shared/Types.swift', line: 1, snippet: 'import SharedCore' }] }, true);
+check(staticInfo.isStaticImport === true && staticInfo.isRuntime === false && staticInfo.badgeLabel === 'Static Import',
+    'classifyChannelInfo identifies pure compile-time static imports distinctly from runtime calls');
+const staticSpotlight = O.buildSelectedChannelPackets(staticVessel, { primaryProtocol: 'inProcess', channelKind: 'staticImport' }, 1.2, true);
+check(staticSpotlight.isStaticImport === true && staticSpotlight.packets.length === 0 && staticSpotlight.midpointLabel.includes('Static Import'),
+    'Selected static import emits zero runtime packets and displays a compile-time midpoint label');
+
+const httpVessel = anatomyModel.moduleVessels[1]; // bridge -> brain (httpRpc)
+const httpCh = Object.assign({}, anatomyModel.anatomy.channels[1], {
+    channelKind: 'runtimeProtocol',
+    flowingElements: [
+        { name: 'POST /charge', kind: 'http', sourceFilePath: 'app/bridge/WebBridge.ts', targetFilePath: 'app/core/Store.swift', line: 28, snippet: 'fetch("/charge")' },
+        { name: 'Store.dispatch()', kind: 'call', sourceFilePath: 'app/bridge/WebBridge.ts', targetFilePath: 'app/core/Store.swift', line: 34, snippet: 'Store.dispatch(cmd)' }
+    ]
+});
+const httpSpotlight = O.buildSelectedChannelPackets(httpVessel, httpCh, 0.8, true);
+check(httpSpotlight.isStaticImport === false &&
+      httpSpotlight.packets.length >= 3 &&
+      httpSpotlight.packets.every(p => p.vesselId === httpVessel.id && p.isChannelSpotlight === true) &&
+      httpSpotlight.packets.some(p => p.elementName === 'POST /charge'),
+    'Selected runtime channel streams labeled live packets carrying concrete elements along that exact channel');
+
+const isoBackbone = O.evaluateNeighborIsolation(anatomyModel, { kind: 'backbone', id: 'backbone:spine' });
+check(isoBackbone.isFiltered === true && isoBackbone.spineEmphasis === 1.0 &&
+      isoBackbone.moduleEmphasis['mod:spine'] === 1.0 &&
+      isoBackbone.moduleEmphasis['mod:brain'] === 0.85,
+    'Backbone isolation emphasizes structural spine, anchored Foundation modules, and relying dependents');
+
+const isoVessel = O.evaluateNeighborIsolation(anatomyModel, { kind: 'vessel', id: 'v:brain-db' });
+check(isoVessel.isFiltered === true && isoVessel.vesselEmphasis['v:brain-db'] === 1.0 &&
+      isoVessel.moduleEmphasis['mod:brain'] === 1.0 && isoVessel.moduleEmphasis['mod:db'] === 1.0 &&
+      isoVessel.moduleEmphasis['mod:worker'] === 0.10,
+    'Vessel isolation isolates both channel endpoints and dims unrelated modules');
+
 console.log(checks + ' code-organism web checks passed (100k LOC LOD: ' + lodMs.toFixed(2) + ' ms)');

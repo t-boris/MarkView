@@ -249,19 +249,35 @@
     const PROTOCOL_STYLES = {
         inProcess: {
             id: 'inProcess',
-            label: 'In-Process',
-            anatomyName: 'Direct call / import',
+            label: 'In-Process Call',
+            anatomyName: 'Direct runtime call',
             colorDark: '#38d9ff',
             colorLight: '#0c8ab8',
             emissiveDark: '#0b4b63',
             emissiveLight: '#07445c',
             shape: 'spark',
             speed: 1.8,
-            radiusScale: 0.72,
+            radiusScale: 0.78,
             hasValves: false,
             isBraided: false,
             isUndulating: false,
             symbol: '─⚡'
+        },
+        staticImport: {
+            id: 'staticImport',
+            label: 'Static Import',
+            anatomyName: 'Compile-time dependency',
+            colorDark: '#7a95b3',
+            colorLight: '#627d9c',
+            emissiveDark: '#1b2838',
+            emissiveLight: '#283c52',
+            shape: 'spark',
+            speed: 0,
+            radiusScale: 0.48,
+            hasValves: false,
+            isBraided: false,
+            isUndulating: false,
+            symbol: '╌⇣'
         },
         bridge: {
             id: 'bridge',
@@ -376,6 +392,35 @@
         { id: 'foundation', label: 'Foundation', colorDark: '#9fb8d4', colorLight: '#577394' },
         { id: 'external', label: 'External I/O', colorDark: '#7ae8ff', colorLight: '#0c789c' }
     ];
+
+    const SHELL_MODES = [
+        { id: 'shell', label: 'Shell', title: 'Show full system with outer shell and translucent membranes' },
+        { id: 'peel', label: 'Peel', title: 'Peel off outer shell and selected module membrane while keeping surroundings' },
+        { id: 'inside', label: 'Inside', title: 'Center target module as primary focus and show only its interior elements' }
+    ];
+
+    /**
+     * Deterministically expand an inner element's 3D position outward from its parent module center
+     * so dense files and functions separate cleanly for unobstructed 360-degree selection in Inside Only mode.
+     * @param {{ position: Vec3, radius: number }} tf
+     * @param {Vec3|null|undefined} modCenter
+     * @param {number=} spread
+     * @param {number=} radiusBoost
+     * @returns {{ position: Vec3, radius: number }}
+     */
+    function expandInteriorTransform(tf, modCenter, spread, radiusBoost) {
+        if (!tf || !tf.position || !modCenter) return tf;
+        const s = Number.isFinite(Number(spread)) ? Number(spread) : 1.38;
+        const rb = Number.isFinite(Number(radiusBoost)) ? Number(radiusBoost) : 1.26;
+        return {
+            position: {
+                x: modCenter.x + (tf.position.x - modCenter.x) * s,
+                y: modCenter.y + (tf.position.y - modCenter.y) * s,
+                z: modCenter.z + (tf.position.z - modCenter.z) * s
+            },
+            radius: (tf.radius || 0.35) * rb
+        };
+    }
 
     /**
      * Map spatial zone identifiers to readable software-architecture placement hints.
@@ -1903,6 +1948,172 @@
     }
 
     /**
+     * Detect whether a source evidence snippet is purely a compile-time import/include declaration.
+     * @param {string|null|undefined} raw
+     * @returns {boolean}
+     */
+    function isPureImportSnippet(raw) {
+        const s = String(raw || '').trim();
+        if (!s) return false;
+        if (/^(?:@testable\s+|@_exported\s+)?import\s+/.test(s)) return true;
+        if (/^import\s*\(/.test(s)) return true;
+        if (/^from\s+\S+\s+import\s+/.test(s)) return true;
+        if (/^#\s*(?:include|import)\b/.test(s)) return true;
+        if (/^(?:pub\s+)?(?:use|mod)\s+/.test(s)) return true;
+        if (/^require(?:_relative)?[\s(]/.test(s)) return true;
+        if (/^export\s+.+\s+from\s+/.test(s)) return true;
+        if (/^(?:[A-Za-z_.]\w*\s+)?"[^"]+"$/.test(s)) return true;
+        return false;
+    }
+
+    /**
+     * Classify a module vessel into Static Import vs Runtime Call vs Runtime Protocol Channel (DEC-018)
+     * and return concrete elements (calls, routes, RPCs, queries, bridge ops, types, or imports) flowing across it.
+     * @param {any} vessel
+     * @param {any} ch
+     * @param {boolean=} isDark
+     */
+    function classifyChannelInfo(vessel, ch, isDark) {
+        const dark = isDark !== false;
+        const primary = (ch && ch.primaryProtocol) || 'inProcess';
+        const rawElements = (ch && Array.isArray(ch.flowingElements) && ch.flowingElements.length)
+            ? ch.flowingElements
+            : [];
+
+        /** @type {Array<{ name: string, kind: string, sourceFilePath: string, targetFilePath: string, line: number, snippet: string }>} */
+        let elements = rawElements.slice();
+        if (!elements.length && vessel && Array.isArray(vessel.evidence)) {
+            /** @type {Set<string>} */ const seen = new Set();
+            vessel.evidence.slice(0, 14).forEach(function (ev) {
+                const snip = String(ev.snippet || '').trim();
+                const isImp = isPureImportSnippet(snip);
+                const callMatch = !isImp ? snip.match(/\b([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*){0,2})\s*\(/) : null;
+                let kind = isImp ? 'import' : (callMatch ? 'call' : 'typeRef');
+                if (primary !== 'inProcess' && !isImp) {
+                    kind = primary === 'httpRpc' ? 'http' : (primary === 'storage' ? 'sql' : (primary === 'ipcQueue' ? 'ipc' : primary));
+                }
+                const name = isImp
+                    ? (snip.length <= 44 ? snip : ('import ' + String(ev.targetFilePath || '').split('/').pop()))
+                    : (callMatch ? (callMatch[1] + '()') : ((snip.match(/\b([A-Z][A-Za-z0-9_]{2,})\b/) || [])[1] || String(ev.targetFilePath || '').split('/').pop() || 'ref'));
+                const key = kind + '|' + name + '|' + (ev.sourceFilePath || '');
+                if (seen.has(key)) return;
+                seen.add(key);
+                elements.push({
+                    name: name,
+                    kind: kind,
+                    sourceFilePath: ev.sourceFilePath || '',
+                    targetFilePath: ev.targetFilePath || '',
+                    line: Number(ev.line) || 1,
+                    snippet: snip
+                });
+            });
+        }
+
+        /** @type {'staticImport'|'runtimeCall'|'runtimeProtocol'} */
+        let channelKind;
+        if (ch && (ch.channelKind === 'staticImport' || ch.channelKind === 'runtimeCall' || ch.channelKind === 'runtimeProtocol')) {
+            channelKind = ch.channelKind;
+        } else if (primary !== 'inProcess') {
+            channelKind = 'runtimeProtocol';
+        } else if (elements.some(function (el) { return el.kind !== 'import' && el.kind !== 'typeRef'; })) {
+            channelKind = 'runtimeCall';
+        } else {
+            channelKind = 'staticImport';
+        }
+
+        const isStaticImport = channelKind === 'staticImport';
+        const styleKey = isStaticImport ? 'staticImport' : primary;
+        const style = protocolStyle(styleKey, dark);
+        const kindLabel = channelKind === 'staticImport'
+            ? 'Static Import · Compile-Time Dependency'
+            : (channelKind === 'runtimeCall' ? 'Runtime Channel · In-Process Calls' : ('Runtime Channel · ' + style.label));
+
+        return {
+            channelKind: channelKind,
+            isStaticImport: isStaticImport,
+            isRuntime: !isStaticImport,
+            protocol: primary,
+            styleKey: styleKey,
+            style: style,
+            badgeLabel: isStaticImport ? 'Static Import' : style.label,
+            kindLabel: kindLabel,
+            isBidirectional: Boolean(ch && ch.isBidirectional),
+            elements: elements
+        };
+    }
+
+    /**
+     * Build live animated packets + traveling element labels specifically for a user-selected channel (DEC-018).
+     * Static import edges intentionally emit zero runtime packets so the difference from active channels is unmistakable.
+     * @param {any} vessel
+     * @param {any} ch
+     * @param {number} elapsedSec
+     * @param {boolean=} isDark
+     */
+    function buildSelectedChannelPackets(vessel, ch, elapsedSec, isDark) {
+        if (!vessel) return { isStaticImport: true, packets: [], midpointLabel: '' };
+        const info = classifyChannelInfo(vessel, ch, isDark);
+        const lineCount = Number(vessel.distinctLineCount) || ((vessel.evidence || []).length) || 1;
+        if (info.isStaticImport) {
+            return {
+                isStaticImport: true,
+                packets: [],
+                midpointLabel: '╌ Static Import · ' + lineCount + (lineCount === 1 ? ' ref' : ' refs') + ' (compile-time)'
+            };
+        }
+
+        const runtimeEls = info.elements.filter(function (el) {
+            return el.kind !== 'import' && el.kind !== 'typeRef';
+        });
+        const displayEls = runtimeEls.length ? runtimeEls : info.elements;
+        const speed = Math.max(0.65, Number(info.style.speed) || 1.2);
+        const cycleDur = Math.max(1.8, 3.2 / speed);
+        const pktCount = Math.max(3, Math.min(5, displayEls.length || 3));
+        const t = Number(elapsedSec) || 0;
+        /** @type {any[]} */ const packets = [];
+
+        for (let i = 0; i < pktCount; i++) {
+            const raw = ((t / cycleDur) + (i / pktCount)) % 1;
+            const prog = raw < 0 ? raw + 1 : raw;
+            const el = displayEls.length ? displayEls[i % displayEls.length] : null;
+            const reverse = info.isBidirectional && (i % 2 === 1);
+            const name = el ? el.name : ((ch && ch.payloadLabel) || info.style.label);
+            packets.push({
+                id: 'selchan:' + vessel.id + ':' + i,
+                flowId: 'selectedChannel',
+                isBoundary: false,
+                isChannelSpotlight: true,
+                boundaryDirection: null,
+                exchangeId: null,
+                fromModuleId: reverse ? vessel.targetModuleId : vessel.sourceModuleId,
+                toModuleId: reverse ? vessel.sourceModuleId : vessel.targetModuleId,
+                fromFileId: null,
+                toFileId: null,
+                vesselId: vessel.id,
+                reverse: reverse,
+                transport: info.protocol,
+                elementName: name,
+                elementKind: el ? el.kind : info.protocol,
+                progress: prog,
+                label: (reverse ? '← ' : '→ ') + name,
+                shape: info.style.shape,
+                color: info.style.colorDark,
+                colorLight: info.style.colorLight,
+                intensity: 1.38
+            });
+        }
+
+        const summary = displayEls.length
+            ? (info.style.symbol + ' ' + info.style.label + ' · ' + displayEls[0].name + (displayEls.length > 1 ? ' (+' + (displayEls.length - 1) + ')' : ''))
+            : (info.style.symbol + ' ' + info.style.label);
+        return {
+            isStaticImport: false,
+            packets: packets,
+            midpointLabel: summary
+        };
+    }
+
+    /**
      * Evaluate Architecture Layer visibility & emphasis for every module, channel,
      * external exchange node, backbone, and outer boundary (DEC-013, DEC-016).
      * Accepts both domain-native layer IDs (`interface`, `core`, `transport`, `data`,
@@ -2162,7 +2373,27 @@
         /** @type {Set<string>} */ const activeVessels = new Set();
         /** @type {Set<string>} */ const activeExchanges = new Set();
 
-        if (focusSpec.kind === 'externalExchange') {
+        if (focusSpec.kind === 'vessel') {
+            const targetVessel = vessels.find(function (v) { return v.id === focusSpec.id; });
+            if (targetVessel) {
+                activeVessels.add(targetVessel.id);
+                primaryMods.add(targetVessel.sourceModuleId);
+                primaryMods.add(targetVessel.targetModuleId);
+            }
+        } else if (focusSpec.kind === 'backbone') {
+            const organs = (model && model.anatomy && model.anatomy.organs) || {};
+            modules.forEach(function (m) {
+                const oa = organs[m.id];
+                if (oa && oa.system === 'skeletal') primaryMods.add(m.id);
+            });
+            vessels.forEach(function (v) {
+                if (primaryMods.has(v.sourceModuleId) || primaryMods.has(v.targetModuleId)) {
+                    activeVessels.add(v.id);
+                    if (!primaryMods.has(v.sourceModuleId)) neighborMods.add(v.sourceModuleId);
+                    if (!primaryMods.has(v.targetModuleId)) neighborMods.add(v.targetModuleId);
+                }
+            });
+        } else if (focusSpec.kind === 'externalExchange') {
             activeExchanges.add(focusSpec.id);
             const ex = exchanges.find(function (e) { return e.id === focusSpec.id; });
             if (ex && ex.connectedModuleIds) {
@@ -2226,7 +2457,7 @@
             vesselActive: vesselActive,
             exchangeEmphasis: exchangeEmphasis,
             exchangeActive: exchangeActive,
-            spineEmphasis: 0.28,
+            spineEmphasis: focusSpec.kind === 'backbone' ? 1.0 : 0.28,
             dermisEmphasis: 0.45
         };
     }
@@ -2922,8 +3153,12 @@
                 flowsToRun.push({ flow: fl, phaseOffset: i / Math.max(1, topFlows.length), intensity: 0.78 });
             });
         } else if (model && (model.moduleVessels || []).length > 0) {
-            // Synthesize a gentle fallback physiological loop when legacy snapshot has no vitalFlows
-            const fallbackSteps = (model.moduleVessels || []).slice(0, 4).map(function (v, i, arr) {
+            // Synthesize a gentle fallback physiological loop preferring runtime channels over static imports
+            const allV = model.moduleVessels || [];
+            const runtimeV = allV.filter(function (v) {
+                return classifyChannelInfo(v, resolveVesselChannel(v, model, chMap)).isRuntime;
+            });
+            const fallbackSteps = (runtimeV.length ? runtimeV : allV).slice(0, 4).map(function (v, i, arr) {
                 const ch = resolveVesselChannel(v, model, chMap);
                 const ev = v.evidence && v.evidence[0];
                 const span = 1 / Math.max(1, arr.length);
@@ -3265,6 +3500,8 @@
         PROTOCOL_STYLES: PROTOCOL_STYLES,
         PEER_KIND_META: PEER_KIND_META,
         ATLAS_LAYERS: ATLAS_LAYERS,
+        SHELL_MODES: SHELL_MODES,
+        expandInteriorTransform: expandInteriorTransform,
         zoneDisplayLabel: zoneDisplayLabel,
         formatCompactNumber: formatCompactNumber,
         systemPalette: systemPalette,
@@ -3272,6 +3509,9 @@
         peerKindMeta: peerKindMeta,
         anatomyChannelMap: anatomyChannelMap,
         resolveVesselChannel: resolveVesselChannel,
+        isPureImportSnippet: isPureImportSnippet,
+        classifyChannelInfo: classifyChannelInfo,
+        buildSelectedChannelPackets: buildSelectedChannelPackets,
         evaluateLayerVisibility: evaluateLayerVisibility,
         evaluateNeighborIsolation: evaluateNeighborIsolation,
         combineVisibility: combineVisibility,
