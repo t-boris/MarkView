@@ -467,6 +467,7 @@ private struct ProjectContextScreen: View {
 }
 
 @MainActor private func sciencePreviewChecks() {
+    NSApp.accessibilitySetValue(true, forAttribute: NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface"))
     let sceneIDs = ["living-cell", "crystal-growth", "molecular-diffusion", "wave-interference", "thermal-convection"]
     let scenes = WelcomeBackdrop.animated.filter { $0.previewDescription != nil }
     XCTAssertEqual(scenes.map(\.rawValue), sceneIDs)
@@ -483,12 +484,15 @@ private struct ProjectContextScreen: View {
             window.orderFrontRegardless()
             defer { window.close() }
             settle(hosting, seconds: 0.2)
+            _ = accessibilityButtons(hosting)
+            settle(hosting, seconds: 0.2)
 
             let host = descendants(hosting).compactMap { $0 as? BackdropHostView }.first
             XCTAssertEqual(host?.currentKind, scene)
             XCTAssertEqual(host?.isAnimating, false)
             XCTAssertEqual(host?.bounds.height, 400)
-            XCTAssertTrue(accessibilityButtons(hosting).contains { $0.label == "Done" })
+            let buttons = accessibilityButtons(hosting).map(\.label)
+            XCTAssertTrue(buttons.contains("Done"), "\(scene.title) preview exposes its Done button: \(buttons)")
             snapshot(hosting, "preview-\(scene.rawValue)-\(theme.id)")
         }
     }
@@ -566,21 +570,27 @@ private struct ProjectContextScreen: View {
             check(false, "motion \(backdrop.rawValue): the backdrop view exists"); window.close(); continue
         }
         check(view.isAnimating, "motion \(backdrop.rawValue): the view animates (Reduce Motion is off in this session)")
-        func readings() -> [CGPoint] {
+        let layers = (root.sublayers ?? []).flatMap(allLayers).prefix(400)
+        func readings() -> [(position: CGPoint, contents: AnyObject?)] {
             CATransaction.flush()
-            return (root.sublayers ?? []).prefix(400).map { $0.presentation()?.position ?? CGPoint(x: -1e9, y: -1e9) }
+            return layers.map { layer in
+                let presented = layer.presentation()
+                return (presented?.position ?? CGPoint(x: -1e9, y: -1e9), presented?.contents.map { $0 as AnyObject })
+            }
         }
         let first = readings()
         RunLoop.main.run(until: Date().addingTimeInterval(0.6))
         let second = readings()
-        let moved = zip(first, second).filter { abs($0.x - $1.x) > 0.5 || abs($0.y - $1.y) > 0.5 }
-        check(first.allSatisfy { $0.x > -1e8 }, "motion \(backdrop.rawValue): every layer has a presentation layer")
-        check(!moved.isEmpty, "motion \(backdrop.rawValue): \(moved.count) of \(first.count) layers moved in 0.6 seconds")
+        let changed = zip(first, second).filter { before, after in
+            abs(before.position.x - after.position.x) > 0.5 || abs(before.position.y - after.position.y) > 0.5 || before.contents !== after.contents
+        }
+        check(first.allSatisfy { $0.position.x > -1e8 }, "motion \(backdrop.rawValue): every layer has a presentation layer")
+        check(!changed.isEmpty, "motion \(backdrop.rawValue): \(changed.count) of \(first.count) layers changed in 0.6 seconds")
         if backdrop == .matrix {
             // Every strip either fell straight down, or left the bottom edge in these 0.6 seconds and came back in at the top.
             var falls: [CGFloat] = []
             var wrapped = 0
-            for (before, after) in zip(first, second) {
+            for (before, after) in zip(first.map(\.position), second.map(\.position)) {
                 if abs(before.x - after.x) > 0.01 { continue }
                 if before.y - after.y > 0 { falls.append((before.y - after.y) / 0.6) } else if after.y - before.y > 200 { wrapped += 1 }
             }
@@ -836,10 +846,11 @@ private func angleBetween(_ a: CGFloat, _ b: CGFloat) -> CGFloat {
     var found: [(String, NSRect)] = []
     for child in children {
         let role = value(child, "accessibilityRole") as? String
-        let label = (value(child, "accessibilityLabel") as? String) ?? (value(child, "accessibilityTitle") as? String) ?? ""
-        if !label.isEmpty, role == NSAccessibility.Role.button.rawValue || role == NSAccessibility.Role.menuButton.rawValue || role == NSAccessibility.Role.popUpButton.rawValue,
+        let label = (value(child, "accessibilityLabel") as? String) ?? ""
+        let title = label.isEmpty ? (value(child, "accessibilityTitle") as? String ?? "") : label
+        if !title.isEmpty, role == NSAccessibility.Role.button.rawValue || role == NSAccessibility.Role.menuButton.rawValue || role == NSAccessibility.Role.popUpButton.rawValue,
            let frame = value(child, "accessibilityFrame") as? NSValue {
-            found.append((label, frame.rectValue))
+            found.append((title, frame.rectValue))
         }
         found += accessibilityButtons(child, depth: depth + 1)
     }
@@ -923,6 +934,11 @@ private func angleBetween(_ a: CGFloat, _ b: CGFloat) -> CGFloat {
 
 
 final class WelcomeScreenHostTests: XCTestCase {
+    @MainActor func testSciencePreviews() throws {
+        if ProcessInfo.processInfo.environment["WELCOME_SCROLL_ONLY"] != nil { throw XCTSkip("Accessibility-only run") }
+        sciencePreviewChecks()
+    }
+
     @MainActor func testWelcomeCatalogue() throws {
         if ProcessInfo.processInfo.environment["WELCOME_SCROLL_ONLY"] != nil { throw XCTSkip("Accessibility-only run") }
         catalogueChecks()
@@ -950,7 +966,7 @@ final class WelcomeScreenHostTests: XCTestCase {
         method_setImplementation(method, replacementIMP)
         defer { method_setImplementation(method, original); _ = imp_removeBlock(replacementIMP) }
         choiceChecks(); matrixChecks(); auroraChecks(); bugChecks(); networkChecks()
-        layerChecks(); hostedChecks(); sciencePreviewChecks(); perWindowChecks(); projectContextChecks(); motionChecks(); resizeChecks()
+        layerChecks(); hostedChecks(); perWindowChecks(); projectContextChecks(); motionChecks(); resizeChecks()
         tileChecks(); pillChecks(); accessibilityScrollChecks(); animatedFrameChecks(); reduceMotionChecks(); borisThemeSnapshot()
     }
 }
