@@ -70,17 +70,18 @@
                 });
                 const prTab = p.mode === 'pr';
                 const prMode = prTab || (overlayApplies() && ui.overlay === 'pr');
+                const isCustomView = ui.view === 'process' || ui.view === 'organism';
                 el.views[0].parentElement.hidden = prTab;
                 // Complexity, size and the other overlays work on a change too: its parts keep their marks.
-                el.overlay.hidden = ui.view === 'process';
-                el.tempFilter.hidden = prTab || ui.view === 'process';
+                el.overlay.hidden = isCustomView;
+                el.tempFilter.hidden = prTab || isCustomView;
                 el.prMap.hidden = !prTab;
                 Array.prototype.forEach.call(el.prMap.querySelectorAll('[data-arch-pr-map]'), function(b) {
                     b.classList.toggle('on', b.getAttribute('data-arch-pr-map') === ui.prMap);
                 });
                 // Comparison with a date stands on its own (BUG-110): the project X-Ray offers it too, not only the PR X-Ray.
                 // A folder X-Ray has no comparison view to open, so it does not.
-                el.prDate.hidden = p.mode === 'folder' || ui.view === 'process';
+                el.prDate.hidden = p.mode === 'folder' || isCustomView;
                 el.hide.hidden = el.hide.hidden || prTab;
                 el.flagged.parentElement.hidden = el.flagged.parentElement.hidden || prTab;
                 el.prOpen.hidden = prTab;
@@ -97,8 +98,8 @@
                     ? 'Reload the change as it is now and review it again (no cached answers)'
                     : 'AI review of every changed file';
                 el.codeTrace.hidden = ui.view !== 'code' || p.mode === 'pr';
-                el.analyze.hidden = ui.view === 'process';
-                el.detailsToggle.hidden = ui.view === 'process';
+                el.analyze.hidden = isCustomView;
+                el.detailsToggle.hidden = isCustomView;
                 renderHistory();
                 el.analyze.disabled = !!p.busy || !p.snapshot;
                 el.analyze.textContent = ui.view === 'code' ? 'Refresh' : 'Analyze';
@@ -206,6 +207,7 @@
             };
 
             window.leaveArchitectureView = function() {
+                if (A.organism) A.organism.hide();
                 if (!container.classList.contains('visible')) return;
                 container.classList.remove('visible');
                 document.body.classList.remove('arch-mode');
@@ -215,6 +217,7 @@
             /** Another X-Ray (the project's or a folder's) in the same web view: start fresh. */
             function resetForRoot(root) {
                 if (A.process) A.process.reset();
+                if (A.organism) A.organism.reset();
                 ui.root = root;
                 ui.codeFilterInitialized = false; ui.codeHidden.clear();
                 ui.codeQuestions = {}; ui.codeAwaitingScope = null; ui.selectedEdge = null; hideCodeSequence();
@@ -247,9 +250,13 @@
             window.showArchitecture = function(payload) {
                 A.beginSnapshot();
                 if (A.process) A.process.beginSnapshot();
+                if (A.organism) A.organism.beginSnapshot();
                 enter();
                 if (payload && !payload.processState && ui.payload && payload.root === ui.payload.root) {
                     payload.processState = ui.payload.processState;
+                }
+                if (payload && !payload.organismState && ui.payload && payload.root === ui.payload.root) {
+                    payload.organismState = ui.payload.organismState;
                 }
                 ui.payload = payload || {};
                 if ((ui.payload.root || null) !== ui.root) resetForRoot(ui.payload.root || null);
@@ -273,10 +280,12 @@
                     ui.overlay = 'none';
                 }
                 renderToolbar();
-                el.crumbs.hidden = ui.view === 'process';
-                el.legend.hidden = ui.view === 'process';
-                if (ui.view === 'process' && A.process) { A.process.render(ui.payload); return; }
+                el.crumbs.hidden = ui.view === 'process' || ui.view === 'organism';
+                el.legend.hidden = ui.view === 'process' || ui.view === 'organism';
+                if (ui.view === 'process' && A.process) { if (A.organism) A.organism.hide(); A.process.render(ui.payload); return; }
+                if (ui.view === 'organism' && A.organism) { if (A.process) A.process.hide(); A.organism.render(ui.payload); return; }
                 if (A.process) A.process.hide();
+                if (A.organism) A.organism.hide();
                 renderDetails();
                 const snap = ui.payload.snapshot;
                 const traces = snap && snap.codeSequences || [];
@@ -310,7 +319,7 @@
                     }
                 }
                 loadLibraries().then(function() {
-                    if (ui.view === 'process' || snap !== ui.payload.snapshot) return;
+                    if (ui.view === 'process' || ui.view === 'organism' || snap !== ui.payload.snapshot) return;
                     ensureCy();
                     // The structure grows live during an analysis: redraw when it changes.
                     const shape = (snap.components || []).map(function(c) { return c.id + '<' + c.parent; }).join(',')
@@ -537,8 +546,8 @@
                 post('reviewPR', { again: !!(pr && pr.reviewed) });
             });
             el.analyze.addEventListener('click', function() { post(ui.view === 'code' ? 'refreshCode' : 'analyze'); });
-            el.rescan.addEventListener('click', function() { post('rescan'); });
-            el.fit.addEventListener('click', function() { if (ui.view === 'process' && A.process) { A.process.fit(); return; } if (!A.cy) return; if (ui.view === 'code') A.cy.fit(A.cy.elements(), 28); else A.cy.animate({ fit: { eles: A.cy.elements(), padding: 28 }, duration: 240 }); });
+            el.rescan.addEventListener('click', function() { if (ui.view === 'organism') { post('organismBuild', {}); return; } post('rescan'); });
+            el.fit.addEventListener('click', function() { if (ui.view === 'process' && A.process) { A.process.fit(); return; } if (ui.view === 'organism' && A.organism) { A.organism.fit(); return; } if (!A.cy) return; if (ui.view === 'code') A.cy.fit(A.cy.elements(), 28); else A.cy.animate({ fit: { eles: A.cy.elements(), padding: 28 }, duration: 240 }); });
 
             // Other content types take over the editor area.
             ['setContent', 'setStructuredContent', 'setCodeContent'].forEach(function(name) {
@@ -553,5 +562,6 @@
             window.setTheme = function(id, accent, definition) {
                 origSetTheme(id, accent, definition);
                 if (A.cy) { A.cy.style(stylesheet()); restyle(); }
+                if (A.organism && A.organism.setTheme) A.organism.setTheme();
             };
         })(window.MVArchitecture);

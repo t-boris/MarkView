@@ -19,6 +19,9 @@ npx esbuild xterm-entry.js --bundle --minify --format=iife --target=safari15 \
     --legal-comments=eof --outfile="$OUT/xterm.bundle.js"
 cp node_modules/@xterm/xterm/css/xterm.css ../../MarkView/Resources/Editor/vendor/css/xterm.css
 
+npx esbuild three-entry.js --bundle --minify --format=iife --target=safari15 \
+    --legal-comments=eof --outfile="$OUT/three.bundle.js"
+
 cp node_modules/cytoscape/dist/cytoscape.min.js "$OUT/cytoscape.min.js"
 cp node_modules/elkjs/lib/elk.bundled.js "$OUT/elk.bundled.js"
 cp node_modules/cytoscape-elk/dist/cytoscape-elk.js "$OUT/cytoscape-elk.js"
@@ -32,4 +35,4 @@ npx esbuild node_modules/turndown-plugin-gfm/dist/turndown-plugin-gfm.js --minif
     --legal-comments=eof --outfile="$OUT/turndown-plugin-gfm.min.js"
 cp node_modules/dompurify/dist/purify.min.js "$OUT/dompurify.min.js"
 
-ls -la "$OUT"/data.bundle.js "$OUT"/xterm.bundle.js "$OUT"/codemirror.bundle.js "$OUT"/cytoscape.min.js "$OUT"/elk.bundled.js "$OUT"/cytoscape-elk.js "$OUT"/tailwind-browser.js "$OUT"/turndown.min.js "$OUT"/turndown-plugin-gfm.min.js "$OUT"/dompurify.min.js
+ls -la "$OUT"/data.bundle.js "$OUT"/xterm.bundle.js "$OUT"/three.bundle.js "$OUT"/codemirror.bundle.js "$OUT"/cytoscape.min.js "$OUT"/elk.bundled.js "$OUT"/cytoscape-elk.js "$OUT"/tailwind-browser.js "$OUT"/turndown.min.js "$OUT"/turndown-plugin-gfm.min.js "$OUT"/dompurify.min.js
