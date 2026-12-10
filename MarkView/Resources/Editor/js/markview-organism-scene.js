@@ -681,7 +681,7 @@
         /** @type {any} */ let playback = null;
         /** @type {any} */ let comparison = null;
         /** @type {any} */ let selection = null;
-        let activeLayer = 'all';
+        /** @type {any} */ let activeLayer = 'all';
         let activeFlowId = 'all';
         /** @type {string|null} */ let stimulatedId = null;
         let flowPlaying = true;
@@ -744,40 +744,45 @@
             const organsMap = (anatomy && anatomy.organs) || {};
             const chMap = M.anatomyChannelMap(model);
 
-            // 1. Translucent Outer Body Dermis outline
-            const bc = proj(bodyBounds.center);
-            ctx.save();
-            ctx.beginPath();
-            ctx.ellipse(bc.x, bc.y, bodyBounds.radii.x * scale * 1.15, bodyBounds.radii.y * scale * 1.12, 0, 0, Math.PI * 2);
-            ctx.fillStyle = dark ? 'rgba(42, 160, 170, 0.06)' : 'rgba(20, 130, 145, 0.06)';
-            ctx.fill();
-            ctx.strokeStyle = dark ? 'rgba(86, 232, 223, 0.28)' : 'rgba(20, 131, 143, 0.30)';
-            ctx.lineWidth = 1.5;
-            ctx.stroke();
-            ctx.restore();
+            // 1. Translucent Outer Body Dermis outline (hide when layer filter is active)
+            if (!baseVis.layerFiltered) {
+                const bc = proj(bodyBounds.center);
+                ctx.save();
+                ctx.beginPath();
+                ctx.ellipse(bc.x, bc.y, bodyBounds.radii.x * scale * 1.15, bodyBounds.radii.y * scale * 1.12, 0, 0, Math.PI * 2);
+                ctx.fillStyle = dark ? 'rgba(42, 160, 170, 0.06)' : 'rgba(20, 130, 145, 0.06)';
+                ctx.fill();
+                ctx.strokeStyle = dark ? 'rgba(86, 232, 223, 0.28)' : 'rgba(20, 131, 143, 0.30)';
+                ctx.lineWidth = 1.5;
+                ctx.stroke();
+                ctx.restore();
+            }
 
-            // 2. Internal Dorsal Spine
-            const spinePts = (anatomy && anatomy.spineAxis && anatomy.spineAxis.length >= 2)
-                ? anatomy.spineAxis
-                : [
-                    { x: bodyBounds.center.x, y: bodyBounds.center.y + bodyBounds.radii.y * 0.85, z: bodyBounds.center.z },
-                    { x: bodyBounds.center.x, y: bodyBounds.center.y - bodyBounds.radii.y * 0.85, z: bodyBounds.center.z }
-                ];
-            ctx.save();
-            ctx.globalAlpha = 0.45 * layerVis.spineEmphasis;
-            ctx.strokeStyle = dark ? '#b8d4f0' : '#577394';
-            ctx.lineWidth = 3;
-            ctx.beginPath();
-            spinePts.forEach(function (sp, si) {
-                const p2 = proj(sp);
-                if (si === 0) ctx.moveTo(p2.x, p2.y);
-                else ctx.lineTo(p2.x, p2.y);
-            });
-            ctx.stroke();
-            ctx.restore();
+            // 2. Internal Dorsal Spine (only when Foundation is enabled)
+            if (!baseVis.layerFiltered || baseVis.spineEmphasis > 0.05) {
+                const spinePts = (anatomy && anatomy.spineAxis && anatomy.spineAxis.length >= 2)
+                    ? anatomy.spineAxis
+                    : [
+                        { x: bodyBounds.center.x, y: bodyBounds.center.y + bodyBounds.radii.y * 0.85, z: bodyBounds.center.z },
+                        { x: bodyBounds.center.x, y: bodyBounds.center.y - bodyBounds.radii.y * 0.85, z: bodyBounds.center.z }
+                    ];
+                ctx.save();
+                ctx.globalAlpha = 0.45 * layerVis.spineEmphasis;
+                ctx.strokeStyle = dark ? '#b8d4f0' : '#577394';
+                ctx.lineWidth = 3;
+                ctx.beginPath();
+                spinePts.forEach(function (sp, si) {
+                    const p2 = proj(sp);
+                    if (si === 0) ctx.moveTo(p2.x, p2.y);
+                    else ctx.lineTo(p2.x, p2.y);
+                });
+                ctx.stroke();
+                ctx.restore();
+            }
 
-            // 3. Protocol-colored inter-organ vessels
+            // 3. Protocol-colored inter-organ vessels (keep dangling links radiating from visible modules!)
             (model.moduleVessels || []).forEach(function (v) {
+                if (baseVis.layerFiltered && !baseVis.vesselActive[v.id]) return;
                 const sm = idx.modulesById.get(v.sourceModuleId);
                 const tm = idx.modulesById.get(v.targetModuleId);
                 if (!sm || !tm) return;
@@ -805,13 +810,17 @@
             // 4. External Exchange World Nodes + boundary streams
             const exchanges = (anatomy && anatomy.externalExchanges) || [];
             exchanges.forEach(function (ex, exIdx) {
+                const nodeVis = !baseVis.layerFiltered || Boolean(baseVis.exchangeActive[ex.id]);
+                const streamVis = !baseVis.layerFiltered || Boolean(baseVis.exchangeStreamActive && baseVis.exchangeStreamActive[ex.id]);
+                if (!nodeVis && !streamVis) return;
                 const exPos3 = resolveExchangePosition(ex, exIdx, bodyBounds);
                 const ep = proj(exPos3);
                 const ps = M.protocolStyle(ex.transport, dark);
-                const emph = layerVis.exchangeEmphasis[ex.id] !== undefined ? layerVis.exchangeEmphasis[ex.id] : 1;
+                const emph = nodeVis ? (layerVis.exchangeEmphasis[ex.id] !== undefined ? layerVis.exchangeEmphasis[ex.id] : 1) : 0.72;
                 ctx.save();
                 ctx.globalAlpha = 0.82 * emph;
                 (ex.connectedModuleIds || []).forEach(function (mid) {
+                    if (baseVis.layerFiltered && !nodeVis && !baseVis.moduleActive[mid]) return;
                     const mod = idx.modulesById.get(mid);
                     if (!mod) return;
                     const mp = proj(M.resolveNodeTransform(mod, 'module', model, layout, idx).position);
@@ -824,26 +833,29 @@
                     ctx.stroke();
                 });
                 ctx.setLineDash([]);
-                ctx.fillStyle = ps.color;
-                ctx.beginPath();
-                ctx.arc(ep.x, ep.y, 7, 0, Math.PI * 2);
-                ctx.fill();
-                ctx.strokeStyle = dark ? '#ffffff' : '#0f2d38';
-                ctx.lineWidth = selection && selection.kind === 'externalExchange' && selection.id === ex.id ? 2.5 : 1;
-                ctx.stroke();
-                hitTargets.push({ x: ep.x, y: ep.y, r: 10, hit: { kind: 'externalExchange', id: ex.id, item: ex } });
-                if (labelsVisible) {
-                    const dirGlyph = ex.direction === 'inbound' ? '↘ ' : (ex.direction === 'outbound' ? '↗ ' : '⇄ ');
-                    ctx.fillStyle = dark ? '#e8fbf8' : '#0f2d38';
-                    ctx.font = '10px -apple-system, sans-serif';
-                    ctx.textAlign = 'center';
-                    ctx.fillText(dirGlyph + ex.peerName + (ex.dataFormat ? ' · ' + ex.dataFormat : ''), ep.x, ep.y - 11);
+                if (nodeVis) {
+                    ctx.fillStyle = ps.color;
+                    ctx.beginPath();
+                    ctx.arc(ep.x, ep.y, 7, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.strokeStyle = dark ? '#ffffff' : '#0f2d38';
+                    ctx.lineWidth = selection && selection.kind === 'externalExchange' && selection.id === ex.id ? 2.5 : 1;
+                    ctx.stroke();
+                    hitTargets.push({ x: ep.x, y: ep.y, r: 10, hit: { kind: 'externalExchange', id: ex.id, item: ex } });
+                    if (labelsVisible) {
+                        const dirGlyph = ex.direction === 'inbound' ? '↘ ' : (ex.direction === 'outbound' ? '↗ ' : '⇄ ');
+                        ctx.fillStyle = dark ? '#e8fbf8' : '#0f2d38';
+                        ctx.font = '10px -apple-system, sans-serif';
+                        ctx.textAlign = 'center';
+                        ctx.fillText(dirGlyph + ex.peerName + (ex.dataFormat ? ' · ' + ex.dataFormat : ''), ep.x, ep.y - 11);
+                    }
                 }
                 ctx.restore();
             });
 
-            // 5. Organs colored by physiological system
+            // 5. Organs colored by architecture layer (hidden completely when excluded by filter)
             (model.modules || []).forEach(function (mod) {
+                if (baseVis.layerFiltered && !baseVis.moduleActive[mod.id]) return;
                 const tf = M.resolveNodeTransform(mod, 'module', model, layout, idx);
                 const pt = proj(tf.position);
                 const r = Math.max(11, tf.radius * scale);
@@ -1002,7 +1014,7 @@
             setSelection: function (sel) { selection = sel; draw(); },
             setPlaybackState: function (pb, cmp) { playback = pb; comparison = cmp; draw(); },
             setLabelsVisible: function (vis) { labelsVisible = Boolean(vis); draw(); },
-            setAtlasLayer: function (layer) { activeLayer = String(layer || 'all'); draw(); },
+            setAtlasLayer: function (layer) { activeLayer = layer || 'all'; draw(); },
             setNeighborFocus: function (focusSpec) { neighborFocus = focusSpec || null; draw(); },
             setShellMode: function () { draw(); },
             setShowStaticImports: function () { draw(); },
@@ -1330,7 +1342,7 @@
         /** @type {any} */ let revisionDiff = null;
         /** @type {any} */ let revisionDiffIdx = M.indexRevisionDiff(null);
         let diffChangedOnly = false;
-        let activeLayer = 'all';
+        /** @type {string|string[]|Set<string>} */ let activeLayer = 'all';
         /** @type {{ kind: string, id: string }|null} */ let neighborFocus = null;
         /** @type {'shell'|'peel'|'inside'} */ let shellMode = 'shell';
         /** @type {'system'|'module'|'file'|'function'} */ let drillLevel = 'system';
@@ -1339,6 +1351,8 @@
         /** @type {string|null} */ let insideFunctionId = null;
         let showSoloShell = true;
         /** @type {Map<string, { position: { x: number, y: number, z: number }, radius: number }>} */
+        const moduleInteriorFileTransforms = new Map();
+        /** @type {Map<string, { position: { x: number, y: number, z: number }, radius: number }>} */
         const fileInteriorFnTransforms = new Map();
         /** @type {{ center: { x: number, y: number, z: number }, radius: number }|null} */
         let activeInsideShellBounds = null;
@@ -1346,11 +1360,28 @@
         let showBackbone = true;
         /** @type {Array<{ text: string, pos: { x: number, y: number, z: number }, color: string, isMidpoint?: boolean }>} */
         let activeChannelFloatingLabels = [];
-        /** @type {any} */ let layerVisibility = M.evaluateLayerVisibility(null, 'all');
+        /** @type {any} */ let baseLayerVisibility = M.evaluateLayerVisibility(null, 'all');
+        /** @type {any} */ let layerVisibility = baseLayerVisibility;
         function recomputeVisibility() {
-            const baseVis = M.evaluateLayerVisibility(model, activeLayer);
+            baseLayerVisibility = M.evaluateLayerVisibility(model, activeLayer);
             const isoVis = M.evaluateNeighborIsolation(model, neighborFocus);
-            layerVisibility = M.combineVisibility(baseVis, isoVis);
+            layerVisibility = M.combineVisibility(baseLayerVisibility, isoVis);
+        }
+        /**
+         * Invalidate and recompute an InstancedMesh boundingSphere after matrix/count updates.
+         * Three.js caches `InstancedMesh.boundingSphere` on the very first raycast; without refreshing it
+         * whenever `count` or instance transforms change, raycasting against dynamically updated files/functions
+         * silently misses every click & double-click (DEC-022).
+         * @param {any} instMesh
+         */
+        function refreshInstancedBounds(instMesh) {
+            if (!instMesh) return;
+            instMesh.boundingBox = null;
+            if (instMesh.count > 0 && typeof instMesh.computeBoundingSphere === 'function') {
+                instMesh.computeBoundingSphere();
+            } else {
+                instMesh.boundingSphere = null;
+            }
         }
         let activeFlowId = 'all';
         /** @type {string|null} */ let stimulatedId = null;
@@ -1371,6 +1402,9 @@
         let activeFileList = /** @type {any[]} */ ([]);
         let activeFnList = /** @type {any[]} */ ([]);
         let activePortList = /** @type {any[]} */ ([]);
+        let allPortEntries = /** @type {any[]} */ ([]);
+        let allCiliaEntries = /** @type {any[]} */ ([]);
+        let allValveEntries = /** @type {any[]} */ ([]);
 
         // Smooth camera focus animation (cancelled immediately when user orbits/drags)
         /** @type {{ goalTarget: any, goalPos: any, active: boolean }} */
@@ -1391,7 +1425,7 @@
         const vesselObjects = new Map();
         /** @type {Map<string, { obj: any, dep: any, curve: any, isInferred: boolean }>} */
         const fileVesselObjects = new Map();
-        /** @type {Map<string, { exchange: any, pos: { x: number, y: number, z: number }, nodeMesh: any, ringMesh: any, streamObjs: any[], curvesByMod: Map<string, any>, protocol: string }>} */
+        /** @type {Map<string, { exchange: any, pos: { x: number, y: number, z: number }, nodeMesh: any, ringMesh: any, streamObjs: any[], streamObjsByMod: Map<string, any[]>, curvesByMod: Map<string, any>, protocol: string }>} */
         const exchangeObjects = new Map();
         /** @type {any[]} */
         const externalPickables = [];
@@ -1552,23 +1586,26 @@
             const isSelVesselId = selection && selection.kind === 'vessel' ? selection.id : null;
             const isSelExId = selection && selection.kind === 'externalExchange' ? selection.id : null;
             const isSelBackbone = Boolean(selection && selection.kind === 'backbone');
+            const layerFiltered = Boolean(baseLayerVisibility && baseLayerVisibility.layerFiltered);
 
             if (dermisMat) {
                 dermisMat.uniforms.uOpacity.value = layerVisibility.dermisEmphasis;
             }
+            const spineAllowedByFilter = !layerFiltered || (baseLayerVisibility.spineEmphasis > 0.05);
+            const spineVis = showBackbone && spineAllowedByFilter;
             const spineOp = isSelBackbone ? 1.0 : layerVisibility.spineEmphasis;
             if (spineMat) {
                 spineMat.uniforms.uOpacity.value = spineOp;
             }
-            if (spineMesh) spineMesh.visible = showBackbone;
+            if (spineMesh) spineMesh.visible = spineVis;
             spineRibMats.forEach(function (rm) {
                 rm.opacity = (isSelBackbone ? 0.78 : 0.34) * spineOp;
             });
             spineRibMeshes.forEach(function (rmesh) {
-                rmesh.visible = showBackbone;
+                rmesh.visible = spineVis;
             });
             if (spineVertebraInstanced) {
-                spineVertebraInstanced.visible = showBackbone;
+                spineVertebraInstanced.visible = spineVis;
                 if (spineVertebraInstanced.material) {
                     spineVertebraInstanced.material.opacity = (isSelBackbone ? 0.94 : 0.62) * spineOp;
                 }
@@ -1585,10 +1622,14 @@
                     chDiff
                 );
                 const visibleByDiff = !revisionDiff || !diffChangedOnly || touchesChangedMod || isSelected;
-                const visibleByImportFilter = (!entry.isStaticImport || showStaticImports || isSelected) && visibleByDiff;
+                // When a layer filter is active, hide vessels between two hidden modules while keeping
+                // ALL vessels with at least one visible endpoint (including dangling links radiating outward, DEC-022)!
+                const visibleByLayer = !layerFiltered || Boolean(baseLayerVisibility.vesselActive[entry.vessel.id]) || isSelected;
+                const visibleByImportFilter = (!entry.isStaticImport || showStaticImports || isSelected) && visibleByDiff && visibleByLayer;
                 entry.obj.visible = visibleByImportFilter;
                 entry.extraObjs.forEach(function (exObj) { exObj.visible = visibleByImportFilter; });
 
+                const isDangling = Boolean(layerFiltered && baseLayerVisibility.vesselDangling && baseLayerVisibility.vesselDangling[entry.vessel.id]);
                 const emph = layerVisibility.vesselEmphasis[entry.vessel.id] !== undefined
                     ? layerVisibility.vesselEmphasis[entry.vessel.id]
                     : 1.0;
@@ -1602,6 +1643,8 @@
                     baseOp = 0.12;
                 } else if (isSelVesselId) {
                     baseOp = entry.isStaticImport ? 0.08 : 0.14;
+                } else if (isDangling) {
+                    baseOp = entry.isStaticImport ? 0.34 : 0.72;
                 } else if (touchesSel && fileVesselObjects.size > 0) {
                     baseOp = entry.isStaticImport ? 0.16 : 0.24;
                 }
@@ -1622,13 +1665,24 @@
                     });
                     visibleByDiff = Boolean(exDiff || touchesChangedMod || isSelExId === exId);
                 }
-                if (entry.nodeMesh) entry.nodeMesh.visible = visibleByDiff;
-                if (entry.ringMesh) entry.ringMesh.visible = visibleByDiff;
-                entry.streamObjs.forEach(function (sObj) { sObj.visible = visibleByDiff; });
+                const nodeVisByLayer = !layerFiltered || Boolean(baseLayerVisibility.exchangeActive[exId]) || isSelExId === exId;
+                const nodeVis = visibleByDiff && nodeVisByLayer;
+                if (entry.nodeMesh) entry.nodeMesh.visible = nodeVis;
+                if (entry.ringMesh) entry.ringMesh.visible = nodeVis;
+                if (entry.streamObjsByMod && entry.streamObjsByMod.size) {
+                    entry.streamObjsByMod.forEach(function (objs, mid) {
+                        // Keep boundary stream visible if external node is visible OR if the connected module is visible (dangling outward!)
+                        const modOn = !layerFiltered || Boolean(baseLayerVisibility.moduleActive[mid]);
+                        const sVis = visibleByDiff && (nodeVis || modOn);
+                        objs.forEach(function (sObj) { sObj.visible = sVis; });
+                    });
+                } else {
+                    entry.streamObjs.forEach(function (sObj) { sObj.visible = nodeVis; });
+                }
 
-                const emph = layerVisibility.exchangeEmphasis[exId] !== undefined
-                    ? layerVisibility.exchangeEmphasis[exId]
-                    : 1.0;
+                const emph = nodeVisByLayer
+                    ? (layerVisibility.exchangeEmphasis[exId] !== undefined ? layerVisibility.exchangeEmphasis[exId] : 1.0)
+                    : 0.72;
                 const boost = isSelExId === exId ? 1.0 : emph;
                 if (entry.nodeMesh && entry.nodeMesh.material) {
                     entry.nodeMesh.material.opacity = Math.max(0.14, 0.94 * boost);
@@ -1637,13 +1691,87 @@
                     entry.ringMesh.material.opacity = Math.max(0.08, 0.72 * boost);
                 }
                 entry.streamObjs.forEach(function (sObj) {
-                    if (sObj.material) sObj.material.opacity = Math.max(0.06, 0.44 * boost);
+                    if (sObj.material) sObj.material.opacity = Math.max(0.08, (nodeVisByLayer ? 0.44 : 0.56) * boost);
                 });
             });
 
-            valveMaterial.opacity = (layerVisibility.isFiltered && activeLayer !== 'circulatory' && activeLayer !== 'transport') ? 0.16 : 0.72;
-            ciliaMaterial.opacity = (layerVisibility.isFiltered && activeLayer !== 'nervous' && activeLayer !== 'sensory' && activeLayer !== 'core' && activeLayer !== 'interface') ? 0.15 : 0.78;
+            syncFilteredInstancedDecorations();
+            valveMaterial.opacity = 0.72;
+            ciliaMaterial.opacity = 0.78;
             applyShellModeVisibility();
+        }
+
+        /**
+         * Repopulate instanced membrane ports, sensory cilia, and vessel valves so hidden layers
+         * never leave orphan rings or cilia floating in empty space (DEC-022).
+         */
+        function syncFilteredInstancedDecorations() {
+            const layerFiltered = Boolean(baseLayerVisibility && baseLayerVisibility.layerFiltered);
+            const normVec = new THREE.Vector3();
+
+            // 1. Membrane docking ports (keep only ports anchored on visible modules)
+            const keptPorts = layerFiltered
+                ? allPortEntries.filter(function (pe) {
+                    if (!pe.mod || !baseLayerVisibility.moduleActive[pe.mod.id]) return false;
+                    return true;
+                })
+                : allPortEntries;
+            const portCount = Math.min(MAX_PORTS, keptPorts.length);
+            activePortList = keptPorts.slice(0, portCount);
+            for (let i = 0; i < portCount; i++) {
+                const pe = activePortList[i];
+                dummy.position.set(pe.x, pe.y, pe.z);
+                normVec.set(pe.nx, pe.ny, pe.nz).normalize();
+                dummy.quaternion.setFromUnitVectors(fwdAxis, normVec);
+                dummy.scale.setScalar(pe.scale);
+                dummy.updateMatrix();
+                portInstanced.setMatrixAt(i, dummy.matrix);
+                tmpColor.set(pe.color || '#5efce8');
+                portInstanced.setColorAt(i, tmpColor);
+            }
+            portInstanced.count = portCount;
+            portInstanced.instanceMatrix.needsUpdate = true;
+            if (portInstanced.instanceColor) portInstanced.instanceColor.needsUpdate = true;
+            refreshInstancedBounds(portInstanced);
+
+            // 2. Sensory cilia (keep only cilia on visible modules)
+            const keptCilia = layerFiltered
+                ? allCiliaEntries.filter(function (ce) { return Boolean(ce.moduleId && baseLayerVisibility.moduleActive[ce.moduleId]); })
+                : allCiliaEntries;
+            const ciliaCount = Math.min(MAX_CILIA, keptCilia.length);
+            for (let c = 0; c < ciliaCount; c++) {
+                const ce = keptCilia[c];
+                dummy.position.set(ce.x, ce.y, ce.z);
+                normVec.set(ce.nx, ce.ny, ce.nz).normalize();
+                dummy.quaternion.setFromUnitVectors(upAxis, normVec);
+                dummy.scale.setScalar(ce.scale);
+                dummy.updateMatrix();
+                ciliaInstanced.setMatrixAt(c, dummy.matrix);
+                tmpColor.set(ce.color);
+                ciliaInstanced.setColorAt(c, tmpColor);
+            }
+            ciliaInstanced.count = ciliaCount;
+            ciliaInstanced.instanceMatrix.needsUpdate = true;
+            if (ciliaInstanced.instanceColor) ciliaInstanced.instanceColor.needsUpdate = true;
+
+            // 3. Vessel valve rings (keep only rings on visible vessels)
+            const keptValves = layerFiltered
+                ? allValveEntries.filter(function (ve) { return Boolean(ve.vesselId && baseLayerVisibility.vesselActive[ve.vesselId]); })
+                : allValveEntries;
+            const valveCount = Math.min(MAX_VALVES, keptValves.length);
+            for (let vi = 0; vi < valveCount; vi++) {
+                const ve = keptValves[vi];
+                dummy.position.copy(ve.pos);
+                dummy.quaternion.setFromUnitVectors(fwdAxis, ve.tan);
+                dummy.scale.setScalar(ve.radius);
+                dummy.updateMatrix();
+                valveInstanced.setMatrixAt(vi, dummy.matrix);
+                tmpColor.set(ve.color);
+                valveInstanced.setColorAt(vi, tmpColor);
+            }
+            valveInstanced.count = valveCount;
+            valveInstanced.instanceMatrix.needsUpdate = true;
+            if (valveInstanced.instanceColor) valveInstanced.instanceColor.needsUpdate = true;
         }
 
         function isInsideModeActive() {
@@ -1657,10 +1785,11 @@
             const selModId = getSelectedModuleId();
             const activeInside = isInsideModeActive();
             const isPeel = shellMode === 'peel';
+            const layerFiltered = Boolean(baseLayerVisibility && baseLayerVisibility.layerFiltered);
 
             bodyGroup.visible = !activeInside;
             if (dermisMesh) {
-                dermisMesh.visible = !activeInside && !isPeel && !(revisionDiff && diffChangedOnly);
+                dermisMesh.visible = !activeInside && !isPeel && !layerFiltered && !(revisionDiff && diffChangedOnly);
             }
             vesselGroup.visible = !activeInside;
             externalGroup.visible = !activeInside;
@@ -1669,23 +1798,25 @@
             valveInstanced.visible = !activeInside && !(revisionDiff && diffChangedOnly);
             portInstanced.visible = !activeInside && !(revisionDiff && diffChangedOnly);
 
-            // Keep internal file cells crisp & slightly translucent in Inside/Peel modes so function organelles shine through
-            cellMaterial.opacity = activeInside ? 0.68 : (isPeel ? 0.76 : 0.90);
-            cellMembraneMaterial.opacity = activeInside ? 0.24 : 0.26;
+            // Keep internal file cells crisp & slightly translucent in Inside/Peel modes so inner details read clearly
+            cellMaterial.opacity = activeInside ? 0.78 : (isPeel ? 0.76 : 0.90);
+            cellMembraneMaterial.opacity = activeInside ? 0.28 : 0.26;
 
             organMeshes.forEach(function (entry, modId) {
                 const mDiff = revisionDiff ? revisionDiffIdx.byModuleId.get(modId) : null;
                 const hiddenByDiffFilter = Boolean(revisionDiff && diffChangedOnly && mDiff && mDiff.status === 'unchanged' && selModId !== modId);
+                const hiddenByLayerFilter = Boolean(layerFiltered && !baseLayerVisibility.moduleActive[modId]);
                 if (activeInside) {
                     const isModuleLevel = drillLevel === 'module';
                     const isTarget = isModuleLevel && modId === insideModuleId;
+                    const modShellR = (isTarget && activeInsideShellBounds) ? activeInsideShellBounds.radius : (entry.tf.radius * 1.50);
                     entry.mesh.visible = isTarget && showSoloShell;
-                    entry.mesh.scale.setScalar(entry.tf.radius * (isTarget && showSoloShell ? 1.50 : 1.0));
+                    entry.mesh.scale.setScalar(isTarget && showSoloShell ? modShellR : entry.tf.radius);
                 } else if (isPeel) {
-                    entry.mesh.visible = !hiddenByDiffFilter && !(selModId && modId === selModId);
+                    entry.mesh.visible = !hiddenByDiffFilter && !hiddenByLayerFilter && !(selModId && modId === selModId);
                     entry.mesh.scale.setScalar(entry.tf.radius);
                 } else {
-                    entry.mesh.visible = !hiddenByDiffFilter;
+                    entry.mesh.visible = !hiddenByDiffFilter && !hiddenByLayerFilter;
                     entry.mesh.scale.setScalar(entry.tf.radius);
                 }
             });
@@ -1696,23 +1827,32 @@
             // DEC-021: Show Inside Shell Outline, clickable Interface Dock Ports, and nested removed-file/function ghosts
             insideShellGroup.visible = activeInside;
 
-            // DEC-019: Show 3D Security Shields & Guarded Halos when Security layer or a security item is active
+            // DEC-019 & DEC-022: Show 3D Security Shields & Guarded Halos when Security filter or a security item is active
             const selSecBoundary = selection && selection.kind === 'securityBoundary' ? selection.id : null;
             const selSecCtrl = selection && selection.kind === 'securityControl' ? selection.item : null;
-            const secActive = !activeInside && (activeLayer === 'security' || Boolean(selSecBoundary) || Boolean(selSecCtrl));
+            const secActive = !activeInside && (Boolean(baseLayerVisibility && baseLayerVisibility.showSecurityOverlay) || Boolean(selSecBoundary) || Boolean(selSecCtrl));
             securityGroup.visible = secActive;
             if (secActive) {
                 const ctrlMods = selSecCtrl ? new Set(selSecCtrl.moduleIds || []) : null;
                 const ctrlExs = selSecCtrl ? new Set(selSecCtrl.protectedExchangeIds || []) : null;
                 securityGateObjects.forEach(function (entry, exId) {
+                    const exStreamVis = !layerFiltered || Boolean(baseLayerVisibility.exchangeStreamActive && baseLayerVisibility.exchangeStreamActive[exId]) || Boolean(baseLayerVisibility.exchangeActive[exId]);
+                    const gateVis = exStreamVis || selSecBoundary === exId;
                     const emph = selSecBoundary
                         ? (selSecBoundary === exId ? 1.0 : 0.28)
                         : (ctrlExs ? (ctrlExs.has(exId) ? 1.0 : 0.22) : 0.96);
-                    if (entry.ringMesh && entry.ringMesh.material) entry.ringMesh.material.opacity = emph;
-                    if (entry.coreMesh && entry.coreMesh.material) entry.coreMesh.material.opacity = Math.max(0.10, emph * 0.34);
+                    if (entry.ringMesh) {
+                        entry.ringMesh.visible = gateVis;
+                        if (entry.ringMesh.material) entry.ringMesh.material.opacity = emph;
+                    }
+                    if (entry.coreMesh) {
+                        entry.coreMesh.visible = gateVis;
+                        if (entry.coreMesh.material) entry.coreMesh.material.opacity = Math.max(0.10, emph * 0.34);
+                    }
                 });
                 securityHaloMeshes.forEach(function (mesh, modId) {
-                    const activeHalo = !ctrlMods || ctrlMods.has(modId);
+                    const modVis = !layerFiltered || Boolean(baseLayerVisibility.moduleActive[modId]);
+                    const activeHalo = modVis && (!ctrlMods || ctrlMods.has(modId));
                     mesh.visible = activeHalo;
                     if (mesh.material) mesh.material.opacity = ctrlMods ? 0.56 : 0.32;
                 });
@@ -1821,6 +1961,7 @@
                 spineVertebraInstanced.setMatrixAt(i, dummy.matrix);
             }
             spineVertebraInstanced.instanceMatrix.needsUpdate = true;
+            refreshInstancedBounds(spineVertebraInstanced);
             bodyGroup.add(spineVertebraInstanced);
             spinePickables.push(spineVertebraInstanced);
 
@@ -1925,11 +2066,14 @@
                 externalGroup.add(ringMesh);
 
                 /** @type {any[]} */ const streamObjs = [];
+                /** @type {Map<string, any[]>} */ const streamObjsByMod = new Map();
                 /** @type {Map<string, any>} */ const curvesByMod = new Map();
 
                 (ex.connectedModuleIds || []).forEach(function (mid) {
                     const mod = idx.modulesById.get(mid);
                     if (!mod) return;
+                    const modStreamList = [];
+                    streamObjsByMod.set(mid, modStreamList);
                     const modTf = M.resolveNodeTransform(mod, 'module', model, layout, idx);
                     // Membrane docking point on organ's outer surface facing the external node
                     const dx = pos.x - modTf.position.x;
@@ -1981,6 +2125,7 @@
                     streamMesh.userData = { hitKind: 'externalExchange', id: ex.id, item: ex };
                     externalGroup.add(streamMesh);
                     streamObjs.push(streamMesh);
+                    modStreamList.push(streamMesh);
                     externalPickables.push(streamMesh);
 
                     // For inbound triggers, add a subtle luminous ingestion funnel cone near the external emitter
@@ -2002,6 +2147,7 @@
                         funnelMesh.renderOrder = 2;
                         externalGroup.add(funnelMesh);
                         streamObjs.push(funnelMesh);
+                        modStreamList.push(funnelMesh);
                     }
                 });
 
@@ -2011,6 +2157,7 @@
                     nodeMesh: nodeMesh,
                     ringMesh: ringMesh,
                     streamObjs: streamObjs,
+                    streamObjsByMod: streamObjsByMod,
                     curvesByMod: curvesByMod,
                     protocol: ps.id
                 });
@@ -2032,12 +2179,19 @@
             activeFileList = [];
             activeFnList = [];
             activePortList = [];
+            allPortEntries = [];
+            allCiliaEntries = [];
+            allValveEntries = [];
             fileInstanced.count = 0;
             fileMembraneInstanced.count = 0;
             fnInstanced.count = 0;
             portInstanced.count = 0;
             ciliaInstanced.count = 0;
             valveInstanced.count = 0;
+            refreshInstancedBounds(fileInstanced);
+            refreshInstancedBounds(fileMembraneInstanced);
+            refreshInstancedBounds(fnInstanced);
+            refreshInstancedBounds(portInstanced);
             lastLodSignature = '';
 
             if (!model) return;
@@ -2054,7 +2208,7 @@
 
             // 2. Organ Tissue Morphologies (6 physiological tissue shapes + system palettes)
             const portEntries = [];
-            /** @type {Array<{ x: number, y: number, z: number, nx: number, ny: number, nz: number, scale: number, color: string }>} */
+            /** @type {Array<{ moduleId: string, x: number, y: number, z: number, nx: number, ny: number, nz: number, scale: number, color: string }>} */
             const ciliaEntries = [];
 
             (model.modules || []).forEach(function (mod) {
@@ -2113,6 +2267,7 @@
                         const uy = ny / nLen;
                         const uz = nz / nLen;
                         ciliaEntries.push({
+                            moduleId: mod.id,
                             x: tf.position.x + ux * tf.radius * 1.02,
                             y: tf.position.y + uy * tf.radius * 1.02,
                             z: tf.position.z + uz * tf.radius * 1.02,
@@ -2149,7 +2304,7 @@
             });
 
             // 3. Protocol-Distinct Inter-Organ Transport Vessels + Vascular Valve Rings + Membrane Docking Pores
-            /** @type {Array<{ pos: any, tan: any, radius: number, color: string }>} */
+            /** @type {Array<{ vesselId: string, pos: any, tan: any, radius: number, color: string }>} */
             const valveEntries = [];
 
             (model.moduleVessels || []).forEach(function (vessel) {
@@ -2231,6 +2386,7 @@
                     for (let ri = 1; ri <= ringCount && valveEntries.length < MAX_VALVES; ri++) {
                         const u = ri / (ringCount + 1);
                         valveEntries.push({
+                            vesselId: vessel.id,
                             pos: curve.getPointAt(u),
                             tan: curve.getTangentAt(u).normalize(),
                             radius: baseRad * (protocol === 'grpc' ? 1.55 : 1.38),
@@ -2281,57 +2437,10 @@
             // 7. Inside-mode Shell Outline, Clickable Interface Ports & Nested Removed Ghosts (DEC-021)
             buildInsideShellAndInterfaces(dark);
 
-            // Populate instanced membrane receptor pores + entry ports
-            const portCount = Math.min(MAX_PORTS, portEntries.length);
-            activePortList = portEntries.slice(0, portCount);
-            const normVec = new THREE.Vector3();
-            for (let i = 0; i < portCount; i++) {
-                const pe = activePortList[i];
-                dummy.position.set(pe.x, pe.y, pe.z);
-                normVec.set(pe.nx, pe.ny, pe.nz).normalize();
-                dummy.quaternion.setFromUnitVectors(fwdAxis, normVec);
-                dummy.scale.setScalar(pe.scale);
-                dummy.updateMatrix();
-                portInstanced.setMatrixAt(i, dummy.matrix);
-                tmpColor.set(pe.color || '#5efce8');
-                portInstanced.setColorAt(i, tmpColor);
-            }
-            portInstanced.count = portCount;
-            portInstanced.instanceMatrix.needsUpdate = true;
-            if (portInstanced.instanceColor) portInstanced.instanceColor.needsUpdate = true;
-
-            // Populate instanced sensory cilia
-            const ciliaCount = Math.min(MAX_CILIA, ciliaEntries.length);
-            for (let c = 0; c < ciliaCount; c++) {
-                const ce = ciliaEntries[c];
-                dummy.position.set(ce.x, ce.y, ce.z);
-                normVec.set(ce.nx, ce.ny, ce.nz).normalize();
-                dummy.quaternion.setFromUnitVectors(upAxis, normVec);
-                dummy.scale.setScalar(ce.scale);
-                dummy.updateMatrix();
-                ciliaInstanced.setMatrixAt(c, dummy.matrix);
-                tmpColor.set(ce.color);
-                ciliaInstanced.setColorAt(c, tmpColor);
-            }
-            ciliaInstanced.count = ciliaCount;
-            ciliaInstanced.instanceMatrix.needsUpdate = true;
-            if (ciliaInstanced.instanceColor) ciliaInstanced.instanceColor.needsUpdate = true;
-
-            // Populate instanced arterial / gRPC valve rings
-            const valveCount = Math.min(MAX_VALVES, valveEntries.length);
-            for (let vi = 0; vi < valveCount; vi++) {
-                const ve = valveEntries[vi];
-                dummy.position.copy(ve.pos);
-                dummy.quaternion.setFromUnitVectors(fwdAxis, ve.tan);
-                dummy.scale.setScalar(ve.radius);
-                dummy.updateMatrix();
-                valveInstanced.setMatrixAt(vi, dummy.matrix);
-                tmpColor.set(ve.color);
-                valveInstanced.setColorAt(vi, tmpColor);
-            }
-            valveInstanced.count = valveCount;
-            valveInstanced.instanceMatrix.needsUpdate = true;
-            if (valveInstanced.instanceColor) valveInstanced.instanceColor.needsUpdate = true;
+            // Store full decoration lists so layer filter changes cleanly show/hide ports, cilia & valves with zero orphans (DEC-022)
+            allPortEntries = portEntries;
+            allCiliaEntries = ciliaEntries;
+            allValveEntries = valveEntries;
 
             applyLayerEmphasisToStaticMeshes();
             updateLOD(true);
@@ -2512,6 +2621,41 @@
         }
 
         /**
+         * Compute spacious deterministic 3D constellation coordinates for files inside a focused Module Inside view (DEC-022).
+         * Keeps every file cell generously spaced and easy to hover, click, and double-click to drill down to File level.
+         * @param {any[]} fileList
+         * @param {{ x: number, y: number, z: number }} center
+         * @param {number} shellRadius
+         */
+        function computeModuleInteriorFileLayout(fileList, center, shellRadius) {
+            moduleInteriorFileTransforms.clear();
+            const count = fileList.length;
+            if (!count) return;
+            const golden = Math.PI * (3 - Math.sqrt(5));
+            const innerR = Math.max(2.2, shellRadius * 0.66);
+            for (let i = 0; i < count; i++) {
+                const file = fileList[i];
+                let px = center.x;
+                let py = center.y;
+                let pz = center.z;
+                if (count > 1) {
+                    const yNorm = 1 - (i / Math.max(1, count - 1)) * 2;
+                    const ringR = Math.sqrt(Math.max(0, 1 - yNorm * yNorm));
+                    const theta = golden * i + 0.25;
+                    const layerScale = count <= 6 ? 0.78 : (0.56 + 0.44 * ((i % 3) / 2));
+                    px = center.x + Math.cos(theta) * ringR * innerR * layerScale;
+                    py = center.y + yNorm * innerR * 0.86 * layerScale;
+                    pz = center.z + Math.sin(theta) * ringR * innerR * layerScale;
+                }
+                const locScale = Math.max(0.46, Math.min(1.05, 0.36 + Math.cbrt(Math.max(1, file.loc || 12)) * 0.088));
+                moduleInteriorFileTransforms.set(file.id, {
+                    position: { x: px, y: py, z: pz },
+                    radius: count === 1 ? Math.max(0.95, locScale * 1.25) : locScale
+                });
+            }
+        }
+
+        /**
          * Compute spacious deterministic 3D coordinates for functions inside a focused File/Function Inside view (DEC-021).
          * @param {any[]} fnList
          * @param {{ x: number, y: number, z: number }} center
@@ -2557,6 +2701,7 @@
             insideInterfaceObjects.clear();
             insideDiffGhostPickables.length = 0;
             insideDiffGhostEntries.length = 0;
+            moduleInteriorFileTransforms.clear();
             fileInteriorFnTransforms.clear();
             activeInsideShellBounds = null;
 
@@ -2572,11 +2717,20 @@
                 const modEntry = organMeshes.get(insideModuleId);
                 if (!modEntry) return;
                 center = { x: modEntry.tf.position.x, y: modEntry.tf.position.y, z: modEntry.tf.position.z };
-                shellRadius = Math.max(4.4, (modEntry.tf.radius || 3.2) * 1.50);
+                const modFilesAll = idx.filesByModule.get(insideModuleId) || [];
+                const visibleFiles = (revisionDiff && diffChangedOnly)
+                    ? modFilesAll.filter(function (f) {
+                        const fd = revisionDiffIdx.byFileId.get(f.id) || revisionDiffIdx.byFilePath.get(f.filePath);
+                        return fd && (fd.status === 'added' || fd.status === 'modified');
+                    })
+                    : modFilesAll;
+                const fileListToPlace = visibleFiles.length ? visibleFiles : modFilesAll;
+                shellRadius = Math.max(5.2, Math.max((modEntry.tf.radius || 3.2) * 1.50, 3.6 + Math.sqrt(Math.max(1, fileListToPlace.length)) * 1.08));
                 shellColor = modEntry.basePal ? modEntry.basePal.membrane : shellColor;
                 const mDiff = revisionDiff ? revisionDiffIdx.byModuleId.get(insideModuleId) : null;
                 if (mDiff && mDiff.status === 'added') shellColor = dark ? '#22e58b' : '#0a8754';
                 else if (mDiff && mDiff.status === 'modified') shellColor = dark ? '#ffd23f' : '#b87a00';
+                computeModuleInteriorFileLayout(fileListToPlace, center, shellRadius);
             } else {
                 const targetFile = insideFileId ? idx.filesById.get(insideFileId) : null;
                 if (!targetFile) return;
@@ -2876,7 +3030,8 @@
 
             const sig = shellMode + '|' + drillLevel + '|' + (insideModuleId || '') + '|' + (insideFileId || '') + '|' + (insideFunctionId || '') + '|' +
                 (showSoloShell ? '1' : '0') + '|' + (diffChangedOnly ? '1' : '0') + '|' + Boolean(revisionDiff) + '|' +
-                selModId + '|' + activeLayer + '|' + lod.showFileIds.size + '|' + lod.showFunctionIds.size + '|' + lod.showFileDepIds.size + '|' +
+                selModId + '|' + String(baseLayerVisibility && baseLayerVisibility.activeLayer || 'all') + '|' +
+                lod.showFileIds.size + '|' + lod.showFunctionIds.size + '|' + lod.showFileDepIds.size + '|' +
                 Array.from(lod.showFileIds).slice(0, 8).join(',');
             if (!force && sig === lastLodSignature) return;
             lastLodSignature = sig;
@@ -2885,6 +3040,7 @@
             const organsMap = (model.anatomy && model.anatomy.organs) || {};
             const insideModEntry = (activeInside && drillLevel === 'module' && insideModuleId) ? organMeshes.get(insideModuleId) : null;
             const insideCenter = insideModEntry ? insideModEntry.tf.position : null;
+            const layerFiltered = Boolean(baseLayerVisibility && baseLayerVisibility.layerFiltered);
 
             // Populate double-membrane living file cells (inner cytoplasm + outer lipid-bilayer halo!)
             /** @type {any[]} */
@@ -2909,7 +3065,9 @@
                         peelModuleIds.add(selModId);
                     } else {
                         // Peeling with no target reveals internal file cells across top visible modules
-                        (model.modules || []).slice().sort(function (a, b) {
+                        (model.modules || []).filter(function (m) {
+                            return !layerFiltered || Boolean(baseLayerVisibility.moduleActive[m.id]);
+                        }).slice().sort(function (a, b) {
                             return (b.loc || 0) - (a.loc || 0);
                         }).slice(0, 8).forEach(function (m) {
                             peelModuleIds.add(m.id);
@@ -2923,7 +3081,10 @@
                             const fd = revisionDiffIdx.byFileId.get(file.id) || revisionDiffIdx.byFilePath.get(file.filePath);
                             if (!fd || fd.status === 'unchanged') return;
                         }
-                        // When Atlas Layer is filtered, hide cells of ghosted organs to stay crystal clear
+                        // Hide cells of modules excluded by the active layer filter!
+                        if (layerFiltered && !baseLayerVisibility.moduleActive[file.moduleId]) {
+                            return;
+                        }
                         if (layerVisibility.isFiltered && !layerVisibility.moduleActive[file.moduleId] && file.moduleId !== selModId) {
                             return;
                         }
@@ -2934,10 +3095,15 @@
             activeFileList = nextFiles;
             for (let i = 0; i < nextFiles.length; i++) {
                 const file = nextFiles[i];
-                const rawTf = M.resolveNodeTransform(file, 'file', model, layout, idx);
-                const tf = (activeInside && insideCenter)
-                    ? M.expandInteriorTransform(rawTf, insideCenter, 1.40, 1.32)
-                    : rawTf;
+                let tf;
+                if (activeInside && drillLevel === 'module' && moduleInteriorFileTransforms.has(file.id)) {
+                    tf = moduleInteriorFileTransforms.get(file.id);
+                } else {
+                    const rawTf = M.resolveNodeTransform(file, 'file', model, layout, idx);
+                    tf = (activeInside && insideCenter)
+                        ? M.expandInteriorTransform(rawTf, insideCenter, 1.40, 1.32)
+                        : rawTf;
+                }
                 const seed = M.hashString(file.id);
                 const rx = (seed % 100) * 0.06;
                 const ry = ((seed >>> 5) % 100) * 0.06;
@@ -2946,7 +3112,7 @@
                 // Inner cytoplasm + nucleus body
                 dummy.position.set(tf.position.x, tf.position.y, tf.position.z);
                 dummy.rotation.set(rx, ry, 0);
-                dummy.scale.setScalar(tf.radius * 0.84);
+                dummy.scale.setScalar(tf.radius * 0.86);
                 dummy.updateMatrix();
                 fileInstanced.setMatrixAt(i, dummy.matrix);
                 const pal = M.languagePalette(file.language, dark);
@@ -2974,10 +3140,12 @@
             fileInstanced.count = nextFiles.length;
             fileInstanced.instanceMatrix.needsUpdate = true;
             if (fileInstanced.instanceColor) fileInstanced.instanceColor.needsUpdate = true;
+            refreshInstancedBounds(fileInstanced);
 
             fileMembraneInstanced.count = nextFiles.length;
             fileMembraneInstanced.instanceMatrix.needsUpdate = true;
             if (fileMembraneInstanced.instanceColor) fileMembraneInstanced.instanceColor.needsUpdate = true;
+            refreshInstancedBounds(fileMembraneInstanced);
 
             // Populate visible function organelles (InstancedMesh)
             /** @type {any[]} */
@@ -2993,6 +3161,8 @@
                     nextFns.push(fn);
                 }
             } else if (activeInside && insideModuleId) {
+                // At Module level, show compact preview nuclei inside each file cell so file interiors look alive
+                // without crowding or stealing file clicks (pickAtPointer prioritizes file cells at Module level!).
                 const visibleFileIds = new Set(nextFiles.map(function (f) { return f.id; }));
                 const modFns = idx.functionsByModule.get(insideModuleId) || [];
                 for (let fni = 0; fni < modFns.length && nextFns.length < MAX_FUNCTIONS; fni++) {
@@ -3012,6 +3182,9 @@
                             const fnDiff = revisionDiffIdx.byFunctionId.get(fn.id);
                             if (fnDiff && fnDiff.status === 'unchanged') return;
                         }
+                        if (layerFiltered && !baseLayerVisibility.moduleActive[fn.moduleId]) {
+                            return;
+                        }
                         if (layerVisibility.isFiltered && !layerVisibility.moduleActive[fn.moduleId] && fn.moduleId !== selModId) {
                             return;
                         }
@@ -3025,6 +3198,22 @@
                 let tfFn;
                 if (activeInside && (drillLevel === 'file' || drillLevel === 'function') && fileInteriorFnTransforms.has(fn.id)) {
                     tfFn = fileInteriorFnTransforms.get(fn.id);
+                } else if (activeInside && drillLevel === 'module' && moduleInteriorFileTransforms.has(fn.fileId)) {
+                    const fTf = moduleInteriorFileTransforms.get(fn.fileId);
+                    const fileFns = idx.functionsByFile.get(fn.fileId) || [fn];
+                    const fni = Math.max(0, fileFns.indexOf(fn));
+                    const cnt = Math.max(1, fileFns.length);
+                    const phi = Math.acos(1 - (2 * (fni + 0.5)) / cnt);
+                    const th = Math.PI * (1 + Math.sqrt(5)) * fni;
+                    const rr = (fTf ? fTf.radius : 0.6) * 0.42;
+                    tfFn = {
+                        position: {
+                            x: (fTf ? fTf.position.x : 0) + Math.sin(phi) * Math.cos(th) * rr,
+                            y: (fTf ? fTf.position.y : 0) + Math.cos(phi) * rr,
+                            z: (fTf ? fTf.position.z : 0) + Math.sin(phi) * Math.sin(th) * rr
+                        },
+                        radius: Math.max(0.09, Math.min(0.24, (fTf ? fTf.radius : 0.6) * 0.24))
+                    };
                 } else {
                     const rawTfFn = M.resolveNodeTransform(fn, 'function', model, layout, idx);
                     tfFn = (activeInside && insideCenter)
@@ -3049,6 +3238,7 @@
             fnInstanced.count = nextFns.length;
             fnInstanced.instanceMatrix.needsUpdate = true;
             if (fnInstanced.instanceColor) fnInstanced.instanceColor.needsUpdate = true;
+            refreshInstancedBounds(fnInstanced);
 
             // Expand file-to-file vessels for Inside Module view, peeled module, or closely approached organs
             clearGroup(fileVesselGroup, false);
@@ -3065,14 +3255,17 @@
                         if (srcF.moduleId !== insideModuleId || dstF.moduleId !== insideModuleId) return;
                         if (revisionDiff && diffChangedOnly && (!visibleFileIdSet.has(srcF.id) || !visibleFileIdSet.has(dstF.id))) return;
                     } else {
+                        if (layerFiltered && (!baseLayerVisibility.moduleActive[srcF.moduleId] || !baseLayerVisibility.moduleActive[dstF.moduleId])) return;
                         const forcedByPeel = isPeel && selModId && srcF.moduleId === selModId && dstF.moduleId === selModId;
                         if (!lod.showFileDepIds.has(dep.id) && !forcedByPeel) return;
                         if (revisionDiff && diffChangedOnly && (!visibleFileIdSet.has(srcF.id) || !visibleFileIdSet.has(dstF.id))) return;
                     }
-                    const rawA = M.resolveNodeTransform(srcF, 'file', model, layout, idx);
-                    const rawB = M.resolveNodeTransform(dstF, 'file', model, layout, idx);
-                    const tfA = (activeInside && insideCenter) ? M.expandInteriorTransform(rawA, insideCenter, 1.40, 1.32) : rawA;
-                    const tfB = (activeInside && insideCenter) ? M.expandInteriorTransform(rawB, insideCenter, 1.40, 1.32) : rawB;
+                    const tfA = (activeInside && drillLevel === 'module' && moduleInteriorFileTransforms.has(srcF.id))
+                        ? moduleInteriorFileTransforms.get(srcF.id)
+                        : ((activeInside && insideCenter) ? M.expandInteriorTransform(M.resolveNodeTransform(srcF, 'file', model, layout, idx), insideCenter, 1.40, 1.32) : M.resolveNodeTransform(srcF, 'file', model, layout, idx));
+                    const tfB = (activeInside && drillLevel === 'module' && moduleInteriorFileTransforms.has(dstF.id))
+                        ? moduleInteriorFileTransforms.get(dstF.id)
+                        : ((activeInside && insideCenter) ? M.expandInteriorTransform(M.resolveNodeTransform(dstF, 'file', model, layout, idx), insideCenter, 1.40, 1.32) : M.resolveNodeTransform(dstF, 'file', model, layout, idx));
                     const curve = buildOrganicCurve(THREE, tfA.position, tfB.position, dep.id, 0.25, false);
                     const isInf = dep.confidence === 'inferred';
                     /** @type {any} */ let obj;
@@ -3216,8 +3409,21 @@
             }
 
             packetsToRender.forEach(function (pkt) {
-                // Respect active Atlas Layer when not explicitly stimulated, on a single flow, or spotlighting a selected channel
-                if (!isBoosted && !pkt.isChannelSpotlight && layerVisibility.isFiltered) {
+                // Respect active layer filters — allow packets on active & dangling connections, skip hidden ones (DEC-022)
+                if (!pkt.isChannelSpotlight && baseLayerVisibility && baseLayerVisibility.layerFiltered) {
+                    if (pkt.isBoundary && pkt.exchangeId) {
+                        const modId = pkt.boundaryDirection === 'inbound' ? pkt.toModuleId : pkt.fromModuleId;
+                        const exOn = Boolean(baseLayerVisibility.exchangeActive[pkt.exchangeId]);
+                        const modOn = Boolean(modId && baseLayerVisibility.moduleActive[modId]);
+                        if (!exOn && !modOn) return;
+                    } else if (!pkt.isBoundary && pkt.vesselId && !baseLayerVisibility.vesselActive[pkt.vesselId]) {
+                        return;
+                    } else if (!pkt.isBoundary && !pkt.vesselId) {
+                        const srcOn = Boolean(pkt.fromModuleId && baseLayerVisibility.moduleActive[pkt.fromModuleId]);
+                        const dstOn = Boolean(pkt.toModuleId && baseLayerVisibility.moduleActive[pkt.toModuleId]);
+                        if (!srcOn && !dstOn) return;
+                    }
+                } else if (!isBoosted && !pkt.isChannelSpotlight && layerVisibility.isFiltered) {
                     if (pkt.isBoundary && pkt.exchangeId && !layerVisibility.exchangeActive[pkt.exchangeId]) return;
                     if (!pkt.isBoundary && pkt.vesselId && !layerVisibility.vesselActive[pkt.vesselId]) return;
                 }
@@ -3643,16 +3849,19 @@
                 u.uDim.value += (targetDim - u.uDim.value) * lerpRate;
             });
 
-            // Subtle excitation tinting on visible instanced file cells and function organelles
+            // Subtle excitation & hover tinting on visible instanced file cells and function organelles
             if (activeFileList.length > 0 && fileInstanced.instanceColor) {
                 for (let i = 0; i < activeFileList.length; i++) {
                     const file = activeFileList[i];
                     const isSelFile = selection && selection.kind === 'file' && selection.id === file.id;
+                    const isHovFile = hoveredHitKey === ('file:' + file.id);
                     const hSingle = playbackState && playbackState.targetHighlights['file:' + file.id];
                     const hA = comparisonState && comparisonState.runA.targetHighlights['file:' + file.id];
                     const hB = comparisonState && comparisonState.runB.targetHighlights['file:' + file.id];
                     if (isSelFile) {
                         tmpColor.set('#ffffff');
+                    } else if (isHovFile) {
+                        tmpColor.set(dark ? '#d6fff8' : '#065f5b');
                     } else if (revisionDiff) {
                         const fDiff = revisionDiffIdx.byFileId.get(file.id) || revisionDiffIdx.byFilePath.get(file.filePath);
                         if (fDiff && (fDiff.status === 'added' || fDiff.status === 'modified')) {
@@ -3681,11 +3890,14 @@
                 for (let j = 0; j < activeFnList.length; j++) {
                     const fn = activeFnList[j];
                     const isSelFn = selection && selection.kind === 'function' && selection.id === fn.id;
+                    const isHovFn = hoveredHitKey === ('function:' + fn.id);
                     const hS = playbackState && playbackState.targetHighlights['function:' + fn.id];
                     const hA = comparisonState && comparisonState.runA.targetHighlights['function:' + fn.id];
                     const hB = comparisonState && comparisonState.runB.targetHighlights['function:' + fn.id];
                     if (isSelFn || (activeInside && drillLevel === 'function' && fn.id === insideFunctionId)) {
                         tmpColor.set('#ffffff');
+                    } else if (isHovFn) {
+                        tmpColor.set(dark ? '#d6fff8' : '#065f5b');
                     } else if (revisionDiff) {
                         const fnDiff = revisionDiffIdx.byFunctionId.get(fn.id);
                         if (fnDiff && (fnDiff.status === 'added' || fnDiff.status === 'modified')) {
@@ -3778,9 +3990,8 @@
                     const selFileId = selection && selection.kind === 'file' ? selection.id : (selection && selection.kind === 'function' && selection.item ? selection.item.fileId : null);
                     const selFnId = selection && selection.kind === 'function' ? selection.id : null;
 
-                    activeFileList.slice(0, 42).forEach(function (file) {
-                        const rawTf = M.resolveNodeTransform(file, 'file', model, layout, idx);
-                        const tf = M.expandInteriorTransform(rawTf, modCenter, 1.40, 1.32);
+                    activeFileList.slice(0, 48).forEach(function (file) {
+                        const tf = moduleInteriorFileTransforms.get(file.id) || M.expandInteriorTransform(M.resolveNodeTransform(file, 'file', model, layout, idx), modCenter, 1.40, 1.32);
                         const isSelF = selFileId === file.id;
                         const fDiff = revisionDiff ? (revisionDiffIdx.byFileId.get(file.id) || revisionDiffIdx.byFilePath.get(file.filePath)) : null;
                         if (fDiff && (fDiff.status === 'added' || fDiff.status === 'modified')) {
@@ -3802,10 +4013,27 @@
                     });
 
                     if (selFileId) {
-                        const fileFns = (idx.functionsByFile.get(selFileId) || []).slice(0, 18);
-                        fileFns.forEach(function (fn) {
-                            const rawFn = M.resolveNodeTransform(fn, 'function', model, layout, idx);
-                            const tfFn = M.expandInteriorTransform(rawFn, modCenter, 1.40, 1.38);
+                        const parentFileTf = moduleInteriorFileTransforms.get(selFileId);
+                        const fileFns = (idx.functionsByFile.get(selFileId) || []).slice(0, 12);
+                        fileFns.forEach(function (fn, fni) {
+                            let tfFn;
+                            if (parentFileTf) {
+                                const cnt = Math.max(1, fileFns.length);
+                                const phi = Math.acos(1 - (2 * (fni + 0.5)) / cnt);
+                                const th = Math.PI * (1 + Math.sqrt(5)) * fni;
+                                const rr = parentFileTf.radius * 0.42;
+                                tfFn = {
+                                    position: {
+                                        x: parentFileTf.position.x + Math.sin(phi) * Math.cos(th) * rr,
+                                        y: parentFileTf.position.y + Math.cos(phi) * rr,
+                                        z: parentFileTf.position.z + Math.sin(phi) * Math.sin(th) * rr
+                                    },
+                                    radius: Math.max(0.14, parentFileTf.radius * 0.25)
+                                };
+                            } else {
+                                const rawFn = M.resolveNodeTransform(fn, 'function', model, layout, idx);
+                                tfFn = M.expandInteriorTransform(rawFn, modCenter, 1.40, 1.38);
+                            }
                             const isSelFn = selFnId === fn.id;
                             placeLabel(
                                 (fn.isEntryPoint ? '◎ ' : 'ƒ ') + fn.name,
@@ -3868,9 +4096,12 @@
                     placeLabel(dirGlyph + ex.peerName + fmtPart, { x: entry.pos.x, y: entry.pos.y + 1.9, z: entry.pos.z }, cls, ps.color);
                 });
 
-                // 2. Organ labels (skip ghosted organs when an Atlas Layer or Changed-Only diff filter is active!)
-                const mods = (model.modules || []).slice(0, 48);
-                mods.forEach(function (mod) {
+                // 2. Organ labels (filter visible modules BEFORE slicing so filtered layers never drop labels!)
+                const visibleMods = (model.modules || []).filter(function (mod) {
+                    const entry = organMeshes.get(mod.id);
+                    return Boolean(entry && entry.mesh.visible);
+                }).slice(0, 48);
+                visibleMods.forEach(function (mod) {
                     const entry = organMeshes.get(mod.id);
                     if (!entry || !entry.mesh.visible) return;
                     const mDiff = revisionDiff ? revisionDiffIdx.byModuleId.get(mod.id) : null;
@@ -3891,19 +4122,22 @@
                     }
                 });
 
-                // 3. Selected organ's file cells (up to 24 when shell peeled, 16 normally)
-                if (selModId) {
-                    const maxFileLabels = shellMode === 'peel' ? 24 : 16;
-                    const files = (idx.filesByModule.get(selModId) || []).slice(0, maxFileLabels);
-                    const selFileId = selection && selection.kind === 'file' ? selection.id : null;
-                    files.forEach(function (file) {
-                        const tf = M.resolveNodeTransform(file, 'file', model, layout, idx);
-                        placeLabel(
-                            file.name,
-                            { x: tf.position.x, y: tf.position.y + tf.radius * 1.15, z: tf.position.z },
-                            'is-cell' + (selFileId === file.id ? ' is-selected' : '')
-                        );
-                    });
+                // 3. Selected organ's file cells (only if that organ itself is currently visible)
+                const selModEntry = selModId ? organMeshes.get(selModId) : null;
+                if (selModId && (!selModEntry || selModEntry.mesh.visible || shellMode === 'peel')) {
+                    if (!baseLayerVisibility || !baseLayerVisibility.layerFiltered || baseLayerVisibility.moduleActive[selModId]) {
+                        const maxFileLabels = shellMode === 'peel' ? 24 : 16;
+                        const files = (idx.filesByModule.get(selModId) || []).slice(0, maxFileLabels);
+                        const selFileId = selection && selection.kind === 'file' ? selection.id : null;
+                        files.forEach(function (file) {
+                            const tf = M.resolveNodeTransform(file, 'file', model, layout, idx);
+                            placeLabel(
+                                file.name,
+                                { x: tf.position.x, y: tf.position.y + tf.radius * 1.15, z: tf.position.z },
+                                'is-cell' + (selFileId === file.id ? ' is-selected' : '')
+                            );
+                        });
+                    }
                 }
             }
 
@@ -3923,6 +4157,7 @@
             if (securityGroup.visible && securityGateObjects.size) {
                 const selGateId = selection && selection.kind === 'securityBoundary' ? selection.id : null;
                 securityGateObjects.forEach(function (entry, exId) {
+                    if (entry.ringMesh && !entry.ringMesh.visible) return;
                     const meta = M.SECURITY_STATUS_META[entry.status] || M.SECURITY_STATUS_META.partial;
                     const col = dark ? meta.colorDark : meta.colorLight;
                     const nCtrl = (entry.assessment.controlIds || []).length;
@@ -3991,10 +4226,13 @@
             }
             // 1b. Security Boundary Shield Gates (when Security layer is active, DEC-019)
             if (securityGroup.visible && securityPickables.length) {
-                const secHits = raycaster.intersectObjects(securityPickables, false);
-                if (secHits.length) {
-                    const su = secHits[0].object.userData;
-                    return { kind: 'securityBoundary', id: su.id, item: su.item };
+                const visSec = securityPickables.filter(function (c) { return c.visible; });
+                if (visSec.length) {
+                    const secHits = raycaster.intersectObjects(visSec, false);
+                    if (secHits.length) {
+                        const su = secHits[0].object.userData;
+                        return { kind: 'securityBoundary', id: su.id, item: su.item };
+                    }
                 }
             }
             // 1c. Removed-module Crimson Ghosts during Revision Diff (DEC-020)
@@ -4020,12 +4258,15 @@
                     return { kind: idu.hitKind, id: idu.id, item: idu.item };
                 }
             }
-            // 2. External world exchange nodes & boundary ingestion/secretion streams
+            // 2. External world exchange nodes & visible boundary ingestion/secretion streams
             if (externalGroup.visible && externalPickables.length) {
-                const exHits = raycaster.intersectObjects(externalPickables, false);
-                if (exHits.length) {
-                    const exU = exHits[0].object.userData;
-                    return { kind: 'externalExchange', id: exU.id, item: exU.item };
+                const visExt = externalPickables.filter(function (c) { return c.visible; });
+                if (visExt.length) {
+                    const exHits = raycaster.intersectObjects(visExt, false);
+                    if (exHits.length) {
+                        const exU = exHits[0].object.userData;
+                        return { kind: 'externalExchange', id: exU.id, item: exU.item };
+                    }
                 }
             }
             // 3. Membrane entry ports (ignore passive vessel pores so vessel/organ clicks win)
@@ -4043,20 +4284,46 @@
                     }
                 }
             }
-            // 4. Function organelles (when revealed inside selected/close/peeled/inside organ)
-            if (fnInstanced.visible && fnInstanced.count > 0) {
-                const fnHits = raycaster.intersectObject(fnInstanced, false);
-                if (fnHits.length && typeof fnHits[0].instanceId === 'number') {
-                    const fn = activeFnList[fnHits[0].instanceId];
-                    if (fn) return { kind: 'function', id: fn.id, item: fn };
+            // 4 & 5. Inside Module level: prioritize File cells (both core & translucent membrane!) so inner function dots
+            // never hijack File selection/drill-down; at File/Function level (or Peel/Shell), prioritize Function organelles (DEC-022).
+            if (activeInside && drillLevel === 'module') {
+                if (fileInstanced.visible && fileInstanced.count > 0) {
+                    const fHitsM = raycaster.intersectObject(fileInstanced, false);
+                    if (fHitsM.length && typeof fHitsM[0].instanceId === 'number') {
+                        const fileM = activeFileList[fHitsM[0].instanceId];
+                        if (fileM) return { kind: 'file', id: fileM.id, item: fileM };
+                    }
                 }
-            }
-            // 5. File cells
-            if (fileInstanced.visible && fileInstanced.count > 0) {
-                const fHits = raycaster.intersectObject(fileInstanced, false);
-                if (fHits.length && typeof fHits[0].instanceId === 'number') {
-                    const file = activeFileList[fHits[0].instanceId];
-                    if (file) return { kind: 'file', id: file.id, item: file };
+                if (fileMembraneInstanced.visible && fileMembraneInstanced.count > 0) {
+                    const fmHits = raycaster.intersectObject(fileMembraneInstanced, false);
+                    if (fmHits.length && typeof fmHits[0].instanceId === 'number') {
+                        const fileMem = activeFileList[fmHits[0].instanceId];
+                        if (fileMem) return { kind: 'file', id: fileMem.id, item: fileMem };
+                    }
+                }
+            } else {
+                // Function organelles (when inside a File/Function or revealed in Peel/Shell)
+                if (fnInstanced.visible && fnInstanced.count > 0) {
+                    const fnHits = raycaster.intersectObject(fnInstanced, false);
+                    if (fnHits.length && typeof fnHits[0].instanceId === 'number') {
+                        const fn = activeFnList[fnHits[0].instanceId];
+                        if (fn) return { kind: 'function', id: fn.id, item: fn };
+                    }
+                }
+                // File cells (core or outer membrane)
+                if (fileInstanced.visible && fileInstanced.count > 0) {
+                    const fHits = raycaster.intersectObject(fileInstanced, false);
+                    if (fHits.length && typeof fHits[0].instanceId === 'number') {
+                        const file = activeFileList[fHits[0].instanceId];
+                        if (file) return { kind: 'file', id: file.id, item: file };
+                    }
+                }
+                if (fileMembraneInstanced.visible && fileMembraneInstanced.count > 0) {
+                    const fmHits2 = raycaster.intersectObject(fileMembraneInstanced, false);
+                    if (fmHits2.length && typeof fmHits2[0].instanceId === 'number') {
+                        const file2 = activeFileList[fmHits2[0].instanceId];
+                        if (file2) return { kind: 'file', id: file2.id, item: file2 };
+                    }
                 }
             }
             // 6. Expanded file-to-file vessels
@@ -4154,16 +4421,20 @@
             if (!idx) return;
             const hit = pickAtPointer(ev);
             if (!hit) return;
+            // In System overview, double-clicking a module's newly-revealed interior file/function steps cleanly
+            // into that Module level first (System -> Module -> File -> Function -> Source, DEC-022).
+            let drillHit = hit;
+            if (!isInsideModeActive() && (hit.kind === 'file' || hit.kind === 'function') && hit.item && hit.item.moduleId) {
+                const parentMod = idx.modulesById.get(hit.item.moduleId);
+                if (parentMod) drillHit = { kind: 'module', id: parentMod.id, item: parentMod };
+            }
             if (callbacks.onDrillDeeper) {
-                callbacks.onDrillDeeper(hit);
+                callbacks.onDrillDeeper(drillHit);
                 return;
             }
             if (!callbacks.onEnterInside) return;
-            if (hit.kind === 'module' && hit.id) {
-                callbacks.onEnterInside(hit.id, hit.item);
-            } else if ((hit.kind === 'file' || hit.kind === 'function') && hit.item && hit.item.moduleId && !isInsideModeActive()) {
-                const parentMod = idx.modulesById.get(hit.item.moduleId);
-                if (parentMod) callbacks.onEnterInside(parentMod.id, parentMod);
+            if (drillHit.kind === 'module' && drillHit.id) {
+                callbacks.onEnterInside(drillHit.id, drillHit.item);
             }
         });
 
@@ -4179,69 +4450,104 @@
         /** @param {number} n */
         function round3(n) { return Math.round(n * 1000) / 1000; }
 
-        function fitCamera() {
+        /**
+         * Compute tight framing bounds for currently visible elements (filtered layers or full organism)
+         * and either ease smoothly or snap the camera so the visible region fills the viewport (DEC-022).
+         * @param {boolean=} animated
+         */
+        function focusVisibleRegion(animated) {
             if (!model) return;
-            if (isInsideModeActive()) {
-                focusDrillTarget();
-                return;
+            const layerFiltered = Boolean(baseLayerVisibility && baseLayerVisibility.layerFiltered);
+            const diffFiltered = Boolean(revisionDiff && diffChangedOnly);
+
+            let minX = Infinity, maxX = -Infinity;
+            let minY = Infinity, maxY = -Infinity;
+            let minZ = Infinity, maxZ = -Infinity;
+            let found = 0;
+
+            function includeBox(x, y, z, rx, ry, rz) {
+                if (x - rx < minX) minX = x - rx;
+                if (x + rx > maxX) maxX = x + rx;
+                if (y - ry < minY) minY = y - ry;
+                if (y + ry > maxY) maxY = y + ry;
+                if (z - rz < minZ) minZ = z - rz;
+                if (z + rz > maxZ) maxZ = z + rz;
+                found += 1;
             }
-            cancelCameraEase();
-            const bodyBounds = resolveBodyBounds(model, layout, idx);
-            let minX = bodyBounds.center.x - bodyBounds.radii.x;
-            let maxX = bodyBounds.center.x + bodyBounds.radii.x;
-            let minY = bodyBounds.center.y - bodyBounds.radii.y;
-            let maxY = bodyBounds.center.y + bodyBounds.radii.y;
-            let minZ = bodyBounds.center.z - bodyBounds.radii.z;
-            let maxZ = bodyBounds.center.z + bodyBounds.radii.z;
+
+            if (!layerFiltered && !diffFiltered) {
+                const bodyBounds = resolveBodyBounds(model, layout, idx);
+                includeBox(bodyBounds.center.x, bodyBounds.center.y, bodyBounds.center.z, bodyBounds.radii.x, bodyBounds.radii.y, bodyBounds.radii.z);
+            }
 
             organMeshes.forEach(function (entry) {
+                if (!entry.mesh.visible) return;
                 const p = entry.tf.position;
-                const r = (entry.tf.radius || 2.5) + 1.4;
-                if (p.x - r < minX) minX = p.x - r;
-                if (p.x + r > maxX) maxX = p.x + r;
-                if (p.y - r < minY) minY = p.y - r;
-                if (p.y + r > maxY) maxY = p.y + r;
-                if (p.z - r < minZ) minZ = p.z - r;
-                if (p.z + r > maxZ) maxZ = p.z + r;
+                const r = (entry.tf.radius || 2.5) + 1.5;
+                includeBox(p.x, p.y, p.z, r, r, r);
             });
             exchangeObjects.forEach(function (entry) {
+                if (!entry.nodeMesh || !entry.nodeMesh.visible) return;
                 const p = entry.pos;
-                const padX = 5.2; // Room for outer node + floating peer/format badge
-                const padY = 3.8;
-                const padZ = 2.5;
-                if (p.x - padX < minX) minX = p.x - padX;
-                if (p.x + padX > maxX) maxX = p.x + padX;
-                if (p.y - padY < minY) minY = p.y - padY;
-                if (p.y + padY > maxY) maxY = p.y + padY;
-                if (p.z - padZ < minZ) minZ = p.z - padZ;
-                if (p.z + padZ > maxZ) maxZ = p.z + padZ;
+                includeBox(p.x, p.y, p.z, 4.8, 3.6, 2.4);
             });
+            if (diffGhostGroup.visible) {
+                diffGhostObjects.forEach(function (entry) {
+                    includeBox(entry.pos.x, entry.pos.y, entry.pos.z, entry.radius + 1.4, entry.radius + 1.4, entry.radius + 1.4);
+                });
+            }
+            if (found === 0 && securityGroup.visible) {
+                securityGateObjects.forEach(function (entry) {
+                    if (entry.ringMesh && !entry.ringMesh.visible) return;
+                    includeBox(entry.pos.x, entry.pos.y, entry.pos.z, 2.8, 2.8, 2.4);
+                });
+            }
+            if (found === 0) {
+                const fallbackBounds = resolveBodyBounds(model, layout, idx);
+                includeBox(fallbackBounds.center.x, fallbackBounds.center.y, fallbackBounds.center.z, fallbackBounds.radii.x, fallbackBounds.radii.y, fallbackBounds.radii.z);
+            }
 
             const cx = (minX + maxX) * 0.5;
             const cy = (minY + maxY) * 0.5;
             const cz = (minZ + maxZ) * 0.5;
-            const halfX = Math.max(6, (maxX - minX) * 0.5);
-            const halfY = Math.max(6, (maxY - minY) * 0.5);
-            const halfZ = Math.max(4, (maxZ - minZ) * 0.5);
+            const halfX = Math.max(4.5, (maxX - minX) * 0.5);
+            const halfY = Math.max(4.5, (maxY - minY) * 0.5);
+            const halfZ = Math.max(3.5, (maxZ - minZ) * 0.5);
 
             const vFov = (camera.fov * Math.PI) / 180;
             const aspect = Math.max(0.45, camera.aspect || 1.35);
             const hFov = 2 * Math.atan(Math.tan(vFov * 0.5) * aspect);
             const distV = (halfY + halfZ * 0.35) / Math.tan(vFov * 0.5);
             const distH = (halfX + halfZ * 0.35) / Math.tan(hFov * 0.5);
-            const dist = Math.max(18, Math.max(distV, distH) * 1.15);
+            const padMult = (layerFiltered || diffFiltered) ? 1.26 : 1.15;
+            const dist = Math.max(14, Math.max(distV, distH) * padMult);
 
-            suppressCameraNotify = true;
-            controls.target.set(cx, cy, cz);
-            // Gentle elevated framing so both internal core and wide left/right external nodes fit comfortably
-            camera.position.set(
-                cx + dist * 0.14,
-                cy + dist * 0.16,
-                cz + dist * 0.98
-            );
-            controls.update();
-            suppressCameraNotify = false;
-            updateLOD(true);
+            const goalX = cx + dist * 0.14;
+            const goalY = cy + dist * 0.16;
+            const goalZ = cz + dist * 0.98;
+
+            if (animated) {
+                cameraEase.goalTarget.set(cx, cy, cz);
+                cameraEase.goalPos.set(goalX, goalY, goalZ);
+                cameraEase.active = true;
+            } else {
+                cancelCameraEase();
+                suppressCameraNotify = true;
+                controls.target.set(cx, cy, cz);
+                camera.position.set(goalX, goalY, goalZ);
+                controls.update();
+                suppressCameraNotify = false;
+                updateLOD(true);
+            }
+        }
+
+        function fitCamera() {
+            if (!model) return;
+            if (isInsideModeActive()) {
+                focusDrillTarget();
+                return;
+            }
+            focusVisibleRegion(false);
         }
 
         /**
@@ -4423,11 +4729,16 @@
             if (!fileId || !model || !idx) return;
             const file = idx.filesById.get(fileId);
             if (!file) return;
-            let tf = M.resolveNodeTransform(file, 'file', model, layout, idx);
-            if (isInsideModeActive() && insideModuleId && file.moduleId === insideModuleId) {
-                const modEntry = organMeshes.get(insideModuleId);
-                if (modEntry) {
-                    tf = M.expandInteriorTransform(tf, modEntry.tf.position, 1.38, 1.28);
+            let tf;
+            if (isInsideModeActive() && drillLevel === 'module' && moduleInteriorFileTransforms.has(fileId)) {
+                tf = moduleInteriorFileTransforms.get(fileId);
+            } else {
+                tf = M.resolveNodeTransform(file, 'file', model, layout, idx);
+                if (isInsideModeActive() && insideModuleId && file.moduleId === insideModuleId) {
+                    const modEntry = organMeshes.get(insideModuleId);
+                    if (modEntry) {
+                        tf = M.expandInteriorTransform(tf, modEntry.tf.position, 1.38, 1.28);
+                    }
                 }
             }
             if (tf && tf.position) easeFocusTo(tf.position, Math.max(2.2, (tf.radius || 1) * 1.45));
@@ -4522,12 +4833,15 @@
                 labelsVisible = Boolean(vis);
                 updateProjectedLabels();
             },
-            setAtlasLayer: function (layer) {
-                activeLayer = String(layer || 'all');
+            setAtlasLayer: function (layer, opts) {
+                activeLayer = layer || 'all';
                 recomputeVisibility();
                 applyLayerEmphasisToStaticMeshes();
                 updateLOD(true);
                 updateProjectedLabels();
+                if ((!opts || opts.autoZoom !== false) && !isInsideModeActive()) {
+                    focusVisibleRegion(true);
+                }
             },
             setNeighborFocus: function (focusSpec) {
                 neighborFocus = focusSpec || null;

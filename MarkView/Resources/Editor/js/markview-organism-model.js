@@ -148,14 +148,14 @@
             label: 'Interface',
             organLabel: 'UI, Views & API Entry',
             membraneStyle: 'dermal',
-            membraneDark: '#38e8d8',
-            coreDark: '#0b4750',
-            rimDark: '#96fff4',
-            membraneLight: '#0c988b',
-            coreLight: '#c7f4ef',
-            rimLight: '#066d64',
-            accentDark: '#7cfcf0',
-            accentLight: '#077d72',
+            membraneDark: '#3b82f6',
+            coreDark: '#102a5c',
+            rimDark: '#93c5fd',
+            membraneLight: '#2563eb',
+            coreLight: '#dbeafe',
+            rimLight: '#1e40af',
+            accentDark: '#60a5fa',
+            accentLight: '#1d4ed8',
             icon: '◎'
         },
         nervous: {
@@ -164,14 +164,14 @@
             label: 'Core Logic',
             organLabel: 'Orchestration & Domain Rules',
             membraneStyle: 'neural',
-            membraneDark: '#8b7cff',
-            coreDark: '#231b5c',
-            rimDark: '#cbc3ff',
-            membraneLight: '#5a48d6',
-            coreLight: '#ddd9fc',
-            rimLight: '#3a28a6',
-            accentDark: '#b8adff',
-            accentLight: '#4936b8',
+            membraneDark: '#a855f7',
+            coreDark: '#331459',
+            rimDark: '#e9d5ff',
+            membraneLight: '#7c3aed',
+            coreLight: '#ede9fe',
+            rimLight: '#5b21b6',
+            accentDark: '#c084fc',
+            accentLight: '#6d28d9',
             icon: '✦'
         },
         circulatory: {
@@ -180,14 +180,14 @@
             label: 'Transport',
             organLabel: 'Bridges, HTTP, gRPC & Messaging',
             membraneStyle: 'vascular',
-            membraneDark: '#ff4d7d',
-            coreDark: '#5b1328',
-            rimDark: '#ffa6be',
-            membraneLight: '#d12655',
-            coreLight: '#fad1dd',
-            rimLight: '#991439',
-            accentDark: '#ff7fa1',
-            accentLight: '#b81a46',
+            membraneDark: '#f43f8e',
+            coreDark: '#5c1031',
+            rimDark: '#fda4cf',
+            membraneLight: '#db2777',
+            coreLight: '#fce7f3',
+            rimLight: '#9d174d',
+            accentDark: '#fb7185',
+            accentLight: '#be185d',
             icon: '⇄'
         },
         digestive: {
@@ -196,14 +196,14 @@
             label: 'Data',
             organLabel: 'Databases, Storage & Persistence',
             membraneStyle: 'visceral',
-            membraneDark: '#f5a623',
-            coreDark: '#57360c',
-            rimDark: '#ffd98c',
-            membraneLight: '#c27a08',
-            coreLight: '#fae4bd',
-            rimLight: '#8a5304',
-            accentDark: '#ffc862',
-            accentLight: '#a66605',
+            membraneDark: '#facc15',
+            coreDark: '#574105',
+            rimDark: '#fef08a',
+            membraneLight: '#ca8a04',
+            coreLight: '#fef9c3',
+            rimLight: '#854d0e',
+            accentDark: '#fde047',
+            accentLight: '#a16207',
             icon: '⬡'
         },
         skeletal: {
@@ -212,14 +212,14 @@
             label: 'Foundation',
             organLabel: 'Shared Types, Contracts & Utilities',
             membraneStyle: 'cartilage',
-            membraneDark: '#9fb8d4',
-            coreDark: '#243447',
-            rimDark: '#dfeeff',
-            membraneLight: '#577394',
-            coreLight: '#dce6f2',
-            rimLight: '#354d6b',
-            accentDark: '#c5daf2',
-            accentLight: '#425e7d',
+            membraneDark: '#94a3b8',
+            coreDark: '#273242',
+            rimDark: '#e2e8f0',
+            membraneLight: '#64748b',
+            coreLight: '#e2e8f0',
+            rimLight: '#334155',
+            accentDark: '#cbd5e1',
+            accentLight: '#475569',
             icon: '❖'
         },
         muscular: {
@@ -228,14 +228,14 @@
             label: 'Runtime',
             organLabel: 'Workers, CLI, Subprocesses & Adapters',
             membraneStyle: 'striated',
-            membraneDark: '#2dd4a0',
-            coreDark: '#104839',
-            rimDark: '#ff7b54',
-            membraneLight: '#15946c',
-            coreLight: '#c6f0e2',
-            rimLight: '#c74d28',
-            accentDark: '#ff7b54',
-            accentLight: '#c74d28',
+            membraneDark: '#ff6b2b',
+            coreDark: '#5c2008',
+            rimDark: '#ffb48f',
+            membraneLight: '#ea580c',
+            coreLight: '#ffedd5',
+            rimLight: '#9a3412',
+            accentDark: '#fb923c',
+            accentLight: '#c2410c',
             icon: '⚡'
         }
     };
@@ -378,21 +378,94 @@
     };
 
     /**
-     * Primary Architecture Layers for one-click system isolation (DEC-016).
-     * Uses domain-native engineering names instead of biological terminology.
+     * Primary Architecture Layer filters (DEC-016, DEC-022).
+     * Each of the 8 filterable layers uses an unmistakable, distinct hue family across dark and light themes:
+     * Blue (Interface), Purple (Core Logic), Hot Pink (Transport), Golden Yellow (Data),
+     * Flame Orange (Runtime), Cool Silver-Slate (Foundation), Electric Cyan (External I/O), Emerald Green (Security).
      * @type {Array<{ id: string, label: string, colorDark: string, colorLight: string }>}
      */
     const ATLAS_LAYERS = [
-        { id: 'all', label: 'All', colorDark: '#5efce8', colorLight: '#0b8f82' },
-        { id: 'interface', label: 'Interface', colorDark: '#38e8d8', colorLight: '#0c988b' },
-        { id: 'core', label: 'Core Logic', colorDark: '#8b7cff', colorLight: '#5a48d6' },
-        { id: 'transport', label: 'Transport', colorDark: '#ff4d7d', colorLight: '#d12655' },
-        { id: 'data', label: 'Data', colorDark: '#f5a623', colorLight: '#c27a08' },
-        { id: 'runtime', label: 'Runtime', colorDark: '#2ee89a', colorLight: '#0f995f' },
-        { id: 'foundation', label: 'Foundation', colorDark: '#9fb8d4', colorLight: '#577394' },
-        { id: 'external', label: 'External I/O', colorDark: '#7ae8ff', colorLight: '#0c789c' },
-        { id: 'security', label: 'Security', colorDark: '#2ee89a', colorLight: '#0b8a57' }
+        { id: 'all', label: 'All', colorDark: '#e8f1fb', colorLight: '#1e293b' },
+        { id: 'interface', label: 'Interface', colorDark: '#3b82f6', colorLight: '#2563eb' },
+        { id: 'core', label: 'Core Logic', colorDark: '#a855f7', colorLight: '#7c3aed' },
+        { id: 'transport', label: 'Transport', colorDark: '#f43f8e', colorLight: '#db2777' },
+        { id: 'data', label: 'Data', colorDark: '#facc15', colorLight: '#ca8a04' },
+        { id: 'runtime', label: 'Runtime', colorDark: '#ff6b2b', colorLight: '#ea580c' },
+        { id: 'foundation', label: 'Foundation', colorDark: '#94a3b8', colorLight: '#64748b' },
+        { id: 'external', label: 'External I/O', colorDark: '#00e5ff', colorLight: '#0891b2' },
+        { id: 'security', label: 'Security', colorDark: '#22c55e', colorLight: '#16a34a' }
     ];
+
+    /** @type {string[]} */
+    const FILTERABLE_LAYER_IDS = ['interface', 'core', 'transport', 'data', 'runtime', 'foundation', 'external', 'security'];
+    /** @type {string[]} */
+    const MODULE_LAYER_IDS = ['interface', 'core', 'transport', 'data', 'runtime', 'foundation'];
+
+    /**
+     * Normalize any canonical or legacy layer/system identifier into a canonical filterable layer ID.
+     * @param {string|null|undefined} raw
+     * @returns {string}
+     */
+    function normalizeLayerId(raw) {
+        const s = String(raw || '').toLowerCase().trim();
+        switch (s) {
+            case 'all': return 'all';
+            case 'interface':
+            case 'sensory': return 'interface';
+            case 'core':
+            case 'nervous': return 'core';
+            case 'transport':
+            case 'circulatory': return 'transport';
+            case 'data':
+            case 'digestive':
+            case 'nutrient': return 'data';
+            case 'runtime':
+            case 'muscular':
+            case 'lymphatic': return 'runtime';
+            case 'foundation':
+            case 'skeletal': return 'foundation';
+            case 'external': return 'external';
+            case 'security': return 'security';
+            default: return '';
+        }
+    }
+
+    /**
+     * Normalize a single layer string, array, or Set into `{ isAll, enabledSet, enabledList }` (DEC-022).
+     * @param {string|string[]|Set<string>|null|undefined} activeLayerOrSet
+     */
+    function normalizeLayerFilter(activeLayerOrSet) {
+        /** @type {Set<string>} */
+        const enabledSet = new Set();
+        if (!activeLayerOrSet || activeLayerOrSet === 'all') {
+            FILTERABLE_LAYER_IDS.forEach(function (id) { enabledSet.add(id); });
+            return { isAll: true, enabledSet: enabledSet, enabledList: FILTERABLE_LAYER_IDS.slice() };
+        }
+        const items = typeof activeLayerOrSet === 'string'
+            ? [activeLayerOrSet]
+            : (activeLayerOrSet instanceof Set ? Array.from(activeLayerOrSet) : (Array.isArray(activeLayerOrSet) ? activeLayerOrSet : []));
+        let sawAll = false;
+        items.forEach(function (raw) {
+            const id = normalizeLayerId(raw);
+            if (id === 'all') sawAll = true;
+            else if (id) enabledSet.add(id);
+        });
+        const allEnabled = sawAll || enabledSet.size === 0 || FILTERABLE_LAYER_IDS.every(function (id) { return enabledSet.has(id); });
+        if (allEnabled) {
+            FILTERABLE_LAYER_IDS.forEach(function (id) { enabledSet.add(id); });
+            return { isAll: true, enabledSet: enabledSet, enabledList: FILTERABLE_LAYER_IDS.slice() };
+        }
+        return { isAll: false, enabledSet: enabledSet, enabledList: FILTERABLE_LAYER_IDS.filter(function (id) { return enabledSet.has(id); }) };
+    }
+
+    /**
+     * Map an organ's internal system key to its canonical top-bar filter layer ID.
+     * @param {string|null|undefined} system
+     * @returns {string}
+     */
+    function systemToLayerId(system) {
+        return normalizeLayerId(system) || 'core';
+    }
 
     /**
      * Security control categories & boundary protection statuses (DEC-019).
@@ -2154,42 +2227,36 @@
 
     /**
      * Evaluate Architecture Layer visibility & emphasis for every module, channel,
-     * external exchange node, backbone, and outer boundary (DEC-013, DEC-016).
-     * Accepts both domain-native layer IDs (`interface`, `core`, `transport`, `data`,
-     * `runtime`, `foundation`, `external`) and legacy aliases (`sensory`, `nervous`,
-     * `circulatory`, `nutrient`, `digestive`, `lymphatic`, `muscular`, `skeletal`).
-     * Active elements receive emphasis 1.0; dimmed elements receive 0.12 (0.10 for channels).
+     * external exchange node, backbone, and outer boundary (DEC-013, DEC-016, DEC-022).
+     * Accepts either a single layer ID string (canonical or legacy) OR a multi-select Set / Array of layer IDs.
+     * When filtered (subset of layers active):
+     * - Modules outside the enabled layers are marked inactive (`moduleActive=false`, `moduleEmphasis=0`) so the 3D view hides them cleanly.
+     * - Vessels with BOTH endpoints visible stay solid (`vesselActive=true`, `vesselDangling=false`, `vesselEmphasis=1.0`).
+     * - Vessels with ONE visible endpoint and ONE hidden endpoint stay visible as dangling connections radiating outward (`vesselActive=true`, `vesselDangling=true`, `vesselEmphasis=0.78`).
+     * - Vessels between two hidden modules are hidden (`vesselActive=false`, `vesselEmphasis=0`).
+     * - External I/O world nodes show when `external` is enabled (or when `security` is soloed); when `external` is disabled, boundary streams attached to visible modules remain dangling (`exchangeStreamActive=true`).
      * @param {any} model
-     * @param {string|null|undefined} activeLayer
+     * @param {string|string[]|Set<string>|null|undefined} activeLayerOrSet
      */
-    function evaluateLayerVisibility(model, activeLayer) {
-        const rawLayer = String(activeLayer || 'all').toLowerCase().trim() || 'all';
-        /** @type {Record<string, string>} */
-        const aliases = {
-            interface: 'sensory',
-            core: 'nervous',
-            transport: 'circulatory',
-            data: 'nutrient',
-            digestive: 'nutrient',
-            runtime: 'lymphatic',
-            foundation: 'skeletal'
-        };
-        const layer = aliases[rawLayer] || rawLayer;
+    function evaluateLayerVisibility(model, activeLayerOrSet) {
+        const norm = normalizeLayerFilter(activeLayerOrSet);
+        const enabledSet = norm.enabledSet;
         /** @type {Record<string, number>} */ const moduleEmphasis = {};
         /** @type {Record<string, boolean>} */ const moduleActive = {};
         /** @type {Record<string, number>} */ const vesselEmphasis = {};
         /** @type {Record<string, boolean>} */ const vesselActive = {};
+        /** @type {Record<string, boolean>} */ const vesselDangling = {};
         /** @type {Record<string, number>} */ const exchangeEmphasis = {};
         /** @type {Record<string, boolean>} */ const exchangeActive = {};
+        /** @type {Record<string, boolean>} */ const exchangeStreamActive = {};
 
         const modules = (model && model.modules) || [];
         const vessels = (model && model.moduleVessels) || [];
         const anatomy = (model && model.anatomy) || null;
         const organs = (anatomy && anatomy.organs) || {};
         const exchanges = (anatomy && anatomy.externalExchanges) || [];
-        const chMap = anatomyChannelMap(model);
 
-        if (layer === 'all' || !modules.length) {
+        if (norm.isAll || !modules.length) {
             modules.forEach(function (m) {
                 moduleEmphasis[m.id] = 1.0;
                 moduleActive[m.id] = true;
@@ -2197,219 +2264,109 @@
             vessels.forEach(function (v) {
                 vesselEmphasis[v.id] = 1.0;
                 vesselActive[v.id] = true;
+                vesselDangling[v.id] = false;
             });
             exchanges.forEach(function (ex) {
                 exchangeEmphasis[ex.id] = 1.0;
                 exchangeActive[ex.id] = true;
+                exchangeStreamActive[ex.id] = true;
             });
             return {
                 activeLayer: 'all',
+                enabledLayers: FILTERABLE_LAYER_IDS.slice(),
                 isFiltered: false,
+                layerFiltered: false,
+                showSecurityOverlay: false,
                 moduleEmphasis: moduleEmphasis,
                 moduleActive: moduleActive,
                 vesselEmphasis: vesselEmphasis,
                 vesselActive: vesselActive,
+                vesselDangling: vesselDangling,
                 exchangeEmphasis: exchangeEmphasis,
                 exchangeActive: exchangeActive,
+                exchangeStreamActive: exchangeStreamActive,
                 spineEmphasis: 1.0,
                 dermisEmphasis: 1.0
             };
         }
 
-        if (layer === 'security') {
-            const sec = anatomy && anatomy.security;
-            const guardedSet = new Set((sec && sec.guardedModuleIds) || []);
-            const exposedSet = new Set((sec && sec.exposedModuleIds) || []);
-            /** @type {Set<string>} */ const boundaryConnected = new Set();
-            exchanges.forEach(function (ex) {
-                exchangeActive[ex.id] = true;
-                exchangeEmphasis[ex.id] = 1.0;
-                (ex.connectedModuleIds || []).forEach(function (mid) { boundaryConnected.add(mid); });
-            });
-            modules.forEach(function (m) {
-                if (guardedSet.has(m.id) || exposedSet.has(m.id)) {
-                    moduleActive[m.id] = true;
-                    moduleEmphasis[m.id] = 1.0;
-                } else if (boundaryConnected.has(m.id)) {
-                    moduleActive[m.id] = true;
-                    moduleEmphasis[m.id] = 0.80;
-                } else {
-                    moduleActive[m.id] = false;
-                    moduleEmphasis[m.id] = 0.14;
-                }
-            });
-            vessels.forEach(function (v) {
-                const touchesSec = Boolean(moduleActive[v.sourceModuleId] || moduleActive[v.targetModuleId]);
-                vesselActive[v.id] = touchesSec;
-                vesselEmphasis[v.id] = touchesSec ? 0.72 : 0.08;
-            });
-            return {
-                activeLayer: 'security',
-                isFiltered: true,
-                moduleEmphasis: moduleEmphasis,
-                moduleActive: moduleActive,
-                vesselEmphasis: vesselEmphasis,
-                vesselActive: vesselActive,
-                exchangeEmphasis: exchangeEmphasis,
-                exchangeActive: exchangeActive,
-                spineEmphasis: 0.22,
-                dermisEmphasis: 0.92
-            };
-        }
-
-        /** @type {Record<string, { systems: string[], protocols: string[], peerKinds: string[], includeConnectedOrgans: boolean, includeSkeletalNeighbors: boolean }>} */
-        const rules = {
-            nervous: {
-                systems: ['nervous', 'sensory'],
-                protocols: ['inProcess', 'bridge'],
-                peerKinds: ['user', 'browser'],
-                includeConnectedOrgans: false,
-                includeSkeletalNeighbors: false
-            },
-            circulatory: {
-                systems: ['circulatory'],
-                protocols: ['httpRpc', 'grpc', 'bridge'],
-                peerKinds: ['networkClient', 'externalApi'],
-                includeConnectedOrgans: true,
-                includeSkeletalNeighbors: false
-            },
-            lymphatic: {
-                systems: ['muscular'],
-                protocols: ['ipcQueue'],
-                peerKinds: ['subprocess', 'queue', 'mcp'],
-                includeConnectedOrgans: true,
-                includeSkeletalNeighbors: false
-            },
-            nutrient: {
-                systems: ['digestive'],
-                protocols: ['storage'],
-                peerKinds: ['database', 'filesystem'],
-                includeConnectedOrgans: true,
-                includeSkeletalNeighbors: false
-            },
-            skeletal: {
-                systems: ['skeletal'],
-                protocols: [],
-                peerKinds: [],
-                includeConnectedOrgans: false,
-                includeSkeletalNeighbors: true
-            },
-            sensory: {
-                systems: ['sensory'],
-                protocols: ['bridge', 'httpRpc', 'inProcess'],
-                peerKinds: ['user', 'networkClient', 'browser'],
-                includeConnectedOrgans: false,
-                includeSkeletalNeighbors: false
-            },
-            muscular: {
-                systems: ['muscular'],
-                protocols: ['ipcQueue', 'inProcess'],
-                peerKinds: ['subprocess', 'queue', 'externalApi', 'mcp'],
-                includeConnectedOrgans: false,
-                includeSkeletalNeighbors: false
-            },
-            external: {
-                systems: [],
-                protocols: ['httpRpc', 'grpc', 'bridge', 'ipcQueue', 'storage'],
-                peerKinds: ['user', 'networkClient', 'externalApi', 'filesystem', 'database', 'subprocess', 'queue', 'mcp', 'browser'],
-                includeConnectedOrgans: false,
-                includeSkeletalNeighbors: false
-            }
-        };
-
-        const rule = rules[layer] || rules.nervous;
-        const sysSet = new Set(rule.systems);
-        const protoSet = new Set(rule.protocols);
-        const peerSet = new Set(rule.peerKinds);
+        const hasAnyModuleLayer = MODULE_LAYER_IDS.some(function (id) { return enabledSet.has(id); });
+        const externalEnabled = enabledSet.has('external');
+        const securityEnabled = enabledSet.has('security');
+        const foundationEnabled = enabledSet.has('foundation');
 
         /** @type {Set<string>} */ const activeModSet = new Set();
-        /** @type {Set<string>} */ const supportModSet = new Set();
+
+        if (hasAnyModuleLayer) {
+            modules.forEach(function (m) {
+                const oa = organs[m.id];
+                const layerId = systemToLayerId(oa && oa.system);
+                if (enabledSet.has(layerId)) {
+                    activeModSet.add(m.id);
+                }
+            });
+        } else if (securityEnabled) {
+            // Security soloed (or Security + External I/O): show guarded, exposed, and boundary-connected modules
+            const sec = anatomy && anatomy.security;
+            ((sec && sec.guardedModuleIds) || []).forEach(function (id) { activeModSet.add(id); });
+            ((sec && sec.exposedModuleIds) || []).forEach(function (id) { activeModSet.add(id); });
+            exchanges.forEach(function (ex) {
+                (ex.connectedModuleIds || []).forEach(function (id) { activeModSet.add(id); });
+            });
+        }
 
         modules.forEach(function (m) {
-            const oa = organs[m.id];
-            const sys = (oa && oa.system) || 'nervous';
-            if (sysSet.has(sys)) {
-                activeModSet.add(m.id);
-            }
+            const on = activeModSet.has(m.id);
+            moduleActive[m.id] = on;
+            moduleEmphasis[m.id] = on ? 1.0 : 0.0;
         });
 
-        // Evaluate vessels first so layers that highlight protocol-connected organs can promote endpoints.
+        // Keep connections where at least one endpoint is visible — single-endpoint links radiate into space as dangling links!
         vessels.forEach(function (v) {
-            const ch = resolveVesselChannel(v, model, chMap);
-            const proto = (ch && ch.primaryProtocol) || 'inProcess';
-            const detected = (ch && ch.detectedProtocols) || [proto];
-            const protoMatches = protoSet.has(proto) || detected.some(function (p) { return protoSet.has(p); });
-
-            let isActive = false;
-            if (layer === 'skeletal') {
-                isActive = activeModSet.has(v.sourceModuleId) || activeModSet.has(v.targetModuleId);
-                if (isActive) {
-                    if (!activeModSet.has(v.sourceModuleId)) supportModSet.add(v.sourceModuleId);
-                    if (!activeModSet.has(v.targetModuleId)) supportModSet.add(v.targetModuleId);
-                }
-            } else if (layer === 'sensory' || layer === 'muscular') {
-                isActive = protoMatches && (activeModSet.has(v.sourceModuleId) || activeModSet.has(v.targetModuleId));
-            } else if (layer === 'external') {
-                isActive = false;
+            const srcOn = activeModSet.has(v.sourceModuleId);
+            const dstOn = activeModSet.has(v.targetModuleId);
+            if (srcOn && dstOn) {
+                vesselActive[v.id] = true;
+                vesselDangling[v.id] = false;
+                vesselEmphasis[v.id] = 1.0;
+            } else if (srcOn || dstOn) {
+                vesselActive[v.id] = true;
+                vesselDangling[v.id] = true;
+                vesselEmphasis[v.id] = 0.78;
             } else {
-                isActive = protoMatches;
-                if (isActive && rule.includeConnectedOrgans) {
-                    activeModSet.add(v.sourceModuleId);
-                    activeModSet.add(v.targetModuleId);
-                }
+                vesselActive[v.id] = false;
+                vesselDangling[v.id] = false;
+                vesselEmphasis[v.id] = 0.0;
             }
-
-            vesselActive[v.id] = isActive;
-            vesselEmphasis[v.id] = isActive ? 1.0 : 0.1;
         });
 
-        // Evaluate external exchanges by transport protocol, peer kind, or connected active organs.
+        // External I/O world nodes show when External I/O is enabled (or Security is soloed);
+        // when External I/O is off, keep boundary stream tubes dangling from visible modules!
+        const showExternalNodes = externalEnabled || (securityEnabled && !hasAnyModuleLayer);
         exchanges.forEach(function (ex) {
             const connected = ex.connectedModuleIds || [];
-            let isActive = false;
-            if (layer === 'external') {
-                isActive = true;
-                connected.forEach(function (id) { activeModSet.add(id); });
-            } else if (layer === 'sensory') {
-                isActive = ex.direction === 'inbound' || ex.direction === 'bidirectional' || peerSet.has(ex.peerKind);
-            } else if (layer === 'muscular') {
-                isActive = ex.direction === 'outbound' || peerSet.has(ex.peerKind);
-            } else if (layer === 'skeletal') {
-                isActive = connected.some(function (id) { return activeModSet.has(id); });
-            } else {
-                isActive = protoSet.has(ex.transport) || peerSet.has(ex.peerKind);
-                if (isActive && rule.includeConnectedOrgans) {
-                    connected.forEach(function (id) { activeModSet.add(id); });
-                }
-            }
-            exchangeActive[ex.id] = isActive;
-            exchangeEmphasis[ex.id] = isActive ? 1.0 : 0.12;
-        });
-
-        modules.forEach(function (m) {
-            if (activeModSet.has(m.id)) {
-                moduleActive[m.id] = true;
-                moduleEmphasis[m.id] = 1.0;
-            } else if (supportModSet.has(m.id)) {
-                moduleActive[m.id] = true;
-                moduleEmphasis[m.id] = 0.65;
-            } else {
-                moduleActive[m.id] = false;
-                moduleEmphasis[m.id] = 0.12;
-            }
+            const touchesActiveMod = connected.some(function (id) { return activeModSet.has(id); });
+            exchangeActive[ex.id] = showExternalNodes;
+            exchangeEmphasis[ex.id] = showExternalNodes ? 1.0 : 0.0;
+            exchangeStreamActive[ex.id] = showExternalNodes || touchesActiveMod;
         });
 
         return {
-            activeLayer: rawLayer,
+            activeLayer: norm.enabledList.length === 1 ? norm.enabledList[0] : norm.enabledList.join(','),
+            enabledLayers: norm.enabledList,
             isFiltered: true,
+            layerFiltered: true,
+            showSecurityOverlay: securityEnabled,
             moduleEmphasis: moduleEmphasis,
             moduleActive: moduleActive,
             vesselEmphasis: vesselEmphasis,
             vesselActive: vesselActive,
+            vesselDangling: vesselDangling,
             exchangeEmphasis: exchangeEmphasis,
             exchangeActive: exchangeActive,
-            spineEmphasis: layer === 'skeletal' ? 1.0 : 0.35,
-            dermisEmphasis: (layer === 'sensory' || layer === 'external') ? 1.0 : 0.55
+            exchangeStreamActive: exchangeStreamActive,
+            spineEmphasis: foundationEnabled ? 1.0 : 0.0,
+            dermisEmphasis: 0.0
         };
     }
 
@@ -2574,13 +2531,18 @@
         });
         return {
             activeLayer: layerVis.activeLayer,
+            enabledLayers: layerVis.enabledLayers || FILTERABLE_LAYER_IDS.slice(),
             isFiltered: true,
+            layerFiltered: Boolean(layerVis.layerFiltered),
+            showSecurityOverlay: Boolean(layerVis.showSecurityOverlay),
             moduleEmphasis: moduleEmphasis,
             moduleActive: moduleActive,
             vesselEmphasis: vesselEmphasis,
             vesselActive: vesselActive,
+            vesselDangling: layerVis.vesselDangling || {},
             exchangeEmphasis: exchangeEmphasis,
             exchangeActive: exchangeActive,
+            exchangeStreamActive: layerVis.exchangeStreamActive || exchangeActive,
             spineEmphasis: Math.min(layerVis.spineEmphasis, isoVis.spineEmphasis),
             dermisEmphasis: Math.min(layerVis.dermisEmphasis, isoVis.dermisEmphasis)
         };
@@ -4090,6 +4052,11 @@
         PROTOCOL_STYLES: PROTOCOL_STYLES,
         PEER_KIND_META: PEER_KIND_META,
         ATLAS_LAYERS: ATLAS_LAYERS,
+        FILTERABLE_LAYER_IDS: FILTERABLE_LAYER_IDS,
+        MODULE_LAYER_IDS: MODULE_LAYER_IDS,
+        normalizeLayerId: normalizeLayerId,
+        normalizeLayerFilter: normalizeLayerFilter,
+        systemToLayerId: systemToLayerId,
         SECURITY_CATEGORY_META: SECURITY_CATEGORY_META,
         SECURITY_STATUS_META: SECURITY_STATUS_META,
         securityControlsForModule: securityControlsForModule,

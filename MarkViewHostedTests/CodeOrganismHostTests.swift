@@ -685,19 +685,34 @@ extension EditorHostTests {
         const atlasBtns = section ? Array.from(section.querySelectorAll('.organism-atlas-strip button')) : [];
         const atlasLayers = atlasBtns.length;
         const atlasLabels = atlasBtns.map(b => (b.textContent || '').trim());
-        // Verify Security layer renders Security & Trust Boundaries inspector view (DEC-019)
+        const atlasAllPressedInitially = atlasBtns.every(b => b.getAttribute('aria-pressed') === 'true');
+        const atlasDistinctColors = new Set(atlasBtns.map(b => (b.style.getPropertyValue('--layer-color') || '').trim().toLowerCase()).filter(Boolean)).size;
+        // Verify multi-select toggle: clicking one layer turns ONLY it off (plus All off), DEC-022
+        const foundLayerBtn = atlasBtns.find(b => (b.textContent || '').trim() === 'Foundation');
+        const allLayerBtn = atlasBtns.find(b => (b.textContent || '').trim() === 'All');
+        let foundationAfterToggleOff = null;
+        let allAfterFoundationOff = null;
+        if (foundLayerBtn && allLayerBtn) {
+            foundLayerBtn.click();
+            foundationAfterToggleOff = foundLayerBtn.getAttribute('aria-pressed');
+            allAfterFoundationOff = allLayerBtn.getAttribute('aria-pressed');
+            allLayerBtn.click();
+        }
+        // Verify Security layer solo (via dblclick) renders Security & Trust Boundaries inspector view (DEC-019, DEC-022)
         const secLayerBtn = atlasBtns.find(b => (b.textContent || '').trim() === 'Security');
         let securityHeading = '';
+        let transportWhileSecuritySolo = null;
         if (secLayerBtn) {
-            secLayerBtn.click();
+            secLayerBtn.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
             securityHeading = ((section && section.querySelector('.organism-hero-card h4')) || {}).textContent || '';
-            const allLayerBtn = atlasBtns.find(b => (b.textContent || '').trim() === 'All');
+            const trBtn = atlasBtns.find(b => (b.textContent || '').trim() === 'Transport');
+            transportWhileSecuritySolo = trBtn ? trBtn.getAttribute('aria-pressed') : null;
             if (allLayerBtn) allLayerBtn.click();
         }
         const panBtn = section && section.querySelector('button[data-organism-control="pan-mode"]');
         if (panBtn) panBtn.click();
         const panAfterToggle = panBtn ? panBtn.getAttribute('aria-pressed') : null;
-        // Verify Shell / Peel / Inside Only mode switching & floating Inside Banner controls (DEC-017)
+        // Verify Shell / Peel / Inside Only mode switching, recursive Module -> File -> Function drill-down & Breadcrumbs (DEC-017, DEC-021, DEC-022)
         const peelBtn = section && section.querySelector('button[data-organism-control="peel-mode"]');
         if (peelBtn) peelBtn.click();
         const peelAfterToggle = peelBtn ? peelBtn.getAttribute('aria-pressed') : null;
@@ -712,11 +727,27 @@ extension EditorHostTests {
         const soloShellInitial = soloShellBtn ? soloShellBtn.getAttribute('aria-pressed') : null;
         if (soloShellBtn) soloShellBtn.click();
         const soloShellAfterToggle = soloShellBtn ? soloShellBtn.getAttribute('aria-pressed') : null;
+        // Drill deeper from Module -> File -> Function via Inspector buttons and verify breadcrumbs grow 2 -> 3 -> 4!
+        let fileBreadcrumbCount = 0;
+        let fnBreadcrumbCount = 0;
+        const fileDiveBtn = section && Array.from(section.querySelectorAll('.organism-file-card button')).find(b => (b.textContent || '').includes('Inside'));
+        if (fileDiveBtn) {
+            fileDiveBtn.click();
+            fileBreadcrumbCount = insideBanner ? insideBanner.querySelectorAll('.organism-breadcrumbs .organism-crumb-btn').length : 0;
+            const fnDiveBtn = section && Array.from(section.querySelectorAll('.organism-item-row button')).find(b => (b.textContent || '').includes('Focus'));
+            if (fnDiveBtn) {
+                fnDiveBtn.click();
+                fnBreadcrumbCount = insideBanner ? insideBanner.querySelectorAll('.organism-breadcrumbs .organism-crumb-btn').length : 0;
+            }
+        }
         const exitInsideBtn = section && section.querySelector('button[data-organism-control="exit-inside"]');
         if (exitInsideBtn) exitInsideBtn.click();
         const insideBannerHiddenAfterExit = !!(insideBanner && insideBanner.hidden);
         const shellBtn = section && section.querySelector('button[data-organism-control="shell-mode"]');
         const shellAfterExit = shellBtn ? shellBtn.getAttribute('aria-pressed') : null;
+        // Return inspector to System Overview before asserting the 4 overview KPI tiles
+        const overviewBackBtn = section && Array.from(section.querySelectorAll('.organism-inspector-head-actions button')).find(b => (b.textContent || '').includes('Overview'));
+        if (overviewBackBtn && !overviewBackBtn.hidden) overviewBackBtn.click();
         // Verify Static Imports & Backbone toggles (DEC-018)
         const importsBtn = section && section.querySelector('button[data-organism-control="static-imports"]');
         if (importsBtn) importsBtn.click();
@@ -758,7 +789,12 @@ extension EditorHostTests {
             langPills,
             atlasLayers,
             atlasLabels,
+            atlasAllPressedInitially,
+            atlasDistinctColors,
+            foundationAfterToggleOff,
+            allAfterFoundationOff,
             securityHeading,
+            transportWhileSecuritySolo,
             hasNavHud,
             hasRevisionSelect,
             hasCompareSelect,
@@ -768,6 +804,8 @@ extension EditorHostTests {
             insideBannerVisible,
             insideBannerTitle,
             breadcrumbCount,
+            fileBreadcrumbCount,
+            fnBreadcrumbCount,
             soloShellInitial,
             soloShellAfterToggle,
             insideBannerHiddenAfterExit,
@@ -806,7 +844,12 @@ extension EditorHostTests {
         XCTAssertGreaterThanOrEqual(report["atlasLayers"] as? Int ?? 0, 7, "Engineering layer buttons rendered: \(jsonText)")
         let atlasLabels = (report["atlasLabels"] as? [String]) ?? []
         XCTAssertTrue(atlasLabels.contains("Interface") && atlasLabels.contains("Transport") && atlasLabels.contains("Data") && atlasLabels.contains("Security"), "Engineering & Security layer labels present: \(atlasLabels)")
-        XCTAssertEqual(report["securityHeading"] as? String, "Security & Trust Boundaries", "Security layer renders Security Inspector overview: \(jsonText)")
+        XCTAssertEqual(report["atlasAllPressedInitially"] as? Bool, true, "All top-bar layer filters start enabled alongside All (DEC-022): \(jsonText)")
+        XCTAssertEqual(report["atlasDistinctColors"] as? Int, report["atlasLayers"] as? Int, "Every top-bar layer filter has a distinct color (DEC-022): \(jsonText)")
+        XCTAssertEqual(report["foundationAfterToggleOff"] as? String, "false", "Clicking one layer filter turns it off independently: \(jsonText)")
+        XCTAssertEqual(report["allAfterFoundationOff"] as? String, "false", "Disabling a single layer switches All filter off: \(jsonText)")
+        XCTAssertEqual(report["securityHeading"] as? String, "Security & Trust Boundaries", "Soloing Security renders Security Inspector overview: \(jsonText)")
+        XCTAssertEqual(report["transportWhileSecuritySolo"] as? String, "false", "Soloing Security disables other layer filters: \(jsonText)")
         XCTAssertFalse(atlasLabels.contains("Circulatory") || atlasLabels.contains("Lymphatic") || atlasLabels.contains("Nutrient") || atlasLabels.contains("Skeleton"), "Biological layer jargon removed: \(atlasLabels)")
         XCTAssertEqual(report["hasNavHud"] as? Bool, true, "Pan/orbit/zoom navigation HUD rendered: \(jsonText)")
         XCTAssertEqual(report["hasRevisionSelect"] as? Bool, true, "Revision/branch selector rendered in primary toolbar: \(jsonText)")
@@ -817,6 +860,8 @@ extension EditorHostTests {
         XCTAssertEqual(report["insideBannerVisible"] as? Bool, true, "Inside Only floating banner shown when entering module interior: \(jsonText)")
         XCTAssertTrue((report["insideBannerTitle"] as? String ?? "").contains("Inside:"), "Inside banner names focused module: \(jsonText)")
         XCTAssertGreaterThanOrEqual(report["breadcrumbCount"] as? Int ?? 0, 2, "Breadcrumbs show System -> Module hierarchy: \(jsonText)")
+        XCTAssertGreaterThanOrEqual(report["fileBreadcrumbCount"] as? Int ?? 0, 3, "Drilling into File updates breadcrumbs to System -> Module -> File: \(jsonText)")
+        XCTAssertGreaterThanOrEqual(report["fnBreadcrumbCount"] as? Int ?? 0, 4, "Drilling into Function updates breadcrumbs to System -> Module -> File -> Function: \(jsonText)")
         XCTAssertEqual(report["soloShellInitial"] as? String, "true", "Shell Outline with interfaces defaults ON when entering Inside mode: \(jsonText)")
         XCTAssertEqual(report["soloShellAfterToggle"] as? String, "false", "Shell Outline toggle inside Inside mode switches cleanly: \(jsonText)")
         XCTAssertEqual(report["insideBannerHiddenAfterExit"] as? Bool, true, "Exiting Inside Only hides floating banner: \(jsonText)")
