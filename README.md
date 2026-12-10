@@ -94,8 +94,9 @@ up to 1,000 chapters and 12 MB of text, and remote `http(s)` images in it are do
 CSV, Parquet, SQLite, Excel, logs, archives and HTML.
 → [Reading and writing](#reading-and-writing), [Workspace](#workspace)
 
-**Give the welcome screen a project personality.** Its background menu offers Matrix Rain, Aurora,
-Bug Swarm, Network, Orbit, Device Lab, Circuit Flow, Code Garden and Launch, plus Shuffle and Off.
+**Give the welcome screen a project personality.** Its background menu includes five science scenes:
+Living Cell, Crystal Growth, Molecular Diffusion, Wave Interference and Thermal Convection. Choose
+**Preview Background…** after selecting a science scene to see the whole scene and read about the process.
 Choose **By Project** to reflect the platform, project size and open bugs: mobile wireframes for iOS/Android,
 a busier swarm for a bug backlog, orbits for a large system, circuits for web/backends, and a launch for
 completed work. The choice belongs to each window. All motion respects Reduce Motion and stays behind

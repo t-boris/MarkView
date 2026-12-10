@@ -2,9 +2,10 @@
 
 Status (2026-11-15): every path and symbol in this doc was looked up mechanically in the code at `ac3001ba`; line citations were removed (they drift). Written for 6.x; the narrative was not re-read in this edit.
 
-The welcome tab offers thirteen vector animations: Matrix Rain, Aurora, Bug Swarm,
+The welcome tab offers eighteen animations: Matrix Rain, Aurora, Bug Swarm,
 Network, Orbit, Device Lab, Circuit Flow, Code Garden, Launch, Git Flow,
-Typewriter, Deep Sea and Warp. Shuffle picks one on appearance. Off removes the backdrop. By Project derives a scene from
+Typewriter, Deep Sea, Warp, Living Cell, Crystal Growth, Molecular Diffusion,
+Wave Interference and Thermal Convection. Shuffle picks one on appearance. Off removes the backdrop. By Project derives a scene from
 local evidence, with a stable composition for that project's root path.
 
 ## Rendering
@@ -18,9 +19,13 @@ a scrolling commit graph (Git Flow) and a page of Markdown lines typed out by a
 blinking caret (Typewriter, drawn as bars: no document text is involved);
 `AtmosphereBackdropLayers.swift` adds an underwater scene with waves, light rays,
 bubbles and jellyfish (Deep Sea) and a slow hyperspace field of streaks (Warp).
-All movement is Core Animation; there is no SwiftUI frame timer or display link.
-By Project keeps its six rules and never picks the four newer scenes; they are
-manual choices and part of Shuffle.
+The science scenes show an animal cell with organelles and vesicle transport,
+alternating sodium and chloride ions building a lattice, particles mixing by
+bounded random walks, two circular waves superposing, and circulating fluid in
+a heated chamber. They are available as manual choices and in Shuffle. The
+**Preview Background…** menu item opens the selected science scene without the
+tiles and displays its explanation. All movement is Core Animation, including
+the wave field's bounded sequence of precomputed frames.
 
 `WelcomeBackdropView` owns the layer tree, debounces resizing, rebuilds on theme
 or scale changes and respects Reduce Motion. Its NSView never handles hit tests.
