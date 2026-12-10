@@ -733,4 +733,100 @@ check(isoVessel.isFiltered === true && isoVessel.vesselEmphasis['v:brain-db'] ==
       isoVessel.moduleEmphasis['mod:worker'] === 0.10,
     'Vessel isolation isolates both channel endpoints and dims unrelated modules');
 
+// ---------------------------------------------------------------------------
+// 13. DEC-019: Security layer visibility, module controls & search
+// ---------------------------------------------------------------------------
+const secAnatomyModel = Object.assign({}, anatomyModel, {
+    anatomy: Object.assign({}, anatomyModel.anatomy, {
+        security: {
+            controls: [
+                {
+                    id: 'sec:csp',
+                    category: 'perimeterIsolation',
+                    title: 'Content Security Policy (CSP)',
+                    threatMitigated: 'XSS & Script Injection',
+                    summary: 'Restricts script and origin execution',
+                    moduleIds: ['mod:ui'],
+                    protectedExchangeIds: ['ex:user'],
+                    evidence: [{ filePath: 'app/ui/View.swift', line: 1, snippet: 'Content-Security-Policy' }]
+                }
+            ],
+            boundaryAssessments: [
+                {
+                    exchangeId: 'ex:user',
+                    peerName: 'User & Desktop UI',
+                    peerKind: 'user',
+                    direction: 'inbound',
+                    status: 'protected',
+                    controlIds: ['sec:csp'],
+                    connectedModuleIds: ['mod:ui'],
+                    gapSummary: null
+                },
+                {
+                    exchangeId: 'ex:sqlite',
+                    peerName: 'SQLite Database',
+                    peerKind: 'database',
+                    direction: 'outbound',
+                    status: 'exposed',
+                    controlIds: [],
+                    connectedModuleIds: ['mod:db'],
+                    gapSummary: 'No parameterized SQL guard detected'
+                }
+            ],
+            protectedBoundaryCount: 1,
+            partialBoundaryCount: 0,
+            exposedBoundaryCount: 1,
+            guardedModuleIds: ['mod:ui'],
+            exposedModuleIds: ['mod:db'],
+            summary: '1 security control · 1/2 boundaries protected, 1 exposed.'
+        }
+    })
+});
+
+check(O.ATLAS_LAYERS.some(l => l.id === 'security' && l.label === 'Security') &&
+      Boolean(O.SECURITY_STATUS_META.protected && O.SECURITY_STATUS_META.exposed),
+    'ATLAS_LAYERS includes Security layer and SECURITY_STATUS_META defines protection states');
+
+const laySec = O.evaluateLayerVisibility(secAnatomyModel, 'security');
+check(laySec.isFiltered === true &&
+      laySec.moduleEmphasis['mod:ui'] === 1.0 &&
+      laySec.moduleEmphasis['mod:db'] === 1.0 &&
+      laySec.moduleEmphasis['mod:spine'] <= 0.2 &&
+      laySec.exchangeActive['ex:user'] === true &&
+      laySec.exchangeActive['ex:sqlite'] === true,
+    'Security layer emphasizes guarded modules, exposed modules, and all external boundaries while dimming unrelated internal modules');
+
+const uiSec = O.securityControlsForModule(secAnatomyModel, 'mod:ui');
+check(uiSec.controls.length === 1 && uiSec.controls[0].id === 'sec:csp' && uiSec.assessments.length === 1,
+    'securityControlsForModule returns controls and boundary assessments owned by a module');
+
+const secSearch = O.searchOrganism(secAnatomyModel, 'csp', 10);
+check(secSearch.some(h => h.kind === 'securityControl' && h.id === 'sec:csp'),
+    'searchOrganism matches security controls by title and threat');
+
+// ---------------------------------------------------------------------------
+// 13. DEC-020: Revision / Branch / PR Diff indexing & visual grammar
+// ---------------------------------------------------------------------------
+const revDiffSample = {
+    baseLabel: 'main',
+    targetLabel: 'Live Local',
+    modules: [
+        { moduleId: 'mod:new', name: 'NewSvc', modulePath: 'svc/new', status: 'added', locDelta: 80, addedFiles: ['svc/new/a.swift'] },
+        { moduleId: 'mod:brain', name: 'Brain', modulePath: 'app/brain', status: 'modified', locDelta: 12, modifiedFiles: ['app/brain/core.swift'] },
+        { moduleId: 'mod:old', name: 'Legacy', modulePath: 'app/old', status: 'removed', locDelta: -50, removedFiles: ['app/old/dead.swift'] },
+        { moduleId: 'mod:ui', name: 'UI', modulePath: 'app/ui', status: 'unchanged', locDelta: 0 }
+    ],
+    channels: [{ vesselId: 'v:new', status: 'added', sourceName: 'NewSvc', targetName: 'Brain' }],
+    externalExchanges: [{ exchangeId: 'ex:api', status: 'added', peerName: 'Billing API' }]
+};
+const diffIdx = O.indexRevisionDiff(revDiffSample);
+check(Boolean(O.DIFF_STATUS_META.added && O.DIFF_STATUS_META.modified && O.DIFF_STATUS_META.removed) &&
+      diffIdx.addedModules.length === 1 &&
+      diffIdx.modifiedModules.length === 1 &&
+      diffIdx.removedModules.length === 1 &&
+      diffIdx.byModuleId.get('mod:brain').status === 'modified' &&
+      diffIdx.byVesselId.get('v:new').status === 'added' &&
+      diffIdx.byExchangeId.get('ex:api').status === 'added',
+    'indexRevisionDiff indexes added, modified, removed modules, channels, and external I/O');
+
 console.log(checks + ' code-organism web checks passed (100k LOC LOD: ' + lodMs.toFixed(2) + ' ms)');

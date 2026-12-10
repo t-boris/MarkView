@@ -602,6 +602,29 @@ html[data-theme="light"] .organism-label.is-channel-mid {
     background: rgba(248, 253, 255, 0.95);
     box-shadow: 0 3px 10px rgba(15, 50, 65, 0.16);
 }
+.organism-label.is-security {
+    font: 700 calc(10px * var(--ui-scale, 1)) var(--font-mono);
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(6, 20, 32, 0.92);
+}
+.organism-label.is-sec-protected { color: #6ef7bd; }
+.organism-label.is-sec-partial { color: #ffd166; }
+.organism-label.is-sec-exposed { color: #ff8fa3; }
+html[data-theme="light"] .organism-label.is-security {
+    background: rgba(248, 253, 255, 0.96);
+}
+html[data-theme="light"] .organism-label.is-sec-protected { color: #087a4b; }
+html[data-theme="light"] .organism-label.is-sec-partial { color: #9e6500; }
+html[data-theme="light"] .organism-label.is-sec-exposed { color: #b01d48; }
+.organism-sec-gap-line {
+    font-size: calc(10.5px * var(--ui-scale, 1));
+    color: #ff9ab5;
+    line-height: 1.38;
+}
+html[data-theme="light"] .organism-sec-gap-line {
+    color: #a61c42;
+}
 html[data-theme="light"] .organism-label {
     color: #0f2c36;
     background: rgba(248, 253, 254, 0.86);
@@ -1826,3 +1849,134 @@ html[data-theme="light"] .organism-lane.is-run-b .organism-lane-label { color: #
     .organism-select,
     .organism-atlas-btn { min-height: 36px; }
 }
+
+/* Revision, Branch & PR Diff Controls (DEC-020) */
+.organism-source-pill.is-diff {
+    border-color: color-mix(in srgb, #f5b856 58%, transparent);
+    background: color-mix(in srgb, #f5b856 14%, var(--bg-primary));
+}
+.organism-source-pill.is-diff .organism-live-dot {
+    background: #f5b856;
+    box-shadow: 0 0 6px rgba(245, 184, 86, 0.72);
+}
+.organism-rev-select {
+    border: 0 !important;
+    background: transparent !important;
+    padding: 0 2px !important;
+    min-height: 20px !important;
+    max-width: 170px !important;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+.organism-cmp-select {
+    max-width: 150px !important;
+}
+.organism-cmp-select.is-active {
+    border-color: color-mix(in srgb, #f5b856 64%, transparent);
+    background: color-mix(in srgb, #f5b856 14%, var(--bg-primary));
+    color: var(--text-primary);
+    font-weight: 600;
+}
+
+.organism-diff-banner {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    z-index: 6;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 7px 10px;
+    border-radius: 10px;
+    border: 1px solid color-mix(in srgb, #f5b856 48%, var(--border-color));
+    background: color-mix(in srgb, var(--bg-secondary) 92%, transparent);
+    backdrop-filter: blur(12px);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+    max-width: min(560px, calc(100% - 24px));
+}
+.organism-diff-title {
+    font-size: calc(11.5px * var(--ui-scale, 1));
+    font-weight: 700;
+    color: var(--text-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.organism-diff-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+.organism-diff-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-size: calc(10px * var(--ui-scale, 1));
+    font-weight: 600;
+    border: 1px solid var(--border-color);
+    background: var(--bg-primary);
+}
+.organism-diff-pill.is-added {
+    color: #2ee89a;
+    border-color: color-mix(in srgb, #2ee89a 52%, transparent);
+    background: color-mix(in srgb, #2ee89a 12%, var(--bg-primary));
+}
+.organism-diff-pill.is-modified {
+    color: #f5b856;
+    border-color: color-mix(in srgb, #f5b856 52%, transparent);
+    background: color-mix(in srgb, #f5b856 12%, var(--bg-primary));
+}
+.organism-diff-pill.is-removed {
+    color: #ff4d6d;
+    border-color: color-mix(in srgb, #ff4d6d 52%, transparent);
+    background: color-mix(in srgb, #ff4d6d 12%, var(--bg-primary));
+}
+html[data-theme="light"] .organism-diff-pill.is-added { color: #0b8a57; }
+html[data-theme="light"] .organism-diff-pill.is-modified { color: #a66208; }
+html[data-theme="light"] .organism-diff-pill.is-removed { color: #c4183c; }
+
+.organism-diff-card {
+    padding: 7px 9px;
+    border-radius: 7px;
+    border: 1px solid var(--border-color);
+    border-left-width: 3px;
+    background: var(--bg-secondary);
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+.organism-diff-file-list {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+}
+.organism-diff-file-btn {
+    font: 600 calc(10.5px * var(--ui-scale, 1)) var(--font-mono) !important;
+    text-align: left;
+    padding: 1px 0 !important;
+}
+.organism-diff-file-btn.is-added { color: #2ee89a !important; }
+.organism-diff-file-btn.is-modified { color: #f5b856 !important; }
+.organism-diff-file-btn.is-removed { color: #ff4d6d !important; }
+html[data-theme="light"] .organism-diff-file-btn.is-added { color: #0b8a57 !important; }
+html[data-theme="light"] .organism-diff-file-btn.is-modified { color: #a66208 !important; }
+html[data-theme="light"] .organism-diff-file-btn.is-removed { color: #c4183c !important; }
+
+.organism-label.is-diff-added {
+    color: #2ee89a;
+    font-weight: 700;
+}
+.organism-label.is-diff-modified {
+    color: #f5b856;
+    font-weight: 700;
+}
+.organism-label.is-diff-removed {
+    color: #ff6b84;
+    border-style: dashed;
+    font-weight: 700;
+}
+html[data-theme="light"] .organism-label.is-diff-added { color: #0a7a4a; }
+html[data-theme="light"] .organism-label.is-diff-modified { color: #9c5b06; }
+html[data-theme="light"] .organism-label.is-diff-removed { color: #b81538; }

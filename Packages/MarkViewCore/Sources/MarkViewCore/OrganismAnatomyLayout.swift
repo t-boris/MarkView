@@ -487,6 +487,38 @@ public enum OrganismAnatomyLayout {
             ? anatomy.bodyBounds
             : computeBodyBounds(modulePositions: scoped.layout.modulePositions, spineAxis: scopedSpine)
 
+        let scopedSecurity: OrganismSecurityPosture? = anatomy.security.map { sec in
+            let keptModuleIds = Set(scoped.model.modules.map(\.id))
+            let scopedExchangeIds = Set(scopedExchanges.map(\.id))
+            let keptControls: [OrganismSecurityControl] = sec.controls.compactMap { ctrl in
+                let keptMods = ctrl.moduleIds.filter { keptModuleIds.contains($0) }
+                guard !keptMods.isEmpty else { return nil }
+                var copy = ctrl
+                copy.moduleIds = keptMods
+                copy.protectedExchangeIds = ctrl.protectedExchangeIds.filter { scopedExchangeIds.contains($0) }
+                return copy
+            }
+            let keptAssessments: [OrganismBoundarySecurityAssessment] = sec.boundaryAssessments.compactMap { a in
+                guard scopedExchangeIds.contains(a.exchangeId) else { return nil }
+                var copy = a
+                copy.connectedModuleIds = a.connectedModuleIds.filter { keptModuleIds.contains($0) }
+                return copy
+            }
+            let protCount = keptAssessments.filter { $0.status == .protected }.count
+            let partCount = keptAssessments.filter { $0.status == .partial }.count
+            let expCount = keptAssessments.filter { $0.status == .exposed }.count
+            return OrganismSecurityPosture(
+                controls: keptControls,
+                boundaryAssessments: keptAssessments,
+                protectedBoundaryCount: protCount,
+                partialBoundaryCount: partCount,
+                exposedBoundaryCount: expCount,
+                guardedModuleIds: sec.guardedModuleIds.filter { keptModuleIds.contains($0) },
+                exposedModuleIds: sec.exposedModuleIds.filter { keptModuleIds.contains($0) },
+                summary: "\(keptControls.count) security controls · \(protCount)/\(keptAssessments.count) boundaries protected"
+            )
+        }
+
         scoped.model.anatomy = OrganismAnatomy(
             profile: scopedProfile,
             organs: scopedOrgans,
@@ -494,7 +526,8 @@ public enum OrganismAnatomyLayout {
             vitalFlows: scopedFlows,
             spineAxis: scopedSpine,
             bodyBounds: scopedBounds,
-            externalExchanges: scopedExchanges
+            externalExchanges: scopedExchanges,
+            security: scopedSecurity
         )
         return scoped
     }

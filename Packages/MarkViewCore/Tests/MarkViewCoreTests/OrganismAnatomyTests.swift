@@ -737,4 +737,208 @@ final class OrganismAnatomyTests: XCTestCase {
         }
         assertNoOrganOverlaps(arranged.layout)
     }
+
+    // MARK: - Test 7: Security Controls, Boundary Shields & Unprotected Exposure Gaps (DEC-019)
+
+    func testSecurityAnalyzerDetectsControlsProtectedBoundariesAndExposureGaps() throws {
+        let files: [String: String] = [
+            "Resources/Editor/index.html": """
+            <!DOCTYPE html>
+            <html>
+            <head>
+              <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'">
+            </head>
+            <body>
+              <iframe sandbox="allow-scripts"></iframe>
+            </body>
+            </html>
+            """,
+            "Resources/Editor/js/sanitize.js": """
+            function renderMarkdown(raw) {
+              const safe = DOMPurify.sanitize(raw);
+              window.mvBridge.send("doc", { html: safe });
+              return safe;
+            }
+            """,
+            "Bridge/BridgeGuard.swift": """
+            import Foundation
+            import WebKit
+            final class BridgeGuard {
+              let bridge = TypedWebBridge()
+              func openFile(_ target: URL, root: URL) -> Bool {
+                guard ProjectPaths.containsStrictly(target, root: root) else { return .forbidden }
+                return true
+              }
+            }
+            """,
+            "Models/Secrets/Vault.swift": """
+            import Foundation
+            final class Vault {
+              func loadKey() {
+                _ = SecItemCopyMatching([:] as CFDictionary, nil)
+                let perms = 0o600
+                _ = (perms, "https://api.example.com/v1/sync")
+                var req = URLRequest(url: URL(string: "https://api.example.com/v1/sync")!)
+                req.setValue("Bearer token", forHTTPHeaderField: "Authorization")
+                _ = URLSession.shared.dataTask(with: req)
+              }
+            }
+            """,
+            "Server/ExposedHandler.go": """
+            package server
+            import "net/http"
+            func HandlePublic(w http.ResponseWriter, r *http.Request) {
+              http.HandleFunc("/public", HandlePublic)
+              _ = http.ListenAndServe(":8080", nil)
+            }
+            """,
+        ]
+
+        let base = OrganismModelBuilder.buildFromFiles(
+            snapshotId: OrganismSnapshotIdentity.liveWorkspaceId(),
+            sourceKind: .liveWorkspace,
+            gitRevision: String(repeating: "0", count: 40),
+            files: files
+        )
+        let enriched = OrganismAnatomyAnalyzer.enrich(model: base, files: files)
+        let sec = try XCTUnwrap(enriched.anatomy?.security, "Expected security posture to be populated")
+
+        let controlIds = Set(sec.controls.map(\.id))
+        XCTAssertTrue(controlIds.contains("sec:csp"), "Expected CSP control: \(controlIds)")
+        XCTAssertTrue(controlIds.contains("sec:sandbox-origin"), "Expected Sandbox/Origin control: \(controlIds)")
+        XCTAssertTrue(controlIds.contains("sec:xss-sanitize"), "Expected XSS Sanitization control: \(controlIds)")
+        XCTAssertTrue(controlIds.contains("sec:contract-validation"), "Expected Contract Validation control: \(controlIds)")
+        XCTAssertTrue(controlIds.contains("sec:path-containment"), "Expected Path Containment control: \(controlIds)")
+        XCTAssertTrue(controlIds.contains("sec:secrets-crypto"), "Expected Keychain/Secrets control: \(controlIds)")
+        XCTAssertTrue(controlIds.contains("sec:auth-access"), "Expected Auth/Bearer control: \(controlIds)")
+        XCTAssertTrue(controlIds.contains("sec:tls-https"), "Expected TLS/HTTPS control: \(controlIds)")
+
+        // Every control must cite exact source evidence.
+        for ctrl in sec.controls {
+            XCTAssertFalse(ctrl.evidence.isEmpty, "Control \(ctrl.id) must cite source evidence")
+            XCTAssertFalse(ctrl.moduleIds.isEmpty, "Control \(ctrl.id) must map to owning modules")
+        }
+
+        // Exposed unauthenticated HTTP handler must be flagged as exposed with an actionable gap summary.
+        let httpBoundary = sec.boundaryAssessments.first { $0.peerKind == .networkClient }
+        XCTAssertEqual(httpBoundary?.status, .exposed, "Unauthenticated plaintext HTTP handler must be flagged exposed")
+        XCTAssertNotNil(httpBoundary?.gapSummary)
+        XCTAssertTrue(sec.exposedModuleIds.contains("mod:Server"))
+
+        // Outbound API with Keychain + Bearer + HTTPS must be protected.
+        let apiBoundary = sec.boundaryAssessments.first { $0.peerKind == .externalApi }
+        XCTAssertEqual(apiBoundary?.status, .protected, "Vaulted HTTPS Bearer outbound API must be protected")
+    }
+
+    // MARK: - Test 8: Git Revision Production Filtering, Full Anatomy Enrichment & Revision Diff (DEC-020)
+
+    func testBuildGitRevisionFilteringAndRevisionDiffAnalyzer() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mv-org-revdiff-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        func git(_ args: [String]) throws -> String {
+            let res = Subprocess.runBlocking(SubprocessSpec(
+                executable: "/usr/bin/env",
+                arguments: ["git", "-C", dir.path] + args,
+                timeout: 15,
+                maxOutputBytes: 1024 * 1024,
+                stderrRouting: .capture
+            ))
+            XCTAssertTrue(res.succeeded, "git \(args.joined(separator: " ")) failed: \(res.stderr)")
+            return res.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        _ = try git(["init", "-q"])
+        _ = try git(["config", "user.name", "Test User"])
+        _ = try git(["config", "user.email", "test@example.com"])
+
+        try writeFile("api/server.go", content: """
+        package api
+        import "net/http"
+        func Start() {
+            http.HandleFunc("/orders", handleOrders)
+            _ = http.ListenAndServe(":8080", nil)
+        }
+        func handleOrders(w http.ResponseWriter, r *http.Request) {}
+        """, in: dir)
+        try writeFile("legacy/old.go", content: """
+        package legacy
+        func OldTask() int { return 1 }
+        """, in: dir)
+        try writeFile("api/server_test.go", content: "package api\nfunc TestStart() {}\n", in: dir)
+        try writeFile("docs/README.md", content: "# API Docs\n", in: dir)
+        _ = try git(["add", "."])
+        _ = try git(["commit", "-q", "-m", "Base commit"])
+        let baseSha = try git(["rev-parse", "HEAD"])
+
+        // 1. Default buildGitRevision excludes tests & docs and runs full protocol/I/O/security enrichment over commit blobs!
+        let baseProd = try OrganismAnatomyAnalyzer.buildGitRevisionWithFiles(
+            repoRoot: dir, gitRevision: baseSha, includeTestsAndDocs: false
+        )
+        XCTAssertEqual(baseProd.resolvedCommit, baseSha)
+        XCTAssertFalse(baseProd.model.files.contains { $0.filePath == "api/server_test.go" })
+        XCTAssertFalse(baseProd.model.files.contains { $0.filePath == "docs/README.md" })
+        let baseAnatomy = try XCTUnwrap(baseProd.model.anatomy)
+        XCTAssertEqual(baseAnatomy.profile.includesTestsAndDocs, false)
+        XCTAssertGreaterThanOrEqual(baseAnatomy.profile.excludedFilesCount, 2)
+        XCTAssertFalse(baseAnatomy.externalExchanges.isEmpty, "Real commit blobs must populate external boundaries")
+        XCTAssertNotNil(baseAnatomy.security, "Real commit blobs must populate security posture")
+
+        // With includeTestsAndDocs: true, tests & docs ARE included
+        let baseAll = try OrganismAnatomyAnalyzer.buildGitRevision(
+            repoRoot: dir, gitRevision: baseSha, includeTestsAndDocs: true
+        )
+        XCTAssertTrue(baseAll.model.files.contains { $0.filePath == "api/server_test.go" })
+        XCTAssertTrue(baseAll.model.files.contains { $0.filePath == "docs/README.md" })
+        XCTAssertEqual(baseAll.model.anatomy?.profile.includesTestsAndDocs, true)
+
+        // 2. Mutate working tree: modify api/server.go (add auth guard!), remove legacy/old.go, add billing/charge.go
+        try writeFile("api/server.go", content: """
+        package api
+        import "net/http"
+        func Start() {
+            http.HandleFunc("/orders", handleOrders)
+            _ = http.ListenAndServeTLS(":443", "cert.pem", "key.pem", nil)
+        }
+        func handleOrders(w http.ResponseWriter, r *http.Request) {
+            _ = r.Header.Get("Authorization")
+        }
+        """, in: dir)
+        try FileManager.default.removeItem(at: dir.appendingPathComponent("legacy/old.go"))
+        try writeFile("billing/charge.go", content: """
+        package billing
+        func Charge(amount int) int { return amount * 2 }
+        """, in: dir)
+
+        let targetLive = try OrganismAnatomyAnalyzer.buildLiveWorkspaceWithFiles(
+            repoRoot: dir, includeTestsAndDocs: false
+        )
+        let diff = OrganismRevisionDiffAnalyzer.diff(
+            baseModel: baseProd.model,
+            baseLayout: baseProd.layout,
+            baseFiles: baseProd.files,
+            baseLabel: "main",
+            targetModel: targetLive.model,
+            targetFiles: targetLive.files,
+            targetLabel: "Live Local",
+            includeTestsAndDocs: false
+        )
+
+        XCTAssertEqual(diff.addedModuleCount, 1)
+        XCTAssertEqual(diff.modifiedModuleCount, 1)
+        XCTAssertEqual(diff.removedModuleCount, 1)
+        XCTAssertTrue(diff.modules.contains { $0.moduleId == "mod:billing" && $0.status == .added })
+        XCTAssertTrue(diff.modules.contains { $0.moduleId == "mod:api" && $0.status == .modified && $0.modifiedFiles == ["api/server.go"] })
+        XCTAssertTrue(diff.modules.contains { $0.moduleId == "mod:legacy" && $0.status == .removed && $0.removedFiles == ["legacy/old.go"] })
+        XCTAssertEqual(diff.removedModuleModels.map(\.id), ["mod:legacy"])
+        XCTAssertNotNil(diff.removedModulePositions["mod:legacy"])
+        XCTAssertFalse(diff.security?.addedControlIds.isEmpty ?? true, "Adding Authorization + TLS should register new security controls")
+
+        let scoped = OrganismRevisionDiffAnalyzer.applyFolderScope(diff, folderPath: "billing")
+        XCTAssertEqual(scoped.addedModuleCount, 1)
+        XCTAssertEqual(scoped.modifiedModuleCount, 0)
+        XCTAssertEqual(scoped.removedModuleCount, 0)
+    }
 }

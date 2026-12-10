@@ -177,6 +177,20 @@ public enum OrganismAnatomyAnalyzer {
         includeTestsAndDocs: Bool = false,
         processEntryHints: [OrganismExternalEntryHint] = []
     ) throws -> (model: OrganismProgramModel, layout: OrganismLayoutSnapshot) {
+        let built = try buildLiveWorkspaceWithFiles(
+            repoRoot: repoRoot,
+            includeTestsAndDocs: includeTestsAndDocs,
+            processEntryHints: processEntryHints
+        )
+        return (model: built.model, layout: built.layout)
+    }
+
+    /// Builds a complete live-workspace model, layout, and the kept source file texts (used for exact revision diffing, DEC-020).
+    public static func buildLiveWorkspaceWithFiles(
+        repoRoot: URL,
+        includeTestsAndDocs: Bool = false,
+        processEntryHints: [OrganismExternalEntryHint] = []
+    ) throws -> (model: OrganismProgramModel, layout: OrganismLayoutSnapshot, files: [String: String]) {
         let canonicalRoot = ProjectPaths.canonical(repoRoot)
         let candidatePaths = try listWorkingTreeCandidatePaths(canonicalRoot: canonicalRoot)
 
@@ -222,7 +236,13 @@ public enum OrganismAnatomyAnalyzer {
             files: keptFiles, processEntryHints: processEntryHints
         )
 
-        var enriched = enrich(model: baseModel, files: keptFiles, excludedCount: excludedCount, excludedSummary: excludedSummary)
+        var enriched = enrich(
+            model: baseModel,
+            files: keptFiles,
+            excludedCount: excludedCount,
+            excludedSummary: excludedSummary,
+            includesTestsAndDocs: includeTestsAndDocs
+        )
         let layout: OrganismLayoutSnapshot
         if let anatomy = enriched.anatomy {
             let arranged = OrganismAnatomyLayout.layoutAnatomy(model: enriched, anatomy: anatomy)
@@ -231,7 +251,59 @@ public enum OrganismAnatomyAnalyzer {
         } else {
             layout = OrganismLayoutEngine.computeInitialLayout(model: enriched)
         }
-        return (model: enriched, layout: layout)
+        return (model: enriched, layout: layout, files: keptFiles)
+    }
+
+    /// Builds a complete committed Git revision model with identical production noise filtering,
+    /// protocol/channel/I/O/security enrichment over real commit blobs, and anatomical 3D layout (DEC-020).
+    public static func buildGitRevision(
+        repoRoot: URL,
+        gitRevision: String,
+        includeTestsAndDocs: Bool = false,
+        processEntryHints: [OrganismExternalEntryHint] = []
+    ) throws -> (model: OrganismProgramModel, layout: OrganismLayoutSnapshot, resolvedCommit: String) {
+        let built = try buildGitRevisionWithFiles(
+            repoRoot: repoRoot,
+            gitRevision: gitRevision,
+            includeTestsAndDocs: includeTestsAndDocs,
+            processEntryHints: processEntryHints
+        )
+        return (model: built.model, layout: built.layout, resolvedCommit: built.resolvedCommit)
+    }
+
+    /// Builds a committed Git revision model, layout, resolved commit SHA, and filtered source texts (DEC-020).
+    public static func buildGitRevisionWithFiles(
+        repoRoot: URL,
+        gitRevision: String,
+        includeTestsAndDocs: Bool = false,
+        processEntryHints: [OrganismExternalEntryHint] = []
+    ) throws -> (model: OrganismProgramModel, layout: OrganismLayoutSnapshot, files: [String: String], resolvedCommit: String) {
+        let loaded = try OrganismModelBuilder.readGitRevisionTextFiles(repoRoot: repoRoot, gitRevision: gitRevision)
+        let filtered = filterProductionFiles(loaded.files, includeTestsAndDocs: includeTestsAndDocs)
+        let snapshotId = OrganismSnapshotIdentity.committedId(gitRevision: loaded.commitSha)
+        let baseModel = OrganismModelBuilder.buildFromFiles(
+            snapshotId: snapshotId,
+            sourceKind: .committed,
+            gitRevision: loaded.commitSha,
+            files: filtered.kept,
+            processEntryHints: processEntryHints
+        )
+        var enriched = enrich(
+            model: baseModel,
+            files: filtered.kept,
+            excludedCount: filtered.excludedCount,
+            excludedSummary: filtered.excludedSummary,
+            includesTestsAndDocs: includeTestsAndDocs
+        )
+        let layout: OrganismLayoutSnapshot
+        if let anatomy = enriched.anatomy {
+            let arranged = OrganismAnatomyLayout.layoutAnatomy(model: enriched, anatomy: anatomy)
+            enriched.anatomy = arranged.anatomy
+            layout = arranged.layout
+        } else {
+            layout = OrganismLayoutEngine.computeInitialLayout(model: enriched)
+        }
+        return (model: enriched, layout: layout, files: filtered.kept, resolvedCommit: loaded.commitSha)
     }
 
     // MARK: - Living Biological Anatomy Enrichment
@@ -243,7 +315,8 @@ public enum OrganismAnatomyAnalyzer {
         model: OrganismProgramModel,
         files: [String: String],
         excludedCount: Int = 0,
-        excludedSummary: String = ""
+        excludedSummary: String = "",
+        includesTestsAndDocs: Bool? = nil
     ) -> OrganismProgramModel {
         var normalizedFiles: [String: String] = [:]
         normalizedFiles.reserveCapacity(files.count)
@@ -354,7 +427,11 @@ public enum OrganismAnatomyAnalyzer {
         )
         let profile = synthesizeBodyProfile(
             modules: model.modules, files: model.files, organs: organs, channels: channels,
-            moduleCodeHints: moduleCodeHints, excludedCount: excludedCount, excludedSummary: excludedSummary
+            moduleCodeHints: moduleCodeHints, excludedCount: excludedCount, excludedSummary: excludedSummary,
+            includesTestsAndDocs: includesTestsAndDocs
+        )
+        let security = OrganismSecurityAnalyzer.analyze(
+            model: model, files: normalizedFiles, externalExchanges: externalExchanges
         )
 
         var enrichedModel = model
@@ -362,7 +439,8 @@ public enum OrganismAnatomyAnalyzer {
         enrichedModel.anatomy = OrganismAnatomy(
             profile: profile, organs: organs, channels: channels, vitalFlows: vitalFlows,
             spineAxis: [], bodyBounds: OrganismBodyEnvelope(center: .zero, radii: OrganismVec3(x: 12, y: 16, z: 10)),
-            externalExchanges: externalExchanges
+            externalExchanges: externalExchanges,
+            security: security
         )
         return enrichedModel
     }
@@ -1519,7 +1597,8 @@ public enum OrganismAnatomyAnalyzer {
         channels: [OrganismProtocolChannel],
         moduleCodeHints: [String: ModuleCodeHints],
         excludedCount: Int,
-        excludedSummary: String
+        excludedSummary: String,
+        includesTestsAndDocs: Bool? = nil
     ) -> OrganismBodyProfile {
         let archetype = inferArchetype(modules: modules, files: files, organs: organs, moduleCodeHints: moduleCodeHints)
         let label = archetypeDisplayLabel(archetype)
@@ -1579,7 +1658,8 @@ public enum OrganismAnatomyAnalyzer {
             archetype: archetype, archetypeLabel: label, summary: summary,
             complexityScore: complexityScore, complexityBand: complexityBand,
             systemBreakdown: systemBreakdown, protocolBreakdown: protocolBreakdown,
-            excludedFilesCount: excludedCount, excludedSummary: excludedSummary
+            excludedFilesCount: excludedCount, excludedSummary: excludedSummary,
+            includesTestsAndDocs: includesTestsAndDocs
         )
     }
 

@@ -114,6 +114,7 @@ enum XRayCommand: Equatable {
     case organismImportTrace(path: String?)
     case organismSelectRecording(recordingId: String?)
     case organismCompare(recordingIdA: String, recordingIdB: String)
+    case organismCompareRevisions(baseRevision: String?, targetRevision: String?, includeTestsAndDocs: Bool)
     case organismDeleteRecording(recordingId: String)
     case organismOpenSource(OrganismOpenSource)
     case organismSaveMapping(OrganismMappingSave)
@@ -328,6 +329,19 @@ enum XRayCommand: Equatable {
             let idB = text("recordingIdB").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !idA.isEmpty, !idB.isEmpty, idA.count <= 256, idB.count <= 256 else { return nil }
             return .organismCompare(recordingIdA: idA, recordingIdB: idB)
+        case "organismCompareRevisions":
+            let baseRaw = (p["baseRevision"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let targetRaw = (p["targetRevision"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let base: String? = (baseRaw?.isEmpty == false) ? baseRaw : nil
+            let target: String? = (targetRaw?.isEmpty == false) ? targetRaw : nil
+            if let base, base.count > 128 || base.hasPrefix("-") { return nil }
+            if let target, target.count > 128 || target.hasPrefix("-") { return nil }
+            let includeTestsAndDocs = p["includeTestsAndDocs"] as? Bool == true
+            return .organismCompareRevisions(
+                baseRevision: base,
+                targetRevision: target,
+                includeTestsAndDocs: includeTestsAndDocs
+            )
         case "organismDeleteRecording":
             let recId = text("recordingId").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !recId.isEmpty, recId.count <= 256 else { return nil }

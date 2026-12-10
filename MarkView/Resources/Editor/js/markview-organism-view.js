@@ -51,46 +51,60 @@
     topBar.setAttribute('role', 'toolbar');
     topBar.setAttribute('aria-label', 'Code Organism controls');
 
-    // Live Source group
+    // Live Source & Revision / Branch / Compare group (DEC-014, DEC-020)
     const liveGroup = mkEl('div', 'organism-group organism-live-group');
     const sourcePill = mkEl('span', 'organism-source-pill is-live');
     const sourceDot = mkEl('i', 'organism-live-dot');
-    const sourceText = mkEl('span', '', 'Live Local Code');
-    sourcePill.append(sourceDot, sourceText);
+    const revisionSelect = /** @type {HTMLSelectElement} */ (mkEl('select', 'organism-select organism-rev-select'));
+    revisionSelect.id = 'organism-revision-select';
+    revisionSelect.setAttribute('aria-label', 'Source version: Live Local Code, Git branch, or commit');
+    revisionSelect.dataset.organismControl = 'revision-select';
+    sourcePill.append(sourceDot, revisionSelect);
 
-    const refreshBtn = mkButton('↻ Refresh', function () {
+    const compareRevSelect = /** @type {HTMLSelectElement} */ (mkEl('select', 'organism-select organism-cmp-select'));
+    compareRevSelect.id = 'organism-compare-rev-select';
+    compareRevSelect.setAttribute('aria-label', 'Compare current architecture against another branch, PR, or commit');
+    compareRevSelect.dataset.organismControl = 'compare-revision-select';
+
+    /** @param {boolean} nextIncludeTestsAndDocs */
+    function rebuildActiveSource(nextIncludeTestsAndDocs) {
         const st = currentState() || {};
         const isLive = isCurrentlyLive(st);
+        if (st.revisionDiff) {
+            const baseRef = selectedCompareBaseRef || st.revisionDiff.baseLabel || st.revisionDiff.baseRevision;
+            const targetRef = isLive ? 'live' : (st.activeGitRef || (st.model && st.model.gitRevision) || 'live');
+            A.post('organismCompareRevisions', {
+                baseRevision: baseRef,
+                targetRevision: targetRef,
+                includeTestsAndDocs: nextIncludeTestsAndDocs
+            });
+            return;
+        }
         /** @type {Record<string, any>} */
-        const req = { includeTestsAndDocs: includeTestsAndDocs };
+        const req = { includeTestsAndDocs: nextIncludeTestsAndDocs };
         if (isLive) {
             req.mode = 'live';
-        } else if (st.model && st.model.gitRevision) {
+        } else {
             req.mode = 'commit';
-            req.gitRevision = st.model.gitRevision;
+            const rev = st.activeGitRef || (st.model && st.model.gitRevision);
+            if (rev) req.gitRevision = rev;
         }
         A.post('organismBuild', req);
-    }, 'arch-btn', 'Refresh organism from current source');
+    }
+
+    const refreshBtn = mkButton('↻', function () {
+        rebuildActiveSource(includeTestsAndDocs);
+    }, 'arch-btn organism-icon-btn', 'Refresh organism from current source or comparison');
 
     const testsDocsBtn = mkButton('Tests / Docs', function () {
         includeTestsAndDocs = !includeTestsAndDocs;
         testsDocsBtn.setAttribute('aria-pressed', String(includeTestsAndDocs));
         testsDocsBtn.classList.toggle('on', includeTestsAndDocs);
-        const st = currentState() || {};
-        const isLive = isCurrentlyLive(st);
-        /** @type {Record<string, any>} */
-        const req = { includeTestsAndDocs: includeTestsAndDocs };
-        if (isLive) {
-            req.mode = 'live';
-        } else if (st.model && st.model.gitRevision) {
-            req.mode = 'commit';
-            req.gitRevision = st.model.gitRevision;
-        }
-        A.post('organismBuild', req);
+        rebuildActiveSource(includeTestsAndDocs);
     }, 'arch-btn organism-chip-btn', 'Include or exclude test suites, docs, and fixtures (excluded by default)');
     testsDocsBtn.setAttribute('aria-pressed', 'false');
 
-    liveGroup.append(sourcePill, refreshBtn, testsDocsBtn);
+    liveGroup.append(sourcePill, compareRevSelect, refreshBtn, testsDocsBtn);
 
     // Architecture Layer segmented pill strip (DEC-016: engineering layer names)
     const atlasStrip = mkEl('div', 'organism-atlas-strip');
@@ -324,6 +338,42 @@
     insideActions.append(soloShellToggleBtn, insideRefocusBtn, exitInsideBtn);
     insideBanner.append(insideInfo, insideActions);
 
+    // Floating Revision Diff Banner (top-right of stage, shown when comparing two branches/commits, DEC-020)
+    const diffBanner = mkEl('div', 'organism-diff-banner');
+    diffBanner.setAttribute('role', 'region');
+    diffBanner.setAttribute('aria-label', 'Revision comparison summary');
+    diffBanner.hidden = true;
+    const diffInfo = mkEl('div', 'organism-inside-info');
+    const diffTitle = mkEl('span', 'organism-diff-title', '⇄ Diff');
+    const diffStats = mkEl('div', 'organism-diff-pills');
+    diffInfo.append(diffTitle, diffStats);
+    const diffActions = mkEl('div', 'organism-inside-actions');
+    const diffChangedOnlyBtn = mkButton('Changed Only', function () {
+        diffChangedOnly = !diffChangedOnly;
+        diffChangedOnlyBtn.classList.toggle('on', diffChangedOnly);
+        diffChangedOnlyBtn.setAttribute('aria-pressed', String(diffChangedOnly));
+        const st = currentState();
+        if (sceneApi && typeof sceneApi.setRevisionDiff === 'function') {
+            sceneApi.setRevisionDiff((st && st.revisionDiff) || null, diffChangedOnly);
+        }
+    }, 'organism-nav-btn', 'Hide unchanged modules and channels so only architectural differences remain visible');
+    diffChangedOnlyBtn.setAttribute('aria-pressed', 'false');
+    diffChangedOnlyBtn.dataset.organismControl = 'diff-changed-only';
+    const exitDiffBtn = mkButton('✕ Exit Compare', function () {
+        selectedCompareBaseRef = '';
+        diffChangedOnly = false;
+        diffChangedOnlyBtn.classList.remove('on');
+        diffChangedOnlyBtn.setAttribute('aria-pressed', 'false');
+        if (selection && selection.kind === 'removedModule') {
+            selection = null;
+            if (sceneApi) sceneApi.setSelection(null);
+        }
+        A.post('organismCompareRevisions', { includeTestsAndDocs: includeTestsAndDocs });
+    }, 'organism-nav-btn organism-inside-exit', 'Exit revision comparison and return to normal single-version view');
+    exitDiffBtn.dataset.organismControl = 'exit-diff';
+    diffActions.append(diffChangedOnlyBtn, exitDiffBtn);
+    diffBanner.append(diffInfo, diffActions);
+
     // Floating Stage Camera & Shell Navigation HUD (bottom-right: Shell/Peel/Inside + Orbit/Move + Pan + Zoom + Fit)
     const navHud = mkEl('div', 'organism-nav-hud');
     navHud.setAttribute('role', 'toolbar');
@@ -389,7 +439,7 @@
     emptyOverlay.hidden = true;
     const legendBar = mkEl('div', 'organism-legend');
     legendBar.setAttribute('aria-label', 'Architecture layers and protocols legend');
-    stageWrap.append(canvasHost, identityCard, insideBanner, navHud, emptyOverlay, legendBar);
+    stageWrap.append(canvasHost, identityCard, insideBanner, diffBanner, navHud, emptyOverlay, legendBar);
 
     const resizer = mkEl('div', 'mv-resizer organism-resizer');
     const inspector = mkEl('aside', 'organism-inspector');
@@ -529,6 +579,9 @@
     let showSoloShell = false;
     let showStaticImports = true;
     let showBackbone = true;
+    let diffChangedOnly = false;
+    let selectedCompareBaseRef = '';
+    let renderedDiffKey = '';
     /** @type {{ kind: string, id: string }|null} */ let neighborFocus = null;
     let searchQuery = '';
     let moduleFileFilter = '';
@@ -641,7 +694,15 @@
             btn.classList.toggle('on', on);
             btn.setAttribute('aria-pressed', String(on));
         });
+        if (activeLayer === 'security') {
+            if (selection && selection.kind !== 'securityBoundary' && selection.kind !== 'securityControl') {
+                selection = null;
+                if (sceneApi) sceneApi.setSelection(null);
+            }
+            if (inspectorCollapsed) setInspectorCollapsed(false);
+        }
         if (sceneApi) sceneApi.setAtlasLayer(activeLayer);
+        syncInspectorHeader();
         renderInspector();
     }
 
@@ -826,7 +887,7 @@
             } else if ((hit.kind === 'file' || hit.kind === 'function') && hit.item && hit.item.moduleId && hit.item.moduleId !== insideModuleId) {
                 insideModuleId = hit.item.moduleId;
                 switchedInsideTarget = true;
-            } else if (hit.kind === 'externalExchange' || hit.kind === 'vessel') {
+            } else if (hit.kind === 'externalExchange' || hit.kind === 'vessel' || hit.kind === 'securityBoundary' || hit.kind === 'securityControl') {
                 shellMode = 'shell';
                 insideModuleId = null;
                 showSoloShell = false;
@@ -846,6 +907,7 @@
                     sceneApi.focusInsideModule(hit.id);
                 } else if (hit.kind === 'module') sceneApi.focusModule(hit.id);
                 else if (hit.kind === 'externalExchange') sceneApi.focusExternalExchange(hit.id);
+                else if (hit.kind === 'securityBoundary' && sceneApi.focusSecurityBoundary) sceneApi.focusSecurityBoundary(hit.id);
                 else if (hit.kind === 'file' && sceneApi.focusFile) sceneApi.focusFile(hit.id);
                 else if (hit.kind === 'function' && hit.item && hit.item.fileId && sceneApi.focusFile) sceneApi.focusFile(hit.item.fileId);
                 else if (hit.kind === 'vessel' && sceneApi.focusVessel) sceneApi.focusVessel(hit.id);
@@ -989,6 +1051,7 @@
         if (sceneApi.setInteractionMode) sceneApi.setInteractionMode(interactionMode);
         sceneApi.setVitalFlow(activeFlowId, stimulatedTargetId, vitalFlowPlaying);
         renderedModelKey = '';
+        renderedDiffKey = '';
         syncSceneData();
         applyTimelineInstant(playbackMs);
         if (!active) sceneApi.pause();
@@ -1075,6 +1138,29 @@
                 } else {
                     sceneApi.fitCamera();
                 }
+            }
+        }
+
+        const revDiff = (st && st.revisionDiff) || null;
+        const diffKey = revDiff
+            ? [
+                revDiff.baseRevision || '',
+                revDiff.targetRevision || '',
+                revDiff.addedModuleCount || 0,
+                revDiff.modifiedModuleCount || 0,
+                revDiff.removedModuleCount || 0,
+                revDiff.locDelta || 0,
+                diffChangedOnly ? '1' : '0'
+            ].join('|')
+            : 'none';
+        if (diffKey !== renderedDiffKey) {
+            renderedDiffKey = diffKey;
+            if (!revDiff && selection && selection.kind === 'removedModule') {
+                selection = null;
+                sceneApi.setSelection(null);
+            }
+            if (typeof sceneApi.setRevisionDiff === 'function') {
+                sceneApi.setRevisionDiff(revDiff, diffChangedOnly);
             }
         }
     }
@@ -1252,23 +1338,155 @@
         testsDocsBtn.setAttribute('aria-pressed', String(includeTestsAndDocs));
         testsDocsBtn.classList.toggle('on', includeTestsAndDocs);
 
-        // Live Source pill status
-        if (live) {
+        // Live Source & Revision / Branch / Compare Selectors (DEC-020)
+        const branches = st.branches || [];
+        const commits = st.recentCommits || [];
+        const revDiff = st.revisionDiff || null;
+        if (revDiff && !selectedCompareBaseRef) {
+            selectedCompareBaseRef = revDiff.baseLabel || revDiff.baseRevision || '';
+        } else if (!revDiff) {
+            selectedCompareBaseRef = '';
+        }
+
+        if (revDiff) {
+            sourcePill.className = 'organism-source-pill is-diff';
+            sourcePill.title = 'Comparing ' + revDiff.baseLabel + ' → ' + revDiff.targetLabel;
+        } else if (live) {
             sourcePill.className = 'organism-source-pill is-live';
-            sourceText.textContent = 'Live Local Code';
             sourcePill.title = 'Analyzing live local working-tree production files directly without snapshot overhead';
         } else if (st.model && st.model.sourceKind === 'localEdits') {
             sourcePill.className = 'organism-source-pill is-local-snap';
-            sourceText.textContent = 'Captured Local Snapshot';
             sourcePill.title = 'Viewing immutable captured working-tree snapshot';
         } else {
             sourcePill.className = 'organism-source-pill is-commit';
-            const rev = st.model && st.model.gitRevision ? st.model.gitRevision.slice(0, 7) : 'Snapshot';
-            sourceText.textContent = 'Commit ' + rev;
-            sourcePill.title = 'Viewing historical Git commit snapshot';
+            sourcePill.title = 'Viewing Git branch or commit architecture with full anatomy & production filtering';
         }
 
-        returnLiveBtn.hidden = live && !st.activeRecording && !st.comparison;
+        const activeRefValue = live
+            ? 'live'
+            : ('ref:' + (st.activeGitRef || (st.model && st.model.gitRevision) || ''));
+
+        revisionSelect.textContent = '';
+        const liveOpt = /** @type {HTMLOptionElement} */ (document.createElement('option'));
+        liveOpt.value = 'live';
+        liveOpt.textContent = 'Live Local Code';
+        if (live) liveOpt.selected = true;
+        revisionSelect.append(liveOpt);
+
+        let matchedActiveRef = live;
+        if (branches.length) {
+            const ogBr = document.createElement('optgroup');
+            ogBr.label = 'Git Branches';
+            branches.forEach(function (b) {
+                const opt = /** @type {HTMLOptionElement} */ (document.createElement('option'));
+                opt.value = 'ref:' + b.name;
+                opt.textContent = '⎇ ' + b.name + (b.isCurrent ? ' ★' : '') + ' (' + b.shortSha + ')';
+                if (!matchedActiveRef && (activeRefValue === opt.value || (st.model && st.model.gitRevision === b.sha && st.activeGitRef === b.name))) {
+                    opt.selected = true;
+                    matchedActiveRef = true;
+                }
+                ogBr.append(opt);
+            });
+            revisionSelect.append(ogBr);
+        }
+        if (commits.length) {
+            const ogCm = document.createElement('optgroup');
+            ogCm.label = 'Recent Commits';
+            commits.forEach(function (c) {
+                const opt = /** @type {HTMLOptionElement} */ (document.createElement('option'));
+                opt.value = 'ref:' + c.sha;
+                const subj = (c.subject || '').slice(0, 34);
+                opt.textContent = (c.shortSha || c.sha.slice(0, 7)) + ' — ' + subj;
+                if (!matchedActiveRef && (activeRefValue === opt.value || (st.model && st.model.gitRevision === c.sha))) {
+                    opt.selected = true;
+                    matchedActiveRef = true;
+                }
+                ogCm.append(opt);
+            });
+            revisionSelect.append(ogCm);
+        }
+        if (!matchedActiveRef && !live) {
+            const curOpt = /** @type {HTMLOptionElement} */ (document.createElement('option'));
+            curOpt.value = activeRefValue;
+            const lbl = st.activeGitRef || (st.model && st.model.gitRevision ? st.model.gitRevision.slice(0, 8) : 'Snapshot');
+            curOpt.textContent = st.model && st.model.sourceKind === 'localEdits' ? ('Snapshot · ' + lbl) : ('Commit ' + lbl);
+            curOpt.selected = true;
+            revisionSelect.append(curOpt);
+        }
+
+        // Compare vs Branch / PR / Commit selector
+        compareRevSelect.textContent = '';
+        const noCmpOpt = /** @type {HTMLOptionElement} */ (document.createElement('option'));
+        noCmpOpt.value = '';
+        noCmpOpt.textContent = revDiff ? '✕ Clear Compare' : '⇄ Compare vs…';
+        if (!revDiff) noCmpOpt.selected = true;
+        compareRevSelect.append(noCmpOpt);
+
+        let matchedCmpRef = !revDiff;
+        if (branches.length) {
+            const ogCmpBr = document.createElement('optgroup');
+            ogCmpBr.label = 'Compare vs Branch / PR';
+            branches.forEach(function (b) {
+                const opt = /** @type {HTMLOptionElement} */ (document.createElement('option'));
+                opt.value = b.name;
+                opt.textContent = 'vs ⎇ ' + b.name + ' (' + b.shortSha + ')';
+                if (!matchedCmpRef && (selectedCompareBaseRef === b.name || (revDiff && revDiff.baseLabel === b.name))) {
+                    opt.selected = true;
+                    matchedCmpRef = true;
+                }
+                ogCmpBr.append(opt);
+            });
+            compareRevSelect.append(ogCmpBr);
+        }
+        if (commits.length) {
+            const ogCmpCm = document.createElement('optgroup');
+            ogCmpCm.label = 'Compare vs Commit';
+            commits.forEach(function (c) {
+                const opt = /** @type {HTMLOptionElement} */ (document.createElement('option'));
+                opt.value = c.sha;
+                const subj = (c.subject || '').slice(0, 32);
+                opt.textContent = 'vs ' + (c.shortSha || c.sha.slice(0, 7)) + ' — ' + subj;
+                if (!matchedCmpRef && (selectedCompareBaseRef === c.sha || (revDiff && revDiff.baseRevision === c.sha))) {
+                    opt.selected = true;
+                    matchedCmpRef = true;
+                }
+                ogCmpCm.append(opt);
+            });
+            compareRevSelect.append(ogCmpCm);
+        }
+        if (!matchedCmpRef && revDiff) {
+            const customCmp = /** @type {HTMLOptionElement} */ (document.createElement('option'));
+            customCmp.value = revDiff.baseRevision || revDiff.baseLabel;
+            customCmp.textContent = 'vs ' + revDiff.baseLabel;
+            customCmp.selected = true;
+            compareRevSelect.append(customCmp);
+        }
+        compareRevSelect.classList.toggle('is-active', Boolean(revDiff));
+        compareRevSelect.disabled = busy || (!branches.length && !commits.length);
+        revisionSelect.disabled = busy;
+
+        // Floating Diff Banner (top-right of stage)
+        if (revDiff && shellMode !== 'inside') {
+            diffBanner.hidden = false;
+            diffTitle.textContent = '⇄ ' + revDiff.baseLabel + ' → ' + revDiff.targetLabel;
+            diffStats.textContent = '';
+            if (revDiff.addedModuleCount) diffStats.append(mkEl('span', 'organism-diff-pill is-added', '+' + revDiff.addedModuleCount + ' new'));
+            if (revDiff.modifiedModuleCount) diffStats.append(mkEl('span', 'organism-diff-pill is-modified', '~' + revDiff.modifiedModuleCount + ' mod'));
+            if (revDiff.removedModuleCount) diffStats.append(mkEl('span', 'organism-diff-pill is-removed', '−' + revDiff.removedModuleCount + ' rem'));
+            if (!revDiff.addedModuleCount && !revDiff.modifiedModuleCount && !revDiff.removedModuleCount) {
+                diffStats.append(mkEl('span', 'organism-diff-pill is-neutral', 'No differences'));
+            }
+            if (revDiff.locDelta) {
+                const sign = revDiff.locDelta > 0 ? '+' : '';
+                diffStats.append(mkEl('span', 'organism-diff-pill ' + (revDiff.locDelta > 0 ? 'is-added' : 'is-removed'), sign + revDiff.locDelta + ' LOC'));
+            }
+            diffChangedOnlyBtn.classList.toggle('on', diffChangedOnly);
+            diffChangedOnlyBtn.setAttribute('aria-pressed', String(diffChangedOnly));
+        } else {
+            diffBanner.hidden = true;
+        }
+
+        returnLiveBtn.hidden = live && !st.activeRecording && !st.comparison && !revDiff;
         refreshBtn.disabled = busy;
         testsDocsBtn.disabled = busy;
 
@@ -1310,7 +1528,7 @@
         // Secondary bar: Snapshot & commit selector
         snapSelect.textContent = '';
         const snapshots = st.snapshots || [];
-        const commits = st.recentCommits || [];
+        let matchedSnapOpt = false;
         if (snapshots.length) {
             const ogSnap = document.createElement('optgroup');
             ogSnap.label = 'Saved Snapshots';
@@ -1320,7 +1538,10 @@
                 const kindBadge = s.sourceKind === 'localEdits' ? '[Local edits] ' : '';
                 const rev = s.gitRevision ? s.gitRevision.slice(0, 7) : 'snapshot';
                 opt.textContent = kindBadge + rev + ' · ' + (s.moduleCount || 0) + ' modules, ' + (s.fileCount || 0) + ' files';
-                if (s.snapshotId === snapId) opt.selected = true;
+                if (!live && s.snapshotId === snapId) {
+                    opt.selected = true;
+                    matchedSnapOpt = true;
+                }
                 ogSnap.append(opt);
             });
             snapSelect.append(ogSnap);
@@ -1333,6 +1554,10 @@
                 opt.value = 'commit:' + c.sha;
                 const subj = (c.subject || '').slice(0, 42);
                 opt.textContent = (c.shortSha || c.sha.slice(0, 7)) + ' — ' + subj;
+                if (!live && !matchedSnapOpt && st.model && st.model.gitRevision === c.sha) {
+                    opt.selected = true;
+                    matchedSnapOpt = true;
+                }
                 ogCommit.append(opt);
             });
             snapSelect.append(ogCommit);
@@ -1467,6 +1692,15 @@
             if (color) icon.style.color = color;
             item.append(icon, document.createTextNode(text));
             legendBar.append(item);
+        }
+
+        const stLegend = currentState();
+        if (stLegend && stLegend.revisionDiff) {
+            addItem('', '+', 'Added', dark ? M.DIFF_STATUS_META.added.colorDark : M.DIFF_STATUS_META.added.colorLight);
+            addItem('', '~', 'Modified', dark ? M.DIFF_STATUS_META.modified.colorDark : M.DIFF_STATUS_META.modified.colorLight);
+            addItem('', '−', 'Removed', dark ? M.DIFF_STATUS_META.removed.colorDark : M.DIFF_STATUS_META.removed.colorLight);
+            addItem('', '○', 'Unchanged (dimmed)', dark ? M.DIFF_STATUS_META.unchanged.colorDark : M.DIFF_STATUS_META.unchanged.colorLight);
+            return;
         }
 
         if (isComparison) {
@@ -1968,8 +2202,14 @@
         const snapId = currentSnapshotId();
         if (selection.kind === 'module') {
             renderModuleInspector(selection.item, snapId);
+        } else if (selection.kind === 'removedModule') {
+            renderRemovedModuleInspector(selection.item, currentState() && currentState().revisionDiff);
         } else if (selection.kind === 'backbone') {
             renderBackboneInspector();
+        } else if (selection.kind === 'securityBoundary') {
+            renderSecurityBoundaryInspector(selection.item, snapId);
+        } else if (selection.kind === 'securityControl') {
+            renderSecurityControlInspector(selection.item, snapId);
         } else if (selection.kind === 'externalExchange') {
             renderExternalExchangeInspector(selection.item, snapId);
         } else if (selection.kind === 'file') {
@@ -1997,6 +2237,14 @@
             return;
         }
         const anatomy = visibleModel.anatomy || null;
+        if (activeLayer === 'security' && anatomy && anatomy.security) {
+            renderSecurityOverviewInspector(anatomy.security, currentSnapshotId());
+            return;
+        }
+        if (st && st.revisionDiff) {
+            renderRevisionDiffInspector(st.revisionDiff, currentSnapshotId());
+            return;
+        }
         const profile = (anatomy && anatomy.profile) || null;
         const organsMap = (anatomy && anatomy.organs) || {};
         const exchanges = (anatomy && anatomy.externalExchanges) || [];
@@ -2479,6 +2727,56 @@
         }
         inspectorBody.append(actionRow);
 
+        // Per-module Revision Diff summary card when comparing two revisions (DEC-020)
+        const stForDiff = currentState();
+        const activeDiff = stForDiff && stForDiff.revisionDiff;
+        if (activeDiff) {
+            const diffIdx = M.indexRevisionDiff(activeDiff);
+            const mDiff = diffIdx.byModuleId.get(mod.id);
+            if (mDiff) {
+                const dm = M.DIFF_STATUS_META[mDiff.status] || M.DIFF_STATUS_META.unchanged;
+                const dCol = dark ? dm.colorDark : dm.colorLight;
+                const dCard = mkEl('div', 'organism-diff-card');
+                dCard.style.borderLeftColor = dCol;
+                const dHead = mkEl('div', 'organism-hit-top');
+                dHead.append(mkEl('span', 'organism-hit-title', '⇄ vs ' + activeDiff.baseLabel));
+                const dBadge = mkEl('span', 'organism-mini-badge', dm.icon + ' ' + dm.label + (mDiff.locDelta ? (' · ' + (mDiff.locDelta > 0 ? '+' : '') + mDiff.locDelta + ' LOC') : ''));
+                dBadge.style.borderColor = dCol;
+                dBadge.style.color = dCol;
+                dHead.append(dBadge);
+                dCard.append(dHead);
+
+                const addF = mDiff.addedFiles || [];
+                const modF = mDiff.modifiedFiles || [];
+                const remF = mDiff.removedFiles || [];
+                if (addF.length || modF.length || remF.length) {
+                    const fList = mkEl('div', 'organism-diff-file-list');
+                    addF.forEach(function (fp) {
+                        const row = mkButton('+ ' + (fp.split('/').pop() || fp), function () {
+                            openSource(fp, 1, undefined, snapId);
+                        }, 'arch-link organism-diff-file-btn is-added', 'Open added file ' + fp);
+                        fList.append(row);
+                    });
+                    modF.forEach(function (fp) {
+                        const row = mkButton('~ ' + (fp.split('/').pop() || fp), function () {
+                            openSource(fp, 1, undefined, snapId);
+                        }, 'arch-link organism-diff-file-btn is-modified', 'Open modified file ' + fp);
+                        fList.append(row);
+                    });
+                    remF.forEach(function (fp) {
+                        const row = mkButton('− ' + (fp.split('/').pop() || fp) + ' (base)', function () {
+                            openSource(fp, 1, undefined, 'commit:' + activeDiff.baseRevision);
+                        }, 'arch-link organism-diff-file-btn is-removed', 'Open removed file from ' + activeDiff.baseLabel);
+                        fList.append(row);
+                    });
+                    dCard.append(fList);
+                } else {
+                    dCard.append(mkEl('div', 'organism-hit-sub', 'No file changes in this module compared to ' + activeDiff.baseLabel + '.'));
+                }
+                inspectorBody.append(dCard);
+            }
+        }
+
         // 4-Tile KPI Metrics Grid
         inspectorBody.append(kpiGrid([
             { label: 'Files', value: String(metrics.fileCount), sub: metrics.languageMix.length + ' lang', color: sysPal.membrane },
@@ -2545,6 +2843,45 @@
             profileCard.append(pRow);
         }
         inspectorBody.append(profileCard);
+
+        // Security Controls & Boundary Protection Summary on this module (DEC-019)
+        const modSec = M.securityControlsForModule(visibleModel, mod.id);
+        if (modSec.controls.length || modSec.assessments.some(function (a) { return a.status !== 'protected'; })) {
+            const secBox = mkSection('🛡 Security Controls', modSec.controls.length, true);
+            const list = mkEl('div', 'organism-card-list');
+            modSec.assessments.filter(function (a) { return a.status !== 'protected'; }).forEach(function (a) {
+                const stMeta = M.SECURITY_STATUS_META[a.status] || M.SECURITY_STATUS_META.partial;
+                const col = dark ? stMeta.colorDark : stMeta.colorLight;
+                const warn = mkButton('', function () {
+                    selectAndInspect({ kind: 'securityBoundary', id: a.exchangeId, item: a }, { focusCamera: true });
+                }, 'organism-hotspot-row');
+                warn.style.borderLeftColor = col;
+                const top = mkEl('div', 'organism-hit-top');
+                top.append(mkEl('span', 'organism-hit-title', stMeta.icon + ' ' + a.peerName));
+                const b = mkEl('span', 'organism-mini-badge', stMeta.label);
+                b.style.borderColor = col;
+                b.style.color = col;
+                top.append(b);
+                warn.append(top);
+                if (a.gapSummary) warn.append(mkEl('div', 'organism-hit-sub', a.gapSummary));
+                list.append(warn);
+            });
+            modSec.controls.forEach(function (ctrl) {
+                const cMeta = M.SECURITY_CATEGORY_META[ctrl.category] || M.SECURITY_CATEGORY_META.perimeterIsolation;
+                const col = dark ? cMeta.colorDark : cMeta.colorLight;
+                const btn = mkButton('', function () {
+                    selectAndInspect({ kind: 'securityControl', id: ctrl.id, item: ctrl }, { focusCamera: false });
+                }, 'organism-hotspot-row');
+                btn.style.borderLeftColor = col;
+                const top = mkEl('div', 'organism-hit-top');
+                top.append(mkEl('span', 'organism-hit-title', cMeta.icon + ' ' + ctrl.title));
+                top.append(mkEl('span', 'organism-mini-badge', (ctrl.evidence || []).length + ' sites'));
+                btn.append(top, mkEl('div', 'organism-hit-sub', 'Mitigates: ' + ctrl.threatMitigated));
+                list.append(btn);
+            });
+            secBox.body.append(list);
+            inspectorBody.append(secBox.details);
+        }
 
         // External I/O Boundaries touching this module
         if (metrics.exchanges.length) {
@@ -2982,6 +3319,295 @@
             openSource(ep.filePath, ep.line || 1, undefined, snapId);
         }, 'arch-btn'));
         inspectorBody.append(row);
+    }
+
+    /**
+     * Security Layer Overview Inspector (DEC-019):
+     * Shows security posture, protected/partial/exposed external boundaries, and active controls grouped by category.
+     * @param {any} sec
+     * @param {string|null} snapId
+     */
+    function renderSecurityOverviewInspector(sec, snapId) {
+        const dark = isDark();
+        const controls = sec.controls || [];
+        const assessments = sec.boundaryAssessments || [];
+        const totalB = Math.max(1, assessments.length);
+        const protPct = Math.round(((sec.protectedBoundaryCount || 0) / totalB) * 100);
+        const partPct = Math.round(((sec.partialBoundaryCount || 0) / totalB) * 100);
+        const expPct = Math.max(0, 100 - protPct - partPct);
+
+        const hero = mkEl('div', 'organism-hero-card');
+        hero.style.borderLeftColor = (sec.exposedBoundaryCount || 0) > 0
+            ? (dark ? '#ff4d6d' : '#c81d46')
+            : (dark ? '#2ee89a' : '#0b8a57');
+        const head = mkEl('div', 'organism-sel-head');
+        head.append(mkEl('span', 'organism-kind-pill is-runtime-pill', '🛡 Security Architecture'));
+        head.append(mkEl('span', 'organism-mini-badge', controls.length + ' controls'));
+        hero.append(head);
+        hero.append(mkEl('h4', '', 'Security & Trust Boundaries'));
+        hero.append(mkEl('p', 'organism-hero-summary', sec.summary || 'Static inventory of security barriers protecting external access boundaries.'));
+
+        if (assessments.length) {
+            const bar = mkEl('div', 'organism-comp-bar');
+            if ((sec.protectedBoundaryCount || 0) > 0) {
+                const s1 = mkEl('div', 'organism-comp-seg');
+                s1.style.width = Math.max(4, protPct) + '%';
+                s1.style.background = dark ? '#2ee89a' : '#0b8a57';
+                bar.append(s1);
+            }
+            if ((sec.partialBoundaryCount || 0) > 0) {
+                const s2 = mkEl('div', 'organism-comp-seg');
+                s2.style.width = Math.max(4, partPct) + '%';
+                s2.style.background = dark ? '#f5b856' : '#b56d0b';
+                bar.append(s2);
+            }
+            if ((sec.exposedBoundaryCount || 0) > 0) {
+                const s3 = mkEl('div', 'organism-comp-seg');
+                s3.style.width = Math.max(4, expPct) + '%';
+                s3.style.background = dark ? '#ff4d6d' : '#c81d46';
+                bar.append(s3);
+            }
+            hero.append(bar);
+        }
+        inspectorBody.append(hero);
+
+        inspectorBody.append(kpiGrid([
+            { label: 'Controls', value: String(controls.length), sub: (sec.guardedModuleIds || []).length + ' modules', color: dark ? '#38e8d8' : '#0b8f82' },
+            { label: 'Protected', value: String(sec.protectedBoundaryCount || 0), sub: 'boundaries', color: dark ? '#2ee89a' : '#0b8a57' },
+            { label: 'Partial', value: String(sec.partialBoundaryCount || 0), sub: 'needs layer', color: dark ? '#f5b856' : '#b56d0b' },
+            { label: 'Exposed', value: String(sec.exposedBoundaryCount || 0), sub: 'no guard', color: dark ? '#ff4d6d' : '#c81d46' }
+        ]));
+
+        // 1. External Boundary Shields & Gaps (Exposed -> Partial -> Protected)
+        if (assessments.length) {
+            const secB = mkSection('Boundary Shields & Exposure Gaps', assessments.length, true);
+            const list = mkEl('div', 'organism-card-list');
+            const ctrlById = new Map();
+            controls.forEach(function (c) { ctrlById.set(c.id, c); });
+            assessments.forEach(function (a) {
+                const stMeta = M.SECURITY_STATUS_META[a.status] || M.SECURITY_STATUS_META.partial;
+                const col = dark ? stMeta.colorDark : stMeta.colorLight;
+                const dirGlyph = a.direction === 'inbound' ? '↘ IN' : (a.direction === 'outbound' ? '↗ OUT' : '⇄ I/O');
+                const btn = mkButton('', function () {
+                    selectAndInspect({ kind: 'securityBoundary', id: a.exchangeId, item: a }, { focusCamera: true });
+                }, 'organism-io-card');
+                btn.style.borderLeftColor = col;
+                const top = mkEl('div', 'organism-hit-top');
+                top.append(mkEl('span', 'organism-hit-title', stMeta.icon + ' ' + a.peerName));
+                const badge = mkEl('span', 'organism-mini-badge', stMeta.label + ' · ' + dirGlyph);
+                badge.style.borderColor = col;
+                badge.style.color = col;
+                top.append(badge);
+                btn.append(top);
+                const guardNames = (a.controlIds || []).map(function (cid) {
+                    const c = ctrlById.get(cid);
+                    return c ? c.title : cid;
+                });
+                if (guardNames.length) {
+                    btn.append(mkEl('div', 'organism-hit-sub', 'Guards: ' + guardNames.join(', ')));
+                }
+                if (a.gapSummary) {
+                    btn.append(mkEl('div', 'organism-sec-gap-line', a.gapSummary));
+                }
+                list.append(btn);
+            });
+            secB.body.append(list);
+            inspectorBody.append(secB.details);
+        }
+
+        // 2. Detected Security Controls grouped by engineering category
+        if (controls.length) {
+            const secC = mkSection('Detected Security Controls', controls.length, true);
+            const list = mkEl('div', 'organism-card-list');
+            controls.forEach(function (ctrl) {
+                const cMeta = M.SECURITY_CATEGORY_META[ctrl.category] || M.SECURITY_CATEGORY_META.perimeterIsolation;
+                const col = dark ? cMeta.colorDark : cMeta.colorLight;
+                const btn = mkButton('', function () {
+                    selectAndInspect({ kind: 'securityControl', id: ctrl.id, item: ctrl }, { focusCamera: false });
+                }, 'organism-hotspot-row');
+                btn.style.borderLeftColor = col;
+                const top = mkEl('div', 'organism-hit-top');
+                top.append(mkEl('span', 'organism-hit-title', cMeta.icon + ' ' + ctrl.title));
+                const b = mkEl('span', 'organism-mini-badge', cMeta.label);
+                b.style.borderColor = col;
+                b.style.color = col;
+                top.append(b);
+                btn.append(top);
+                btn.append(mkEl('div', 'organism-hit-sub', 'Mitigates: ' + ctrl.threatMitigated));
+                const foot = mkEl('div', 'organism-hit-sub',
+                    (ctrl.moduleIds || []).length + ' modules · ' + (ctrl.evidence || []).length + ' code sites');
+                btn.append(foot);
+                list.append(btn);
+            });
+            secC.body.append(list);
+            inspectorBody.append(secC.details);
+        } else {
+            inspectorBody.append(mkEl('p', 'arch-muted organism-tip',
+                'No standard security guards (CSP, auth middleware, sanitization, path containment, or secret storage) were detected statically in production files.'));
+        }
+        void snapId;
+    }
+
+    /**
+     * Boundary Security Shield Inspector (when clicking a 3D boundary shield gate or boundary card, DEC-019).
+     * @param {any} assessment
+     * @param {string|null} snapId
+     */
+    function renderSecurityBoundaryInspector(assessment, snapId) {
+        if (!assessment || !visibleModel || !visibleIdx) return;
+        const dark = isDark();
+        const sec = visibleModel.anatomy && visibleModel.anatomy.security;
+        const stMeta = M.SECURITY_STATUS_META[assessment.status] || M.SECURITY_STATUS_META.partial;
+        const col = dark ? stMeta.colorDark : stMeta.colorLight;
+
+        const hero = mkEl('div', 'organism-hero-card');
+        hero.style.borderLeftColor = col;
+        const head = mkEl('div', 'organism-sel-head');
+        const pill = mkEl('span', 'organism-kind-pill', stMeta.icon + ' Boundary Shield · ' + stMeta.label);
+        pill.style.borderColor = col;
+        pill.style.color = col;
+        head.append(pill);
+        hero.append(head);
+        hero.append(mkEl('h4', '', assessment.peerName));
+        if (assessment.gapSummary) {
+            hero.append(mkEl('p', 'organism-sec-gap-line', assessment.gapSummary));
+        } else {
+            hero.append(mkEl('p', 'organism-hero-summary', 'This external boundary is guarded by concrete security controls verified in source code.'));
+        }
+        inspectorBody.append(hero);
+
+        const actions = mkEl('div', 'organism-action-row');
+        actions.append(mkButton('⌖ Center Shield', function () {
+            if (sceneApi && sceneApi.focusSecurityBoundary) sceneApi.focusSecurityBoundary(assessment.exchangeId);
+        }, 'arch-btn organism-primary-btn'));
+        const matchingEx = ((visibleModel.anatomy && visibleModel.anatomy.externalExchanges) || []).find(function (e) {
+            return e.id === assessment.exchangeId;
+        });
+        if (matchingEx) {
+            actions.append(mkButton('Inspect External I/O', function () {
+                selectAndInspect({ kind: 'externalExchange', id: matchingEx.id, item: matchingEx }, { focusCamera: true });
+            }, 'arch-btn'));
+        }
+        actions.append(mkButton('← All Security', function () {
+            selection = null;
+            setAtlasLayer('security');
+        }, 'arch-btn'));
+        inspectorBody.append(actions);
+
+        const ctrlMap = new Map();
+        ((sec && sec.controls) || []).forEach(function (c) { ctrlMap.set(c.id, c); });
+        const activeControls = (assessment.controlIds || []).map(function (id) { return ctrlMap.get(id); }).filter(Boolean);
+
+        if (activeControls.length) {
+            const secCtrl = mkSection('Active Guards on This Boundary', activeControls.length, true);
+            activeControls.forEach(function (ctrl) {
+                const cMeta = M.SECURITY_CATEGORY_META[ctrl.category] || M.SECURITY_CATEGORY_META.perimeterIsolation;
+                const cCol = dark ? cMeta.colorDark : cMeta.colorLight;
+                const card = mkEl('div', 'organism-evidence-card');
+                card.style.borderLeft = '3px solid ' + cCol;
+                const top = mkEl('div', 'organism-hit-top');
+                top.append(mkButton(cMeta.icon + ' ' + ctrl.title, function () {
+                    selectAndInspect({ kind: 'securityControl', id: ctrl.id, item: ctrl }, { focusCamera: false });
+                }, 'arch-link organism-file-name'));
+                top.append(mkEl('span', 'organism-mini-badge', cMeta.label));
+                card.append(top, mkEl('div', 'organism-hit-sub', 'Blocks: ' + ctrl.threatMitigated));
+                const firstEv = ctrl.evidence && ctrl.evidence[0];
+                if (firstEv) {
+                    card.append(mkButton(firstEv.filePath + ':' + (firstEv.line || 1), function () {
+                        openSource(firstEv.filePath, firstEv.line || 1, undefined, snapId);
+                    }, 'arch-link organism-evidence-link'));
+                }
+                secCtrl.body.append(card);
+            });
+            inspectorBody.append(secCtrl.details);
+        }
+
+        const connectedIds = assessment.connectedModuleIds || [];
+        if (connectedIds.length) {
+            const secM = mkSection('Connected Modules at Boundary', connectedIds.length, true);
+            const list = mkEl('div', 'organism-card-list');
+            connectedIds.forEach(function (mid) {
+                const mod = visibleIdx.modulesById.get(mid);
+                if (!mod) return;
+                const btn = mkButton('', function () {
+                    selectAndInspect({ kind: 'module', id: mod.id, item: mod }, { focusCamera: true });
+                }, 'organism-hotspot-row');
+                btn.append(mkEl('span', 'organism-hit-title', mod.name), mkEl('div', 'organism-hit-sub', mod.modulePath || mod.id));
+                list.append(btn);
+            });
+            secM.body.append(list);
+            inspectorBody.append(secM.details);
+        }
+    }
+
+    /**
+     * Individual Security Control Inspector with threat mitigated, owning modules, covered boundaries,
+     * and clickable source code evidence lines (DEC-019).
+     * @param {any} ctrl
+     * @param {string|null} snapId
+     */
+    function renderSecurityControlInspector(ctrl, snapId) {
+        if (!ctrl || !visibleModel || !visibleIdx) return;
+        const dark = isDark();
+        const cMeta = M.SECURITY_CATEGORY_META[ctrl.category] || M.SECURITY_CATEGORY_META.perimeterIsolation;
+        const col = dark ? cMeta.colorDark : cMeta.colorLight;
+
+        const hero = mkEl('div', 'organism-hero-card');
+        hero.style.borderLeftColor = col;
+        const head = mkEl('div', 'organism-sel-head');
+        const pill = mkEl('span', 'organism-kind-pill', cMeta.icon + ' ' + cMeta.label);
+        pill.style.borderColor = col;
+        pill.style.color = col;
+        head.append(pill);
+        hero.append(head);
+        hero.append(mkEl('h4', '', ctrl.title));
+        hero.append(mkEl('p', 'organism-hero-summary', ctrl.summary || ''));
+        inspectorBody.append(hero);
+
+        const threatBox = mkEl('div', 'organism-format-box');
+        threatBox.style.borderColor = col;
+        threatBox.append(mkEl('span', 'organism-format-label', 'Threat Mitigated'));
+        threatBox.append(mkEl('div', 'organism-format-value', ctrl.threatMitigated || 'External access protection'));
+        inspectorBody.append(threatBox);
+
+        const actions = mkEl('div', 'organism-action-row');
+        actions.append(mkButton('← Security Overview', function () {
+            selection = null;
+            setAtlasLayer('security');
+        }, 'arch-btn'));
+        inspectorBody.append(actions);
+
+        const modIds = ctrl.moduleIds || [];
+        if (modIds.length) {
+            const secM = mkSection('Enforcing Modules', modIds.length, true);
+            const list = mkEl('div', 'organism-card-list');
+            modIds.forEach(function (mid) {
+                const mod = visibleIdx.modulesById.get(mid);
+                if (!mod) return;
+                const btn = mkButton('', function () {
+                    selectAndInspect({ kind: 'module', id: mod.id, item: mod }, { focusCamera: true });
+                }, 'organism-hotspot-row');
+                btn.style.borderLeftColor = col;
+                btn.append(mkEl('span', 'organism-hit-title', mod.name), mkEl('div', 'organism-hit-sub', mod.modulePath || mod.id));
+                list.append(btn);
+            });
+            secM.body.append(list);
+            inspectorBody.append(secM.details);
+        }
+
+        const evidence = ctrl.evidence || [];
+        if (evidence.length) {
+            const secE = mkSection('Source Code Evidence', evidence.length, true);
+            evidence.forEach(function (ev) {
+                const card = mkEl('div', 'organism-evidence-card');
+                card.append(mkButton((ev.filePath || '') + ':' + (ev.line || 1), function () {
+                    openSource(ev.filePath, ev.line || 1, undefined, snapId);
+                }, 'arch-link organism-evidence-link'));
+                if (ev.snippet) card.append(mkEl('code', 'organism-snippet', ev.snippet));
+                secE.body.append(card);
+            });
+            inspectorBody.append(secE.details);
+        }
     }
 
     /**
@@ -3450,6 +4076,233 @@
     }
 
     /**
+     * Full Revision / Branch / PR Diff Overview Inspector (DEC-020).
+     * @param {any} diff
+     * @param {string|null} snapId
+     */
+    function renderRevisionDiffInspector(diff, snapId) {
+        if (!diff) return;
+        const dark = isDark();
+        const diffIdx = M.indexRevisionDiff(diff);
+        const colAdd = dark ? M.DIFF_STATUS_META.added.colorDark : M.DIFF_STATUS_META.added.colorLight;
+        const colMod = dark ? M.DIFF_STATUS_META.modified.colorDark : M.DIFF_STATUS_META.modified.colorLight;
+        const colRem = dark ? M.DIFF_STATUS_META.removed.colorDark : M.DIFF_STATUS_META.removed.colorLight;
+
+        const hero = mkEl('div', 'organism-hero-card');
+        hero.style.borderLeftColor = colMod;
+        const head = mkEl('div', 'organism-sel-head');
+        const pill = mkEl('span', 'organism-kind-pill', '⇄ Revision Comparison');
+        pill.style.borderColor = colMod;
+        pill.style.color = colMod;
+        head.append(pill, mkEl('span', 'organism-mini-badge', diff.includeTestsAndDocs ? 'All files' : 'Production'));
+        hero.append(head);
+        hero.append(mkEl('h4', '', diff.baseLabel + ' → ' + diff.targetLabel));
+        hero.append(mkEl('p', 'organism-hero-summary', diff.summary || 'Comparing architectural changes between revisions.'));
+
+        const actRow = mkEl('div', 'organism-action-row');
+        actRow.append(mkButton(diffChangedOnly ? '◉ Changed Only' : '◯ Changed Only', function () {
+            diffChangedOnlyBtn.click();
+            renderInspector();
+        }, 'arch-btn' + (diffChangedOnly ? ' on' : ''), 'Toggle hiding unchanged modules in 3D'));
+        actRow.append(mkButton('✕ Exit Compare', function () {
+            exitDiffBtn.click();
+        }, 'arch-btn', 'Return to single-version view'));
+        hero.append(actRow);
+        inspectorBody.append(hero);
+
+        const locTxt = diff.locDelta > 0 ? ('+' + M.formatCompactNumber(diff.locDelta)) : M.formatCompactNumber(diff.locDelta || 0);
+        inspectorBody.append(kpiGrid([
+            { label: 'Added', value: '+' + (diff.addedModuleCount || 0), sub: (diff.addedFileCount || 0) + ' files', color: colAdd },
+            { label: 'Modified', value: '~' + (diff.modifiedModuleCount || 0), sub: (diff.modifiedFileCount || 0) + ' files', color: colMod },
+            { label: 'Removed', value: '−' + (diff.removedModuleCount || 0), sub: (diff.removedFileCount || 0) + ' files', color: colRem },
+            { label: 'Net LOC', value: locTxt, sub: (diff.unchangedModuleCount || 0) + ' unchanged', color: diff.locDelta >= 0 ? colAdd : colRem }
+        ]));
+
+        // Security Posture Changes
+        const secDiff = diff.security;
+        if (secDiff && ((secDiff.addedControlTitles || []).length || (secDiff.removedControlTitles || []).length ||
+            (secDiff.newlyExposedBoundaries || []).length || (secDiff.newlyProtectedBoundaries || []).length)) {
+            const sSec = mkSection('🛡 Security Changes', secDiff.summary, true);
+            const sList = mkEl('div', 'organism-card-list');
+            (secDiff.newlyExposedBoundaries || []).forEach(function (name) {
+                const row = mkEl('div', 'organism-diff-card');
+                row.style.borderLeftColor = colRem;
+                row.append(mkEl('div', 'organism-hit-title', '⚠ Newly Exposed Boundary: ' + name));
+                sList.append(row);
+            });
+            (secDiff.newlyProtectedBoundaries || []).forEach(function (name) {
+                const row = mkEl('div', 'organism-diff-card');
+                row.style.borderLeftColor = colAdd;
+                row.append(mkEl('div', 'organism-hit-title', '🛡 Newly Protected: ' + name));
+                sList.append(row);
+            });
+            (secDiff.addedControlTitles || []).forEach(function (t) {
+                const row = mkEl('div', 'organism-diff-card');
+                row.style.borderLeftColor = colAdd;
+                row.append(mkEl('div', 'organism-hit-title', '+ Guard Added: ' + t));
+                sList.append(row);
+            });
+            (secDiff.removedControlTitles || []).forEach(function (t) {
+                const row = mkEl('div', 'organism-diff-card');
+                row.style.borderLeftColor = colRem;
+                row.append(mkEl('div', 'organism-hit-title', '− Guard Removed: ' + t));
+                sList.append(row);
+            });
+            sSec.body.append(sList);
+            inspectorBody.append(sSec.details);
+        }
+
+        /**
+         * @param {string} title
+         * @param {any[]} items
+         * @param {'added'|'modified'|'removed'} kind
+         */
+        function appendModuleDiffSection(title, items, kind) {
+            if (!items.length) return;
+            const dm = M.DIFF_STATUS_META[kind];
+            const col = dark ? dm.colorDark : dm.colorLight;
+            const sec = mkSection(title, items.length, true);
+            const list = mkEl('div', 'organism-card-list');
+            items.forEach(function (m) {
+                const btn = mkButton('', function () {
+                    if (kind === 'removed') {
+                        selectAndInspect({ kind: 'removedModule', id: m.moduleId, item: m }, { focusCamera: false });
+                        if (sceneApi && typeof sceneApi.focusRemovedModule === 'function') {
+                            sceneApi.focusRemovedModule(m.moduleId);
+                        }
+                    } else if (visibleIdx && visibleIdx.modulesById.has(m.moduleId)) {
+                        const modObj = visibleIdx.modulesById.get(m.moduleId);
+                        selectAndInspect({ kind: 'module', id: modObj.id, item: modObj }, { focusCamera: true });
+                    }
+                }, 'organism-hotspot-row');
+                btn.style.borderLeftColor = col;
+                const top = mkEl('div', 'organism-hit-top');
+                top.append(mkEl('span', 'organism-hit-title', dm.icon + ' ' + m.name));
+                const dTxt = m.locDelta > 0 ? ('+' + m.locDelta + 'L') : (m.locDelta + 'L');
+                const badge = mkEl('span', 'organism-mini-badge', dTxt);
+                badge.style.borderColor = col;
+                badge.style.color = col;
+                top.append(badge);
+                const subParts = [m.modulePath];
+                if ((m.addedFiles || []).length) subParts.push('+' + m.addedFiles.length + 'f');
+                if ((m.modifiedFiles || []).length) subParts.push('~' + m.modifiedFiles.length + 'f');
+                if ((m.removedFiles || []).length) subParts.push('−' + m.removedFiles.length + 'f');
+                btn.append(top, mkEl('div', 'organism-hit-sub', subParts.join(' · ')));
+                list.append(btn);
+            });
+            sec.body.append(list);
+            inspectorBody.append(sec.details);
+        }
+
+        appendModuleDiffSection('Added Modules', diffIdx.addedModules, 'added');
+        appendModuleDiffSection('Modified Modules', diffIdx.modifiedModules, 'modified');
+        appendModuleDiffSection('Removed Modules', diffIdx.removedModules, 'removed');
+
+        // Channel Changes
+        const chDiffs = diffIdx.changedChannels || [];
+        if (chDiffs.length) {
+            const cSec = mkSection('Channel Changes', chDiffs.length, chDiffs.length <= 12);
+            const cList = mkEl('div', 'organism-card-list');
+            chDiffs.slice(0, 30).forEach(function (ch) {
+                const dm = M.DIFF_STATUS_META[ch.status] || M.DIFF_STATUS_META.modified;
+                const col = dark ? dm.colorDark : dm.colorLight;
+                const row = mkButton('', function () {
+                    const vessel = (visibleModel && visibleModel.moduleVessels || []).find(function (v) { return v.id === ch.vesselId; });
+                    if (vessel) selectAndInspect({ kind: 'vessel', id: vessel.id, item: vessel }, { focusCamera: true });
+                }, 'organism-hotspot-row');
+                row.style.borderLeftColor = col;
+                const top = mkEl('div', 'organism-hit-top');
+                top.append(mkEl('span', 'organism-hit-title', dm.icon + ' ' + ch.sourceName + ' → ' + ch.targetName));
+                const b = mkEl('span', 'organism-mini-badge', dm.label);
+                b.style.borderColor = col;
+                b.style.color = col;
+                top.append(b);
+                const protoAfter = ch.protocolAfter ? M.protocolStyle(ch.protocolAfter, dark).label : '';
+                const protoBefore = ch.protocolBefore ? M.protocolStyle(ch.protocolBefore, dark).label : '';
+                const protoTxt = ch.status === 'modified' && protoBefore && protoAfter && protoBefore !== protoAfter
+                    ? (protoBefore + ' → ' + protoAfter)
+                    : (protoAfter || protoBefore || 'channel');
+                row.append(top, mkEl('div', 'organism-hit-sub', protoTxt));
+                cList.append(row);
+            });
+            cSec.body.append(cList);
+            inspectorBody.append(cSec.details);
+        }
+
+        // External I/O Changes
+        const exDiffs = diffIdx.changedExchanges || [];
+        if (exDiffs.length) {
+            const eSec = mkSection('External I/O Changes', exDiffs.length, true);
+            const eList = mkEl('div', 'organism-card-list');
+            exDiffs.forEach(function (ex) {
+                const dm = M.DIFF_STATUS_META[ex.status] || M.DIFF_STATUS_META.modified;
+                const col = dark ? dm.colorDark : dm.colorLight;
+                const row = mkEl('div', 'organism-diff-card');
+                row.style.borderLeftColor = col;
+                const top = mkEl('div', 'organism-hit-top');
+                top.append(mkEl('span', 'organism-hit-title', dm.icon + ' ' + ex.peerName));
+                top.append(mkEl('span', 'organism-mini-badge', dm.label));
+                row.append(top, mkEl('div', 'organism-hit-sub', (ex.direction || '') + (ex.dataFormat ? (' · ' + ex.dataFormat) : '')));
+                eList.append(row);
+            });
+            eSec.body.append(eList);
+            inspectorBody.append(eSec.details);
+        }
+
+        if (!diffIdx.addedModules.length && !diffIdx.modifiedModules.length && !diffIdx.removedModules.length && !chDiffs.length) {
+            inspectorBody.append(mkEl('p', 'arch-muted organism-tip',
+                'No production architectural differences between ' + diff.baseLabel + ' and ' + diff.targetLabel +
+                (diff.includeTestsAndDocs ? '.' : '. Toggle Tests / Docs in the toolbar if you also want to compare test or documentation changes.')));
+        }
+        void snapId;
+    }
+
+    /**
+     * Inspector for a removed crimson-ghost module during Revision Diff (DEC-020).
+     * @param {any} modDiff
+     * @param {any} diff
+     */
+    function renderRemovedModuleInspector(modDiff, diff) {
+        if (!modDiff) return;
+        const dark = isDark();
+        const colRem = dark ? M.DIFF_STATUS_META.removed.colorDark : M.DIFF_STATUS_META.removed.colorLight;
+        const baseSnapId = diff && diff.baseRevision ? ('commit:' + diff.baseRevision) : '';
+
+        const hero = mkEl('div', 'organism-hero-card');
+        hero.style.borderLeftColor = colRem;
+        const head = mkEl('div', 'organism-sel-head');
+        const pill = mkEl('span', 'organism-kind-pill', '− Removed Module');
+        pill.style.borderColor = colRem;
+        pill.style.color = colRem;
+        head.append(pill);
+        if (diff && diff.baseLabel) head.append(mkEl('span', 'organism-mini-badge', 'Only in ' + diff.baseLabel));
+        hero.append(head);
+        hero.append(mkEl('h4', '', modDiff.name || modDiff.moduleId));
+        hero.append(mkEl('div', 'arch-path', modDiff.modulePath || ''));
+        inspectorBody.append(hero);
+
+        inspectorBody.append(kpiGrid([
+            { label: 'Removed Files', value: String(modDiff.filesBefore || (modDiff.removedFiles || []).length), color: colRem },
+            { label: 'Removed LOC', value: '−' + M.formatCompactNumber(modDiff.locBefore || 0), color: colRem }
+        ]));
+
+        const remFiles = modDiff.removedFiles || [];
+        if (remFiles.length) {
+            const sec = mkSection('Files Removed Since ' + ((diff && diff.baseLabel) || 'Base'), remFiles.length, true);
+            const list = mkEl('div', 'organism-card-list');
+            remFiles.forEach(function (fp) {
+                const row = mkButton('− ' + fp, function () {
+                    openSource(fp, 1, undefined, baseSnapId);
+                }, 'organism-hotspot-row', 'Open historical source from ' + ((diff && diff.baseLabel) || 'base commit'));
+                row.style.borderLeftColor = colRem;
+                list.append(row);
+            });
+            sec.body.append(list);
+            inspectorBody.append(sec.details);
+        }
+    }
+
+    /**
      * Build a labeled text input pair for accessible mapping forms.
      * @param {string} labelText
      * @param {string} placeholder
@@ -3537,6 +4390,48 @@
         renderInspector();
     });
 
+    revisionSelect.addEventListener('change', function () {
+        const val = revisionSelect.value;
+        if (!val) return;
+        const st = currentState() || {};
+        const targetRef = val === 'live' ? 'live' : (val.indexOf('ref:') === 0 ? val.slice(4) : val);
+        if (st.revisionDiff && selectedCompareBaseRef) {
+            A.post('organismCompareRevisions', {
+                baseRevision: selectedCompareBaseRef,
+                targetRevision: targetRef,
+                includeTestsAndDocs: includeTestsAndDocs
+            });
+        } else if (targetRef === 'live') {
+            A.post('organismBuild', { mode: 'live', includeTestsAndDocs: includeTestsAndDocs });
+        } else {
+            A.post('organismBuild', { mode: 'commit', gitRevision: targetRef, includeTestsAndDocs: includeTestsAndDocs });
+        }
+    });
+
+    compareRevSelect.addEventListener('change', function () {
+        const baseRef = compareRevSelect.value;
+        selectedCompareBaseRef = baseRef || '';
+        if (!baseRef) {
+            diffChangedOnly = false;
+            diffChangedOnlyBtn.classList.remove('on');
+            diffChangedOnlyBtn.setAttribute('aria-pressed', 'false');
+            A.post('organismCompareRevisions', { includeTestsAndDocs: includeTestsAndDocs });
+            return;
+        }
+        const st = currentState() || {};
+        const targetRef = isCurrentlyLive(st)
+            ? 'live'
+            : (st.activeGitRef || (st.model && st.model.gitRevision) || 'live');
+        if (inspectorCollapsed) setInspectorCollapsed(false);
+        selection = null;
+        if (sceneApi) sceneApi.setSelection(null);
+        A.post('organismCompareRevisions', {
+            baseRevision: baseRef,
+            targetRevision: targetRef,
+            includeTestsAndDocs: includeTestsAndDocs
+        });
+    });
+
     snapSelect.addEventListener('change', function () {
         const val = snapSelect.value;
         if (!val) return;
@@ -3594,6 +4489,10 @@
         activeFlowId = 'all';
         lastVitalStep = null;
         renderedModelKey = '';
+        renderedDiffKey = '';
+        diffChangedOnly = false;
+        selectedCompareBaseRef = '';
+        diffBanner.hidden = true;
         restoredCameraSnapshotId = '';
         renderedTimelineKey = '';
         evaluatedPlayback = null;
@@ -3609,6 +4508,7 @@
             sceneApi.setSelection(null);
             if (sceneApi.setNeighborFocus) sceneApi.setNeighborFocus(null);
             if (sceneApi.setShellMode) sceneApi.setShellMode('shell', null, false);
+            if (sceneApi.setRevisionDiff) sceneApi.setRevisionDiff(null, false);
             sceneApi.setPlaybackState(null, null);
             sceneApi.setVitalFlow('all', null, vitalFlowPlaying);
         }

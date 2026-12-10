@@ -675,6 +675,13 @@ final class CodeAndXRayCoordinator: ObservableObject {
             architecture.organism.selectRecording(recordingId: recordingId, root: root)
         case .organismCompare(let idA, let idB):
             architecture.organism.compareRecordings(recordingIdA: idA, recordingIdB: idB, root: root)
+        case .organismCompareRevisions(let baseRevision, let targetRevision, let includeTestsAndDocs):
+            architecture.organism.compareRevisions(
+                baseRevision: baseRevision,
+                targetRevision: targetRevision,
+                includeTestsAndDocs: includeTestsAndDocs,
+                root: root
+            )
         case .organismDeleteRecording(let recordingId):
             architecture.organism.deleteRecording(recordingId: recordingId, root: root)
         case .organismOpenSource(let request):
