@@ -466,6 +466,47 @@ private struct ProjectContextScreen: View {
     try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(name).png"))
 }
 
+@MainActor private func sciencePreviewChecks() {
+    let sceneIDs = ["living-cell", "crystal-growth", "molecular-diffusion", "wave-interference", "thermal-convection"]
+    let scenes = WelcomeBackdrop.animated.filter { $0.previewDescription != nil }
+    XCTAssertEqual(scenes.map(\.rawValue), sceneIDs)
+
+    for scene in scenes {
+        for theme in [AppTheme.classicDark, .classicLight] {
+            let palette = AppPalette(themePalette(theme))
+            let preview = BackdropPreview(scene: scene, seed: 11, still: true)
+            let hosting = NSHostingView(rootView: preview.environment(\.palette, palette))
+            let window = NSWindow(contentRect: NSRect(x: -20000, y: -20000, width: 670, height: 540), styleMask: [.borderless],
+                                  backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = hosting
+            window.orderFrontRegardless()
+            defer { window.close() }
+            settle(hosting, seconds: 0.2)
+
+            let host = descendants(hosting).compactMap { $0 as? BackdropHostView }.first
+            XCTAssertEqual(host?.currentKind, scene)
+            XCTAssertEqual(host?.isAnimating, false)
+            XCTAssertEqual(host?.bounds.height, 400)
+            XCTAssertTrue(accessibilityButtons(hosting).contains { $0.label == "Done" })
+            snapshot(hosting, "preview-\(scene.rawValue)-\(theme.id)")
+        }
+    }
+
+    let palette = AppPalette(themePalette(.classicDark))
+    let builder = BackdropBuilder(size: CGSize(width: 800, height: 600), colors: BackdropColors(palette), scale: 2, animated: true, seed: 11)
+    guard let cell = scenes.first else { return }
+    let organelles = builder.layers(for: cell).flatMap(allLayers)
+    for name in ["plasma-membrane", "nucleus", "nucleolus", "chromatin", "bound-ribosome", "rough-ER", "smooth-ER", "Golgi-cisterna",
+                 "mitochondrion", "cristae", "lysosome", "peroxisome", "endosome", "centriole", "free-ribosome"] {
+        XCTAssertTrue(organelles.contains { $0.name == name }, "Living Cell draws \(name)")
+    }
+    XCTAssertNotNil(organelles.first { $0.name == "plasma-membrane" }?.animation(forKey: "path"))
+    for transport in ["ER-to-Golgi", "Golgi-to-membrane", "endocytosis"] {
+        XCTAssertTrue(organelles.contains { $0.name == transport && $0.animation(forKey: "transport") != nil })
+    }
+}
+
 @MainActor private func hostedChecks() {
     // Every backdrop, in a dark and a light theme, in a project window and in a window without a folder.
     for backdrop in WelcomeBackdrop.all where backdrop != .shuffle {
@@ -909,7 +950,7 @@ final class WelcomeScreenHostTests: XCTestCase {
         method_setImplementation(method, replacementIMP)
         defer { method_setImplementation(method, original); _ = imp_removeBlock(replacementIMP) }
         choiceChecks(); matrixChecks(); auroraChecks(); bugChecks(); networkChecks()
-        layerChecks(); hostedChecks(); perWindowChecks(); projectContextChecks(); motionChecks(); resizeChecks()
+        layerChecks(); hostedChecks(); sciencePreviewChecks(); perWindowChecks(); projectContextChecks(); motionChecks(); resizeChecks()
         tileChecks(); pillChecks(); accessibilityScrollChecks(); animatedFrameChecks(); reduceMotionChecks(); borisThemeSnapshot()
     }
 }

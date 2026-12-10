@@ -26,18 +26,20 @@ let expectedScenes: [(id: String, title: String, symbol: String)] = [
     ("network", "Network", "point.3.connected.trianglepath.dotted"), ("orbit", "Orbit", "atom"), ("blueprint", "Device Lab", "iphone"),
     ("circuit", "Circuit Flow", "cpu"), ("garden", "Code Garden", "leaf"), ("launch", "Launch", "paperplane"),
     ("gitflow", "Git Flow", "arrow.triangle.branch"), ("typewriter", "Typewriter", "text.cursor"), ("deepsea", "Deep Sea", "water.waves"),
-    ("warp", "Warp", "moon.stars")]
+    ("warp", "Warp", "moon.stars"), ("living-cell", "Living Cell", "circle.hexagongrid"), ("crystal-growth", "Crystal Growth", "cube"),
+    ("molecular-diffusion", "Molecular Diffusion", "circle.grid.3x3.fill"), ("wave-interference", "Wave Interference", "waveform.path"),
+    ("thermal-convection", "Thermal Convection", "thermometer")]
 let expectedModes: [(id: String, title: String, symbol: String)] = [
     ("project", "By Project", "folder.badge.gearshape"), ("shuffle", "Shuffle", "shuffle"), ("off", "Off", "circle.slash")]
 
 let everything = WelcomeBackdrop.all
 let builtIn = everything.filter { !isFake($0) }
-check(builtIn.map(\.rawValue) == (expectedScenes + expectedModes).map(\.id), "the picker lists the 13 scenes and then By Project, Shuffle and Off, under the names stored before the registry",
+check(builtIn.map(\.rawValue) == (expectedScenes + expectedModes).map(\.id), "the picker lists the scenes in order and then By Project, Shuffle and Off, keeping the existing stored names",
       "\(builtIn.map(\.rawValue))")
 check(builtIn.map { [$0.title, $0.symbol] } == (expectedScenes + expectedModes).map { [$0.title, $0.symbol] }, "every backdrop keeps its title and symbol")
 check(Set(everything.map(\.rawValue)).count == everything.count && Set(everything.map(\.title)).count == everything.count, "every backdrop has its own stored name and its own title")
 check(BackdropRegistry.entries.filter { $0.descriptor.category == .mode }.map(\.descriptor.id) == expectedModes.map(\.id), "the modes are By Project, Shuffle and Off")
-check(WelcomeBackdrop.animated.filter { !isFake($0) }.map(\.rawValue) == expectedScenes.map(\.id), "Shuffle picks from the 13 animated scenes, in the order of the picker")
+check(WelcomeBackdrop.animated.filter { !isFake($0) }.map(\.rawValue) == expectedScenes.map(\.id), "Shuffle picks from the animated scenes, in the order of the picker")
 check(builtIn.filter { $0 != .project && $0 != .shuffle && $0 != .off }.allSatisfy { BackdropRegistry.entry($0.rawValue)?.type is any BackdropDrawing.Type },
       "every scene that is registered also draws")
 check(builder().layers(for: .project).isEmpty && builder().layers(for: .shuffle).isEmpty && builder().layers(for: .off).isEmpty, "the modes draw no layers of their own")
@@ -47,7 +49,7 @@ check(expectedScenes.allSatisfy { !builder().layers(for: backdrop($0.id)).isEmpt
 
 check(everything.contains(backdrop("fake-scene")) && everything.contains(backdrop("fake-still")), "a registered backdrop is in the picker list")
 let scenesEnd = everything.firstIndex(of: .project) ?? -1
-check(everything.firstIndex(of: backdrop("fake-scene")).map { $0 > everything.firstIndex(of: backdrop("warp"))! && $0 < scenesEnd } == true
+check(everything.firstIndex(of: backdrop("fake-scene")).map { $0 > everything.firstIndex(of: backdrop("thermal-convection"))! && $0 < scenesEnd } == true
       && everything.firstIndex(of: backdrop("fake-still"))! > everything.firstIndex(of: backdrop("fake-scene"))!, "…after the other scenes, before the modes, by its order number")
 check(backdrop("fake-scene").title == "Fake Scene" && backdrop("fake-scene").symbol == "star", "…with its own title and symbol")
 check(WelcomeBackdrop.animated.contains(backdrop("fake-scene")) && !WelcomeBackdrop.animated.contains(backdrop("fake-still")), "an animated one is in Shuffle's pool, a still one is not")

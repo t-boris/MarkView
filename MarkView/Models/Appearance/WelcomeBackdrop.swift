@@ -37,6 +37,7 @@ struct WelcomeBackdrop: Hashable, Identifiable, RawRepresentable {
 
     var title: String { BackdropRegistry.entry(rawValue)?.descriptor.title ?? rawValue }
     var symbol: String { BackdropRegistry.entry(rawValue)?.descriptor.symbol ?? "questionmark" }
+    var previewDescription: String? { BackdropRegistry.entry(rawValue)?.descriptor.previewDescription }
 
     /// A stored value is used only when it names a backdrop; anything else (missing, renamed) is the default.
     static func stored(_ raw: String?) -> WelcomeBackdrop {
