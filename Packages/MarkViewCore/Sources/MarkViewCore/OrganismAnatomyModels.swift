@@ -246,6 +246,41 @@ public struct OrganismOrganAnatomy: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+/// Distinguishes compile-time static imports from active runtime communication channels (DEC-018).
+public enum OrganismChannelKind: String, Codable, Equatable, Hashable, Sendable, CaseIterable {
+    case staticImport
+    case runtimeCall
+    case runtimeProtocol
+}
+
+/// One concrete call, route, RPC, bridge message, SQL query, type reference, or import
+/// flowing across an inter-module channel (DEC-018).
+public struct OrganismChannelFlowElement: Codable, Equatable, Hashable, Sendable {
+    public var name: String
+    /// `"call" | "http" | "grpc" | "bridge" | "ipc" | "sql" | "typeRef" | "import"`
+    public var kind: String
+    public var sourceFilePath: String
+    public var targetFilePath: String
+    public var line: Int
+    public var snippet: String
+
+    public init(
+        name: String,
+        kind: String,
+        sourceFilePath: String,
+        targetFilePath: String,
+        line: Int,
+        snippet: String
+    ) {
+        self.name = name
+        self.kind = kind
+        self.sourceFilePath = sourceFilePath
+        self.targetFilePath = targetFilePath
+        self.line = line
+        self.snippet = snippet
+    }
+}
+
 /// Protocol-classified inter-organ communication channel corresponding to an `OrganismModuleVessel`.
 public struct OrganismProtocolChannel: Codable, Equatable, Hashable, Sendable {
     public var vesselId: String
@@ -257,6 +292,8 @@ public struct OrganismProtocolChannel: Codable, Equatable, Hashable, Sendable {
     public var payloadLabel: String
     public var signalCount: Int
     public var isBidirectional: Bool
+    public var channelKind: OrganismChannelKind?
+    public var flowingElements: [OrganismChannelFlowElement]?
 
     public init(
         vesselId: String,
@@ -267,7 +304,9 @@ public struct OrganismProtocolChannel: Codable, Equatable, Hashable, Sendable {
         physiologicalSystem: OrganismPhysiologicalSystem,
         payloadLabel: String,
         signalCount: Int,
-        isBidirectional: Bool
+        isBidirectional: Bool,
+        channelKind: OrganismChannelKind? = nil,
+        flowingElements: [OrganismChannelFlowElement]? = nil
     ) {
         self.vesselId = vesselId
         self.sourceModuleId = sourceModuleId
@@ -278,6 +317,8 @@ public struct OrganismProtocolChannel: Codable, Equatable, Hashable, Sendable {
         self.payloadLabel = payloadLabel
         self.signalCount = signalCount
         self.isBidirectional = isBidirectional
+        self.channelKind = channelKind
+        self.flowingElements = flowingElements
     }
 }
 

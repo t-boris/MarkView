@@ -270,6 +270,23 @@ final class OrganismAnatomyTests: XCTestCase {
         XCTAssertTrue(primaryProtocols.contains(.storage), "Expected .storage in \(primaryProtocols)")
         XCTAssertTrue(primaryProtocols.contains(.inProcess), "Expected .inProcess in \(primaryProtocols)")
 
+        // DEC-018: Distinguish static imports vs runtime calls vs runtime protocol channels and extract flowing elements.
+        let chApiToBilling = anatomy.channels.first { $0.sourceModuleId == "mod:pkg/httpapi" && $0.targetModuleId == "mod:pkg/billing" }
+        XCTAssertEqual(chApiToBilling?.channelKind, .runtimeCall, "httpapi -> billing calls billing.Charge and must be runtimeCall")
+        XCTAssertTrue(chApiToBilling?.flowingElements?.contains(where: { $0.name.contains("billing.Charge") && $0.kind == "call" }) == true)
+
+        let chApiToTypes = anatomy.channels.first { $0.sourceModuleId == "mod:pkg/httpapi" && $0.targetModuleId == "mod:pkg/types" }
+        XCTAssertEqual(chApiToTypes?.channelKind, .staticImport, "httpapi -> types only imports a data struct and must be staticImport")
+        XCTAssertTrue(chApiToTypes?.payloadLabel.contains("Static Import") == true)
+
+        let chBillingToStripe = anatomy.channels.first { $0.sourceModuleId == "mod:pkg/billing" && $0.targetModuleId == "mod:pkg/stripeadapter" }
+        XCTAssertEqual(chBillingToStripe?.channelKind, .runtimeProtocol)
+        XCTAssertTrue(chBillingToStripe?.flowingElements?.contains(where: { $0.kind == "http" || $0.name.contains("SendPayment") }) == true)
+
+        let chBillingToStore = anatomy.channels.first { $0.sourceModuleId == "mod:pkg/billing" && $0.targetModuleId == "mod:pkg/store" }
+        XCTAssertEqual(chBillingToStore?.channelKind, .runtimeProtocol)
+        XCTAssertTrue(chBillingToStore?.flowingElements?.contains(where: { $0.kind == "sql" || $0.name.contains("SaveLedger") }) == true)
+
         // Anatomical 3D layout invariants.
         assertNoOrganOverlaps(layout)
         let sensoryPos = try? XCTUnwrap(layout.modulePositions["mod:pkg/httpapi"]?.position)

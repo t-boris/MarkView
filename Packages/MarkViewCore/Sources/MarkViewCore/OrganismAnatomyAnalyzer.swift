@@ -325,6 +325,7 @@ public enum OrganismAnatomyAnalyzer {
                 vessel: vessel, sourceOrgan: organs[vessel.sourceModuleId], targetOrgan: organs[vessel.targetModuleId],
                 sourceModule: moduleById[vessel.sourceModuleId], targetModule: moduleById[vessel.targetModuleId],
                 fileProtocols: fileProtocols, moduleProtocols: moduleProtocols,
+                files: normalizedFiles, targetFunctions: functionsByModule[vessel.targetModuleId] ?? [],
                 reversePairs: reversePairs, syntheticOverride: syntheticOverrideById[vessel.id]
             )
         }
@@ -780,16 +781,25 @@ public enum OrganismAnatomyAnalyzer {
         targetModule: OrganismModule?,
         fileProtocols: [String: [OrganismTransportProtocol: Int]],
         moduleProtocols: [String: [OrganismTransportProtocol: Int]],
+        files: [String: String],
+        targetFunctions: [OrganismFunction],
         reversePairs: Set<String>,
         syntheticOverride: (OrganismTransportProtocol, Bool, String)?
     ) -> OrganismProtocolChannel {
         let hasReverse = reversePairs.contains("\(vessel.targetModuleId)->\(vessel.sourceModuleId)")
         if let override = syntheticOverride {
+            let elements = extractChannelFlowElements(
+                vessel: vessel, primary: override.0, targetModule: targetModule,
+                files: files, targetFunctions: targetFunctions
+            )
             return OrganismProtocolChannel(
                 vesselId: vessel.id, sourceModuleId: vessel.sourceModuleId, targetModuleId: vessel.targetModuleId,
                 primaryProtocol: override.0, detectedProtocols: [override.0],
                 physiologicalSystem: channelSystem(for: override.0, source: sourceOrgan?.system, target: targetOrgan?.system),
-                payloadLabel: override.2, signalCount: max(1, vessel.distinctLineCount), isBidirectional: hasReverse || override.1
+                payloadLabel: override.2, signalCount: max(1, vessel.distinctLineCount),
+                isBidirectional: hasReverse || override.1,
+                channelKind: .runtimeProtocol,
+                flowingElements: elements
             )
         }
 
@@ -839,12 +849,33 @@ public enum OrganismAnatomyAnalyzer {
         let primary = ranked.first ?? .inProcess
         let detected = ranked.isEmpty ? [.inProcess] : ranked
         let signalCount = max(1, vessel.distinctLineCount)
+        let elements = extractChannelFlowElements(
+            vessel: vessel, primary: primary, targetModule: targetModule,
+            files: files, targetFunctions: targetFunctions
+        )
+        let runtimeKinds: Set<String> = ["call", "http", "grpc", "bridge", "ipc", "sql"]
+        let hasRuntimeActivity = elements.contains { runtimeKinds.contains($0.kind) }
+        let channelKind: OrganismChannelKind
+        if primary != .inProcess {
+            channelKind = .runtimeProtocol
+        } else if hasRuntimeActivity {
+            channelKind = .runtimeCall
+        } else {
+            channelKind = .staticImport
+        }
+
         return OrganismProtocolChannel(
             vesselId: vessel.id, sourceModuleId: vessel.sourceModuleId, targetModuleId: vessel.targetModuleId,
             primaryProtocol: primary, detectedProtocols: detected,
             physiologicalSystem: channelSystem(for: primary, source: sourceOrgan?.system, target: targetOrgan?.system),
-            payloadLabel: makePayloadLabel(primary: primary, signalCount: signalCount, targetName: targetModule?.name),
-            signalCount: signalCount, isBidirectional: hasReverse || primary == .bridge
+            payloadLabel: makePayloadLabel(
+                primary: primary, channelKind: channelKind, signalCount: signalCount,
+                targetName: targetModule?.name, elements: elements
+            ),
+            signalCount: signalCount,
+            isBidirectional: hasReverse || primary == .bridge,
+            channelKind: channelKind,
+            flowingElements: elements
         )
     }
 
@@ -859,16 +890,294 @@ public enum OrganismAnatomyAnalyzer {
         }
     }
 
-    private static func makePayloadLabel(primary: OrganismTransportProtocol, signalCount: Int, targetName: String?) -> String {
+    private static func makePayloadLabel(
+        primary: OrganismTransportProtocol,
+        channelKind: OrganismChannelKind,
+        signalCount: Int,
+        targetName: String?,
+        elements: [OrganismChannelFlowElement]
+    ) -> String {
+        if channelKind == .staticImport {
+            return "Static Import (\(signalCount) \(signalCount == 1 ? "ref" : "refs"))"
+        }
+        let runtimeFirst = elements.first { $0.kind != "import" && $0.kind != "typeRef" }
         switch primary {
-        case .bridge: return "WebView JS Bridge"
-        case .grpc: return "gRPC / Protobuf RPC"
-        case .httpRpc: return "HTTP / REST RPC"
-        case .ipcQueue: return "Subprocess / IPC Pipe"
-        case .storage: return "SQL / Storage I/O"
+        case .bridge:
+            return runtimeFirst.map { "Bridge · \($0.name)" } ?? "WebView JS Bridge"
+        case .grpc:
+            return runtimeFirst.map { "gRPC · \($0.name)" } ?? "gRPC / Protobuf RPC"
+        case .httpRpc:
+            return runtimeFirst.map { "HTTP · \($0.name)" } ?? "HTTP / REST RPC"
+        case .ipcQueue:
+            return runtimeFirst.map { "IPC · \($0.name)" } ?? "Subprocess / IPC Pipe"
+        case .storage:
+            return runtimeFirst.map { "SQL / Storage · \($0.name)" } ?? "SQL / Storage I/O"
         case .inProcess:
+            if let call = runtimeFirst {
+                let extra = max(0, elements.filter { $0.kind == "call" }.count - 1)
+                return extra > 0 ? "Calls \(call.name) (+\(extra))" : "Calls \(call.name)"
+            }
             return (targetName?.isEmpty == false) ? "Direct Calls → \(targetName!) (\(signalCount))" : "Direct Calls (\(signalCount))"
         }
+    }
+
+    // MARK: - Channel Flow Element & Import vs Call Classification (DEC-018)
+
+    private static let importLinePrefixes: [String] = [
+        "import ", "import(", "@testable import ", "@_exported import ", "from ",
+        "#include", "#import", "use ", "pub use ", "mod ", "pub mod ",
+        "require(", "require ", "require_relative ", "export ",
+    ]
+
+    private static func isPureImportSnippet(_ raw: String) -> Bool {
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.isEmpty { return false }
+        for prefix in importLinePrefixes where s.hasPrefix(prefix) {
+            if prefix == "export " { return s.contains(" from ") }
+            if prefix == "from " { return s.contains(" import ") }
+            return true
+        }
+        // Go block import line: `"example.com/pkg/foo"` or `alias "example.com/pkg/foo"`
+        if s.hasSuffix("\"") && !s.contains("(") && !s.contains("=") && !s.contains("{") {
+            let parts = s.split(whereSeparator: { $0 == " " || $0 == "\t" })
+            if parts.count == 1, s.hasPrefix("\"") { return true }
+            if parts.count == 2, parts[1].hasPrefix("\"") { return true }
+        }
+        return false
+    }
+
+    private static let bridgeElementRegex = try? NSRegularExpression(
+        pattern: #"(?:JS\.call|mvBridge\.\w+|A\.post|postMessage|evaluateJavaScript|callAsyncJavaScript)\s*\(\s*['"]?([A-Za-z0-9_.:/-]{2,48})"#,
+        options: []
+    )
+    private static let httpElementRegex = try? NSRegularExpression(
+        pattern: #"(?:http\.(?:HandleFunc|Handle|Get|Post|NewRequest)|fetch|axios\.\w+|requests\.\w+|@(?:app|router)\.(?:get|post|put|delete|patch|route))\s*\(\s*['"]([^'"]{1,72})['"]"#,
+        options: [.caseInsensitive]
+    )
+    private static let grpcElementRegex = try? NSRegularExpression(
+        pattern: #"(?:grpc\.(?:Dial|NewClient|NewServer)|New[A-Za-z0-9_]+Client)\s*\(\s*['"]?([^'",)]{2,60})"#,
+        options: []
+    )
+    private static let ipcElementRegex = try? NSRegularExpression(
+        pattern: #"(?:executable:\s*"([^"]{1,40})"|exec\.Command\(\s*"([^"]{1,40})"|subprocess\.(?:run|Popen)\(\s*\[?\s*['"]([^'"]{1,40})['"]|(markview_[a-z0-9_]+))"#,
+        options: []
+    )
+    private static let sqlElementRegex = try? NSRegularExpression(
+        pattern: #"\b(SELECT\s+.{1,36}?\s+FROM\s+[A-Za-z0-9_."]+|INSERT\s+INTO\s+[A-Za-z0-9_."]+|UPDATE\s+[A-Za-z0-9_."]+|DELETE\s+FROM\s+[A-Za-z0-9_."]+|CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[A-Za-z0-9_."]+)"#,
+        options: [.caseInsensitive]
+    )
+    private static let callExprRegex = try? NSRegularExpression(
+        pattern: #"\b([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*){0,2})\s*\("#,
+        options: []
+    )
+    private static let typeRefRegex = try? NSRegularExpression(
+        pattern: #"\b([A-Z][A-Za-z0-9_]{2,}(?:\.[A-Z][A-Za-z0-9_]+)?)\b"#,
+        options: []
+    )
+
+    private static let ignoredCallNames: Set<String> = [
+        "if", "for", "while", "switch", "guard", "catch", "return", "sizeof", "typeof",
+        "func", "def", "fn", "function", "class", "struct", "enum", "init", "super", "self",
+        "print", "println", "fmt.Println", "console.log", "String", "Int", "Double", "Bool", "Array", "Set",
+    ]
+
+    private static func firstRegexGroup(_ regex: NSRegularExpression?, in text: String) -> String? {
+        guard let regex else { return nil }
+        let range = NSRange(text.startIndex..., in: text)
+        guard let match = regex.firstMatch(in: text, range: range) else { return nil }
+        for g in 1..<match.numberOfRanges {
+            let mr = match.range(at: g)
+            if mr.location != NSNotFound, let r = Range(mr, in: text) {
+                let value = String(text[r]).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !value.isEmpty { return value }
+            }
+        }
+        return nil
+    }
+
+    private static func extractProtocolSpecificElement(from snippet: String, primary: OrganismTransportProtocol) -> (name: String, kind: String)? {
+        if let m = firstRegexGroup(bridgeElementRegex, in: snippet) {
+            return ("bridge: \(m)", "bridge")
+        }
+        if let m = firstRegexGroup(httpElementRegex, in: snippet) {
+            let verb = snippet.lowercased().contains("post") ? "POST" : (snippet.lowercased().contains("delete") ? "DELETE" : (snippet.lowercased().contains("put") ? "PUT" : "HTTP"))
+            return ("\(verb) \(m)", "http")
+        }
+        if let m = firstRegexGroup(grpcElementRegex, in: snippet) {
+            return ("gRPC \(m)", "grpc")
+        }
+        if let m = firstRegexGroup(ipcElementRegex, in: snippet) {
+            return ("IPC \(m)", "ipc")
+        }
+        if let m = firstRegexGroup(sqlElementRegex, in: snippet) {
+            return (String(m.prefix(48)), "sql")
+        }
+        if primary == .storage, snippet.contains("sqlite3_") || snippet.contains("AtomicFile.") || snippet.contains("StoredJSON") {
+            if let call = extractCallName(from: snippet) { return (call, "sql") }
+        }
+        return nil
+    }
+
+    private static func extractCallName(from snippet: String) -> String? {
+        let s = snippet.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.isEmpty || s.hasPrefix("//") || s.hasPrefix("#") || s.hasPrefix("/*") || s.hasPrefix("*") { return nil }
+        if s.hasPrefix("func ") || s.hasPrefix("public func ") || s.hasPrefix("private func ")
+            || s.hasPrefix("internal func ") || s.hasPrefix("static func ")
+            || s.hasPrefix("def ") || s.hasPrefix("fn ") || s.hasPrefix("function ") { return nil }
+        guard let regex = callExprRegex else { return nil }
+        let matches = regex.matches(in: s, range: NSRange(s.startIndex..., in: s))
+        for match in matches {
+            guard match.numberOfRanges > 1, let r = Range(match.range(at: 1), in: s) else { continue }
+            let candidate = String(s[r])
+            if ignoredCallNames.contains(candidate) { continue }
+            if let lastPart = candidate.split(separator: ".").last, ignoredCallNames.contains(String(lastPart)) { continue }
+            return candidate
+        }
+        return nil
+    }
+
+    private static func compactImportName(from snippet: String, targetFilePath: String) -> String {
+        let s = snippet.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.count <= 44 { return s }
+        let base = (targetFilePath as NSString).lastPathComponent
+        return "import \(base)"
+    }
+
+    private static func extractChannelFlowElements(
+        vessel: OrganismModuleVessel,
+        primary: OrganismTransportProtocol,
+        targetModule: OrganismModule?,
+        files: [String: String],
+        targetFunctions: [OrganismFunction]
+    ) -> [OrganismChannelFlowElement] {
+        var elements: [OrganismChannelFlowElement] = []
+        var seen = Set<String>()
+        var importedSourceFiles: [(sourceFile: String, targetFile: String)] = []
+        var seenImportSources = Set<String>()
+
+        func appendElement(_ name: String, kind: String, src: String, dst: String, line: Int, snippet: String) {
+            let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleanName.isEmpty, elements.count < 16 else { return }
+            let key = "\(kind)|\(cleanName)|\(src)"
+            guard seen.insert(key).inserted else { return }
+            let clipped = snippet.count > 120 ? String(snippet.prefix(117)) + "..." : snippet
+            elements.append(OrganismChannelFlowElement(
+                name: cleanName, kind: kind, sourceFilePath: src, targetFilePath: dst, line: max(1, line), snippet: clipped
+            ))
+        }
+
+        // 1. Inspect direct vessel evidence lines first.
+        for ev in vessel.evidence {
+            let snip = ev.snippet.trimmingCharacters(in: .whitespacesAndNewlines)
+            if isPureImportSnippet(snip) {
+                if seenImportSources.insert(ev.sourceFilePath).inserted {
+                    importedSourceFiles.append((ev.sourceFilePath, ev.targetFilePath))
+                }
+                continue
+            }
+            if let protoEl = extractProtocolSpecificElement(from: snip, primary: primary) {
+                appendElement(protoEl.name, kind: protoEl.kind, src: ev.sourceFilePath, dst: ev.targetFilePath, line: ev.line, snippet: snip)
+                continue
+            }
+            if let callName = extractCallName(from: snip) {
+                let kind: String
+                switch primary {
+                case .bridge: kind = "bridge"
+                case .httpRpc: kind = "http"
+                case .grpc: kind = "grpc"
+                case .ipcQueue: kind = "ipc"
+                case .storage: kind = "sql"
+                case .inProcess: kind = "call"
+                }
+                appendElement(callName + "()", kind: kind, src: ev.sourceFilePath, dst: ev.targetFilePath, line: ev.line, snippet: snip)
+                continue
+            }
+            if let typeName = firstRegexGroup(typeRefRegex, in: snip) {
+                appendElement(typeName, kind: "typeRef", src: ev.sourceFilePath, dst: ev.targetFilePath, line: ev.line, snippet: snip)
+            }
+        }
+
+        // 2. For importing source files (Go/Python/JS/Swift imports), scan for concrete call sites into targetModule!
+        if !importedSourceFiles.isEmpty, elements.count < 12 {
+            let pkgToken = (targetModule?.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let pkgPrefix = (!pkgToken.isEmpty && pkgToken != ".") ? "\(pkgToken)." : ""
+            var targetFnNames = Set<String>()
+            var targetTypeNames = Set<String>()
+            var targetFileBySymbol: [String: String] = [:]
+            for fn in targetFunctions {
+                if fn.name.count >= 3 && !ignoredCallNames.contains(fn.name) {
+                    targetFnNames.insert(fn.name)
+                    targetFileBySymbol[fn.name] = fn.filePath
+                }
+                if let enc = fn.enclosingType, enc.count >= 3 {
+                    targetTypeNames.insert(enc)
+                    targetFileBySymbol[enc] = fn.filePath
+                }
+            }
+
+            for pair in importedSourceFiles.prefix(8) {
+                guard let text = files[pair.sourceFile], !text.isEmpty else { continue }
+                let lines = RevisionFileContent.normalizedLines(text)
+                for (lineIdx, rawLine) in lines.enumerated() {
+                    if elements.count >= 14 { break }
+                    let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if trimmed.isEmpty || isPureImportSnippet(trimmed)
+                        || trimmed.hasPrefix("//") || trimmed.hasPrefix("#") || trimmed.hasPrefix("/*") || trimmed.hasPrefix("*") {
+                        continue
+                    }
+                    // Qualified module/package call like `billing.Charge(req)` or `store.SaveLedger(amount)`
+                    if !pkgPrefix.isEmpty, trimmed.contains(pkgPrefix), let callName = extractCallName(from: trimmed),
+                       callName.hasPrefix(pkgPrefix) {
+                        let methodPart = String(callName.dropFirst(pkgPrefix.count))
+                        let dst = targetFileBySymbol[methodPart] ?? pair.targetFile
+                        let kind = primary == .inProcess ? "call" : (primary == .storage ? "sql" : (primary == .httpRpc ? "http" : (primary == .grpc ? "grpc" : (primary == .bridge ? "bridge" : "ipc"))))
+                        appendElement(callName + "()", kind: kind, src: pair.sourceFile, dst: dst, line: lineIdx + 1, snippet: trimmed)
+                        continue
+                    }
+                    // Direct call to a known target function or target type method (`TargetType.foo(...)`)
+                    if let callName = extractCallName(from: trimmed) {
+                        let parts = callName.split(separator: ".").map(String.init)
+                        let matchedType = parts.first.map { targetTypeNames.contains($0) } ?? false
+                        let matchedFn = parts.count == 1 && targetFnNames.contains(callName)
+                        if matchedType || matchedFn {
+                            let dst = targetFileBySymbol[parts.first ?? callName] ?? targetFileBySymbol[callName] ?? pair.targetFile
+                            appendElement(callName + "()", kind: "call", src: pair.sourceFile, dst: dst, line: lineIdx + 1, snippet: trimmed)
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. For runtime-protocol channels (e.g. HTTP/gRPC/SQL/IPC), also extract key endpoint/query operations in target files!
+        if primary != .inProcess && elements.count < 8 {
+            var seenTargetFiles = Set<String>()
+            for ev in vessel.evidence.prefix(6) where seenTargetFiles.insert(ev.targetFilePath).inserted {
+                guard let text = files[ev.targetFilePath], !text.isEmpty else { continue }
+                let lines = RevisionFileContent.normalizedLines(text)
+                for (lineIdx, rawLine) in lines.enumerated() {
+                    if elements.count >= 12 { break }
+                    let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if trimmed.isEmpty || trimmed.hasPrefix("//") || trimmed.hasPrefix("#") { continue }
+                    if let protoEl = extractProtocolSpecificElement(from: trimmed, primary: primary) {
+                        appendElement(protoEl.name, kind: protoEl.kind, src: ev.sourceFilePath, dst: ev.targetFilePath, line: lineIdx + 1, snippet: trimmed)
+                    }
+                }
+            }
+        }
+
+        // 4. If no runtime calls/protocols were found, include concrete static imports / type refs so user sees exactly what is imported!
+        if elements.isEmpty {
+            for ev in vessel.evidence.prefix(12) {
+                let snip = ev.snippet.trimmingCharacters(in: .whitespacesAndNewlines)
+                if isPureImportSnippet(snip) {
+                    appendElement(compactImportName(from: snip, targetFilePath: ev.targetFilePath), kind: "import", src: ev.sourceFilePath, dst: ev.targetFilePath, line: ev.line, snippet: snip)
+                } else {
+                    let sym = firstRegexGroup(typeRefRegex, in: snip) ?? (ev.targetFilePath as NSString).lastPathComponent
+                    appendElement(sym, kind: "typeRef", src: ev.sourceFilePath, dst: ev.targetFilePath, line: ev.line, snippet: snip)
+                }
+            }
+        }
+        return elements
     }
 
     // MARK: - External Boundary Exchange Detection
@@ -1101,7 +1410,9 @@ public enum OrganismAnatomyAnalyzer {
         case (.nervous, .skeletal): score += 2.0
         default: score += 1.5
         }
-        if edge.channel.primaryProtocol != .inProcess { score += 3.5 }
+        if edge.channel.channelKind == .staticImport { score -= 4.5 }
+        else if edge.channel.primaryProtocol != .inProcess { score += 3.5 }
+        else if edge.channel.channelKind == .runtimeCall { score += 1.5 }
         if !usedEdges.contains(edge.channel.vesselId) { score += 2.5 }
         return score
     }

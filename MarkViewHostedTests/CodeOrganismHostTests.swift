@@ -658,6 +658,31 @@ extension EditorHostTests {
         const panBtn = section && section.querySelector('button[data-organism-control="pan-mode"]');
         if (panBtn) panBtn.click();
         const panAfterToggle = panBtn ? panBtn.getAttribute('aria-pressed') : null;
+        // Verify Shell / Peel / Inside Only mode switching & floating Inside Banner controls (DEC-017)
+        const peelBtn = section && section.querySelector('button[data-organism-control="peel-mode"]');
+        if (peelBtn) peelBtn.click();
+        const peelAfterToggle = peelBtn ? peelBtn.getAttribute('aria-pressed') : null;
+        const insideBtn = section && section.querySelector('button[data-organism-control="inside-mode"]');
+        if (insideBtn) insideBtn.click();
+        const insideAfterToggle = insideBtn ? insideBtn.getAttribute('aria-pressed') : null;
+        const insideBanner = section && section.querySelector('.organism-inside-banner');
+        const insideBannerVisible = !!(insideBanner && !insideBanner.hidden);
+        const insideBannerTitle = (insideBanner && insideBanner.querySelector('.organism-inside-title') || {}).textContent || '';
+        const soloShellBtn = section && section.querySelector('button[data-organism-control="solo-shell-toggle"]');
+        if (soloShellBtn) soloShellBtn.click();
+        const soloShellAfterToggle = soloShellBtn ? soloShellBtn.getAttribute('aria-pressed') : null;
+        const exitInsideBtn = section && section.querySelector('button[data-organism-control="exit-inside"]');
+        if (exitInsideBtn) exitInsideBtn.click();
+        const insideBannerHiddenAfterExit = !!(insideBanner && insideBanner.hidden);
+        const shellBtn = section && section.querySelector('button[data-organism-control="shell-mode"]');
+        const shellAfterExit = shellBtn ? shellBtn.getAttribute('aria-pressed') : null;
+        // Verify Static Imports & Backbone toggles (DEC-018)
+        const importsBtn = section && section.querySelector('button[data-organism-control="static-imports"]');
+        if (importsBtn) importsBtn.click();
+        const importsAfterToggle = importsBtn ? importsBtn.getAttribute('aria-pressed') : null;
+        const backboneBtn = section && section.querySelector('button[data-organism-control="backbone-toggle"]');
+        if (backboneBtn) backboneBtn.click();
+        const backboneAfterToggle = backboneBtn ? backboneBtn.getAttribute('aria-pressed') : null;
         const hasNavHud = !!(section && section.querySelector('.organism-nav-hud'));
         const hasSearchInput = !!(section && section.querySelector('.organism-search-input'));
         const inspectorHeading = (section && section.querySelector('.organism-inspector-head h4') || {}).textContent || '';
@@ -692,6 +717,15 @@ extension EditorHostTests {
             atlasLabels,
             hasNavHud,
             panAfterToggle,
+            peelAfterToggle,
+            insideAfterToggle,
+            insideBannerVisible,
+            insideBannerTitle,
+            soloShellAfterToggle,
+            insideBannerHiddenAfterExit,
+            shellAfterExit,
+            importsAfterToggle,
+            backboneAfterToggle,
             hasSearchInput,
             inspectorHeading,
             kpiTiles,
@@ -727,6 +761,15 @@ extension EditorHostTests {
         XCTAssertFalse(atlasLabels.contains("Circulatory") || atlasLabels.contains("Lymphatic") || atlasLabels.contains("Nutrient") || atlasLabels.contains("Skeleton"), "Biological layer jargon removed: \(atlasLabels)")
         XCTAssertEqual(report["hasNavHud"] as? Bool, true, "Pan/orbit/zoom navigation HUD rendered: \(jsonText)")
         XCTAssertEqual(report["panAfterToggle"] as? String, "true", "Move/Pan mode toggle updated aria-pressed: \(jsonText)")
+        XCTAssertEqual(report["peelAfterToggle"] as? String, "true", "Peel shell mode toggle updated aria-pressed: \(jsonText)")
+        XCTAssertEqual(report["insideAfterToggle"] as? String, "true", "Inside Only mode toggle updated aria-pressed: \(jsonText)")
+        XCTAssertEqual(report["insideBannerVisible"] as? Bool, true, "Inside Only floating banner shown when entering module interior: \(jsonText)")
+        XCTAssertTrue((report["insideBannerTitle"] as? String ?? "").contains("Inside:"), "Inside banner names focused module: \(jsonText)")
+        XCTAssertEqual(report["soloShellAfterToggle"] as? String, "true", "Shell Outline toggle inside Inside Only updated aria-pressed: \(jsonText)")
+        XCTAssertEqual(report["insideBannerHiddenAfterExit"] as? Bool, true, "Exiting Inside Only hides floating banner: \(jsonText)")
+        XCTAssertEqual(report["shellAfterExit"] as? String, "true", "Exiting Inside Only restores Shell mode: \(jsonText)")
+        XCTAssertEqual(report["importsAfterToggle"] as? String, "false", "Static Imports toggle updated aria-pressed: \(jsonText)")
+        XCTAssertEqual(report["backboneAfterToggle"] as? String, "false", "Backbone toggle updated aria-pressed: \(jsonText)")
         XCTAssertEqual(report["hasSearchInput"] as? Bool, true, "Quick search input rendered inside System Inspector: \(jsonText)")
         XCTAssertEqual(report["inspectorHeading"] as? String, "System Inspector", "System Inspector heading rendered: \(jsonText)")
         XCTAssertGreaterThanOrEqual(report["kpiTiles"] as? Int ?? 0, 4, "KPI metric tiles rendered in System Inspector: \(jsonText)")
