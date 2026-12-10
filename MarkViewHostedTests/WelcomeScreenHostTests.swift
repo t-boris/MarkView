@@ -986,8 +986,9 @@ final class WelcomeScreenHostTests: XCTestCase {
         XCTAssertEqual(views.count, 1, "The welcome pane and workspace share one ambient renderer")
         let backdrop = try XCTUnwrap(views.first)
         XCTAssertEqual(backdrop.currentKind, scene)
-        XCTAssertEqual(backdrop.bounds.size, size, "The renderer spans the sidebar and the welcome pane")
-        XCTAssertNil(backdrop.hitTest(NSPoint(x: size.width / 2, y: size.height / 2)))
+        XCTAssertEqual(backdrop.convert(backdrop.bounds, to: hosting), hosting.bounds,
+                       "The renderer spans the actual content area after the window applies its minimum size")
+        XCTAssertNil(backdrop.hitTest(NSPoint(x: backdrop.bounds.midX, y: backdrop.bounds.midY)))
         snapshot(hosting, "ambient-workspace-crystal")
         manager.layout.welcomeBackdrop = .off
         settle(hosting, seconds: 0.3)
