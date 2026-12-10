@@ -936,9 +936,22 @@ final class OrganismAnatomyTests: XCTestCase {
         XCTAssertNotNil(diff.removedModulePositions["mod:legacy"])
         XCTAssertFalse(diff.security?.addedControlIds.isEmpty ?? true, "Adding Authorization + TLS should register new security controls")
 
+        // File- and function-level diff entries for deep Changes-Only drill-down (DEC-021)
+        let apiFileDiff = try XCTUnwrap(diff.files.first { $0.filePath == "api/server.go" })
+        XCTAssertEqual(apiFileDiff.status, .modified)
+        XCTAssertTrue(apiFileDiff.functions.contains { $0.name == "Start" && $0.status == .modified })
+        XCTAssertTrue(apiFileDiff.functions.contains { $0.name == "handleOrders" && $0.status == .modified })
+        let billingFileDiff = try XCTUnwrap(diff.files.first { $0.filePath == "billing/charge.go" })
+        XCTAssertEqual(billingFileDiff.status, .added)
+        XCTAssertTrue(billingFileDiff.functions.contains { $0.name == "Charge" && $0.status == .added })
+        let legacyFileDiff = try XCTUnwrap(diff.files.first { $0.filePath == "legacy/old.go" })
+        XCTAssertEqual(legacyFileDiff.status, .removed)
+        XCTAssertTrue(legacyFileDiff.functions.contains { $0.name == "OldTask" && $0.status == .removed })
+
         let scoped = OrganismRevisionDiffAnalyzer.applyFolderScope(diff, folderPath: "billing")
         XCTAssertEqual(scoped.addedModuleCount, 1)
         XCTAssertEqual(scoped.modifiedModuleCount, 0)
         XCTAssertEqual(scoped.removedModuleCount, 0)
+        XCTAssertEqual(scoped.files.map(\.filePath), ["billing/charge.go"])
     }
 }

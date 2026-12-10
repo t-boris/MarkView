@@ -707,7 +707,9 @@ extension EditorHostTests {
         const insideBanner = section && section.querySelector('.organism-inside-banner');
         const insideBannerVisible = !!(insideBanner && !insideBanner.hidden);
         const insideBannerTitle = (insideBanner && insideBanner.querySelector('.organism-inside-title') || {}).textContent || '';
+        const breadcrumbCount = insideBanner ? insideBanner.querySelectorAll('.organism-breadcrumbs .organism-crumb-btn').length : 0;
         const soloShellBtn = section && section.querySelector('button[data-organism-control="solo-shell-toggle"]');
+        const soloShellInitial = soloShellBtn ? soloShellBtn.getAttribute('aria-pressed') : null;
         if (soloShellBtn) soloShellBtn.click();
         const soloShellAfterToggle = soloShellBtn ? soloShellBtn.getAttribute('aria-pressed') : null;
         const exitInsideBtn = section && section.querySelector('button[data-organism-control="exit-inside"]');
@@ -765,6 +767,8 @@ extension EditorHostTests {
             insideAfterToggle,
             insideBannerVisible,
             insideBannerTitle,
+            breadcrumbCount,
+            soloShellInitial,
             soloShellAfterToggle,
             insideBannerHiddenAfterExit,
             shellAfterExit,
@@ -812,7 +816,9 @@ extension EditorHostTests {
         XCTAssertEqual(report["insideAfterToggle"] as? String, "true", "Inside Only mode toggle updated aria-pressed: \(jsonText)")
         XCTAssertEqual(report["insideBannerVisible"] as? Bool, true, "Inside Only floating banner shown when entering module interior: \(jsonText)")
         XCTAssertTrue((report["insideBannerTitle"] as? String ?? "").contains("Inside:"), "Inside banner names focused module: \(jsonText)")
-        XCTAssertEqual(report["soloShellAfterToggle"] as? String, "true", "Shell Outline toggle inside Inside Only updated aria-pressed: \(jsonText)")
+        XCTAssertGreaterThanOrEqual(report["breadcrumbCount"] as? Int ?? 0, 2, "Breadcrumbs show System -> Module hierarchy: \(jsonText)")
+        XCTAssertEqual(report["soloShellInitial"] as? String, "true", "Shell Outline with interfaces defaults ON when entering Inside mode: \(jsonText)")
+        XCTAssertEqual(report["soloShellAfterToggle"] as? String, "false", "Shell Outline toggle inside Inside mode switches cleanly: \(jsonText)")
         XCTAssertEqual(report["insideBannerHiddenAfterExit"] as? Bool, true, "Exiting Inside Only hides floating banner: \(jsonText)")
         XCTAssertEqual(report["shellAfterExit"] as? String, "true", "Exiting Inside Only restores Shell mode: \(jsonText)")
         XCTAssertEqual(report["importsAfterToggle"] as? String, "false", "Static Imports toggle updated aria-pressed: \(jsonText)")

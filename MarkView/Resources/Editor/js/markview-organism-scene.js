@@ -1027,6 +1027,8 @@
             },
             focusModule: function () {},
             focusInsideModule: function () {},
+            focusDrillTarget: function () {},
+            focusShellInterface: function () {},
             focusExternalExchange: function () {},
             focusSecurityBoundary: function () {},
             focusRemovedModule: function () {},
@@ -1060,7 +1062,7 @@
     /**
      * Create the full Three.js Living Biological Anatomy 3D Scene (DEC-012, DEC-013, DEC-014, DEC-017).
      * @param {HTMLElement} host
-     * @param {{ onSelect?: (hit: any) => void, onEnterInside?: (moduleId: string, mod: any) => void, onCameraChange?: (cam: any) => void, onVitalTick?: (step: any) => void }} callbacks
+     * @param {{ onSelect?: (hit: any) => void, onEnterInside?: (moduleId: string, mod: any) => void, onDrillDeeper?: (hit: any) => void, onCameraChange?: (cam: any) => void, onVitalTick?: (step: any) => void }} callbacks
      */
     function createScene(host, callbacks) {
         const THREE = window['MVThree'];
@@ -1146,11 +1148,13 @@
         const organGroup = new THREE.Group();
         const securityGroup = new THREE.Group();
         const diffGhostGroup = new THREE.Group();
+        const insideShellGroup = new THREE.Group();
         const packetGroup = new THREE.Group();
         const overlayGroup = new THREE.Group();
         securityGroup.visible = false;
         diffGhostGroup.visible = false;
-        worldGroup.add(bodyGroup, vesselGroup, externalGroup, fileVesselGroup, organGroup, securityGroup, diffGhostGroup, packetGroup, overlayGroup);
+        insideShellGroup.visible = false;
+        worldGroup.add(bodyGroup, vesselGroup, externalGroup, fileVesselGroup, organGroup, securityGroup, diffGhostGroup, insideShellGroup, packetGroup, overlayGroup);
         scene.add(worldGroup);
 
         // Shared organic & protocol templates for instanced layers (zero per-frame geometry allocation!)
@@ -1329,8 +1333,15 @@
         let activeLayer = 'all';
         /** @type {{ kind: string, id: string }|null} */ let neighborFocus = null;
         /** @type {'shell'|'peel'|'inside'} */ let shellMode = 'shell';
+        /** @type {'system'|'module'|'file'|'function'} */ let drillLevel = 'system';
         /** @type {string|null} */ let insideModuleId = null;
-        let showSoloShell = false;
+        /** @type {string|null} */ let insideFileId = null;
+        /** @type {string|null} */ let insideFunctionId = null;
+        let showSoloShell = true;
+        /** @type {Map<string, { position: { x: number, y: number, z: number }, radius: number }>} */
+        const fileInteriorFnTransforms = new Map();
+        /** @type {{ center: { x: number, y: number, z: number }, radius: number }|null} */
+        let activeInsideShellBounds = null;
         let showStaticImports = true;
         let showBackbone = true;
         /** @type {Array<{ text: string, pos: { x: number, y: number, z: number }, color: string, isMidpoint?: boolean }>} */
@@ -1394,6 +1405,14 @@
         const diffGhostPickables = [];
         /** @type {Map<string, { mod: any, diff: any, pos: { x: number, y: number, z: number }, radius: number, shellMesh: any, coreMesh: any }>} */
         const diffGhostObjects = new Map();
+        /** @type {any[]} */
+        const insideInterfacePickables = [];
+        /** @type {Map<string, { port: any, pos: { x: number, y: number, z: number }, ringMesh: any, coreMesh: any }>} */
+        const insideInterfaceObjects = new Map();
+        /** @type {any[]} */
+        const insideDiffGhostPickables = [];
+        /** @type {Array<{ kind: 'removedFile'|'removedFunction', id: string, label: string, item: any, pos: { x: number, y: number, z: number }, radius: number }>} */
+        const insideDiffGhostEntries = [];
         /** @type {Map<string, any>} */
         const fallbackCurves = new Map();
         /** @type {any[]} */
@@ -1445,18 +1464,42 @@
                 const oa = organsMap[modId];
                 const pal = oa ? M.systemPalette(oa.system, dark) : M.languagePalette(entry.mod.primaryLanguage, dark);
                 entry.basePal = pal;
-                entry.mat.uniforms.uCoreColor.value.set(pal.core);
-                entry.mat.uniforms.uMembraneColor.value.set(pal.membrane);
-                entry.mat.uniforms.uRimColor.value.set(pal.rim);
                 entry.mat.uniforms.uExciteColor.value.set(dark ? '#56fff0' : '#0b9b8a');
                 entry.mat.uniforms.uWaitColor.value.set(dark ? '#f5b856' : '#c27b14');
                 entry.mat.uniforms.uDark.value = dark ? 1.0 : 0.0;
             });
+            applyDiffTintToOrgans();
             refreshVesselTheme();
             refreshExternalTheme();
             refreshSecurityTheme();
             buildDiffGhosts(dark);
+            buildInsideShellAndInterfaces(dark);
             rebuildOverlay();
+        }
+
+        /**
+         * Apply unmistakable Green (added) / Golden-Yellow (modified) membrane palettes during Revision Diff,
+         * and restore original layer palettes immediately when diff exits (DEC-021).
+         */
+        function applyDiffTintToOrgans() {
+            const dark = isDarkTheme();
+            organMeshes.forEach(function (entry, modId) {
+                const mDiff = revisionDiff ? revisionDiffIdx.byModuleId.get(modId) : null;
+                const status = mDiff ? mDiff.status : null;
+                if (revisionDiff && status === 'added') {
+                    entry.mat.uniforms.uCoreColor.value.set(dark ? '#08472b' : '#b8f5d6');
+                    entry.mat.uniforms.uMembraneColor.value.set(dark ? '#22e58b' : '#0a8754');
+                    entry.mat.uniforms.uRimColor.value.set(dark ? '#9affcf' : '#065c38');
+                } else if (revisionDiff && status === 'modified') {
+                    entry.mat.uniforms.uCoreColor.value.set(dark ? '#543e05' : '#fcebb8');
+                    entry.mat.uniforms.uMembraneColor.value.set(dark ? '#ffd23f' : '#b87a00');
+                    entry.mat.uniforms.uRimColor.value.set(dark ? '#fff2a6' : '#7a5000');
+                } else if (entry.basePal) {
+                    entry.mat.uniforms.uCoreColor.value.set(entry.basePal.core);
+                    entry.mat.uniforms.uMembraneColor.value.set(entry.basePal.membrane);
+                    entry.mat.uniforms.uRimColor.value.set(entry.basePal.rim);
+                }
+            });
         }
 
         function refreshSecurityTheme() {
@@ -1570,6 +1613,19 @@
             });
 
             exchangeObjects.forEach(function (entry, exId) {
+                let visibleByDiff = true;
+                if (revisionDiff && diffChangedOnly) {
+                    const exDiff = revisionDiffIdx.byExchangeId.get(exId);
+                    const touchesChangedMod = (entry.exchange.connectedModuleIds || []).some(function (mid) {
+                        const md = revisionDiffIdx.byModuleId.get(mid);
+                        return md && md.status !== 'unchanged';
+                    });
+                    visibleByDiff = Boolean(exDiff || touchesChangedMod || isSelExId === exId);
+                }
+                if (entry.nodeMesh) entry.nodeMesh.visible = visibleByDiff;
+                if (entry.ringMesh) entry.ringMesh.visible = visibleByDiff;
+                entry.streamObjs.forEach(function (sObj) { sObj.visible = visibleByDiff; });
+
                 const emph = layerVisibility.exchangeEmphasis[exId] !== undefined
                     ? layerVisibility.exchangeEmphasis[exId]
                     : 1.0;
@@ -1591,7 +1647,10 @@
         }
 
         function isInsideModeActive() {
-            return shellMode === 'inside' && Boolean(insideModuleId) && organMeshes.has(/** @type {string} */ (insideModuleId));
+            if (shellMode !== 'inside') return false;
+            if (drillLevel === 'function' && insideFunctionId && idx && idx.functionsById.has(insideFunctionId)) return true;
+            if (drillLevel === 'file' && insideFileId && idx && idx.filesById.has(insideFileId)) return true;
+            return Boolean(insideModuleId) && organMeshes.has(/** @type {string} */ (insideModuleId));
         }
 
         function applyShellModeVisibility() {
@@ -1601,26 +1660,27 @@
 
             bodyGroup.visible = !activeInside;
             if (dermisMesh) {
-                dermisMesh.visible = !activeInside && !isPeel;
+                dermisMesh.visible = !activeInside && !isPeel && !(revisionDiff && diffChangedOnly);
             }
             vesselGroup.visible = !activeInside;
             externalGroup.visible = !activeInside;
             packetGroup.visible = !activeInside;
-            ciliaInstanced.visible = !activeInside;
-            valveInstanced.visible = !activeInside;
-            portInstanced.visible = !activeInside;
+            ciliaInstanced.visible = !activeInside && !(revisionDiff && diffChangedOnly);
+            valveInstanced.visible = !activeInside && !(revisionDiff && diffChangedOnly);
+            portInstanced.visible = !activeInside && !(revisionDiff && diffChangedOnly);
 
             // Keep internal file cells crisp & slightly translucent in Inside/Peel modes so function organelles shine through
-            cellMaterial.opacity = activeInside ? 0.62 : (isPeel ? 0.76 : 0.90);
-            cellMembraneMaterial.opacity = activeInside ? 0.22 : 0.26;
+            cellMaterial.opacity = activeInside ? 0.68 : (isPeel ? 0.76 : 0.90);
+            cellMembraneMaterial.opacity = activeInside ? 0.24 : 0.26;
 
             organMeshes.forEach(function (entry, modId) {
                 const mDiff = revisionDiff ? revisionDiffIdx.byModuleId.get(modId) : null;
                 const hiddenByDiffFilter = Boolean(revisionDiff && diffChangedOnly && mDiff && mDiff.status === 'unchanged' && selModId !== modId);
                 if (activeInside) {
-                    const isTarget = modId === insideModuleId;
+                    const isModuleLevel = drillLevel === 'module';
+                    const isTarget = isModuleLevel && modId === insideModuleId;
                     entry.mesh.visible = isTarget && showSoloShell;
-                    entry.mesh.scale.setScalar(entry.tf.radius * (isTarget && showSoloShell ? 1.46 : 1.0));
+                    entry.mesh.scale.setScalar(entry.tf.radius * (isTarget && showSoloShell ? 1.50 : 1.0));
                 } else if (isPeel) {
                     entry.mesh.visible = !hiddenByDiffFilter && !(selModId && modId === selModId);
                     entry.mesh.scale.setScalar(entry.tf.radius);
@@ -1630,8 +1690,11 @@
                 }
             });
 
-            // DEC-020: Show translucent crimson ghost silhouettes for removed modules during revision comparison
+            // DEC-020: Show translucent crimson ghost silhouettes for removed modules at System level during revision comparison
             diffGhostGroup.visible = !activeInside && Boolean(revisionDiff && diffGhostObjects.size);
+
+            // DEC-021: Show Inside Shell Outline, clickable Interface Dock Ports, and nested removed-file/function ghosts
+            insideShellGroup.visible = activeInside;
 
             // DEC-019: Show 3D Security Shields & Guarded Halos when Security layer or a security item is active
             const selSecBoundary = selection && selection.kind === 'securityBoundary' ? selection.id : null;
@@ -2213,6 +2276,10 @@
 
             // 6. Removed-module Crimson Ghosts for active Revision Diff (DEC-020)
             buildDiffGhosts(dark);
+            applyDiffTintToOrgans();
+
+            // 7. Inside-mode Shell Outline, Clickable Interface Ports & Nested Removed Ghosts (DEC-021)
+            buildInsideShellAndInterfaces(dark);
 
             // Populate instanced membrane receptor pores + entry ports
             const portCount = Math.min(MAX_PORTS, portEntries.length);
@@ -2444,6 +2511,312 @@
             });
         }
 
+        /**
+         * Compute spacious deterministic 3D coordinates for functions inside a focused File/Function Inside view (DEC-021).
+         * @param {any[]} fnList
+         * @param {{ x: number, y: number, z: number }} center
+         * @param {number} shellRadius
+         */
+        function computeFileInteriorFnLayout(fnList, center, shellRadius) {
+            fileInteriorFnTransforms.clear();
+            const count = fnList.length;
+            if (!count) return;
+            const golden = Math.PI * (3 - Math.sqrt(5));
+            const innerR = Math.max(1.8, shellRadius * 0.62);
+            for (let i = 0; i < count; i++) {
+                const fn = fnList[i];
+                const isFocusedFn = drillLevel === 'function' && fn.id === insideFunctionId;
+                let px = center.x;
+                let py = center.y;
+                let pz = center.z;
+                if (!isFocusedFn) {
+                    const yNorm = count === 1 ? 0 : (1 - (i / Math.max(1, count - 1)) * 2);
+                    const ringR = Math.sqrt(Math.max(0, 1 - yNorm * yNorm));
+                    const theta = golden * i;
+                    const layerScale = count === 1 ? 0 : (0.55 + 0.45 * ((i % 3) / 2));
+                    px = center.x + Math.cos(theta) * ringR * innerR * layerScale;
+                    py = center.y + yNorm * innerR * 0.86 * layerScale;
+                    pz = center.z + Math.sin(theta) * ringR * innerR * layerScale;
+                }
+                const locScale = Math.max(0.32, Math.min(0.86, 0.28 + Math.sqrt(Math.max(1, fn.loc || 8)) * 0.055));
+                fileInteriorFnTransforms.set(fn.id, {
+                    position: { x: px, y: py, z: pz },
+                    radius: isFocusedFn ? Math.max(0.76, locScale * 1.48) : locScale
+                });
+            }
+        }
+
+        /**
+         * Build the Shell Outline (File/Function membrane) + Clickable Interface Dock Ports around the focused unit
+         * + Red Ghost silhouettes for removed files/functions when in Inside Diff mode (DEC-021).
+         * @param {boolean} dark
+         */
+        function buildInsideShellAndInterfaces(dark) {
+            clearGroup(insideShellGroup, false);
+            insideInterfacePickables.length = 0;
+            insideInterfaceObjects.clear();
+            insideDiffGhostPickables.length = 0;
+            insideDiffGhostEntries.length = 0;
+            fileInteriorFnTransforms.clear();
+            activeInsideShellBounds = null;
+
+            if (!model || !idx || !isInsideModeActive()) return;
+
+            let center = { x: 0, y: 0, z: 0 };
+            let shellRadius = 6.0;
+            let scopeKind = /** @type {'module'|'file'|'function'} */ (drillLevel === 'function' ? 'function' : (drillLevel === 'file' ? 'file' : 'module'));
+            let scopeId = scopeKind === 'function' ? insideFunctionId : (scopeKind === 'file' ? insideFileId : insideModuleId);
+            let shellColor = dark ? '#38e8d8' : '#0b8f82';
+
+            if (scopeKind === 'module' && insideModuleId) {
+                const modEntry = organMeshes.get(insideModuleId);
+                if (!modEntry) return;
+                center = { x: modEntry.tf.position.x, y: modEntry.tf.position.y, z: modEntry.tf.position.z };
+                shellRadius = Math.max(4.4, (modEntry.tf.radius || 3.2) * 1.50);
+                shellColor = modEntry.basePal ? modEntry.basePal.membrane : shellColor;
+                const mDiff = revisionDiff ? revisionDiffIdx.byModuleId.get(insideModuleId) : null;
+                if (mDiff && mDiff.status === 'added') shellColor = dark ? '#22e58b' : '#0a8754';
+                else if (mDiff && mDiff.status === 'modified') shellColor = dark ? '#ffd23f' : '#b87a00';
+            } else {
+                const targetFile = insideFileId ? idx.filesById.get(insideFileId) : null;
+                if (!targetFile) return;
+                const rawFileTf = M.resolveNodeTransform(targetFile, 'file', model, layout, idx);
+                center = { x: rawFileTf.position.x, y: rawFileTf.position.y, z: rawFileTf.position.z };
+                const fnsAll = idx.functionsByFile.get(targetFile.id) || [];
+                const visibleFnCount = (revisionDiff && diffChangedOnly)
+                    ? fnsAll.filter(function (fn) {
+                        const fd = revisionDiffIdx.byFunctionId.get(fn.id);
+                        return !fd || fd.status !== 'unchanged';
+                    }).length
+                    : fnsAll.length;
+                shellRadius = Math.max(4.6, 3.0 + Math.sqrt(Math.max(1, visibleFnCount)) * 0.95);
+                shellColor = M.languagePalette(targetFile.language, dark).membrane;
+                const fDiff = revisionDiff ? (revisionDiffIdx.byFileId.get(targetFile.id) || revisionDiffIdx.byFilePath.get(targetFile.filePath)) : null;
+                if (fDiff && fDiff.status === 'added') shellColor = dark ? '#22e58b' : '#0a8754';
+                else if (fDiff && fDiff.status === 'modified') shellColor = dark ? '#ffd23f' : '#b87a00';
+
+                // Render translucent File Shell Outline (non-raycastable so inner function organelles click freely!)
+                if (showSoloShell) {
+                    const fShellGeom = new THREE.IcosahedronGeometry(1, 2);
+                    const fShellMat = new THREE.MeshBasicMaterial({
+                        color: shellColor,
+                        wireframe: true,
+                        transparent: true,
+                        opacity: dark ? 0.22 : 0.28,
+                        depthWrite: false
+                    });
+                    const fShellWire = new THREE.Mesh(fShellGeom, fShellMat);
+                    fShellWire.position.set(center.x, center.y, center.z);
+                    fShellWire.scale.setScalar(shellRadius);
+                    fShellWire.renderOrder = 1;
+                    insideShellGroup.add(fShellWire);
+
+                    const fHaloGeom = new THREE.SphereGeometry(1, 28, 20);
+                    const fHaloMat = new THREE.MeshBasicMaterial({
+                        color: shellColor,
+                        transparent: true,
+                        opacity: dark ? 0.06 : 0.09,
+                        side: THREE.BackSide,
+                        depthWrite: false
+                    });
+                    const fHalo = new THREE.Mesh(fHaloGeom, fHaloMat);
+                    fHalo.position.set(center.x, center.y, center.z);
+                    fHalo.scale.setScalar(shellRadius);
+                    fHalo.renderOrder = 1;
+                    insideShellGroup.add(fHalo);
+                }
+
+                // Compute spacious 3D constellation positions for functions inside this file
+                const fnsToPlace = (revisionDiff && diffChangedOnly)
+                    ? fnsAll.filter(function (fn) {
+                        const fd = revisionDiffIdx.byFunctionId.get(fn.id);
+                        return fd && (fd.status === 'added' || fd.status === 'modified');
+                    })
+                    : fnsAll;
+                computeFileInteriorFnLayout(fnsToPlace.length ? fnsToPlace : fnsAll, center, shellRadius);
+
+                // Spotlight ring around focused Function at Level 3
+                if (scopeKind === 'function' && insideFunctionId && fileInteriorFnTransforms.has(insideFunctionId)) {
+                    const fnTf = fileInteriorFnTransforms.get(insideFunctionId);
+                    if (fnTf) {
+                        const ringGeom = new THREE.TorusGeometry(fnTf.radius * 1.65, 0.075, 10, 32);
+                        const ringMat = new THREE.MeshBasicMaterial({
+                            color: dark ? '#78ffea' : '#0b8f82',
+                            transparent: true,
+                            opacity: 0.92
+                        });
+                        const beaconRing = new THREE.Mesh(ringGeom, ringMat);
+                        beaconRing.position.set(fnTf.position.x, fnTf.position.y, fnTf.position.z);
+                        beaconRing.rotation.x = Math.PI * 0.35;
+                        beaconRing.renderOrder = 6;
+                        insideShellGroup.add(beaconRing);
+                    }
+                }
+            }
+
+            activeInsideShellBounds = { center: center, radius: shellRadius };
+
+            // Mount Clickable Interface Dock Ports right on the Shell Outline so the active interface is ALWAYS visible & inspectable!
+            if (showSoloShell && scopeId) {
+                const ports = M.collectUnitInterfaces(model, idx, scopeKind, scopeId, dark);
+                const portOrbitR = shellRadius * 1.14;
+                const golden = Math.PI * (3 - Math.sqrt(5));
+                ports.forEach(function (port, pIdx) {
+                    const count = Math.max(1, ports.length);
+                    // Arrange interface ports gracefully around the outer equator/hemispheres of the Shell Outline
+                    let nx, ny, nz;
+                    if (count <= 6) {
+                        const ang = (pIdx / count) * Math.PI * 2 + 0.35;
+                        nx = Math.cos(ang);
+                        ny = (port.direction === 'inbound' ? 0.34 : (port.direction === 'outbound' ? -0.34 : 0.06)) + Math.sin(ang * 2) * 0.12;
+                        nz = Math.sin(ang);
+                    } else {
+                        const yN = 0.65 - (pIdx / Math.max(1, count - 1)) * 1.30;
+                        const rr = Math.sqrt(Math.max(0.08, 1 - yN * yN));
+                        const th = golden * pIdx + 0.4;
+                        nx = Math.cos(th) * rr;
+                        ny = yN;
+                        nz = Math.sin(th) * rr;
+                    }
+                    const nLen = Math.max(0.001, Math.sqrt(nx * nx + ny * ny + nz * nz));
+                    nx /= nLen; ny /= nLen; nz /= nLen;
+
+                    const px = center.x + nx * portOrbitR;
+                    const py = center.y + ny * portOrbitR;
+                    const pz = center.z + nz * portOrbitR;
+                    const shellPt = new THREE.Vector3(center.x + nx * shellRadius * 0.96, center.y + ny * shellRadius * 0.96, center.z + nz * shellRadius * 0.96);
+                    const portPt = new THREE.Vector3(px, py, pz);
+
+                    // Radial dock stem connecting port to shell outline
+                    const stemCurve = new THREE.LineCurve3(shellPt, portPt);
+                    const stemGeom = new THREE.TubeGeometry(stemCurve, 4, 0.06, 6, false);
+                    const stemMat = new THREE.MeshBasicMaterial({ color: port.color, transparent: true, opacity: 0.72 });
+                    insideShellGroup.add(new THREE.Mesh(stemGeom, stemMat));
+
+                    // Outer receptor docking ring
+                    const ringGeom = new THREE.TorusGeometry(0.46, 0.095, 8, 18);
+                    const ringMat = new THREE.MeshBasicMaterial({ color: port.color, transparent: true, opacity: 0.95 });
+                    const ringMesh = new THREE.Mesh(ringGeom, ringMat);
+                    ringMesh.position.copy(portPt);
+                    ringMesh.quaternion.setFromUnitVectors(fwdAxis, new THREE.Vector3(nx, ny, nz));
+                    ringMesh.renderOrder = 6;
+                    ringMesh.userData = { hitKind: 'shellInterface', id: port.id, item: port };
+                    insideShellGroup.add(ringMesh);
+                    insideInterfacePickables.push(ringMesh);
+
+                    // Center clickable jewel node
+                    const coreGeom = new THREE.OctahedronGeometry(0.32, 0);
+                    const coreMat = new THREE.MeshPhongMaterial({
+                        color: port.color,
+                        emissive: port.color,
+                        emissiveIntensity: 0.35,
+                        shininess: 85,
+                        transparent: true,
+                        opacity: 0.96
+                    });
+                    const coreMesh = new THREE.Mesh(coreGeom, coreMat);
+                    coreMesh.position.copy(portPt);
+                    coreMesh.renderOrder = 6;
+                    coreMesh.userData = { hitKind: 'shellInterface', id: port.id, item: port };
+                    insideShellGroup.add(coreMesh);
+                    insideInterfacePickables.push(coreMesh);
+
+                    // Subtle Security ring around protected/exposed ports
+                    if (port.securityStatus === 'protected' || port.securityStatus === 'exposed') {
+                        const secCol = port.securityStatus === 'protected'
+                            ? (dark ? '#22e58b' : '#0a8754')
+                            : (dark ? '#ff4769' : '#c4183c');
+                        const secRing = new THREE.Mesh(
+                            new THREE.TorusGeometry(0.64, 0.045, 6, 6),
+                            new THREE.MeshBasicMaterial({ color: secCol, transparent: true, opacity: 0.90 })
+                        );
+                        secRing.position.copy(portPt);
+                        secRing.quaternion.copy(ringMesh.quaternion);
+                        secRing.renderOrder = 6;
+                        insideShellGroup.add(secRing);
+                    }
+
+                    insideInterfaceObjects.set(port.id, {
+                        port: port,
+                        pos: { x: px, y: py, z: pz },
+                        ringMesh: ringMesh,
+                        coreMesh: coreMesh
+                    });
+                });
+            }
+
+            // Nested Red Ghosts for removed files (at Module level) or removed functions (at File/Function level) during Diff!
+            if (revisionDiff) {
+                const remCol = dark ? '#ff4769' : '#c4183c';
+                if (scopeKind === 'module' && insideModuleId) {
+                    const modFileDiffs = (revisionDiffIdx.filesByModuleId.get(insideModuleId) || []).filter(function (f) {
+                        return f.status === 'removed';
+                    });
+                    modFileDiffs.forEach(function (fDiff, rIdx) {
+                        const ang = (rIdx / Math.max(1, modFileDiffs.length)) * Math.PI * 2 + 0.8;
+                        const rr = shellRadius * 0.56;
+                        const pos = {
+                            x: center.x + Math.cos(ang) * rr,
+                            y: center.y - shellRadius * 0.25 + (rIdx % 3) * 0.9,
+                            z: center.z + Math.sin(ang) * rr
+                        };
+                        const rad = Math.max(0.55, Math.min(1.1, 0.45 + Math.sqrt(Math.max(1, fDiff.locBefore || 10)) * 0.05));
+                        const ghost = new THREE.Mesh(
+                            new THREE.IcosahedronGeometry(1, 1),
+                            new THREE.MeshBasicMaterial({ color: remCol, wireframe: true, transparent: true, opacity: 0.82 })
+                        );
+                        ghost.position.set(pos.x, pos.y, pos.z);
+                        ghost.scale.setScalar(rad);
+                        ghost.renderOrder = 5;
+                        ghost.userData = { hitKind: 'removedFile', id: fDiff.filePath, item: fDiff };
+                        insideShellGroup.add(ghost);
+                        insideDiffGhostPickables.push(ghost);
+                        insideDiffGhostEntries.push({
+                            kind: 'removedFile',
+                            id: fDiff.filePath,
+                            label: '− ' + fDiff.name + ' (removed)',
+                            item: fDiff,
+                            pos: pos,
+                            radius: rad
+                        });
+                    });
+                } else if (insideFileId) {
+                    const targetFile = idx.filesById.get(insideFileId);
+                    const remFns = targetFile
+                        ? (revisionDiffIdx.functionsByFilePath.get(targetFile.filePath) || []).filter(function (fn) { return fn.status === 'removed'; })
+                        : [];
+                    remFns.forEach(function (fnDiff, rIdx) {
+                        const ang = (rIdx / Math.max(1, remFns.length)) * Math.PI * 2 + 1.1;
+                        const rr = shellRadius * 0.54;
+                        const pos = {
+                            x: center.x + Math.cos(ang) * rr,
+                            y: center.y - shellRadius * 0.34 + (rIdx % 2) * 0.8,
+                            z: center.z + Math.sin(ang) * rr
+                        };
+                        const rad = 0.52;
+                        const ghost = new THREE.Mesh(
+                            new THREE.OctahedronGeometry(1, 0),
+                            new THREE.MeshBasicMaterial({ color: remCol, wireframe: true, transparent: true, opacity: 0.86 })
+                        );
+                        ghost.position.set(pos.x, pos.y, pos.z);
+                        ghost.scale.setScalar(rad);
+                        ghost.renderOrder = 5;
+                        ghost.userData = { hitKind: 'removedFunction', id: fnDiff.functionId, item: fnDiff };
+                        insideShellGroup.add(ghost);
+                        insideDiffGhostPickables.push(ghost);
+                        insideDiffGhostEntries.push({
+                            kind: 'removedFunction',
+                            id: fnDiff.functionId,
+                            label: '− ƒ ' + (fnDiff.name || fnDiff.qualifiedName) + ' (removed)',
+                            item: fnDiff,
+                            pos: pos,
+                            radius: rad
+                        });
+                    });
+                }
+            }
+        }
+
         function getSelectedModuleId() {
             if (!selection) return null;
             if (selection.kind === 'module') return selection.id;
@@ -2501,7 +2874,8 @@
                 { maxFileCells: MAX_FILES, maxFunctionCells: MAX_FUNCTIONS, maxFileVessels: 320, activeModuleIds: activeMods }
             );
 
-            const sig = shellMode + '|' + (insideModuleId || '') + '|' + (showSoloShell ? '1' : '0') + '|' +
+            const sig = shellMode + '|' + drillLevel + '|' + (insideModuleId || '') + '|' + (insideFileId || '') + '|' + (insideFunctionId || '') + '|' +
+                (showSoloShell ? '1' : '0') + '|' + (diffChangedOnly ? '1' : '0') + '|' + Boolean(revisionDiff) + '|' +
                 selModId + '|' + activeLayer + '|' + lod.showFileIds.size + '|' + lod.showFunctionIds.size + '|' + lod.showFileDepIds.size + '|' +
                 Array.from(lod.showFileIds).slice(0, 8).join(',');
             if (!force && sig === lastLodSignature) return;
@@ -2509,16 +2883,23 @@
 
             const dark = isDarkTheme();
             const organsMap = (model.anatomy && model.anatomy.organs) || {};
-            const insideModEntry = activeInside ? organMeshes.get(/** @type {string} */ (insideModuleId)) : null;
+            const insideModEntry = (activeInside && drillLevel === 'module' && insideModuleId) ? organMeshes.get(insideModuleId) : null;
             const insideCenter = insideModEntry ? insideModEntry.tf.position : null;
 
             // Populate double-membrane living file cells (inner cytoplasm + outer lipid-bilayer halo!)
             /** @type {any[]} */
             const nextFiles = [];
-            if (activeInside && insideModuleId) {
+            if (activeInside && (drillLevel === 'file' || drillLevel === 'function')) {
+                // At File or Function drill level, the focused File IS the translucent Shell Outline; show only its Functions inside!
+            } else if (activeInside && insideModuleId) {
                 const modFiles = idx.filesByModule.get(insideModuleId) || [];
                 for (let fi = 0; fi < modFiles.length && nextFiles.length < MAX_FILES; fi++) {
-                    nextFiles.push(modFiles[fi]);
+                    const f = modFiles[fi];
+                    if (revisionDiff && diffChangedOnly) {
+                        const fd = revisionDiffIdx.byFileId.get(f.id) || revisionDiffIdx.byFilePath.get(f.filePath);
+                        if (!fd || fd.status === 'unchanged') continue;
+                    }
+                    nextFiles.push(f);
                 }
             } else {
                 /** @type {Set<string>} */
@@ -2538,6 +2919,10 @@
                 (model.files || []).forEach(function (file) {
                     const forcedByPeel = peelModuleIds.has(file.moduleId);
                     if ((lod.showFileIds.has(file.id) || forcedByPeel) && nextFiles.length < MAX_FILES) {
+                        if (revisionDiff && diffChangedOnly) {
+                            const fd = revisionDiffIdx.byFileId.get(file.id) || revisionDiffIdx.byFilePath.get(file.filePath);
+                            if (!fd || fd.status === 'unchanged') return;
+                        }
                         // When Atlas Layer is filtered, hide cells of ghosted organs to stay crystal clear
                         if (layerVisibility.isFiltered && !layerVisibility.moduleActive[file.moduleId] && file.moduleId !== selModId) {
                             return;
@@ -2551,11 +2936,12 @@
                 const file = nextFiles[i];
                 const rawTf = M.resolveNodeTransform(file, 'file', model, layout, idx);
                 const tf = (activeInside && insideCenter)
-                    ? M.expandInteriorTransform(rawTf, insideCenter, 1.38, 1.28)
+                    ? M.expandInteriorTransform(rawTf, insideCenter, 1.40, 1.32)
                     : rawTf;
                 const seed = M.hashString(file.id);
                 const rx = (seed % 100) * 0.06;
                 const ry = ((seed >>> 5) % 100) * 0.06;
+                const fDiff = revisionDiff ? (revisionDiffIdx.byFileId.get(file.id) || revisionDiffIdx.byFilePath.get(file.filePath)) : null;
 
                 // Inner cytoplasm + nucleus body
                 dummy.position.set(tf.position.x, tf.position.y, tf.position.z);
@@ -2564,15 +2950,24 @@
                 dummy.updateMatrix();
                 fileInstanced.setMatrixAt(i, dummy.matrix);
                 const pal = M.languagePalette(file.language, dark);
-                tmpColor.set(pal.membrane);
+                if (fDiff && (fDiff.status === 'added' || fDiff.status === 'modified')) {
+                    const dm = M.DIFF_STATUS_META[fDiff.status];
+                    tmpColor.set(dark ? dm.colorDark : dm.colorLight);
+                } else {
+                    tmpColor.set(pal.membrane);
+                }
                 fileInstanced.setColorAt(i, tmpColor);
 
-                // Outer translucent lipid-bilayer cell membrane halo (tinted with enclosing organ system!)
+                // Outer translucent lipid-bilayer cell membrane halo (tinted with diff status or enclosing organ system!)
                 dummy.scale.setScalar(tf.radius * 1.24);
                 dummy.updateMatrix();
                 fileMembraneInstanced.setMatrixAt(i, dummy.matrix);
                 const oa = organsMap[file.moduleId];
-                const haloCol = oa ? M.systemPalette(oa.system, dark).rim : pal.rim;
+                let haloCol = oa ? M.systemPalette(oa.system, dark).rim : pal.rim;
+                if (fDiff && (fDiff.status === 'added' || fDiff.status === 'modified')) {
+                    const dmH = M.DIFF_STATUS_META[fDiff.status];
+                    haloCol = dark ? dmH.colorDark : dmH.colorLight;
+                }
                 tmpColor.set(haloCol);
                 fileMembraneInstanced.setColorAt(i, tmpColor);
             }
@@ -2587,15 +2982,36 @@
             // Populate visible function organelles (InstancedMesh)
             /** @type {any[]} */
             const nextFns = [];
-            if (activeInside && insideModuleId) {
+            if (activeInside && (drillLevel === 'file' || drillLevel === 'function') && insideFileId) {
+                const fileFns = idx.functionsByFile.get(insideFileId) || [];
+                for (let fni = 0; fni < fileFns.length && nextFns.length < MAX_FUNCTIONS; fni++) {
+                    const fn = fileFns[fni];
+                    if (revisionDiff && diffChangedOnly) {
+                        const fnDiff = revisionDiffIdx.byFunctionId.get(fn.id);
+                        if (fnDiff && fnDiff.status === 'unchanged' && fn.id !== insideFunctionId) continue;
+                    }
+                    nextFns.push(fn);
+                }
+            } else if (activeInside && insideModuleId) {
+                const visibleFileIds = new Set(nextFiles.map(function (f) { return f.id; }));
                 const modFns = idx.functionsByModule.get(insideModuleId) || [];
                 for (let fni = 0; fni < modFns.length && nextFns.length < MAX_FUNCTIONS; fni++) {
-                    nextFns.push(modFns[fni]);
+                    const fn = modFns[fni];
+                    if (!visibleFileIds.has(fn.fileId)) continue;
+                    if (revisionDiff && diffChangedOnly) {
+                        const fnDiff = revisionDiffIdx.byFunctionId.get(fn.id);
+                        if (fnDiff && fnDiff.status === 'unchanged') continue;
+                    }
+                    nextFns.push(fn);
                 }
             } else {
                 (model.functions || []).forEach(function (fn) {
                     const forcedByPeel = isPeel && selModId && fn.moduleId === selModId;
                     if ((lod.showFunctionIds.has(fn.id) || forcedByPeel) && nextFns.length < MAX_FUNCTIONS) {
+                        if (revisionDiff && diffChangedOnly) {
+                            const fnDiff = revisionDiffIdx.byFunctionId.get(fn.id);
+                            if (fnDiff && fnDiff.status === 'unchanged') return;
+                        }
                         if (layerVisibility.isFiltered && !layerVisibility.moduleActive[fn.moduleId] && fn.moduleId !== selModId) {
                             return;
                         }
@@ -2606,63 +3022,79 @@
             activeFnList = nextFns;
             for (let j = 0; j < nextFns.length; j++) {
                 const fn = nextFns[j];
-                const rawTfFn = M.resolveNodeTransform(fn, 'function', model, layout, idx);
-                const tfFn = (activeInside && insideCenter)
-                    ? M.expandInteriorTransform(rawTfFn, insideCenter, 1.38, 1.36)
-                    : rawTfFn;
+                let tfFn;
+                if (activeInside && (drillLevel === 'file' || drillLevel === 'function') && fileInteriorFnTransforms.has(fn.id)) {
+                    tfFn = fileInteriorFnTransforms.get(fn.id);
+                } else {
+                    const rawTfFn = M.resolveNodeTransform(fn, 'function', model, layout, idx);
+                    tfFn = (activeInside && insideCenter)
+                        ? M.expandInteriorTransform(rawTfFn, insideCenter, 1.40, 1.38)
+                        : rawTfFn;
+                }
                 dummy.position.set(tfFn.position.x, tfFn.position.y, tfFn.position.z);
                 dummy.rotation.set(0, (M.hashString(fn.enclosingType || fn.id) % 314) * 0.02, 0);
                 dummy.scale.setScalar(tfFn.radius);
                 dummy.updateMatrix();
                 fnInstanced.setMatrixAt(j, dummy.matrix);
-                const palFn = M.languagePalette(fn.language, dark);
-                tmpColor.set(fn.isEntryPoint ? '#78ffea' : palFn.rim);
+                const fnDiff = revisionDiff ? revisionDiffIdx.byFunctionId.get(fn.id) : null;
+                if (fnDiff && (fnDiff.status === 'added' || fnDiff.status === 'modified')) {
+                    const dmF = M.DIFF_STATUS_META[fnDiff.status];
+                    tmpColor.set(dark ? dmF.colorDark : dmF.colorLight);
+                } else {
+                    const palFn = M.languagePalette(fn.language, dark);
+                    tmpColor.set(fn.isEntryPoint ? '#78ffea' : palFn.rim);
+                }
                 fnInstanced.setColorAt(j, tmpColor);
             }
             fnInstanced.count = nextFns.length;
             fnInstanced.instanceMatrix.needsUpdate = true;
             if (fnInstanced.instanceColor) fnInstanced.instanceColor.needsUpdate = true;
 
-            // Expand file-to-file vessels for Inside Only target module, peeled module, or closely approached organs
+            // Expand file-to-file vessels for Inside Module view, peeled module, or closely approached organs
             clearGroup(fileVesselGroup, false);
             fileVesselObjects.clear();
+            const visibleFileIdSet = new Set(nextFiles.map(function (f) { return f.id; }));
             let addedFileVessels = 0;
-            (model.fileDependencies || []).forEach(function (dep) {
-                if (addedFileVessels >= 420) return;
-                const srcF = idx.filesById.get(dep.sourceFileId);
-                const dstF = idx.filesById.get(dep.targetFileId);
-                if (!srcF || !dstF) return;
-                if (activeInside && insideModuleId) {
-                    if (srcF.moduleId !== insideModuleId || dstF.moduleId !== insideModuleId) return;
-                } else {
-                    const forcedByPeel = isPeel && selModId && srcF.moduleId === selModId && dstF.moduleId === selModId;
-                    if (!lod.showFileDepIds.has(dep.id) && !forcedByPeel) return;
-                }
-                const rawA = M.resolveNodeTransform(srcF, 'file', model, layout, idx);
-                const rawB = M.resolveNodeTransform(dstF, 'file', model, layout, idx);
-                const tfA = (activeInside && insideCenter) ? M.expandInteriorTransform(rawA, insideCenter, 1.38, 1.28) : rawA;
-                const tfB = (activeInside && insideCenter) ? M.expandInteriorTransform(rawB, insideCenter, 1.38, 1.28) : rawB;
-                const curve = buildOrganicCurve(THREE, tfA.position, tfB.position, dep.id, 0.25, false);
-                const isInf = dep.confidence === 'inferred';
-                /** @type {any} */ let obj;
-                if (isInf) {
-                    obj = buildDashedCapillary(THREE, curve, dark ? 0x9ce2ff : 0x267599, activeInside ? 0.85 : 0.72);
-                } else {
-                    const g = new THREE.TubeGeometry(curve, 14, activeInside ? 0.064 : 0.048, 6, false);
-                    const m = new THREE.MeshPhongMaterial({
-                        color: dark ? 0x62f2e0 : 0x0d8a7e,
-                        emissive: dark ? 0x125e57 : 0x073b36,
-                        transparent: true,
-                        opacity: activeInside ? 0.88 : 0.78,
-                        depthWrite: false
-                    });
-                    obj = new THREE.Mesh(g, m);
-                }
-                obj.userData = { hitKind: 'fileDependency', id: dep.id, item: dep };
-                fileVesselGroup.add(obj);
-                fileVesselObjects.set(dep.id, { obj: obj, dep: dep, curve: curve, isInferred: isInf });
-                addedFileVessels += 1;
-            });
+            if (!(activeInside && (drillLevel === 'file' || drillLevel === 'function'))) {
+                (model.fileDependencies || []).forEach(function (dep) {
+                    if (addedFileVessels >= 420) return;
+                    const srcF = idx.filesById.get(dep.sourceFileId);
+                    const dstF = idx.filesById.get(dep.targetFileId);
+                    if (!srcF || !dstF) return;
+                    if (activeInside && insideModuleId) {
+                        if (srcF.moduleId !== insideModuleId || dstF.moduleId !== insideModuleId) return;
+                        if (revisionDiff && diffChangedOnly && (!visibleFileIdSet.has(srcF.id) || !visibleFileIdSet.has(dstF.id))) return;
+                    } else {
+                        const forcedByPeel = isPeel && selModId && srcF.moduleId === selModId && dstF.moduleId === selModId;
+                        if (!lod.showFileDepIds.has(dep.id) && !forcedByPeel) return;
+                        if (revisionDiff && diffChangedOnly && (!visibleFileIdSet.has(srcF.id) || !visibleFileIdSet.has(dstF.id))) return;
+                    }
+                    const rawA = M.resolveNodeTransform(srcF, 'file', model, layout, idx);
+                    const rawB = M.resolveNodeTransform(dstF, 'file', model, layout, idx);
+                    const tfA = (activeInside && insideCenter) ? M.expandInteriorTransform(rawA, insideCenter, 1.40, 1.32) : rawA;
+                    const tfB = (activeInside && insideCenter) ? M.expandInteriorTransform(rawB, insideCenter, 1.40, 1.32) : rawB;
+                    const curve = buildOrganicCurve(THREE, tfA.position, tfB.position, dep.id, 0.25, false);
+                    const isInf = dep.confidence === 'inferred';
+                    /** @type {any} */ let obj;
+                    if (isInf) {
+                        obj = buildDashedCapillary(THREE, curve, dark ? 0x9ce2ff : 0x267599, activeInside ? 0.85 : 0.72);
+                    } else {
+                        const g = new THREE.TubeGeometry(curve, 14, activeInside ? 0.064 : 0.048, 6, false);
+                        const m = new THREE.MeshPhongMaterial({
+                            color: dark ? 0x62f2e0 : 0x0d8a7e,
+                            emissive: dark ? 0x125e57 : 0x073b36,
+                            transparent: true,
+                            opacity: activeInside ? 0.88 : 0.78,
+                            depthWrite: false
+                        });
+                        obj = new THREE.Mesh(g, m);
+                    }
+                    obj.userData = { hitKind: 'fileDependency', id: dep.id, item: dep };
+                    fileVesselGroup.add(obj);
+                    fileVesselObjects.set(dep.id, { obj: obj, dep: dep, curve: curve, isInferred: isInf });
+                    addedFileVessels += 1;
+                });
+            }
 
             applyLayerEmphasisToStaticMeshes();
         }
@@ -3221,6 +3653,14 @@
                     const hB = comparisonState && comparisonState.runB.targetHighlights['file:' + file.id];
                     if (isSelFile) {
                         tmpColor.set('#ffffff');
+                    } else if (revisionDiff) {
+                        const fDiff = revisionDiffIdx.byFileId.get(file.id) || revisionDiffIdx.byFilePath.get(file.filePath);
+                        if (fDiff && (fDiff.status === 'added' || fDiff.status === 'modified')) {
+                            const dm = M.DIFF_STATUS_META[fDiff.status];
+                            tmpColor.set(dark ? dm.colorDark : dm.colorLight);
+                        } else {
+                            tmpColor.set(dark ? '#5a6c7d' : '#8a99a8');
+                        }
                     } else if (hA && hA.excite > 0.1 && hB && hB.excite > 0.1) {
                         tmpColor.set(dark ? '#9cf6cc' : '#1f7a6d');
                     } else if (hB && hB.excite > 0.1) {
@@ -3244,8 +3684,16 @@
                     const hS = playbackState && playbackState.targetHighlights['function:' + fn.id];
                     const hA = comparisonState && comparisonState.runA.targetHighlights['function:' + fn.id];
                     const hB = comparisonState && comparisonState.runB.targetHighlights['function:' + fn.id];
-                    if (isSelFn) {
+                    if (isSelFn || (activeInside && drillLevel === 'function' && fn.id === insideFunctionId)) {
                         tmpColor.set('#ffffff');
+                    } else if (revisionDiff) {
+                        const fnDiff = revisionDiffIdx.byFunctionId.get(fn.id);
+                        if (fnDiff && (fnDiff.status === 'added' || fnDiff.status === 'modified')) {
+                            const dmF = M.DIFF_STATUS_META[fnDiff.status];
+                            tmpColor.set(dark ? dmF.colorDark : dmF.colorLight);
+                        } else {
+                            tmpColor.set(dark ? '#607385' : '#8a99a8');
+                        }
                     } else if (hA && hA.excite > 0.1 && hB && hB.excite > 0.1) {
                         tmpColor.set(dark ? '#9cf6cc' : '#1f7a6d');
                     } else if (hB && hB.excite > 0.1) {
@@ -3309,37 +3757,94 @@
                 used += 1;
             }
 
-            // In Inside Only mode, show ONLY internal file cells & functions of the focused module (expanded coordinates!)
-            if (isInsideModeActive() && insideModuleId) {
-                const modEntry = organMeshes.get(insideModuleId);
-                const modCenter = modEntry ? modEntry.tf.position : null;
-                const selFileId = selection && selection.kind === 'file' ? selection.id : (selection && selection.kind === 'function' && selection.item ? selection.item.fileId : null);
-                const selFnId = selection && selection.kind === 'function' ? selection.id : null;
-
-                activeFileList.slice(0, 40).forEach(function (file) {
-                    const rawTf = M.resolveNodeTransform(file, 'file', model, layout, idx);
-                    const tf = M.expandInteriorTransform(rawTf, modCenter, 1.38, 1.28);
-                    const isSelF = selFileId === file.id;
-                    const lp = M.languagePalette(file.language, dark);
-                    placeLabel(
-                        file.name,
-                        { x: tf.position.x, y: tf.position.y + tf.radius * 1.18, z: tf.position.z },
-                        'is-cell' + (isSelF ? ' is-selected' : ''),
-                        isSelF ? '' : lp.membrane
-                    );
-                });
-
-                if (selFileId) {
-                    const fileFns = (idx.functionsByFile.get(selFileId) || []).slice(0, 18);
-                    fileFns.forEach(function (fn) {
-                        const rawFn = M.resolveNodeTransform(fn, 'function', model, layout, idx);
-                        const tfFn = M.expandInteriorTransform(rawFn, modCenter, 1.38, 1.36);
-                        const isSelFn = selFnId === fn.id;
+            // In Inside mode, project inner files/functions, red removed ghosts, AND Shell Outline Interface Port badges (DEC-021)!
+            if (isInsideModeActive()) {
+                const selIfId = selection && selection.kind === 'shellInterface' ? selection.id : null;
+                if (showSoloShell && insideInterfaceObjects.size) {
+                    insideInterfaceObjects.forEach(function (entry, portId) {
+                        const secIcon = entry.port.securityStatus === 'exposed' ? '⚠ ' : (entry.port.securityStatus === 'protected' ? '🛡 ' : '');
                         placeLabel(
-                            (fn.isEntryPoint ? '◎ ' : 'ƒ ') + fn.name,
-                            { x: tfFn.position.x, y: tfFn.position.y + tfFn.radius * 1.35, z: tfFn.position.z },
-                            'is-fn' + (isSelFn ? ' is-selected' : '')
+                            secIcon + entry.port.title,
+                            { x: entry.pos.x, y: entry.pos.y + 0.72, z: entry.pos.z },
+                            'is-shell-iface' + (selIfId === portId ? ' is-selected' : ''),
+                            entry.port.color
                         );
+                    });
+                }
+
+                if (drillLevel === 'module' && insideModuleId) {
+                    const modEntry = organMeshes.get(insideModuleId);
+                    const modCenter = modEntry ? modEntry.tf.position : null;
+                    const selFileId = selection && selection.kind === 'file' ? selection.id : (selection && selection.kind === 'function' && selection.item ? selection.item.fileId : null);
+                    const selFnId = selection && selection.kind === 'function' ? selection.id : null;
+
+                    activeFileList.slice(0, 42).forEach(function (file) {
+                        const rawTf = M.resolveNodeTransform(file, 'file', model, layout, idx);
+                        const tf = M.expandInteriorTransform(rawTf, modCenter, 1.40, 1.32);
+                        const isSelF = selFileId === file.id;
+                        const fDiff = revisionDiff ? (revisionDiffIdx.byFileId.get(file.id) || revisionDiffIdx.byFilePath.get(file.filePath)) : null;
+                        if (fDiff && (fDiff.status === 'added' || fDiff.status === 'modified')) {
+                            const dm = M.DIFF_STATUS_META[fDiff.status];
+                            const col = dark ? dm.colorDark : dm.colorLight;
+                            const lbl = (fDiff.status === 'added' ? '+ ' : '~ ') + file.name +
+                                (fDiff.locDelta ? (' (' + (fDiff.locDelta > 0 ? '+' : '') + fDiff.locDelta + 'L)') : '');
+                            placeLabel(lbl, { x: tf.position.x, y: tf.position.y + tf.radius * 1.18, z: tf.position.z },
+                                'is-cell is-diff-' + fDiff.status + (isSelF ? ' is-selected' : ''), col);
+                        } else {
+                            const lp = M.languagePalette(file.language, dark);
+                            placeLabel(
+                                file.name,
+                                { x: tf.position.x, y: tf.position.y + tf.radius * 1.18, z: tf.position.z },
+                                'is-cell' + (isSelF ? ' is-selected' : ''),
+                                isSelF ? '' : lp.membrane
+                            );
+                        }
+                    });
+
+                    if (selFileId) {
+                        const fileFns = (idx.functionsByFile.get(selFileId) || []).slice(0, 18);
+                        fileFns.forEach(function (fn) {
+                            const rawFn = M.resolveNodeTransform(fn, 'function', model, layout, idx);
+                            const tfFn = M.expandInteriorTransform(rawFn, modCenter, 1.40, 1.38);
+                            const isSelFn = selFnId === fn.id;
+                            placeLabel(
+                                (fn.isEntryPoint ? '◎ ' : 'ƒ ') + fn.name,
+                                { x: tfFn.position.x, y: tfFn.position.y + tfFn.radius * 1.35, z: tfFn.position.z },
+                                'is-fn' + (isSelFn ? ' is-selected' : '')
+                            );
+                        });
+                    }
+                } else if ((drillLevel === 'file' || drillLevel === 'function') && insideFileId) {
+                    const selFnId = selection && selection.kind === 'function' ? selection.id : insideFunctionId;
+                    activeFnList.slice(0, 48).forEach(function (fn) {
+                        const tfFn = fileInteriorFnTransforms.get(fn.id);
+                        if (!tfFn) return;
+                        const isSelFn = selFnId === fn.id;
+                        const fnDiff = revisionDiff ? revisionDiffIdx.byFunctionId.get(fn.id) : null;
+                        if (fnDiff && (fnDiff.status === 'added' || fnDiff.status === 'modified')) {
+                            const dm = M.DIFF_STATUS_META[fnDiff.status];
+                            const col = dark ? dm.colorDark : dm.colorLight;
+                            placeLabel(
+                                (fnDiff.status === 'added' ? '+ ƒ ' : '~ ƒ ') + (fn.qualifiedName || fn.name),
+                                { x: tfFn.position.x, y: tfFn.position.y + tfFn.radius * 1.35, z: tfFn.position.z },
+                                'is-fn is-diff-' + fnDiff.status + (isSelFn ? ' is-selected' : ''),
+                                col
+                            );
+                        } else {
+                            placeLabel(
+                                (fn.isEntryPoint ? '◎ ' : 'ƒ ') + (fn.qualifiedName || fn.name),
+                                { x: tfFn.position.x, y: tfFn.position.y + tfFn.radius * 1.35, z: tfFn.position.z },
+                                'is-fn' + (isSelFn ? ' is-selected' : '')
+                            );
+                        }
+                    });
+                }
+
+                // Red labels for removed files/functions inside Inside mode
+                if (insideDiffGhostEntries.length) {
+                    const remCol = dark ? M.DIFF_STATUS_META.removed.colorDark : M.DIFF_STATUS_META.removed.colorLight;
+                    insideDiffGhostEntries.forEach(function (g) {
+                        placeLabel(g.label, { x: g.pos.x, y: g.pos.y + g.radius * 1.25, z: g.pos.z }, 'is-diff-removed', remCol);
                     });
                 }
 
@@ -3352,6 +3857,7 @@
             // 1. External World Exchange floating badges (direction + peer + data format!)
             if (labelsVisible) {
                 exchangeObjects.forEach(function (entry, exId) {
+                    if (entry.nodeMesh && !entry.nodeMesh.visible) return;
                     const emph = layerVisibility.exchangeEmphasis[exId] !== undefined ? layerVisibility.exchangeEmphasis[exId] : 1;
                     if (layerVisibility.isFiltered && emph < 0.25 && selExId !== exId) return;
                     const ex = entry.exchange;
@@ -3499,6 +4005,21 @@
                     return { kind: 'removedModule', id: dgu.id, item: dgu.item };
                 }
             }
+            // 1d. Inside-mode Shell Outline Interface Dock Ports & Removed File/Function Ghosts (DEC-021)
+            if (insideShellGroup.visible && insideInterfacePickables.length) {
+                const ifHits = raycaster.intersectObjects(insideInterfacePickables, false);
+                if (ifHits.length) {
+                    const iu = ifHits[0].object.userData;
+                    return { kind: 'shellInterface', id: iu.id, item: iu.item };
+                }
+            }
+            if (insideShellGroup.visible && insideDiffGhostPickables.length) {
+                const idgHits = raycaster.intersectObjects(insideDiffGhostPickables, false);
+                if (idgHits.length) {
+                    const idu = idgHits[0].object.userData;
+                    return { kind: idu.hitKind, id: idu.id, item: idu.item };
+                }
+            }
             // 2. External world exchange nodes & boundary ingestion/secretion streams
             if (externalGroup.visible && externalPickables.length) {
                 const exHits = raycaster.intersectObjects(externalPickables, false);
@@ -3630,9 +4151,14 @@
         });
 
         renderer.domElement.addEventListener('dblclick', function (ev) {
-            if (!callbacks.onEnterInside || !idx) return;
+            if (!idx) return;
             const hit = pickAtPointer(ev);
             if (!hit) return;
+            if (callbacks.onDrillDeeper) {
+                callbacks.onDrillDeeper(hit);
+                return;
+            }
+            if (!callbacks.onEnterInside) return;
             if (hit.kind === 'module' && hit.id) {
                 callbacks.onEnterInside(hit.id, hit.item);
             } else if ((hit.kind === 'file' || hit.kind === 'function') && hit.item && hit.item.moduleId && !isInsideModeActive()) {
@@ -3655,8 +4181,8 @@
 
         function fitCamera() {
             if (!model) return;
-            if (isInsideModeActive() && insideModuleId) {
-                focusInsideModule(insideModuleId);
+            if (isInsideModeActive()) {
+                focusDrillTarget();
                 return;
             }
             cancelCameraEase();
@@ -3815,12 +4341,12 @@
             const entry = organMeshes.get(moduleId);
             if (!entry) return;
             const p = entry.tf.position;
-            const expandedRadius = Math.max(2.6, (entry.tf.radius || 3.2) * 1.48);
+            const expandedRadius = Math.max(4.4, (entry.tf.radius || 3.2) * 1.56);
             const vFov = (camera.fov * Math.PI) / 180;
             const aspect = Math.max(0.55, camera.aspect || 1.35);
             const hFov = 2 * Math.atan(Math.tan(vFov * 0.5) * aspect);
             const minHalfFov = Math.min(vFov, hFov) * 0.5;
-            const dist = Math.max(8.5, Math.min(44, (expandedRadius / Math.tan(minHalfFov)) * 1.22));
+            const dist = Math.max(10.5, Math.min(48, (expandedRadius / Math.tan(minHalfFov)) * 1.32));
             cameraEase.goalTarget.set(p.x, p.y, p.z);
             cameraEase.goalPos.set(
                 p.x + dist * 0.22,
@@ -3828,6 +4354,43 @@
                 p.z + dist * 0.95
             );
             cameraEase.active = true;
+        }
+
+        /**
+         * Center camera smoothly onto the currently active drill-down level (Module, File, or Function) (DEC-021).
+         */
+        function focusDrillTarget() {
+            if (drillLevel === 'function' && insideFunctionId && fileInteriorFnTransforms.has(insideFunctionId)) {
+                const fnTf = fileInteriorFnTransforms.get(insideFunctionId);
+                if (fnTf) {
+                    const dist = activeInsideShellBounds ? Math.max(9.5, activeInsideShellBounds.radius * 2.1) : 11;
+                    cameraEase.goalTarget.set(fnTf.position.x, fnTf.position.y, fnTf.position.z);
+                    cameraEase.goalPos.set(fnTf.position.x + dist * 0.22, fnTf.position.y + dist * 0.18, fnTf.position.z + dist * 0.95);
+                    cameraEase.active = true;
+                    return;
+                }
+            }
+            if (activeInsideShellBounds) {
+                const p = activeInsideShellBounds.center;
+                const r = activeInsideShellBounds.radius * 1.24;
+                const vFov = (camera.fov * Math.PI) / 180;
+                const aspect = Math.max(0.55, camera.aspect || 1.35);
+                const hFov = 2 * Math.atan(Math.tan(vFov * 0.5) * aspect);
+                const minHalfFov = Math.min(vFov, hFov) * 0.5;
+                const dist = Math.max(10.5, Math.min(50, (r / Math.tan(minHalfFov)) * 1.24));
+                cameraEase.goalTarget.set(p.x, p.y, p.z);
+                cameraEase.goalPos.set(p.x + dist * 0.20, p.y + dist * 0.18, p.z + dist * 0.96);
+                cameraEase.active = true;
+                return;
+            }
+            if (insideModuleId) focusInsideModule(insideModuleId);
+        }
+
+        /** @param {string} portId */
+        function focusShellInterface(portId) {
+            if (!portId) return;
+            const entry = insideInterfaceObjects.get(portId);
+            if (entry) easeFocusTo(entry.pos, 3.4);
         }
 
         /** @param {string} exchangeId */
@@ -3973,10 +4536,23 @@
                 updateLOD(true);
                 updateProjectedLabels();
             },
-            setShellMode: function (mode, targetModId, showOutline) {
+            setShellMode: function (mode, targetModId, showOutline, drillTarget) {
                 shellMode = (mode === 'peel' || mode === 'inside') ? mode : 'shell';
-                insideModuleId = shellMode === 'inside' ? (targetModId || null) : null;
-                showSoloShell = Boolean(showOutline);
+                if (shellMode === 'inside') {
+                    const dt = drillTarget || { level: 'module', moduleId: targetModId || null, fileId: null, functionId: null };
+                    drillLevel = (dt.level === 'file' || dt.level === 'function') ? dt.level : 'module';
+                    insideModuleId = dt.moduleId || targetModId || null;
+                    insideFileId = dt.fileId || null;
+                    insideFunctionId = dt.functionId || null;
+                    showSoloShell = showOutline !== false;
+                } else {
+                    drillLevel = 'system';
+                    insideModuleId = null;
+                    insideFileId = null;
+                    insideFunctionId = null;
+                    showSoloShell = false;
+                }
+                buildInsideShellAndInterfaces(isDarkTheme());
                 applyShellModeVisibility();
                 updateLOD(true);
                 updateProjectedLabels();
@@ -4008,6 +4584,8 @@
             },
             focusModule: focusModule,
             focusInsideModule: focusInsideModule,
+            focusDrillTarget: focusDrillTarget,
+            focusShellInterface: focusShellInterface,
             focusExternalExchange: focusExternalExchange,
             focusSecurityBoundary: focusSecurityBoundary,
             focusRemovedModule: focusRemovedModule,
@@ -4015,7 +4593,9 @@
                 revisionDiff = diff || null;
                 revisionDiffIdx = M.indexRevisionDiff(revisionDiff);
                 diffChangedOnly = Boolean(changedOnly);
+                applyDiffTintToOrgans();
                 buildDiffGhosts(isDarkTheme());
+                buildInsideShellAndInterfaces(isDarkTheme());
                 applyLayerEmphasisToStaticMeshes();
                 updateLOD(true);
                 updateProjectedLabels();
@@ -4050,6 +4630,7 @@
                 clearGroup(organGroup, false);
                 clearGroup(securityGroup, false);
                 clearGroup(diffGhostGroup, false);
+                clearGroup(insideShellGroup, false);
                 clearGroup(vesselGroup, false);
                 clearGroup(externalGroup, false);
                 clearGroup(fileVesselGroup, false);

@@ -1918,22 +1918,22 @@ html[data-theme="light"] .organism-lane.is-run-b .organism-lane-label { color: #
     background: var(--bg-primary);
 }
 .organism-diff-pill.is-added {
-    color: #2ee89a;
-    border-color: color-mix(in srgb, #2ee89a 52%, transparent);
-    background: color-mix(in srgb, #2ee89a 12%, var(--bg-primary));
+    color: #22e58b;
+    border-color: color-mix(in srgb, #22e58b 56%, transparent);
+    background: color-mix(in srgb, #22e58b 14%, var(--bg-primary));
 }
 .organism-diff-pill.is-modified {
-    color: #f5b856;
-    border-color: color-mix(in srgb, #f5b856 52%, transparent);
-    background: color-mix(in srgb, #f5b856 12%, var(--bg-primary));
+    color: #ffd23f;
+    border-color: color-mix(in srgb, #ffd23f 56%, transparent);
+    background: color-mix(in srgb, #ffd23f 14%, var(--bg-primary));
 }
 .organism-diff-pill.is-removed {
-    color: #ff4d6d;
-    border-color: color-mix(in srgb, #ff4d6d 52%, transparent);
-    background: color-mix(in srgb, #ff4d6d 12%, var(--bg-primary));
+    color: #ff4769;
+    border-color: color-mix(in srgb, #ff4769 56%, transparent);
+    background: color-mix(in srgb, #ff4769 14%, var(--bg-primary));
 }
-html[data-theme="light"] .organism-diff-pill.is-added { color: #0b8a57; }
-html[data-theme="light"] .organism-diff-pill.is-modified { color: #a66208; }
+html[data-theme="light"] .organism-diff-pill.is-added { color: #0a8754; }
+html[data-theme="light"] .organism-diff-pill.is-modified { color: #9c6600; }
 html[data-theme="light"] .organism-diff-pill.is-removed { color: #c4183c; }
 
 .organism-diff-card {
@@ -1957,19 +1957,19 @@ html[data-theme="light"] .organism-diff-pill.is-removed { color: #c4183c; }
     text-align: left;
     padding: 1px 0 !important;
 }
-.organism-diff-file-btn.is-added { color: #2ee89a !important; }
-.organism-diff-file-btn.is-modified { color: #f5b856 !important; }
-.organism-diff-file-btn.is-removed { color: #ff4d6d !important; }
-html[data-theme="light"] .organism-diff-file-btn.is-added { color: #0b8a57 !important; }
-html[data-theme="light"] .organism-diff-file-btn.is-modified { color: #a66208 !important; }
+.organism-diff-file-btn.is-added { color: #22e58b !important; }
+.organism-diff-file-btn.is-modified { color: #ffd23f !important; }
+.organism-diff-file-btn.is-removed { color: #ff4769 !important; }
+html[data-theme="light"] .organism-diff-file-btn.is-added { color: #0a8754 !important; }
+html[data-theme="light"] .organism-diff-file-btn.is-modified { color: #9c6600 !important; }
 html[data-theme="light"] .organism-diff-file-btn.is-removed { color: #c4183c !important; }
 
 .organism-label.is-diff-added {
-    color: #2ee89a;
+    color: #22e58b;
     font-weight: 700;
 }
 .organism-label.is-diff-modified {
-    color: #f5b856;
+    color: #ffd23f;
     font-weight: 700;
 }
 .organism-label.is-diff-removed {
@@ -1977,6 +1977,60 @@ html[data-theme="light"] .organism-diff-file-btn.is-removed { color: #c4183c !im
     border-style: dashed;
     font-weight: 700;
 }
+.organism-label.is-shell-iface {
+    font-weight: 600;
+    background: color-mix(in srgb, var(--bg-secondary) 92%, transparent);
+    border-width: 1.5px;
+}
 html[data-theme="light"] .organism-label.is-diff-added { color: #0a7a4a; }
-html[data-theme="light"] .organism-label.is-diff-modified { color: #9c5b06; }
+html[data-theme="light"] .organism-label.is-diff-modified { color: #946000; }
 html[data-theme="light"] .organism-label.is-diff-removed { color: #b81538; }
+
+/* Multi-Level Drill-Down Breadcrumbs (DEC-021) */
+.organism-inside-headline {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.organism-breadcrumbs,
+.organism-inspector-crumbs {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 3px;
+}
+.organism-inspector-crumbs {
+    padding: 5px 7px;
+    border-radius: 6px;
+    border: 1px solid var(--border-color);
+    background: var(--bg-secondary);
+}
+.organism-crumb-sep {
+    color: var(--text-secondary);
+    font-size: calc(10.5px * var(--ui-scale, 1));
+    user-select: none;
+}
+.organism-crumb-btn {
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-secondary);
+    font: 600 calc(10.5px * var(--ui-scale, 1)) inherit;
+    padding: 1px 5px;
+    border-radius: 4px;
+    cursor: pointer;
+    max-width: 155px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.organism-crumb-btn:hover {
+    color: var(--text-primary);
+    background: color-mix(in srgb, var(--accent-primary, #38e8d8) 12%, transparent);
+    border-color: color-mix(in srgb, var(--accent-primary, #38e8d8) 40%, transparent);
+}
+.organism-crumb-btn.is-current {
+    color: var(--text-primary);
+    background: color-mix(in srgb, var(--accent-primary, #38e8d8) 16%, var(--bg-primary));
+    border-color: color-mix(in srgb, var(--accent-primary, #38e8d8) 48%, transparent);
+}
