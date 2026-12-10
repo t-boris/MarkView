@@ -2,6 +2,7 @@
  * (REQ-002, REQ-005, REQ-006, DEC-012, DEC-013, DEC-014) */
 
 .arch-main.organism-mode > :not(#arch-organism) { display: none !important; }
+.arch-main.organism-mode + .arch-legend { display: none !important; }
 #arch-organism[hidden] { display: none !important; }
 
 .arch-organism {
@@ -738,6 +739,7 @@ html[data-theme="light"] .organism-legend-sym.is-divergence { color: #c81d46; }
     border-left: 1px solid var(--border-color);
     background: var(--bg-primary);
     min-height: 0;
+    container-type: inline-size;
 }
 .organism-inspector-head {
     padding: 8px 12px;
@@ -802,15 +804,19 @@ html[data-theme="light"] .organism-iso-badge {
     margin-bottom: 2px;
 }
 .organism-inspector-body {
-    flex: 1;
+    flex: 1 1 0;
     min-height: 0;
     overflow-y: auto;
-    padding: 10px 12px 18px;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+    padding: 10px 12px 24px;
     display: flex;
     flex-direction: column;
     gap: 8px;
     line-height: 1.45;
-    container-type: inline-size;
+}
+.organism-inspector-body > * {
+    flex-shrink: 0;
 }
 .organism-inspector-body h4 { margin: 2px 0; font-size: calc(14px * var(--ui-scale, 1)); overflow-wrap: anywhere; }
 .organism-inspector-body h5 {
@@ -889,10 +895,10 @@ html[data-theme="light"] .organism-iso-badge {
 
 /* Native Collapsible Sections (no headings inside <summary>) */
 .organism-section {
+    flex: none;
     border: 1px solid var(--border-color);
     border-radius: 8px;
     background: color-mix(in srgb, var(--bg-secondary) 55%, var(--bg-primary));
-    overflow: hidden;
 }
 .organism-section-sum {
     list-style: none;
@@ -903,9 +909,14 @@ html[data-theme="light"] .organism-iso-badge {
     cursor: pointer;
     user-select: none;
     background: var(--bg-secondary);
+    border-radius: 7px;
     font-size: calc(11px * var(--ui-scale, 1));
     font-weight: 600;
     color: var(--text-primary);
+}
+.organism-section[open] > .organism-section-sum {
+    border-bottom-left-radius: 0;
+    border-bottom-right-radius: 0;
 }
 .organism-section-sum::-webkit-details-marker { display: none; }
 .organism-section-sum::before {
@@ -933,6 +944,12 @@ html[data-theme="light"] .organism-iso-badge {
     flex-direction: column;
     gap: 6px;
     border-top: 1px solid var(--border-color);
+    border-bottom-left-radius: 7px;
+    border-bottom-right-radius: 7px;
+}
+.organism-section-body > *,
+.organism-card-list > * {
+    flex-shrink: 0;
 }
 
 .organism-card-list {

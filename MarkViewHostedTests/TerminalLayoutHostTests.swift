@@ -57,10 +57,10 @@ import MarkViewCore
                 window.setContentSize(NSSize(width: width, height: 480))
                 await pause(250)
                 let cols = try await js("testTerm.cols") as! Int
-                // The actual shell's COLUMNS and tput must agree with xterm after a resize.
-                session.write("clear; printf '%*s\\n' $COLUMNS | tr ' ' =; printf 'SIZE:%s:%s\\n' $COLUMNS $(tput cols)\r")
+                // Capture $COLUMNS once so a late SIGWINCH between commands cannot split the ruler and SIZE output.
+                session.write("c=$COLUMNS; clear; printf '%*s\\n' \"$c\" | tr ' ' =; printf 'SIZE:%s:%s\\n' \"$c\" \"$(tput cols)\"\r")
                 var matched = false
-                for _ in 0..<20 {
+                for _ in 0..<40 {
                     if try await js("mvText().includes('SIZE:\(cols):\(cols)')") as? Bool == true {
                         matched = true; break
                     }
@@ -71,8 +71,19 @@ import MarkViewCore
                     print("PTY size diagnostic: xterm=\(cols), reported=\(sizes), running=\(session.isRunning)")
                 }
                 check(matched, "\(width)px: live PTY COLUMNS/tput match xterm")
-                check(try await js("mvText().split('\\n')[0] === '='.repeat(testTerm.cols)") as? Bool == true,
-                      "\(width)px: shell prints every column")
+                let rulerOk = try await js("""
+                    (() => {
+                        const lines = mvText().split('\\n');
+                        const idx = lines.lastIndexOf('SIZE:\(cols):\(cols)');
+                        const expected = '='.repeat(testTerm.cols);
+                        return idx > 0 ? lines[idx - 1] === expected : lines[0] === expected;
+                    })()
+                    """) as? Bool == true
+                if !rulerOk {
+                    let diag = try await js("mvText().split('\\n').slice(-4)") ?? []
+                    print("PTY ruler diagnostic (\(width)px, cols=\(cols)): \(diag)")
+                }
+                check(rulerOk, "\(width)px: shell prints every column")
                 for alternate in [false, true] {
                     let prefix = alternate ? "\u{1b}[?1049h" : ""
                     // A styled rightmost cell and a wide glyph exercise TUI output too.
