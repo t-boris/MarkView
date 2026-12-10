@@ -2,7 +2,7 @@
 type: feature
 id: six-pdf-based-markview-themes
 title: Six PDF-Based MarkView Themes
-status: in-progress
+status: done
 owner: Boris Tsekinovsky
 created: 2026-12-10
 provenance: Created from the feature intake

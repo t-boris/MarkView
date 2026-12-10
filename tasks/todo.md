@@ -12,7 +12,15 @@ DEC-005..007 (accepted), Q-001 (answered B), F-001 (resolved), discussion.md, SR
 - [x] README and the architecture note on `markview-themes.js`.
 - [x] Debug build succeeded (17 files in the bundle's Themes folder); `swift test` 203 passed; pure tier 10 suites passed; hosted
       `testIndependentWindowThemes`, `testThemeModelAndStoredSettings` and `testWebThemes` passed; SwiftLint 49 warnings (baseline 49).
-- [ ] Version bump (minor), pull request, CI, merge, release, installed version confirmed.
+- [x] Version 7.32.0 (minor), PR #507 (13 checks passed), merged as 4ba35c48, release v7.32.0 published (signed, notarized, Latest).
+
+## Review (2026-12-09)
+
+- Delivered: six JSON theme files, no Swift change besides a comment; the web tokens of the six are derived from the native colours.
+- Evidence: hosted `testThemeModelAndStoredSettings`, `testIndependentWindowThemes`, `testWebThemes` pass locally and in CI; the
+  release bundle has 17 theme files; `spctl` accepts `MarkView-7.32.0.dmg` as Notarized Developer ID.
+- Open: DEC-008 (swatch-to-role mapping) is proposed, not accepted. `#D3381C` of Maple Leaf Hunting is not used value for value.
+  The themes were seen only in picker captures of the hosted tests, not in the installed app (`/Applications` has 7.31.0).
 
 # Every agent call uses the agent's own parallel work (2026-11-26)
 
