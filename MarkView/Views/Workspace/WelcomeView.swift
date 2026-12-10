@@ -13,7 +13,8 @@ struct WelcomeScreen<Below: View>: View {
     /// Drawn once each time the screen appears: Shuffle must not change the scene while it is shown.
     @State private var shufflePick = WelcomeBackdrop.randomPick()
     @State private var seed: UInt64
-    @State private var preview: WelcomeBackdrop?
+    private let windowShufflePick: Binding<Int>?
+    private let drawsBackdrop: Bool
 
     /// Name of the open folder; nil in a window without one.
     let projectName: String?
@@ -25,6 +26,7 @@ struct WelcomeScreen<Below: View>: View {
     let below: Below
 
     init(projectName: String?, isGitRepo: Bool = false, backdrop: Binding<WelcomeBackdrop>, still: Bool = false, projectContext: ProjectBackdropContext? = nil, sceneSeed: UInt64? = nil,
+         windowShufflePick: Binding<Int>? = nil, drawsBackdrop: Bool = true,
          perform: @escaping (WelcomeActionID) -> Void, @ViewBuilder below: () -> Below) {
         self.projectName = projectName
         _seed = State(initialValue: sceneSeed ?? UInt64.random(in: 1...UInt64.max))
@@ -32,6 +34,8 @@ struct WelcomeScreen<Below: View>: View {
         self.projectContext = projectContext
         _backdrop = backdrop
         self.still = still
+        self.windowShufflePick = windowShufflePick
+        self.drawsBackdrop = drawsBackdrop
         self.perform = perform
         self.below = below()
     }
@@ -40,7 +44,10 @@ struct WelcomeScreen<Below: View>: View {
         Binding(get: { backdrop },
                 set: { picked in
                     backdrop = picked
-                    if picked == .shuffle { shufflePick = WelcomeBackdrop.randomPick() }
+                    if picked == .shuffle {
+                        let next = WelcomeBackdrop.randomPick()
+                        if let windowShufflePick { windowShufflePick.wrappedValue = next } else { shufflePick = next }
+                    }
                 })
     }
 
@@ -48,12 +55,21 @@ struct WelcomeScreen<Below: View>: View {
         WelcomeTileLayout(minimumWidth: 235 * min(appFontScale, 1.4))
     }
 
-    private var scene: WelcomeBackdrop { backdrop.scene(pick: shufflePick, project: projectContext) }
+    private var scene: WelcomeBackdrop {
+        backdrop.scene(pick: windowShufflePick?.wrappedValue ?? shufflePick, project: projectContext)
+    }
+
+    private var backdropHelp: String {
+        if backdrop == .project {
+            return projectContext?.reason ?? "Open a project to give its background a personality"
+        }
+        return scene.ambientDescription ?? "Choose the animated background of this screen"
+    }
 
     var body: some View {
         ZStack {
-            palette.bg
-            if scene != .off {
+            if drawsBackdrop { palette.bg }
+            if drawsBackdrop && scene != .off {
                 WelcomeBackdropView(kind: scene, colors: BackdropColors(palette),
                                     seed: backdrop == .project ? (projectContext?.seed ?? seed) : seed, still: still,
                                     detail: backdrop == .project ? (projectContext?.detail ?? 1) : 1)
@@ -72,9 +88,6 @@ struct WelcomeScreen<Below: View>: View {
             }
         }
         .clipped()
-        .sheet(item: $preview) { scene in
-            BackdropPreview(scene: scene, seed: seed, still: still)
-        }
     }
 
     // MARK: - Content
@@ -137,10 +150,6 @@ struct WelcomeScreen<Below: View>: View {
                 }
             }
             .pickerStyle(.inline)
-            if scene.previewDescription != nil {
-                Divider()
-                Button { preview = scene } label: { Label("Preview Background…", systemImage: "macwindow") }
-            }
         } label: {
             Label(choice.wrappedValue.title, systemImage: "wand.and.stars")
                 .uiFont(size: 11)
@@ -154,43 +163,7 @@ struct WelcomeScreen<Below: View>: View {
         .padding(.vertical, 5)
         .background(Capsule().fill(palette.bgActive.opacity(0.9)))
         .overlay(Capsule().stroke(palette.border, lineWidth: 1))
-        .help(backdrop == .project ? (projectContext?.reason ?? "Open a project to give its background a personality") : "Choose the animated background of this screen")
-    }
-}
-
-struct BackdropPreview: View {
-    @Environment(\.palette) private var palette
-    @Environment(\.dismiss) private var dismiss
-    let scene: WelcomeBackdrop
-    let seed: UInt64
-    let still: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 15) {
-            HStack {
-                Text(scene.title)
-                    .uiFont(size: 24, weight: .semibold)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer()
-                Button("Done") { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-            }
-            WelcomeBackdropView(kind: scene, colors: BackdropColors(palette), seed: seed, still: still)
-                .frame(height: 400)
-                .background(palette.bg)
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-                .accessibilityHidden(true)
-            if let description = scene.previewDescription {
-                Text(description)
-                    .uiFont(size: 13)
-                    .foregroundStyle(palette.text)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .foregroundStyle(palette.textBright)
-        .padding(22)
-        .frame(width: 670)
-        .background(palette.bgActive)
+        .help(backdropHelp)
     }
 }
 

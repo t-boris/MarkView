@@ -3,7 +3,7 @@ import QuartzCore
 
 final class WaveInterferenceBackdrop: BackdropDrawing {
     static let descriptor = BackdropDescriptor.scene("wave-interference", title: "Wave Interference", symbol: "waveform.path", order: 170,
-        previewDescription: "Two sources send out circular waves in step. Bright crests and blue troughs move outward. Where they meet in phase the motion is stronger. Along the quiet bands the two waves largely cancel.")
+        ambientDescription: "Two sources send out circular waves in step. Bright crests and blue troughs move outward. Where they meet in phase the motion is stronger. Along the quiet bands the two waves largely cancel.")
 
     static func layers(_ builder: BackdropBuilder) -> [CALayer] {
         [builder.waveInterference()]
@@ -13,27 +13,27 @@ final class WaveInterferenceBackdrop: BackdropDrawing {
 private extension BackdropBuilder {
     func waveInterference() -> CALayer {
         let stage = scienceStage()
-        let left = sciencePoint(221, 175)
-        let right = sciencePoint(459, 175)
-        let ripples = layer(frame: sciencePoint(340, 230), width: 680, height: 460)
+        stage.addSublayer(scienceWash(colors.blue, colors.purple))
+        let left = sciencePoint(size.width * 0.18, size.height * 0.34)
+        let right = sciencePoint(size.width * 0.77, size.height * 0.68)
+        let ripples = layer(frame: sciencePoint(size.width / 2, size.height / 2), width: size.width, height: size.height)
         ripples.name = "superposed-wave-field"
         ripples.magnificationFilter = .linear
         stage.addSublayer(ripples)
 
-        let sampleSize = CGSize(width: 224, height: 152)
-        let fringe = WaveField(sampleSize: sampleSize, extent: stage.bounds.size, sources: [left, right])
+        let ratio = size.width / size.height
+        let sampleSize = CGSize(width: max(48, min(242, 180 * ratio)), height: max(48, min(204, 242 / ratio)))
+        let fringe = WaveField(sampleSize: sampleSize, extent: size, sources: [left, right])
         let frames = fringe.frames(count: animated ? 24 : 1, crest: colors.cyan, trough: colors.blue,
-                                   strength: colors.isDark ? 0.69 : 0.54)
+                                   strength: colors.isDark ? 0.78 : 0.74)
         ripples.contents = frames.first
-        scienceFrames(ripples, "contents", values: frames, seconds: 1.75, mode: .discrete)
+        scienceFrames(ripples, "contents", values: frames, seconds: 5.2, mode: .discrete)
 
         for point in [left, right] {
-            let core = scienceDisc(at: point, radius: 6.5, color: colors.bright.withAlphaComponent(0.91), name: "wave-source")
-            core.borderWidth = 1.9
-            core.borderColor = colors.cyan.cgColor
+            let core = glow(at: point, radius: 22, tint: colors.cyan)
+            core.opacity = 0.55
+            core.name = "wave-source"
             stage.addSublayer(core)
-            let rim = shape(scienceOval(at: point, rx: 13, ry: 13), stroke: colors.cyan.withAlphaComponent(0.70), width: 1.8)
-            stage.addSublayer(rim)
         }
         return stage
     }
@@ -52,6 +52,7 @@ private struct WaveField {
         self.height = height
         var samples: [(Double, Double)] = []
         samples.reserveCapacity(width * height)
+        let wavelength = max(32, min(extent.width, extent.height) * 0.16)
         for row in 0..<height {
             let y = (1 - (Double(row) + 0.5) / Double(height)) * extent.height
             for column in 0..<width {
@@ -60,14 +61,12 @@ private struct WaveField {
                 var cosine = 0.0
                 for source in sources {
                     let radius = hypot(x - source.x, y - source.y)
-                    let angle = radius * 2 * .pi / 67
-                    let envelope = 0.54 / sqrt(1 + radius / 185)
+                    let angle = radius * 2 * .pi / wavelength
+                    let envelope = 0.54 / sqrt(1 + radius / (wavelength * 2.75))
                     sine += sin(angle) * envelope
                     cosine += cos(angle) * envelope
                 }
-                let edge = min(x, y, extent.width - x, extent.height - y)
-                let fade = min(1, edge / 58)
-                samples.append((sine * fade, cosine * fade))
+                samples.append((sine, cosine))
             }
         }
         self.samples = samples

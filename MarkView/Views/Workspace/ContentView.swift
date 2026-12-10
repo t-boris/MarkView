@@ -215,7 +215,7 @@ extension View {
     }
 }
 
-private struct WorkspaceWindow: View {
+struct WorkspaceWindow: View {
     @Environment(\.appFontScale) private var appFontScale
     @Environment(\.openWindow) private var openWindow
     let windowSessionID: UUID
@@ -247,6 +247,7 @@ private struct WorkspaceWindow: View {
     @State private var sessionAttached = false
     @State private var restorationComplete = false
     @State private var lastFilesTab: UUID?
+    @State private var welcomeShufflePick = WelcomeBackdrop.randomPick()
     @AppStorage(Setting.openTerminalLinksInApp) private var openTerminalLinksInApp: Bool
 
     var body: some View {
@@ -254,7 +255,16 @@ private struct WorkspaceWindow: View {
     }
 
     /// The palette of this window, for the parts of this view that draw with it (its children read it from the environment).
-    private var palette: AppPalette { AppPalette(workspaceManager.theme.palette.model, workspaceTransparency: workspaceTransparency) }
+    private var palette: AppPalette {
+        let transparency = ambientWelcomeScene == nil ? workspaceTransparency : max(0.52, workspaceTransparency)
+        return AppPalette(workspaceManager.theme.palette.model, workspaceTransparency: transparency)
+    }
+
+    private var ambientWelcomeScene: WelcomeBackdrop? {
+        guard chrome.showCenter, tabs.activeTab == nil else { return nil }
+        let scene = layout.welcomeBackdrop.scene(pick: welcomeShufflePick)
+        return scene.ambientDescription == nil ? nil : scene
+    }
 
     private var windowContent: some View {
         VStack(spacing: 0) {
@@ -281,7 +291,7 @@ private struct WorkspaceWindow: View {
                 let compact = geometry.size.width < 1280 * max(1, appFontScale)
                 let terminalMinimum = min(500, max(300, geometry.size.width - 700))
                 ZStack(alignment: .bottomTrailing) {
-                if workspaceTransparency > 0 {
+                if ambientWelcomeScene == nil && workspaceTransparency > 0 {
                     WorkspaceBackdrop(root: fileTree.rootNode?.url, backdrop: layout.welcomeBackdrop,
                                       store: workspaceManager.flow.features)
                 }
@@ -312,6 +322,12 @@ private struct WorkspaceWindow: View {
                 .onChange(of: compact) { value in
                     chrome.compactLayout = value
                 }
+            }
+        }
+        .background {
+            if let scene = ambientWelcomeScene {
+                WorkspaceBackdrop(root: nil, backdrop: scene, store: workspaceManager.flow.features)
+                    .clipped()
             }
         }
         .onDrop(of: [UTType.fileURL], isTargeted: nil) { providers in
@@ -710,7 +726,7 @@ private struct WorkspaceWindow: View {
             TabBarView(browser: workspaceManager.browser)
             filesCenter
         }
-        .background(palette.bg)
+        .background(ambientWelcomeScene == nil ? palette.bg : Color.clear)
     }
 
     private var filesCenter: some View {
@@ -891,6 +907,7 @@ private struct WorkspaceWindow: View {
                       store: workspaceManager.flow.features,
                       backdrop: Binding(get: { layout.welcomeBackdrop },
                                         set: { layout.welcomeBackdrop = $0 }),
+                      shufflePick: $welcomeShufflePick, drawsBackdrop: ambientWelcomeScene == nil,
                       perform: performWelcomeAction) {
             if fileTree.rootNode != nil {
                 HandoffStartList(store: workspaceManager.flow.features)

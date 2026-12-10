@@ -19,13 +19,21 @@ a scrolling commit graph (Git Flow) and a page of Markdown lines typed out by a
 blinking caret (Typewriter, drawn as bars: no document text is involved);
 `AtmosphereBackdropLayers.swift` adds an underwater scene with waves, light rays,
 bubbles and jellyfish (Deep Sea) and a slow hyperspace field of streaks (Warp).
-The science scenes show an animal cell with organelles and vesicle transport,
-alternating sodium and chloride ions building a lattice, particles mixing by
-bounded random walks, two circular waves superposing, and circulating fluid in
-a heated chamber. They are available as manual choices and in Shuffle. The
-**Preview Background…** menu item opens the selected science scene without the
-tiles and displays its explanation. All movement is Core Animation, including
-the wave field's bounded sequence of precomputed frames.
+The science scenes drift behind the entire welcome window, with shared brightness and
+playback limits. The window and picker share the same Shuffle choice, and the
+picker tooltip explains the process. Cell vesicle timing uses track length and
+[measured motor speeds](https://pubmed.ncbi.nlm.nih.gov/17400704/).
+The crystal scene uses a coordination-weighted lattice model for attachment and
+dissolution. Diffusion uses Gaussian steps joined into loops. A short-range
+Morse potential governs reversible association of the molecule pairs. The wave scene adds
+two coherent circular waves. Convection traces a two-dimensional Boussinesq flow
+between hot and cold plates. All motion uses Core Animation. The convection
+field is computed with `tools/science/generate-convection.cpp`, bundled as
+`ConvectionFieldData.swift`, and traced into filaments at display time.
+The scenes use display time and abstract scales for visual clarity.
+The convection solver uses periodic sides, free-slip plates and uneven bottom
+heating. The numerical models follow the [Boussinesq convection equations](https://www.cambridge.org/core/journals/journal-of-fluid-mechanics/article/steady-rayleighbenard-convection-between-noslip-boundaries/B4F358EB0AE83BBE9D85968DC5DDD64D)
+and the separation of [crystal attachment and detachment rates](https://pubs.acs.org/doi/10.1021/acs.cgd.6b00292).
 
 `WelcomeBackdropView` owns the layer tree, debounces resizing, rebuilds on theme
 or scale changes and respects Reduce Motion. Its NSView never handles hit tests.

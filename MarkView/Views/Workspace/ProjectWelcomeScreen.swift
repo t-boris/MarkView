@@ -6,6 +6,8 @@ struct ProjectWelcomeScreen<Below: View>: View {
     let isGitRepo: Bool
     @ObservedObject var store: FeatureStore
     @Binding var backdrop: WelcomeBackdrop
+    @Binding var shufflePick: Int
+    let drawsBackdrop: Bool
     let perform: (WelcomeActionID) -> Void
     @ViewBuilder let below: () -> Below
     @State private var signals = ProjectBackdropSignals()
@@ -17,7 +19,8 @@ struct ProjectWelcomeScreen<Below: View>: View {
 
     var body: some View {
         WelcomeScreen(projectName: root.map { WindowTitle.folderName(of: $0) }, isGitRepo: isGitRepo,
-                      backdrop: $backdrop, projectContext: context, perform: perform, below: below)
+                      backdrop: $backdrop, projectContext: context, windowShufflePick: $shufflePick,
+                      drawsBackdrop: drawsBackdrop, perform: perform, below: below)
             .task(id: backdrop == .project ? root : nil) {
                 guard backdrop == .project, let root else { return }
                 let work = Task.detached(priority: .utility) { ProjectBackdropScanner.scan(root) }
