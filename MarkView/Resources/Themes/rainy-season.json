@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "id": "rainy-season",
+  "name": "Rainy Season",
+  "summary": "Rain slate with hydrangea aqua",
+  "order": 150,
+  "picker": "listed",
+  "native": {
+    "bg": "#1D262C",
+    "bgSidebar": "#26323A",
+    "bgInput": "#3B4E5A",
+    "bgHover": "#31404A",
+    "bgActive": "#4C6473",
+    "bgBanner": "#171E23",
+    "text": "#DDE1E4",
+    "textDim": "#849E8D",
+    "textBright": "#FFFFFF",
+    "border": "#394B56",
+    "accent": "#78C2C4",
+    "green": "#5DAC81",
+    "orange": "#E2AA7A",
+    "yellow": "#E4D08C",
+    "purple": "#B7ABDE",
+    "red": "#EE9C96",
+    "cyan": "#A1D4D6"
+  }
+}

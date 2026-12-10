@@ -596,6 +596,10 @@ private extension AppTheme {
     static let darcula = AppTheme("darcula"), midnight = AppTheme("midnight"), graphite = AppTheme("graphite")
     static let tokyoNight = AppTheme("tokyo-night"), carbonRed = AppTheme("carbon-red"), nord = AppTheme("nord")
     static let forest = AppTheme("forest"), paper = AppTheme("paper"), daylight = AppTheme("daylight")
+    // The six presets made from the palettes of bonus.pdf (feature six-pdf-based-markview-themes).
+    static let greatWave = AppTheme("the-great-wave"), matchaCafe = AppTheme("modern-matcha-cafe"), earthenWall = AppTheme("earthen-wall")
+    static let springDawn = AppTheme("spring-dawn"), rainySeason = AppTheme("rainy-season"), mapleLeafHunting = AppTheme("maple-leaf-hunting")
+    static let pdfPresets: [AppTheme] = [.greatWave, .matchaCafe, .earthenWall, .springDawn, .rainySeason, .mapleLeafHunting]
 }
 
 
@@ -633,7 +637,7 @@ extension EditorHostTests {
         _ = NSApplication.shared
         // The shipped themes only: a window of this program never reads the real themes folder of the person running it.
         let catalog = ThemeCatalog(userFolder: nil)
-        check(catalog.library.ignored.isEmpty && catalog.library.themes.count == 11, "the shipped themes are all there")
+        check(catalog.library.ignored.isEmpty && catalog.library.themes.count == 17, "the shipped themes are all there")
         let outFolder = ProcessInfo.processInfo.environment["MARKVIEW_THEME_CAPTURE_DIR"].flatMap { $0.isEmpty ? nil : $0 }
 
         // Project transparency persists independently and is shared by windows of the same project.
@@ -745,8 +749,42 @@ extension EditorHostTests {
         ta.select(.forest)
         check(centre(render(ThemeTestProbe().windowThemed(ta))) == 0x1E2A22, "a view in a Forest window draws the Forest background")
 
+        // MARK: the six PDF-based presets go through the same per-window workflow (six-pdf-based-markview-themes REQ-003)
+        let pdfLooks: [(AppTheme, UInt32, NSAppearance.Name)] = [
+            (.greatWave, 0x2E3257, .darkAqua), (.matchaCafe, 0xFCFAF2, .aqua), (.earthenWall, 0xF2EFE7, .aqua),
+            (.springDawn, 0xFEEEED, .aqua), (.rainySeason, 0x1D262C, .darkAqua), (.mapleLeafHunting, 0x261502, .darkAqua)]
+        for (preset, background, appearance) in pdfLooks {
+            let id = preset.id
+            let shared = freshStore()
+            let chosen = WindowTheme(store: shared, catalog: catalog), other = WindowTheme(store: shared, catalog: catalog)
+            let window = makeWindow()
+            chosen.attach(window)
+            other.select(.midnight)
+            chosen.select(preset)
+            check(chosen.settings.theme == preset && chosen.webID == id && centre(render(ThemeTestProbe().windowThemed(chosen))) == background,
+                  "\(id): the window draws the preset as soon as it is selected")
+            check(window.appearance?.name == appearance && chosen.isDark == (appearance == .darkAqua), "\(id): the window keeps the preset's own light or dark appearance")
+            check(other.settings.theme == .midnight && other.webID == "midnight" && centre(render(ThemeTestProbe().windowThemed(other))) == 0x151C2B,
+                  "\(id): another open window is not changed")
+            let sent = (try? JSONSerialization.jsonObject(with: Data(chosen.webArguments.payload.utf8))) as? [String: Any]
+            check(sent?["id"] as? String == id && (sent?["base"] as? [String: String])?["bg"] == ThemeColor(background).cssHex &&
+                  chosen.htmlAttributes.hasPrefix("data-preset=\"\(id)\" data-theme=\"\(appearance == .darkAqua ? "dark" : "light")\""),
+                  "\(id): the editor, preview, discussion and terminal pages receive the same theme")
+            let own = chosen.defaultAccent
+            chosen.setAccent(ThemeColor(0xFF4D9A))
+            check(chosen.effectiveAccent.rgb == 0xFF4D9A && chosen.webAccent == "#FF4D9A" && other.webAccent == nil, "\(id): an accent override applies to this window only")
+            let inherited = WindowTheme(store: shared, catalog: catalog)
+            check(inherited.settings == chosen.settings && inherited.webID == id && inherited.webAccent == "#FF4D9A", "\(id): a new window inherits the preset and its accent")
+            let restored = WindowTheme(store: freshStore(), catalog: catalog)
+            restored.restore(chosen.settings)
+            check(restored.webID == id && restored.webAccent == "#FF4D9A" && restored.settings.theme == preset, "\(id): a restored window keeps its saved preset and accent")
+            chosen.setAccent(nil)
+            check(chosen.webAccent == nil && chosen.effectiveAccent == own && chosen.settings.accentOverride(for: preset) == nil, "\(id): a reset returns the preset's own accent")
+        }
+        check(catalog.missing.isEmpty, "no shipped preset is reported as missing")
+
         // MARK: the picker draws in every theme and lists what it should
-        for theme in [AppTheme.classicDark, .darcula, .midnight, .graphite, .tokyoNight, .carbonRed, .nord, .forest, .paper, .daylight] {
+        for theme in [AppTheme.classicDark, .darcula, .midnight, .graphite, .tokyoNight, .carbonRed, .nord, .forest, .paper, .daylight] + AppTheme.pdfPresets {
             let t = WindowTheme(store: freshStore(), catalog: catalog)
             t.select(theme)
             let image = render(ThemePickerView().windowThemed(t))
@@ -816,8 +854,9 @@ extension EditorHostTests {
         func def(_ id: String) -> ThemeDefinition { library.definition(id)! }
         func palette(_ theme: AppTheme, accent: ThemeColor? = nil) -> ThemePalette { ThemePalette.make(def(theme.id), accent: accent) }
 
-        let presets: [AppTheme] = [.darcula, .midnight, .graphite, .tokyoNight, .carbonRed, .nord, .forest, .paper, .daylight]
-        let lightPresets: [AppTheme] = [.paper, .daylight]
+        let earlierPresets: [AppTheme] = [.darcula, .midnight, .graphite, .tokyoNight, .carbonRed, .nord, .forest, .paper, .daylight]
+        let presets = earlierPresets + AppTheme.pdfPresets
+        let lightPresets: [AppTheme] = [.paper, .daylight, .matchaCafe, .earthenWall, .springDawn]
         let classics: [AppTheme] = [.classicDark, .classicLight]
         let everyBuiltIn = classics + presets
 
@@ -849,6 +888,15 @@ extension EditorHostTests {
 
         let rowsMidnight = library.choices(current: .midnight)
         check(rowsMidnight.map(\.theme) == [.system] + presets, "picker lists System and every preset: \(rowsMidnight.map(\.id))")
+        check(presets.count == 15 && rowsMidnight.dropFirst().map(\.name) == [
+            "Darcula", "Midnight", "Graphite", "Tokyo Night", "Carbon Red", "Nord", "Forest", "Paper", "Daylight",
+            "The Great Wave", "Modern Matcha Cafe", "Earthen Wall", "Spring Dawn", "Rainy Season", "Maple Leaf Hunting"],
+              "the picker lists exactly the 15 bundled presets, the nine earlier ones first: \(rowsMidnight.map(\.name))")
+        let rowsClassicLight = library.choices(current: .classicLight)
+        check(rowsClassicLight.first?.theme == .classicLight && rowsClassicLight.count == presets.count + 2 &&
+              !rowsClassicLight.contains { $0.theme == .classicDark } && !library.choices(current: .classicDark).contains { $0.theme == .classicLight },
+              "each Classic is listed only while it is the active one")
+        check(!rowsMidnight.contains { $0.theme == .classicDark || $0.theme == .classicLight }, "neither Classic is listed beside another active theme")
         let rowsClassic = library.choices(current: .classicDark)
         check(rowsClassic.first?.theme == .classicDark && rowsClassic.count == presets.count + 2, "Classic is listed while active")
         check(library.choices(current: .system).first?.theme == .system, "Classic is not listed while it is not active")
@@ -920,6 +968,34 @@ extension EditorHostTests {
             check(p.bg.rgb == bg && p.bgSidebar.rgb == panel && p.text.rgb == text && p.accent.rgb == accent, "\(theme.id) palette uses them")
         }
 
+        // The six presets of bonus.pdf (six-pdf-based-markview-themes REQ-002): the approved mode (DEC-006), the base colours, and the
+        // swatches of the palette's PDF page that the theme uses value for value; its other colours are shades derived from them.
+        typealias PDFPreset = (theme: AppTheme, dark: Bool, bg: UInt32, panel: UInt32, text: UInt32, accent: UInt32, swatches: [String: UInt32])
+        let pdfPresets: [PDFPreset] = [
+            (.greatWave, true, 0x2E3257, 0x29526E, 0xF0F0EC, 0xDFC5A4, ["bg": 0x2E3257, "bgSidebar": 0x29526E, "accent": 0xDFC5A4, "textBright": 0xFFFEF7]),
+            (.matchaCafe, false, 0xFCFAF2, 0xEDECD4, 0x1C1C1C, 0x6B6E2A, ["bg": 0xFCFAF2, "text": 0x1C1C1C, "border": 0xB7BA6B]),
+            (.earthenWall, false, 0xF2EFE7, 0xDDD4C0, 0x1C1C1C, 0x965042, ["bgSidebar": 0xDDD4C0, "accent": 0x965042]),
+            (.springDawn, false, 0xFEEEED, 0xEFCFE3, 0x1C1C1C, 0x9C3D4F,
+             ["bg": 0xFEEEED, "bgActive": 0xFCC9B9, "border": 0xF5B199, "bgInput": 0xF6BFBC, "bgSidebar": 0xEFCFE3]),
+            (.rainySeason, true, 0x1D262C, 0x26323A, 0xDDE1E4, 0x78C2C4, ["bgActive": 0x4C6473, "accent": 0x78C2C4, "text": 0xDDE1E4, "green": 0x5DAC81]),
+            (.mapleLeafHunting, true, 0x261502, 0x351D03, 0xF4E8D6, 0xF8B500, ["red": 0xEC6D51, "orange": 0xE08A1E, "accent": 0xF8B500, "bgActive": 0x6A3906])]
+        check(pdfPresets.map(\.theme) == AppTheme.pdfPresets, "every PDF-based preset has its colours checked")
+        for preset in pdfPresets {
+            let id = preset.theme.id, d = def(id), n = d.native
+            check(d.isDark == preset.dark && library.resolve(preset.theme, systemIsDark: !preset.dark).definition.isDark == preset.dark,
+                  "\(id) is \(preset.dark ? "dark" : "light") whatever macOS is set to")
+            check(n.bg.rgb == preset.bg && n.bgSidebar.rgb == preset.panel && n.text.rgb == preset.text && n.accent.rgb == preset.accent, "\(id) keeps its base colours")
+            let roles: [String: ThemeColor] = ["bg": n.bg, "bgSidebar": n.bgSidebar, "bgInput": n.bgInput, "bgActive": n.bgActive, "text": n.text,
+                                               "textBright": n.textBright, "border": n.border, "accent": n.accent, "green": n.green,
+                                               "orange": n.orange, "red": n.red]
+            for (role, swatch) in preset.swatches {
+                check(roles[role]?.rgb == swatch, "\(id): \(role) is the palette's \(ThemeColor(swatch).hex) (got \(roles[role]?.hex ?? "nothing"))")
+            }
+            let p = palette(preset.theme)
+            check(p.bg.rgb == preset.bg && p.bgSidebar.rgb == preset.panel && p.text.rgb == preset.text && p.accent.rgb == preset.accent,
+                  "\(id): the palette draws them")
+        }
+
         // MARK: Classic is the look before themes (DEC-004)
         let cd = palette(.classicDark), cl = palette(.classicLight)
         check(cd.bg.rgb == 0x1E1E1E && cd.bgSidebar.rgb == 0x252526 && cd.blue.rgb == 0x569CD6 && cd.badge.rgb == 0x007ACC && cd.selection.rgb == 0x264F78,
@@ -989,7 +1065,7 @@ extension EditorHostTests {
         full.setAccent(ThemeColor(0xABCDEF))
         let data = try! JSONEncoder().encode(full)
         check((try? JSONDecoder().decode(WindowThemeSettings.self, from: data)) == full, "settings survive a round trip")
-        for theme in [AppTheme.tokyoNight, .carbonRed, .nord, .forest, .daylight] {
+        for theme in [AppTheme.tokyoNight, .carbonRed, .nord, .forest, .daylight] + AppTheme.pdfPresets {
             let settings = WindowThemeSettings(theme: theme, accents: [theme: pink])
             let encoded = try! JSONEncoder().encode(settings)
             check((try? JSONDecoder().decode(WindowThemeSettings.self, from: encoded)) == settings, "\(theme.id) and its custom accent survive a relaunch")
@@ -1163,7 +1239,7 @@ extension EditorHostTests {
         // MARK: adding a built-in theme is adding one file
         let extendedFolder = workFolder.appendingPathComponent("builtin", isDirectory: true)
         try! FileManager.default.copyItem(at: builtInFolder, to: extendedFolder)
-        write("aurora.json", themeJSON("aurora", native: ##""bg":"#10201C","bgSidebar":"#162A25","text":"#E3F2EC","accent":"#5CE0B8""##, extra: ##","order":105"##), in: extendedFolder)
+        write("aurora.json", themeJSON("aurora", native: ##""bg":"#10201C","bgSidebar":"#162A25","text":"#E3F2EC","accent":"#5CE0B8""##, extra: ##","order":165"##), in: extendedFolder)
         let extended = ThemeLibrary.load(builtInFolder: extendedFolder, userFolder: nil)
         check(extended.themes.count == library.themes.count + 1 && extended.ignored.isEmpty, "one more file is one more theme")
         check(extended.themes.last?.id == "aurora", "it is listed in its place with nothing else edited")
@@ -1628,6 +1704,12 @@ let shippedLooks: [Look] = [
     Look(id: "forest", dark: true, background: "#1e2a22", panel: "#26352b", text: "#ddd8c0", accent: "#a7c080", classic: false),
     Look(id: "paper", dark: false, background: "#fffcf5", panel: "#f2ede3", text: "#292724", accent: "#315e9b", classic: false),
     Look(id: "daylight", dark: false, background: "#f7f9fc", panel: "#e8edf4", text: "#1f2933", accent: "#0f766e", classic: false),
+    Look(id: "the-great-wave", dark: true, background: "#2e3257", panel: "#29526e", text: "#f0f0ec", accent: "#dfc5a4", classic: false),
+    Look(id: "modern-matcha-cafe", dark: false, background: "#fcfaf2", panel: "#edecd4", text: "#1c1c1c", accent: "#6b6e2a", classic: false),
+    Look(id: "earthen-wall", dark: false, background: "#f2efe7", panel: "#ddd4c0", text: "#1c1c1c", accent: "#965042", classic: false),
+    Look(id: "spring-dawn", dark: false, background: "#feeeed", panel: "#efcfe3", text: "#1c1c1c", accent: "#9c3d4f", classic: false),
+    Look(id: "rainy-season", dark: true, background: "#1d262c", panel: "#26323a", text: "#dde1e4", accent: "#78c2c4", classic: false),
+    Look(id: "maple-leaf-hunting", dark: true, background: "#261502", panel: "#351d03", text: "#f4e8d6", accent: "#f8b500", classic: false),
 ]
 
 // Two theme files of the kind a person writes: native colours only, so every web token of them is derived.

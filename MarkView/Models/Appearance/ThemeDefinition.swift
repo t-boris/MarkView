@@ -11,7 +11,7 @@ import Foundation
 //     "schema": 1,
 //     "id": "nord",                       // lower-case letters, digits and hyphens; equals the file name without ".json"
 //     "name": "Nord", "summary": "Arctic blue-grey with frost cyan",
-//     "order": 70,                        // position in the picker (built-ins 10...100; the default 1000 lists after them)
+//     "order": 70,                        // position in the picker (built-ins 10...160; the default 1000 lists after them)
 //     "picker": "listed",                 // or "whileActive": shown in the picker only while it is the window's theme
 //     "native": {                         // colours the native views draw with, "#RRGGBB"
 //       "bg", "bgSidebar", "text", "accent"            required

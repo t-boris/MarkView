@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "id": "the-great-wave",
+  "name": "The Great Wave",
+  "summary": "Indigo and Prussian blue with sand",
+  "order": 110,
+  "picker": "listed",
+  "native": {
+    "bg": "#2E3257",
+    "bgSidebar": "#29526E",
+    "bgInput": "#3E496B",
+    "bgHover": "#374063",
+    "bgActive": "#445273",
+    "bgBanner": "#262947",
+    "text": "#F0F0EC",
+    "textDim": "#B6C2CE",
+    "textBright": "#FFFEF7",
+    "border": "#4B5B7C",
+    "accent": "#DFC5A4",
+    "green": "#91CCAC",
+    "orange": "#EFB485",
+    "yellow": "#EBD28C",
+    "purple": "#C4BAEA",
+    "red": "#F5AEA8",
+    "cyan": "#89C8DD"
+  }
+}
