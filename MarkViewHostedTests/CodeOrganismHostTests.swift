@@ -662,6 +662,21 @@ extension EditorHostTests {
         const hasSearchInput = !!(section && section.querySelector('.organism-search-input'));
         const inspectorHeading = (section && section.querySelector('.organism-inspector-head h4') || {}).textContent || '';
         const kpiTiles = section ? section.querySelectorAll('.organism-kpi-tile').length : 0;
+        // Verify collapsible sections never flex-shrink/clip and the inspector body scrolls when overflowing.
+        const inspBody = section && section.querySelector('.organism-inspector-body');
+        const openSections = section ? Array.from(section.querySelectorAll('details.organism-section[open]')) : [];
+        const clippedSections = openSections.filter(d => d.scrollHeight > d.clientHeight + 2).length;
+        let inspectorScrollable = false;
+        if (inspBody) {
+            const origMaxH = inspBody.style.maxHeight;
+            inspBody.style.maxHeight = '220px';
+            inspBody.scrollTop = 120;
+            inspectorScrollable = inspBody.scrollHeight > inspBody.clientHeight && inspBody.scrollTop > 0;
+            inspBody.style.maxHeight = origMaxH;
+            inspBody.scrollTop = 0;
+        }
+        const archLegend = document.getElementById('arch-legend');
+        const archLegendHidden = !archLegend || getComputedStyle(archLegend).display === 'none';
         const identityCard = section && section.querySelector('.organism-identity-card');
         const identityVisible = !!(identityCard && !identityCard.hidden);
         const hasCanvas = !!(section && section.querySelector('canvas'));
@@ -680,6 +695,9 @@ extension EditorHostTests {
             hasSearchInput,
             inspectorHeading,
             kpiTiles,
+            clippedSections,
+            inspectorScrollable,
+            archLegendHidden,
             identityVisible,
             labelsAfterToggle,
             sentOpen
@@ -712,6 +730,9 @@ extension EditorHostTests {
         XCTAssertEqual(report["hasSearchInput"] as? Bool, true, "Quick search input rendered inside System Inspector: \(jsonText)")
         XCTAssertEqual(report["inspectorHeading"] as? String, "System Inspector", "System Inspector heading rendered: \(jsonText)")
         XCTAssertGreaterThanOrEqual(report["kpiTiles"] as? Int ?? 0, 4, "KPI metric tiles rendered in System Inspector: \(jsonText)")
+        XCTAssertEqual(report["clippedSections"] as? Int, 0, "Collapsible sections must not be flex-shrunk or clipped: \(jsonText)")
+        XCTAssertEqual(report["inspectorScrollable"] as? Bool, true, "System Inspector body must scroll vertically when content overflows: \(jsonText)")
+        XCTAssertEqual(report["archLegendHidden"] as? Bool, true, "2D graph legend hidden in Organism mode: \(jsonText)")
         XCTAssertEqual(report["identityVisible"] as? Bool, true, "System identity card rendered: \(jsonText)")
         XCTAssertEqual(report["labelsAfterToggle"] as? String, "false", "Labels toggle updated aria-pressed: \(jsonText)")
         XCTAssertEqual(report["sentOpen"] as? Bool, true, "organismOpenSource passed mvBridge contract: \(jsonText)")
