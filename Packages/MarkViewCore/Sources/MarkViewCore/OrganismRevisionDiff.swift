@@ -8,6 +8,85 @@ public enum OrganismDiffStatus: String, Codable, Equatable, Hashable, Sendable {
     case unchanged
 }
 
+/// Architectural diff details for one function/method inside a compared file (DEC-021).
+public struct OrganismFunctionDiff: Codable, Equatable, Hashable, Sendable {
+    public var functionId: String
+    public var filePath: String
+    public var name: String
+    public var qualifiedName: String
+    public var enclosingType: String?
+    public var status: OrganismDiffStatus
+    public var lineBefore: Int?
+    public var lineAfter: Int?
+    public var locBefore: Int
+    public var locAfter: Int
+    public var locDelta: Int
+
+    public init(
+        functionId: String,
+        filePath: String,
+        name: String,
+        qualifiedName: String,
+        enclosingType: String? = nil,
+        status: OrganismDiffStatus,
+        lineBefore: Int? = nil,
+        lineAfter: Int? = nil,
+        locBefore: Int,
+        locAfter: Int,
+        locDelta: Int
+    ) {
+        self.functionId = functionId
+        self.filePath = filePath
+        self.name = name
+        self.qualifiedName = qualifiedName
+        self.enclosingType = enclosingType
+        self.status = status
+        self.lineBefore = lineBefore
+        self.lineAfter = lineAfter
+        self.locBefore = locBefore
+        self.locAfter = locAfter
+        self.locDelta = locDelta
+    }
+}
+
+/// Architectural diff details for one file and its functions between two revisions (DEC-021).
+public struct OrganismFileDiff: Codable, Equatable, Hashable, Sendable {
+    public var fileId: String
+    public var moduleId: String
+    public var filePath: String
+    public var name: String
+    public var language: String
+    public var status: OrganismDiffStatus
+    public var locBefore: Int
+    public var locAfter: Int
+    public var locDelta: Int
+    public var functions: [OrganismFunctionDiff]
+
+    public init(
+        fileId: String,
+        moduleId: String,
+        filePath: String,
+        name: String,
+        language: String,
+        status: OrganismDiffStatus,
+        locBefore: Int,
+        locAfter: Int,
+        locDelta: Int,
+        functions: [OrganismFunctionDiff]
+    ) {
+        self.fileId = fileId
+        self.moduleId = moduleId
+        self.filePath = filePath
+        self.name = name
+        self.language = language
+        self.status = status
+        self.locBefore = locBefore
+        self.locAfter = locAfter
+        self.locDelta = locDelta
+        self.functions = functions
+    }
+}
+
 /// Architectural diff details for one module between a base revision and a target revision (DEC-020).
 public struct OrganismModuleDiff: Codable, Equatable, Hashable, Sendable {
     public var moduleId: String
@@ -169,6 +248,7 @@ public struct OrganismRevisionDiff: Codable, Equatable, Sendable {
     public var removedFileCount: Int
     public var locDelta: Int
     public var modules: [OrganismModuleDiff]
+    public var files: [OrganismFileDiff]
     public var channels: [OrganismChannelDiff]
     public var externalExchanges: [OrganismExchangeDiff]
     public var security: OrganismSecurityDiff?
@@ -191,6 +271,7 @@ public struct OrganismRevisionDiff: Codable, Equatable, Sendable {
         removedFileCount: Int,
         locDelta: Int,
         modules: [OrganismModuleDiff],
+        files: [OrganismFileDiff] = [],
         channels: [OrganismChannelDiff],
         externalExchanges: [OrganismExchangeDiff],
         security: OrganismSecurityDiff?,
@@ -212,6 +293,7 @@ public struct OrganismRevisionDiff: Codable, Equatable, Sendable {
         self.removedFileCount = removedFileCount
         self.locDelta = locDelta
         self.modules = modules
+        self.files = files
         self.channels = channels
         self.externalExchanges = externalExchanges
         self.security = security
@@ -235,6 +317,12 @@ public enum OrganismRevisionDiffAnalyzer {
         let modResult = diffModules(
             baseModel: baseModel,
             baseLayout: baseLayout,
+            baseFiles: baseFiles,
+            targetModel: targetModel,
+            targetFiles: targetFiles
+        )
+        let fileDiffs = diffFilesAndFunctions(
+            baseModel: baseModel,
             baseFiles: baseFiles,
             targetModel: targetModel,
             targetFiles: targetFiles
@@ -278,6 +366,7 @@ public enum OrganismRevisionDiffAnalyzer {
             removedFileCount: removedFiles,
             locDelta: locDelta,
             modules: modResult.modules,
+            files: fileDiffs,
             channels: channelDiffs,
             externalExchanges: exchangeDiffs,
             security: securityDiff,
@@ -315,6 +404,7 @@ public enum OrganismRevisionDiffAnalyzer {
 
         var copy = diff
         copy.modules = keptModules
+        copy.files = diff.files.filter { keptIds.contains($0.moduleId) }
         copy.channels = keptChannels
         copy.removedModuleModels = keptRemovedModels
         copy.removedModulePositions = keptRemovedPos
@@ -433,6 +523,161 @@ public enum OrganismRevisionDiffAnalyzer {
             return lhs.modulePath < rhs.modulePath
         }
         return (diffs, removedModels, removedPositions)
+    }
+
+    private static func diffFilesAndFunctions(
+        baseModel: OrganismProgramModel,
+        baseFiles: [String: String],
+        targetModel: OrganismProgramModel,
+        targetFiles: [String: String]
+    ) -> [OrganismFileDiff] {
+        let baseFileByPath = Dictionary(uniqueKeysWithValues: baseModel.files.map { ($0.filePath, $0) })
+        let targetFileByPath = Dictionary(uniqueKeysWithValues: targetModel.files.map { ($0.filePath, $0) })
+        let baseFnsByPath = Dictionary(grouping: baseModel.functions, by: \.filePath)
+        let targetFnsByPath = Dictionary(grouping: targetModel.functions, by: \.filePath)
+
+        let allPaths = Set(baseFileByPath.keys).union(targetFileByPath.keys).sorted()
+        var results: [OrganismFileDiff] = []
+
+        for path in allPaths {
+            let bFile = baseFileByPath[path]
+            let tFile = targetFileByPath[path]
+            let bText = baseFiles[path]
+            let tText = targetFiles[path]
+            let bFns = baseFnsByPath[path] ?? []
+            let tFns = targetFnsByPath[path] ?? []
+
+            let status: OrganismDiffStatus
+            if bFile == nil {
+                status = .added
+            } else if tFile == nil {
+                status = .removed
+            } else if let bText, let tText {
+                status = (bText == tText) ? .unchanged : .modified
+            } else if (bFile?.loc ?? 0) != (tFile?.loc ?? 0)
+                || bFns.map(\.qualifiedName).sorted() != tFns.map(\.qualifiedName).sorted() {
+                status = .modified
+            } else {
+                status = .unchanged
+            }
+            guard status != .unchanged else { continue }
+
+            let fnDiffs = diffFunctionsInFile(
+                filePath: path,
+                fileStatus: status,
+                baseFunctions: bFns,
+                targetFunctions: tFns,
+                baseText: bText,
+                targetText: tText
+            )
+            let ref = tFile ?? bFile!
+            let locBefore = bFile?.loc ?? 0
+            let locAfter = tFile?.loc ?? 0
+            results.append(OrganismFileDiff(
+                fileId: ref.id,
+                moduleId: ref.moduleId,
+                filePath: path,
+                name: ref.name,
+                language: ref.language,
+                status: status,
+                locBefore: locBefore,
+                locAfter: locAfter,
+                locDelta: locAfter - locBefore,
+                functions: fnDiffs
+            ))
+        }
+
+        results.sort { lhs, rhs in
+            let lr = statusRank(lhs.status), rr = statusRank(rhs.status)
+            if lr != rr { return lr < rr }
+            let ld = abs(lhs.locDelta), rd = abs(rhs.locDelta)
+            if ld != rd { return ld > rd }
+            return lhs.filePath < rhs.filePath
+        }
+        return results
+    }
+
+    private static func diffFunctionsInFile(
+        filePath: String,
+        fileStatus: OrganismDiffStatus,
+        baseFunctions: [OrganismFunction],
+        targetFunctions: [OrganismFunction],
+        baseText: String?,
+        targetText: String?
+    ) -> [OrganismFunctionDiff] {
+        let baseLines = baseText.map { RevisionFileContent.normalizedLines($0) }
+        let targetLines = targetText.map { RevisionFileContent.normalizedLines($0) }
+
+        func keyList(_ fns: [OrganismFunction]) -> [(key: String, fn: OrganismFunction)] {
+            var counts: [String: Int] = [:]
+            return fns.sorted {
+                $0.sourceLocation.line != $1.sourceLocation.line
+                    ? $0.sourceLocation.line < $1.sourceLocation.line
+                    : $0.id < $1.id
+            }.map { fn in
+                let baseKey = fn.qualifiedName
+                let idx = (counts[baseKey] ?? 0) + 1
+                counts[baseKey] = idx
+                return (idx == 1 ? baseKey : "\(baseKey)#\(idx)", fn)
+            }
+        }
+
+        func bodySlice(for fn: OrganismFunction, lines: [String]?) -> String? {
+            guard let lines, !lines.isEmpty else { return nil }
+            let start = max(0, fn.sourceLocation.line - 1)
+            let end = min(lines.count - 1, max(start, (fn.sourceLocation.endLine ?? fn.sourceLocation.line) - 1))
+            guard start < lines.count else { return nil }
+            return lines[start...end].joined(separator: "\n")
+        }
+
+        let bMap = Dictionary(uniqueKeysWithValues: keyList(baseFunctions))
+        let tMap = Dictionary(uniqueKeysWithValues: keyList(targetFunctions))
+        let allKeys = Set(bMap.keys).union(tMap.keys).sorted()
+        var out: [OrganismFunctionDiff] = []
+
+        for key in allKeys {
+            let bFn = bMap[key]
+            let tFn = tMap[key]
+            let status: OrganismDiffStatus
+            if fileStatus == .added || bFn == nil {
+                status = .added
+            } else if fileStatus == .removed || tFn == nil {
+                status = .removed
+            } else if let bFn, let tFn {
+                if let bBody = bodySlice(for: bFn, lines: baseLines),
+                   let tBody = bodySlice(for: tFn, lines: targetLines) {
+                    status = (bBody == tBody) ? .unchanged : .modified
+                } else {
+                    status = (bFn.loc == tFn.loc) ? .unchanged : .modified
+                }
+            } else {
+                status = .unchanged
+            }
+
+            let ref = tFn ?? bFn!
+            let locBefore = bFn?.loc ?? 0
+            let locAfter = tFn?.loc ?? 0
+            out.append(OrganismFunctionDiff(
+                functionId: ref.id,
+                filePath: filePath,
+                name: ref.name,
+                qualifiedName: ref.qualifiedName,
+                enclosingType: ref.enclosingType,
+                status: status,
+                lineBefore: bFn?.sourceLocation.line,
+                lineAfter: tFn?.sourceLocation.line,
+                locBefore: locBefore,
+                locAfter: locAfter,
+                locDelta: locAfter - locBefore
+            ))
+        }
+
+        out.sort { lhs, rhs in
+            let lr = statusRank(lhs.status), rr = statusRank(rhs.status)
+            if lr != rr { return lr < rr }
+            return (lhs.lineAfter ?? lhs.lineBefore ?? 0) < (rhs.lineAfter ?? rhs.lineBefore ?? 0)
+        }
+        return out
     }
 
     private static func diffChannels(

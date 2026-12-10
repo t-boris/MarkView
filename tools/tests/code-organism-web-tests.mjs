@@ -816,6 +816,20 @@ const revDiffSample = {
         { moduleId: 'mod:old', name: 'Legacy', modulePath: 'app/old', status: 'removed', locDelta: -50, removedFiles: ['app/old/dead.swift'] },
         { moduleId: 'mod:ui', name: 'UI', modulePath: 'app/ui', status: 'unchanged', locDelta: 0 }
     ],
+    files: [
+        {
+            fileId: 'file:app/brain/core.swift',
+            moduleId: 'mod:brain',
+            filePath: 'app/brain/core.swift',
+            name: 'core.swift',
+            status: 'modified',
+            locDelta: 12,
+            functions: [
+                { functionId: 'fn:run', filePath: 'app/brain/core.swift', name: 'run', qualifiedName: 'Brain.run', status: 'modified', locDelta: 12 },
+                { functionId: 'fn:old', filePath: 'app/brain/core.swift', name: 'old', qualifiedName: 'Brain.old', status: 'removed', locDelta: -8 }
+            ]
+        }
+    ],
     channels: [{ vesselId: 'v:new', status: 'added', sourceName: 'NewSvc', targetName: 'Brain' }],
     externalExchanges: [{ exchangeId: 'ex:api', status: 'added', peerName: 'Billing API' }]
 };
@@ -825,8 +839,51 @@ check(Boolean(O.DIFF_STATUS_META.added && O.DIFF_STATUS_META.modified && O.DIFF_
       diffIdx.modifiedModules.length === 1 &&
       diffIdx.removedModules.length === 1 &&
       diffIdx.byModuleId.get('mod:brain').status === 'modified' &&
+      diffIdx.byFilePath.get('app/brain/core.swift').status === 'modified' &&
+      diffIdx.byFunctionId.get('fn:run').status === 'modified' &&
+      diffIdx.functionsByFilePath.get('app/brain/core.swift').length === 2 &&
       diffIdx.byVesselId.get('v:new').status === 'added' &&
       diffIdx.byExchangeId.get('ex:api').status === 'added',
-    'indexRevisionDiff indexes added, modified, removed modules, channels, and external I/O');
+    'indexRevisionDiff indexes added, modified, removed modules, files, functions, channels, and external I/O');
+
+// ---------------------------------------------------------------------------
+// 14. DEC-021: Multi-level Breadcrumbs, Shell Outline Interfaces & Channel Security/Interface Links
+// ---------------------------------------------------------------------------
+const secIdx = O.indexModel(secAnatomyModel);
+const crumbsFn = O.buildDrillBreadcrumbs(
+    { level: 'module', moduleId: 'mod:ui', fileId: null, functionId: null },
+    secAnatomyModel,
+    secIdx
+);
+check(crumbsFn.length === 2 && crumbsFn[0].level === 'system' && crumbsFn[1].level === 'module' && crumbsFn[1].id === 'mod:ui',
+    'buildDrillBreadcrumbs constructs clickable System -> Module trail');
+
+const uiPorts = O.collectUnitInterfaces(secAnatomyModel, secIdx, 'module', 'mod:ui', true);
+check(uiPorts.some(p => p.portKind === 'externalBoundary' && p.relatedExchangeId === 'ex:user' && p.securityStatus === 'protected') &&
+      uiPorts.some(p => p.portKind === 'moduleChannel' && p.relatedVesselId === 'v:ui-bridge'),
+    'collectUnitInterfaces returns external boundaries with security posture and module channels for Shell Outline');
+
+const chanAnalysis = O.analyzeChannelSecurityAndInterfaces(
+    secAnatomyModel.moduleVessels.find(v => v.id === 'v:ui-bridge'),
+    'vessel',
+    secAnatomyModel,
+    secIdx,
+    true
+);
+check(chanAnalysis.securityStatus === 'protected' &&
+      chanAnalysis.controls.some(c => c.id === 'sec:csp') &&
+      chanAnalysis.interfaces.some(i => i.kind === 'externalExchange' && i.id === 'ex:user'),
+    'analyzeChannelSecurityAndInterfaces surfaces security controls and linked interfaces for a selected channel');
+
+const exposedChan = O.analyzeChannelSecurityAndInterfaces(
+    secAnatomyModel.moduleVessels.find(v => v.id === 'v:brain-db'),
+    'vessel',
+    secAnatomyModel,
+    secIdx,
+    true
+);
+check(exposedChan.securityStatus === 'exposed' &&
+      exposedChan.interfaces.some(i => i.kind === 'externalExchange' && i.id === 'ex:sqlite'),
+    'analyzeChannelSecurityAndInterfaces flags channels touching an exposed external boundary');
 
 console.log(checks + ' code-organism web checks passed (100k LOC LOD: ' + lodMs.toFixed(2) + ' ms)');

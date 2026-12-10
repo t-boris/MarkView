@@ -305,40 +305,50 @@
     idBody.append(idSummary, idCompBar, idCompLabels, idBoundaries, idProtocols, idExcluded, idTicker);
     identityCard.append(idHeader, idBody);
 
-    // Floating Inside-Only Focus Banner (top-right of stage, shown when inspecting inside a centered module)
+    // Floating Inside Drill-Down & Breadcrumbs Banner (top-right of stage, DEC-017, DEC-021)
     const insideBanner = mkEl('div', 'organism-inside-banner');
     insideBanner.setAttribute('role', 'region');
-    insideBanner.setAttribute('aria-label', 'Inside module focus view');
+    insideBanner.setAttribute('aria-label', 'Inside cell hierarchy navigation');
     insideBanner.hidden = true;
     const insideInfo = mkEl('div', 'organism-inside-info');
+    const insideHeadLine = mkEl('div', 'organism-inside-headline');
     const insideTitle = mkEl('span', 'organism-inside-title', '◎ Inside');
     const insideMeta = mkEl('span', 'organism-inside-meta', '');
-    insideInfo.append(insideTitle, insideMeta);
+    insideHeadLine.append(insideTitle, insideMeta);
+    const insideBreadcrumbs = mkEl('nav', 'organism-breadcrumbs');
+    insideBreadcrumbs.setAttribute('aria-label', 'Drill-down breadcrumbs');
+    insideInfo.append(insideHeadLine, insideBreadcrumbs);
     const insideActions = mkEl('div', 'organism-inside-actions');
-    const soloShellToggleBtn = mkButton('◯ Shell Outline', function () {
+    const insideStepUpBtn = mkButton('↑ Up', function () {
+        stepDrillUp();
+    }, 'organism-nav-btn', 'Step one level outward in cell hierarchy (Shortcut: Backspace or Esc)');
+    insideStepUpBtn.dataset.organismControl = 'drill-up';
+    const soloShellToggleBtn = mkButton('◉ Shell Outline', function () {
         if (shellMode !== 'inside' || !insideModuleId) return;
         showSoloShell = !showSoloShell;
         syncShellModeUI();
         if (sceneApi && typeof sceneApi.setShellMode === 'function') {
-            sceneApi.setShellMode('inside', insideModuleId, showSoloShell);
+            sceneApi.setShellMode('inside', insideModuleId, showSoloShell, currentDrillTarget());
         }
         renderInspector();
-    }, 'organism-nav-btn', 'Show or hide this module’s translucent outer shell around its expanded interior (clicks still select inner elements)');
-    soloShellToggleBtn.setAttribute('aria-pressed', 'false');
+    }, 'organism-nav-btn on', 'Show or hide the outer Shell Outline with clickable Interface Ports (clicks on the translucent shell pass through to inner elements)');
+    soloShellToggleBtn.setAttribute('aria-pressed', 'true');
     soloShellToggleBtn.dataset.organismControl = 'solo-shell-toggle';
     const insideRefocusBtn = mkButton('⌖ Refocus', function () {
-        if (sceneApi && insideModuleId && typeof sceneApi.focusInsideModule === 'function') {
+        if (sceneApi && typeof sceneApi.focusDrillTarget === 'function') {
+            sceneApi.focusDrillTarget();
+        } else if (sceneApi && insideModuleId && typeof sceneApi.focusInsideModule === 'function') {
             sceneApi.focusInsideModule(insideModuleId);
         }
-    }, 'organism-nav-btn', 'Re-center camera onto this module’s expanded interior');
+    }, 'organism-nav-btn', 'Re-center camera onto the current cell interior');
     const exitInsideBtn = mkButton('✕ Exit Inside', function () {
         setShellMode('shell', { fitAfterExit: true });
-    }, 'organism-nav-btn organism-inside-exit', 'Return to full system view with outer shell (Shortcut: Esc or I)');
+    }, 'organism-nav-btn organism-inside-exit', 'Return to full system view (Shortcut: I)');
     exitInsideBtn.dataset.organismControl = 'exit-inside';
-    insideActions.append(soloShellToggleBtn, insideRefocusBtn, exitInsideBtn);
+    insideActions.append(insideStepUpBtn, soloShellToggleBtn, insideRefocusBtn, exitInsideBtn);
     insideBanner.append(insideInfo, insideActions);
 
-    // Floating Revision Diff Banner (top-right of stage, shown when comparing two branches/commits, DEC-020)
+    // Floating Revision Diff Banner (top-right of stage, shown when comparing two branches/commits, DEC-020, DEC-021)
     const diffBanner = mkEl('div', 'organism-diff-banner');
     diffBanner.setAttribute('role', 'region');
     diffBanner.setAttribute('aria-label', 'Revision comparison summary');
@@ -348,23 +358,25 @@
     const diffStats = mkEl('div', 'organism-diff-pills');
     diffInfo.append(diffTitle, diffStats);
     const diffActions = mkEl('div', 'organism-inside-actions');
-    const diffChangedOnlyBtn = mkButton('Changed Only', function () {
+    const diffChangedOnlyBtn = mkButton('◉ Changes Only', function () {
         diffChangedOnly = !diffChangedOnly;
         diffChangedOnlyBtn.classList.toggle('on', diffChangedOnly);
         diffChangedOnlyBtn.setAttribute('aria-pressed', String(diffChangedOnly));
+        diffChangedOnlyBtn.textContent = diffChangedOnly ? '◉ Changes Only' : '◯ Changes Only';
         const st = currentState();
         if (sceneApi && typeof sceneApi.setRevisionDiff === 'function') {
             sceneApi.setRevisionDiff((st && st.revisionDiff) || null, diffChangedOnly);
         }
-    }, 'organism-nav-btn', 'Hide unchanged modules and channels so only architectural differences remain visible');
-    diffChangedOnlyBtn.setAttribute('aria-pressed', 'false');
+        renderInspector();
+    }, 'organism-nav-btn on', 'Show ONLY added (green), modified (yellow), and removed (red) modules, files, and functions');
+    diffChangedOnlyBtn.setAttribute('aria-pressed', 'true');
     diffChangedOnlyBtn.dataset.organismControl = 'diff-changed-only';
     const exitDiffBtn = mkButton('✕ Exit Compare', function () {
         selectedCompareBaseRef = '';
-        diffChangedOnly = false;
-        diffChangedOnlyBtn.classList.remove('on');
-        diffChangedOnlyBtn.setAttribute('aria-pressed', 'false');
-        if (selection && selection.kind === 'removedModule') {
+        diffChangedOnly = true;
+        diffChangedOnlyBtn.classList.add('on');
+        diffChangedOnlyBtn.setAttribute('aria-pressed', 'true');
+        if (selection && (selection.kind === 'removedModule' || selection.kind === 'removedFile' || selection.kind === 'removedFunction')) {
             selection = null;
             if (sceneApi) sceneApi.setSelection(null);
         }
@@ -575,11 +587,14 @@
     let activeFlowId = 'all';
     /** @type {'orbit'|'pan'} */ let interactionMode = 'orbit';
     /** @type {'shell'|'peel'|'inside'} */ let shellMode = 'shell';
+    /** @type {'system'|'module'|'file'|'function'} */ let drillLevel = 'system';
     /** @type {string|null} */ let insideModuleId = null;
-    let showSoloShell = false;
+    /** @type {string|null} */ let insideFileId = null;
+    /** @type {string|null} */ let insideFunctionId = null;
+    let showSoloShell = true;
     let showStaticImports = true;
     let showBackbone = true;
-    let diffChangedOnly = false;
+    let diffChangedOnly = true;
     let selectedCompareBaseRef = '';
     let renderedDiffKey = '';
     /** @type {{ kind: string, id: string }|null} */ let neighborFocus = null;
@@ -772,6 +787,44 @@
         return mods[0];
     }
 
+    function currentDrillTarget() {
+        return {
+            level: drillLevel,
+            moduleId: insideModuleId,
+            fileId: insideFileId,
+            functionId: insideFunctionId
+        };
+    }
+
+    /**
+     * Render interactive Breadcrumbs (`System › Module › File › Function`) inside a container element (DEC-021).
+     * @param {HTMLElement} container
+     * @param {{ level: string, moduleId?: string|null, fileId?: string|null, functionId?: string|null }} drillState
+     */
+    function populateBreadcrumbs(container, drillState) {
+        container.textContent = '';
+        const crumbs = M.buildDrillBreadcrumbs(drillState, visibleModel, visibleIdx);
+        crumbs.forEach(function (c, i) {
+            if (i > 0) container.append(mkEl('span', 'organism-crumb-sep', '›'));
+            const isLast = i === crumbs.length - 1;
+            const btn = mkButton(c.icon + ' ' + c.label, function () {
+                if (c.level === 'system') {
+                    setShellMode('shell', { fitAfterExit: true });
+                } else if (c.level === 'module' && c.id) {
+                    enterDrillLevel('module', { moduleId: c.id });
+                } else if (c.level === 'file' && c.id) {
+                    const f = visibleIdx && visibleIdx.filesById.get(c.id);
+                    if (f) enterDrillLevel('file', { moduleId: f.moduleId, fileId: f.id });
+                } else if (c.level === 'function' && c.id) {
+                    const fn = visibleIdx && visibleIdx.functionsById.get(c.id);
+                    if (fn) enterDrillLevel('function', { moduleId: fn.moduleId, fileId: fn.fileId, functionId: fn.id });
+                }
+            }, 'organism-crumb-btn' + (isLast ? ' is-current' : ''), 'Jump to ' + (c.sub || 'System') + ': ' + c.label);
+            btn.dataset.organismCrumb = c.level;
+            container.append(btn);
+        });
+    }
+
     function syncShellModeUI() {
         shellModeBtn.classList.toggle('on', shellMode === 'shell');
         shellModeBtn.setAttribute('aria-pressed', String(shellMode === 'shell'));
@@ -783,12 +836,33 @@
         const insideMod = (shellMode === 'inside' && insideModuleId && visibleIdx)
             ? visibleIdx.modulesById.get(insideModuleId)
             : null;
+        const insideFile = (shellMode === 'inside' && insideFileId && visibleIdx)
+            ? visibleIdx.filesById.get(insideFileId)
+            : null;
+        const insideFn = (shellMode === 'inside' && insideFunctionId && visibleIdx)
+            ? visibleIdx.functionsById.get(insideFunctionId)
+            : null;
+
         if (insideMod) {
-            const modFiles = visibleIdx.filesByModule.get(insideMod.id) || [];
-            const modFns = visibleIdx.functionsByModule.get(insideMod.id) || [];
-            insideTitle.textContent = '◎ Inside: ' + insideMod.name;
-            insideMeta.textContent = modFiles.length + (modFiles.length === 1 ? ' file' : ' files') +
-                ' · ' + modFns.length + (modFns.length === 1 ? ' fn' : ' fns');
+            if (drillLevel === 'function' && insideFn && insideFile) {
+                insideTitle.textContent = '◎ Inside: ' + (insideFn.qualifiedName || insideFn.name);
+                const ln = insideFn.sourceLocation && insideFn.sourceLocation.line;
+                insideMeta.textContent = insideFile.name + (ln ? (':' + ln) : '') + ' · ' + (insideFn.loc || 0) + ' LOC · dbl-click for code';
+            } else if (drillLevel === 'file' && insideFile) {
+                const fileFns = visibleIdx.functionsByFile.get(insideFile.id) || [];
+                const ifCount = M.collectUnitInterfaces(visibleModel, visibleIdx, 'file', insideFile.id, isDark()).length;
+                insideTitle.textContent = '◎ Inside: ' + insideFile.name;
+                insideMeta.textContent = fileFns.length + (fileFns.length === 1 ? ' fn' : ' fns') +
+                    ' · ' + ifCount + (ifCount === 1 ? ' interface' : ' interfaces') + ' · dbl-click fn';
+            } else {
+                const modFiles = visibleIdx.filesByModule.get(insideMod.id) || [];
+                const modFns = visibleIdx.functionsByModule.get(insideMod.id) || [];
+                const ifCount = M.collectUnitInterfaces(visibleModel, visibleIdx, 'module', insideMod.id, isDark()).length;
+                insideTitle.textContent = '◎ Inside: ' + insideMod.name;
+                insideMeta.textContent = modFiles.length + (modFiles.length === 1 ? ' file' : ' files') +
+                    ' · ' + modFns.length + ' fns · ' + ifCount + ' interfaces · dbl-click file';
+            }
+            populateBreadcrumbs(insideBreadcrumbs, currentDrillTarget());
             soloShellToggleBtn.classList.toggle('on', showSoloShell);
             soloShellToggleBtn.setAttribute('aria-pressed', String(showSoloShell));
             soloShellToggleBtn.textContent = showSoloShell ? '◉ Shell Outline' : '◯ Shell Outline';
@@ -799,58 +873,171 @@
     }
 
     /**
-     * Switch shell visibility / inspection mode (DEC-017):
+     * Navigate cleanly to any level of the recursive cell hierarchy:
+     * `system` -> `module` -> `file` -> `function` (DEC-021).
+     * @param {'system'|'module'|'file'|'function'} level
+     * @param {{ moduleId?: string|null, fileId?: string|null, functionId?: string|null }=} ids
+     * @param {{ showSoloShell?: boolean, openInspector?: boolean }=} opts
+     */
+    function enterDrillLevel(level, ids, opts) {
+        if (!visibleModel || !visibleIdx || level === 'system') {
+            setShellMode('shell', { fitAfterExit: true });
+            return;
+        }
+        let modId = (ids && ids.moduleId) || insideModuleId;
+        let fileId = (ids && ids.fileId) || null;
+        let fnId = (ids && ids.functionId) || null;
+
+        if (level === 'function' && fnId && visibleIdx.functionsById.has(fnId)) {
+            const fnObj = visibleIdx.functionsById.get(fnId);
+            fileId = fnObj.fileId;
+            modId = fnObj.moduleId;
+            selection = { kind: 'function', id: fnObj.id, item: fnObj };
+        } else if (level === 'file' && fileId && visibleIdx.filesById.has(fileId)) {
+            const fileObj = visibleIdx.filesById.get(fileId);
+            modId = fileObj.moduleId;
+            fnId = null;
+            selection = { kind: 'file', id: fileObj.id, item: fileObj };
+        } else {
+            level = 'module';
+            fileId = null;
+            fnId = null;
+            const modObj = (modId && visibleIdx.modulesById.get(modId)) || resolveTargetModuleForInside();
+            if (!modObj) {
+                setShellMode('shell', { fitAfterExit: true });
+                return;
+            }
+            modId = modObj.id;
+            selection = { kind: 'module', id: modObj.id, item: modObj };
+        }
+
+        shellMode = 'inside';
+        drillLevel = level;
+        insideModuleId = modId;
+        insideFileId = fileId;
+        insideFunctionId = fnId;
+        if (opts && typeof opts.showSoloShell === 'boolean') {
+            showSoloShell = opts.showSoloShell;
+        } else {
+            showSoloShell = true;
+        }
+        moduleFileFilter = '';
+        if (inspectorMode === 'mappings') inspectorMode = 'inspect';
+        if (inspectorCollapsed && (!opts || opts.openInspector !== false)) {
+            setInspectorCollapsed(false);
+        }
+
+        if (sceneApi) {
+            sceneApi.setSelection(selection);
+            if (typeof sceneApi.setShellMode === 'function') {
+                sceneApi.setShellMode('inside', insideModuleId, showSoloShell, currentDrillTarget());
+            }
+            if (typeof sceneApi.focusDrillTarget === 'function') {
+                sceneApi.focusDrillTarget();
+            } else if (insideModuleId && typeof sceneApi.focusInsideModule === 'function') {
+                sceneApi.focusInsideModule(insideModuleId);
+            }
+        }
+        syncShellModeUI();
+        renderControls();
+        syncInspectorHeader();
+        renderInspector();
+    }
+
+    /**
+     * Step one level outward along the breadcrumb trail (`function -> file -> module -> system`).
+     */
+    function stepDrillUp() {
+        if (shellMode !== 'inside') return;
+        if (drillLevel === 'function' && insideFileId) {
+            enterDrillLevel('file', { moduleId: insideModuleId, fileId: insideFileId });
+        } else if (drillLevel === 'file' && insideModuleId) {
+            enterDrillLevel('module', { moduleId: insideModuleId });
+        } else {
+            setShellMode('shell', { fitAfterExit: true });
+        }
+    }
+
+    /**
+     * Handle double-click or "Dive Inside" on any 3D element to drill recursively down to code (DEC-021).
+     * Removed items cannot be entered and open their base-revision Inspector instead.
+     * @param {{ kind: string, id: string, item: any }|null} hit
+     */
+    function drillIntoHit(hit) {
+        if (!hit || !visibleIdx) return;
+        if (hit.kind === 'removedModule' || hit.kind === 'removedFile' || hit.kind === 'removedFunction') {
+            selectAndInspect(hit, { focusCamera: false });
+            return;
+        }
+        if (hit.kind === 'module' && hit.id) {
+            enterDrillLevel('module', { moduleId: hit.id });
+        } else if (hit.kind === 'file' && hit.id && hit.item) {
+            enterDrillLevel('file', { moduleId: hit.item.moduleId, fileId: hit.id });
+        } else if (hit.kind === 'function' && hit.id && hit.item) {
+            if (shellMode === 'inside' && drillLevel === 'function' && insideFunctionId === hit.id) {
+                const ln = hit.item.sourceLocation && hit.item.sourceLocation.line;
+                const endLn = hit.item.sourceLocation && hit.item.sourceLocation.endLine;
+                openSource(hit.item.filePath, ln || 1, endLn, currentSnapshotId());
+            } else {
+                enterDrillLevel('function', { moduleId: hit.item.moduleId, fileId: hit.item.fileId, functionId: hit.id });
+            }
+        } else if (hit.kind === 'shellInterface' && hit.item && hit.item.sourcePath) {
+            openSource(hit.item.sourcePath, hit.item.line || 1, undefined, currentSnapshotId());
+        }
+    }
+
+    /**
+     * Switch shell visibility / inspection mode (DEC-017, DEC-021):
      * - 'shell': full system with outer shell & translucent membranes
      * - 'peel': strip outer shell & selected module membrane while keeping surroundings visible
-     * - 'inside': center target module as sole primary subject with expanded interior & optional Shell Outline
+     * - 'inside': drill into selected module / file / function with Shell Outline interfaces & breadcrumbs
      * @param {'shell'|'peel'|'inside'} nextMode
-     * @param {{ moduleId?: string, showSoloShell?: boolean, fitAfterExit?: boolean, openInspector?: boolean }=} opts
+     * @param {{ moduleId?: string, fileId?: string, functionId?: string, showSoloShell?: boolean, fitAfterExit?: boolean, openInspector?: boolean }=} opts
      */
     function setShellMode(nextMode, opts) {
         const prevMode = shellMode;
         if (nextMode === 'inside') {
+            if (opts && opts.functionId) {
+                enterDrillLevel('function', { moduleId: opts.moduleId, fileId: opts.fileId, functionId: opts.functionId }, opts);
+                return;
+            }
+            if (opts && opts.fileId) {
+                enterDrillLevel('file', { moduleId: opts.moduleId, fileId: opts.fileId }, opts);
+                return;
+            }
+            if (!opts || !opts.moduleId) {
+                if (selection && selection.kind === 'function' && selection.item) {
+                    enterDrillLevel('function', { moduleId: selection.item.moduleId, fileId: selection.item.fileId, functionId: selection.id }, opts);
+                    return;
+                }
+                if (selection && selection.kind === 'file' && selection.item) {
+                    enterDrillLevel('file', { moduleId: selection.item.moduleId, fileId: selection.id }, opts);
+                    return;
+                }
+            }
             const targetMod = (opts && opts.moduleId && visibleIdx && visibleIdx.modulesById.get(opts.moduleId)) ||
                 resolveTargetModuleForInside();
             if (!targetMod) {
                 shellMode = 'peel';
+                drillLevel = 'system';
                 insideModuleId = null;
+                insideFileId = null;
+                insideFunctionId = null;
                 showSoloShell = false;
             } else {
-                shellMode = 'inside';
-                insideModuleId = targetMod.id;
-                if (opts && typeof opts.showSoloShell === 'boolean') {
-                    showSoloShell = opts.showSoloShell;
-                }
-                const selInTarget = selection && (
-                    (selection.kind === 'module' && selection.id === targetMod.id) ||
-                    ((selection.kind === 'file' || selection.kind === 'function' || selection.kind === 'fileDependency') &&
-                        selection.item && (selection.item.moduleId === targetMod.id || selection.kind === 'fileDependency'))
-                );
-                if (!selInTarget) {
-                    selection = { kind: 'module', id: targetMod.id, item: targetMod };
-                    moduleFileFilter = '';
-                }
-                if (opts && opts.openInspector && inspectorCollapsed) {
-                    setInspectorCollapsed(false);
-                }
-                if (inspectorMode === 'mappings') inspectorMode = 'inspect';
-                if (sceneApi) {
-                    sceneApi.setSelection(selection);
-                    if (typeof sceneApi.setShellMode === 'function') {
-                        sceneApi.setShellMode('inside', insideModuleId, showSoloShell);
-                    }
-                    if (typeof sceneApi.focusInsideModule === 'function') {
-                        sceneApi.focusInsideModule(insideModuleId);
-                    }
-                }
+                enterDrillLevel('module', { moduleId: targetMod.id }, opts);
+                return;
             }
         } else {
             shellMode = nextMode === 'peel' ? 'peel' : 'shell';
+            drillLevel = 'system';
             insideModuleId = null;
+            insideFileId = null;
+            insideFunctionId = null;
             showSoloShell = false;
             if (sceneApi) {
                 if (typeof sceneApi.setShellMode === 'function') {
-                    sceneApi.setShellMode(shellMode, null, false);
+                    sceneApi.setShellMode(shellMode, null, false, currentDrillTarget());
                 }
                 if (prevMode === 'inside' && (!opts || opts.fitAfterExit !== false)) {
                     sceneApi.fitCamera();
@@ -858,6 +1045,7 @@
             }
         }
         syncShellModeUI();
+        renderControls();
         syncInspectorHeader();
         renderInspector();
     }
@@ -878,21 +1066,36 @@
         if (inspectorMode === 'mappings') inspectorMode = 'inspect';
         if (inspectorCollapsed) setInspectorCollapsed(false);
 
-        // Keep Inside Only mode seamlessly synchronized when navigating to another module or external node
+        // Keep Inside drill-down synchronized when navigating to another module, file, function, or external node
         let switchedInsideTarget = false;
         if (shellMode === 'inside') {
-            if (hit.kind === 'module' && hit.id && hit.id !== insideModuleId) {
+            if (hit.kind === 'module' && hit.id && (hit.id !== insideModuleId || drillLevel !== 'module')) {
+                drillLevel = 'module';
                 insideModuleId = hit.id;
+                insideFileId = null;
+                insideFunctionId = null;
                 switchedInsideTarget = true;
-            } else if ((hit.kind === 'file' || hit.kind === 'function') && hit.item && hit.item.moduleId && hit.item.moduleId !== insideModuleId) {
+            } else if (hit.kind === 'file' && hit.item && hit.item.moduleId && hit.item.moduleId !== insideModuleId) {
+                drillLevel = 'module';
                 insideModuleId = hit.item.moduleId;
+                insideFileId = null;
+                insideFunctionId = null;
+                switchedInsideTarget = true;
+            } else if (hit.kind === 'function' && hit.item && hit.item.moduleId && hit.item.moduleId !== insideModuleId) {
+                drillLevel = 'file';
+                insideModuleId = hit.item.moduleId;
+                insideFileId = hit.item.fileId;
+                insideFunctionId = null;
                 switchedInsideTarget = true;
             } else if (hit.kind === 'externalExchange' || hit.kind === 'vessel' || hit.kind === 'securityBoundary' || hit.kind === 'securityControl') {
                 shellMode = 'shell';
+                drillLevel = 'system';
                 insideModuleId = null;
+                insideFileId = null;
+                insideFunctionId = null;
                 showSoloShell = false;
                 if (sceneApi && typeof sceneApi.setShellMode === 'function') {
-                    sceneApi.setShellMode('shell', null, false);
+                    sceneApi.setShellMode('shell', null, false, currentDrillTarget());
                 }
             }
         }
@@ -900,10 +1103,13 @@
         if (sceneApi) {
             sceneApi.setSelection(selection);
             if (switchedInsideTarget && typeof sceneApi.setShellMode === 'function') {
-                sceneApi.setShellMode('inside', insideModuleId, showSoloShell);
+                sceneApi.setShellMode('inside', insideModuleId, showSoloShell, currentDrillTarget());
             }
             if (!opts || opts.focusCamera !== false) {
-                if (shellMode === 'inside' && hit.kind === 'module' && typeof sceneApi.focusInsideModule === 'function') {
+                if (shellMode === 'inside' && switchedInsideTarget && typeof sceneApi.focusDrillTarget === 'function') {
+                    sceneApi.focusDrillTarget();
+                } else if (hit.kind === 'shellInterface' && sceneApi.focusShellInterface) sceneApi.focusShellInterface(hit.id);
+                else if (shellMode === 'inside' && hit.kind === 'module' && typeof sceneApi.focusInsideModule === 'function') {
                     sceneApi.focusInsideModule(hit.id);
                 } else if (hit.kind === 'module') sceneApi.focusModule(hit.id);
                 else if (hit.kind === 'externalExchange') sceneApi.focusExternalExchange(hit.id);
@@ -1022,7 +1228,10 @@
                 renderInspector();
             },
             onEnterInside: function (moduleId) {
-                setShellMode('inside', { moduleId: moduleId, openInspector: true });
+                enterDrillLevel('module', { moduleId: moduleId });
+            },
+            onDrillDeeper: function (hit) {
+                drillIntoHit(hit);
             },
             onCameraChange: function (cam) {
                 const snapId = currentSnapshotId();
@@ -1045,7 +1254,7 @@
         sceneApi.setLabelsVisible(labelsVisible);
         sceneApi.setAtlasLayer(activeLayer);
         if (sceneApi.setNeighborFocus) sceneApi.setNeighborFocus(neighborFocus);
-        if (sceneApi.setShellMode) sceneApi.setShellMode(shellMode, insideModuleId, showSoloShell);
+        if (sceneApi.setShellMode) sceneApi.setShellMode(shellMode, insideModuleId, showSoloShell, currentDrillTarget());
         if (sceneApi.setShowStaticImports) sceneApi.setShowStaticImports(showStaticImports);
         if (sceneApi.setShowBackbone) sceneApi.setShowBackbone(showBackbone);
         if (sceneApi.setInteractionMode) sceneApi.setInteractionMode(interactionMode);
@@ -1121,13 +1330,16 @@
             renderedModelKey = modelKey;
             if (shellMode === 'inside' && (!insideModuleId || !visibleIdx || !visibleIdx.modulesById.has(insideModuleId))) {
                 shellMode = 'shell';
+                drillLevel = 'system';
                 insideModuleId = null;
+                insideFileId = null;
+                insideFunctionId = null;
                 showSoloShell = false;
             }
             sceneApi.setData(visibleModel, visibleLayout);
             sceneApi.setSelection(selection);
             sceneApi.setAtlasLayer(activeLayer);
-            if (sceneApi.setShellMode) sceneApi.setShellMode(shellMode, insideModuleId, showSoloShell);
+            if (sceneApi.setShellMode) sceneApi.setShellMode(shellMode, insideModuleId, showSoloShell, currentDrillTarget());
             sceneApi.setVitalFlow(activeFlowId, stimulatedTargetId, vitalFlowPlaying);
             syncShellModeUI();
             const snapId = (visibleModel && visibleModel.snapshotId) || '';
@@ -1482,6 +1694,7 @@
             }
             diffChangedOnlyBtn.classList.toggle('on', diffChangedOnly);
             diffChangedOnlyBtn.setAttribute('aria-pressed', String(diffChangedOnly));
+            diffChangedOnlyBtn.textContent = diffChangedOnly ? '◉ Changes Only' : '◯ Changes Only';
         } else {
             diffBanner.hidden = true;
         }
@@ -2200,10 +2413,31 @@
         }
 
         const snapId = currentSnapshotId();
+        // Persistent hierarchical Breadcrumbs at the top of Inspector when drilled in or inspecting Module/File/Function/Interface
+        if (shellMode === 'inside' || selection.kind === 'module' || selection.kind === 'file' || selection.kind === 'function' || selection.kind === 'shellInterface') {
+            let inspDrill = currentDrillTarget();
+            if (shellMode !== 'inside') {
+                if (selection.kind === 'module') inspDrill = { level: 'module', moduleId: selection.id, fileId: null, functionId: null };
+                else if (selection.kind === 'file' && selection.item) inspDrill = { level: 'file', moduleId: selection.item.moduleId, fileId: selection.id, functionId: null };
+                else if (selection.kind === 'function' && selection.item) inspDrill = { level: 'function', moduleId: selection.item.moduleId, fileId: selection.item.fileId, functionId: selection.id };
+            }
+            if (inspDrill.level !== 'system') {
+                const crumbBar = mkEl('nav', 'organism-inspector-crumbs');
+                crumbBar.setAttribute('aria-label', 'Hierarchy breadcrumbs');
+                populateBreadcrumbs(crumbBar, inspDrill);
+                inspectorBody.append(crumbBar);
+            }
+        }
         if (selection.kind === 'module') {
             renderModuleInspector(selection.item, snapId);
+        } else if (selection.kind === 'shellInterface') {
+            renderShellInterfaceInspector(selection.item, snapId);
         } else if (selection.kind === 'removedModule') {
             renderRemovedModuleInspector(selection.item, currentState() && currentState().revisionDiff);
+        } else if (selection.kind === 'removedFile') {
+            renderRemovedFileInspector(selection.item, currentState() && currentState().revisionDiff);
+        } else if (selection.kind === 'removedFunction') {
+            renderRemovedFunctionInspector(selection.item, currentState() && currentState().revisionDiff);
         } else if (selection.kind === 'backbone') {
             renderBackboneInspector();
         } else if (selection.kind === 'securityBoundary') {
@@ -2574,6 +2808,34 @@
         }, 'arch-btn organism-primary-btn'));
         inspectorBody.append(actions);
 
+        // Security Protection Card for External Boundary Interface (DEC-019, DEC-021)
+        const secForEx = visibleModel && visibleModel.anatomy && visibleModel.anatomy.security;
+        if (secForEx) {
+            const assess = (secForEx.boundaryAssessments || []).find(function (a) { return a.exchangeId === ex.id; });
+            if (assess) {
+                const stMeta = M.SECURITY_STATUS_META[assess.status] || M.SECURITY_STATUS_META.partial;
+                const sCol = dark ? stMeta.colorDark : stMeta.colorLight;
+                const secCard = mkEl('div', 'organism-diff-card');
+                secCard.style.borderLeftColor = sCol;
+                const sTop = mkEl('div', 'organism-hit-top');
+                sTop.append(mkEl('span', 'organism-hit-title', '🛡 Boundary Protection'));
+                const sB = mkEl('span', 'organism-mini-badge', stMeta.icon + ' ' + stMeta.label);
+                sB.style.borderColor = sCol;
+                sB.style.color = sCol;
+                sTop.append(sB);
+                secCard.append(sTop);
+                if (assess.gapSummary) {
+                    secCard.append(mkEl('div', 'organism-sec-gap-line', assess.gapSummary));
+                } else {
+                    secCard.append(mkEl('div', 'organism-hit-sub', 'Protected by ' + (assess.controlIds || []).length + ' verified security control(s).'));
+                }
+                secCard.append(mkButton('Inspect Boundary Shield', function () {
+                    selectAndInspect({ kind: 'securityBoundary', id: assess.exchangeId, item: assess }, { focusCamera: true });
+                }, 'arch-btn organism-btn-xs'));
+                inspectorBody.append(secCard);
+            }
+        }
+
         // Connected Internal Modules
         if (connected.length) {
             const sec = mkSection('Connected Modules', connected.length, true);
@@ -2844,6 +3106,27 @@
         }
         inspectorBody.append(profileCard);
 
+        // Active Shell Interfaces on this Module (DEC-021)
+        const modPorts = M.collectUnitInterfaces(visibleModel, visibleIdx, 'module', mod.id, dark);
+        if (modPorts.length) {
+            const mpSec = mkSection('◎ Active Shell Interfaces', modPorts.length, true);
+            const mpList = mkEl('div', 'organism-card-list');
+            modPorts.forEach(function (port) {
+                const btn = mkButton('', function () {
+                    selectAndInspect({ kind: 'shellInterface', id: port.id, item: port }, { focusCamera: shellMode === 'inside' });
+                }, 'organism-hotspot-row');
+                btn.style.borderLeftColor = port.color;
+                const top = mkEl('div', 'organism-hit-top');
+                top.append(mkEl('span', 'organism-hit-title', port.title));
+                const sm = M.SECURITY_STATUS_META[port.securityStatus];
+                top.append(mkEl('span', 'organism-mini-badge', sm ? (sm.icon + ' ' + port.protocolLabel) : port.protocolLabel));
+                btn.append(top, mkEl('div', 'organism-hit-sub', port.subtitle));
+                mpList.append(btn);
+            });
+            mpSec.body.append(mpList);
+            inspectorBody.append(mpSec.details);
+        }
+
         // Security Controls & Boundary Protection Summary on this module (DEC-019)
         const modSec = M.securityControlsForModule(visibleModel, mod.id);
         if (modSec.controls.length || modSec.assessments.some(function (a) { return a.status !== 'protected'; })) {
@@ -3075,19 +3358,29 @@
                     fileList.append(mkEl('p', 'arch-muted organism-tip', 'No files match "' + moduleFileFilter + '".'));
                     return;
                 }
+                const diffStateForFiles = currentState() && currentState().revisionDiff;
+                const diffIdxForFiles = diffStateForFiles ? M.indexRevisionDiff(diffStateForFiles) : null;
                 filtered.slice(0, 60).forEach(function (file) {
+                    const fDiff = diffIdxForFiles ? (diffIdxForFiles.byFileId.get(file.id) || diffIdxForFiles.byFilePath.get(file.filePath)) : null;
+                    if (diffStateForFiles && diffChangedOnly && (!fDiff || fDiff.status === 'unchanged')) return;
                     const fileFns = visibleIdx.functionsByFile.get(file.id) || [];
                     const lp = M.languagePalette(file.language, dark);
                     const row = mkEl('div', 'organism-file-card');
-                    row.style.borderLeftColor = lp.membrane;
+                    const diffMetaF = fDiff && fDiff.status !== 'unchanged' ? M.DIFF_STATUS_META[fDiff.status] : null;
+                    row.style.borderLeftColor = diffMetaF ? (dark ? diffMetaF.colorDark : diffMetaF.colorLight) : lp.membrane;
                     const top = mkEl('div', 'organism-item-row');
-                    const selBtn = mkButton(file.name, function () {
+                    const selBtn = mkButton((diffMetaF ? (diffMetaF.icon + ' ') : '') + file.name, function () {
                         selectAndInspect({ kind: 'file', id: file.id, item: file }, { focusCamera: true });
                     }, 'arch-link organism-file-name');
+                    const btnTools = mkEl('div', 'organism-inline-tools');
+                    const diveBtn = mkButton('◎ Inside', function () {
+                        enterDrillLevel('file', { moduleId: mod.id, fileId: file.id });
+                    }, 'arch-btn organism-btn-xs', 'Drill inside this file to inspect its functions & interfaces');
                     const openBtn = mkButton('Open', function () {
                         openSource(file.filePath, file.sourceLocation && file.sourceLocation.line, file.sourceLocation && file.sourceLocation.endLine, snapId);
                     }, 'arch-btn organism-btn-xs');
-                    top.append(selBtn, openBtn);
+                    btnTools.append(diveBtn, openBtn);
+                    top.append(selBtn, btnTools);
 
                     const meta = mkEl('div', 'organism-hit-sub',
                         lp.label + ' · ' + (file.loc || 0) + ' LOC' +
@@ -3176,20 +3469,77 @@
         ]));
 
         const actions = mkEl('div', 'organism-action-row');
-        actions.append(mkButton('Open Source File', function () {
+        const isInsideThisFile = shellMode === 'inside' && drillLevel === 'file' && insideFileId === file.id;
+        actions.append(mkButton(isInsideThisFile ? '↑ Up to Module' : '◎ Enter File', function () {
+            if (isInsideThisFile && parentMod) enterDrillLevel('module', { moduleId: parentMod.id });
+            else enterDrillLevel('file', { moduleId: file.moduleId, fileId: file.id });
+        }, 'arch-btn ' + (isInsideThisFile ? 'on' : 'organism-primary-btn'), 'Dive inside this file to inspect all functions and file interfaces in 3D'));
+        actions.append(mkButton('Open Source ↗', function () {
             openSource(file.filePath, (file.sourceLocation && file.sourceLocation.line) || 1, file.sourceLocation && file.sourceLocation.endLine, snapId);
-        }, 'arch-btn organism-primary-btn'));
-        actions.append(mkButton('⌖ Center', function () {
-            if (sceneApi && sceneApi.focusFile) sceneApi.focusFile(file.id);
         }, 'arch-btn'));
-        if (parentMod) {
-            const insideParent = shellMode === 'inside' && insideModuleId === parentMod.id;
-            actions.append(mkButton(insideParent ? '✕ Exit Inside' : ('◎ Inside ' + parentMod.name), function () {
-                if (insideParent) setShellMode('shell', { fitAfterExit: true });
-                else setShellMode('inside', { moduleId: parentMod.id, openInspector: true });
-            }, 'arch-btn' + (insideParent ? ' on' : '')));
-        }
+        actions.append(mkButton('⌖ Center', function () {
+            if (isInsideThisFile && sceneApi && sceneApi.focusDrillTarget) sceneApi.focusDrillTarget();
+            else if (sceneApi && sceneApi.focusFile) sceneApi.focusFile(file.id);
+        }, 'arch-btn'));
         inspectorBody.append(actions);
+
+        // File Revision Diff summary (Green added / Yellow modified / Red removed functions, DEC-021)
+        const stFileDiff = currentState();
+        const activeFileDiffObj = stFileDiff && stFileDiff.revisionDiff;
+        if (activeFileDiffObj) {
+            const dIdx = M.indexRevisionDiff(activeFileDiffObj);
+            const fDiff = dIdx.byFileId.get(file.id) || dIdx.byFilePath.get(file.filePath);
+            if (fDiff) {
+                const dm = M.DIFF_STATUS_META[fDiff.status] || M.DIFF_STATUS_META.unchanged;
+                const dCol = dark ? dm.colorDark : dm.colorLight;
+                const fCard = mkEl('div', 'organism-diff-card');
+                fCard.style.borderLeftColor = dCol;
+                const fHead = mkEl('div', 'organism-hit-top');
+                fHead.append(mkEl('span', 'organism-hit-title', '⇄ File vs ' + activeFileDiffObj.baseLabel));
+                const fBadge = mkEl('span', 'organism-mini-badge', dm.icon + ' ' + dm.label + (fDiff.locDelta ? (' · ' + (fDiff.locDelta > 0 ? '+' : '') + fDiff.locDelta + ' LOC') : ''));
+                fBadge.style.borderColor = dCol;
+                fBadge.style.color = dCol;
+                fHead.append(fBadge);
+                fCard.append(fHead);
+                const changedFns = (fDiff.functions || []).filter(function (x) { return x.status !== 'unchanged'; });
+                if (changedFns.length) {
+                    const fnL = mkEl('div', 'organism-diff-file-list');
+                    changedFns.forEach(function (fd) {
+                        const fdm = M.DIFF_STATUS_META[fd.status] || M.DIFF_STATUS_META.modified;
+                        const row = mkButton(fdm.icon + ' ƒ ' + (fd.qualifiedName || fd.name) + (fd.lineAfter ? (' :' + fd.lineAfter) : ''), function () {
+                            if (fd.status === 'removed') {
+                                openSource(file.filePath, fd.lineBefore || 1, undefined, 'commit:' + activeFileDiffObj.baseRevision);
+                            } else {
+                                openSource(file.filePath, fd.lineAfter || 1, undefined, snapId);
+                            }
+                        }, 'arch-link organism-diff-file-btn is-' + fd.status);
+                        fnL.append(row);
+                    });
+                    fCard.append(fnL);
+                }
+                inspectorBody.append(fCard);
+            }
+        }
+
+        // Active File Shell Interfaces (DEC-021)
+        const filePorts = M.collectUnitInterfaces(visibleModel, visibleIdx, 'file', file.id, dark);
+        if (filePorts.length) {
+            const pSec = mkSection('◎ File Shell Interfaces', filePorts.length, true);
+            const pList = mkEl('div', 'organism-card-list');
+            filePorts.forEach(function (port) {
+                const btn = mkButton('', function () {
+                    selectAndInspect({ kind: 'shellInterface', id: port.id, item: port }, { focusCamera: true });
+                }, 'organism-hotspot-row');
+                btn.style.borderLeftColor = port.color;
+                const top = mkEl('div', 'organism-hit-top');
+                top.append(mkEl('span', 'organism-hit-title', port.title));
+                top.append(mkEl('span', 'organism-mini-badge', port.protocolLabel));
+                btn.append(top, mkEl('div', 'organism-hit-sub', port.subtitle));
+                pList.append(btn);
+            });
+            pSec.body.append(pList);
+            inspectorBody.append(pSec.details);
+        }
 
         if (fns.length) {
             const sec = mkSection('Functions in File', fns.length, true);
@@ -3209,10 +3559,15 @@
                     const selBtn = mkButton((fn.isEntryPoint ? '◎ ' : '') + fn.name + (line ? ' :' + line : ''), function () {
                         selectAndInspect({ kind: 'function', id: fn.id, item: fn }, { focusCamera: false });
                     }, 'arch-link');
+                    const btnTools = mkEl('div', 'organism-inline-tools');
+                    const diveFnBtn = mkButton('◎ Focus', function () {
+                        enterDrillLevel('function', { moduleId: file.moduleId, fileId: file.id, functionId: fn.id });
+                    }, 'arch-btn organism-btn-xs', 'Drill down to focus this function inside the file');
                     const openBtn = mkButton('Open', function () {
                         openSource(fn.filePath, line, fn.sourceLocation && fn.sourceLocation.endLine, snapId);
                     }, 'arch-btn organism-btn-xs');
-                    row.append(selBtn, openBtn);
+                    btnTools.append(diveFnBtn, openBtn);
+                    row.append(selBtn, btnTools);
                     sec.body.append(row);
                 });
             });
@@ -3282,20 +3637,47 @@
         if (fn.isEntryPoint) inspectorBody.append(factRow('Entry point', 'Yes'));
 
         const actions = mkEl('div', 'organism-action-row');
-        actions.append(mkButton('Open at Line ' + (line || 1), function () {
+        actions.append(mkButton('Open Code at Line ' + (line || 1) + ' ↗', function () {
             openSource(fn.filePath, line || 1, endLine, snapId);
         }, 'arch-btn organism-primary-btn'));
+        const isFocusedHere = shellMode === 'inside' && drillLevel === 'function' && insideFunctionId === fn.id;
+        actions.append(mkButton(isFocusedHere ? '↑ Up to File' : '◎ Focus Function', function () {
+            if (isFocusedHere && parentFile) enterDrillLevel('file', { moduleId: parentFile.moduleId, fileId: parentFile.id });
+            else if (parentFile) enterDrillLevel('function', { moduleId: parentFile.moduleId, fileId: parentFile.id, functionId: fn.id });
+        }, 'arch-btn' + (isFocusedHere ? ' on' : '')));
         if (parentMod) {
-            const insideParent = shellMode === 'inside' && insideModuleId === parentMod.id;
-            actions.append(mkButton(insideParent ? '✕ Exit Inside' : ('◎ Inside ' + parentMod.name), function () {
-                if (insideParent) setShellMode('shell', { fitAfterExit: true });
-                else setShellMode('inside', { moduleId: parentMod.id, openInspector: true });
-            }, 'arch-btn' + (insideParent ? ' on' : '')));
             actions.append(mkButton('Inspect Module', function () {
                 selectAndInspect({ kind: 'module', id: parentMod.id, item: parentMod }, { focusCamera: true });
             }, 'arch-btn'));
         }
         inspectorBody.append(actions);
+
+        // Function Revision Diff card when comparing revisions (DEC-021)
+        const stFnDiff = currentState();
+        const activeFnDiff = stFnDiff && stFnDiff.revisionDiff;
+        if (activeFnDiff) {
+            const dIdx = M.indexRevisionDiff(activeFnDiff);
+            const fnDiff = dIdx.byFunctionId.get(fn.id);
+            if (fnDiff && fnDiff.status !== 'unchanged') {
+                const dm = M.DIFF_STATUS_META[fnDiff.status];
+                const col = dark ? dm.colorDark : dm.colorLight;
+                const card = mkEl('div', 'organism-diff-card');
+                card.style.borderLeftColor = col;
+                const top = mkEl('div', 'organism-hit-top');
+                top.append(mkEl('span', 'organism-hit-title', '⇄ vs ' + activeFnDiff.baseLabel));
+                const b = mkEl('span', 'organism-mini-badge', dm.icon + ' ' + dm.label + (fnDiff.locDelta ? (' · ' + (fnDiff.locDelta > 0 ? '+' : '') + fnDiff.locDelta + 'L') : ''));
+                b.style.borderColor = col;
+                b.style.color = col;
+                top.append(b);
+                card.append(top);
+                if (fnDiff.lineBefore) {
+                    card.append(mkButton('Compare with Base Version (Line ' + fnDiff.lineBefore + ') ↗', function () {
+                        openSource(fn.filePath, fnDiff.lineBefore, undefined, 'commit:' + activeFnDiff.baseRevision);
+                    }, 'arch-link organism-diff-file-btn'));
+                }
+                inspectorBody.append(card);
+            }
+        }
     }
 
     /**
@@ -3868,6 +4250,7 @@
             inspectorBody.append(flowBox);
         }
 
+        appendChannelSecurityAndInterfaces(vessel, kind, snapId);
         const evidence = vessel.evidence || [];
         const sec = mkSection('Raw Evidence Lines', evidence.length, kind !== 'vessel');
         if (!evidence.length) {
@@ -4100,10 +4483,9 @@
         hero.append(mkEl('p', 'organism-hero-summary', diff.summary || 'Comparing architectural changes between revisions.'));
 
         const actRow = mkEl('div', 'organism-action-row');
-        actRow.append(mkButton(diffChangedOnly ? '◉ Changed Only' : '◯ Changed Only', function () {
+        actRow.append(mkButton(diffChangedOnly ? '◉ Changes Only' : '◯ Changes Only', function () {
             diffChangedOnlyBtn.click();
-            renderInspector();
-        }, 'arch-btn' + (diffChangedOnly ? ' on' : ''), 'Toggle hiding unchanged modules in 3D'));
+        }, 'arch-btn' + (diffChangedOnly ? ' on' : ''), 'Show ONLY added (green), modified (yellow), and removed (red) changes'));
         actRow.append(mkButton('✕ Exit Compare', function () {
             exitDiffBtn.click();
         }, 'arch-btn', 'Return to single-version view'));
@@ -4164,7 +4546,10 @@
             const sec = mkSection(title, items.length, true);
             const list = mkEl('div', 'organism-card-list');
             items.forEach(function (m) {
-                const btn = mkButton('', function () {
+                const card = mkEl('div', 'organism-conn-card');
+                card.style.borderLeftColor = col;
+                const top = mkEl('div', 'organism-hit-top');
+                const titleBtn = mkButton(dm.icon + ' ' + m.name, function () {
                     if (kind === 'removed') {
                         selectAndInspect({ kind: 'removedModule', id: m.moduleId, item: m }, { focusCamera: false });
                         if (sceneApi && typeof sceneApi.focusRemovedModule === 'function') {
@@ -4174,21 +4559,25 @@
                         const modObj = visibleIdx.modulesById.get(m.moduleId);
                         selectAndInspect({ kind: 'module', id: modObj.id, item: modObj }, { focusCamera: true });
                     }
-                }, 'organism-hotspot-row');
-                btn.style.borderLeftColor = col;
-                const top = mkEl('div', 'organism-hit-top');
-                top.append(mkEl('span', 'organism-hit-title', dm.icon + ' ' + m.name));
+                }, 'organism-conn-peer');
+                const rightBox = mkEl('div', 'organism-inline-tools');
                 const dTxt = m.locDelta > 0 ? ('+' + m.locDelta + 'L') : (m.locDelta + 'L');
                 const badge = mkEl('span', 'organism-mini-badge', dTxt);
                 badge.style.borderColor = col;
                 badge.style.color = col;
-                top.append(badge);
+                rightBox.append(badge);
+                if (kind !== 'removed' && visibleIdx && visibleIdx.modulesById.has(m.moduleId)) {
+                    rightBox.append(mkButton('◎ Inside', function () {
+                        enterDrillLevel('module', { moduleId: m.moduleId });
+                    }, 'arch-btn organism-btn-xs', 'Dive inside this changed module to see added/modified/removed files'));
+                }
+                top.append(titleBtn, rightBox);
                 const subParts = [m.modulePath];
                 if ((m.addedFiles || []).length) subParts.push('+' + m.addedFiles.length + 'f');
                 if ((m.modifiedFiles || []).length) subParts.push('~' + m.modifiedFiles.length + 'f');
                 if ((m.removedFiles || []).length) subParts.push('−' + m.removedFiles.length + 'f');
-                btn.append(top, mkEl('div', 'organism-hit-sub', subParts.join(' · ')));
-                list.append(btn);
+                card.append(top, mkEl('div', 'organism-hit-sub', subParts.join(' · ')));
+                list.append(card);
             });
             sec.body.append(list);
             inspectorBody.append(sec.details);
@@ -4303,6 +4692,291 @@
     }
 
     /**
+     * Append Security Protection Posture + Clickable Related Interfaces cards to EVERY selected channel (DEC-021).
+     * @param {any} vessel
+     * @param {'vessel'|'fileDependency'} kind
+     * @param {string|null} snapId
+     */
+    function appendChannelSecurityAndInterfaces(vessel, kind, snapId) {
+        const dark = isDark();
+        const analysis = M.analyzeChannelSecurityAndInterfaces(vessel, kind, visibleModel, visibleIdx, dark);
+        const stColor = analysis.securityStatus === 'protected'
+            ? (dark ? '#22e58b' : '#0a8754')
+            : (analysis.securityStatus === 'exposed'
+                ? (dark ? '#ff4769' : '#c4183c')
+                : (analysis.securityStatus === 'partial' ? (dark ? '#ffd23f' : '#b87a00') : (dark ? '#7a95b3' : '#577394')));
+
+        // 1. Security Protection Card
+        const secCard = mkEl('div', 'organism-diff-card');
+        secCard.style.borderLeftColor = stColor;
+        const sHead = mkEl('div', 'organism-hit-top');
+        sHead.append(mkEl('span', 'organism-hit-title', '🛡 Channel Security'));
+        const sBadge = mkEl('span', 'organism-mini-badge', analysis.securityLabel);
+        sBadge.style.borderColor = stColor;
+        sBadge.style.color = stColor;
+        sHead.append(sBadge);
+        secCard.append(sHead, mkEl('div', 'organism-hit-sub', analysis.securitySummary));
+        if (analysis.gapSummary) {
+            secCard.append(mkEl('div', 'organism-sec-gap-line', analysis.gapSummary));
+        }
+        if (analysis.controls.length) {
+            const ctrlRow = mkEl('div', 'organism-diff-file-list');
+            analysis.controls.slice(0, 6).forEach(function (ctrl) {
+                const cMeta = M.SECURITY_CATEGORY_META[ctrl.category] || M.SECURITY_CATEGORY_META.perimeterIsolation;
+                const row = mkEl('div', 'organism-item-row');
+                row.append(mkButton(cMeta.icon + ' ' + ctrl.title, function () {
+                    selectAndInspect({ kind: 'securityControl', id: ctrl.id, item: ctrl }, { focusCamera: false });
+                }, 'arch-link'));
+                const ev0 = ctrl.evidence && ctrl.evidence[0];
+                if (ev0) {
+                    row.append(mkButton('Code ↗', function () {
+                        openSource(ev0.filePath, ev0.line || 1, undefined, snapId);
+                    }, 'arch-btn organism-btn-xs'));
+                }
+                ctrlRow.append(row);
+            });
+            secCard.append(ctrlRow);
+        }
+        inspectorBody.append(secCard);
+
+        // 2. Related Interfaces (External I/O & Entry Points) with direct Jump + Open Source buttons!
+        if (analysis.interfaces.length) {
+            const ifSec = mkSection('◎ Related Interfaces', analysis.interfaces.length, true);
+            const ifList = mkEl('div', 'organism-card-list');
+            analysis.interfaces.forEach(function (iface) {
+                const card = mkEl('div', 'organism-conn-card');
+                card.style.borderLeftColor = iface.color;
+                const top = mkEl('div', 'organism-hit-top');
+                top.append(mkButton(iface.title, function () {
+                    selectAndInspect({ kind: iface.kind, id: iface.id, item: iface.item }, {
+                        focusCamera: true,
+                        stimulate: iface.kind === 'externalExchange'
+                    });
+                }, 'organism-conn-peer', 'Jump to this interface in 3D and open its Inspector'));
+                const btnBox = mkEl('div', 'organism-inline-tools');
+                btnBox.append(mkButton('Inspect', function () {
+                    selectAndInspect({ kind: iface.kind, id: iface.id, item: iface.item }, { focusCamera: true });
+                }, 'arch-btn organism-btn-xs'));
+                if (iface.sourcePath) {
+                    btnBox.append(mkButton('Open ↗', function () {
+                        openSource(iface.sourcePath, iface.line || 1, undefined, snapId);
+                    }, 'arch-btn organism-btn-xs'));
+                }
+                top.append(btnBox);
+                card.append(top, mkEl('div', 'organism-hit-sub', iface.subtitle + ' · via ' + iface.viaModule));
+                if (iface.securityStatus) {
+                    const sm = M.SECURITY_STATUS_META[iface.securityStatus];
+                    if (sm) {
+                        const sb = mkEl('span', 'organism-mini-badge', sm.icon + ' ' + sm.label);
+                        const sc = dark ? sm.colorDark : sm.colorLight;
+                        sb.style.borderColor = sc;
+                        sb.style.color = sc;
+                        card.append(sb);
+                    }
+                }
+                ifList.append(card);
+            });
+            ifSec.body.append(ifList);
+            inspectorBody.append(ifSec.details);
+        }
+    }
+
+    /**
+     * Dedicated Interface Inspector shown when selecting any Interface Port on the Shell Outline (DEC-021):
+     * explains what the interface is, why it exists, how it is protected (Security), and links directly to its code & channel.
+     * @param {any} port
+     * @param {string|null} snapId
+     */
+    function renderShellInterfaceInspector(port, snapId) {
+        if (!port || !visibleIdx) return;
+        const dark = isDark();
+        const kindLabels = {
+            externalBoundary: 'External Boundary Interface',
+            entryPoint: 'Public Entry Interface',
+            moduleChannel: 'Inter-Module Protocol Interface',
+            fileChannel: 'File Contract Interface'
+        };
+
+        const hero = mkEl('div', 'organism-hero-card');
+        hero.style.borderLeftColor = port.color;
+        const head = mkEl('div', 'organism-sel-head');
+        const pill = mkEl('span', 'organism-kind-pill', '◎ ' + (kindLabels[port.portKind] || 'Shell Interface'));
+        pill.style.borderColor = port.color;
+        pill.style.color = port.color;
+        head.append(pill, mkEl('span', 'organism-mini-badge', port.protocolLabel || 'Interface'));
+        hero.append(head);
+        hero.append(mkEl('h4', '', port.title));
+        hero.append(mkEl('p', 'organism-hero-summary', port.reason || port.subtitle));
+        inspectorBody.append(hero);
+
+        const formatCard = mkEl('div', 'organism-format-box');
+        formatCard.style.borderColor = port.color;
+        formatCard.append(mkEl('span', 'organism-format-label', 'Interface Contract / Data Format'));
+        formatCard.append(mkEl('code', 'organism-format-value', port.dataFormat || port.protocolLabel || 'Direct Call'));
+        formatCard.append(mkEl('div', 'organism-hit-sub', port.subtitle || ''));
+        inspectorBody.append(formatCard);
+
+        const actions = mkEl('div', 'organism-action-row');
+        if (port.sourcePath) {
+            actions.append(mkButton('Open Interface Code ↗', function () {
+                openSource(port.sourcePath, port.line || 1, undefined, snapId);
+            }, 'arch-btn organism-primary-btn'));
+        }
+        if (port.relatedExchangeId && visibleModel && visibleModel.anatomy) {
+            const ex = (visibleModel.anatomy.externalExchanges || []).find(function (e) { return e.id === port.relatedExchangeId; });
+            if (ex) {
+                actions.append(mkButton('Go to External I/O', function () {
+                    selectAndInspect({ kind: 'externalExchange', id: ex.id, item: ex }, { focusCamera: true, stimulate: true });
+                }, 'arch-btn'));
+            }
+        }
+        if (port.relatedVesselId) {
+            const vKind = port.relatedVesselKind || 'vessel';
+            const vObj = vKind === 'fileDependency'
+                ? visibleIdx.fileDepsById.get(port.relatedVesselId)
+                : visibleIdx.vesselsById.get(port.relatedVesselId);
+            if (vObj) {
+                actions.append(mkButton('Inspect Channel', function () {
+                    selectAndInspect({ kind: vKind, id: vObj.id, item: vObj }, { focusCamera: true });
+                }, 'arch-btn'));
+            }
+        }
+        if (port.peerModuleId && visibleIdx.modulesById.has(port.peerModuleId)) {
+            const peerMod = visibleIdx.modulesById.get(port.peerModuleId);
+            actions.append(mkButton('◎ Enter ' + peerMod.name, function () {
+                enterDrillLevel('module', { moduleId: peerMod.id });
+            }, 'arch-btn'));
+        } else if (port.portKind === 'fileChannel' && port.fileId && visibleIdx.filesById.has(port.fileId)) {
+            const peerFile = visibleIdx.filesById.get(port.fileId);
+            actions.append(mkButton('◎ Enter ' + peerFile.name, function () {
+                enterDrillLevel('file', { moduleId: peerFile.moduleId, fileId: peerFile.id });
+            }, 'arch-btn'));
+        }
+        inspectorBody.append(actions);
+
+        // Security Protection Card on this Shell Interface
+        const secMeta = M.SECURITY_STATUS_META[port.securityStatus] || null;
+        const secCol = secMeta ? (dark ? secMeta.colorDark : secMeta.colorLight) : (dark ? '#7a95b3' : '#577394');
+        const secCard = mkEl('div', 'organism-diff-card');
+        secCard.style.borderLeftColor = secCol;
+        const sHead = mkEl('div', 'organism-hit-top');
+        sHead.append(mkEl('span', 'organism-hit-title', '🛡 Security Protection'));
+        const sBadge = mkEl('span', 'organism-mini-badge', secMeta ? (secMeta.icon + ' ' + secMeta.label) : 'Internal');
+        sBadge.style.borderColor = secCol;
+        sBadge.style.color = secCol;
+        sHead.append(sBadge);
+        secCard.append(sHead);
+        if (port.gapSummary) {
+            secCard.append(mkEl('div', 'organism-sec-gap-line', port.gapSummary));
+        } else if ((port.securityControls || []).length) {
+            secCard.append(mkEl('div', 'organism-hit-sub', 'Guarded by ' + port.securityControls.length + ' verified security control(s).'));
+        } else {
+            secCard.append(mkEl('div', 'organism-hit-sub', 'Operates inside the local application trust boundary.'));
+        }
+        if ((port.securityControls || []).length) {
+            const cList = mkEl('div', 'organism-diff-file-list');
+            port.securityControls.forEach(function (ctrl) {
+                const cMeta = M.SECURITY_CATEGORY_META[ctrl.category] || M.SECURITY_CATEGORY_META.perimeterIsolation;
+                cList.append(mkButton(cMeta.icon + ' ' + ctrl.title + ' (' + ctrl.threatMitigated + ')', function () {
+                    selectAndInspect({ kind: 'securityControl', id: ctrl.id, item: ctrl }, { focusCamera: false });
+                }, 'arch-link organism-diff-file-btn'));
+            });
+            secCard.append(cList);
+        }
+        inspectorBody.append(secCard);
+
+        const evs = port.evidence || [];
+        if (evs.length) {
+            const evSec = mkSection('Source Evidence', evs.length, true);
+            evs.slice(0, 12).forEach(function (ev) {
+                const fp = ev.filePath || ev.sourceFilePath || '';
+                const ln = ev.line || 1;
+                const card = mkEl('div', 'organism-evidence-card');
+                card.append(mkButton(fp + ':' + ln, function () {
+                    openSource(fp, ln, undefined, snapId);
+                }, 'arch-link organism-evidence-link'));
+                if (ev.snippet) card.append(mkEl('code', 'organism-snippet', ev.snippet));
+                evSec.body.append(card);
+            });
+            inspectorBody.append(evSec.details);
+        }
+    }
+
+    /**
+     * Inspector for a removed red-ghost file inside a modified module during Revision Diff (DEC-021).
+     * @param {any} fDiff
+     * @param {any} diff
+     */
+    function renderRemovedFileInspector(fDiff, diff) {
+        if (!fDiff) return;
+        const dark = isDark();
+        const colRem = dark ? M.DIFF_STATUS_META.removed.colorDark : M.DIFF_STATUS_META.removed.colorLight;
+        const baseSnapId = diff && diff.baseRevision ? ('commit:' + diff.baseRevision) : '';
+
+        const hero = mkEl('div', 'organism-hero-card');
+        hero.style.borderLeftColor = colRem;
+        const head = mkEl('div', 'organism-sel-head');
+        const pill = mkEl('span', 'organism-kind-pill', '− Removed File');
+        pill.style.borderColor = colRem;
+        pill.style.color = colRem;
+        head.append(pill);
+        if (diff && diff.baseLabel) head.append(mkEl('span', 'organism-mini-badge', 'Only in ' + diff.baseLabel));
+        hero.append(head);
+        hero.append(mkEl('h4', '', fDiff.name || fDiff.filePath));
+        hero.append(mkEl('div', 'arch-path', fDiff.filePath || ''));
+        hero.append(mkEl('p', 'organism-hero-summary', 'Deleted in ' + ((diff && diff.targetLabel) || 'target') + '. You cannot drill into removed code, but you can inspect its deleted functions or open the historical file from ' + ((diff && diff.baseLabel) || 'base') + '.'));
+        inspectorBody.append(hero);
+
+        inspectorBody.append(mkButton('Open Historical File from ' + ((diff && diff.baseLabel) || 'Base') + ' ↗', function () {
+            openSource(fDiff.filePath, 1, undefined, baseSnapId);
+        }, 'arch-btn organism-primary-btn'));
+
+        const fns = fDiff.functions || [];
+        if (fns.length) {
+            const sec = mkSection('Removed Functions', fns.length, true);
+            const list = mkEl('div', 'organism-card-list');
+            fns.forEach(function (fn) {
+                const row = mkButton('− ƒ ' + (fn.qualifiedName || fn.name) + (fn.lineBefore ? (' :' + fn.lineBefore) : ''), function () {
+                    openSource(fDiff.filePath, fn.lineBefore || 1, undefined, baseSnapId);
+                }, 'organism-hotspot-row');
+                row.style.borderLeftColor = colRem;
+                list.append(row);
+            });
+            sec.body.append(list);
+            inspectorBody.append(sec.details);
+        }
+    }
+
+    /**
+     * Inspector for a removed red-ghost function inside a modified file during Revision Diff (DEC-021).
+     * @param {any} fnDiff
+     * @param {any} diff
+     */
+    function renderRemovedFunctionInspector(fnDiff, diff) {
+        if (!fnDiff) return;
+        const dark = isDark();
+        const colRem = dark ? M.DIFF_STATUS_META.removed.colorDark : M.DIFF_STATUS_META.removed.colorLight;
+        const baseSnapId = diff && diff.baseRevision ? ('commit:' + diff.baseRevision) : '';
+
+        const hero = mkEl('div', 'organism-hero-card');
+        hero.style.borderLeftColor = colRem;
+        const head = mkEl('div', 'organism-sel-head');
+        const pill = mkEl('span', 'organism-kind-pill', '− Removed Function');
+        pill.style.borderColor = colRem;
+        pill.style.color = colRem;
+        head.append(pill);
+        hero.append(head);
+        hero.append(mkEl('h4', '', fnDiff.qualifiedName || fnDiff.name));
+        hero.append(mkEl('div', 'arch-path', (fnDiff.filePath || '') + (fnDiff.lineBefore ? (':' + fnDiff.lineBefore) : '')));
+        hero.append(mkEl('p', 'organism-hero-summary', 'Removed since ' + ((diff && diff.baseLabel) || 'base revision') + ' (−' + (fnDiff.locBefore || 0) + ' LOC).'));
+        inspectorBody.append(hero);
+
+        inspectorBody.append(mkButton('Open Historical Source from ' + ((diff && diff.baseLabel) || 'Base') + ' ↗', function () {
+            openSource(fnDiff.filePath, fnDiff.lineBefore || 1, undefined, baseSnapId);
+        }, 'arch-btn organism-primary-btn'));
+    }
+
+    /**
      * Build a labeled text input pair for accessible mapping forms.
      * @param {string} labelText
      * @param {string} placeholder
@@ -4363,8 +5037,18 @@
             else setShellMode('inside', { openInspector: true });
         } else if (ev.key === 'f' || ev.key === 'F') {
             sceneApi.fitCamera();
+        } else if (ev.key === 'Backspace') {
+            if (shellMode === 'inside') {
+                ev.preventDefault();
+                stepDrillUp();
+            }
+        } else if (ev.key === 'Enter') {
+            if (selection && (selection.kind === 'module' || selection.kind === 'file' || selection.kind === 'function')) {
+                ev.preventDefault();
+                drillIntoHit(selection);
+            }
         } else if (ev.key === 'Escape') {
-            if (shellMode === 'inside') setShellMode('shell', { fitAfterExit: true });
+            if (shellMode === 'inside') stepDrillUp();
             else if (shellMode === 'peel') setShellMode('shell');
             else if (neighborFocus) setNeighborFocus(null);
             else if (selection) {
@@ -4412,12 +5096,16 @@
         const baseRef = compareRevSelect.value;
         selectedCompareBaseRef = baseRef || '';
         if (!baseRef) {
-            diffChangedOnly = false;
-            diffChangedOnlyBtn.classList.remove('on');
-            diffChangedOnlyBtn.setAttribute('aria-pressed', 'false');
+            diffChangedOnly = true;
+            diffChangedOnlyBtn.classList.add('on');
+            diffChangedOnlyBtn.setAttribute('aria-pressed', 'true');
             A.post('organismCompareRevisions', { includeTestsAndDocs: includeTestsAndDocs });
             return;
         }
+        diffChangedOnly = true;
+        diffChangedOnlyBtn.classList.add('on');
+        diffChangedOnlyBtn.setAttribute('aria-pressed', 'true');
+        diffChangedOnlyBtn.textContent = '◉ Changes Only';
         const st = currentState() || {};
         const targetRef = isCurrentlyLive(st)
             ? 'live'
@@ -4479,8 +5167,11 @@
         selection = null;
         neighborFocus = null;
         shellMode = 'shell';
+        drillLevel = 'system';
         insideModuleId = null;
-        showSoloShell = false;
+        insideFileId = null;
+        insideFunctionId = null;
+        showSoloShell = true;
         searchQuery = '';
         searchInput.value = '';
         searchClearBtn.hidden = true;
@@ -4490,7 +5181,7 @@
         lastVitalStep = null;
         renderedModelKey = '';
         renderedDiffKey = '';
-        diffChangedOnly = false;
+        diffChangedOnly = true;
         selectedCompareBaseRef = '';
         diffBanner.hidden = true;
         restoredCameraSnapshotId = '';

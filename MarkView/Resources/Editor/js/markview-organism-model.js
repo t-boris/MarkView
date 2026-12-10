@@ -3586,22 +3586,28 @@
     }
 
     /**
-     * Architectural Revision Diff visual grammar (DEC-020).
+     * Architectural Revision Diff visual grammar (DEC-020, DEC-021).
+     * Distinct green (added), golden-yellow (modified), and crimson-red (removed) hues across module, file, and function levels.
      * @type {Record<string, { id: string, label: string, icon: string, colorDark: string, colorLight: string }>}
      */
     const DIFF_STATUS_META = {
-        added: { id: 'added', label: 'Added', icon: '+', colorDark: '#2ee89a', colorLight: '#0b8a57' },
-        modified: { id: 'modified', label: 'Modified', icon: '~', colorDark: '#f5b856', colorLight: '#c27b14' },
-        removed: { id: 'removed', label: 'Removed', icon: '−', colorDark: '#ff4d6d', colorLight: '#c4183c' },
+        added: { id: 'added', label: 'Added', icon: '+', colorDark: '#22e58b', colorLight: '#0a8754' },
+        modified: { id: 'modified', label: 'Modified', icon: '~', colorDark: '#ffd23f', colorLight: '#b87a00' },
+        removed: { id: 'removed', label: 'Removed', icon: '−', colorDark: '#ff4769', colorLight: '#c4183c' },
         unchanged: { id: 'unchanged', label: 'Unchanged', icon: '○', colorDark: '#7a95b3', colorLight: '#627d9c' }
     };
 
     /**
-     * Index an `OrganismRevisionDiff` payload for O(1) lookup in 3D rendering and Inspector cards (DEC-020).
+     * Index an `OrganismRevisionDiff` payload for O(1) lookup at module, file, function, channel, and external I/O levels (DEC-020, DEC-021).
      * @param {any} diff
      */
     function indexRevisionDiff(diff) {
         /** @type {Map<string, any>} */ const byModuleId = new Map();
+        /** @type {Map<string, any>} */ const byFileId = new Map();
+        /** @type {Map<string, any>} */ const byFilePath = new Map();
+        /** @type {Map<string, any[]>} */ const filesByModuleId = new Map();
+        /** @type {Map<string, any>} */ const byFunctionId = new Map();
+        /** @type {Map<string, any[]>} */ const functionsByFilePath = new Map();
         /** @type {Map<string, any>} */ const byVesselId = new Map();
         /** @type {Map<string, any>} */ const byExchangeId = new Map();
         /** @type {any[]} */ const addedModules = [];
@@ -3610,6 +3616,11 @@
         if (!diff) {
             return {
                 byModuleId: byModuleId,
+                byFileId: byFileId,
+                byFilePath: byFilePath,
+                filesByModuleId: filesByModuleId,
+                byFunctionId: byFunctionId,
+                functionsByFilePath: functionsByFilePath,
                 byVesselId: byVesselId,
                 byExchangeId: byExchangeId,
                 addedModules: addedModules,
@@ -3626,6 +3637,22 @@
             else if (m.status === 'modified') modifiedModules.push(m);
             else if (m.status === 'removed') removedModules.push(m);
         });
+        (diff.files || []).forEach(function (f) {
+            if (!f) return;
+            if (f.fileId) byFileId.set(f.fileId, f);
+            if (f.filePath) byFilePath.set(f.filePath, f);
+            if (f.moduleId) {
+                let arr = filesByModuleId.get(f.moduleId);
+                if (!arr) { arr = []; filesByModuleId.set(f.moduleId, arr); }
+                arr.push(f);
+            }
+            if (f.filePath) {
+                functionsByFilePath.set(f.filePath, f.functions || []);
+            }
+            (f.functions || []).forEach(function (fn) {
+                if (fn && fn.functionId) byFunctionId.set(fn.functionId, fn);
+            });
+        });
         (diff.channels || []).forEach(function (c) {
             if (c && c.vesselId) byVesselId.set(c.vesselId, c);
         });
@@ -3634,6 +3661,11 @@
         });
         return {
             byModuleId: byModuleId,
+            byFileId: byFileId,
+            byFilePath: byFilePath,
+            filesByModuleId: filesByModuleId,
+            byFunctionId: byFunctionId,
+            functionsByFilePath: functionsByFilePath,
             byVesselId: byVesselId,
             byExchangeId: byExchangeId,
             addedModules: addedModules,
@@ -3641,6 +3673,401 @@
             removedModules: removedModules,
             changedChannels: diff.channels || [],
             changedExchanges: diff.externalExchanges || []
+        };
+    }
+
+    /**
+     * Build ordered hierarchical navigation breadcrumbs for the active drill-down state (DEC-021).
+     * @param {{ level: string, moduleId?: string|null, fileId?: string|null, functionId?: string|null }|null} drill
+     * @param {any} model
+     * @param {any} idx
+     */
+    function buildDrillBreadcrumbs(drill, model, idx) {
+        /** @type {Array<{ level: 'system'|'module'|'file'|'function', id: string|null, label: string, icon: string, sub?: string }>} */
+        const crumbs = [{ level: 'system', id: null, label: 'System', icon: '🌐' }];
+        if (!drill || drill.level === 'system' || !model || !idx) return crumbs;
+
+        let mod = drill.moduleId ? idx.modulesById.get(drill.moduleId) : null;
+        let file = drill.fileId ? idx.filesById.get(drill.fileId) : null;
+        const fn = drill.functionId ? idx.functionsById.get(drill.functionId) : null;
+        if (fn && !file) file = idx.filesById.get(fn.fileId) || null;
+        if (file && !mod) mod = idx.modulesById.get(file.moduleId) || null;
+
+        if (mod) {
+            crumbs.push({ level: 'module', id: mod.id, label: mod.name, icon: '📦', sub: 'Module' });
+        }
+        if ((drill.level === 'file' || drill.level === 'function') && file) {
+            crumbs.push({ level: 'file', id: file.id, label: file.name, icon: '📄', sub: 'File' });
+        }
+        if (drill.level === 'function' && fn) {
+            crumbs.push({ level: 'function', id: fn.id, label: fn.qualifiedName || fn.name, icon: 'ƒ', sub: 'Function' });
+        }
+        return crumbs;
+    }
+
+    /**
+     * Collect all clickable Interfaces displayed on the Shell Outline when drilled into a Module, File, or Function (DEC-021).
+     * Combines External I/O Boundaries, Public Entry Points, and Runtime/File Communication Channels with their Security posture.
+     * @param {any} model
+     * @param {any} idx
+     * @param {'module'|'file'|'function'} scopeKind
+     * @param {string} scopeId
+     * @param {boolean=} isDark
+     */
+    function collectUnitInterfaces(model, idx, scopeKind, scopeId, isDark) {
+        if (!model || !idx || !scopeId) return [];
+        const dark = isDark !== false;
+        const anatomy = model.anatomy || null;
+        const sec = (anatomy && anatomy.security) || null;
+        const ctrlById = new Map();
+        ((sec && sec.controls) || []).forEach(function (c) { ctrlById.set(c.id, c); });
+        const assessByExId = new Map();
+        ((sec && sec.boundaryAssessments) || []).forEach(function (a) { assessByExId.set(a.exchangeId, a); });
+        const chMap = anatomyChannelMap(model);
+
+        let mod = null;
+        let file = null;
+        let fn = null;
+        if (scopeKind === 'module') {
+            mod = idx.modulesById.get(scopeId) || null;
+        } else if (scopeKind === 'file') {
+            file = idx.filesById.get(scopeId) || null;
+            mod = file ? idx.modulesById.get(file.moduleId) || null : null;
+        } else if (scopeKind === 'function') {
+            fn = idx.functionsById.get(scopeId) || null;
+            file = fn ? idx.filesById.get(fn.fileId) || null : null;
+            mod = file ? idx.modulesById.get(file.moduleId) || null : null;
+        }
+        if (!mod) return [];
+
+        const modSec = securityControlsForModule(model, mod.id);
+        const modCtrlIds = modSec.controls.map(function (c) { return c.id; });
+        /** @type {any[]} */
+        const ports = [];
+        /** @type {Set<string>} */
+        const seenIds = new Set();
+
+        // 1. External Boundary Interfaces touching this module (or citing this file)
+        ((anatomy && anatomy.externalExchanges) || []).forEach(function (ex) {
+            const connected = (ex.connectedModuleIds || []).indexOf(mod.id) >= 0;
+            if (!connected) return;
+            const fileEvidence = file ? (ex.evidence || []).filter(function (ev) { return ev.filePath === file.filePath; }) : [];
+            if (file && fileEvidence.length === 0 && ports.length >= 6) return;
+            const id = 'iface:ext:' + ex.id;
+            if (seenIds.has(id)) return;
+            seenIds.add(id);
+            const ps = protocolStyle(ex.transport, dark);
+            const assessment = assessByExId.get(ex.id) || null;
+            const guardCtrls = assessment
+                ? (assessment.controlIds || []).map(function (cid) { return ctrlById.get(cid); }).filter(Boolean)
+                : modSec.controls;
+            const firstEv = fileEvidence[0] || (ex.evidence && ex.evidence[0]) || null;
+            ports.push({
+                id: id,
+                portKind: 'externalBoundary',
+                title: ex.peerName,
+                subtitle: (ex.direction === 'inbound' ? '↘ Inbound' : (ex.direction === 'outbound' ? '↗ Outbound' : '⇄ Bidirectional')) +
+                    ' · ' + (ex.dataFormat || ps.label),
+                direction: ex.direction || 'bidirectional',
+                protocol: ps.id,
+                protocolLabel: ps.label,
+                dataFormat: ex.dataFormat || ps.label,
+                color: ps.color,
+                reason: ex.summary || ('External ' + (ex.direction || 'boundary') + ' interface connecting ' + mod.name + ' with ' + ex.peerName + '.'),
+                securityStatus: assessment ? assessment.status : (guardCtrls.length ? 'protected' : 'partial'),
+                securityControls: guardCtrls,
+                gapSummary: assessment ? assessment.gapSummary : null,
+                sourcePath: firstEv ? firstEv.filePath : null,
+                line: firstEv ? (firstEv.line || 1) : 1,
+                moduleId: mod.id,
+                fileId: file ? file.id : null,
+                relatedExchangeId: ex.id,
+                relatedVesselId: null,
+                relatedEntryPointId: null,
+                evidence: fileEvidence.length ? fileEvidence : (ex.evidence || [])
+            });
+        });
+
+        // 2. Public Entry Points on this module / file
+        (mod.entryPoints || []).forEach(function (ep) {
+            if (file && ep.filePath !== file.filePath) return;
+            if (fn && ep.functionId && ep.functionId !== fn.id && ep.name !== fn.qualifiedName && ep.name !== fn.name) return;
+            const id = 'iface:ep:' + ep.id;
+            if (seenIds.has(id)) return;
+            seenIds.add(id);
+            ports.push({
+                id: id,
+                portKind: 'entryPoint',
+                title: ep.name,
+                subtitle: '◎ Entry Interface · ' + (ep.kind || 'entry'),
+                direction: 'inbound',
+                protocol: 'inProcess',
+                protocolLabel: 'Entry Point',
+                dataFormat: ep.kind || 'callable entry',
+                color: dark ? '#5efce8' : '#0b8f82',
+                reason: 'Exposed entry point into ' + (file ? file.name : mod.name) + ' where execution or user/request workflows begin.',
+                securityStatus: modCtrlIds.length ? 'protected' : 'internal',
+                securityControls: modSec.controls,
+                gapSummary: null,
+                sourcePath: ep.filePath,
+                line: ep.line || 1,
+                moduleId: mod.id,
+                fileId: file ? file.id : null,
+                relatedExchangeId: null,
+                relatedVesselId: null,
+                relatedEntryPointId: ep.id,
+                evidence: [{ filePath: ep.filePath, line: ep.line || 1, snippet: ep.name }]
+            });
+        });
+
+        // 3. File-level or Module-level Communication Channel Ports
+        if (file) {
+            const fDeps = (model.fileDependencies || []).filter(function (d) {
+                return d.sourceFileId === file.id || d.targetFileId === file.id;
+            });
+            fDeps.slice(0, 10).forEach(function (dep) {
+                const isOut = dep.sourceFileId === file.id;
+                const peerFile = idx.filesById.get(isOut ? dep.targetFileId : dep.sourceFileId);
+                if (!peerFile) return;
+                const id = 'iface:fdep:' + dep.id;
+                if (seenIds.has(id)) return;
+                seenIds.add(id);
+                const firstEv = (dep.evidence && dep.evidence[0]) || null;
+                const peerModSec = securityControlsForModule(model, peerFile.moduleId);
+                const combinedCtrls = mergeControlsUnique(modSec.controls, peerModSec.controls);
+                ports.push({
+                    id: id,
+                    portKind: 'fileChannel',
+                    title: (isOut ? '→ ' : '← ') + peerFile.name,
+                    subtitle: (isOut ? 'Calls / uses ' : 'Called by ') + peerFile.name + ' (' + ((dep.evidence || []).length || 1) + ' refs)',
+                    direction: isOut ? 'outbound' : 'inbound',
+                    protocol: 'inProcess',
+                    protocolLabel: dep.confidence === 'inferred' ? 'Type / Call Ref' : 'Direct Import / Call',
+                    dataFormat: peerFile.language || 'source',
+                    color: isOut ? (dark ? '#ff9d47' : '#c9560a') : (dark ? '#38d9ff' : '#0c8ab8'),
+                    reason: isOut
+                        ? (file.name + ' depends on ' + peerFile.name + ' (' + peerFile.filePath + ') to delegate behavior or types.')
+                        : (peerFile.name + ' invokes or imports ' + file.name + ' as a module interface.'),
+                    securityStatus: combinedCtrls.length ? 'protected' : 'internal',
+                    securityControls: combinedCtrls,
+                    gapSummary: null,
+                    sourcePath: firstEv ? firstEv.sourceFilePath : peerFile.filePath,
+                    line: firstEv ? (firstEv.line || 1) : 1,
+                    moduleId: mod.id,
+                    fileId: peerFile.id,
+                    relatedExchangeId: null,
+                    relatedVesselId: dep.id,
+                    relatedVesselKind: 'fileDependency',
+                    relatedEntryPointId: null,
+                    evidence: dep.evidence || []
+                });
+            });
+        } else {
+            const vessels = (idx.vesselsByModule.get(mod.id) || []).slice().sort(function (a, b) {
+                const ca = classifyChannelInfo(a, resolveVesselChannel(a, model, chMap), dark);
+                const cb = classifyChannelInfo(b, resolveVesselChannel(b, model, chMap), dark);
+                if (ca.isStaticImport !== cb.isStaticImport) return ca.isStaticImport ? 1 : -1;
+                return (b.distinctLineCount || 0) - (a.distinctLineCount || 0);
+            });
+            vessels.slice(0, 10).forEach(function (v) {
+                const isOut = v.sourceModuleId === mod.id;
+                const peerMod = idx.modulesById.get(isOut ? v.targetModuleId : v.sourceModuleId);
+                if (!peerMod) return;
+                const ch = resolveVesselChannel(v, model, chMap);
+                const chInfo = classifyChannelInfo(v, ch, dark);
+                const id = 'iface:vessel:' + v.id;
+                if (seenIds.has(id)) return;
+                seenIds.add(id);
+                const chanSec = analyzeChannelSecurityAndInterfaces(v, 'vessel', model, idx, dark);
+                const firstEv = (v.evidence && v.evidence[0]) || null;
+                ports.push({
+                    id: id,
+                    portKind: 'moduleChannel',
+                    title: (isOut ? '→ ' : '← ') + peerMod.name,
+                    subtitle: chInfo.style.symbol + ' ' + chInfo.badgeLabel + (ch && ch.isBidirectional ? ' · ⇄' : ''),
+                    direction: (ch && ch.isBidirectional) ? 'bidirectional' : (isOut ? 'outbound' : 'inbound'),
+                    protocol: chInfo.protocol,
+                    protocolLabel: chInfo.badgeLabel,
+                    dataFormat: (ch && ch.payloadLabel) || chInfo.kindLabel,
+                    color: chInfo.style.color,
+                    reason: (isOut
+                        ? (mod.name + ' sends ' + chInfo.badgeLabel + ' traffic to ' + peerMod.name + '.')
+                        : (peerMod.name + ' connects into ' + mod.name + ' via ' + chInfo.badgeLabel + '.')) +
+                        ' ' + chanSec.securitySummary,
+                    securityStatus: chanSec.securityStatus,
+                    securityControls: chanSec.controls,
+                    gapSummary: chanSec.gapSummary,
+                    sourcePath: firstEv ? firstEv.sourceFilePath : null,
+                    line: firstEv ? (firstEv.line || 1) : 1,
+                    moduleId: mod.id,
+                    peerModuleId: peerMod.id,
+                    relatedExchangeId: null,
+                    relatedVesselId: v.id,
+                    relatedVesselKind: 'vessel',
+                    relatedEntryPointId: null,
+                    evidence: v.evidence || []
+                });
+            });
+        }
+
+        return ports.slice(0, 16);
+    }
+
+    /**
+     * Merge two security control lists without duplicates.
+     * @param {any[]} a
+     * @param {any[]} b
+     */
+    function mergeControlsUnique(a, b) {
+        /** @type {any[]} */ const out = [];
+        /** @type {Set<string>} */ const seen = new Set();
+        (a || []).concat(b || []).forEach(function (c) {
+            if (c && c.id && !seen.has(c.id)) {
+                seen.add(c.id);
+                out.push(c);
+            }
+        });
+        return out;
+    }
+
+    /**
+     * Analyze security protection posture and linked interfaces for ANY selected channel (`vessel` or `fileDependency`) (DEC-021).
+     * @param {any} vessel
+     * @param {'vessel'|'fileDependency'} kind
+     * @param {any} model
+     * @param {any} idx
+     * @param {boolean=} isDark
+     */
+    function analyzeChannelSecurityAndInterfaces(vessel, kind, model, idx, isDark) {
+        const dark = isDark !== false;
+        const empty = {
+            securityStatus: 'internal',
+            securityLabel: 'Internal Channel',
+            securitySummary: 'In-process internal dependency inside the application trust boundary.',
+            gapSummary: null,
+            controls: [],
+            boundaryAssessments: [],
+            interfaces: []
+        };
+        if (!vessel || !model || !idx) return empty;
+
+        let srcModId = vessel.sourceModuleId;
+        let dstModId = vessel.targetModuleId;
+        if (kind === 'fileDependency') {
+            const sf = idx.filesById.get(vessel.sourceFileId);
+            const df = idx.filesById.get(vessel.targetFileId);
+            srcModId = sf ? sf.moduleId : vessel.sourceModuleId;
+            dstModId = df ? df.moduleId : vessel.targetModuleId;
+        }
+        const srcMod = srcModId ? idx.modulesById.get(srcModId) : null;
+        const dstMod = dstModId ? idx.modulesById.get(dstModId) : null;
+        const ch = kind === 'vessel' ? resolveVesselChannel(vessel, model) : null;
+        const proto = ch ? ch.primaryProtocol : 'inProcess';
+
+        const srcSec = srcModId ? securityControlsForModule(model, srcModId) : { controls: [], assessments: [] };
+        const dstSec = dstModId && dstModId !== srcModId ? securityControlsForModule(model, dstModId) : { controls: [], assessments: [] };
+        const allControls = mergeControlsUnique(srcSec.controls, dstSec.controls);
+
+        /** @type {any[]} */ const allAssessments = [];
+        /** @type {Set<string>} */ const seenAssess = new Set();
+        (srcSec.assessments || []).concat(dstSec.assessments || []).forEach(function (a) {
+            if (a && a.exchangeId && !seenAssess.has(a.exchangeId)) {
+                seenAssess.add(a.exchangeId);
+                allAssessments.push(a);
+            }
+        });
+
+        const hasExposed = allAssessments.some(function (a) { return a.status === 'exposed'; });
+        const hasPartial = allAssessments.some(function (a) { return a.status === 'partial'; });
+        const crossesTrust = proto === 'bridge' || proto === 'httpRpc' || proto === 'grpc' || proto === 'ipcQueue' || proto === 'storage';
+
+        let securityStatus = 'internal';
+        let securityLabel = 'Internal Trust Boundary';
+        let securitySummary = 'Direct in-process call inside the local process boundary.';
+        let gapSummary = null;
+
+        if (allControls.length > 0 && !hasExposed) {
+            securityStatus = hasPartial && crossesTrust ? 'partial' : 'protected';
+            securityLabel = securityStatus === 'protected'
+                ? ('Protected · ' + allControls.length + (allControls.length === 1 ? ' guard' : ' guards'))
+                : ('Partial Protection · ' + allControls.length + ' guards');
+            securitySummary = 'Guarded by ' + allControls.slice(0, 3).map(function (c) { return c.title; }).join(', ') +
+                (allControls.length > 3 ? (' (+' + (allControls.length - 3) + ' more)') : '') + '.';
+        } else if (hasExposed) {
+            securityStatus = 'exposed';
+            securityLabel = 'Touches Exposed Boundary';
+            const expNames = allAssessments.filter(function (a) { return a.status === 'exposed'; }).map(function (a) { return a.peerName; });
+            securitySummary = 'Connected to unguarded external boundary: ' + expNames.join(', ') + '.';
+            const firstExp = allAssessments.find(function (a) { return a.status === 'exposed' && a.gapSummary; });
+            gapSummary = firstExp ? firstExp.gapSummary : 'Add input validation, authentication, or boundary checks on this path.';
+        } else if (crossesTrust) {
+            securityStatus = 'partial';
+            securityLabel = 'Cross-Boundary · No Direct Guard';
+            securitySummary = 'Crosses a ' + protocolStyle(proto, dark).label + ' boundary with no statically detected guard on either endpoint module.';
+            gapSummary = 'Verify schema validation, auth/origin checks, or transport security on this channel.';
+        }
+
+        // Collect directly related External Interfaces & Entry Points so the user can jump straight to them!
+        /** @type {any[]} */ const interfaces = [];
+        /** @type {Set<string>} */ const seenIf = new Set();
+        const exchanges = (model.anatomy && model.anatomy.externalExchanges) || [];
+        exchanges.forEach(function (ex) {
+            const mods = ex.connectedModuleIds || [];
+            const hitsSrc = srcModId && mods.indexOf(srcModId) >= 0;
+            const hitsDst = dstModId && mods.indexOf(dstModId) >= 0;
+            if (!hitsSrc && !hitsDst) return;
+            const key = 'ex:' + ex.id;
+            if (seenIf.has(key)) return;
+            seenIf.add(key);
+            const ps = protocolStyle(ex.transport, dark);
+            const assess = allAssessments.find(function (a) { return a.exchangeId === ex.id; }) || null;
+            const firstEv = ex.evidence && ex.evidence[0];
+            interfaces.push({
+                id: ex.id,
+                kind: 'externalExchange',
+                item: ex,
+                title: ex.peerName,
+                subtitle: (ex.direction === 'inbound' ? '↘ Inbound' : (ex.direction === 'outbound' ? '↗ Outbound' : '⇄ I/O')) +
+                    ' · ' + (ex.dataFormat || ps.label),
+                viaModule: hitsSrc && hitsDst
+                    ? ((srcMod ? srcMod.name : '') + ' & ' + (dstMod ? dstMod.name : ''))
+                    : (hitsSrc ? (srcMod ? srcMod.name : 'Source') : (dstMod ? dstMod.name : 'Target')),
+                color: ps.color,
+                securityStatus: assess ? assess.status : null,
+                sourcePath: firstEv ? firstEv.filePath : null,
+                line: firstEv ? (firstEv.line || 1) : 1
+            });
+        });
+
+        [srcMod, dstMod].forEach(function (m) {
+            if (!m) return;
+            (m.entryPoints || []).slice(0, 4).forEach(function (ep) {
+                const key = 'ep:' + ep.id;
+                if (seenIf.has(key)) return;
+                seenIf.add(key);
+                interfaces.push({
+                    id: ep.id,
+                    kind: 'entryPoint',
+                    item: Object.assign({ moduleId: m.id }, ep),
+                    title: ep.name,
+                    subtitle: '◎ Entry Interface · ' + (ep.kind || 'entry'),
+                    viaModule: m.name,
+                    color: dark ? '#5efce8' : '#0b8f82',
+                    securityStatus: null,
+                    sourcePath: ep.filePath,
+                    line: ep.line || 1
+                });
+            });
+        });
+
+        return {
+            securityStatus: securityStatus,
+            securityLabel: securityLabel,
+            securitySummary: securitySummary,
+            gapSummary: gapSummary,
+            controls: allControls,
+            boundaryAssessments: allAssessments,
+            interfaces: interfaces
         };
     }
 
@@ -3668,6 +4095,9 @@
         securityControlsForModule: securityControlsForModule,
         DIFF_STATUS_META: DIFF_STATUS_META,
         indexRevisionDiff: indexRevisionDiff,
+        buildDrillBreadcrumbs: buildDrillBreadcrumbs,
+        collectUnitInterfaces: collectUnitInterfaces,
+        analyzeChannelSecurityAndInterfaces: analyzeChannelSecurityAndInterfaces,
         SHELL_MODES: SHELL_MODES,
         expandInteriorTransform: expandInteriorTransform,
         zoneDisplayLabel: zoneDisplayLabel,
