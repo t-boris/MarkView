@@ -2,7 +2,7 @@
 type: feature
 id: code-organism
 title: Code Organism
-status: in-progress
+status: done
 owner: Boris Tsekinovsky
 created: 2026-12-10
 provenance: Created from the feature intake
