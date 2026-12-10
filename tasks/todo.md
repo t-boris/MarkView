@@ -1,3 +1,19 @@
+# Six PDF-based MarkView themes (2026-12-09)
+
+Feature `six-pdf-based-markview-themes` (GitHub #506), branch `feat/six-pdf-based-markview-themes`. Records checked: REQ-001..003,
+DEC-005..007 (accepted), Q-001 (answered B), F-001 (resolved), discussion.md, SRC-001/002 with bonus.pdf pages 3, 4, 5, 8, 10, 11.
+
+## Plan
+
+- [x] Six theme files in `MarkView/Resources/Themes/` (order 110 to 160, after Daylight): three dark, three light (DEC-006).
+- [x] Swatch-to-role mapping written down as DEC-008 (proposed: the specification left it open).
+- [x] Hosted tests: 15 listed presets and the Classic rows, mode and palette colours of each preset, contrast, the per-window
+      workflow (select, other window, accent and reset, restore, new window), the painted web pages of all six.
+- [x] README and the architecture note on `markview-themes.js`.
+- [x] Debug build succeeded (17 files in the bundle's Themes folder); `swift test` 203 passed; pure tier 10 suites passed; hosted
+      `testIndependentWindowThemes`, `testThemeModelAndStoredSettings` and `testWebThemes` passed; SwiftLint 49 warnings (baseline 49).
+- [ ] Version bump (minor), pull request, CI, merge, release, installed version confirmed.
+
 # Every agent call uses the agent's own parallel work (2026-11-26)
 
 Goal from Boris: check every place that calls an agent (Claude Code, Codex, Antigravity, Copilot; buttons included) and call each one
