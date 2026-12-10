@@ -652,6 +652,9 @@ public enum OrganismTraceImporter {
                 )
             }
             throw OrganismTraceImportError.snapshotNotFound(snapshotId)
+
+        case .liveWorkspace:
+            throw OrganismTraceImportError.invalidOTLPJSON("Live workspace mode cannot be imported as a recorded trace snapshot.")
         }
     }
 

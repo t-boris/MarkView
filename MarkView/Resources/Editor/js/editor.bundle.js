@@ -12092,6 +12092,256 @@ window.MVPanels = {
       marker: "\u2726"
     }
   };
+  const SYSTEM_PALETTE = {
+    sensory: {
+      id: "sensory",
+      label: "Sensory",
+      organLabel: "Skin / UI / API",
+      membraneStyle: "dermal",
+      membraneDark: "#38e8d8",
+      coreDark: "#0b4750",
+      rimDark: "#96fff4",
+      membraneLight: "#0c988b",
+      coreLight: "#c7f4ef",
+      rimLight: "#066d64",
+      accentDark: "#7cfcf0",
+      accentLight: "#077d72",
+      icon: "\u25CE"
+    },
+    nervous: {
+      id: "nervous",
+      label: "Nervous",
+      organLabel: "Brain / Logic / Orchestration",
+      membraneStyle: "neural",
+      membraneDark: "#8b7cff",
+      coreDark: "#231b5c",
+      rimDark: "#cbc3ff",
+      membraneLight: "#5a48d6",
+      coreLight: "#ddd9fc",
+      rimLight: "#3a28a6",
+      accentDark: "#b8adff",
+      accentLight: "#4936b8",
+      icon: "\u2726"
+    },
+    circulatory: {
+      id: "circulatory",
+      label: "Circulatory",
+      organLabel: "Heart / Bridge / RPC",
+      membraneStyle: "vascular",
+      membraneDark: "#ff4d7d",
+      coreDark: "#5b1328",
+      rimDark: "#ffa6be",
+      membraneLight: "#d12655",
+      coreLight: "#fad1dd",
+      rimLight: "#991439",
+      accentDark: "#ff7fa1",
+      accentLight: "#b81a46",
+      icon: "\u2665"
+    },
+    digestive: {
+      id: "digestive",
+      label: "Digestive",
+      organLabel: "Storage / DB / Parsing",
+      membraneStyle: "visceral",
+      membraneDark: "#f5a623",
+      coreDark: "#57360c",
+      rimDark: "#ffd98c",
+      membraneLight: "#c27a08",
+      coreLight: "#fae4bd",
+      rimLight: "#8a5304",
+      accentDark: "#ffc862",
+      accentLight: "#a66605",
+      icon: "\u2B21"
+    },
+    skeletal: {
+      id: "skeletal",
+      label: "Skeletal",
+      organLabel: "Core / Shared Backbone",
+      membraneStyle: "cartilage",
+      membraneDark: "#9fb8d4",
+      coreDark: "#243447",
+      rimDark: "#dfeeff",
+      membraneLight: "#577394",
+      coreLight: "#dce6f2",
+      rimLight: "#354d6b",
+      accentDark: "#c5daf2",
+      accentLight: "#425e7d",
+      icon: "\u2756"
+    },
+    muscular: {
+      id: "muscular",
+      label: "Muscular",
+      organLabel: "Effectors / Workers / Adapters",
+      membraneStyle: "striated",
+      membraneDark: "#2dd4a0",
+      coreDark: "#104839",
+      rimDark: "#ff7b54",
+      membraneLight: "#15946c",
+      coreLight: "#c6f0e2",
+      rimLight: "#c74d28",
+      accentDark: "#ff7b54",
+      accentLight: "#c74d28",
+      icon: "\u26A1"
+    }
+  };
+  const PROTOCOL_STYLES = {
+    inProcess: {
+      id: "inProcess",
+      label: "In-Process",
+      anatomyName: "Nervous fiber",
+      colorDark: "#38d9ff",
+      colorLight: "#0c8ab8",
+      emissiveDark: "#0b4b63",
+      emissiveLight: "#07445c",
+      shape: "spark",
+      speed: 1.8,
+      radiusScale: 0.72,
+      hasValves: false,
+      isBraided: false,
+      isUndulating: false,
+      symbol: "\u2500\u26A1"
+    },
+    bridge: {
+      id: "bridge",
+      label: "Bridge Synapse",
+      anatomyName: "Cross-runtime synapse",
+      colorDark: "#b678ff",
+      colorLight: "#763bd4",
+      emissiveDark: "#3e1e6e",
+      emissiveLight: "#361963",
+      shape: "twin",
+      speed: 1.5,
+      radiusScale: 1.06,
+      hasValves: false,
+      isBraided: true,
+      isUndulating: false,
+      symbol: "\u2248"
+    },
+    httpRpc: {
+      id: "httpRpc",
+      label: "HTTP / REST",
+      anatomyName: "Circulatory artery",
+      colorDark: "#ff4d6d",
+      colorLight: "#cc2244",
+      emissiveDark: "#691224",
+      emissiveLight: "#590d1e",
+      shape: "corpuscle",
+      speed: 1.15,
+      radiusScale: 1.24,
+      hasValves: true,
+      isBraided: false,
+      isUndulating: false,
+      symbol: "\u2501\u25CF"
+    },
+    grpc: {
+      id: "grpc",
+      label: "gRPC / RPC",
+      anatomyName: "High-pressure RPC trunk",
+      colorDark: "#ff2ea6",
+      colorLight: "#bc1475",
+      emissiveDark: "#660d42",
+      emissiveLight: "#540a36",
+      shape: "ring",
+      speed: 1.35,
+      radiusScale: 1.32,
+      hasValves: true,
+      isBraided: false,
+      isUndulating: false,
+      symbol: "\u2550\u25CE"
+    },
+    ipcQueue: {
+      id: "ipcQueue",
+      label: "IPC / Queue",
+      anatomyName: "Lymphatic conduit",
+      colorDark: "#2ee89a",
+      colorLight: "#0f995f",
+      emissiveDark: "#0b5236",
+      emissiveLight: "#08422a",
+      shape: "vesicle",
+      speed: 0.85,
+      radiusScale: 0.96,
+      hasValves: false,
+      isBraided: false,
+      isUndulating: true,
+      symbol: "\u3030"
+    },
+    storage: {
+      id: "storage",
+      label: "Storage / SQL",
+      anatomyName: "Nutrient duct",
+      colorDark: "#ffbe3b",
+      colorLight: "#bf8006",
+      emissiveDark: "#5c3d08",
+      emissiveLight: "#4d3205",
+      shape: "globule",
+      speed: 0.75,
+      radiusScale: 1.1,
+      hasValves: false,
+      isBraided: false,
+      isUndulating: false,
+      symbol: "\u2501\u25C6"
+    }
+  };
+  const PEER_KIND_META = {
+    user: { id: "user", label: "User / UI", icon: "\u25C9", shape: "octahedron" },
+    networkClient: { id: "networkClient", label: "Network Client", icon: "\u2198", shape: "ring" },
+    externalApi: { id: "externalApi", label: "External API", icon: "\u2601", shape: "capsule" },
+    filesystem: { id: "filesystem", label: "Filesystem", icon: "\u25A4", shape: "hex" },
+    database: { id: "database", label: "Database", icon: "\u26C1", shape: "cylinder" },
+    subprocess: { id: "subprocess", label: "Subprocess / CLI", icon: "\u2318", shape: "prism" },
+    queue: { id: "queue", label: "Message Queue", icon: "\u21F6", shape: "torus" },
+    mcp: { id: "mcp", label: "MCP / Agent Tools", icon: "\u25C8", shape: "diamond" },
+    browser: { id: "browser", label: "Browser / WebView", icon: "\u25CE", shape: "ring" }
+  };
+  const ATLAS_LAYERS = [
+    { id: "all", label: "All Systems", colorDark: "#5efce8", colorLight: "#0b8f82" },
+    { id: "nervous", label: "Nervous", colorDark: "#8b7cff", colorLight: "#5a48d6" },
+    { id: "circulatory", label: "Circulatory", colorDark: "#ff4d7d", colorLight: "#d12655" },
+    { id: "lymphatic", label: "Lymphatic", colorDark: "#2ee89a", colorLight: "#0f995f" },
+    { id: "nutrient", label: "Nutrient", colorDark: "#f5a623", colorLight: "#c27a08" },
+    { id: "skeletal", label: "Skeleton", colorDark: "#9fb8d4", colorLight: "#577394" }
+  ];
+  function systemPalette(system, isDark) {
+    const dark = isDark !== false;
+    const key = String(system || "nervous");
+    const entry = SYSTEM_PALETTE[key] || SYSTEM_PALETTE.nervous;
+    return {
+      id: entry.id,
+      label: entry.label,
+      organLabel: entry.organLabel,
+      membraneStyle: entry.membraneStyle,
+      membrane: dark ? entry.membraneDark : entry.membraneLight,
+      core: dark ? entry.coreDark : entry.coreLight,
+      rim: dark ? entry.rimDark : entry.rimLight,
+      accent: dark ? entry.accentDark : entry.accentLight,
+      icon: entry.icon
+    };
+  }
+  function protocolStyle(transport, isDark) {
+    const dark = isDark !== false;
+    const key = String(transport || "inProcess");
+    const entry = PROTOCOL_STYLES[key] || PROTOCOL_STYLES.inProcess;
+    return {
+      id: entry.id,
+      label: entry.label,
+      anatomyName: entry.anatomyName,
+      color: dark ? entry.colorDark : entry.colorLight,
+      colorDark: entry.colorDark,
+      colorLight: entry.colorLight,
+      emissive: dark ? entry.emissiveDark : entry.emissiveLight,
+      shape: entry.shape,
+      speed: entry.speed,
+      radiusScale: entry.radiusScale,
+      hasValves: entry.hasValves,
+      isBraided: entry.isBraided,
+      isUndulating: entry.isUndulating,
+      symbol: entry.symbol
+    };
+  }
+  function peerKindMeta(peerKind) {
+    const key = String(peerKind || "externalApi");
+    return PEER_KIND_META[key] || { id: key, label: key, icon: "\u25C8", shape: "octahedron" };
+  }
   function hashString(value) {
     const text = String(value || "");
     let h = 2166136261;
@@ -12343,12 +12593,48 @@ window.MVPanels = {
       const rep = langMap.get(lang);
       if (rep) rep.functionCount += 1;
     });
+    let filteredAnatomy = model.anatomy || null;
+    if (model.anatomy) {
+      const rawAnatomy = model.anatomy;
+      const keptOrgans = {};
+      if (rawAnatomy.organs) {
+        Object.keys(rawAnatomy.organs).forEach(function(mId) {
+          if (keptModuleIds.has(mId)) keptOrgans[mId] = rawAnatomy.organs[mId];
+        });
+      }
+      const keptChannels = (rawAnatomy.channels || []).filter(function(ch) {
+        return keptModuleIds.has(ch.sourceModuleId) && keptModuleIds.has(ch.targetModuleId);
+      });
+      const keptFlows = (rawAnatomy.vitalFlows || []).filter(function(fl) {
+        return (fl.involvedModuleIds || []).some(function(id) {
+          return keptModuleIds.has(id);
+        });
+      });
+      const keptExchanges = (rawAnatomy.externalExchanges || []).filter(function(ex) {
+        return (ex.connectedModuleIds || []).some(function(id) {
+          return keptModuleIds.has(id);
+        });
+      }).map(function(ex) {
+        return Object.assign({}, ex, {
+          connectedModuleIds: (ex.connectedModuleIds || []).filter(function(id) {
+            return keptModuleIds.has(id);
+          })
+        });
+      });
+      filteredAnatomy = Object.assign({}, rawAnatomy, {
+        organs: keptOrgans,
+        channels: keptChannels,
+        vitalFlows: keptFlows,
+        externalExchanges: keptExchanges
+      });
+    }
     const filteredModel = Object.assign({}, model, {
       modules: keptModules,
       files: keptFiles,
       functions: keptFunctions,
       fileDependencies: keptFileDeps,
       moduleVessels: keptVessels,
+      anatomy: filteredAnatomy,
       languageReports: Array.from(langMap.values()).sort(function(a, b) {
         return b.fileCount - a.fileCount || a.language.localeCompare(b.language);
       })
@@ -13238,6 +13524,884 @@ window.MVPanels = {
     if (Math.abs(val) >= 100) return Math.round(val) + " ms";
     return Math.round(val * 10) / 10 + " ms";
   }
+  function anatomyChannelMap(model) {
+    const byVesselId = /* @__PURE__ */ new Map();
+    const byPairKey = /* @__PURE__ */ new Map();
+    const channels = model && model.anatomy && model.anatomy.channels || [];
+    channels.forEach(function(ch) {
+      if (ch.vesselId) byVesselId.set(ch.vesselId, ch);
+      if (ch.sourceModuleId && ch.targetModuleId) {
+        byPairKey.set(ch.sourceModuleId + "->" + ch.targetModuleId, ch);
+        if (ch.isBidirectional) {
+          const rev = ch.targetModuleId + "->" + ch.sourceModuleId;
+          if (!byPairKey.has(rev)) byPairKey.set(rev, ch);
+        }
+      }
+    });
+    return { byVesselId, byPairKey };
+  }
+  function resolveVesselChannel(vessel, model, chMap) {
+    if (!vessel) return null;
+    const map = chMap || anatomyChannelMap(model);
+    return map.byVesselId.get(vessel.id) || map.byPairKey.get(vessel.sourceModuleId + "->" + vessel.targetModuleId) || null;
+  }
+  function evaluateLayerVisibility(model, activeLayer) {
+    const layer = String(activeLayer || "all").toLowerCase().trim() || "all";
+    const moduleEmphasis = {};
+    const moduleActive = {};
+    const vesselEmphasis = {};
+    const vesselActive = {};
+    const exchangeEmphasis = {};
+    const exchangeActive = {};
+    const modules = model && model.modules || [];
+    const vessels = model && model.moduleVessels || [];
+    const anatomy = model && model.anatomy || null;
+    const organs = anatomy && anatomy.organs || {};
+    const exchanges = anatomy && anatomy.externalExchanges || [];
+    const chMap = anatomyChannelMap(model);
+    if (layer === "all" || !modules.length) {
+      modules.forEach(function(m) {
+        moduleEmphasis[m.id] = 1;
+        moduleActive[m.id] = true;
+      });
+      vessels.forEach(function(v) {
+        vesselEmphasis[v.id] = 1;
+        vesselActive[v.id] = true;
+      });
+      exchanges.forEach(function(ex) {
+        exchangeEmphasis[ex.id] = 1;
+        exchangeActive[ex.id] = true;
+      });
+      return {
+        activeLayer: "all",
+        isFiltered: false,
+        moduleEmphasis,
+        moduleActive,
+        vesselEmphasis,
+        vesselActive,
+        exchangeEmphasis,
+        exchangeActive,
+        spineEmphasis: 1,
+        dermisEmphasis: 1
+      };
+    }
+    const rules = {
+      nervous: {
+        systems: ["nervous", "sensory"],
+        protocols: ["inProcess", "bridge"],
+        peerKinds: ["user", "browser"],
+        includeConnectedOrgans: false,
+        includeSkeletalNeighbors: false
+      },
+      circulatory: {
+        systems: ["circulatory"],
+        protocols: ["httpRpc", "grpc", "bridge"],
+        peerKinds: ["networkClient", "externalApi"],
+        includeConnectedOrgans: true,
+        includeSkeletalNeighbors: false
+      },
+      lymphatic: {
+        systems: ["muscular"],
+        protocols: ["ipcQueue"],
+        peerKinds: ["subprocess", "queue", "mcp"],
+        includeConnectedOrgans: true,
+        includeSkeletalNeighbors: false
+      },
+      nutrient: {
+        systems: ["digestive"],
+        protocols: ["storage"],
+        peerKinds: ["database", "filesystem"],
+        includeConnectedOrgans: true,
+        includeSkeletalNeighbors: false
+      },
+      skeletal: {
+        systems: ["skeletal"],
+        protocols: [],
+        peerKinds: [],
+        includeConnectedOrgans: false,
+        includeSkeletalNeighbors: true
+      },
+      sensory: {
+        systems: ["sensory"],
+        protocols: ["bridge", "httpRpc", "inProcess"],
+        peerKinds: ["user", "networkClient", "browser"],
+        includeConnectedOrgans: false,
+        includeSkeletalNeighbors: false
+      },
+      muscular: {
+        systems: ["muscular"],
+        protocols: ["ipcQueue", "inProcess"],
+        peerKinds: ["subprocess", "queue", "externalApi", "mcp"],
+        includeConnectedOrgans: false,
+        includeSkeletalNeighbors: false
+      },
+      external: {
+        systems: [],
+        protocols: ["httpRpc", "grpc", "bridge", "ipcQueue", "storage"],
+        peerKinds: ["user", "networkClient", "externalApi", "filesystem", "database", "subprocess", "queue", "mcp", "browser"],
+        includeConnectedOrgans: false,
+        includeSkeletalNeighbors: false
+      }
+    };
+    const rule = rules[layer] || rules.nervous;
+    const sysSet = new Set(rule.systems);
+    const protoSet = new Set(rule.protocols);
+    const peerSet = new Set(rule.peerKinds);
+    const activeModSet = /* @__PURE__ */ new Set();
+    const supportModSet = /* @__PURE__ */ new Set();
+    modules.forEach(function(m) {
+      const oa = organs[m.id];
+      const sys = oa && oa.system || "nervous";
+      if (sysSet.has(sys)) {
+        activeModSet.add(m.id);
+      }
+    });
+    vessels.forEach(function(v) {
+      const ch = resolveVesselChannel(v, model, chMap);
+      const proto = ch && ch.primaryProtocol || "inProcess";
+      const detected = ch && ch.detectedProtocols || [proto];
+      const protoMatches = protoSet.has(proto) || detected.some(function(p) {
+        return protoSet.has(p);
+      });
+      let isActive = false;
+      if (layer === "skeletal") {
+        isActive = activeModSet.has(v.sourceModuleId) || activeModSet.has(v.targetModuleId);
+        if (isActive) {
+          if (!activeModSet.has(v.sourceModuleId)) supportModSet.add(v.sourceModuleId);
+          if (!activeModSet.has(v.targetModuleId)) supportModSet.add(v.targetModuleId);
+        }
+      } else if (layer === "sensory" || layer === "muscular") {
+        isActive = protoMatches && (activeModSet.has(v.sourceModuleId) || activeModSet.has(v.targetModuleId));
+      } else if (layer === "external") {
+        isActive = false;
+      } else {
+        isActive = protoMatches;
+        if (isActive && rule.includeConnectedOrgans) {
+          activeModSet.add(v.sourceModuleId);
+          activeModSet.add(v.targetModuleId);
+        }
+      }
+      vesselActive[v.id] = isActive;
+      vesselEmphasis[v.id] = isActive ? 1 : 0.1;
+    });
+    exchanges.forEach(function(ex) {
+      const connected = ex.connectedModuleIds || [];
+      let isActive = false;
+      if (layer === "external") {
+        isActive = true;
+        connected.forEach(function(id) {
+          activeModSet.add(id);
+        });
+      } else if (layer === "sensory") {
+        isActive = ex.direction === "inbound" || ex.direction === "bidirectional" || peerSet.has(ex.peerKind);
+      } else if (layer === "muscular") {
+        isActive = ex.direction === "outbound" || peerSet.has(ex.peerKind);
+      } else if (layer === "skeletal") {
+        isActive = connected.some(function(id) {
+          return activeModSet.has(id);
+        });
+      } else {
+        isActive = protoSet.has(ex.transport) || peerSet.has(ex.peerKind);
+        if (isActive && rule.includeConnectedOrgans) {
+          connected.forEach(function(id) {
+            activeModSet.add(id);
+          });
+        }
+      }
+      exchangeActive[ex.id] = isActive;
+      exchangeEmphasis[ex.id] = isActive ? 1 : 0.12;
+    });
+    modules.forEach(function(m) {
+      if (activeModSet.has(m.id)) {
+        moduleActive[m.id] = true;
+        moduleEmphasis[m.id] = 1;
+      } else if (supportModSet.has(m.id)) {
+        moduleActive[m.id] = true;
+        moduleEmphasis[m.id] = 0.65;
+      } else {
+        moduleActive[m.id] = false;
+        moduleEmphasis[m.id] = 0.12;
+      }
+    });
+    return {
+      activeLayer: layer,
+      isFiltered: true,
+      moduleEmphasis,
+      moduleActive,
+      vesselEmphasis,
+      vesselActive,
+      exchangeEmphasis,
+      exchangeActive,
+      spineEmphasis: layer === "skeletal" ? 1 : 0.35,
+      dermisEmphasis: layer === "sensory" || layer === "external" ? 1 : 0.55
+    };
+  }
+  function evaluateVitalFlow(anatomy, activeFlowId, stimulatedModuleId, elapsedSec, model) {
+    const t = Number.isFinite(Number(elapsedSec)) ? Math.max(0, Number(elapsedSec)) : 0;
+    const flowId = String(activeFlowId || "all");
+    const stimId = stimulatedModuleId ? String(stimulatedModuleId) : null;
+    const activeOrganExcitation = {};
+    const activeVesselExcitation = {};
+    const activeExchangeExcitation = {};
+    const involvedModuleIds = /* @__PURE__ */ new Set();
+    const involvedVesselIds = /* @__PURE__ */ new Set();
+    const activePackets = [];
+    const cascadedModuleIds = [];
+    let activeStep = null;
+    let activeStepScore = -1;
+    const exchanges = anatomy && anatomy.externalExchanges || [];
+    const exchangeById = /* @__PURE__ */ new Map();
+    const outboundExchangesByMod = /* @__PURE__ */ new Map();
+    exchanges.forEach(function(ex) {
+      exchangeById.set(ex.id, ex);
+      if (ex.direction === "outbound" || ex.direction === "bidirectional") {
+        (ex.connectedModuleIds || []).forEach(function(mid) {
+          let list = outboundExchangesByMod.get(mid);
+          if (!list) {
+            list = [];
+            outboundExchangesByMod.set(mid, list);
+          }
+          list.push(ex);
+        });
+      }
+    });
+    const chMap = anatomyChannelMap(model || { anatomy });
+    function bumpExcite(map, id, value) {
+      if (!id) return;
+      const clamped = Math.max(0, Math.min(1, value));
+      if ((map[id] || 0) < clamped) map[id] = clamped;
+    }
+    function considerActiveStep(stepObj, score) {
+      if (score > activeStepScore) {
+        activeStepScore = score;
+        activeStep = stepObj;
+      }
+    }
+    function moduleName(id) {
+      if (!id) return "";
+      const mods = model && model.modules || [];
+      for (let i = 0; i < mods.length; i++) {
+        if (mods[i].id === id) return mods[i].name || id;
+      }
+      return id;
+    }
+    if (stimId) {
+      let addEdge = function(src, dst, vesselId, transport, payloadLabel, sourcePath, line, bidir) {
+        if (!src || !dst || src === dst) return;
+        const key = src + "->" + dst + ":" + (vesselId || transport);
+        if (!edgeDedup.has(key)) {
+          edgeDedup.add(key);
+          let list = adj.get(src);
+          if (!list) {
+            list = [];
+            adj.set(src, list);
+          }
+          list.push({ to: dst, vesselId, transport, payloadLabel, sourcePath, line });
+          let rList = revAdj.get(dst);
+          if (!rList) {
+            rList = [];
+            revAdj.set(dst, rList);
+          }
+          rList.push({ to: src, vesselId, transport, payloadLabel, sourcePath, line });
+        }
+        if (bidir) {
+          const rKey = dst + "->" + src + ":" + (vesselId || transport);
+          if (!edgeDedup.has(rKey)) {
+            edgeDedup.add(rKey);
+            let listR = adj.get(dst);
+            if (!listR) {
+              listR = [];
+              adj.set(dst, listR);
+            }
+            listR.push({ to: src, vesselId, transport, payloadLabel, sourcePath, line });
+          }
+        }
+      };
+      const stimulatedExchange = exchangeById.get(stimId) || null;
+      const seedModules = stimulatedExchange ? (stimulatedExchange.connectedModuleIds || []).slice() : [stimId];
+      const adj = /* @__PURE__ */ new Map();
+      const revAdj = /* @__PURE__ */ new Map();
+      const edgeDedup = /* @__PURE__ */ new Set();
+      const vesselsById = /* @__PURE__ */ new Map();
+      (model && model.moduleVessels || []).forEach(function(v) {
+        vesselsById.set(v.id, v);
+      });
+      (anatomy && anatomy.channels || []).forEach(function(ch) {
+        const v = ch.vesselId ? vesselsById.get(ch.vesselId) : null;
+        const ev = v && v.evidence && v.evidence[0];
+        addEdge(
+          ch.sourceModuleId,
+          ch.targetModuleId,
+          ch.vesselId || null,
+          ch.primaryProtocol || "inProcess",
+          ch.payloadLabel || "",
+          ev ? ev.sourceFilePath : null,
+          ev ? ev.line : null,
+          Boolean(ch.isBidirectional)
+        );
+      });
+      (model && model.moduleVessels || []).forEach(function(v) {
+        const ch = resolveVesselChannel(v, model, chMap);
+        const ev = v.evidence && v.evidence[0];
+        addEdge(
+          v.sourceModuleId,
+          v.targetModuleId,
+          v.id,
+          ch && ch.primaryProtocol || "inProcess",
+          ch && ch.payloadLabel || "",
+          ev ? ev.sourceFilePath : null,
+          ev ? ev.line : null,
+          Boolean(ch && ch.isBidirectional)
+        );
+      });
+      const MAX_DEPTH = 4;
+      const depthByMod = /* @__PURE__ */ new Map();
+      const hops = [];
+      const queue = [];
+      seedModules.forEach(function(sm) {
+        if (!sm || depthByMod.has(sm)) return;
+        depthByMod.set(sm, 0);
+        involvedModuleIds.add(sm);
+        cascadedModuleIds.push(sm);
+        queue.push(sm);
+      });
+      let qHead = 0;
+      while (qHead < queue.length) {
+        const cur = queue[qHead++];
+        const d = depthByMod.get(cur) || 0;
+        if (d >= MAX_DEPTH) continue;
+        let neighbors = (adj.get(cur) || []).slice();
+        if (!neighbors.length && d === 0 && !stimulatedExchange) {
+          neighbors = (revAdj.get(cur) || []).slice();
+        }
+        neighbors.sort(function(a, b) {
+          return String(a.to).localeCompare(String(b.to));
+        });
+        neighbors.forEach(function(edge) {
+          const prevDepth = depthByMod.get(edge.to);
+          if (prevDepth === void 0) {
+            depthByMod.set(edge.to, d + 1);
+            involvedModuleIds.add(edge.to);
+            cascadedModuleIds.push(edge.to);
+            queue.push(edge.to);
+            hops.push({
+              depth: d,
+              from: cur,
+              to: edge.to,
+              vesselId: edge.vesselId,
+              transport: edge.transport,
+              payloadLabel: edge.payloadLabel,
+              sourcePath: edge.sourcePath,
+              line: edge.line
+            });
+            if (edge.vesselId) involvedVesselIds.add(edge.vesselId);
+          } else if (prevDepth === d + 1) {
+            hops.push({
+              depth: d,
+              from: cur,
+              to: edge.to,
+              vesselId: edge.vesselId,
+              transport: edge.transport,
+              payloadLabel: edge.payloadLabel,
+              sourcePath: edge.sourcePath,
+              line: edge.line
+            });
+            if (edge.vesselId) involvedVesselIds.add(edge.vesselId);
+          }
+        });
+      }
+      const terminalOutbound = [];
+      const seenOutEx = /* @__PURE__ */ new Set();
+      cascadedModuleIds.forEach(function(mid) {
+        const outList = outboundExchangesByMod.get(mid) || [];
+        outList.forEach(function(ex) {
+          if (stimulatedExchange && ex.id === stimulatedExchange.id && ex.direction === "inbound") return;
+          if (seenOutEx.has(ex.id + ":" + mid)) return;
+          seenOutEx.add(ex.id + ":" + mid);
+          terminalOutbound.push({ exchange: ex, fromModId: mid, depth: depthByMod.get(mid) || 0 });
+        });
+      });
+      const maxHopDepth = hops.reduce(function(mx, h) {
+        return Math.max(mx, h.depth + 1);
+      }, 0);
+      const hasInboundStage = Boolean(stimulatedExchange && stimulatedExchange.direction !== "outbound");
+      const hasOutboundStage = terminalOutbound.length > 0;
+      const totalStages = Math.max(1, (hasInboundStage ? 1 : 0) + maxHopDepth + (hasOutboundStage ? 1 : 0));
+      const cycleDurationSec = Math.max(2.6, totalStages * 1.15);
+      const phase = (t % cycleDurationSec + cycleDurationSec) % cycleDurationSec / cycleDurationSec;
+      const stageWidth = 1 / totalStages;
+      if (stimulatedExchange) {
+        bumpExcite(activeExchangeExcitation, stimulatedExchange.id, 0.72 + 0.28 * Math.sin(phase * Math.PI * 2));
+      }
+      seedModules.forEach(function(sm) {
+        bumpExcite(activeOrganExcitation, sm, phase < stageWidth * 1.5 ? 1 : 0.55);
+      });
+      if (hasInboundStage && stimulatedExchange) {
+        const ps = protocolStyle(stimulatedExchange.transport, true);
+        const sEnd = Math.min(1, stageWidth * 1.25);
+        if (phase <= sEnd) {
+          const prog = Math.max(0, Math.min(1, phase / Math.max(0.05, sEnd)));
+          seedModules.forEach(function(sm, sIdx) {
+            activePackets.push({
+              id: "stim:in:" + stimulatedExchange.id + ":" + sIdx,
+              flowId: "stimulated",
+              isBoundary: true,
+              boundaryDirection: "inbound",
+              exchangeId: stimulatedExchange.id,
+              fromModuleId: null,
+              toModuleId: sm,
+              fromFileId: null,
+              toFileId: null,
+              vesselId: null,
+              transport: ps.id,
+              dataFormat: stimulatedExchange.dataFormat || "",
+              peerName: stimulatedExchange.peerName || "",
+              progress: prog,
+              label: stimulatedExchange.peerName + " (" + (stimulatedExchange.dataFormat || ps.label) + ")",
+              shape: ps.shape,
+              color: ps.colorDark,
+              colorLight: ps.colorLight,
+              intensity: 1
+            });
+            bumpExcite(activeOrganExcitation, sm, 0.4 + 0.6 * prog);
+          });
+          const firstEv = stimulatedExchange.evidence && stimulatedExchange.evidence[0];
+          considerActiveStep({
+            index: 0,
+            isBoundary: true,
+            boundaryDirection: "inbound",
+            exchangeId: stimulatedExchange.id,
+            fromModuleId: null,
+            toModuleId: seedModules[0] || null,
+            transport: ps.id,
+            dataFormat: stimulatedExchange.dataFormat || "",
+            peerName: stimulatedExchange.peerName || "",
+            actionLabel: "Inbound: " + stimulatedExchange.peerName + " (" + (stimulatedExchange.dataFormat || ps.label) + ")",
+            sourcePath: firstEv ? firstEv.filePath : null,
+            line: firstEv ? firstEv.line : null,
+            flowTitle: "Stimulated Boundary"
+          }, 1.4 - prog * 0.2);
+        }
+      }
+      const hopOffset = hasInboundStage ? 1 : 0;
+      hops.forEach(function(hop, hIdx) {
+        const startP = (hop.depth + hopOffset) * stageWidth;
+        const endP = Math.min(1, startP + stageWidth * 1.22);
+        if (phase >= startP && phase <= endP) {
+          const prog = Math.max(0, Math.min(1, (phase - startP) / Math.max(0.05, endP - startP)));
+          const ps = protocolStyle(hop.transport, true);
+          const lbl = hop.payloadLabel || moduleName(hop.from) + " \u2192 " + moduleName(hop.to);
+          activePackets.push({
+            id: "stim:hop:" + hIdx + ":" + hop.from + "->" + hop.to,
+            flowId: "stimulated",
+            isBoundary: false,
+            boundaryDirection: null,
+            exchangeId: null,
+            fromModuleId: hop.from,
+            toModuleId: hop.to,
+            fromFileId: null,
+            toFileId: null,
+            vesselId: hop.vesselId,
+            transport: ps.id,
+            dataFormat: hop.payloadLabel || "",
+            peerName: null,
+            progress: prog,
+            label: lbl,
+            shape: ps.shape,
+            color: ps.colorDark,
+            colorLight: ps.colorLight,
+            intensity: 1
+          });
+          bumpExcite(activeOrganExcitation, hop.from, 0.95 * (1 - prog * 0.55));
+          bumpExcite(activeOrganExcitation, hop.to, 0.35 + 0.65 * prog);
+          if (hop.vesselId) bumpExcite(activeVesselExcitation, hop.vesselId, 1);
+          considerActiveStep({
+            index: hop.depth + 1,
+            isBoundary: false,
+            boundaryDirection: null,
+            fromModuleId: hop.from,
+            toModuleId: hop.to,
+            vesselId: hop.vesselId,
+            transport: ps.id,
+            actionLabel: ps.label + ": " + moduleName(hop.from) + " \u2192 " + moduleName(hop.to),
+            sourcePath: hop.sourcePath,
+            line: hop.line,
+            flowTitle: "Stimulated Signal"
+          }, 1.2 - Math.abs(prog - 0.5));
+        }
+      });
+      if (hasOutboundStage) {
+        const outStart = Math.max(0.65, (totalStages - 1) * stageWidth - stageWidth * 0.15);
+        if (phase >= outStart) {
+          const outProg = Math.max(0, Math.min(1, (phase - outStart) / Math.max(0.05, 1 - outStart)));
+          terminalOutbound.slice(0, 6).forEach(function(item, oIdx) {
+            const ex = item.exchange;
+            const ps = protocolStyle(ex.transport, true);
+            activePackets.push({
+              id: "stim:out:" + ex.id + ":" + oIdx,
+              flowId: "stimulated",
+              isBoundary: true,
+              boundaryDirection: "outbound",
+              exchangeId: ex.id,
+              fromModuleId: item.fromModId,
+              toModuleId: null,
+              fromFileId: null,
+              toFileId: null,
+              vesselId: null,
+              transport: ps.id,
+              dataFormat: ex.dataFormat || "",
+              peerName: ex.peerName || "",
+              progress: outProg,
+              label: ex.peerName + " (" + (ex.dataFormat || ps.label) + ")",
+              shape: ps.shape,
+              color: ps.colorDark,
+              colorLight: ps.colorLight,
+              intensity: 0.95
+            });
+            bumpExcite(activeOrganExcitation, item.fromModId, 0.85 * (1 - outProg * 0.4));
+            bumpExcite(activeExchangeExcitation, ex.id, 0.35 + 0.65 * outProg);
+            const firstEv = ex.evidence && ex.evidence[0];
+            considerActiveStep({
+              index: totalStages,
+              isBoundary: true,
+              boundaryDirection: "outbound",
+              exchangeId: ex.id,
+              fromModuleId: item.fromModId,
+              toModuleId: null,
+              transport: ps.id,
+              dataFormat: ex.dataFormat || "",
+              peerName: ex.peerName || "",
+              actionLabel: "Outbound: " + ex.peerName + " (" + (ex.dataFormat || ps.label) + ")",
+              sourcePath: firstEv ? firstEv.filePath : null,
+              line: firstEv ? firstEv.line : null,
+              flowTitle: "Stimulated Output"
+            }, 1 - Math.abs(outProg - 0.5) * 0.4);
+          });
+        }
+      }
+      return {
+        mode: "stimulated",
+        activeFlowId: flowId,
+        stimulatedModuleId: stimId,
+        cycleProgress: phase,
+        activeOrganExcitation,
+        activeVesselExcitation,
+        activeExchangeExcitation,
+        involvedModuleIds,
+        involvedVesselIds,
+        activePackets,
+        activeStep,
+        cascadedModuleIds
+      };
+    }
+    const allFlows = anatomy && anatomy.vitalFlows || [];
+    const matchedFlow = flowId !== "all" ? allFlows.find(function(f) {
+      return f.id === flowId;
+    }) || null : null;
+    const flowsToRun = [];
+    if (matchedFlow) {
+      flowsToRun.push({ flow: matchedFlow, phaseOffset: 0, intensity: 1 });
+    } else if (allFlows.length > 0) {
+      const topFlows = allFlows.slice(0, 3);
+      topFlows.forEach(function(fl, i) {
+        flowsToRun.push({ flow: fl, phaseOffset: i / Math.max(1, topFlows.length), intensity: 0.78 });
+      });
+    } else if (model && (model.moduleVessels || []).length > 0) {
+      const fallbackSteps = (model.moduleVessels || []).slice(0, 4).map(function(v, i, arr) {
+        const ch = resolveVesselChannel(v, model, chMap);
+        const ev = v.evidence && v.evidence[0];
+        const span = 1 / Math.max(1, arr.length);
+        return {
+          index: i,
+          fromModuleId: v.sourceModuleId,
+          toModuleId: v.targetModuleId,
+          fromFileId: null,
+          toFileId: null,
+          fromFunctionId: null,
+          toFunctionId: null,
+          vesselId: v.id,
+          transport: ch && ch.primaryProtocol || "inProcess",
+          actionLabel: moduleName(v.sourceModuleId) + " \u2192 " + moduleName(v.targetModuleId),
+          sourcePath: ev ? ev.sourceFilePath : null,
+          line: ev ? ev.line : null,
+          startPhase: i * span,
+          endPhase: (i + 1) * span
+        };
+      });
+      flowsToRun.push({
+        flow: {
+          id: "baseline:fallback",
+          title: "Baseline Circulation",
+          entryModuleId: fallbackSteps[0] ? fallbackSteps[0].fromModuleId : null,
+          involvedModuleIds: Array.from(new Set(fallbackSteps.reduce(
+            function(acc, s) {
+              acc.push(s.fromModuleId, s.toModuleId);
+              return acc;
+            },
+            /** @type {string[]} */
+            []
+          ))),
+          steps: fallbackSteps,
+          cycleDurationSec: 5.5,
+          inboundExchangeId: null,
+          outboundExchangeIds: []
+        },
+        phaseOffset: 0,
+        intensity: 0.65
+      });
+    }
+    let primaryCycleProgress = 0;
+    function evaluateOneFlow(flow, phaseOffset, intensity, flowIndex) {
+      const dur = Math.max(1.5, Number(flow.cycleDurationSec) || 5);
+      const rawPhase = (t / dur + phaseOffset) % 1;
+      const phase = rawPhase < 0 ? rawPhase + 1 : rawPhase;
+      if (flowIndex === 0) primaryCycleProgress = phase;
+      (flow.involvedModuleIds || []).forEach(function(mid) {
+        involvedModuleIds.add(mid);
+        if (matchedFlow) bumpExcite(activeOrganExcitation, mid, 0.22);
+      });
+      const inEx = flow.inboundExchangeId ? exchangeById.get(flow.inboundExchangeId) : null;
+      if (inEx) {
+        const targetMod = flow.entryModuleId || inEx.connectedModuleIds && inEx.connectedModuleIds[0] || null;
+        if (phase >= 0 && phase <= 0.18) {
+          const bProg = Math.max(0, Math.min(1, phase / 0.18));
+          const ps = protocolStyle(inEx.transport, true);
+          activePackets.push({
+            id: flow.id + ":in:" + inEx.id,
+            flowId: flow.id,
+            isBoundary: true,
+            boundaryDirection: "inbound",
+            exchangeId: inEx.id,
+            fromModuleId: null,
+            toModuleId: targetMod,
+            fromFileId: null,
+            toFileId: null,
+            vesselId: null,
+            transport: ps.id,
+            dataFormat: inEx.dataFormat || "",
+            peerName: inEx.peerName || "",
+            progress: bProg,
+            label: inEx.peerName + " (" + (inEx.dataFormat || ps.label) + ")",
+            shape: ps.shape,
+            color: ps.colorDark,
+            colorLight: ps.colorLight,
+            intensity
+          });
+          bumpExcite(activeExchangeExcitation, inEx.id, intensity * (1 - bProg * 0.35));
+          bumpExcite(activeOrganExcitation, targetMod, intensity * (0.28 + 0.72 * bProg));
+          const evIn = inEx.evidence && inEx.evidence[0];
+          considerActiveStep({
+            index: -1,
+            isBoundary: true,
+            boundaryDirection: "inbound",
+            exchangeId: inEx.id,
+            fromModuleId: null,
+            toModuleId: targetMod,
+            transport: ps.id,
+            dataFormat: inEx.dataFormat || "",
+            peerName: inEx.peerName || "",
+            actionLabel: "\u2198 " + inEx.peerName + " (" + (inEx.dataFormat || ps.label) + ") \u2192 " + moduleName(targetMod),
+            sourcePath: evIn && evIn.filePath || flow.entryFilePath || null,
+            line: evIn && evIn.line || flow.entryLine || null,
+            flowId: flow.id,
+            flowTitle: flow.title || ""
+          }, intensity * (1.05 - Math.abs(bProg - 0.5) * 0.3));
+        }
+      }
+      const steps = flow.steps || [];
+      if (!steps.length && flow.entryModuleId) {
+        bumpExcite(activeOrganExcitation, flow.entryModuleId, intensity * (0.45 + 0.4 * Math.sin(phase * Math.PI * 2)));
+      }
+      steps.forEach(function(step, sIdx) {
+        if (step.vesselId) involvedVesselIds.add(step.vesselId);
+        if (step.fromModuleId) involvedModuleIds.add(step.fromModuleId);
+        if (step.toModuleId) involvedModuleIds.add(step.toModuleId);
+        const sStart = typeof step.startPhase === "number" ? step.startPhase : sIdx / Math.max(1, steps.length);
+        const sEnd = typeof step.endPhase === "number" ? Math.max(sStart + 0.05, step.endPhase) : (sIdx + 1) / Math.max(1, steps.length);
+        if (phase < sStart || phase > sEnd) return;
+        const stepProgress = Math.max(0, Math.min(1, (phase - sStart) / Math.max(0.02, sEnd - sStart)));
+        const ps = protocolStyle(step.transport, true);
+        const lbl = step.actionLabel || moduleName(step.fromModuleId) + " \u2192 " + moduleName(step.toModuleId);
+        activePackets.push({
+          id: flow.id + ":step:" + sIdx + ":a",
+          flowId: flow.id,
+          isBoundary: false,
+          boundaryDirection: null,
+          exchangeId: null,
+          fromModuleId: step.fromModuleId,
+          toModuleId: step.toModuleId,
+          fromFileId: step.fromFileId || null,
+          toFileId: step.toFileId || null,
+          vesselId: step.vesselId || null,
+          transport: ps.id,
+          dataFormat: "",
+          peerName: null,
+          progress: stepProgress,
+          label: lbl,
+          shape: ps.shape,
+          color: ps.colorDark,
+          colorLight: ps.colorLight,
+          intensity
+        });
+        if (sEnd - sStart >= 0.22 && stepProgress >= 0.28) {
+          activePackets.push({
+            id: flow.id + ":step:" + sIdx + ":b",
+            flowId: flow.id,
+            isBoundary: false,
+            boundaryDirection: null,
+            exchangeId: null,
+            fromModuleId: step.fromModuleId,
+            toModuleId: step.toModuleId,
+            fromFileId: step.fromFileId || null,
+            toFileId: step.toFileId || null,
+            vesselId: step.vesselId || null,
+            transport: ps.id,
+            dataFormat: "",
+            peerName: null,
+            progress: Math.max(0, stepProgress - 0.26),
+            label: lbl,
+            shape: ps.shape,
+            color: ps.colorDark,
+            colorLight: ps.colorLight,
+            intensity: intensity * 0.72
+          });
+        }
+        if (stepProgress < 0.4) {
+          bumpExcite(activeOrganExcitation, step.fromModuleId, intensity * (1 - stepProgress * 1.4));
+        }
+        if (stepProgress > 0.55) {
+          bumpExcite(activeOrganExcitation, step.toModuleId, intensity * ((stepProgress - 0.55) / 0.45));
+        }
+        if (step.vesselId) bumpExcite(activeVesselExcitation, step.vesselId, intensity);
+        considerActiveStep(Object.assign({}, step, {
+          isBoundary: false,
+          boundaryDirection: null,
+          flowId: flow.id,
+          flowTitle: flow.title || ""
+        }), intensity * (1 - Math.abs(stepProgress - 0.5) * 0.4));
+      });
+      const outIds = flow.outboundExchangeIds || [];
+      if (outIds.length && phase >= 0.82 && phase <= 1) {
+        const outProg = Math.max(0, Math.min(1, (phase - 0.82) / 0.18));
+        const lastStep = steps.length ? steps[steps.length - 1] : null;
+        const flowModSet = new Set(flow.involvedModuleIds || []);
+        outIds.forEach(function(exId, oIdx) {
+          const outEx = exchangeById.get(exId);
+          if (!outEx) return;
+          const connected = outEx.connectedModuleIds || [];
+          let srcMod = null;
+          if (lastStep && connected.indexOf(lastStep.toModuleId) >= 0) {
+            srcMod = lastStep.toModuleId;
+          } else {
+            for (let c = 0; c < connected.length; c++) {
+              if (flowModSet.has(connected[c])) {
+                srcMod = connected[c];
+                break;
+              }
+            }
+          }
+          if (!srcMod) srcMod = connected[0] || lastStep && lastStep.toModuleId || flow.entryModuleId || null;
+          if (!srcMod) return;
+          const ps = protocolStyle(outEx.transport, true);
+          activePackets.push({
+            id: flow.id + ":out:" + outEx.id + ":" + oIdx,
+            flowId: flow.id,
+            isBoundary: true,
+            boundaryDirection: "outbound",
+            exchangeId: outEx.id,
+            fromModuleId: srcMod,
+            toModuleId: null,
+            fromFileId: null,
+            toFileId: null,
+            vesselId: null,
+            transport: ps.id,
+            dataFormat: outEx.dataFormat || "",
+            peerName: outEx.peerName || "",
+            progress: outProg,
+            label: outEx.peerName + " (" + (outEx.dataFormat || ps.label) + ")",
+            shape: ps.shape,
+            color: ps.colorDark,
+            colorLight: ps.colorLight,
+            intensity
+          });
+          bumpExcite(activeOrganExcitation, srcMod, intensity * (1 - outProg * 0.45));
+          bumpExcite(activeExchangeExcitation, outEx.id, intensity * (0.28 + 0.72 * outProg));
+          const evOut = outEx.evidence && outEx.evidence[0];
+          considerActiveStep({
+            index: steps.length + oIdx,
+            isBoundary: true,
+            boundaryDirection: "outbound",
+            exchangeId: outEx.id,
+            fromModuleId: srcMod,
+            toModuleId: null,
+            transport: ps.id,
+            dataFormat: outEx.dataFormat || "",
+            peerName: outEx.peerName || "",
+            actionLabel: "\u2197 " + moduleName(srcMod) + " \u2192 " + outEx.peerName + " (" + (outEx.dataFormat || ps.label) + ")",
+            sourcePath: evOut && evOut.filePath || null,
+            line: evOut && evOut.line || null,
+            flowId: flow.id,
+            flowTitle: flow.title || ""
+          }, intensity * (1.02 - Math.abs(outProg - 0.5) * 0.3));
+        });
+      }
+    }
+    flowsToRun.forEach(function(entry, idx) {
+      evaluateOneFlow(entry.flow, entry.phaseOffset, entry.intensity, idx);
+    });
+    if (!matchedFlow && exchanges.length > 0) {
+      const coveredExchanges = /* @__PURE__ */ new Set();
+      activePackets.forEach(function(p) {
+        if (p.isBoundary && p.exchangeId) coveredExchanges.add(p.exchangeId);
+      });
+      exchanges.forEach(function(ex, exIdx) {
+        if (coveredExchanges.has(ex.id)) return;
+        const conn = ex.connectedModuleIds && ex.connectedModuleIds[0];
+        if (!conn) return;
+        const ps = protocolStyle(ex.transport, true);
+        const ambDur = Math.max(2.2, 4.4 / ps.speed);
+        const ambPhase = ((t / ambDur + exIdx * 0.27) % 1 + 1) % 1;
+        const dir = ex.direction === "outbound" ? "outbound" : ex.direction === "bidirectional" && ambPhase >= 0.5 ? "outbound" : "inbound";
+        const segProg = ex.direction === "bidirectional" ? ambPhase >= 0.5 ? (ambPhase - 0.5) * 2 : ambPhase * 2 : ambPhase;
+        activePackets.push({
+          id: "ambient:ex:" + ex.id,
+          flowId: "ambient",
+          isBoundary: true,
+          boundaryDirection: dir,
+          exchangeId: ex.id,
+          fromModuleId: dir === "outbound" ? conn : null,
+          toModuleId: dir === "inbound" ? conn : null,
+          fromFileId: null,
+          toFileId: null,
+          vesselId: null,
+          transport: ps.id,
+          dataFormat: ex.dataFormat || "",
+          peerName: ex.peerName || "",
+          progress: segProg,
+          label: ex.peerName + " (" + (ex.dataFormat || ps.label) + ")",
+          shape: ps.shape,
+          color: ps.colorDark,
+          colorLight: ps.colorLight,
+          intensity: 0.58
+        });
+        bumpExcite(activeExchangeExcitation, ex.id, 0.32 + 0.25 * Math.sin(ambPhase * Math.PI));
+      });
+    }
+    return {
+      mode: matchedFlow ? "singleFlow" : flowsToRun.length ? "baseline" : "idle",
+      activeFlowId: flowId,
+      stimulatedModuleId: null,
+      cycleProgress: primaryCycleProgress,
+      activeOrganExcitation,
+      activeVesselExcitation,
+      activeExchangeExcitation,
+      involvedModuleIds,
+      involvedVesselIds,
+      activePackets,
+      activeStep,
+      cascadedModuleIds
+    };
+  }
   function domElement(tag, className, text) {
     const node = document.createElement(tag);
     if (className) node.className = className;
@@ -13246,6 +14410,17 @@ window.MVPanels = {
   }
   Object.assign(O, {
     COMPARISON_ENCODING,
+    SYSTEM_PALETTE,
+    PROTOCOL_STYLES,
+    PEER_KIND_META,
+    ATLAS_LAYERS,
+    systemPalette,
+    protocolStyle,
+    peerKindMeta,
+    anatomyChannelMap,
+    resolveVesselChannel,
+    evaluateLayerVisibility,
+    evaluateVitalFlow,
     hashString,
     hashUnit,
     organRadius,
@@ -13305,6 +14480,24 @@ window.MVPanels = {
   function isDarkTheme() {
     return document.documentElement.getAttribute("data-theme") !== "light";
   }
+  function morphologyStyleCode(style) {
+    switch (style) {
+      case "dermal":
+        return 0;
+      case "neural":
+        return 1;
+      case "vascular":
+        return 2;
+      case "visceral":
+        return 3;
+      case "cartilage":
+        return 4;
+      case "striated":
+        return 5;
+      default:
+        return 1;
+    }
+  }
   function createOrganicGeometry(THREE, seed, detail, amplitude, stretchY) {
     const geom = new THREE.IcosahedronGeometry(1, detail);
     const pos = geom.attributes.position;
@@ -13326,6 +14519,196 @@ window.MVPanels = {
     geom.computeVertexNormals();
     return geom;
   }
+  function createOrganMorphologyGeometry(THREE, style, seed) {
+    const geom = new THREE.IcosahedronGeometry(1, 3);
+    const pos = geom.attributes.position;
+    const p1 = seed % 97 * 0.11;
+    const p2 = (seed >>> 6) % 89 * 0.13;
+    const p3 = (seed >>> 12) % 83 * 0.17;
+    for (let i = 0; i < pos.count; i++) {
+      let x = pos.getX(i);
+      let y = pos.getY(i);
+      let z = pos.getZ(i);
+      if (style === "dermal") {
+        const rXY = Math.sqrt(x * x + y * y);
+        const cupIndent = z > 0 ? -0.18 * Math.exp(-rXY * rXY * 2.4) : 0;
+        const lipRim = Math.exp(-Math.pow(rXY - 0.78, 2) * 14) * 0.12;
+        const micro = Math.sin(x * 4.5 + p1) * Math.cos(y * 4.5 + p2) * 0.035;
+        const s = 1 + lipRim + micro;
+        x = x * 1.16 * s;
+        y = y * 1.06 * s;
+        z = (z * 0.64 + cupIndent) * s;
+      } else if (style === "neural") {
+        const foldA = Math.sin(x * 5.2 + y * 3.1 + p1) * Math.cos(z * 4.6 - x * 2.3 + p2);
+        const foldB = Math.sin(y * 6.4 - z * 4.8 + p3) * Math.cos(x * 5.6 + p1);
+        const gyri = 1 - Math.abs(foldA * 0.62 + foldB * 0.38);
+        const cleft = Math.exp(-x * x * 18) * (y > 0 ? -0.09 : -0.03);
+        const s = 0.94 + gyri * 0.14 + cleft;
+        x = x * 1.12 * s;
+        y = y * 0.95 * s;
+        z = z * 1.06 * s;
+      } else if (style === "vascular") {
+        const taper = y < 0 ? 1 + y * 0.34 : 1 + y * 0.12;
+        const atrialSplit = y > 0.15 ? 0.11 * Math.cos(Math.atan2(z, x) * 2 + 0.35) * y : 0;
+        const chamber = Math.sin(y * 3.2 + p1) * 0.05;
+        const apexTilt = y < 0 ? -y * 0.16 : 0;
+        x = (x * taper * 1.02 + apexTilt) * (1 + atrialSplit + chamber);
+        y = y * 1.18 * (1 + chamber * 0.5);
+        z = z * taper * 0.96 * (1 + atrialSplit * 0.6);
+      } else if (style === "visceral") {
+        const lobe1 = Math.max(0, x * 0.6 + y * 0.45 + z * 0.55);
+        const lobe2 = Math.max(0, -x * 0.7 + y * 0.25 - z * 0.4);
+        const lobe3 = Math.max(0, -y * 0.8 + z * 0.45);
+        const bulges = 0.14 * (Math.pow(lobe1, 1.8) + Math.pow(lobe2, 1.8) + Math.pow(lobe3, 1.8));
+        const soft = Math.sin(x * 2.8 + p1) * Math.cos(y * 2.5 + p2) * 0.06;
+        const s = 0.93 + bulges + soft;
+        x = x * 1.14 * s;
+        y = y * 0.92 * s;
+        z = z * 1.04 * s;
+      } else if (style === "cartilage") {
+        const eqRidge = Math.exp(-y * y * 6.5) * 0.14;
+        const facet = Math.cos(Math.atan2(z, x) * 6 + p1) * 0.055;
+        const s = 0.96 + eqRidge + facet;
+        x = x * 1.06 * s;
+        y = y * 0.86 * s;
+        z = z * 1.06 * s;
+      } else if (style === "striated") {
+        const along = Math.abs(x);
+        const spindle = Math.max(0.42, 1.08 - along * along * 0.55);
+        const striation = Math.sin(Math.atan2(z, y) * 9 + p2) * 0.045 * (1 - along * 0.5);
+        x = x * 1.38;
+        y = y * 0.78 * (spindle + striation);
+        z = z * 0.78 * (spindle + striation);
+      } else {
+        const h = Math.sin(x * 2.4 + p1) * Math.cos(y * 2.2 + p2) * Math.sin(z * 2.5 + p3);
+        const s = 1 + 0.08 * h;
+        x *= s;
+        y *= s;
+        z *= s;
+      }
+      pos.setXYZ(i, x, y, z);
+    }
+    pos.needsUpdate = true;
+    geom.computeVertexNormals();
+    return geom;
+  }
+  function createBodyDermisGeometry(THREE) {
+    const geom = new THREE.SphereGeometry(1, 44, 30);
+    const pos = geom.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      const cranialBulge = y > 0.25 ? 1 + 0.09 * Math.sin((y - 0.25) * Math.PI) : 1;
+      const waistPinch = 1 - 0.08 * Math.exp(-Math.pow(y + 0.1, 2) * 8);
+      const caudalTaper = y < -0.35 ? 1 + (y + 0.35) * 0.26 : 1;
+      const dorsalArch = -0.06 * (1 - y * y);
+      const organicBreath = 1 + 0.025 * Math.sin(y * 4.2) * Math.cos(x * 3.1);
+      const wx = cranialBulge * waistPinch * caudalTaper * organicBreath;
+      const wz = (0.92 + 0.08 * Math.max(0, y)) * waistPinch * caudalTaper;
+      pos.setXYZ(i, x * wx, y * 1.04, z * wz + dorsalArch);
+    }
+    pos.needsUpdate = true;
+    geom.computeVertexNormals();
+    return geom;
+  }
+  function createBodyDermisMaterial(THREE, dark) {
+    const vertexShader = [
+      "uniform float uTime;",
+      "uniform float uBreath;",
+      "varying vec3 vNormalView;",
+      "varying vec3 vViewPos;",
+      "varying vec3 vLocalPos;",
+      "void main() {",
+      "    vLocalPos = position;",
+      "    float swell = sin(uTime * 0.65 + position.y * 1.5) * 0.011 * uBreath;",
+      "    vec3 p = position + normal * swell;",
+      "    vec4 mv = modelViewMatrix * vec4(p, 1.0);",
+      "    vViewPos = -mv.xyz;",
+      "    vNormalView = normalize(normalMatrix * normal);",
+      "    gl_Position = projectionMatrix * mv;",
+      "}"
+    ].join("\n");
+    const fragmentShader = [
+      "uniform vec3 uRimColor;",
+      "uniform vec3 uInnerColor;",
+      "uniform float uOpacity;",
+      "uniform float uTime;",
+      "varying vec3 vNormalView;",
+      "varying vec3 vViewPos;",
+      "varying vec3 vLocalPos;",
+      "void main() {",
+      "    vec3 N = normalize(vNormalView);",
+      "    vec3 V = normalize(vViewPos);",
+      "    float ndv = clamp(abs(dot(N, V)), 0.0, 1.0);",
+      "    float rim = pow(1.0 - ndv, 2.75);",
+      "    float fineContour = pow(1.0 - ndv, 5.5);",
+      "    float shimmer = 0.5 + 0.5 * sin(vLocalPos.y * 5.0 - uTime * 0.55);",
+      "    vec3 col = mix(uInnerColor, uRimColor, 0.55 + rim * 0.45);",
+      "    col += uRimColor * fineContour * (0.28 + 0.1 * shimmer);",
+      "    float alpha = (0.024 + rim * 0.20 + fineContour * 0.14) * uOpacity;",
+      "    gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.42));",
+      "}"
+    ].join("\n");
+    return new THREE.ShaderMaterial({
+      uniforms: {
+        uRimColor: { value: new THREE.Color(dark ? "#56e8df" : "#14838f") },
+        uInnerColor: { value: new THREE.Color(dark ? "#113a4b" : "#b7dce3") },
+        uOpacity: { value: 1 },
+        uTime: { value: 0 },
+        uBreath: { value: 1 }
+      },
+      vertexShader,
+      fragmentShader,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide
+    });
+  }
+  function createSpineMaterial(THREE, dark) {
+    const vertexShader = [
+      "varying vec3 vNormalView;",
+      "varying vec3 vViewPos;",
+      "varying vec2 vUv;",
+      "void main() {",
+      "    vUv = uv;",
+      "    vec4 mv = modelViewMatrix * vec4(position, 1.0);",
+      "    vViewPos = -mv.xyz;",
+      "    vNormalView = normalize(normalMatrix * normal);",
+      "    gl_Position = projectionMatrix * mv;",
+      "}"
+    ].join("\n");
+    const fragmentShader = [
+      "uniform vec3 uBaseColor;",
+      "uniform vec3 uRimColor;",
+      "uniform float uOpacity;",
+      "varying vec3 vNormalView;",
+      "varying vec3 vViewPos;",
+      "varying vec2 vUv;",
+      "void main() {",
+      "    vec3 N = normalize(vNormalView);",
+      "    vec3 V = normalize(vViewPos);",
+      "    float ndv = clamp(abs(dot(N, V)), 0.0, 1.0);",
+      "    float rim = pow(1.0 - ndv, 2.0);",
+      "    float seg = 0.5 + 0.5 * sin(vUv.x * 75.0);",
+      "    vec3 col = mix(uBaseColor, uRimColor, 0.35 + rim * 0.65 + seg * 0.1);",
+      "    float alpha = (0.20 + rim * 0.44 + seg * 0.06) * uOpacity;",
+      "    gl_FragColor = vec4(col, clamp(alpha, 0.03, 0.78));",
+      "}"
+    ].join("\n");
+    return new THREE.ShaderMaterial({
+      uniforms: {
+        uBaseColor: { value: new THREE.Color(dark ? "#5a7899" : "#89a5c2") },
+        uRimColor: { value: new THREE.Color(dark ? "#d9ecff" : "#4a6b8f") },
+        uOpacity: { value: 1 }
+      },
+      vertexShader,
+      fragmentShader,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.FrontSide
+    });
+  }
   function createSoftGlowTexture(THREE) {
     const canvas = document.createElement("canvas");
     canvas.width = 64;
@@ -13343,18 +14726,38 @@ window.MVPanels = {
     tex.needsUpdate = true;
     return tex;
   }
-  function createBiologicalMembraneMaterial(THREE, pal, phase, dark) {
+  function createBiologicalMembraneMaterial(THREE, pal, phase, dark, styleCode, pulseRateHz) {
     const vertexShader = [
       "uniform float uTime;",
       "uniform float uPhase;",
       "uniform float uBreath;",
+      "uniform float uStyle;",
+      "uniform float uPulseRate;",
+      "uniform float uExcite;",
       "varying vec3 vNormalView;",
       "varying vec3 vViewPos;",
       "varying vec3 vLocalPos;",
       "void main() {",
       "    vLocalPos = position;",
-      "    float pulse = sin(uTime * 1.15 + uPhase + position.y * 2.5 + position.x * 1.8) * 0.022 * uBreath;",
-      "    vec3 displaced = position + normal * pulse;",
+      "    float disp = 0.0;",
+      "    if (uBreath > 0.01) {",
+      "        if (abs(uStyle - 2.0) < 0.5) {",
+      "            // True systolic/diastolic cardiac heartbeat for circulatory heart organs",
+      "            float beat = uTime * max(0.6, uPulseRate) * 6.28318 + uPhase;",
+      "            float s1 = pow(max(0.0, sin(beat)), 6.0);",
+      "            float s2 = 0.38 * pow(max(0.0, sin(beat - 0.65)), 8.0);",
+      "            disp = (s1 + s2) * (0.068 + uExcite * 0.035) * uBreath;",
+      "        } else if (abs(uStyle - 3.0) < 0.5) {",
+      "            // Slow visceral peristaltic breathing",
+      "            disp = sin(uTime * 1.45 - position.y * 3.6 + uPhase) * 0.032 * uBreath;",
+      "        } else if (abs(uStyle - 5.0) < 0.5) {",
+      "            // Subtle muscular contraction along longitudinal fibers",
+      "            disp = sin(uTime * 1.85 + uPhase) * 0.028 * (1.0 - abs(position.x) * 0.5) * uBreath;",
+      "        } else {",
+      "            disp = sin(uTime * 1.15 + uPhase + position.y * 2.5 + position.x * 1.8) * (0.022 + uExcite * 0.014) * uBreath;",
+      "        }",
+      "    }",
+      "    vec3 displaced = position + normal * disp;",
       "    vec4 mvPos = modelViewMatrix * vec4(displaced, 1.0);",
       "    vViewPos = -mvPos.xyz;",
       "    vNormalView = normalize(normalMatrix * normal);",
@@ -13369,11 +14772,13 @@ window.MVPanels = {
       "uniform vec3 uWaitColor;",
       "uniform float uTime;",
       "uniform float uPhase;",
+      "uniform float uStyle;",
       "uniform float uSelected;",
       "uniform float uHovered;",
       "uniform float uExcite;",
       "uniform float uWait;",
       "uniform float uDim;",
+      "uniform float uGhost;",
       "uniform float uDark;",
       "varying vec3 vNormalView;",
       "varying vec3 vViewPos;",
@@ -13382,28 +14787,41 @@ window.MVPanels = {
       "    vec3 N = normalize(vNormalView);",
       "    vec3 V = normalize(vViewPos);",
       "    float ndv = clamp(abs(dot(N, V)), 0.0, 1.0);",
-      "    float fresnel = pow(1.0 - ndv, 2.15);",
-      "    float innerGlow = pow(ndv, 1.45);",
-      "    // Subtle cellular membrane veil / biological micro-vein modulation",
-      "    float veinA = sin(vLocalPos.x * 6.5 + vLocalPos.y * 4.2 + uPhase) * cos(vLocalPos.z * 5.8 - uPhase * 0.6);",
-      "    float veinB = sin(vLocalPos.y * 9.0 - vLocalPos.z * 7.2 + uTime * 0.35);",
-      "    float vein = smoothstep(0.32, 0.92, abs(veinA * 0.65 + veinB * 0.35));",
-      "    vec3 baseCol = mix(uCoreColor, uMembraneColor, 0.42 + fresnel * 0.58);",
-      "    baseCol = mix(baseCol, uRimColor, fresnel * 0.72 + vein * 0.16);",
-      "    // Bioluminescent excitation during execution replay",
-      "    float wave = 0.5 + 0.5 * sin(vLocalPos.y * 5.5 - uTime * 4.2 + uPhase);",
-      "    baseCol = mix(baseCol, uExciteColor, clamp(uExcite * (0.58 + 0.32 * fresnel + 0.18 * wave), 0.0, 0.95));",
+      "    float fresnel = pow(1.0 - ndv, 2.05);",
+      "    // Tissue-specific biological surface detail",
+      "    float tissue = 0.0;",
+      "    if (abs(uStyle - 1.0) < 0.5) {",
+      "        // Neural cortical veins & shimmering synaptic tracts",
+      "        float gA = sin(vLocalPos.x * 7.5 + vLocalPos.y * 5.2 + uPhase) * cos(vLocalPos.z * 6.8 - uTime * 0.6);",
+      "        tissue = smoothstep(0.35, 0.92, abs(gA)) * 0.34;",
+      "    } else if (abs(uStyle - 5.0) < 0.5) {",
+      "        // Muscular striated myofibril longitudinal bands",
+      "        float band = 0.5 + 0.5 * sin((vLocalPos.y * 12.0 + vLocalPos.z * 12.0) + uPhase);",
+      "        tissue = smoothstep(0.42, 0.88, band) * 0.28;",
+      "    } else if (abs(uStyle - 4.0) < 0.5) {",
+      "        // Cartilage trabecular pearlescent grain",
+      "        float trab = abs(sin(vLocalPos.x * 9.0) * cos(vLocalPos.y * 9.0) * sin(vLocalPos.z * 9.0));",
+      "        tissue = smoothstep(0.25, 0.78, trab) * 0.22;",
+      "    } else {",
+      "        float veinA = sin(vLocalPos.x * 6.5 + vLocalPos.y * 4.2 + uPhase) * cos(vLocalPos.z * 5.8 - uPhase * 0.6);",
+      "        float veinB = sin(vLocalPos.y * 9.0 - vLocalPos.z * 7.2 + uTime * 0.35);",
+      "        tissue = smoothstep(0.32, 0.92, abs(veinA * 0.65 + veinB * 0.35)) * 0.18;",
+      "    }",
+      "    vec3 baseCol = mix(uCoreColor, uMembraneColor, 0.44 + fresnel * 0.56);",
+      "    baseCol = mix(baseCol, uRimColor, fresnel * 0.74 + tissue);",
+      "    // Bioluminescent physiological wave or trace excitation",
+      "    float wave = 0.5 + 0.5 * sin(vLocalPos.y * 5.5 - uTime * 4.4 + uPhase);",
+      "    baseCol = mix(baseCol, uExciteColor, clamp(uExcite * (0.55 + 0.34 * fresnel + 0.18 * wave), 0.0, 0.94));",
       "    // Calm translucent stasis halo for explicit markview.wait intervals",
       "    baseCol = mix(baseCol, uWaitColor, clamp(uWait * (0.42 + 0.38 * fresnel), 0.0, 0.8));",
-      "    // Hover and selection rim luminescence",
-      "    baseCol += uRimColor * (uHovered * 0.22 + uSelected * fresnel * 0.35);",
-      "    // Translucent cytoplasm interior; fades clear when selected so nested cells shine",
-      "    float restAlpha = mix(0.24, 0.34, uDark) + fresnel * 0.52 + vein * 0.06;",
-      "    float selAlpha = 0.055 + fresnel * 0.48;",
+      "    baseCol += uRimColor * (uHovered * 0.24 + uSelected * fresnel * 0.38);",
+      "    float restAlpha = mix(0.26, 0.36, uDark) + fresnel * 0.52 + tissue * 0.16;",
+      "    float selAlpha = 0.055 + fresnel * 0.46;",
       "    float alpha = mix(restAlpha, selAlpha, uSelected);",
-      "    alpha += uHovered * 0.12 + uExcite * (0.18 + 0.14 * fresnel) + uWait * 0.12;",
-      "    alpha *= mix(1.0, 0.26, uDim);",
-      "    alpha = clamp(alpha, 0.04, 0.92);",
+      "    alpha += uHovered * 0.12 + uExcite * (0.18 + 0.15 * fresnel) + uWait * 0.12;",
+      "    alpha *= mix(1.0, 0.28, uDim);",
+      "    alpha *= mix(1.0, 0.11, uGhost);",
+      "    alpha = clamp(alpha, 0.025, 0.93);",
       "    gl_FragColor = vec4(baseCol, alpha);",
       "}"
     ].join("\n");
@@ -13412,16 +14830,19 @@ window.MVPanels = {
         uCoreColor: { value: new THREE.Color(pal.core) },
         uMembraneColor: { value: new THREE.Color(pal.membrane) },
         uRimColor: { value: new THREE.Color(pal.rim) },
-        uExciteColor: { value: new THREE.Color(dark ? "#4ef7e2" : "#0b9b8a") },
+        uExciteColor: { value: new THREE.Color(dark ? "#56fff0" : "#0b9b8a") },
         uWaitColor: { value: new THREE.Color(dark ? "#f5b856" : "#c27b14") },
         uTime: { value: 0 },
         uPhase: { value: phase },
         uBreath: { value: 1 },
+        uStyle: { value: styleCode },
+        uPulseRate: { value: pulseRateHz || 1 },
         uSelected: { value: 0 },
         uHovered: { value: 0 },
         uExcite: { value: 0 },
         uWait: { value: 0 },
         uDim: { value: 0 },
+        uGhost: { value: 0 },
         uDark: { value: dark ? 1 : 0 }
       },
       vertexShader,
@@ -13431,7 +14852,7 @@ window.MVPanels = {
       side: THREE.FrontSide
     });
   }
-  function buildOrganicCurve(THREE, a, b, seedKey, bowScale) {
+  function buildOrganicCurve(THREE, a, b, seedKey, bowScale, undulate) {
     const p0 = new THREE.Vector3(a.x, a.y, a.z);
     const p3 = new THREE.Vector3(b.x, b.y, b.z);
     const delta = new THREE.Vector3().subVectors(p3, p0);
@@ -13454,9 +14875,43 @@ window.MVPanels = {
     const bend = Math.min(8.5, Math.max(0.7, len * (bowScale || 0.22)));
     const n1 = ortho1.clone().multiplyScalar(Math.cos(angle)).add(ortho2.clone().multiplyScalar(Math.sin(angle)));
     const n2 = ortho1.clone().multiplyScalar(Math.cos(angle + twist)).add(ortho2.clone().multiplyScalar(Math.sin(angle + twist)));
+    if (undulate) {
+      const pts = [p0];
+      const amp = Math.min(2.2, Math.max(0.45, len * 0.09));
+      for (let k = 1; k <= 5; k++) {
+        const f = k / 6;
+        const base = p0.clone().lerp(p3, f);
+        const arch = Math.sin(f * Math.PI) * bend * 0.65;
+        const wave = Math.sin(f * Math.PI * 3) * amp;
+        base.addScaledVector(n1, arch).addScaledVector(ortho2, wave);
+        pts.push(base);
+      }
+      pts.push(p3);
+      return new THREE.CatmullRomCurve3(pts);
+    }
     const c1 = p0.clone().lerp(p3, 0.32).addScaledVector(n1, bend);
     const c2 = p0.clone().lerp(p3, 0.68).addScaledVector(n2, bend * 0.82);
     return new THREE.CatmullRomCurve3([p0, c1, c2, p3]);
+  }
+  function buildBraidedStrandCurve(THREE, baseCurve, phaseOffset, braidRadius) {
+    const samples = 22;
+    const pts = [];
+    const upRef = new THREE.Vector3(0, 1, 0);
+    const altRef = new THREE.Vector3(1, 0, 0);
+    for (let i = 0; i <= samples; i++) {
+      const u = i / samples;
+      const pt = baseCurve.getPointAt(u);
+      const tan = baseCurve.getTangentAt(u).normalize();
+      const ref = Math.abs(tan.y) > 0.88 ? altRef : upRef;
+      const o1 = new THREE.Vector3().crossVectors(tan, ref).normalize();
+      const o2 = new THREE.Vector3().crossVectors(tan, o1).normalize();
+      const env = Math.sin(u * Math.PI);
+      const ang = u * Math.PI * 5 + phaseOffset;
+      const r = braidRadius * env;
+      pt.addScaledVector(o1, Math.cos(ang) * r).addScaledVector(o2, Math.sin(ang) * r);
+      pts.push(pt);
+    }
+    return new THREE.CatmullRomCurve3(pts);
   }
   function buildDashedCapillary(THREE, curve, colorHex, opacity) {
     const samples = 28;
@@ -13476,6 +14931,45 @@ window.MVPanels = {
     });
     return new THREE.LineSegments(geom, mat);
   }
+  function resolveExchangePosition(ex, index, bodyBounds) {
+    if (ex && ex.position && typeof ex.position.x === "number" && Number.isFinite(ex.position.x)) {
+      const px = Number(ex.position.x) || 0;
+      const py = Number(ex.position.y) || 0;
+      const pz = Number(ex.position.z) || 0;
+      if (Math.abs(px) > 0.01 || Math.abs(py) > 0.01 || Math.abs(pz) > 0.01) {
+        return { x: px, y: py, z: pz };
+      }
+    }
+    const c = bodyBounds.center;
+    const r = bodyBounds.radii;
+    const dir = ex && ex.direction;
+    if (dir === "inbound" || dir === "bidirectional") {
+      const spread = (index % 5 - 2) * (r.x * 0.42);
+      return { x: c.x + spread, y: c.y + r.y * 1.46, z: c.z + r.z * 0.45 };
+    }
+    const side = index % 2 === 0 ? 1 : -1;
+    const yOff = -r.y * 0.35 - Math.floor(index / 2) % 3 * (r.y * 0.38);
+    return { x: c.x + side * r.x * 1.52, y: c.y + yOff, z: c.z + (index % 3 - 1) * r.z * 0.35 };
+  }
+  function resolveBodyBounds(model, layout, idx) {
+    const ab = model && model.anatomy && model.anatomy.bodyBounds;
+    if (ab && ab.center && ab.radii) {
+      return {
+        center: { x: Number(ab.center.x) || 0, y: Number(ab.center.y) || 0, z: Number(ab.center.z) || 0 },
+        radii: {
+          x: Math.max(5, Number(ab.radii.x) || 14),
+          y: Math.max(6, Number(ab.radii.y) || 18),
+          z: Math.max(5, Number(ab.radii.z) || 12)
+        }
+      };
+    }
+    const b = M.computeBounds(model, layout, idx);
+    const rad = Math.max(8, b.radius);
+    return {
+      center: b.center,
+      radii: { x: rad * 0.92, y: rad * 1.12, z: rad * 0.85 }
+    };
+  }
   function createCanvasFallback(host, callbacks) {
     const canvas = document.createElement("canvas");
     canvas.className = "organism-fallback-canvas";
@@ -13487,6 +14981,10 @@ window.MVPanels = {
     let playback = null;
     let comparison = null;
     let selection = null;
+    let activeLayer = "all";
+    let activeFlowId = "all";
+    let stimulatedId = null;
+    let flowPlaying = true;
     let labelsVisible = true;
     let disposed = false;
     let hitTargets = [];
@@ -13518,70 +15016,184 @@ window.MVPanels = {
         ctx.restore();
         return;
       }
-      const bounds = M.computeBounds(model, layout, idx);
-      const span = Math.max(10, bounds.radius * 2.4);
+      const bodyBounds = resolveBodyBounds(model, layout, idx);
+      const span = Math.max(14, Math.max(bodyBounds.radii.x, bodyBounds.radii.y) * 3.4);
       const scale = Math.min(w, h) / span;
       const proj = function(p) {
         return {
-          x: w / 2 + (p.x - bounds.center.x) * scale,
-          y: h / 2 - (p.y - bounds.center.y) * scale
+          x: w / 2 + (p.x - bodyBounds.center.x) * scale,
+          y: h / 2 - (p.y - bodyBounds.center.y) * scale
         };
       };
+      const layerVis = M.evaluateLayerVisibility(model, activeLayer);
+      const anatomy = model.anatomy || null;
+      const organsMap = anatomy && anatomy.organs || {};
+      const chMap = M.anatomyChannelMap(model);
+      const bc = proj(bodyBounds.center);
+      ctx.save();
+      ctx.beginPath();
+      ctx.ellipse(bc.x, bc.y, bodyBounds.radii.x * scale * 1.15, bodyBounds.radii.y * scale * 1.12, 0, 0, Math.PI * 2);
+      ctx.fillStyle = dark ? "rgba(42, 160, 170, 0.06)" : "rgba(20, 130, 145, 0.06)";
+      ctx.fill();
+      ctx.strokeStyle = dark ? "rgba(86, 232, 223, 0.28)" : "rgba(20, 131, 143, 0.30)";
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.restore();
+      const spinePts = anatomy && anatomy.spineAxis && anatomy.spineAxis.length >= 2 ? anatomy.spineAxis : [
+        { x: bodyBounds.center.x, y: bodyBounds.center.y + bodyBounds.radii.y * 0.85, z: bodyBounds.center.z },
+        { x: bodyBounds.center.x, y: bodyBounds.center.y - bodyBounds.radii.y * 0.85, z: bodyBounds.center.z }
+      ];
+      ctx.save();
+      ctx.globalAlpha = 0.45 * layerVis.spineEmphasis;
+      ctx.strokeStyle = dark ? "#b8d4f0" : "#577394";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      spinePts.forEach(function(sp, si) {
+        const p2 = proj(sp);
+        if (si === 0) ctx.moveTo(p2.x, p2.y);
+        else ctx.lineTo(p2.x, p2.y);
+      });
+      ctx.stroke();
+      ctx.restore();
       (model.moduleVessels || []).forEach(function(v) {
         const sm = idx.modulesById.get(v.sourceModuleId);
         const tm = idx.modulesById.get(v.targetModuleId);
         if (!sm || !tm) return;
         const a = proj(M.resolveNodeTransform(sm, "module", model, layout, idx).position);
         const b = proj(M.resolveNodeTransform(tm, "module", model, layout, idx).position);
+        const ch = M.resolveVesselChannel(v, model, chMap);
+        const ps = M.protocolStyle(ch && ch.primaryProtocol, dark);
+        const emph = layerVis.vesselEmphasis[v.id] !== void 0 ? layerVis.vesselEmphasis[v.id] : 1;
+        ctx.save();
+        ctx.globalAlpha = 0.62 * emph;
         ctx.beginPath();
         if (v.confidence === "inferred") ctx.setLineDash([5, 5]);
         else ctx.setLineDash([]);
-        ctx.strokeStyle = v.confidence === "inferred" ? dark ? "rgba(130,200,230,0.45)" : "rgba(40,110,140,0.45)" : dark ? "rgba(65,220,200,0.58)" : "rgba(15,135,125,0.55)";
-        ctx.lineWidth = Math.max(1.2, M.vesselRadius(v.distinctLineCount) * 8);
+        ctx.strokeStyle = ps.color;
+        ctx.lineWidth = Math.max(1.2, M.vesselRadius(v.distinctLineCount) * 8 * ps.radiusScale);
         const mx = (a.x + b.x) / 2 + (b.y - a.y) * 0.14;
         const my = (a.y + b.y) / 2 - (b.x - a.x) * 0.14;
         ctx.moveTo(a.x, a.y);
         ctx.quadraticCurveTo(mx, my, b.x, b.y);
         ctx.stroke();
+        ctx.restore();
       });
       ctx.setLineDash([]);
+      const exchanges = anatomy && anatomy.externalExchanges || [];
+      exchanges.forEach(function(ex, exIdx) {
+        const exPos3 = resolveExchangePosition(ex, exIdx, bodyBounds);
+        const ep = proj(exPos3);
+        const ps = M.protocolStyle(ex.transport, dark);
+        const emph = layerVis.exchangeEmphasis[ex.id] !== void 0 ? layerVis.exchangeEmphasis[ex.id] : 1;
+        ctx.save();
+        ctx.globalAlpha = 0.82 * emph;
+        (ex.connectedModuleIds || []).forEach(function(mid) {
+          const mod = idx.modulesById.get(mid);
+          if (!mod) return;
+          const mp = proj(M.resolveNodeTransform(mod, "module", model, layout, idx).position);
+          ctx.beginPath();
+          ctx.strokeStyle = ps.color;
+          ctx.lineWidth = 1.6;
+          ctx.setLineDash([4, 3]);
+          ctx.moveTo(ep.x, ep.y);
+          ctx.lineTo(mp.x, mp.y);
+          ctx.stroke();
+        });
+        ctx.setLineDash([]);
+        ctx.fillStyle = ps.color;
+        ctx.beginPath();
+        ctx.arc(ep.x, ep.y, 7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = dark ? "#ffffff" : "#0f2d38";
+        ctx.lineWidth = selection && selection.kind === "externalExchange" && selection.id === ex.id ? 2.5 : 1;
+        ctx.stroke();
+        hitTargets.push({ x: ep.x, y: ep.y, r: 10, hit: { kind: "externalExchange", id: ex.id, item: ex } });
+        if (labelsVisible) {
+          const dirGlyph = ex.direction === "inbound" ? "\u2198 " : ex.direction === "outbound" ? "\u2197 " : "\u21C4 ";
+          ctx.fillStyle = dark ? "#e8fbf8" : "#0f2d38";
+          ctx.font = "10px -apple-system, sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillText(dirGlyph + ex.peerName + (ex.dataFormat ? " \xB7 " + ex.dataFormat : ""), ep.x, ep.y - 11);
+        }
+        ctx.restore();
+      });
       (model.modules || []).forEach(function(mod) {
         const tf = M.resolveNodeTransform(mod, "module", model, layout, idx);
         const pt = proj(tf.position);
-        const r = Math.max(12, tf.radius * scale);
-        const pal = M.languagePalette(mod.primaryLanguage, dark);
+        const r = Math.max(11, tf.radius * scale);
+        const oa = organsMap[mod.id];
+        const pal = oa ? M.systemPalette(oa.system, dark) : M.languagePalette(mod.primaryLanguage, dark);
+        const emph = layerVis.moduleEmphasis[mod.id] !== void 0 ? layerVis.moduleEmphasis[mod.id] : 1;
         const isSel = selection && selection.kind === "module" && selection.id === mod.id;
         const grad = ctx.createRadialGradient(pt.x - r * 0.25, pt.y - r * 0.25, r * 0.12, pt.x, pt.y, r);
         grad.addColorStop(0, pal.core);
         grad.addColorStop(0.78, pal.membrane);
         grad.addColorStop(1, pal.rim);
-        ctx.globalAlpha = isSel ? 0.35 : 0.78;
+        ctx.globalAlpha = (isSel ? 0.42 : 0.8) * emph;
         ctx.fillStyle = grad;
         ctx.beginPath();
         ctx.arc(pt.x, pt.y, r, 0, Math.PI * 2);
         ctx.fill();
-        ctx.globalAlpha = 0.95;
+        ctx.globalAlpha = 0.95 * emph;
         ctx.strokeStyle = pal.rim;
         ctx.lineWidth = isSel ? 2.5 : 1.2;
         ctx.stroke();
         hitTargets.push({ x: pt.x, y: pt.y, r, hit: { kind: "module", id: mod.id, item: mod } });
-        if (labelsVisible) {
+        if (labelsVisible && emph > 0.25) {
           ctx.fillStyle = dark ? "#e4f7f5" : "#0f2d38";
           ctx.font = "11px -apple-system, sans-serif";
           ctx.textAlign = "center";
           ctx.fillText(mod.name, pt.x, pt.y + r + 13);
         }
       });
-      const activePulses = comparison ? (comparison.runA.activePulses || []).concat(comparison.runB.activePulses || []) : playback ? playback.activePulses : [];
-      activePulses.forEach(function(pulse) {
-        const pt = M.resolveTargetPoint(pulse.target, model, layout, idx);
-        if (!pt) return;
-        const p2 = proj(pt.position);
-        ctx.fillStyle = "#5df7e4";
-        ctx.beginPath();
-        ctx.arc(p2.x, p2.y, 5, 0, Math.PI * 2);
-        ctx.fill();
-      });
+      if (playback || comparison) {
+        const activePulses = comparison ? (comparison.runA.activePulses || []).concat(comparison.runB.activePulses || []) : playback ? playback.activePulses : [];
+        activePulses.forEach(function(pulse) {
+          const pt = M.resolveTargetPoint(pulse.target, model, layout, idx);
+          if (!pt) return;
+          const p2 = proj(pt.position);
+          ctx.fillStyle = "#5df7e4";
+          ctx.beginPath();
+          ctx.arc(p2.x, p2.y, 5, 0, Math.PI * 2);
+          ctx.fill();
+        });
+      } else if (flowPlaying) {
+        const vf = M.evaluateVitalFlow(anatomy, activeFlowId, stimulatedId, 1.35, model);
+        (vf.activePackets || []).forEach(function(pkt) {
+          let a3 = null;
+          let b3 = null;
+          if (pkt.isBoundary && pkt.exchangeId) {
+            const exIdx = exchanges.findIndex(function(e) {
+              return e.id === pkt.exchangeId;
+            });
+            if (exIdx >= 0) {
+              const exPt = resolveExchangePosition(exchanges[exIdx], exIdx, bodyBounds);
+              const modId = pkt.boundaryDirection === "inbound" ? pkt.toModuleId : pkt.fromModuleId;
+              const mod = modId ? idx.modulesById.get(modId) : null;
+              if (mod) {
+                const modPt = M.resolveNodeTransform(mod, "module", model, layout, idx).position;
+                a3 = pkt.boundaryDirection === "inbound" ? exPt : modPt;
+                b3 = pkt.boundaryDirection === "inbound" ? modPt : exPt;
+              }
+            }
+          } else if (pkt.fromModuleId && pkt.toModuleId) {
+            const sm = idx.modulesById.get(pkt.fromModuleId);
+            const tm = idx.modulesById.get(pkt.toModuleId);
+            if (sm && tm) {
+              a3 = M.resolveNodeTransform(sm, "module", model, layout, idx).position;
+              b3 = M.resolveNodeTransform(tm, "module", model, layout, idx).position;
+            }
+          }
+          if (!a3 || !b3) return;
+          const pA = proj(a3);
+          const pB = proj(b3);
+          const u = pkt.progress || 0.5;
+          ctx.fillStyle = dark ? pkt.color : pkt.colorLight;
+          ctx.beginPath();
+          ctx.arc(pA.x + (pB.x - pA.x) * u, pA.y + (pB.y - pA.y) * u, 4, 0, Math.PI * 2);
+          ctx.fill();
+        });
+      }
       ctx.restore();
     }
     canvas.addEventListener("click", function(ev) {
@@ -13622,6 +15234,20 @@ window.MVPanels = {
       setLabelsVisible: function(vis) {
         labelsVisible = Boolean(vis);
         draw();
+      },
+      setAtlasLayer: function(layer) {
+        activeLayer = String(layer || "all");
+        draw();
+      },
+      setVitalFlow: function(flowId, stim, playing) {
+        activeFlowId = String(flowId || "all");
+        stimulatedId = stim || null;
+        flowPlaying = playing !== false;
+        draw();
+      },
+      focusModule: function() {
+      },
+      focusExternalExchange: function() {
       },
       setCamera: function() {
       },
@@ -13675,50 +15301,74 @@ window.MVPanels = {
     labelLayer.setAttribute("aria-hidden", "true");
     host.appendChild(labelLayer);
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(45, 1, 0.2, 2400);
-    camera.position.set(0, 20, 52);
+    const camera = new THREE.PerspectiveCamera(45, 1, 0.2, 2600);
+    camera.position.set(16, 18, 56);
     const controls = new THREE.OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
     controls.minDistance = 2.2;
-    controls.maxDistance = 600;
+    controls.maxDistance = 640;
     controls.rotateSpeed = 0.72;
     controls.zoomSpeed = 0.95;
-    const hemiLight = new THREE.HemisphereLight(12514798, 1058102, 1.15);
-    const keyLight = new THREE.DirectionalLight(16773596, 1.25);
-    keyLight.position.set(32, 48, 36);
-    const rimLight = new THREE.DirectionalLight(5432796, 0.85);
-    rimLight.position.set(-42, -18, -34);
+    const hemiLight = new THREE.HemisphereLight(12777200, 1058102, 1.18);
+    const keyLight = new THREE.DirectionalLight(16773596, 1.28);
+    keyLight.position.set(34, 48, 38);
+    const rimLight = new THREE.DirectionalLight(5432796, 0.92);
+    rimLight.position.set(-44, -18, -36);
     scene.add(hemiLight, keyLight, rimLight);
     const worldGroup = new THREE.Group();
-    const organGroup = new THREE.Group();
+    const bodyGroup = new THREE.Group();
     const vesselGroup = new THREE.Group();
+    const externalGroup = new THREE.Group();
     const fileVesselGroup = new THREE.Group();
+    const organGroup = new THREE.Group();
+    const packetGroup = new THREE.Group();
     const overlayGroup = new THREE.Group();
-    worldGroup.add(vesselGroup, fileVesselGroup, organGroup, overlayGroup);
+    worldGroup.add(bodyGroup, vesselGroup, externalGroup, fileVesselGroup, organGroup, packetGroup, overlayGroup);
     scene.add(worldGroup);
-    const sharedCellGeom = createOrganicGeometry(THREE, 17, 2, 0.11, 1.24);
+    const sharedCellGeom = createOrganicGeometry(THREE, 17, 2, 0.1, 1.22);
+    const sharedCellMembraneGeom = createOrganicGeometry(THREE, 23, 2, 0.07, 1.2);
     const sharedOrganelleGeom = createOrganicGeometry(THREE, 41, 1, 0.09, 1.14);
-    const sharedPortGeom = new THREE.TorusGeometry(0.28, 0.09, 10, 18);
+    const sharedPortGeom = new THREE.TorusGeometry(0.28, 0.085, 10, 18);
+    const sharedCiliaGeom = new THREE.ConeGeometry(0.06, 0.42, 6);
+    const sharedValveGeom = new THREE.TorusGeometry(1, 0.24, 8, 16);
+    const sharedVertebraGeom = new THREE.TorusGeometry(1, 0.24, 10, 20);
     const sharedSphereGeom = new THREE.SphereGeometry(0.32, 14, 12);
     const sharedDiamondGeom = new THREE.OctahedronGeometry(0.38, 0);
     const sharedRippleGeom = new THREE.TorusGeometry(0.65, 0.045, 8, 28);
     const sharedStasisGeom = new THREE.TorusGeometry(0.75, 0.075, 10, 30);
     const sharedErrorGeom = createOrganicGeometry(THREE, 99, 1, 0.24, 1);
     const sharedBeaconGeom = new THREE.ConeGeometry(0.28, 1.4, 6);
+    const pktSparkGeom = new THREE.ConeGeometry(0.18, 0.62, 7);
+    pktSparkGeom.rotateX(Math.PI * 0.5);
+    const pktTwinGeom = new THREE.SphereGeometry(0.2, 10, 8);
+    const pktCorpuscleGeom = new THREE.SphereGeometry(0.3, 12, 10);
+    pktCorpuscleGeom.scale(1.15, 0.48, 1.15);
+    const pktRingGeom = new THREE.TorusGeometry(0.26, 0.09, 8, 16);
+    const pktVesicleGeom = createOrganicGeometry(THREE, 73, 1, 0.14, 1);
+    pktVesicleGeom.scale(0.25, 0.25, 0.25);
+    const pktGlobuleGeom = new THREE.DodecahedronGeometry(0.27, 0);
     const cellMaterial = new THREE.MeshPhongMaterial({
       color: 16777215,
       emissive: 731696,
-      shininess: 48,
+      shininess: 52,
       transparent: true,
-      opacity: 0.86
+      opacity: 0.9
+    });
+    const cellMembraneMaterial = new THREE.MeshPhongMaterial({
+      color: 16777215,
+      emissive: 1459279,
+      shininess: 90,
+      transparent: true,
+      opacity: 0.26,
+      depthWrite: false
     });
     const organelleMaterial = new THREE.MeshPhongMaterial({
       color: 16777215,
       emissive: 1919570,
       shininess: 68,
       transparent: true,
-      opacity: 0.94
+      opacity: 0.95
     });
     const portMaterial = new THREE.MeshPhongMaterial({
       color: 6488040,
@@ -13727,40 +15377,93 @@ window.MVPanels = {
       transparent: true,
       opacity: 0.94
     });
+    const ciliaMaterial = new THREE.MeshBasicMaterial({
+      color: 8454132,
+      transparent: true,
+      opacity: 0.78
+    });
+    const valveMaterial = new THREE.MeshPhongMaterial({
+      color: 16777215,
+      emissive: 4853798,
+      shininess: 64,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false
+    });
     const MAX_FILES = 1500;
     const MAX_FUNCTIONS = 2800;
-    const MAX_PORTS = 600;
+    const MAX_PORTS = 900;
+    const MAX_CILIA = 420;
+    const MAX_VALVES = 480;
+    const MAX_PKTS = 160;
     const fileInstanced = new THREE.InstancedMesh(sharedCellGeom, cellMaterial, MAX_FILES);
     fileInstanced.setColorAt(0, new THREE.Color(16777215));
     fileInstanced.count = 0;
     fileInstanced.frustumCulled = false;
-    fileInstanced.renderOrder = 1;
+    fileInstanced.renderOrder = 2;
+    const fileMembraneInstanced = new THREE.InstancedMesh(sharedCellMembraneGeom, cellMembraneMaterial, MAX_FILES);
+    fileMembraneInstanced.setColorAt(0, new THREE.Color(6488040));
+    fileMembraneInstanced.count = 0;
+    fileMembraneInstanced.frustumCulled = false;
+    fileMembraneInstanced.renderOrder = 3;
     const fnInstanced = new THREE.InstancedMesh(sharedOrganelleGeom, organelleMaterial, MAX_FUNCTIONS);
     fnInstanced.setColorAt(0, new THREE.Color(16777215));
     fnInstanced.count = 0;
     fnInstanced.frustumCulled = false;
-    fnInstanced.renderOrder = 2;
+    fnInstanced.renderOrder = 3;
     const portInstanced = new THREE.InstancedMesh(sharedPortGeom, portMaterial, MAX_PORTS);
     portInstanced.setColorAt(0, new THREE.Color(6488040));
     portInstanced.count = 0;
     portInstanced.frustumCulled = false;
-    portInstanced.renderOrder = 4;
-    worldGroup.add(fileInstanced, fnInstanced, portInstanced);
+    portInstanced.renderOrder = 5;
+    const ciliaInstanced = new THREE.InstancedMesh(sharedCiliaGeom, ciliaMaterial, MAX_CILIA);
+    ciliaInstanced.setColorAt(0, new THREE.Color(8978420));
+    ciliaInstanced.count = 0;
+    ciliaInstanced.frustumCulled = false;
+    ciliaInstanced.renderOrder = 4;
+    const valveInstanced = new THREE.InstancedMesh(sharedValveGeom, valveMaterial, MAX_VALVES);
+    valveInstanced.setColorAt(0, new THREE.Color(16731501));
+    valveInstanced.count = 0;
+    valveInstanced.frustumCulled = false;
+    valveInstanced.renderOrder = 3;
+    worldGroup.add(fileInstanced, fileMembraneInstanced, fnInstanced, portInstanced, ciliaInstanced, valveInstanced);
+    const pktMatSpark = new THREE.MeshBasicMaterial({ color: 16777215, transparent: true, opacity: 0.96 });
+    const pktMatTwin = new THREE.MeshBasicMaterial({ color: 16777215, transparent: true, opacity: 0.96 });
+    const pktMatCorpuscle = new THREE.MeshPhongMaterial({ color: 16777215, emissive: 6033698, shininess: 80, transparent: true, opacity: 0.96 });
+    const pktMatRing = new THREE.MeshBasicMaterial({ color: 16777215, transparent: true, opacity: 0.96 });
+    const pktMatVesicle = new THREE.MeshPhongMaterial({ color: 16777215, emissive: 806708, shininess: 65, transparent: true, opacity: 0.92 });
+    const pktMatGlobule = new THREE.MeshPhongMaterial({ color: 16777215, emissive: 6175749, shininess: 55, transparent: true, opacity: 0.94 });
+    const packetPools = {
+      spark: new THREE.InstancedMesh(pktSparkGeom, pktMatSpark, MAX_PKTS),
+      twin: new THREE.InstancedMesh(pktTwinGeom, pktMatTwin, MAX_PKTS * 2),
+      corpuscle: new THREE.InstancedMesh(pktCorpuscleGeom, pktMatCorpuscle, MAX_PKTS),
+      ring: new THREE.InstancedMesh(pktRingGeom, pktMatRing, MAX_PKTS),
+      vesicle: new THREE.InstancedMesh(pktVesicleGeom, pktMatVesicle, MAX_PKTS),
+      globule: new THREE.InstancedMesh(pktGlobuleGeom, pktMatGlobule, MAX_PKTS)
+    };
+    Object.keys(packetPools).forEach(function(k) {
+      const pool = packetPools[k];
+      pool.setColorAt(0, new THREE.Color(16777215));
+      pool.count = 0;
+      pool.frustumCulled = false;
+      pool.renderOrder = 6;
+      packetGroup.add(pool);
+    });
     const glowTexture = createSoftGlowTexture(THREE);
     const dustCount = 260;
     const dustPos = new Float32Array(dustCount * 3);
     for (let i = 0; i < dustCount; i++) {
-      dustPos[i * 3] = (M.hashUnit("dust", i * 3) - 0.5) * 160;
-      dustPos[i * 3 + 1] = (M.hashUnit("dust", i * 3 + 1) - 0.5) * 110;
-      dustPos[i * 3 + 2] = (M.hashUnit("dust", i * 3 + 2) - 0.5) * 160;
+      dustPos[i * 3] = (M.hashUnit("dust", i * 3) - 0.5) * 165;
+      dustPos[i * 3 + 1] = (M.hashUnit("dust", i * 3 + 1) - 0.5) * 118;
+      dustPos[i * 3 + 2] = (M.hashUnit("dust", i * 3 + 2) - 0.5) * 165;
     }
     const dustGeom = new THREE.BufferGeometry();
     dustGeom.setAttribute("position", new THREE.BufferAttribute(dustPos, 3));
     const dustMat = new THREE.PointsMaterial({
-      size: 1.3,
+      size: 1.25,
       map: glowTexture,
       transparent: true,
-      opacity: 0.34,
+      opacity: 0.3,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       color: 7139040
@@ -13773,6 +15476,14 @@ window.MVPanels = {
     let selection = null;
     let playbackState = null;
     let comparisonState = null;
+    let activeLayer = "all";
+    let layerVisibility = M.evaluateLayerVisibility(null, "all");
+    let activeFlowId = "all";
+    let stimulatedId = null;
+    let flowPlaying = true;
+    let flowElapsedSec = 0;
+    let lastVitalTickMs = 0;
+    let lastVitalStepKey = "";
     let labelsVisible = true;
     let hoveredHitKey = "";
     let paused = false;
@@ -13795,57 +15506,152 @@ window.MVPanels = {
       /** @type {any[]} */
       []
     );
+    const cameraEase = { goalTarget: new THREE.Vector3(), goalPos: new THREE.Vector3(), active: false };
+    let dermisMat = null;
+    let spineMat = null;
+    const spineRibMats = [];
+    let spineVertebraInstanced = null;
     const organMeshes = /* @__PURE__ */ new Map();
     const vesselObjects = /* @__PURE__ */ new Map();
     const fileVesselObjects = /* @__PURE__ */ new Map();
+    const exchangeObjects = /* @__PURE__ */ new Map();
+    const externalPickables = [];
+    const fallbackCurves = /* @__PURE__ */ new Map();
     const overlayPickables = [];
     const labelPool = [];
     const dummy = new THREE.Object3D();
     const tmpColor = new THREE.Color();
     const tmpVec = new THREE.Vector3();
+    const tmpVecB = new THREE.Vector3();
+    const tmpTan = new THREE.Vector3();
+    const tmpOrtho = new THREE.Vector3();
+    const upAxis = new THREE.Vector3(0, 1, 0);
+    const fwdAxis = new THREE.Vector3(0, 0, 1);
     const raycaster = new THREE.Raycaster();
     const pointerNdc = new THREE.Vector2();
     let pointerDownPos = { x: 0, y: 0 };
+    function cancelCameraEase() {
+      cameraEase.active = false;
+    }
+    controls.addEventListener("start", cancelCameraEase);
     function applyTheme2() {
       const dark = isDarkTheme();
-      scene.fog = new THREE.FogExp2(dark ? 397336 : 15332085, dark ? 36e-4 : 24e-4);
-      hemiLight.color.setHex(dark ? 12514798 : 16777215);
+      scene.fog = new THREE.FogExp2(dark ? 331287 : 15332085, dark ? 32e-4 : 22e-4);
+      hemiLight.color.setHex(dark ? 12777200 : 16777215);
       hemiLight.groundColor.setHex(dark ? 795187 : 11915739);
-      hemiLight.intensity = dark ? 1.15 : 1.35;
+      hemiLight.intensity = dark ? 1.18 : 1.38;
       dustMat.color.setHex(dark ? 7139040 : 2525590);
-      dustMat.opacity = dark ? 0.34 : 0.22;
+      dustMat.opacity = dark ? 0.3 : 0.2;
       dustMat.blending = dark ? THREE.AdditiveBlending : THREE.NormalBlending;
       cellMaterial.emissive.setHex(dark ? 863027 : 2244424);
+      cellMembraneMaterial.emissive.setHex(dark ? 1459279 : 2975861);
       organelleMaterial.emissive.setHex(dark ? 1723735 : 2381408);
-      organMeshes.forEach(function(entry) {
-        const pal = M.languagePalette(entry.mod.primaryLanguage, dark);
+      if (dermisMat) {
+        dermisMat.uniforms.uRimColor.value.set(dark ? "#56e8df" : "#14838f");
+        dermisMat.uniforms.uInnerColor.value.set(dark ? "#113a4b" : "#b7dce3");
+      }
+      if (spineMat) {
+        spineMat.uniforms.uBaseColor.value.set(dark ? "#5a7899" : "#89a5c2");
+        spineMat.uniforms.uRimColor.value.set(dark ? "#d9ecff" : "#4a6b8f");
+      }
+      const organsMap = model && model.anatomy && model.anatomy.organs || {};
+      organMeshes.forEach(function(entry, modId) {
+        const oa = organsMap[modId];
+        const pal = oa ? M.systemPalette(oa.system, dark) : M.languagePalette(entry.mod.primaryLanguage, dark);
         entry.basePal = pal;
         entry.mat.uniforms.uCoreColor.value.set(pal.core);
         entry.mat.uniforms.uMembraneColor.value.set(pal.membrane);
         entry.mat.uniforms.uRimColor.value.set(pal.rim);
-        entry.mat.uniforms.uExciteColor.value.set(dark ? "#4ef7e2" : "#0b9b8a");
+        entry.mat.uniforms.uExciteColor.value.set(dark ? "#56fff0" : "#0b9b8a");
         entry.mat.uniforms.uWaitColor.value.set(dark ? "#f5b856" : "#c27b14");
         entry.mat.uniforms.uDark.value = dark ? 1 : 0;
       });
       refreshVesselTheme();
+      refreshExternalTheme();
       rebuildOverlay();
     }
     function refreshVesselTheme() {
       const dark = isDarkTheme();
       vesselObjects.forEach(function(entry) {
-        if (entry.isInferred) {
-          entry.obj.material.color.setHex(dark ? 9032434 : 3505054);
-        } else {
-          entry.obj.material.color.setHex(dark ? 3788738 : 1214333);
-          if (entry.obj.material.emissive) entry.obj.material.emissive.setHex(dark ? 872268 : 604726);
-        }
+        const ps = M.protocolStyle(entry.protocol, dark);
+        const col = new THREE.Color(ps.color);
+        entry.obj.material.color.copy(col);
+        if (entry.obj.material.emissive) entry.obj.material.emissive.set(ps.emissive);
+        entry.extraObjs.forEach(function(exObj) {
+          if (exObj.material && exObj.material.color) exObj.material.color.copy(col);
+          if (exObj.material && exObj.material.emissive) exObj.material.emissive.set(ps.emissive);
+        });
       });
+      applyLayerEmphasisToStaticMeshes();
+    }
+    function refreshExternalTheme() {
+      const dark = isDarkTheme();
+      exchangeObjects.forEach(function(entry) {
+        const ps = M.protocolStyle(entry.protocol, dark);
+        if (entry.nodeMesh && entry.nodeMesh.material) {
+          entry.nodeMesh.material.color.set(ps.color);
+          if (entry.nodeMesh.material.emissive) entry.nodeMesh.material.emissive.set(ps.emissive);
+        }
+        if (entry.ringMesh && entry.ringMesh.material) {
+          entry.ringMesh.material.color.set(ps.color);
+        }
+        entry.streamObjs.forEach(function(sObj) {
+          if (sObj.material && sObj.material.color) sObj.material.color.set(ps.color);
+        });
+      });
+    }
+    function applyLayerEmphasisToStaticMeshes() {
+      const selModId = getSelectedModuleId();
+      const isSelVesselId = selection && selection.kind === "vessel" ? selection.id : null;
+      const isSelExId = selection && selection.kind === "externalExchange" ? selection.id : null;
+      if (dermisMat) {
+        dermisMat.uniforms.uOpacity.value = layerVisibility.dermisEmphasis;
+      }
+      if (spineMat) {
+        spineMat.uniforms.uOpacity.value = layerVisibility.spineEmphasis;
+      }
+      spineRibMats.forEach(function(rm) {
+        rm.opacity = 0.34 * layerVisibility.spineEmphasis;
+      });
+      if (spineVertebraInstanced && spineVertebraInstanced.material) {
+        spineVertebraInstanced.material.opacity = 0.62 * layerVisibility.spineEmphasis;
+      }
+      vesselObjects.forEach(function(entry) {
+        const emph = layerVisibility.vesselEmphasis[entry.vessel.id] !== void 0 ? layerVisibility.vesselEmphasis[entry.vessel.id] : 1;
+        const touchesSel = selModId && (entry.vessel.sourceModuleId === selModId || entry.vessel.targetModuleId === selModId);
+        let baseOp = entry.isInferred ? 0.56 : 0.68;
+        if (isSelVesselId === entry.vessel.id) {
+          baseOp = 0.96;
+        } else if (touchesSel && fileVesselObjects.size > 0) {
+          baseOp = 0.22;
+        }
+        const finalOp = Math.max(0.06, baseOp * emph);
+        entry.obj.material.opacity = finalOp;
+        entry.extraObjs.forEach(function(exObj) {
+          if (exObj.material) exObj.material.opacity = Math.max(0.05, finalOp * 0.82);
+        });
+      });
+      exchangeObjects.forEach(function(entry, exId) {
+        const emph = layerVisibility.exchangeEmphasis[exId] !== void 0 ? layerVisibility.exchangeEmphasis[exId] : 1;
+        const boost = isSelExId === exId ? 1 : emph;
+        if (entry.nodeMesh && entry.nodeMesh.material) {
+          entry.nodeMesh.material.opacity = Math.max(0.14, 0.94 * boost);
+        }
+        if (entry.ringMesh && entry.ringMesh.material) {
+          entry.ringMesh.material.opacity = Math.max(0.08, 0.72 * boost);
+        }
+        entry.streamObjs.forEach(function(sObj) {
+          if (sObj.material) sObj.material.opacity = Math.max(0.06, 0.44 * boost);
+        });
+      });
+      valveMaterial.opacity = layerVisibility.isFiltered && activeLayer !== "circulatory" ? 0.16 : 0.72;
+      ciliaMaterial.opacity = layerVisibility.isFiltered && activeLayer !== "nervous" && activeLayer !== "sensory" ? 0.15 : 0.78;
     }
     function clearGroup(group, keepSharedGeom) {
       while (group.children.length > 0) {
         const child = group.children[0];
         group.remove(child);
-        if (!keepSharedGeom && child.geometry && child.geometry !== sharedSphereGeom && child.geometry !== sharedDiamondGeom && child.geometry !== sharedRippleGeom && child.geometry !== sharedStasisGeom && child.geometry !== sharedErrorGeom && child.geometry !== sharedBeaconGeom) {
+        if (!keepSharedGeom && child.geometry && child.geometry !== sharedSphereGeom && child.geometry !== sharedDiamondGeom && child.geometry !== sharedRippleGeom && child.geometry !== sharedStasisGeom && child.geometry !== sharedErrorGeom && child.geometry !== sharedBeaconGeom && child.geometry !== sharedVertebraGeom) {
           child.geometry.dispose();
         }
         if (child.material) {
@@ -13856,36 +15662,319 @@ window.MVPanels = {
         }
       }
     }
+    function buildBodyDermisAndSpine(dark, bodyBounds) {
+      clearGroup(bodyGroup, false);
+      spineRibMats.length = 0;
+      dermisMat = null;
+      spineMat = null;
+      spineVertebraInstanced = null;
+      const anatomy = model && model.anatomy || null;
+      const c = bodyBounds.center;
+      const r = bodyBounds.radii;
+      const dermisGeom = createBodyDermisGeometry(THREE);
+      dermisMat = createBodyDermisMaterial(THREE, dark);
+      const dermisMesh = new THREE.Mesh(dermisGeom, dermisMat);
+      dermisMesh.position.set(c.x, c.y, c.z);
+      dermisMesh.scale.set(r.x * 1.18, r.y * 1.15, r.z * 1.18);
+      dermisMesh.renderOrder = 1;
+      bodyGroup.add(dermisMesh);
+      const rawSpine = anatomy && Array.isArray(anatomy.spineAxis) && anatomy.spineAxis.length >= 2 ? anatomy.spineAxis : [
+        { x: c.x, y: c.y + r.y * 0.82, z: c.z - r.z * 0.28 },
+        { x: c.x, y: c.y + r.y * 0.28, z: c.z - r.z * 0.44 },
+        { x: c.x, y: c.y - r.y * 0.25, z: c.z - r.z * 0.34 },
+        { x: c.x, y: c.y - r.y * 0.8, z: c.z - r.z * 0.18 }
+      ];
+      const spineVecs = rawSpine.map(function(pt) {
+        return new THREE.Vector3(Number(pt.x) || 0, Number(pt.y) || 0, Number(pt.z) || 0);
+      });
+      const spineCurve = new THREE.CatmullRomCurve3(spineVecs);
+      const spineRadius = Math.max(0.42, Math.min(1.35, Math.min(r.x, r.y) * 0.045));
+      const spineGeom = new THREE.TubeGeometry(spineCurve, 34, spineRadius, 12, false);
+      spineMat = createSpineMaterial(THREE, dark);
+      const spineMesh = new THREE.Mesh(spineGeom, spineMat);
+      spineMesh.renderOrder = 1;
+      bodyGroup.add(spineMesh);
+      const discCount = 14;
+      const vertMat = new THREE.MeshPhongMaterial({
+        color: dark ? 13099258 : 6126233,
+        emissive: dark ? 2242639 : 1715261,
+        shininess: 72,
+        transparent: true,
+        opacity: 0.62,
+        depthWrite: false
+      });
+      spineVertebraInstanced = new THREE.InstancedMesh(sharedVertebraGeom, vertMat, discCount);
+      spineVertebraInstanced.renderOrder = 2;
+      for (let i = 0; i < discCount; i++) {
+        const u = 0.06 + i / (discCount - 1) * 0.88;
+        const pt = spineCurve.getPointAt(u);
+        const tan = spineCurve.getTangentAt(u).normalize();
+        const taper = 0.65 + 0.55 * Math.sin(u * Math.PI);
+        dummy.position.copy(pt);
+        dummy.quaternion.setFromUnitVectors(fwdAxis, tan);
+        dummy.scale.setScalar(spineRadius * 1.48 * taper);
+        dummy.updateMatrix();
+        spineVertebraInstanced.setMatrixAt(i, dummy.matrix);
+      }
+      spineVertebraInstanced.instanceMatrix.needsUpdate = true;
+      bodyGroup.add(spineVertebraInstanced);
+      const organsMap = anatomy && anatomy.organs || {};
+      (model.modules || []).forEach(function(mod) {
+        const oa = organsMap[mod.id];
+        if (!oa || oa.system !== "skeletal") return;
+        const tf = M.resolveNodeTransform(mod, "module", model, layout, idx);
+        let bestPt = spineCurve.getPointAt(0.5);
+        let bestDistSq = Infinity;
+        for (let s = 0; s <= 16; s++) {
+          const candidate = spineCurve.getPointAt(s / 16);
+          const dx = candidate.x - tf.position.x;
+          const dy = candidate.y - tf.position.y;
+          const dz = candidate.z - tf.position.z;
+          const d2 = dx * dx + dy * dy + dz * dz;
+          if (d2 < bestDistSq) {
+            bestDistSq = d2;
+            bestPt = candidate;
+          }
+        }
+        const ribCurve = buildOrganicCurve(THREE, { x: bestPt.x, y: bestPt.y, z: bestPt.z }, tf.position, "rib:" + mod.id, 0.16, false);
+        const ribGeom = new THREE.TubeGeometry(ribCurve, 12, Math.max(0.11, spineRadius * 0.34), 6, false);
+        const ribMat = new THREE.MeshPhongMaterial({
+          color: dark ? 10467540 : 5731220,
+          emissive: dark ? 1846077 : 1319216,
+          transparent: true,
+          opacity: 0.34,
+          depthWrite: false
+        });
+        spineRibMats.push(ribMat);
+        const ribMesh = new THREE.Mesh(ribGeom, ribMat);
+        ribMesh.renderOrder = 1;
+        bodyGroup.add(ribMesh);
+      });
+    }
+    function buildExternalExchanges(dark, bodyBounds, portEntries) {
+      clearGroup(externalGroup, false);
+      exchangeObjects.clear();
+      externalPickables.length = 0;
+      const exchanges = model && model.anatomy && model.anatomy.externalExchanges || [];
+      if (!exchanges.length) return;
+      exchanges.forEach(function(ex, exIdx) {
+        const pos = resolveExchangePosition(ex, exIdx, bodyBounds);
+        const ps = M.protocolStyle(ex.transport, dark);
+        const meta = M.peerKindMeta(ex.peerKind);
+        const isInbound = ex.direction === "inbound" || ex.direction === "bidirectional";
+        let nodeGeom;
+        if (meta.shape === "cylinder") {
+          nodeGeom = new THREE.CylinderGeometry(1.05, 1.05, 1.55, 12);
+        } else if (meta.shape === "hex") {
+          nodeGeom = new THREE.CylinderGeometry(1.15, 1.15, 0.85, 6);
+        } else if (meta.shape === "capsule") {
+          nodeGeom = new THREE.OctahedronGeometry(1.18, 1);
+        } else if (meta.shape === "prism") {
+          nodeGeom = new THREE.CylinderGeometry(0.95, 1.15, 1.35, 6);
+        } else if (meta.shape === "torus") {
+          nodeGeom = new THREE.TorusGeometry(0.95, 0.34, 10, 20);
+        } else {
+          nodeGeom = new THREE.OctahedronGeometry(1.15, 0);
+        }
+        const nodeMat = new THREE.MeshPhongMaterial({
+          color: ps.color,
+          emissive: ps.emissive,
+          shininess: 85,
+          transparent: true,
+          opacity: 0.94
+        });
+        const nodeMesh = new THREE.Mesh(nodeGeom, nodeMat);
+        nodeMesh.position.set(pos.x, pos.y, pos.z);
+        nodeMesh.renderOrder = 4;
+        nodeMesh.userData = { hitKind: "externalExchange", id: ex.id, item: ex };
+        externalGroup.add(nodeMesh);
+        externalPickables.push(nodeMesh);
+        const ringGeom = new THREE.TorusGeometry(1.68, 0.085, 8, 28);
+        const ringMat = new THREE.MeshBasicMaterial({
+          color: ps.color,
+          transparent: true,
+          opacity: 0.72
+        });
+        const ringMesh = new THREE.Mesh(ringGeom, ringMat);
+        ringMesh.position.set(pos.x, pos.y, pos.z);
+        ringMesh.rotation.x = isInbound ? Math.PI * 0.42 : Math.PI * 0.25;
+        ringMesh.renderOrder = 4;
+        externalGroup.add(ringMesh);
+        const streamObjs = [];
+        const curvesByMod = /* @__PURE__ */ new Map();
+        (ex.connectedModuleIds || []).forEach(function(mid) {
+          const mod = idx.modulesById.get(mid);
+          if (!mod) return;
+          const modTf = M.resolveNodeTransform(mod, "module", model, layout, idx);
+          const dx = pos.x - modTf.position.x;
+          const dy = pos.y - modTf.position.y;
+          const dz = pos.z - modTf.position.z;
+          const dist = Math.max(1e-3, Math.sqrt(dx * dx + dy * dy + dz * dz));
+          const nx = dx / dist;
+          const ny = dy / dist;
+          const nz = dz / dist;
+          const dockPt = {
+            x: modTf.position.x + nx * modTf.radius * 1.02,
+            y: modTf.position.y + ny * modTf.radius * 1.02,
+            z: modTf.position.z + nz * modTf.radius * 1.02
+          };
+          portEntries.push({
+            ep: null,
+            mod,
+            exchange: ex,
+            x: dockPt.x,
+            y: dockPt.y,
+            z: dockPt.z,
+            nx,
+            ny,
+            nz,
+            scale: Math.max(0.85, Math.min(1.65, modTf.radius * 0.26)),
+            color: ps.color
+          });
+          const startPt = ex.direction === "outbound" ? dockPt : pos;
+          const endPt = ex.direction === "outbound" ? pos : dockPt;
+          const curve = buildOrganicCurve(THREE, startPt, endPt, "ex:" + ex.id + ":" + mid, 0.16, ps.isUndulating);
+          curvesByMod.set(mid, curve);
+          const tubeGeom = new THREE.TubeGeometry(curve, 22, isInbound ? 0.14 : 0.12, 8, false);
+          const tubeMat = new THREE.MeshPhongMaterial({
+            color: ps.color,
+            emissive: ps.emissive,
+            shininess: 60,
+            transparent: true,
+            opacity: 0.44,
+            depthWrite: false
+          });
+          const streamMesh = new THREE.Mesh(tubeGeom, tubeMat);
+          streamMesh.renderOrder = 2;
+          streamMesh.userData = { hitKind: "externalExchange", id: ex.id, item: ex };
+          externalGroup.add(streamMesh);
+          streamObjs.push(streamMesh);
+          externalPickables.push(streamMesh);
+          if (isInbound) {
+            const funnelPos = curve.getPointAt(0.18);
+            const funnelTan = curve.getTangentAt(0.18).normalize();
+            const funnelGeom = new THREE.ConeGeometry(0.65, 1.35, 12, 1, true);
+            funnelGeom.rotateX(Math.PI * 0.5);
+            const funnelMat = new THREE.MeshBasicMaterial({
+              color: ps.color,
+              transparent: true,
+              opacity: 0.24,
+              side: THREE.DoubleSide,
+              depthWrite: false
+            });
+            const funnelMesh = new THREE.Mesh(funnelGeom, funnelMat);
+            funnelMesh.position.copy(funnelPos);
+            funnelMesh.quaternion.setFromUnitVectors(fwdAxis, funnelTan);
+            funnelMesh.renderOrder = 2;
+            externalGroup.add(funnelMesh);
+            streamObjs.push(funnelMesh);
+          }
+        });
+        exchangeObjects.set(ex.id, {
+          exchange: ex,
+          pos,
+          nodeMesh,
+          ringMesh,
+          streamObjs,
+          curvesByMod,
+          protocol: ps.id
+        });
+      });
+    }
     function rebuildOrganismMeshes() {
+      clearGroup(bodyGroup, false);
       clearGroup(organGroup, false);
       clearGroup(vesselGroup, false);
+      clearGroup(externalGroup, false);
       clearGroup(fileVesselGroup, false);
       organMeshes.clear();
       vesselObjects.clear();
       fileVesselObjects.clear();
+      exchangeObjects.clear();
+      externalPickables.length = 0;
+      fallbackCurves.clear();
       activeFileList = [];
       activeFnList = [];
       activePortList = [];
       fileInstanced.count = 0;
+      fileMembraneInstanced.count = 0;
       fnInstanced.count = 0;
       portInstanced.count = 0;
+      ciliaInstanced.count = 0;
+      valveInstanced.count = 0;
       lastLodSignature = "";
       if (!model) return;
       const dark = isDarkTheme();
+      const anatomy = model.anatomy || null;
+      const organsMap = anatomy && anatomy.organs || {};
+      const chMap = M.anatomyChannelMap(model);
+      const bodyBounds = resolveBodyBounds(model, layout, idx);
+      layerVisibility = M.evaluateLayerVisibility(model, activeLayer);
+      buildBodyDermisAndSpine(dark, bodyBounds);
       const portEntries = [];
+      const ciliaEntries = [];
       (model.modules || []).forEach(function(mod) {
         const tf = M.resolveNodeTransform(mod, "module", model, layout, idx);
         const seed = M.hashString(mod.id);
-        const geom = createOrganicGeometry(THREE, seed, 3, 0.088, 1);
-        const pal = M.languagePalette(mod.primaryLanguage, dark);
-        const mat = createBiologicalMembraneMaterial(THREE, pal, seed % 628 * 0.01, dark);
+        const oa = organsMap[mod.id] || null;
+        const system = oa && oa.system || "nervous";
+        const style = oa && oa.cellMembraneStyle || M.systemPalette(system, dark).membraneStyle;
+        const pulseRate = oa && Number(oa.pulseRateHz) || (system === "circulatory" ? 1.2 : 0.8);
+        const geom = createOrganMorphologyGeometry(THREE, style, seed);
+        const pal = oa ? M.systemPalette(system, dark) : M.languagePalette(mod.primaryLanguage, dark);
+        const mat = createBiologicalMembraneMaterial(THREE, pal, seed % 628 * 0.01, dark, morphologyStyleCode(style), pulseRate);
         const mesh = new THREE.Mesh(geom, mat);
         mesh.position.set(tf.position.x, tf.position.y, tf.position.z);
         mesh.scale.setScalar(tf.radius);
-        mesh.renderOrder = 3;
+        if (style === "dermal" || style === "striated") {
+          const outVec = new THREE.Vector3(
+            tf.position.x - bodyBounds.center.x,
+            tf.position.y - bodyBounds.center.y,
+            tf.position.z - bodyBounds.center.z
+          );
+          if (outVec.lengthSq() > 0.01) {
+            outVec.normalize();
+            if (style === "dermal") {
+              mesh.quaternion.setFromUnitVectors(fwdAxis, outVec);
+            } else {
+              mesh.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), outVec);
+            }
+          }
+        }
+        mesh.renderOrder = 4;
         mesh.userData = { hitKind: "module", id: mod.id, item: mod };
         organGroup.add(mesh);
-        organMeshes.set(mod.id, { mesh, mat, mod, tf, basePal: pal });
+        organMeshes.set(mod.id, { mesh, mat, mod, tf, basePal: pal, system, style });
+        if (style === "dermal" && ciliaEntries.length < MAX_CILIA) {
+          const outX = tf.position.x - bodyBounds.center.x;
+          const outY = tf.position.y - bodyBounds.center.y;
+          const outZ = tf.position.z - bodyBounds.center.z;
+          const outLen = Math.max(1e-3, Math.sqrt(outX * outX + outY * outY + outZ * outZ));
+          const ox = outX / outLen;
+          const oy = outY / outLen;
+          const oz = outZ / outLen;
+          for (let cIdx = 0; cIdx < 8 && ciliaEntries.length < MAX_CILIA; cIdx++) {
+            const a = cIdx / 8 * Math.PI * 2 + seed % 17 * 0.2;
+            const jitter = 0.45;
+            const nx = ox + Math.cos(a) * jitter;
+            const ny = oy + Math.sin(a) * jitter;
+            const nz = oz + Math.sin(a * 1.5) * 0.28;
+            const nLen = Math.max(1e-3, Math.sqrt(nx * nx + ny * ny + nz * nz));
+            const ux = nx / nLen;
+            const uy = ny / nLen;
+            const uz = nz / nLen;
+            ciliaEntries.push({
+              x: tf.position.x + ux * tf.radius * 1.02,
+              y: tf.position.y + uy * tf.radius * 1.02,
+              z: tf.position.z + uz * tf.radius * 1.02,
+              nx: ux,
+              ny: uy,
+              nz: uz,
+              scale: Math.max(0.55, Math.min(1.4, tf.radius * 0.22)),
+              color: pal.rim
+            });
+          }
+        }
         (mod.entryPoints || []).forEach(function(ep, epIdx) {
           const ang = M.hashUnit(ep.id, 31) * Math.PI * 2;
           const elev = (M.hashUnit(ep.id, 37) - 0.5) * 1.1;
@@ -13896,6 +15985,7 @@ window.MVPanels = {
           portEntries.push({
             ep,
             mod,
+            exchange: null,
             x: tf.position.x + nx * dist,
             y: tf.position.y + ny * dist,
             z: tf.position.z + nz * dist,
@@ -13903,56 +15993,166 @@ window.MVPanels = {
             ny,
             nz,
             scale: Math.max(0.7, Math.min(1.5, tf.radius * 0.22)),
+            color: ep.kind === "main" ? "#5efce8" : "#7ae8ff",
             idx: epIdx
           });
         });
       });
-      const portCount = Math.min(MAX_PORTS, portEntries.length);
-      activePortList = portEntries.slice(0, portCount);
-      const upVec = new THREE.Vector3(0, 0, 1);
-      const normVec = new THREE.Vector3();
-      for (let i = 0; i < portCount; i++) {
-        const pe = activePortList[i];
-        dummy.position.set(pe.x, pe.y, pe.z);
-        normVec.set(pe.nx, pe.ny, pe.nz).normalize();
-        dummy.quaternion.setFromUnitVectors(upVec, normVec);
-        dummy.scale.setScalar(pe.scale);
-        dummy.updateMatrix();
-        portInstanced.setMatrixAt(i, dummy.matrix);
-        tmpColor.set(pe.ep.kind === "main" ? "#5efce8" : "#7ae8ff");
-        portInstanced.setColorAt(i, tmpColor);
-      }
-      portInstanced.count = portCount;
-      portInstanced.instanceMatrix.needsUpdate = true;
-      if (portInstanced.instanceColor) portInstanced.instanceColor.needsUpdate = true;
+      const valveEntries = [];
       (model.moduleVessels || []).forEach(function(vessel) {
         const srcMod = idx.modulesById.get(vessel.sourceModuleId);
         const dstMod = idx.modulesById.get(vessel.targetModuleId);
         if (!srcMod || !dstMod) return;
         const tfA = M.resolveNodeTransform(srcMod, "module", model, layout, idx);
         const tfB = M.resolveNodeTransform(dstMod, "module", model, layout, idx);
-        const curve = buildOrganicCurve(THREE, tfA.position, tfB.position, vessel.id, 0.22);
+        const ch = M.resolveVesselChannel(vessel, model, chMap);
+        const protocol = ch && ch.primaryProtocol || "inProcess";
+        const ps = M.protocolStyle(protocol, dark);
+        const curve = buildOrganicCurve(THREE, tfA.position, tfB.position, vessel.id, 0.22, ps.isUndulating);
         const isInferred = vessel.confidence === "inferred";
+        const baseRad = M.vesselRadius(vessel.distinctLineCount) * ps.radiusScale;
+        const extraObjs = [];
         let obj;
         if (isInferred) {
-          obj = buildDashedCapillary(THREE, curve, dark ? 9032434 : 3505054, 0.62);
-        } else {
-          const rad = M.vesselRadius(vessel.distinctLineCount);
-          const tubeGeom = new THREE.TubeGeometry(curve, 20, rad, 8, false);
-          const tubeMat = new THREE.MeshPhongMaterial({
-            color: dark ? 3788738 : 1214333,
-            emissive: dark ? 872268 : 604726,
-            shininess: 52,
+          obj = buildDashedCapillary(THREE, curve, new THREE.Color(ps.color).getHex(), 0.58);
+        } else if (ps.isBraided) {
+          const braidA = buildBraidedStrandCurve(THREE, curve, 0, Math.max(0.16, baseRad * 1.15));
+          const braidB = buildBraidedStrandCurve(THREE, curve, Math.PI, Math.max(0.16, baseRad * 1.15));
+          const matA = new THREE.MeshPhongMaterial({
+            color: ps.color,
+            emissive: ps.emissive,
+            shininess: 70,
             transparent: true,
-            opacity: 0.64,
+            opacity: 0.72,
+            depthWrite: false
+          });
+          const matB = new THREE.MeshPhongMaterial({
+            color: ps.color,
+            emissive: ps.emissive,
+            shininess: 70,
+            transparent: true,
+            opacity: 0.62,
+            depthWrite: false
+          });
+          obj = new THREE.Mesh(new THREE.TubeGeometry(braidA, 24, baseRad * 0.62, 7, false), matA);
+          const strand2 = new THREE.Mesh(new THREE.TubeGeometry(braidB, 24, baseRad * 0.56, 7, false), matB);
+          strand2.userData = { hitKind: "vessel", id: vessel.id, item: vessel };
+          vesselGroup.add(strand2);
+          extraObjs.push(strand2);
+        } else {
+          const tubeGeom = new THREE.TubeGeometry(curve, ps.isUndulating ? 28 : 20, baseRad, 8, false);
+          const tubeMat = new THREE.MeshPhongMaterial({
+            color: ps.color,
+            emissive: ps.emissive,
+            shininess: protocol === "httpRpc" || protocol === "grpc" ? 76 : 52,
+            transparent: true,
+            opacity: 0.68,
             depthWrite: false
           });
           obj = new THREE.Mesh(tubeGeom, tubeMat);
         }
         obj.userData = { hitKind: "vessel", id: vessel.id, item: vessel };
         vesselGroup.add(obj);
-        vesselObjects.set(vessel.id, { obj, vessel, curve, isInferred });
+        vesselObjects.set(vessel.id, {
+          obj,
+          extraObjs,
+          vessel,
+          channel: ch,
+          protocol,
+          curve,
+          isInferred
+        });
+        if (!isInferred && ps.hasValves && valveEntries.length < MAX_VALVES) {
+          const ringCount = protocol === "grpc" ? 5 : 3;
+          for (let ri = 1; ri <= ringCount && valveEntries.length < MAX_VALVES; ri++) {
+            const u = ri / (ringCount + 1);
+            valveEntries.push({
+              pos: curve.getPointAt(u),
+              tan: curve.getTangentAt(u).normalize(),
+              radius: baseRad * (protocol === "grpc" ? 1.55 : 1.38),
+              color: ps.color
+            });
+          }
+        }
+        if (portEntries.length < MAX_PORTS - 2) {
+          const tanStart = curve.getTangentAt(0.05).normalize();
+          portEntries.push({
+            ep: null,
+            mod: srcMod,
+            exchange: null,
+            x: tfA.position.x + tanStart.x * tfA.radius * 1.01,
+            y: tfA.position.y + tanStart.y * tfA.radius * 1.01,
+            z: tfA.position.z + tanStart.z * tfA.radius * 1.01,
+            nx: tanStart.x,
+            ny: tanStart.y,
+            nz: tanStart.z,
+            scale: Math.max(0.45, Math.min(1.05, baseRad * 3.1)),
+            color: ps.color
+          });
+          const tanEnd = curve.getTangentAt(0.95).normalize().negate();
+          portEntries.push({
+            ep: null,
+            mod: dstMod,
+            exchange: null,
+            x: tfB.position.x + tanEnd.x * tfB.radius * 1.01,
+            y: tfB.position.y + tanEnd.y * tfB.radius * 1.01,
+            z: tfB.position.z + tanEnd.z * tfB.radius * 1.01,
+            nx: tanEnd.x,
+            ny: tanEnd.y,
+            nz: tanEnd.z,
+            scale: Math.max(0.45, Math.min(1.05, baseRad * 3.1)),
+            color: ps.color
+          });
+        }
       });
+      buildExternalExchanges(dark, bodyBounds, portEntries);
+      const portCount = Math.min(MAX_PORTS, portEntries.length);
+      activePortList = portEntries.slice(0, portCount);
+      const normVec = new THREE.Vector3();
+      for (let i = 0; i < portCount; i++) {
+        const pe = activePortList[i];
+        dummy.position.set(pe.x, pe.y, pe.z);
+        normVec.set(pe.nx, pe.ny, pe.nz).normalize();
+        dummy.quaternion.setFromUnitVectors(fwdAxis, normVec);
+        dummy.scale.setScalar(pe.scale);
+        dummy.updateMatrix();
+        portInstanced.setMatrixAt(i, dummy.matrix);
+        tmpColor.set(pe.color || "#5efce8");
+        portInstanced.setColorAt(i, tmpColor);
+      }
+      portInstanced.count = portCount;
+      portInstanced.instanceMatrix.needsUpdate = true;
+      if (portInstanced.instanceColor) portInstanced.instanceColor.needsUpdate = true;
+      const ciliaCount = Math.min(MAX_CILIA, ciliaEntries.length);
+      for (let c = 0; c < ciliaCount; c++) {
+        const ce = ciliaEntries[c];
+        dummy.position.set(ce.x, ce.y, ce.z);
+        normVec.set(ce.nx, ce.ny, ce.nz).normalize();
+        dummy.quaternion.setFromUnitVectors(upAxis, normVec);
+        dummy.scale.setScalar(ce.scale);
+        dummy.updateMatrix();
+        ciliaInstanced.setMatrixAt(c, dummy.matrix);
+        tmpColor.set(ce.color);
+        ciliaInstanced.setColorAt(c, tmpColor);
+      }
+      ciliaInstanced.count = ciliaCount;
+      ciliaInstanced.instanceMatrix.needsUpdate = true;
+      if (ciliaInstanced.instanceColor) ciliaInstanced.instanceColor.needsUpdate = true;
+      const valveCount = Math.min(MAX_VALVES, valveEntries.length);
+      for (let vi = 0; vi < valveCount; vi++) {
+        const ve = valveEntries[vi];
+        dummy.position.copy(ve.pos);
+        dummy.quaternion.setFromUnitVectors(fwdAxis, ve.tan);
+        dummy.scale.setScalar(ve.radius);
+        dummy.updateMatrix();
+        valveInstanced.setMatrixAt(vi, dummy.matrix);
+        tmpColor.set(ve.color);
+        valveInstanced.setColorAt(vi, tmpColor);
+      }
+      valveInstanced.count = valveCount;
+      valveInstanced.instanceMatrix.needsUpdate = true;
+      if (valveInstanced.instanceColor) valveInstanced.instanceColor.needsUpdate = true;
+      applyLayerEmphasisToStaticMeshes();
       updateLOD(true);
     }
     function getSelectedModuleId() {
@@ -14000,13 +16200,17 @@ window.MVPanels = {
         selModId,
         { maxFileCells: MAX_FILES, maxFunctionCells: MAX_FUNCTIONS, maxFileVessels: 320, activeModuleIds: activeMods }
       );
-      const sig = selModId + "|" + lod.showFileIds.size + "|" + lod.showFunctionIds.size + "|" + lod.showFileDepIds.size + "|" + Array.from(lod.showFileIds).slice(0, 8).join(",");
+      const sig = selModId + "|" + activeLayer + "|" + lod.showFileIds.size + "|" + lod.showFunctionIds.size + "|" + lod.showFileDepIds.size + "|" + Array.from(lod.showFileIds).slice(0, 8).join(",");
       if (!force && sig === lastLodSignature) return;
       lastLodSignature = sig;
       const dark = isDarkTheme();
+      const organsMap = model.anatomy && model.anatomy.organs || {};
       const nextFiles = [];
       (model.files || []).forEach(function(file) {
         if (lod.showFileIds.has(file.id) && nextFiles.length < MAX_FILES) {
+          if (layerVisibility.isFiltered && !layerVisibility.moduleActive[file.moduleId] && file.moduleId !== selModId) {
+            return;
+          }
           nextFiles.push(file);
         }
       });
@@ -14015,21 +16219,36 @@ window.MVPanels = {
         const file = nextFiles[i];
         const tf = M.resolveNodeTransform(file, "file", model, layout, idx);
         const seed = M.hashString(file.id);
+        const rx = seed % 100 * 0.06;
+        const ry = (seed >>> 5) % 100 * 0.06;
         dummy.position.set(tf.position.x, tf.position.y, tf.position.z);
-        dummy.rotation.set(seed % 100 * 0.06, (seed >>> 5) % 100 * 0.06, 0);
-        dummy.scale.setScalar(tf.radius);
+        dummy.rotation.set(rx, ry, 0);
+        dummy.scale.setScalar(tf.radius * 0.84);
         dummy.updateMatrix();
         fileInstanced.setMatrixAt(i, dummy.matrix);
         const pal = M.languagePalette(file.language, dark);
         tmpColor.set(pal.membrane);
         fileInstanced.setColorAt(i, tmpColor);
+        dummy.scale.setScalar(tf.radius * 1.24);
+        dummy.updateMatrix();
+        fileMembraneInstanced.setMatrixAt(i, dummy.matrix);
+        const oa = organsMap[file.moduleId];
+        const haloCol = oa ? M.systemPalette(oa.system, dark).rim : pal.rim;
+        tmpColor.set(haloCol);
+        fileMembraneInstanced.setColorAt(i, tmpColor);
       }
       fileInstanced.count = nextFiles.length;
       fileInstanced.instanceMatrix.needsUpdate = true;
       if (fileInstanced.instanceColor) fileInstanced.instanceColor.needsUpdate = true;
+      fileMembraneInstanced.count = nextFiles.length;
+      fileMembraneInstanced.instanceMatrix.needsUpdate = true;
+      if (fileMembraneInstanced.instanceColor) fileMembraneInstanced.instanceColor.needsUpdate = true;
       const nextFns = [];
       (model.functions || []).forEach(function(fn) {
         if (lod.showFunctionIds.has(fn.id) && nextFns.length < MAX_FUNCTIONS) {
+          if (layerVisibility.isFiltered && !layerVisibility.moduleActive[fn.moduleId] && fn.moduleId !== selModId) {
+            return;
+          }
           nextFns.push(fn);
         }
       });
@@ -14058,7 +16277,7 @@ window.MVPanels = {
         if (!srcF || !dstF) return;
         const tfA = M.resolveNodeTransform(srcF, "file", model, layout, idx);
         const tfB = M.resolveNodeTransform(dstF, "file", model, layout, idx);
-        const curve = buildOrganicCurve(THREE, tfA.position, tfB.position, dep.id, 0.25);
+        const curve = buildOrganicCurve(THREE, tfA.position, tfB.position, dep.id, 0.25, false);
         const isInf = dep.confidence === "inferred";
         let obj;
         if (isInf) {
@@ -14078,22 +16297,133 @@ window.MVPanels = {
         fileVesselGroup.add(obj);
         fileVesselObjects.set(dep.id, { obj, dep, curve, isInferred: isInf });
       });
-      vesselObjects.forEach(function(entry) {
-        const touchesSel = selModId && (entry.vessel.sourceModuleId === selModId || entry.vessel.targetModuleId === selModId);
-        const isSelVessel = selection && selection.kind === "vessel" && selection.id === entry.vessel.id;
-        if (isSelVessel) {
-          entry.obj.material.opacity = 0.96;
-        } else if (touchesSel && fileVesselObjects.size > 0) {
-          entry.obj.material.opacity = entry.isInferred ? 0.22 : 0.2;
-        } else {
-          entry.obj.material.opacity = entry.isInferred ? 0.58 : 0.62;
+      applyLayerEmphasisToStaticMeshes();
+    }
+    function resolvePacketCurve(pkt) {
+      if (!model || !idx) return null;
+      if (pkt.isBoundary && pkt.exchangeId) {
+        const exEntry = exchangeObjects.get(pkt.exchangeId);
+        if (!exEntry) return null;
+        const modId = pkt.boundaryDirection === "inbound" ? pkt.toModuleId : pkt.fromModuleId;
+        const curve = modId ? exEntry.curvesByMod.get(modId) : null;
+        if (!curve) return null;
+        const reverse = exEntry.exchange.direction === "bidirectional" && pkt.boundaryDirection === "outbound";
+        return { curve, reverse };
+      }
+      if (pkt.vesselId && vesselObjects.has(pkt.vesselId)) {
+        const ve = vesselObjects.get(pkt.vesselId);
+        if (ve) {
+          const reverse = ve.vessel.sourceModuleId !== pkt.fromModuleId && ve.vessel.targetModuleId === pkt.fromModuleId;
+          return { curve: ve.curve, reverse };
+        }
+      }
+      if (pkt.fromFileId && pkt.toFileId && idx.filesById.has(pkt.fromFileId) && idx.filesById.has(pkt.toFileId)) {
+        const key = "f:" + pkt.fromFileId + "->" + pkt.toFileId;
+        let c = fallbackCurves.get(key);
+        if (!c) {
+          const tfA = M.resolveNodeTransform(idx.filesById.get(pkt.fromFileId), "file", model, layout, idx);
+          const tfB = M.resolveNodeTransform(idx.filesById.get(pkt.toFileId), "file", model, layout, idx);
+          c = buildOrganicCurve(THREE, tfA.position, tfB.position, key, 0.24, false);
+          fallbackCurves.set(key, c);
+        }
+        return { curve: c, reverse: false };
+      }
+      if (pkt.fromModuleId && pkt.toModuleId && idx.modulesById.has(pkt.fromModuleId) && idx.modulesById.has(pkt.toModuleId)) {
+        const key = "m:" + pkt.fromModuleId + "->" + pkt.toModuleId;
+        let c = fallbackCurves.get(key);
+        if (!c) {
+          const tfA = M.resolveNodeTransform(idx.modulesById.get(pkt.fromModuleId), "module", model, layout, idx);
+          const tfB = M.resolveNodeTransform(idx.modulesById.get(pkt.toModuleId), "module", model, layout, idx);
+          c = buildOrganicCurve(THREE, tfA.position, tfB.position, key, 0.22, false);
+          fallbackCurves.set(key, c);
+        }
+        return { curve: c, reverse: false };
+      }
+      return null;
+    }
+    function updateVitalFlowPackets(dtSec, nowMs) {
+      const hasRecordedOverlay = Boolean(playbackState || comparisonState);
+      if (!model || !idx || hasRecordedOverlay) {
+        Object.keys(packetPools).forEach(function(k) {
+          packetPools[k].count = 0;
+        });
+        return null;
+      }
+      const reduced = prefersReducedMotion();
+      if (flowPlaying && !reduced) {
+        flowElapsedSec += dtSec;
+      }
+      const evalT = reduced ? 1.25 : flowElapsedSec;
+      const vital = M.evaluateVitalFlow(model.anatomy || null, activeFlowId, stimulatedId, evalT, model);
+      const dark = isDarkTheme();
+      const counts = { spark: 0, twin: 0, corpuscle: 0, ring: 0, vesicle: 0, globule: 0 };
+      const isBoosted = vital.mode === "stimulated" || vital.mode === "singleFlow";
+      (vital.activePackets || []).forEach(function(pkt) {
+        if (!isBoosted && layerVisibility.isFiltered) {
+          if (pkt.isBoundary && pkt.exchangeId && !layerVisibility.exchangeActive[pkt.exchangeId]) return;
+          if (!pkt.isBoundary && pkt.vesselId && !layerVisibility.vesselActive[pkt.vesselId]) return;
+        }
+        const resolved = resolvePacketCurve(pkt);
+        if (!resolved) return;
+        const uRaw = Math.max(5e-3, Math.min(0.995, pkt.progress || 0));
+        const u = resolved.reverse ? 1 - uRaw : uRaw;
+        resolved.curve.getPointAt(u, tmpVec);
+        resolved.curve.getTangentAt(u, tmpTan).normalize();
+        if (resolved.reverse) tmpTan.negate();
+        const colStr = dark ? pkt.color : pkt.colorLight;
+        tmpColor.set(colStr);
+        const scaleBoost = (isBoosted ? 1.38 : 1.04) * (pkt.isBoundary ? 1.18 : 1) * (0.75 + 0.35 * (pkt.intensity || 0.8));
+        if (pkt.shape === "twin") {
+          if (counts.twin + 2 <= MAX_PKTS * 2) {
+            tmpOrtho.crossVectors(tmpTan, Math.abs(tmpTan.y) > 0.85 ? fwdAxis : upAxis).normalize();
+            const sep = 0.24 * scaleBoost;
+            const ang = evalT * 6 + u * 12;
+            tmpVecB.crossVectors(tmpTan, tmpOrtho).normalize();
+            for (let side = -1; side <= 1; side += 2) {
+              dummy.position.copy(tmpVec).addScaledVector(tmpOrtho, Math.cos(ang) * sep * side).addScaledVector(tmpVecB, Math.sin(ang) * sep * side);
+              dummy.quaternion.identity();
+              dummy.scale.setScalar(scaleBoost);
+              dummy.updateMatrix();
+              packetPools.twin.setMatrixAt(counts.twin, dummy.matrix);
+              packetPools.twin.setColorAt(counts.twin, tmpColor);
+              counts.twin += 1;
+            }
+          }
+          return;
+        }
+        const key = packetPools[pkt.shape] ? pkt.shape : "spark";
+        if (counts[key] >= MAX_PKTS) return;
+        dummy.position.copy(tmpVec);
+        dummy.quaternion.setFromUnitVectors(fwdAxis, tmpTan);
+        dummy.scale.setScalar(scaleBoost);
+        dummy.updateMatrix();
+        packetPools[key].setMatrixAt(counts[key], dummy.matrix);
+        packetPools[key].setColorAt(counts[key], tmpColor);
+        counts[key] += 1;
+      });
+      Object.keys(packetPools).forEach(function(k) {
+        const pool = packetPools[k];
+        pool.count = counts[k];
+        if (counts[k] > 0) {
+          pool.instanceMatrix.needsUpdate = true;
+          if (pool.instanceColor) pool.instanceColor.needsUpdate = true;
         }
       });
+      if (callbacks.onVitalTick && nowMs - lastVitalTickMs >= 240) {
+        lastVitalTickMs = nowMs;
+        const step = vital.activeStep;
+        const stepKey = step ? [step.flowId || "", step.exchangeId || "", step.fromModuleId || "", step.toModuleId || "", step.actionLabel || ""].join("|") : "";
+        if (stepKey !== lastVitalStepKey) {
+          lastVitalStepKey = stepKey;
+          callbacks.onVitalTick(step);
+        }
+      }
+      return vital;
     }
     function rebuildOverlay() {
       clearGroup(overlayGroup, true);
       overlayPickables.length = 0;
-      overlayGroup.renderOrder = 5;
+      overlayGroup.renderOrder = 7;
       if (!model || !idx) return;
       const dark = isDarkTheme();
       const enc = M.COMPARISON_ENCODING;
@@ -14109,7 +16439,7 @@ window.MVPanels = {
         const srcPt = M.resolveTargetPoint(pulse.sourceTarget, model, layout, idx) || dstPt;
         const colorHex = lane === "B" ? colorRunB : colorRunA;
         const isDashed = lane === "B";
-        const curve = buildOrganicCurve(THREE, srcPt.position, dstPt.position, pulse.id + ":" + lane, 0.28);
+        const curve = buildOrganicCurve(THREE, srcPt.position, dstPt.position, pulse.id + ":" + lane, 0.28, false);
         if (isDashed) {
           const dashed = buildDashedCapillary(THREE, curve, new THREE.Color(colorHex).getHex(), 0.92);
           overlayGroup.add(dashed);
@@ -14127,8 +16457,7 @@ window.MVPanels = {
         const mat = new THREE.MeshBasicMaterial({ color: colorHex });
         const vesicle = new THREE.Mesh(geom, mat);
         vesicle.position.copy(tPos);
-        const pulseScale = pulse.isRetry ? 1.35 : 1.05;
-        vesicle.scale.setScalar(pulseScale);
+        vesicle.scale.setScalar(pulse.isRetry ? 1.35 : 1.05);
         vesicle.userData = { hitKind: "span", id: pulse.spanKey, side: lane, item: pulse };
         overlayGroup.add(vesicle);
         overlayPickables.push(vesicle);
@@ -14282,11 +16611,29 @@ window.MVPanels = {
         addErrorSpores(playbackState.errorMarkers, "single");
       }
     }
-    function updateOrganShaders(elapsedSec, dtSec) {
+    function updateOrganShaders(elapsedSec, dtSec, vital) {
       const reduced = prefersReducedMotion();
       const selModId = getSelectedModuleId();
       const hasPlayback = Boolean(playbackState || comparisonState);
       const lerpRate = Math.min(1, dtSec * 8);
+      const dark = isDarkTheme();
+      if (dermisMat) {
+        dermisMat.uniforms.uTime.value = reduced ? 0 : elapsedSec;
+        dermisMat.uniforms.uBreath.value = reduced ? 0 : 1;
+      }
+      exchangeObjects.forEach(function(entry, exId) {
+        const exExcite = vital && vital.activeExchangeExcitation ? vital.activeExchangeExcitation[exId] || 0 : 0;
+        const isSelEx = selection && selection.kind === "externalExchange" && selection.id === exId;
+        const isHovEx = hoveredHitKey === "externalExchange:" + exId;
+        if (!reduced) {
+          entry.nodeMesh.rotation.y = elapsedSec * 0.55;
+          entry.ringMesh.rotation.z = elapsedSec * (entry.exchange.direction === "inbound" ? 0.9 : -0.75);
+        }
+        const pulseScale = 1 + exExcite * 0.24 + (isSelEx ? 0.18 : 0) + (isHovEx ? 0.1 : 0);
+        entry.nodeMesh.scale.setScalar(pulseScale);
+        entry.ringMesh.scale.setScalar(1 + exExcite * 0.28 + (isSelEx ? 0.14 : 0));
+      });
+      const singleFlowActive = Boolean(vital && (vital.mode === "singleFlow" || vital.mode === "stimulated"));
       organMeshes.forEach(function(entry, modId) {
         const u = entry.mat.uniforms;
         u.uTime.value = reduced ? 0 : elapsedSec;
@@ -14295,9 +16642,12 @@ window.MVPanels = {
         const targetHover = hoveredHitKey === "module:" + modId ? 1 : 0;
         u.uSelected.value += (targetSel - u.uSelected.value) * lerpRate;
         u.uHovered.value += (targetHover - u.uHovered.value) * lerpRate;
+        const emph = layerVisibility.moduleEmphasis[modId] !== void 0 ? layerVisibility.moduleEmphasis[modId] : 1;
+        const targetGhost = selModId === modId ? 0 : emph < 0.2 ? 0.88 : emph < 0.8 ? 0.32 : 0;
+        u.uGhost.value += (targetGhost - u.uGhost.value) * lerpRate;
         let excite = 0;
         let wait = 0;
-        let exciteCol = isDarkTheme() ? "#4ef7e2" : "#0b9b8a";
+        let exciteCol = dark ? "#56fff0" : "#0b9b8a";
         if (comparisonState) {
           const hA = comparisonState.runA.targetHighlights["module:" + modId];
           const hB = comparisonState.runB.targetHighlights["module:" + modId];
@@ -14305,25 +16655,28 @@ window.MVPanels = {
           const exB = hB ? hB.excite : 0;
           excite = Math.max(exA, exB);
           wait = Math.max(hA ? hA.wait : 0, hB ? hB.wait : 0);
-          if (exA > 0 && exB > 0) exciteCol = isDarkTheme() ? "#9cf6cc" : "#1f7a6d";
-          else if (exB > exA) exciteCol = isDarkTheme() ? "#ff9d47" : "#c9560a";
-          else exciteCol = isDarkTheme() ? "#38e8d5" : "#0b8f82";
+          if (exA > 0 && exB > 0) exciteCol = dark ? "#9cf6cc" : "#1f7a6d";
+          else if (exB > exA) exciteCol = dark ? "#ff9d47" : "#c9560a";
+          else exciteCol = dark ? "#38e8d5" : "#0b8f82";
         } else if (playbackState) {
           const h = playbackState.targetHighlights["module:" + modId];
           if (h) {
             excite = h.excite || 0;
             wait = h.wait || 0;
           }
+        } else if (vital && vital.activeOrganExcitation) {
+          excite = vital.activeOrganExcitation[modId] || 0;
+          exciteCol = entry.basePal ? entry.basePal.rim : dark ? "#56fff0" : "#0b9b8a";
         }
         u.uExcite.value += (excite - u.uExcite.value) * Math.min(1, dtSec * 12);
         u.uWait.value += (wait - u.uWait.value) * Math.min(1, dtSec * 10);
         u.uExciteColor.value.set(exciteCol);
-        const shouldDim = selModId && selModId !== modId || hasPlayback && excite < 0.05 && wait < 0.05;
-        const targetDim = shouldDim ? 0.52 : 0;
+        const outsideFlow = singleFlowActive && vital && vital.involvedModuleIds && !vital.involvedModuleIds.has(modId);
+        const shouldDim = selModId && selModId !== modId || hasPlayback && excite < 0.05 && wait < 0.05 || outsideFlow && !selModId;
+        const targetDim = shouldDim ? 0.54 : 0;
         u.uDim.value += (targetDim - u.uDim.value) * lerpRate;
       });
       if (activeFileList.length > 0 && fileInstanced.instanceColor) {
-        const dark = isDarkTheme();
         for (let i = 0; i < activeFileList.length; i++) {
           const file = activeFileList[i];
           const isSelFile = selection && selection.kind === "file" && selection.id === file.id;
@@ -14348,7 +16701,6 @@ window.MVPanels = {
         fileInstanced.instanceColor.needsUpdate = true;
       }
       if (activeFnList.length > 0 && fnInstanced.instanceColor) {
-        const dark = isDarkTheme();
         for (let j = 0; j < activeFnList.length; j++) {
           const fn = activeFnList[j];
           const isSelFn = selection && selection.kind === "function" && selection.id === fn.id;
@@ -14382,14 +16734,16 @@ window.MVPanels = {
       const w = host.clientWidth || 1;
       const h = host.clientHeight || 1;
       const selModId = getSelectedModuleId();
+      const selExId = selection && selection.kind === "externalExchange" ? selection.id : null;
+      const dark = isDarkTheme();
       let used = 0;
-      function placeLabel(text, pos, extraClass) {
+      function placeLabel(text, pos, extraClass, borderColor) {
         tmpVec.set(pos.x, pos.y, pos.z);
         tmpVec.project(camera);
         if (tmpVec.z < -1 || tmpVec.z > 1) return;
         const sx = (tmpVec.x * 0.5 + 0.5) * w;
         const sy = (-tmpVec.y * 0.5 + 0.5) * h;
-        if (sx < -60 || sx > w + 60 || sy < -30 || sy > h + 30) return;
+        if (sx < -80 || sx > w + 80 || sy < -30 || sy > h + 30) return;
         let chip = labelPool[used];
         if (!chip) {
           chip = document.createElement("span");
@@ -14398,22 +16752,36 @@ window.MVPanels = {
         }
         chip.className = "organism-label" + (extraClass ? " " + extraClass : "");
         chip.textContent = text;
+        chip.style.borderColor = borderColor || "";
         chip.style.transform = "translate3d(" + Math.round(sx) + "px," + Math.round(sy) + "px,0) translate(-50%,-100%)";
         chip.hidden = false;
         used += 1;
       }
+      exchangeObjects.forEach(function(entry, exId) {
+        const emph = layerVisibility.exchangeEmphasis[exId] !== void 0 ? layerVisibility.exchangeEmphasis[exId] : 1;
+        if (layerVisibility.isFiltered && emph < 0.25 && selExId !== exId) return;
+        const ex = entry.exchange;
+        const ps = M.protocolStyle(entry.protocol, dark);
+        const dirGlyph = ex.direction === "inbound" ? "\u2198 " : ex.direction === "outbound" ? "\u2197 " : "\u21C4 ";
+        const fmtPart = ex.dataFormat ? " \xB7 " + ex.dataFormat : "";
+        const cls = "is-external is-" + (ex.direction || "inbound") + (selExId === exId ? " is-selected" : "");
+        placeLabel(dirGlyph + ex.peerName + fmtPart, { x: entry.pos.x, y: entry.pos.y + 1.9, z: entry.pos.z }, cls, ps.color);
+      });
       const mods = (model.modules || []).slice(0, 48);
       mods.forEach(function(mod) {
         const entry = organMeshes.get(mod.id);
         if (!entry) return;
-        const p = { x: entry.tf.position.x, y: entry.tf.position.y + entry.tf.radius * 1.08, z: entry.tf.position.z };
-        placeLabel(mod.name, p, selModId === mod.id ? "is-selected" : "");
+        const emph = layerVisibility.moduleEmphasis[mod.id] !== void 0 ? layerVisibility.moduleEmphasis[mod.id] : 1;
+        if (layerVisibility.isFiltered && emph < 0.25 && selModId !== mod.id) return;
+        const p = { x: entry.tf.position.x, y: entry.tf.position.y + entry.tf.radius * 1.12, z: entry.tf.position.z };
+        const sysBorder = entry.basePal ? entry.basePal.membrane : "";
+        placeLabel(mod.name, p, selModId === mod.id ? "is-selected" : "", selModId === mod.id ? "" : sysBorder);
       });
       if (selModId) {
         const files = (idx.filesByModule.get(selModId) || []).slice(0, 16);
         files.forEach(function(file) {
           const tf = M.resolveNodeTransform(file, "file", model, layout, idx);
-          placeLabel(file.name, { x: tf.position.x, y: tf.position.y + tf.radius * 1.1, z: tf.position.z }, "is-cell");
+          placeLabel(file.name, { x: tf.position.x, y: tf.position.y + tf.radius * 1.15, z: tf.position.z }, "is-cell");
         });
       }
       for (let i = used; i < labelPool.length; i++) {
@@ -14442,11 +16810,25 @@ window.MVPanels = {
           return { kind: u.hitKind, id: u.id, side: u.side || null, item: u.item };
         }
       }
+      if (externalPickables.length) {
+        const exHits = raycaster.intersectObjects(externalPickables, false);
+        if (exHits.length) {
+          const exU = exHits[0].object.userData;
+          return { kind: "externalExchange", id: exU.id, item: exU.item };
+        }
+      }
       if (portInstanced.count > 0) {
         const pHits = raycaster.intersectObject(portInstanced, false);
-        if (pHits.length && typeof pHits[0].instanceId === "number") {
-          const pe = activePortList[pHits[0].instanceId];
-          if (pe) return { kind: "entryPoint", id: pe.ep.id, item: Object.assign({ moduleId: pe.mod.id }, pe.ep) };
+        for (let pi = 0; pi < pHits.length; pi++) {
+          const instId = pHits[pi].instanceId;
+          if (typeof instId !== "number") continue;
+          const pe = activePortList[instId];
+          if (pe && pe.ep) {
+            return { kind: "entryPoint", id: pe.ep.id, item: Object.assign({ moduleId: pe.mod.id }, pe.ep) };
+          }
+          if (pe && pe.exchange) {
+            return { kind: "externalExchange", id: pe.exchange.id, item: pe.exchange };
+          }
         }
       }
       if (fnInstanced.count > 0) {
@@ -14515,12 +16897,19 @@ window.MVPanels = {
     }
     function fitCamera() {
       if (!model) return;
-      const bounds = M.computeBounds(model, layout, idx);
+      cancelCameraEase();
+      const bodyBounds = resolveBodyBounds(model, layout, idx);
+      const hasExchanges = Boolean(model.anatomy && model.anatomy.externalExchanges && model.anatomy.externalExchanges.length);
+      const maxR = Math.max(bodyBounds.radii.x, bodyBounds.radii.y, bodyBounds.radii.z) * (hasExchanges ? 1.56 : 1.24);
       const fovRad = camera.fov * Math.PI / 180;
-      const dist = Math.max(14, bounds.radius / Math.sin(fovRad * 0.5) * 1.18);
+      const dist = Math.max(16, maxR / Math.sin(fovRad * 0.5) * 1.08);
       suppressCameraNotify = true;
-      controls.target.set(bounds.center.x, bounds.center.y, bounds.center.z);
-      camera.position.set(bounds.center.x + dist * 0.24, bounds.center.y + dist * 0.34, bounds.center.z + dist * 0.92);
+      controls.target.set(bodyBounds.center.x, bodyBounds.center.y, bodyBounds.center.z);
+      camera.position.set(
+        bodyBounds.center.x + dist * 0.3,
+        bodyBounds.center.y + dist * 0.24,
+        bodyBounds.center.z + dist * 0.92
+      );
       controls.update();
       suppressCameraNotify = false;
       updateLOD(true);
@@ -14530,6 +16919,7 @@ window.MVPanels = {
         fitCamera();
         return;
       }
+      cancelCameraEase();
       suppressCameraNotify = true;
       camera.position.set(Number(cam.position.x) || 0, Number(cam.position.y) || 20, Number(cam.position.z) || 52);
       controls.target.set(Number(cam.target.x) || 0, Number(cam.target.y) || 0, Number(cam.target.z) || 0);
@@ -14541,19 +16931,52 @@ window.MVPanels = {
       suppressCameraNotify = false;
       updateLOD(true);
     }
+    function easeFocusTo(pt, radius) {
+      const offset = new THREE.Vector3().subVectors(camera.position, controls.target);
+      if (offset.lengthSq() < 0.01) offset.set(0.3, 0.25, 1);
+      offset.normalize();
+      const desiredDist = Math.max(12, Math.min(48, (radius || 4) * 5.2));
+      cameraEase.goalTarget.set(pt.x, pt.y, pt.z);
+      cameraEase.goalPos.set(
+        pt.x + offset.x * desiredDist,
+        pt.y + offset.y * desiredDist,
+        pt.z + offset.z * desiredDist
+      );
+      cameraEase.active = true;
+    }
+    function focusModule(moduleId) {
+      if (!moduleId || !organMeshes.has(moduleId)) return;
+      const entry = organMeshes.get(moduleId);
+      if (entry) easeFocusTo(entry.tf.position, entry.tf.radius);
+    }
+    function focusExternalExchange(exchangeId) {
+      if (!exchangeId || !exchangeObjects.has(exchangeId)) return;
+      const entry = exchangeObjects.get(exchangeId);
+      if (entry) easeFocusTo(entry.pos, 4.5);
+    }
     function tick(nowMs) {
       if (disposed || paused) return;
       rafId = requestAnimationFrame(tick);
       const dtMs = Math.max(1, Math.min(100, nowMs - lastFrameMs));
+      const dtSec = dtMs * 1e-3;
       lastFrameMs = nowMs;
       fpsSmooth = fpsSmooth * 0.9 + 1e3 / dtMs * 0.1;
+      if (cameraEase.active) {
+        const k = Math.min(1, dtSec * 5.5);
+        controls.target.lerp(cameraEase.goalTarget, k);
+        camera.position.lerp(cameraEase.goalPos, k);
+        if (controls.target.distanceToSquared(cameraEase.goalTarget) < 0.04 && camera.position.distanceToSquared(cameraEase.goalPos) < 0.08) {
+          cameraEase.active = false;
+        }
+      }
       controls.update();
       const elapsedSec = nowMs * 1e-3;
       if (!prefersReducedMotion()) {
-        dustPoints.rotation.y = elapsedSec * 0.014;
-        dustPoints.rotation.x = Math.sin(elapsedSec * 9e-3) * 0.04;
+        dustPoints.rotation.y = elapsedSec * 0.012;
+        dustPoints.rotation.x = Math.sin(elapsedSec * 8e-3) * 0.035;
       }
-      updateOrganShaders(elapsedSec, dtMs * 1e-3);
+      const vital = updateVitalFlowPackets(dtSec, nowMs);
+      updateOrganShaders(elapsedSec, dtSec, vital);
       updateLOD(false);
       renderer.render(scene, camera);
       updateProjectedLabels();
@@ -14585,11 +17008,13 @@ window.MVPanels = {
         model = nextModel;
         layout = nextLayout;
         idx = M.indexModel(model);
+        lastVitalStepKey = "";
         rebuildOrganismMeshes();
         rebuildOverlay();
       },
       setSelection: function(sel) {
         selection = sel;
+        applyLayerEmphasisToStaticMeshes();
         updateLOD(true);
       },
       setPlaybackState: function(pb, cmp) {
@@ -14602,6 +17027,26 @@ window.MVPanels = {
         labelsVisible = Boolean(vis);
         updateProjectedLabels();
       },
+      setAtlasLayer: function(layer) {
+        activeLayer = String(layer || "all");
+        layerVisibility = M.evaluateLayerVisibility(model, activeLayer);
+        applyLayerEmphasisToStaticMeshes();
+        updateLOD(true);
+        updateProjectedLabels();
+      },
+      setVitalFlow: function(flowId, stim, playing) {
+        const nextFlow = String(flowId || "all");
+        const nextStim = stim || null;
+        if (nextStim !== stimulatedId || nextFlow !== activeFlowId) {
+          flowElapsedSec = 0;
+          lastVitalStepKey = "";
+        }
+        activeFlowId = nextFlow;
+        stimulatedId = nextStim;
+        flowPlaying = playing !== false;
+      },
+      focusModule,
+      focusExternalExchange,
       setCamera,
       fitCamera,
       setTheme: applyTheme2,
@@ -14615,7 +17060,8 @@ window.MVPanels = {
           fps: Math.round(fpsSmooth),
           visibleModules: organMeshes.size,
           visibleFiles: fileInstanced.count,
-          visibleFunctions: fnInstanced.count
+          visibleFunctions: fnInstanced.count,
+          visibleExternalExchanges: exchangeObjects.size
         };
       },
       dispose: function() {
@@ -14623,22 +17069,43 @@ window.MVPanels = {
         pause();
         if (ro) ro.disconnect();
         controls.dispose();
+        clearGroup(bodyGroup, false);
         clearGroup(organGroup, false);
         clearGroup(vesselGroup, false);
+        clearGroup(externalGroup, false);
         clearGroup(fileVesselGroup, false);
         clearGroup(overlayGroup, true);
         sharedCellGeom.dispose();
+        sharedCellMembraneGeom.dispose();
         sharedOrganelleGeom.dispose();
         sharedPortGeom.dispose();
+        sharedCiliaGeom.dispose();
+        sharedValveGeom.dispose();
+        sharedVertebraGeom.dispose();
         sharedSphereGeom.dispose();
         sharedDiamondGeom.dispose();
         sharedRippleGeom.dispose();
         sharedStasisGeom.dispose();
         sharedErrorGeom.dispose();
         sharedBeaconGeom.dispose();
+        pktSparkGeom.dispose();
+        pktTwinGeom.dispose();
+        pktCorpuscleGeom.dispose();
+        pktRingGeom.dispose();
+        pktVesicleGeom.dispose();
+        pktGlobuleGeom.dispose();
+        pktMatSpark.dispose();
+        pktMatTwin.dispose();
+        pktMatCorpuscle.dispose();
+        pktMatRing.dispose();
+        pktMatVesicle.dispose();
+        pktMatGlobule.dispose();
         cellMaterial.dispose();
+        cellMembraneMaterial.dispose();
         organelleMaterial.dispose();
         portMaterial.dispose();
+        ciliaMaterial.dispose();
+        valveMaterial.dispose();
         dustGeom.dispose();
         dustMat.dispose();
         glowTexture.dispose();
@@ -14675,9 +17142,108 @@ window.MVPanels = {
   function mkEl(tag, className, text) {
     return M.el(tag, className, text);
   }
+  function isDark() {
+    return document.documentElement.getAttribute("data-theme") !== "light";
+  }
   const topBar = mkEl("div", "organism-toolbar");
   topBar.setAttribute("role", "toolbar");
   topBar.setAttribute("aria-label", "Code Organism controls");
+  const liveGroup = mkEl("div", "organism-group organism-live-group");
+  const sourcePill = mkEl("span", "organism-source-pill is-live");
+  const sourceDot = mkEl("i", "organism-live-dot");
+  const sourceText = mkEl("span", "", "Live Local Code");
+  sourcePill.append(sourceDot, sourceText);
+  const refreshBtn = mkButton("\u21BB Refresh", function() {
+    const st = currentState() || {};
+    const isLive = isCurrentlyLive(st);
+    const req = { includeTestsAndDocs };
+    if (isLive) {
+      req.mode = "live";
+    } else if (st.model && st.model.gitRevision) {
+      req.mode = "commit";
+      req.gitRevision = st.model.gitRevision;
+    }
+    A.post("organismBuild", req);
+  }, "arch-btn", "Refresh organism from current source");
+  const testsDocsBtn = mkButton("Tests / Docs", function() {
+    includeTestsAndDocs = !includeTestsAndDocs;
+    testsDocsBtn.setAttribute("aria-pressed", String(includeTestsAndDocs));
+    testsDocsBtn.classList.toggle("on", includeTestsAndDocs);
+    const st = currentState() || {};
+    const isLive = isCurrentlyLive(st);
+    const req = { includeTestsAndDocs };
+    if (isLive) {
+      req.mode = "live";
+    } else if (st.model && st.model.gitRevision) {
+      req.mode = "commit";
+      req.gitRevision = st.model.gitRevision;
+    }
+    A.post("organismBuild", req);
+  }, "arch-btn organism-chip-btn", "Include or exclude test suites, docs, and fixtures (excluded by default)");
+  testsDocsBtn.setAttribute("aria-pressed", "false");
+  liveGroup.append(sourcePill, refreshBtn, testsDocsBtn);
+  const atlasStrip = mkEl("div", "organism-atlas-strip");
+  atlasStrip.setAttribute("role", "group");
+  atlasStrip.setAttribute("aria-label", "Anatomical atlas layers");
+  const atlasButtons = /* @__PURE__ */ new Map();
+  (M.ATLAS_LAYERS || []).forEach(function(layerDef) {
+    const btn = mkButton("", function() {
+      setAtlasLayer(layerDef.id);
+    }, "organism-atlas-btn" + (layerDef.id === "all" ? " on" : ""), "Isolate " + layerDef.label + " physiological layer");
+    btn.setAttribute("aria-pressed", layerDef.id === "all" ? "true" : "false");
+    const dot = mkEl("i", "organism-swatch");
+    dot.style.background = isDark() ? layerDef.colorDark : layerDef.colorLight;
+    btn.append(dot, document.createTextNode(layerDef.label));
+    atlasButtons.set(layerDef.id, btn);
+    atlasStrip.append(btn);
+  });
+  const flowGroup = mkEl("div", "organism-group organism-flow-group");
+  const flowSelect = (
+    /** @type {HTMLSelectElement} */
+    mkEl("select", "organism-select organism-flow-select")
+  );
+  flowSelect.id = "organism-flow-select";
+  flowSelect.setAttribute("aria-label", "Vital physiological flow");
+  const flowPlayBtn = mkButton("Pause", function() {
+    vitalFlowPlaying = !vitalFlowPlaying;
+    flowPlayBtn.textContent = vitalFlowPlaying ? "Pause" : "Play";
+    flowPlayBtn.classList.toggle("on", vitalFlowPlaying);
+    flowPlayBtn.setAttribute("aria-pressed", String(vitalFlowPlaying));
+    if (sceneApi) sceneApi.setVitalFlow(activeFlowId, stimulatedTargetId, vitalFlowPlaying);
+  }, "arch-btn on", "Play or pause continuous living physiological flow");
+  flowPlayBtn.setAttribute("aria-pressed", "true");
+  const clearStimBtn = mkButton("\u2715 Clear Stimulation", function() {
+    clearStimulation();
+  }, "arch-btn organism-stim-clear", "Stop organ/receptor stimulation and resume normal physiology");
+  clearStimBtn.hidden = true;
+  flowGroup.append(flowSelect, flowPlayBtn, clearStimBtn);
+  const viewGroup = mkEl("div", "organism-group organism-group-right");
+  const labelsBtn = mkButton("Labels", function() {
+    labelsVisible = !labelsVisible;
+    labelsBtn.setAttribute("aria-pressed", String(labelsVisible));
+    labelsBtn.classList.toggle("on", labelsVisible);
+    if (sceneApi) sceneApi.setLabelsVisible(labelsVisible);
+  }, "arch-btn on", "Show or hide 3D floating labels (names and source stay available via click selection)");
+  labelsBtn.setAttribute("aria-pressed", "true");
+  labelsBtn.dataset.organismControl = "labels";
+  const secondaryToggleBtn = mkButton("Traces / Snapshots \u25BE", function() {
+    secondaryBarUserOpen = !secondaryBarOpen;
+    syncSecondaryBarVisibility();
+  }, "arch-btn", "Show or hide Git snapshots and OpenTelemetry trace comparison controls");
+  secondaryToggleBtn.setAttribute("aria-expanded", "false");
+  const inspectorToggleBtn = mkButton("Inspector", function() {
+    setInspectorCollapsed(!inspectorCollapsed);
+  }, "arch-btn on", "Show or hide the organism inspector panel");
+  inspectorToggleBtn.setAttribute("aria-pressed", "true");
+  viewGroup.append(labelsBtn, secondaryToggleBtn, inspectorToggleBtn);
+  topBar.append(liveGroup, atlasStrip, flowGroup, viewGroup);
+  const secondaryBar = mkEl("div", "organism-secondary-bar");
+  secondaryBar.setAttribute("aria-label", "Snapshots and OpenTelemetry traces");
+  secondaryBar.hidden = true;
+  const returnLiveBtn = mkButton("\u25CF Return to Live Local Code", function() {
+    A.post("organismSelectRecording", {});
+    A.post("organismBuild", { mode: "live", includeTestsAndDocs });
+  }, "arch-btn organism-primary-btn", "Return to direct live local production files");
   const snapGroup = mkEl("div", "organism-group");
   const snapLabel = (
     /** @type {HTMLLabelElement} */
@@ -14693,15 +17259,15 @@ window.MVPanels = {
   const buildBtn = mkButton("Build", function() {
     const val = snapSelect.value;
     if (val && val.indexOf("commit:") === 0) {
-      A.post("organismBuild", { gitRevision: val.slice(7) });
+      A.post("organismBuild", { mode: "commit", gitRevision: val.slice(7), includeTestsAndDocs });
     } else {
-      A.post("organismBuild", {});
+      A.post("organismBuild", { mode: "live", includeTestsAndDocs });
     }
   }, "arch-btn", "Build or refresh the organism for the selected revision");
-  const captureLocalBtn = mkButton("Capture Local", function() {
+  const captureLocalBtn = mkButton("Capture Local Snapshot", function() {
     A.post("organismCaptureLocal", {});
   }, "arch-btn", "Capture exact local working-tree edits (including untracked files) as a distinct snapshot");
-  snapGroup.append(snapLabel, snapSelect, buildBtn, captureLocalBtn);
+  snapGroup.append(returnLiveBtn, snapLabel, snapSelect, buildBtn, captureLocalBtn);
   const traceGroup = mkEl("div", "organism-group");
   const importTraceBtn = mkButton("Import Trace\u2026", function() {
     A.post("organismImportTrace", {});
@@ -14734,15 +17300,6 @@ window.MVPanels = {
     if (activeId) A.post("organismDeleteRecording", { recordingId: activeId });
   }, "arch-btn organism-btn-danger", "Delete the currently selected trace recording");
   deleteRecBtn.hidden = true;
-  traceGroup.append(importTraceBtn, recLabel, recSelect, cmpLabel, cmpSelect, deleteRecBtn);
-  const viewGroup = mkEl("div", "organism-group organism-group-right");
-  const labelsBtn = mkButton("Labels", function() {
-    labelsVisible = !labelsVisible;
-    labelsBtn.setAttribute("aria-pressed", String(labelsVisible));
-    labelsBtn.classList.toggle("on", labelsVisible);
-    if (sceneApi) sceneApi.setLabelsVisible(labelsVisible);
-  }, "arch-btn on", "Show or hide 3D floating labels (names and source stay available via click selection)");
-  labelsBtn.setAttribute("aria-pressed", "true");
   const mappingsBtn = mkButton("Mappings\u2026", function() {
     inspectorMode = inspectorMode === "mappings" ? "inspect" : "mappings";
     if (inspectorCollapsed && inspectorMode === "mappings") setInspectorCollapsed(false);
@@ -14750,12 +17307,8 @@ window.MVPanels = {
     renderInspector();
   }, "arch-btn", "Edit project trace-to-source mapping rules");
   mappingsBtn.setAttribute("aria-pressed", "false");
-  const inspectorToggleBtn = mkButton("Inspector", function() {
-    setInspectorCollapsed(!inspectorCollapsed);
-  }, "arch-btn on", "Show or hide the organism inspector panel");
-  inspectorToggleBtn.setAttribute("aria-pressed", "true");
-  viewGroup.append(labelsBtn, mappingsBtn, inspectorToggleBtn);
-  topBar.append(snapGroup, traceGroup, viewGroup);
+  traceGroup.append(importTraceBtn, recLabel, recSelect, cmpLabel, cmpSelect, deleteRecBtn, mappingsBtn);
+  secondaryBar.append(snapGroup, traceGroup);
   const metaBar = mkEl("div", "organism-metabar");
   const folderBanner = mkEl("div", "organism-folder-banner");
   folderBanner.hidden = true;
@@ -14768,11 +17321,47 @@ window.MVPanels = {
   const workspace = mkEl("div", "organism-workspace");
   const stageWrap = mkEl("div", "organism-stage-wrap");
   const canvasHost = mkEl("div", "organism-canvas-host");
+  const identityCard = mkEl("section", "organism-identity-card");
+  identityCard.setAttribute("aria-label", "Anatomical organism profile");
+  identityCard.hidden = true;
+  const idHeader = mkEl("div", "organism-id-header");
+  const idTitleWrap = mkEl("div", "organism-id-title-wrap");
+  const idArchetype = mkEl("div", "organism-id-archetype", "Code Organism");
+  const idComplexity = mkEl("span", "organism-complexity-badge", "");
+  idTitleWrap.append(idArchetype, idComplexity);
+  const idCollapseBtn = mkButton("\u2212", function() {
+    identityCollapsed = !identityCollapsed;
+    idCollapseBtn.textContent = identityCollapsed ? "+" : "\u2212";
+    idCollapseBtn.title = identityCollapsed ? "Expand anatomical profile" : "Collapse anatomical profile";
+    idBody.hidden = identityCollapsed;
+    identityCard.classList.toggle("is-collapsed", identityCollapsed);
+  }, "arch-btn organism-btn-xs organism-id-collapse", "Collapse anatomical profile");
+  idHeader.append(idTitleWrap, idCollapseBtn);
+  const idBody = mkEl("div", "organism-id-body");
+  const idSummary = mkEl("p", "organism-id-summary", "");
+  const idCompBar = mkEl("div", "organism-comp-bar");
+  const idCompLabels = mkEl("div", "organism-comp-labels");
+  const idBoundaries = mkEl("div", "organism-id-boundaries");
+  const idProtocols = mkEl("div", "organism-id-protocols");
+  const idExcluded = mkEl("div", "organism-id-excluded");
+  idExcluded.hidden = true;
+  const idTicker = mkEl("div", "organism-vital-ticker");
+  const idTickerDot = mkEl("i", "organism-ticker-dot");
+  const idTickerText = mkEl("span", "organism-ticker-text", "Living physiology active");
+  const idTickerJump = mkButton("Source \u2197", function() {
+    if (lastVitalStep && lastVitalStep.sourcePath) {
+      openSource(lastVitalStep.sourcePath, lastVitalStep.line || 1);
+    }
+  }, "arch-btn organism-btn-xs organism-ticker-btn", "Open source line for active vital signal");
+  idTickerJump.hidden = true;
+  idTicker.append(idTickerDot, idTickerText, idTickerJump);
+  idBody.append(idSummary, idCompBar, idCompLabels, idBoundaries, idProtocols, idExcluded, idTicker);
+  identityCard.append(idHeader, idBody);
   const emptyOverlay = mkEl("div", "organism-empty");
   emptyOverlay.hidden = true;
   const legendBar = mkEl("div", "organism-legend");
   legendBar.setAttribute("aria-label", "Biological organism legend");
-  stageWrap.append(canvasHost, emptyOverlay, legendBar);
+  stageWrap.append(canvasHost, identityCard, emptyOverlay, legendBar);
   const resizer = mkEl("div", "mv-resizer organism-resizer");
   const inspector = mkEl("aside", "organism-inspector");
   inspector.setAttribute("aria-label", "Organism inspector");
@@ -14852,7 +17441,7 @@ window.MVPanels = {
   const tlTracks = mkEl("div", "organism-tl-tracks");
   tlTracksWrap.append(tlTracks, tlPlayhead);
   timelineWrap.append(tlControls, tlTracksWrap);
-  root.append(topBar, metaBar, workspace, timelineWrap);
+  root.append(topBar, secondaryBar, metaBar, workspace, timelineWrap);
   let payload = {};
   const pendingStates = /* @__PURE__ */ new Map();
   const autoBuildRequestedRoots = /* @__PURE__ */ new Set();
@@ -14861,8 +17450,17 @@ window.MVPanels = {
   let active = false;
   let labelsVisible = true;
   let inspectorCollapsed = false;
+  let identityCollapsed = false;
   let inspectorMode = "inspect";
   let selection = null;
+  let includeTestsAndDocs = false;
+  let activeLayer = "all";
+  let activeFlowId = "all";
+  let stimulatedTargetId = null;
+  let vitalFlowPlaying = true;
+  let lastVitalStep = null;
+  let secondaryBarUserOpen = false;
+  let secondaryBarOpen = false;
   let renderedModelKey = "";
   let restoredCameraSnapshotId = "";
   let renderedTimelineKey = "";
@@ -14890,7 +17488,7 @@ window.MVPanels = {
       panel: inspector,
       host: workspace,
       key: "markview-organism-inspector-width",
-      width: 310,
+      width: 320,
       reserve: 280,
       onResize: function() {
         if (sceneApi) sceneApi.resize();
@@ -14913,6 +17511,12 @@ window.MVPanels = {
   function currentState() {
     return payload && payload.organismState || null;
   }
+  function isCurrentlyLive(st) {
+    if (!st) return true;
+    if (typeof st.liveMode === "boolean") return st.liveMode;
+    if (st.model && st.model.sourceKind === "liveWorkspace") return true;
+    return false;
+  }
   function currentSnapshotId() {
     const st = currentState();
     if (!st) return null;
@@ -14931,14 +17535,69 @@ window.MVPanels = {
     if (typeof endLine === "number" && endLine > 0) fields.endLine = endLine;
     A.post("organismOpenSource", fields);
   }
+  function setAtlasLayer(layerId) {
+    activeLayer = String(layerId || "all");
+    atlasButtons.forEach(function(btn, id) {
+      const on = id === activeLayer;
+      btn.classList.toggle("on", on);
+      btn.setAttribute("aria-pressed", String(on));
+    });
+    if (sceneApi) sceneApi.setAtlasLayer(activeLayer);
+  }
+  function stimulateTarget(targetId) {
+    if (!targetId) return;
+    stimulatedTargetId = targetId;
+    vitalFlowPlaying = true;
+    flowPlayBtn.textContent = "Pause";
+    flowPlayBtn.classList.add("on");
+    flowPlayBtn.setAttribute("aria-pressed", "true");
+    clearStimBtn.hidden = false;
+    if (sceneApi) sceneApi.setVitalFlow(activeFlowId, stimulatedTargetId, vitalFlowPlaying);
+    renderInspector();
+  }
+  function clearStimulation() {
+    stimulatedTargetId = null;
+    clearStimBtn.hidden = true;
+    if (sceneApi) sceneApi.setVitalFlow(activeFlowId, null, vitalFlowPlaying);
+    renderInspector();
+  }
+  function syncSecondaryBarVisibility() {
+    const st = currentState() || {};
+    const autoOpen = Boolean(st.activeRecording || st.comparison || st.liveMode === false && st.model && st.model.sourceKind !== "liveWorkspace");
+    secondaryBarOpen = secondaryBarUserOpen || autoOpen;
+    secondaryBar.hidden = !secondaryBarOpen;
+    secondaryToggleBtn.setAttribute("aria-expanded", String(secondaryBarOpen));
+    secondaryToggleBtn.classList.toggle("on", secondaryBarOpen);
+    const recCount = (st.recordings || []).length;
+    secondaryToggleBtn.textContent = "Traces / Snapshots" + (recCount ? " (" + recCount + ")" : "") + (secondaryBarOpen ? " \u25B4" : " \u25BE");
+    if (sceneApi) sceneApi.resize();
+  }
+  function updateVitalTicker(step) {
+    lastVitalStep = step || null;
+    const dark = isDark();
+    if (!step) {
+      idTickerDot.style.background = dark ? "#38e8d8" : "#0b8f82";
+      idTickerText.textContent = stimulatedTargetId ? "Pulsing stimulated signal\u2026" : "Baseline physiological circulation active";
+      idTickerJump.hidden = true;
+      return;
+    }
+    const ps = M.protocolStyle(step.transport, dark);
+    idTickerDot.style.background = ps.color;
+    if (step.actionLabel) {
+      idTickerText.textContent = step.actionLabel;
+    } else {
+      const fromName = visibleIdx && step.fromModuleId && visibleIdx.modulesById.has(step.fromModuleId) ? visibleIdx.modulesById.get(step.fromModuleId).name : step.fromModuleId || "";
+      const toName = visibleIdx && step.toModuleId && visibleIdx.modulesById.has(step.toModuleId) ? visibleIdx.modulesById.get(step.toModuleId).name : step.toModuleId || "";
+      idTickerText.textContent = ps.label + ": " + fromName + (toName ? " \u2192 " + toName : "");
+    }
+    idTickerJump.hidden = !step.sourcePath;
+  }
   function ensureScene() {
     if (sceneApi || sceneInitializing) return;
     sceneInitializing = true;
     S.loadThree().then(function() {
       sceneInitializing = false;
-      if (!active && !sceneApi) {
-        return;
-      }
+      if (!active && !sceneApi) return;
       mountScene();
     }).catch(function() {
       sceneInitializing = false;
@@ -14952,6 +17611,18 @@ window.MVPanels = {
         selection = hit;
         if (inspectorMode === "mappings" && hit) inspectorMode = "inspect";
         if (hit && inspectorCollapsed) setInspectorCollapsed(false);
+        if (hit && hit.kind === "externalExchange" && hit.id) {
+          stimulatedTargetId = hit.id;
+          clearStimBtn.hidden = false;
+          vitalFlowPlaying = true;
+          flowPlayBtn.textContent = "Pause";
+          flowPlayBtn.classList.add("on");
+          if (sceneApi) sceneApi.setVitalFlow(activeFlowId, stimulatedTargetId, vitalFlowPlaying);
+        } else if (hit && hit.kind === "entryPoint" && hit.item && hit.item.moduleId) {
+          stimulatedTargetId = hit.item.moduleId;
+          clearStimBtn.hidden = false;
+          if (sceneApi) sceneApi.setVitalFlow(activeFlowId, stimulatedTargetId, vitalFlowPlaying);
+        }
         if (sceneApi) sceneApi.setSelection(selection);
         syncInspectorHeader();
         renderInspector();
@@ -14969,9 +17640,14 @@ window.MVPanels = {
             fov: cam.fov
           });
         }, 400);
+      },
+      onVitalTick: function(step) {
+        updateVitalTicker(step);
       }
     });
     sceneApi.setLabelsVisible(labelsVisible);
+    sceneApi.setAtlasLayer(activeLayer);
+    sceneApi.setVitalFlow(activeFlowId, stimulatedTargetId, vitalFlowPlaying);
     renderedModelKey = "";
     syncSceneData();
     applyTimelineInstant(playbackMs);
@@ -14989,47 +17665,54 @@ window.MVPanels = {
     isFolderFiltered = filtered.filtered;
     activeFolderScope = filtered.folderPath;
     if (!visibleModel || !(visibleModel.modules || []).length) {
+      identityCard.hidden = true;
       emptyOverlay.hidden = false;
       emptyOverlay.textContent = "";
       const card = mkEl("div", "organism-empty-card");
       if (st && (st.loading || st.building)) {
-        card.append(mkEl("h4", "", "Growing Code Organism\u2026"));
-        card.append(mkEl("p", "", st.status || "Analyzing modules, files, functions and dependencies for this snapshot."));
+        card.append(mkEl("h4", "", "Growing Living Code Organism\u2026"));
+        card.append(mkEl("p", "", st.status || "Analyzing production anatomy, organs, protocol channels, and vital flows."));
       } else if (st && st.error) {
         card.append(mkEl("h4", "", "Unable to build organism"));
         card.append(mkEl("p", "organism-error-text", st.error));
         card.append(mkButton("Retry Build", function() {
-          A.post("organismBuild", {});
+          A.post("organismBuild", { mode: "live", includeTestsAndDocs });
         }));
       } else if (isFolderFiltered) {
         card.append(mkEl("h4", "", "No elements in folder scope"));
         card.append(mkEl("p", "", 'No source modules or files matched "' + activeFolderScope + '".'));
       } else {
         card.append(mkEl("h4", "", "Code Organism"));
-        card.append(mkEl("p", "", "Build a living 3D map of this repository's organs, cells, and vascular dependencies."));
-        card.append(mkButton("Build Organism", function() {
-          A.post("organismBuild", {});
+        card.append(mkEl("p", "", "Model your live codebase as a living biological body with physiological organs, protocol vessels, and external exchanges."));
+        card.append(mkButton("Analyze Live Code", function() {
+          A.post("organismBuild", { mode: "live", includeTestsAndDocs });
         }));
       }
       emptyOverlay.append(card);
     } else {
       emptyOverlay.hidden = true;
+      renderIdentityCard();
     }
     if (!sceneApi) return;
+    const anatomy = visibleModel && visibleModel.anatomy;
     const modelKey = visibleModel ? [
       visibleModel.snapshotId || "",
       visibleModel.createdAt || "",
+      visibleModel.sourceKind || "",
       activeFolderScope || "",
       (visibleModel.modules || []).length,
       (visibleModel.files || []).length,
       (visibleModel.functions || []).length,
       (visibleModel.moduleVessels || []).length,
+      anatomy ? (anatomy.channels || []).length + ":" + (anatomy.externalExchanges || []).length + ":" + (anatomy.vitalFlows || []).length : "legacy",
       visibleLayout ? visibleLayout.updatedAt || "" : ""
     ].join("|") : "empty";
     if (modelKey !== renderedModelKey) {
       renderedModelKey = modelKey;
       sceneApi.setData(visibleModel, visibleLayout);
       sceneApi.setSelection(selection);
+      sceneApi.setAtlasLayer(activeLayer);
+      sceneApi.setVitalFlow(activeFlowId, stimulatedTargetId, vitalFlowPlaying);
       const snapId = visibleModel && visibleModel.snapshotId || "";
       if (snapId && snapId !== restoredCameraSnapshotId) {
         restoredCameraSnapshotId = snapId;
@@ -15041,10 +17724,221 @@ window.MVPanels = {
       }
     }
   }
+  function renderIdentityCard() {
+    if (!visibleModel) {
+      identityCard.hidden = true;
+      return;
+    }
+    identityCard.hidden = false;
+    const dark = isDark();
+    const anatomy = visibleModel.anatomy || null;
+    const profile = anatomy && anatomy.profile || null;
+    const exchanges = anatomy && anatomy.externalExchanges || [];
+    if (profile) {
+      idArchetype.textContent = profile.archetypeLabel || profile.archetype || "Living Application";
+      const score = typeof profile.complexityScore === "number" ? Math.round(profile.complexityScore) : null;
+      const band = profile.complexityBand || "";
+      idComplexity.textContent = score !== null ? score + "/100" + (band ? " \xB7 " + band : "") : band;
+      idComplexity.hidden = !idComplexity.textContent;
+      idComplexity.className = "organism-complexity-badge " + (score !== null && score >= 70 ? "is-high" : score !== null && score >= 40 ? "is-mid" : "is-low");
+      idSummary.textContent = profile.summary || "";
+      idSummary.hidden = !idSummary.textContent;
+    } else {
+      idArchetype.textContent = "Code Organism";
+      idComplexity.textContent = (visibleModel.modules || []).length + " organs \xB7 " + (visibleModel.files || []).length + " files";
+      idComplexity.hidden = false;
+      idComplexity.className = "organism-complexity-badge is-mid";
+      idSummary.textContent = "Legacy snapshot loaded \u2014 refresh in Live Local Code mode for full anatomical profiling.";
+      idSummary.hidden = false;
+    }
+    idCompBar.textContent = "";
+    idCompLabels.textContent = "";
+    const breakdown = profile && profile.systemBreakdown || [];
+    if (breakdown.length) {
+      idCompBar.hidden = false;
+      idCompLabels.hidden = false;
+      breakdown.forEach(function(item) {
+        const pct = Math.max(0, Number(item.percent) || 0);
+        if (pct <= 0) return;
+        const pal = M.systemPalette(item.system, dark);
+        const seg = (
+          /** @type {HTMLButtonElement} */
+          document.createElement("button")
+        );
+        seg.type = "button";
+        seg.className = "organism-comp-seg";
+        seg.style.width = Math.max(4, pct) + "%";
+        seg.style.background = pal.membrane;
+        seg.title = pal.label + " (" + pal.organLabel + "): " + Math.round(pct) + "% \xB7 " + (item.organCount || 0) + " organs";
+        seg.addEventListener("click", function() {
+          const mapLayer = item.system === "digestive" ? "nutrient" : item.system === "muscular" ? "lymphatic" : item.system === "sensory" ? "nervous" : item.system;
+          setAtlasLayer(activeLayer === mapLayer ? "all" : mapLayer);
+        });
+        idCompBar.append(seg);
+        const tag = mkEl("span", "organism-comp-tag");
+        const dot = mkEl("i", "organism-swatch");
+        dot.style.background = pal.membrane;
+        tag.append(dot, document.createTextNode(pal.label + " " + Math.round(pct) + "%"));
+        idCompLabels.append(tag);
+      });
+    } else {
+      idCompBar.hidden = true;
+      idCompLabels.hidden = true;
+    }
+    idBoundaries.textContent = "";
+    const inbound = exchanges.filter(function(ex) {
+      return ex.direction === "inbound" || ex.direction === "bidirectional";
+    });
+    const outbound = exchanges.filter(function(ex) {
+      return ex.direction === "outbound" || ex.direction === "bidirectional";
+    });
+    if (inbound.length || outbound.length) {
+      idBoundaries.hidden = false;
+      if (inbound.length) {
+        const rowIn = mkEl("div", "organism-boundary-row");
+        rowIn.append(mkEl("span", "organism-boundary-dir is-in", "\u2198 In"));
+        const chipsIn = mkEl("div", "organism-boundary-chips");
+        inbound.slice(0, 4).forEach(function(ex) {
+          const ps = M.protocolStyle(ex.transport, dark);
+          const chip = mkButton(ex.peerName + (ex.dataFormat ? " (" + ex.dataFormat + ")" : ""), function() {
+            selection = { kind: "externalExchange", id: ex.id, item: ex };
+            if (inspectorCollapsed) setInspectorCollapsed(false);
+            inspectorMode = "inspect";
+            if (sceneApi) {
+              sceneApi.setSelection(selection);
+              sceneApi.focusExternalExchange(ex.id);
+            }
+            stimulateTarget(ex.id);
+            syncInspectorHeader();
+            renderInspector();
+          }, "organism-boundary-chip", "Inspect & stimulate inbound stimulus: " + (ex.summary || ex.peerName));
+          chip.style.borderColor = ps.color;
+          chipsIn.append(chip);
+        });
+        rowIn.append(chipsIn);
+        idBoundaries.append(rowIn);
+      }
+      if (outbound.length) {
+        const rowOut = mkEl("div", "organism-boundary-row");
+        rowOut.append(mkEl("span", "organism-boundary-dir is-out", "\u2197 Out"));
+        const chipsOut = mkEl("div", "organism-boundary-chips");
+        outbound.slice(0, 4).forEach(function(ex) {
+          const ps = M.protocolStyle(ex.transport, dark);
+          const chip = mkButton(ex.peerName + (ex.dataFormat ? " (" + ex.dataFormat + ")" : ""), function() {
+            selection = { kind: "externalExchange", id: ex.id, item: ex };
+            if (inspectorCollapsed) setInspectorCollapsed(false);
+            inspectorMode = "inspect";
+            if (sceneApi) {
+              sceneApi.setSelection(selection);
+              sceneApi.focusExternalExchange(ex.id);
+            }
+            stimulateTarget(ex.id);
+            syncInspectorHeader();
+            renderInspector();
+          }, "organism-boundary-chip", "Inspect outbound emission: " + (ex.summary || ex.peerName));
+          chip.style.borderColor = ps.color;
+          chipsOut.append(chip);
+        });
+        rowOut.append(chipsOut);
+        idBoundaries.append(rowOut);
+      }
+    } else {
+      idBoundaries.hidden = true;
+    }
+    idProtocols.textContent = "";
+    const protos = profile && profile.protocolBreakdown || [];
+    if (protos.length) {
+      idProtocols.hidden = false;
+      protos.forEach(function(pb) {
+        const ps = M.protocolStyle(pb.transport, dark);
+        const chip = mkEl("span", "organism-proto-badge");
+        const dot = mkEl("i", "organism-swatch");
+        dot.style.background = ps.color;
+        chip.append(dot, document.createTextNode(ps.label + (pb.vesselCount ? " \xB7 " + pb.vesselCount : "")));
+        idProtocols.append(chip);
+      });
+    } else {
+      idProtocols.hidden = true;
+    }
+    const exCount = profile ? Number(profile.excludedFilesCount) || 0 : 0;
+    if (exCount > 0 && !includeTestsAndDocs) {
+      idExcluded.hidden = false;
+      idExcluded.textContent = "";
+      const noteText = profile.excludedSummary || "Excluded " + exCount + " test / doc files (production code view)";
+      idExcluded.append(mkEl("span", "", noteText));
+      idExcluded.append(mkButton("Show", function() {
+        testsDocsBtn.click();
+      }, "arch-link organism-excl-btn", "Include test and documentation files"));
+    } else {
+      idExcluded.hidden = true;
+    }
+    updateVitalTicker(lastVitalStep);
+  }
   function renderControls() {
     const st = currentState() || {};
     const snapId = currentSnapshotId() || "";
     const busy = Boolean(st.loading || st.building || st.importing);
+    const live = isCurrentlyLive(st);
+    const dark = isDark();
+    if (typeof st.includeTestsAndDocs === "boolean") {
+      includeTestsAndDocs = st.includeTestsAndDocs;
+    }
+    testsDocsBtn.setAttribute("aria-pressed", String(includeTestsAndDocs));
+    testsDocsBtn.classList.toggle("on", includeTestsAndDocs);
+    if (live) {
+      sourcePill.className = "organism-source-pill is-live";
+      sourceText.textContent = "Live Local Code";
+      sourcePill.title = "Analyzing live local working-tree production files directly without snapshot overhead";
+    } else if (st.model && st.model.sourceKind === "localEdits") {
+      sourcePill.className = "organism-source-pill is-local-snap";
+      sourceText.textContent = "Captured Local Snapshot";
+      sourcePill.title = "Viewing immutable captured working-tree snapshot";
+    } else {
+      sourcePill.className = "organism-source-pill is-commit";
+      const rev = st.model && st.model.gitRevision ? st.model.gitRevision.slice(0, 7) : "Snapshot";
+      sourceText.textContent = "Commit " + rev;
+      sourcePill.title = "Viewing historical Git commit snapshot";
+    }
+    returnLiveBtn.hidden = live && !st.activeRecording && !st.comparison;
+    refreshBtn.disabled = busy;
+    testsDocsBtn.disabled = busy;
+    (M.ATLAS_LAYERS || []).forEach(function(layerDef) {
+      const btn = atlasButtons.get(layerDef.id);
+      if (!btn) return;
+      const dot = btn.querySelector(".organism-swatch");
+      if (dot instanceof HTMLElement) {
+        dot.style.background = dark ? layerDef.colorDark : layerDef.colorLight;
+      }
+    });
+    const vitalFlows = visibleModel && visibleModel.anatomy && visibleModel.anatomy.vitalFlows || [];
+    flowSelect.textContent = "";
+    const allFlowOpt = (
+      /** @type {HTMLOptionElement} */
+      document.createElement("option")
+    );
+    allFlowOpt.value = "all";
+    allFlowOpt.textContent = vitalFlows.length ? "All Vital Flows (" + vitalFlows.length + ")" : "Baseline Physiology";
+    flowSelect.append(allFlowOpt);
+    let foundCurrentFlow = activeFlowId === "all";
+    vitalFlows.forEach(function(fl) {
+      const opt = (
+        /** @type {HTMLOptionElement} */
+        document.createElement("option")
+      );
+      opt.value = fl.id;
+      opt.textContent = fl.title || fl.entryPointName || fl.id;
+      if (fl.id === activeFlowId) {
+        opt.selected = true;
+        foundCurrentFlow = true;
+      }
+      flowSelect.append(opt);
+    });
+    if (!foundCurrentFlow) {
+      activeFlowId = "all";
+      allFlowOpt.selected = true;
+      if (sceneApi) sceneApi.setVitalFlow("all", stimulatedTargetId, vitalFlowPlaying);
+    }
+    clearStimBtn.hidden = !stimulatedTargetId;
     snapSelect.textContent = "";
     const snapshots = st.snapshots || [];
     const commits = st.recentCommits || [];
@@ -15100,7 +17994,7 @@ window.MVPanels = {
       document.createElement("option")
     );
     noneOpt.value = "";
-    noneOpt.textContent = recordings.length ? "Structure only (no trace)" : "No imported traces";
+    noneOpt.textContent = recordings.length ? "Live physiology (no trace)" : "No imported traces";
     recSelect.append(noneOpt);
     recordings.forEach(function(r) {
       const opt = (
@@ -15148,6 +18042,7 @@ window.MVPanels = {
       cmpSelect.append(opt);
     });
     cmpSelect.disabled = busy || !activeRecId || !eligible.length;
+    syncSecondaryBarVisibility();
     if (isFolderFiltered && activeFolderScope) {
       folderBanner.hidden = false;
       const modCount = visibleModel ? (visibleModel.modules || []).length : 0;
@@ -15163,7 +18058,7 @@ window.MVPanels = {
       const badge = mkEl("span", "organism-precision-badge");
       const precLabel = rep.precision === "filesAndFunctions" ? "files + functions" : "files only";
       const dot = mkEl("i", "organism-swatch");
-      const pal = M.languagePalette(rep.language, document.documentElement.getAttribute("data-theme") !== "light");
+      const pal = M.languagePalette(rep.language, dark);
       dot.style.background = pal.membrane;
       badge.append(dot, document.createTextNode(rep.language + ": " + precLabel + " (" + rep.fileCount + "f" + (rep.functionCount ? "/" + rep.functionCount + "fn" : "") + ")"));
       precisionStrip.append(badge);
@@ -15172,7 +18067,7 @@ window.MVPanels = {
       statusPill.textContent = st.error;
       statusPill.className = "organism-status is-error";
     } else if (st.building) {
-      statusPill.textContent = st.status || "Building organism\u2026";
+      statusPill.textContent = st.status || "Analyzing living anatomy\u2026";
       statusPill.className = "organism-status is-working";
     } else if (st.importing) {
       statusPill.textContent = st.status || "Importing OpenTelemetry trace\u2026";
@@ -15184,31 +18079,48 @@ window.MVPanels = {
       statusPill.textContent = st.status || "";
       statusPill.className = "organism-status";
     }
-    renderLegend(Boolean(st.comparison));
+    renderIdentityCard();
+    renderLegend(Boolean(st.comparison), Boolean(st.activeRecording));
   }
-  function renderLegend(isComparison) {
+  function renderLegend(isComparison, hasRecording) {
     legendBar.textContent = "";
-    function addItem(cls, sym, text) {
+    const dark = isDark();
+    function addItem(cls, sym, text, color) {
       const item = mkEl("span", "organism-legend-item");
-      const icon = mkEl("span", "organism-legend-sym " + cls, sym);
+      const icon = mkEl("span", "organism-legend-sym" + (cls ? " " + cls : ""), sym);
+      if (color) icon.style.color = color;
       item.append(icon, document.createTextNode(text));
       legendBar.append(item);
     }
-    addItem("is-organ", "\u25EF", "Organ membrane");
-    addItem("is-port", "\u25CE", "Entry port");
-    addItem("is-confirmed", "\u2501", "Confirmed vessel");
-    addItem("is-inferred", "\u254C", "Inferred capillary");
     if (isComparison) {
       addItem("is-run-a", "\u25CF\u2501", "Run A (sphere / solid)");
       addItem("is-run-b", "\u25C6\u254C", "Run B (diamond / dashed)");
       addItem("is-shared", "\u25C9", "Shared step");
       addItem("is-divergence", "\u2726", "Divergence");
-    } else {
+      addItem("is-wait", "\u25CC", "Wait stasis");
+      addItem("is-error", "\u2738", "Error spore");
+      return;
+    }
+    if (hasRecording) {
       addItem("is-pulse", "\u25CF", "Active pulse");
       addItem("is-retry", "\u25CE", "Retry ripple");
+      addItem("is-wait", "\u25CC", "Wait stasis");
+      addItem("is-error", "\u2738", "Error spore");
+      addItem("is-confirmed", "\u2501", "Confirmed vessel");
+      addItem("is-inferred", "\u254C", "Inferred capillary");
+      return;
     }
-    addItem("is-wait", "\u25CC", "Wait stasis");
-    addItem("is-error", "\u2738", "Error spore");
+    ["sensory", "nervous", "circulatory", "digestive", "skeletal", "muscular"].forEach(function(sysId) {
+      const pal = M.systemPalette(sysId, dark);
+      addItem("", pal.icon, pal.label, pal.membrane);
+    });
+    legendBar.append(mkEl("span", "organism-legend-sep", "|"));
+    ["inProcess", "bridge", "httpRpc", "grpc", "ipcQueue", "storage"].forEach(function(protoId) {
+      const ps = M.protocolStyle(protoId, dark);
+      addItem("", ps.symbol, ps.label, ps.color);
+    });
+    legendBar.append(mkEl("span", "organism-legend-sep", "|"));
+    addItem("is-port", "\u2198/\u2197", "External I/O");
   }
   function syncTimelineStructure() {
     const st = currentState();
@@ -15505,12 +18417,24 @@ window.MVPanels = {
   function syncInspectorHeader() {
     mappingsBtn.setAttribute("aria-pressed", String(inspectorMode === "mappings"));
     mappingsBtn.classList.toggle("on", inspectorMode === "mappings");
-    inspectorTitle.textContent = inspectorMode === "mappings" ? "Trace-to-Source Mappings" : "Organism Inspector";
+    inspectorTitle.textContent = inspectorMode === "mappings" ? "Trace-to-Source Mappings" : "Anatomy Inspector";
   }
   function factRow(label, value) {
     const row = mkEl("div", "arch-row");
     row.append(mkEl("span", "", label), mkEl("span", "organism-fact-val", value));
     return row;
+  }
+  function meterRow(label, pct, color) {
+    const wrap = mkEl("div", "organism-meter");
+    const head = mkEl("div", "organism-meter-head");
+    head.append(mkEl("span", "", label), mkEl("span", "organism-fact-val", Math.round(pct) + "%"));
+    const track = mkEl("div", "organism-meter-track");
+    const fill = mkEl("div", "organism-meter-fill");
+    fill.style.width = Math.max(2, Math.min(100, pct)) + "%";
+    fill.style.background = color;
+    track.append(fill);
+    wrap.append(head, track);
+    return wrap;
   }
   function renderInspector() {
     inspectorBody.textContent = "";
@@ -15525,6 +18449,8 @@ window.MVPanels = {
     const snapId = currentSnapshotId();
     if (selection.kind === "module") {
       renderModuleInspector(selection.item, snapId);
+    } else if (selection.kind === "externalExchange") {
+      renderExternalExchangeInspector(selection.item, snapId);
     } else if (selection.kind === "file") {
       renderFileInspector(selection.item, snapId);
     } else if (selection.kind === "function") {
@@ -15543,32 +18469,93 @@ window.MVPanels = {
   }
   function renderOverviewInspector() {
     const st = currentState();
+    const dark = isDark();
     if (!visibleModel) {
-      inspectorBody.append(mkEl("p", "arch-muted", "Build or select a repository snapshot to explore its organs, cells, vessels, and recorded executions."));
+      inspectorBody.append(mkEl("p", "arch-muted", "Analyze your live repository to inspect its physiological organs, protocol channels, external inputs/outputs, and vital flows."));
       return;
     }
-    const h = mkEl("h5", "", "Snapshot Summary");
-    inspectorBody.append(h);
-    inspectorBody.append(factRow("Snapshot", (visibleModel.snapshotId || "").slice(0, 14) || "active"));
-    inspectorBody.append(factRow("Source kind", visibleModel.sourceKind === "localEdits" ? "Local edits (captured)" : "Committed Git revision"));
+    const anatomy = visibleModel.anatomy || null;
+    const profile = anatomy && anatomy.profile || null;
+    const organsMap = anatomy && anatomy.organs || {};
+    const exchanges = anatomy && anatomy.externalExchanges || [];
+    const vitalFlows = anatomy && anatomy.vitalFlows || [];
+    inspectorBody.append(mkEl("h5", "", "Anatomical Body Overview"));
+    if (profile) {
+      inspectorBody.append(factRow("Archetype", profile.archetypeLabel || profile.archetype || "Application"));
+      if (typeof profile.complexityScore === "number") {
+        inspectorBody.append(meterRow("Complexity (" + (profile.complexityBand || "score") + ")", profile.complexityScore, dark ? "#38e8d8" : "#0b8f82"));
+      }
+    }
+    const srcLabel = visibleModel.sourceKind === "liveWorkspace" ? "Live local working tree" : visibleModel.sourceKind === "localEdits" ? "Local edits (captured)" : "Committed Git revision";
+    inspectorBody.append(factRow("Source", srcLabel));
     if (visibleModel.gitRevision) inspectorBody.append(factRow("Base commit", visibleModel.gitRevision.slice(0, 10)));
     inspectorBody.append(factRow("Organs (modules)", String((visibleModel.modules || []).length)));
-    inspectorBody.append(factRow("File cells", String((visibleModel.files || []).length)));
+    inspectorBody.append(factRow("Living cells (files)", String((visibleModel.files || []).length)));
     inspectorBody.append(factRow("Function organelles", String((visibleModel.functions || []).length)));
-    inspectorBody.append(factRow("Vessels", String((visibleModel.moduleVessels || []).length)));
-    inspectorBody.append(mkEl("p", "arch-muted organism-tip", "Click any translucent organ membrane to open it and reveal its file cells, function organelles, and file-level vessels. Turn Labels off at any time \u2014 click selection still shows names and opens source."));
+    inspectorBody.append(factRow("Protocol vessels", String((visibleModel.moduleVessels || []).length)));
+    if (exchanges.length) inspectorBody.append(factRow("External interfaces", String(exchanges.length)));
+    inspectorBody.append(mkEl("p", "arch-muted organism-tip", "Click any organ to peer through its translucent membrane into double-membrane cells, or click any outer world node to stimulate signals entering and leaving the organism."));
+    if (exchanges.length) {
+      inspectorBody.append(mkEl("h5", "", "External Boundaries (" + exchanges.length + ")"));
+      const exList = mkEl("div", "organism-list");
+      exchanges.forEach(function(ex) {
+        const dirGlyph = ex.direction === "inbound" ? "\u2198 " : ex.direction === "outbound" ? "\u2197 " : "\u21C4 ";
+        const ps = M.protocolStyle(ex.transport, dark);
+        const btn = mkButton(dirGlyph + ex.peerName + (ex.dataFormat ? " \xB7 " + ex.dataFormat : ""), function() {
+          selection = { kind: "externalExchange", id: ex.id, item: ex };
+          if (sceneApi) {
+            sceneApi.setSelection(selection);
+            sceneApi.focusExternalExchange(ex.id);
+          }
+          stimulateTarget(ex.id);
+          renderInspector();
+        }, "arch-link");
+        btn.style.borderLeft = "3px solid " + ps.color;
+        btn.style.paddingLeft = "6px";
+        exList.append(btn);
+      });
+      inspectorBody.append(exList);
+    }
+    if (vitalFlows.length) {
+      inspectorBody.append(mkEl("h5", "", "Vital Physiological Flows (" + vitalFlows.length + ")"));
+      const flList = mkEl("div", "organism-list");
+      vitalFlows.forEach(function(fl) {
+        const isCur = activeFlowId === fl.id;
+        const btn = mkButton((isCur ? "\u25CF " : "\u25B8 ") + (fl.title || fl.entryPointName || fl.id), function() {
+          activeFlowId = isCur ? "all" : fl.id;
+          stimulatedTargetId = null;
+          clearStimBtn.hidden = true;
+          flowSelect.value = activeFlowId;
+          if (sceneApi) {
+            sceneApi.setVitalFlow(activeFlowId, null, vitalFlowPlaying);
+            if (activeFlowId !== "all" && fl.entryModuleId) sceneApi.focusModule(fl.entryModuleId);
+          }
+          renderInspector();
+        }, "arch-link" + (isCur ? " is-active-flow" : ""));
+        flList.append(btn);
+      });
+      inspectorBody.append(flList);
+    }
     const mods = (visibleModel.modules || []).slice().sort(function(a, b) {
       return (b.loc || 0) - (a.loc || 0);
     });
     if (mods.length) {
-      inspectorBody.append(mkEl("h5", "", "Organs"));
+      inspectorBody.append(mkEl("h5", "", "Organs (" + mods.length + ")"));
       const list = mkEl("div", "organism-list");
       mods.slice(0, 40).forEach(function(mod) {
-        const btn = mkButton(mod.name + " (" + (mod.loc || 0) + " LOC)", function() {
+        const oa = organsMap[mod.id];
+        const pal = oa ? M.systemPalette(oa.system, dark) : M.languagePalette(mod.primaryLanguage, dark);
+        const roleNote = oa && oa.organRole ? " \u2014 " + oa.organRole : " (" + (mod.loc || 0) + " LOC)";
+        const btn = mkButton(mod.name + roleNote, function() {
           selection = { kind: "module", id: mod.id, item: mod };
-          if (sceneApi) sceneApi.setSelection(selection);
+          if (sceneApi) {
+            sceneApi.setSelection(selection);
+            sceneApi.focusModule(mod.id);
+          }
           renderInspector();
         }, "arch-link");
+        btn.style.borderLeft = "3px solid " + pal.membrane;
+        btn.style.paddingLeft = "6px";
         list.append(btn);
       });
       inspectorBody.append(list);
@@ -15596,10 +18583,85 @@ window.MVPanels = {
       });
     }
   }
+  function renderExternalExchangeInspector(ex, snapId) {
+    if (!ex || !visibleIdx) return;
+    const dark = isDark();
+    const ps = M.protocolStyle(ex.transport, dark);
+    const meta = M.peerKindMeta(ex.peerKind);
+    const dirLabel = ex.direction === "inbound" ? "\u2198 Inbound Stimulus" : ex.direction === "outbound" ? "\u2197 Outbound Emission" : "\u21C4 Bidirectional Interface";
+    const head = mkEl("div", "organism-sel-head");
+    const pill = mkEl("span", "organism-kind-pill", dirLabel);
+    pill.style.borderColor = ps.color;
+    pill.style.color = ps.color;
+    head.append(pill);
+    head.append(mkButton("Clear", function() {
+      selection = null;
+      if (sceneApi) sceneApi.setSelection(null);
+      renderInspector();
+    }, "arch-btn organism-btn-xs"));
+    inspectorBody.append(head);
+    inspectorBody.append(mkEl("h4", "", meta.icon + " " + (ex.peerName || ex.id)));
+    if (ex.summary) inspectorBody.append(mkEl("p", "organism-tip", ex.summary));
+    inspectorBody.append(factRow("External Peer", meta.label));
+    inspectorBody.append(factRow("Protocol", ps.label + " (" + ps.anatomyName + ")"));
+    if (ex.dataFormat) {
+      const fmtCard = mkEl("div", "organism-format-box");
+      fmtCard.append(mkEl("span", "organism-format-label", "Data Form / Wire Format"));
+      fmtCard.append(mkEl("code", "organism-format-value", ex.dataFormat));
+      inspectorBody.append(fmtCard);
+    }
+    const isStim = stimulatedTargetId === ex.id;
+    const actions = mkEl("div", "organism-action-row");
+    actions.append(mkButton(isStim ? "\u26A1 Pulsing Across Membrane (Stop)" : "\u26A1 Stimulate Across Boundary", function() {
+      if (isStim) clearStimulation();
+      else stimulateTarget(ex.id);
+    }, "arch-btn organism-primary-btn"));
+    inspectorBody.append(actions);
+    const connected = ex.connectedModuleIds || [];
+    if (connected.length) {
+      inspectorBody.append(mkEl("h5", "", "Connected Organs (" + connected.length + ")"));
+      connected.forEach(function(mid) {
+        const mod = visibleIdx.modulesById.get(mid);
+        if (!mod) return;
+        const btn = mkButton("\u2192 " + mod.name + " (" + (mod.loc || 0) + " LOC)", function() {
+          selection = { kind: "module", id: mod.id, item: mod };
+          if (sceneApi) {
+            sceneApi.setSelection(selection);
+            sceneApi.focusModule(mod.id);
+          }
+          renderInspector();
+        }, "arch-link");
+        inspectorBody.append(btn);
+      });
+    }
+    const evidence = ex.evidence || [];
+    if (evidence.length) {
+      inspectorBody.append(mkEl("h5", "", "Boundary Source Evidence (" + evidence.length + ")"));
+      evidence.forEach(function(ev) {
+        const card = mkEl("div", "organism-evidence-card");
+        const locBtn = mkButton((ev.filePath || "") + ":" + (ev.line || 1), function() {
+          openSource(ev.filePath, ev.line || 1, void 0, snapId);
+        }, "arch-link organism-evidence-link");
+        card.append(locBtn);
+        if (ev.snippet) card.append(mkEl("code", "organism-snippet", ev.snippet));
+        inspectorBody.append(card);
+      });
+    }
+  }
   function renderModuleInspector(mod, snapId) {
     if (!mod || !visibleIdx) return;
+    const dark = isDark();
+    const anatomy = visibleModel && visibleModel.anatomy;
+    const oa = anatomy && anatomy.organs && anatomy.organs[mod.id] || null;
+    const sysPal = oa ? M.systemPalette(oa.system, dark) : null;
     const head = mkEl("div", "organism-sel-head");
-    head.append(mkEl("span", "organism-kind-pill", "Organ \xB7 " + (mod.primaryLanguage || "module")));
+    const pillText = sysPal ? sysPal.icon + " " + sysPal.label + " \xB7 " + (oa.organRole || sysPal.organLabel) : "Organ \xB7 " + (mod.primaryLanguage || "module");
+    const pill = mkEl("span", "organism-kind-pill", pillText);
+    if (sysPal) {
+      pill.style.borderColor = sysPal.membrane;
+      pill.style.color = sysPal.membrane;
+    }
+    head.append(pill);
     head.append(mkButton("Clear", function() {
       selection = null;
       if (sceneApi) sceneApi.setSelection(null);
@@ -15608,14 +18670,97 @@ window.MVPanels = {
     inspectorBody.append(head);
     inspectorBody.append(mkEl("h4", "", mod.name));
     inspectorBody.append(mkEl("div", "arch-path", mod.modulePath || mod.id));
+    if (oa && oa.anatomicalZone) inspectorBody.append(factRow("Anatomical zone", oa.anatomicalZone));
+    if (oa && typeof oa.complexityWeight === "number") {
+      inspectorBody.append(meterRow("Organ complexity", oa.complexityWeight * 100, sysPal ? sysPal.membrane : "#38e8d8"));
+    }
     inspectorBody.append(factRow("Lines of code", String(mod.loc || 0)));
     const files = visibleIdx.filesByModule.get(mod.id) || [];
     const fns = visibleIdx.functionsByModule.get(mod.id) || [];
-    inspectorBody.append(factRow("File cells", String(files.length)));
+    inspectorBody.append(factRow("Living cells (files)", String(files.length)));
     inspectorBody.append(factRow("Function organelles", String(fns.length)));
+    if (oa && oa.pulseRateHz) inspectorBody.append(factRow("Rhythm", Number(oa.pulseRateHz).toFixed(2) + " Hz"));
+    const actionRow = mkEl("div", "organism-action-row");
+    const isStim = stimulatedTargetId === mod.id;
+    actionRow.append(mkButton(isStim ? "\u26A1 Stimulating (Stop)" : "\u26A1 Stimulate Signal From Here", function() {
+      if (isStim) clearStimulation();
+      else stimulateTarget(mod.id);
+    }, "arch-btn organism-primary-btn", "Trigger a live cascading physiological signal from this organ across connected protocols"));
+    const primaryEp = (mod.entryPoints || [])[0];
+    const primaryFile = files.slice().sort(function(a, b) {
+      return (b.loc || 0) - (a.loc || 0);
+    })[0];
+    if (primaryEp || primaryFile) {
+      actionRow.append(mkButton("Open Source", function() {
+        if (primaryEp) openSource(primaryEp.filePath, primaryEp.line || 1, void 0, snapId);
+        else if (primaryFile) openSource(primaryFile.filePath, primaryFile.sourceLocation && primaryFile.sourceLocation.line || 1, void 0, snapId);
+      }, "arch-btn"));
+    }
+    inspectorBody.append(actionRow);
+    const modExchanges = (anatomy && anatomy.externalExchanges || []).filter(function(ex) {
+      return (ex.connectedModuleIds || []).indexOf(mod.id) >= 0;
+    });
+    if (modExchanges.length) {
+      inspectorBody.append(mkEl("h5", "", "External Boundaries (" + modExchanges.length + ")"));
+      modExchanges.forEach(function(ex) {
+        const ps = M.protocolStyle(ex.transport, dark);
+        const dirGlyph = ex.direction === "inbound" ? "\u2198 In: " : ex.direction === "outbound" ? "\u2197 Out: " : "\u21C4 Bi: ";
+        const btn = mkButton(dirGlyph + ex.peerName + (ex.dataFormat ? " [" + ex.dataFormat + "]" : ""), function() {
+          selection = { kind: "externalExchange", id: ex.id, item: ex };
+          if (sceneApi) {
+            sceneApi.setSelection(selection);
+            sceneApi.focusExternalExchange(ex.id);
+          }
+          renderInspector();
+        }, "arch-link");
+        btn.style.borderLeft = "3px solid " + ps.color;
+        btn.style.paddingLeft = "6px";
+        inspectorBody.append(btn);
+      });
+    }
+    const vessels = visibleIdx.vesselsByModule.get(mod.id) || [];
+    const chMap = M.anatomyChannelMap(visibleModel);
+    if (vessels.length) {
+      inspectorBody.append(mkEl("h5", "", "Membrane Protocols (" + vessels.length + ")"));
+      vessels.forEach(function(v) {
+        const ch = M.resolveVesselChannel(v, visibleModel, chMap);
+        const ps = M.protocolStyle(ch && ch.primaryProtocol, dark);
+        const isOut = v.sourceModuleId === mod.id;
+        const otherId = isOut ? v.targetModuleId : v.sourceModuleId;
+        const other = visibleIdx.modulesById.get(otherId);
+        const arrow = ch && ch.isBidirectional ? " \u21C4 " : isOut ? " \u2192 " : " \u2190 ";
+        const confTag = v.confidence === "inferred" ? " [inferred]" : "";
+        const b = mkButton(ps.label + arrow + (other ? other.name : otherId) + " (" + (v.distinctLineCount || 1) + "L)" + confTag, function() {
+          selection = { kind: "vessel", id: v.id, item: v };
+          if (sceneApi) sceneApi.setSelection(selection);
+          renderInspector();
+        }, "arch-link");
+        b.style.borderLeft = "3px solid " + ps.color;
+        b.style.paddingLeft = "6px";
+        inspectorBody.append(b);
+      });
+    }
+    const modFlows = (anatomy && anatomy.vitalFlows || []).filter(function(fl) {
+      return (fl.involvedModuleIds || []).indexOf(mod.id) >= 0;
+    });
+    if (modFlows.length) {
+      inspectorBody.append(mkEl("h5", "", "Vital Flows Through Organ (" + modFlows.length + ")"));
+      modFlows.forEach(function(fl) {
+        const isCur = activeFlowId === fl.id;
+        const btn = mkButton((isCur ? "\u25CF " : "\u25B8 ") + (fl.title || fl.entryPointName || fl.id), function() {
+          activeFlowId = isCur ? "all" : fl.id;
+          stimulatedTargetId = null;
+          clearStimBtn.hidden = true;
+          flowSelect.value = activeFlowId;
+          if (sceneApi) sceneApi.setVitalFlow(activeFlowId, null, vitalFlowPlaying);
+          renderInspector();
+        }, "arch-link" + (isCur ? " is-active-flow" : ""));
+        inspectorBody.append(btn);
+      });
+    }
     const eps = mod.entryPoints || [];
     if (eps.length) {
-      inspectorBody.append(mkEl("h5", "", "Entry Ports (" + eps.length + ")"));
+      inspectorBody.append(mkEl("h5", "", "Entry Receptors (" + eps.length + ")"));
       eps.forEach(function(ep) {
         const b = mkButton("\u25CE " + ep.name + " (" + ep.kind + ") \u2014 " + ep.filePath + ":" + ep.line, function() {
           openSource(ep.filePath, ep.line, void 0, snapId);
@@ -15623,24 +18768,8 @@ window.MVPanels = {
         inspectorBody.append(b);
       });
     }
-    const vessels = visibleIdx.vesselsByModule.get(mod.id) || [];
-    if (vessels.length) {
-      inspectorBody.append(mkEl("h5", "", "Connected Vessels (" + vessels.length + ")"));
-      vessels.forEach(function(v) {
-        const otherId = v.sourceModuleId === mod.id ? v.targetModuleId : v.sourceModuleId;
-        const other = visibleIdx.modulesById.get(otherId);
-        const dir = v.sourceModuleId === mod.id ? "\u2192 " : "\u2190 ";
-        const confTag = v.confidence === "inferred" ? " [inferred]" : "";
-        const b = mkButton(dir + (other ? other.name : otherId) + " (" + (v.distinctLineCount || 1) + " lines)" + confTag, function() {
-          selection = { kind: "vessel", id: v.id, item: v };
-          if (sceneApi) sceneApi.setSelection(selection);
-          renderInspector();
-        }, "arch-link");
-        inspectorBody.append(b);
-      });
-    }
     if (files.length) {
-      inspectorBody.append(mkEl("h5", "", "File Cells (" + files.length + ")"));
+      inspectorBody.append(mkEl("h5", "", "Cells (Files \xB7 " + files.length + ")"));
       files.forEach(function(file) {
         const row = mkEl("div", "organism-item-row");
         const selBtn = mkButton(file.name + " (" + (file.loc || 0) + " LOC)", function() {
@@ -15655,11 +18784,41 @@ window.MVPanels = {
         inspectorBody.append(row);
       });
     }
+    if (fns.length) {
+      inspectorBody.append(mkEl("h5", "", "Function Organelles (" + fns.length + ")"));
+      const byType = /* @__PURE__ */ new Map();
+      fns.slice(0, 48).forEach(function(fn) {
+        const key = fn.enclosingType || "Top-level";
+        let arr = byType.get(key);
+        if (!arr) {
+          arr = [];
+          byType.set(key, arr);
+        }
+        arr.push(fn);
+      });
+      byType.forEach(function(group, typeName) {
+        inspectorBody.append(mkEl("div", "organism-type-head", typeName));
+        group.forEach(function(fn) {
+          const line = fn.sourceLocation && fn.sourceLocation.line;
+          const row = mkEl("div", "organism-item-row");
+          const selBtn = mkButton((fn.isEntryPoint ? "\u25CE " : "") + fn.name + (line ? " :" + line : ""), function() {
+            selection = { kind: "function", id: fn.id, item: fn };
+            if (sceneApi) sceneApi.setSelection(selection);
+            renderInspector();
+          }, "arch-link");
+          const openBtn = mkButton("Open", function() {
+            openSource(fn.filePath, line || 1, fn.sourceLocation && fn.sourceLocation.endLine, snapId);
+          }, "arch-btn organism-btn-xs");
+          row.append(selBtn, openBtn);
+          inspectorBody.append(row);
+        });
+      });
+    }
   }
   function renderFileInspector(file, snapId) {
     if (!file || !visibleIdx) return;
     const head = mkEl("div", "organism-sel-head");
-    head.append(mkEl("span", "organism-kind-pill", "File Cell \xB7 " + (file.language || "source")));
+    head.append(mkEl("span", "organism-kind-pill", "Living Cell \xB7 " + (file.language || "source")));
     const parentMod = visibleIdx.modulesById.get(file.moduleId);
     if (parentMod) {
       head.append(mkButton("\u2191 " + parentMod.name, function() {
@@ -15671,7 +18830,7 @@ window.MVPanels = {
     inspectorBody.append(head);
     inspectorBody.append(mkEl("h4", "", file.name));
     inspectorBody.append(mkEl("div", "arch-path", file.filePath));
-    inspectorBody.append(factRow("Precision", file.precision === "filesAndFunctions" ? "Files & functions" : "Files only"));
+    inspectorBody.append(factRow("Precision", file.precision === "filesAndFunctions" ? "Files + functions" : "Files only"));
     inspectorBody.append(factRow("Lines of code", String(file.loc || 0)));
     inspectorBody.append(mkButton("Open Source File", function() {
       openSource(file.filePath, file.sourceLocation && file.sourceLocation.line || 1, file.sourceLocation && file.sourceLocation.endLine, snapId);
@@ -15713,7 +18872,7 @@ window.MVPanels = {
       return d.sourceFileId === file.id || d.targetFileId === file.id;
     });
     if (deps.length) {
-      inspectorBody.append(mkEl("h5", "", "File Dependencies (" + deps.length + ")"));
+      inspectorBody.append(mkEl("h5", "", "Inter-Cellular Exchange (" + deps.length + ")"));
       deps.forEach(function(d) {
         const otherId = d.sourceFileId === file.id ? d.targetFileId : d.sourceFileId;
         const other = visibleIdx.filesById.get(otherId);
@@ -15753,25 +18912,58 @@ window.MVPanels = {
   }
   function renderEntryPointInspector(ep, snapId) {
     if (!ep) return;
-    inspectorBody.append(mkEl("span", "organism-kind-pill", "Membrane Entry Port \xB7 " + (ep.kind || "entry")));
-    inspectorBody.append(mkEl("h4", "", ep.name || "Entry point"));
+    inspectorBody.append(mkEl("span", "organism-kind-pill", "Membrane Receptor \xB7 " + (ep.kind || "entry")));
+    inspectorBody.append(mkEl("h4", "", ep.name || "Entry receptor"));
     inspectorBody.append(mkEl("div", "arch-path", (ep.filePath || "") + (ep.line ? ":" + ep.line : "")));
-    inspectorBody.append(mkButton("Open Source at Line " + (ep.line || 1), function() {
+    const row = mkEl("div", "organism-action-row");
+    if (ep.moduleId) {
+      row.append(mkButton("\u26A1 Stimulate Signal", function() {
+        stimulateTarget(ep.moduleId);
+      }, "arch-btn organism-primary-btn"));
+    }
+    row.append(mkButton("Open Source at Line " + (ep.line || 1), function() {
       openSource(ep.filePath, ep.line || 1, void 0, snapId);
-    }, "arch-btn organism-primary-btn"));
+    }, "arch-btn"));
+    inspectorBody.append(row);
   }
   function renderVesselInspector(vessel, kind, snapId) {
     if (!vessel || !visibleIdx) return;
+    const dark = isDark();
     const isInf = vessel.confidence === "inferred";
-    inspectorBody.append(mkEl(
+    const ch = kind === "vessel" ? M.resolveVesselChannel(vessel, visibleModel) : null;
+    const ps = ch ? M.protocolStyle(ch.primaryProtocol, dark) : null;
+    const pills = mkEl("div", "organism-pill-row");
+    if (ps) {
+      const pBadge = mkEl("span", "organism-kind-pill", ps.symbol + " " + ps.label);
+      pBadge.style.borderColor = ps.color;
+      pBadge.style.color = ps.color;
+      pills.append(pBadge);
+    }
+    pills.append(mkEl(
       "span",
       "organism-kind-pill " + (isInf ? "is-inferred" : "is-confirmed"),
-      (kind === "fileDependency" ? "File Vessel" : "Organ Vessel") + " \xB7 " + (isInf ? "Inferred type reference" : "Confirmed import")
+      isInf ? "Inferred type ref" : "Confirmed import"
     ));
+    if (ch && ch.isBidirectional) {
+      pills.append(mkEl("span", "organism-kind-pill", "\u21C4 Bidirectional"));
+    }
+    inspectorBody.append(pills);
     if (kind === "vessel") {
       const src = visibleIdx.modulesById.get(vessel.sourceModuleId);
       const dst = visibleIdx.modulesById.get(vessel.targetModuleId);
-      inspectorBody.append(mkEl("h4", "", (src ? src.name : vessel.sourceModuleId) + " \u2192 " + (dst ? dst.name : vessel.targetModuleId)));
+      const arrow = ch && ch.isBidirectional ? " \u21C4 " : " \u2192 ";
+      inspectorBody.append(mkEl("h4", "", (src ? src.name : vessel.sourceModuleId) + arrow + (dst ? dst.name : vessel.targetModuleId)));
+      if (ps) inspectorBody.append(factRow("Physiological vessel", ps.anatomyName));
+      if (ch && ch.physiologicalSystem) {
+        inspectorBody.append(factRow("System", M.systemPalette(ch.physiologicalSystem, dark).label));
+      }
+      if (ch && ch.payloadLabel) inspectorBody.append(factRow("Payload / Signal", ch.payloadLabel));
+      if (ch && ch.signalCount) inspectorBody.append(factRow("Signals detected", String(ch.signalCount)));
+      if (ch && ch.detectedProtocols && ch.detectedProtocols.length > 1) {
+        inspectorBody.append(factRow("All protocols", ch.detectedProtocols.map(function(p) {
+          return M.protocolStyle(p, dark).label;
+        }).join(", ")));
+      }
       inspectorBody.append(factRow("Distinct dependency lines", String(vessel.distinctLineCount || (vessel.evidence || []).length)));
     } else {
       const srcF = visibleIdx.filesById.get(vessel.sourceFileId);
@@ -15994,13 +19186,28 @@ window.MVPanels = {
     wrap.append(input);
     return { wrap, input };
   }
+  flowSelect.addEventListener("change", function() {
+    activeFlowId = flowSelect.value || "all";
+    stimulatedTargetId = null;
+    clearStimBtn.hidden = true;
+    if (sceneApi) {
+      sceneApi.setVitalFlow(activeFlowId, null, vitalFlowPlaying);
+      if (activeFlowId !== "all" && visibleModel && visibleModel.anatomy) {
+        const fl = (visibleModel.anatomy.vitalFlows || []).find(function(f) {
+          return f.id === activeFlowId;
+        });
+        if (fl && fl.entryModuleId) sceneApi.focusModule(fl.entryModuleId);
+      }
+    }
+    renderInspector();
+  });
   snapSelect.addEventListener("change", function() {
     const val = snapSelect.value;
     if (!val) return;
     if (val.indexOf("snap:") === 0) {
       A.post("organismSelectSnapshot", { snapshotId: val.slice(5) });
     } else if (val.indexOf("commit:") === 0) {
-      A.post("organismBuild", { gitRevision: val.slice(7) });
+      A.post("organismBuild", { mode: "commit", gitRevision: val.slice(7), includeTestsAndDocs });
     }
   });
   recSelect.addEventListener("change", function() {
@@ -16030,6 +19237,9 @@ window.MVPanels = {
   function reset() {
     pausePlayback();
     selection = null;
+    stimulatedTargetId = null;
+    activeFlowId = "all";
+    lastVitalStep = null;
     renderedModelKey = "";
     restoredCameraSnapshotId = "";
     renderedTimelineKey = "";
@@ -16037,6 +19247,7 @@ window.MVPanels = {
     evaluatedComparison = null;
     playbackMs = 0;
     playbackDurationMs = 0;
+    clearStimBtn.hidden = true;
     if (cameraDebounceTimer) {
       window.clearTimeout(cameraDebounceTimer);
       cameraDebounceTimer = 0;
@@ -16044,6 +19255,7 @@ window.MVPanels = {
     if (sceneApi) {
       sceneApi.setSelection(null);
       sceneApi.setPlaybackState(null, null);
+      sceneApi.setVitalFlow("all", null, vitalFlowPlaying);
     }
   }
   function normRoot(p) {
@@ -16066,7 +19278,7 @@ window.MVPanels = {
     }
     if (!payload.organismState && !autoBuildRequestedRoots.has(rootKey)) {
       autoBuildRequestedRoots.add(rootKey);
-      A.post("organismBuild", {});
+      A.post("organismBuild", { mode: "live", includeTestsAndDocs });
     }
     syncSceneData();
     renderControls();
@@ -16087,6 +19299,7 @@ window.MVPanels = {
   function setTheme() {
     if (sceneApi) sceneApi.setTheme();
     renderControls();
+    renderInspector();
   }
   function setState(rootPath, state2) {
     const key = normRoot(rootPath);
