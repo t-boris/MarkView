@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "id": "modern-matcha-cafe",
+  "name": "Modern Matcha Cafe",
+  "summary": "Cream paper with matcha and gold",
+  "order": 120,
+  "picker": "listed",
+  "native": {
+    "bg": "#FCFAF2",
+    "bgSidebar": "#EDECD4",
+    "bgInput": "#E0E0BC",
+    "bgHover": "#E7E6C8",
+    "bgActive": "#D6D7A8",
+    "bgBanner": "#F5F4E4",
+    "text": "#1C1C1C",
+    "textDim": "#736947",
+    "textBright": "#000000",
+    "border": "#B7BA6B",
+    "accent": "#6B6E2A",
+    "green": "#3C7538",
+    "orange": "#A55419",
+    "yellow": "#816513",
+    "purple": "#74508F",
+    "red": "#B23A2E",
+    "cyan": "#2E7471"
+  }
+}

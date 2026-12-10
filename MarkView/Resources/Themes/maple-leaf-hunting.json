@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "id": "maple-leaf-hunting",
+  "name": "Maple Leaf Hunting",
+  "summary": "Bark brown with maple red and amber",
+  "order": 160,
+  "picker": "listed",
+  "native": {
+    "bg": "#261502",
+    "bgSidebar": "#351D03",
+    "bgInput": "#572F05",
+    "bgHover": "#462604",
+    "bgActive": "#6A3906",
+    "bgBanner": "#1C0F02",
+    "text": "#F4E8D6",
+    "textDim": "#C9AD8C",
+    "textBright": "#FFFFFF",
+    "border": "#623406",
+    "accent": "#F8B500",
+    "green": "#A9BC5E",
+    "orange": "#E08A1E",
+    "yellow": "#FACF59",
+    "purple": "#D79EB8",
+    "red": "#EC6D51",
+    "cyan": "#8FC1B2"
+  }
+}

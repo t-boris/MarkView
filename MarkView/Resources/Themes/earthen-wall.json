@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "id": "earthen-wall",
+  "name": "Earthen Wall",
+  "summary": "Clay plaster with terracotta and sage",
+  "order": 130,
+  "picker": "listed",
+  "native": {
+    "bg": "#F2EFE7",
+    "bgSidebar": "#DDD4C0",
+    "bgInput": "#CCC6B3",
+    "bgHover": "#D4CCB9",
+    "bgActive": "#C2BEAB",
+    "bgBanner": "#E9E3D6",
+    "text": "#1C1C1C",
+    "textDim": "#635A3D",
+    "textBright": "#000000",
+    "border": "#AEAE9C",
+    "accent": "#965042",
+    "green": "#4B6335",
+    "orange": "#8B492E",
+    "yellow": "#715710",
+    "purple": "#784E76",
+    "red": "#A82E22",
+    "cyan": "#366265"
+  }
+}

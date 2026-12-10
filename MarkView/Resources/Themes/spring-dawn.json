@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "id": "spring-dawn",
+  "name": "Spring Dawn",
+  "summary": "Blush pink and lilac at sunrise",
+  "order": 140,
+  "picker": "listed",
+  "native": {
+    "bg": "#FEEEED",
+    "bgSidebar": "#EFCFE3",
+    "bgInput": "#F6BFBC",
+    "bgHover": "#FAD7D5",
+    "bgActive": "#FCC9B9",
+    "bgBanner": "#F8E2E9",
+    "text": "#1C1C1C",
+    "textDim": "#6C5862",
+    "textBright": "#000000",
+    "border": "#F5B199",
+    "accent": "#9C3D4F",
+    "green": "#2B6A4B",
+    "orange": "#95471C",
+    "yellow": "#765A00",
+    "purple": "#7A499B",
+    "red": "#B1272D",
+    "cyan": "#1C6679"
+  }
+}
