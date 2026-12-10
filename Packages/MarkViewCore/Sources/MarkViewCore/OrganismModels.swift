@@ -441,19 +441,19 @@ public struct OrganismVec3: Codable, Equatable, Hashable, Sendable {
         return OrganismVec3(x: x / len, y: y / len, z: z / len)
     }
 
-    public static func + (lhs: OrganismVec3, rhs: OrganismVec3) -> OrganismVec3 {
+    static func + (lhs: OrganismVec3, rhs: OrganismVec3) -> OrganismVec3 {
         OrganismVec3(x: lhs.x + rhs.x, y: lhs.y + rhs.y, z: lhs.z + rhs.z)
     }
 
-    public static func - (lhs: OrganismVec3, rhs: OrganismVec3) -> OrganismVec3 {
+    static func - (lhs: OrganismVec3, rhs: OrganismVec3) -> OrganismVec3 {
         OrganismVec3(x: lhs.x - rhs.x, y: lhs.y - rhs.y, z: lhs.z - rhs.z)
     }
 
-    public static func * (lhs: OrganismVec3, rhs: Double) -> OrganismVec3 {
+    static func * (lhs: OrganismVec3, rhs: Double) -> OrganismVec3 {
         OrganismVec3(x: lhs.x * rhs, y: lhs.y * rhs, z: lhs.z * rhs)
     }
 
-    public static func * (lhs: Double, rhs: OrganismVec3) -> OrganismVec3 {
+    static func * (lhs: Double, rhs: OrganismVec3) -> OrganismVec3 {
         OrganismVec3(x: lhs * rhs.x, y: lhs * rhs.y, z: lhs * rhs.z)
     }
 }
