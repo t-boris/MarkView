@@ -183,7 +183,7 @@ struct BackdropPreview: View {
             if let description = scene.previewDescription {
                 Text(description)
                     .uiFont(size: 13)
-                    .foregroundStyle(palette.textDim)
+                    .foregroundStyle(palette.text)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }

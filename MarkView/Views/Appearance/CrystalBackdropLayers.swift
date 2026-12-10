@@ -3,7 +3,7 @@ import QuartzCore
 
 final class CrystalGrowthBackdrop: BackdropDrawing {
     static let descriptor = BackdropDescriptor.scene("crystal-growth", title: "Crystal Growth", symbol: "cube", order: 150,
-        previewDescription: "Dissolved sodium and chloride ions join the edges of a growing salt crystal. The cross-section shows a repeating lattice, with a sodium ion next to each neighboring chloride ion. The two colors and sizes distinguish the ions.")
+        previewDescription: "Dissolved ions join the edges of a growing salt crystal. In cross-section, purple sodium ions alternate with larger green chloride ions in a repeating lattice.")
 
     static func layers(_ builder: BackdropBuilder) -> [CALayer] {
         [builder.crystalGrowth()]

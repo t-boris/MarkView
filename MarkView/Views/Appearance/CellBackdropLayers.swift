@@ -3,7 +3,7 @@ import QuartzCore
 
 final class LivingCellBackdrop: BackdropDrawing {
     static let descriptor = BackdropDescriptor.scene("living-cell", title: "Living Cell", symbol: "circle.hexagongrid", order: 140,
-        previewDescription: "The membrane flexes around this animal cell. Gold mitochondria supply energy. Vesicles carry cargo from the blue rough ER through the orange Golgi to the membrane. The purple nucleus contains chromatin and a nucleolus. Small compartments include lysosomes, peroxisomes and endosomes. Fine fibers form the cytoskeleton, and ribosomes dot the rough ER and cytoplasm.")
+        previewDescription: "The membrane flexes around this animal cell. Gold mitochondria supply energy. Vesicles carry cargo from the blue rough ER through the orange Golgi to the membrane. Ribosomes dot the rough ER beside the smooth ER. The purple nucleus contains chromatin and a nucleolus. Fibers radiate from the centrosome. Smaller compartments include lysosomes, peroxisomes and endosomes.")
 
     static func layers(_ builder: BackdropBuilder) -> [CALayer] {
         [builder.livingCell()]
@@ -181,22 +181,23 @@ private extension BackdropBuilder {
         holder.setAffineTransform(CGAffineTransform(rotationAngle: angle))
         cell.addSublayer(holder)
         let center = sciencePoint(length / 2, 21)
+        let gold = colors.isDark ? colors.yellow : (colors.yellow.blended(withFraction: 0.26, of: colors.bright) ?? colors.yellow)
         let body = cellOutline([sciencePoint(1, 18), sciencePoint(length * 0.18, 36), sciencePoint(length * 0.5, 36),
                                 sciencePoint(length * 0.86, 40), sciencePoint(length - 1, 23),
                                 sciencePoint(length * 0.81, 5), sciencePoint(length * 0.5, 9), sciencePoint(length * 0.16, 3)])
-        holder.addSublayer(shape(body, stroke: colors.yellow.withAlphaComponent(0.86), fill: colors.orange.withAlphaComponent(0.24), width: 2.8))
+        holder.addSublayer(shape(body, stroke: gold.withAlphaComponent(0.86), fill: colors.orange.withAlphaComponent(0.24), width: 2.8))
         let folds = (0...48).map { index -> CGPoint in
             let t = CGFloat(index) / 48
             return sciencePoint(10 + (length - 20) * t, center.y + 8 * sin(t * .pi * 12) * sin(t * .pi))
         }
-        let cristae = shape(scienceLine(folds), stroke: colors.yellow.withAlphaComponent(0.83), width: 2.6)
+        let cristae = shape(scienceLine(folds), stroke: gold.withAlphaComponent(0.83), width: 2.6)
         cristae.name = "cristae"
         holder.addSublayer(cristae)
         sciencePulse(cristae, "opacity", from: 0.46, to: 1, seconds: 2.1, offset: phase)
 
         for index in 0..<3 {
             let x = length * (0.36 + CGFloat(index) * 0.18)
-            let spark = scienceDisc(at: sciencePoint(x, 30), radius: 2.8, color: colors.yellow, name: "ATP")
+            let spark = scienceDisc(at: sciencePoint(x, 30), radius: 2.8, color: gold, name: "ATP")
             holder.addSublayer(spark)
             let seconds = 3.5
             scienceFrames(spark, "position.y", values: [25, 34, 50, 61], seconds: seconds, phase: phase + Double(index) / 3)
