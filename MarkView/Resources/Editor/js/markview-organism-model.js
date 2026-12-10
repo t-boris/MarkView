@@ -136,6 +136,296 @@
     };
 
     /**
+     * Physiological organ-system visual grammar (DEC-013).
+     * Each system has a distinct anatomical palette, tissue morphology, and human role label.
+     * @type {Record<string, { id: string, label: string, organLabel: string, membraneStyle: string, membraneDark: string, coreDark: string, rimDark: string, membraneLight: string, coreLight: string, rimLight: string, accentDark: string, accentLight: string, icon: string }>}
+     */
+    const SYSTEM_PALETTE = {
+        sensory: {
+            id: 'sensory',
+            label: 'Sensory',
+            organLabel: 'Skin / UI / API',
+            membraneStyle: 'dermal',
+            membraneDark: '#38e8d8',
+            coreDark: '#0b4750',
+            rimDark: '#96fff4',
+            membraneLight: '#0c988b',
+            coreLight: '#c7f4ef',
+            rimLight: '#066d64',
+            accentDark: '#7cfcf0',
+            accentLight: '#077d72',
+            icon: '◎'
+        },
+        nervous: {
+            id: 'nervous',
+            label: 'Nervous',
+            organLabel: 'Brain / Logic / Orchestration',
+            membraneStyle: 'neural',
+            membraneDark: '#8b7cff',
+            coreDark: '#231b5c',
+            rimDark: '#cbc3ff',
+            membraneLight: '#5a48d6',
+            coreLight: '#ddd9fc',
+            rimLight: '#3a28a6',
+            accentDark: '#b8adff',
+            accentLight: '#4936b8',
+            icon: '✦'
+        },
+        circulatory: {
+            id: 'circulatory',
+            label: 'Circulatory',
+            organLabel: 'Heart / Bridge / RPC',
+            membraneStyle: 'vascular',
+            membraneDark: '#ff4d7d',
+            coreDark: '#5b1328',
+            rimDark: '#ffa6be',
+            membraneLight: '#d12655',
+            coreLight: '#fad1dd',
+            rimLight: '#991439',
+            accentDark: '#ff7fa1',
+            accentLight: '#b81a46',
+            icon: '♥'
+        },
+        digestive: {
+            id: 'digestive',
+            label: 'Digestive',
+            organLabel: 'Storage / DB / Parsing',
+            membraneStyle: 'visceral',
+            membraneDark: '#f5a623',
+            coreDark: '#57360c',
+            rimDark: '#ffd98c',
+            membraneLight: '#c27a08',
+            coreLight: '#fae4bd',
+            rimLight: '#8a5304',
+            accentDark: '#ffc862',
+            accentLight: '#a66605',
+            icon: '⬡'
+        },
+        skeletal: {
+            id: 'skeletal',
+            label: 'Skeletal',
+            organLabel: 'Core / Shared Backbone',
+            membraneStyle: 'cartilage',
+            membraneDark: '#9fb8d4',
+            coreDark: '#243447',
+            rimDark: '#dfeeff',
+            membraneLight: '#577394',
+            coreLight: '#dce6f2',
+            rimLight: '#354d6b',
+            accentDark: '#c5daf2',
+            accentLight: '#425e7d',
+            icon: '❖'
+        },
+        muscular: {
+            id: 'muscular',
+            label: 'Muscular',
+            organLabel: 'Effectors / Workers / Adapters',
+            membraneStyle: 'striated',
+            membraneDark: '#2dd4a0',
+            coreDark: '#104839',
+            rimDark: '#ff7b54',
+            membraneLight: '#15946c',
+            coreLight: '#c6f0e2',
+            rimLight: '#c74d28',
+            accentDark: '#ff7b54',
+            accentLight: '#c74d28',
+            icon: '⚡'
+        }
+    };
+
+    /**
+     * Transport protocol visual grammar (DEC-013).
+     * Distinguishes in-process nerves, cross-runtime bridges, HTTP arteries, gRPC trunks,
+     * IPC/queue lymphatic conduits, and storage nutrient ducts by color, packet shape, and speed.
+     * @type {Record<string, { id: string, label: string, anatomyName: string, colorDark: string, colorLight: string, emissiveDark: string, emissiveLight: string, shape: string, speed: number, radiusScale: number, hasValves: boolean, isBraided: boolean, isUndulating: boolean, symbol: string }>}
+     */
+    const PROTOCOL_STYLES = {
+        inProcess: {
+            id: 'inProcess',
+            label: 'In-Process',
+            anatomyName: 'Nervous fiber',
+            colorDark: '#38d9ff',
+            colorLight: '#0c8ab8',
+            emissiveDark: '#0b4b63',
+            emissiveLight: '#07445c',
+            shape: 'spark',
+            speed: 1.8,
+            radiusScale: 0.72,
+            hasValves: false,
+            isBraided: false,
+            isUndulating: false,
+            symbol: '─⚡'
+        },
+        bridge: {
+            id: 'bridge',
+            label: 'Bridge Synapse',
+            anatomyName: 'Cross-runtime synapse',
+            colorDark: '#b678ff',
+            colorLight: '#763bd4',
+            emissiveDark: '#3e1e6e',
+            emissiveLight: '#361963',
+            shape: 'twin',
+            speed: 1.5,
+            radiusScale: 1.06,
+            hasValves: false,
+            isBraided: true,
+            isUndulating: false,
+            symbol: '≈'
+        },
+        httpRpc: {
+            id: 'httpRpc',
+            label: 'HTTP / REST',
+            anatomyName: 'Circulatory artery',
+            colorDark: '#ff4d6d',
+            colorLight: '#cc2244',
+            emissiveDark: '#691224',
+            emissiveLight: '#590d1e',
+            shape: 'corpuscle',
+            speed: 1.15,
+            radiusScale: 1.24,
+            hasValves: true,
+            isBraided: false,
+            isUndulating: false,
+            symbol: '━●'
+        },
+        grpc: {
+            id: 'grpc',
+            label: 'gRPC / RPC',
+            anatomyName: 'High-pressure RPC trunk',
+            colorDark: '#ff2ea6',
+            colorLight: '#bc1475',
+            emissiveDark: '#660d42',
+            emissiveLight: '#540a36',
+            shape: 'ring',
+            speed: 1.35,
+            radiusScale: 1.32,
+            hasValves: true,
+            isBraided: false,
+            isUndulating: false,
+            symbol: '═◎'
+        },
+        ipcQueue: {
+            id: 'ipcQueue',
+            label: 'IPC / Queue',
+            anatomyName: 'Lymphatic conduit',
+            colorDark: '#2ee89a',
+            colorLight: '#0f995f',
+            emissiveDark: '#0b5236',
+            emissiveLight: '#08422a',
+            shape: 'vesicle',
+            speed: 0.85,
+            radiusScale: 0.96,
+            hasValves: false,
+            isBraided: false,
+            isUndulating: true,
+            symbol: '〰'
+        },
+        storage: {
+            id: 'storage',
+            label: 'Storage / SQL',
+            anatomyName: 'Nutrient duct',
+            colorDark: '#ffbe3b',
+            colorLight: '#bf8006',
+            emissiveDark: '#5c3d08',
+            emissiveLight: '#4d3205',
+            shape: 'globule',
+            speed: 0.75,
+            radiusScale: 1.1,
+            hasValves: false,
+            isBraided: false,
+            isUndulating: false,
+            symbol: '━◆'
+        }
+    };
+
+    /**
+     * External peer kind descriptors for extracellular world nodes (inbound/outbound exchanges).
+     * @type {Record<string, { id: string, label: string, icon: string, shape: string }>}
+     */
+    const PEER_KIND_META = {
+        user: { id: 'user', label: 'User / UI', icon: '◉', shape: 'octahedron' },
+        networkClient: { id: 'networkClient', label: 'Network Client', icon: '↘', shape: 'ring' },
+        externalApi: { id: 'externalApi', label: 'External API', icon: '☁', shape: 'capsule' },
+        filesystem: { id: 'filesystem', label: 'Filesystem', icon: '▤', shape: 'hex' },
+        database: { id: 'database', label: 'Database', icon: '⛁', shape: 'cylinder' },
+        subprocess: { id: 'subprocess', label: 'Subprocess / CLI', icon: '⌘', shape: 'prism' },
+        queue: { id: 'queue', label: 'Message Queue', icon: '⇶', shape: 'torus' },
+        mcp: { id: 'mcp', label: 'MCP / Agent Tools', icon: '◈', shape: 'diamond' },
+        browser: { id: 'browser', label: 'Browser / WebView', icon: '◎', shape: 'ring' }
+    };
+
+    /**
+     * Primary Anatomical Atlas Layers for one-click physiological isolation.
+     * @type {Array<{ id: string, label: string, colorDark: string, colorLight: string }>}
+     */
+    const ATLAS_LAYERS = [
+        { id: 'all', label: 'All Systems', colorDark: '#5efce8', colorLight: '#0b8f82' },
+        { id: 'nervous', label: 'Nervous', colorDark: '#8b7cff', colorLight: '#5a48d6' },
+        { id: 'circulatory', label: 'Circulatory', colorDark: '#ff4d7d', colorLight: '#d12655' },
+        { id: 'lymphatic', label: 'Lymphatic', colorDark: '#2ee89a', colorLight: '#0f995f' },
+        { id: 'nutrient', label: 'Nutrient', colorDark: '#f5a623', colorLight: '#c27a08' },
+        { id: 'skeletal', label: 'Skeleton', colorDark: '#9fb8d4', colorLight: '#577394' }
+    ];
+
+    /**
+     * Resolve physiological system palette for light/dark theme.
+     * @param {string|null|undefined} system
+     * @param {boolean=} isDark
+     */
+    function systemPalette(system, isDark) {
+        const dark = isDark !== false;
+        const key = String(system || 'nervous');
+        const entry = SYSTEM_PALETTE[key] || SYSTEM_PALETTE.nervous;
+        return {
+            id: entry.id,
+            label: entry.label,
+            organLabel: entry.organLabel,
+            membraneStyle: entry.membraneStyle,
+            membrane: dark ? entry.membraneDark : entry.membraneLight,
+            core: dark ? entry.coreDark : entry.coreLight,
+            rim: dark ? entry.rimDark : entry.rimLight,
+            accent: dark ? entry.accentDark : entry.accentLight,
+            icon: entry.icon
+        };
+    }
+
+    /**
+     * Resolve protocol visual style for light/dark theme.
+     * @param {string|null|undefined} transport
+     * @param {boolean=} isDark
+     */
+    function protocolStyle(transport, isDark) {
+        const dark = isDark !== false;
+        const key = String(transport || 'inProcess');
+        const entry = PROTOCOL_STYLES[key] || PROTOCOL_STYLES.inProcess;
+        return {
+            id: entry.id,
+            label: entry.label,
+            anatomyName: entry.anatomyName,
+            color: dark ? entry.colorDark : entry.colorLight,
+            colorDark: entry.colorDark,
+            colorLight: entry.colorLight,
+            emissive: dark ? entry.emissiveDark : entry.emissiveLight,
+            shape: entry.shape,
+            speed: entry.speed,
+            radiusScale: entry.radiusScale,
+            hasValves: entry.hasValves,
+            isBraided: entry.isBraided,
+            isUndulating: entry.isUndulating,
+            symbol: entry.symbol
+        };
+    }
+
+    /**
+     * Resolve external peer metadata.
+     * @param {string|null|undefined} peerKind
+     */
+    function peerKindMeta(peerKind) {
+        const key = String(peerKind || 'externalApi');
+        return PEER_KIND_META[key] || { id: key, label: key, icon: '◈', shape: 'octahedron' };
+    }
+
+    /**
      * Deterministic FNV-1a 32-bit hash.
      * @param {string} value
      * @returns {number}
@@ -442,12 +732,44 @@
             if (rep) rep.functionCount += 1;
         });
 
+        let filteredAnatomy = model.anatomy || null;
+        if (model.anatomy) {
+            const rawAnatomy = model.anatomy;
+            /** @type {Record<string, any>} */
+            const keptOrgans = {};
+            if (rawAnatomy.organs) {
+                Object.keys(rawAnatomy.organs).forEach(function (mId) {
+                    if (keptModuleIds.has(mId)) keptOrgans[mId] = rawAnatomy.organs[mId];
+                });
+            }
+            const keptChannels = (rawAnatomy.channels || []).filter(function (ch) {
+                return keptModuleIds.has(ch.sourceModuleId) && keptModuleIds.has(ch.targetModuleId);
+            });
+            const keptFlows = (rawAnatomy.vitalFlows || []).filter(function (fl) {
+                return (fl.involvedModuleIds || []).some(function (id) { return keptModuleIds.has(id); });
+            });
+            const keptExchanges = (rawAnatomy.externalExchanges || []).filter(function (ex) {
+                return (ex.connectedModuleIds || []).some(function (id) { return keptModuleIds.has(id); });
+            }).map(function (ex) {
+                return Object.assign({}, ex, {
+                    connectedModuleIds: (ex.connectedModuleIds || []).filter(function (id) { return keptModuleIds.has(id); })
+                });
+            });
+            filteredAnatomy = Object.assign({}, rawAnatomy, {
+                organs: keptOrgans,
+                channels: keptChannels,
+                vitalFlows: keptFlows,
+                externalExchanges: keptExchanges
+            });
+        }
+
         const filteredModel = Object.assign({}, model, {
             modules: keptModules,
             files: keptFiles,
             functions: keptFunctions,
             fileDependencies: keptFileDeps,
             moduleVessels: keptVessels,
+            anatomy: filteredAnatomy,
             languageReports: Array.from(langMap.values()).sort(function (a, b) {
                 return b.fileCount - a.fileCount || a.language.localeCompare(b.language);
             })
@@ -1505,6 +1827,1005 @@
     }
 
     /**
+     * Build quick protocol-channel lookup maps from `model.anatomy.channels`.
+     * @param {any} model
+     */
+    function anatomyChannelMap(model) {
+        /** @type {Map<string, any>} */ const byVesselId = new Map();
+        /** @type {Map<string, any>} */ const byPairKey = new Map();
+        const channels = (model && model.anatomy && model.anatomy.channels) || [];
+        channels.forEach(function (ch) {
+            if (ch.vesselId) byVesselId.set(ch.vesselId, ch);
+            if (ch.sourceModuleId && ch.targetModuleId) {
+                byPairKey.set(ch.sourceModuleId + '->' + ch.targetModuleId, ch);
+                if (ch.isBidirectional) {
+                    const rev = ch.targetModuleId + '->' + ch.sourceModuleId;
+                    if (!byPairKey.has(rev)) byPairKey.set(rev, ch);
+                }
+            }
+        });
+        return { byVesselId: byVesselId, byPairKey: byPairKey };
+    }
+
+    /**
+     * Resolve the protocol channel metadata for a module vessel, if available.
+     * @param {any} vessel
+     * @param {any} model
+     * @param {{ byVesselId: Map<string, any>, byPairKey: Map<string, any> }=} chMap
+     */
+    function resolveVesselChannel(vessel, model, chMap) {
+        if (!vessel) return null;
+        const map = chMap || anatomyChannelMap(model);
+        return map.byVesselId.get(vessel.id) ||
+            map.byPairKey.get(vessel.sourceModuleId + '->' + vessel.targetModuleId) ||
+            null;
+    }
+
+    /**
+     * Evaluate Anatomical Atlas Layer visibility & emphasis for every organ, vessel,
+     * external exchange node, dorsal spine, and outer dermis (DEC-013).
+     * Active elements receive emphasis 1.0; ghosted elements receive 0.12 (0.10 for vessels).
+     * @param {any} model
+     * @param {string|null|undefined} activeLayer
+     */
+    function evaluateLayerVisibility(model, activeLayer) {
+        const layer = String(activeLayer || 'all').toLowerCase().trim() || 'all';
+        /** @type {Record<string, number>} */ const moduleEmphasis = {};
+        /** @type {Record<string, boolean>} */ const moduleActive = {};
+        /** @type {Record<string, number>} */ const vesselEmphasis = {};
+        /** @type {Record<string, boolean>} */ const vesselActive = {};
+        /** @type {Record<string, number>} */ const exchangeEmphasis = {};
+        /** @type {Record<string, boolean>} */ const exchangeActive = {};
+
+        const modules = (model && model.modules) || [];
+        const vessels = (model && model.moduleVessels) || [];
+        const anatomy = (model && model.anatomy) || null;
+        const organs = (anatomy && anatomy.organs) || {};
+        const exchanges = (anatomy && anatomy.externalExchanges) || [];
+        const chMap = anatomyChannelMap(model);
+
+        if (layer === 'all' || !modules.length) {
+            modules.forEach(function (m) {
+                moduleEmphasis[m.id] = 1.0;
+                moduleActive[m.id] = true;
+            });
+            vessels.forEach(function (v) {
+                vesselEmphasis[v.id] = 1.0;
+                vesselActive[v.id] = true;
+            });
+            exchanges.forEach(function (ex) {
+                exchangeEmphasis[ex.id] = 1.0;
+                exchangeActive[ex.id] = true;
+            });
+            return {
+                activeLayer: 'all',
+                isFiltered: false,
+                moduleEmphasis: moduleEmphasis,
+                moduleActive: moduleActive,
+                vesselEmphasis: vesselEmphasis,
+                vesselActive: vesselActive,
+                exchangeEmphasis: exchangeEmphasis,
+                exchangeActive: exchangeActive,
+                spineEmphasis: 1.0,
+                dermisEmphasis: 1.0
+            };
+        }
+
+        /** @type {Record<string, { systems: string[], protocols: string[], peerKinds: string[], includeConnectedOrgans: boolean, includeSkeletalNeighbors: boolean }>} */
+        const rules = {
+            nervous: {
+                systems: ['nervous', 'sensory'],
+                protocols: ['inProcess', 'bridge'],
+                peerKinds: ['user', 'browser'],
+                includeConnectedOrgans: false,
+                includeSkeletalNeighbors: false
+            },
+            circulatory: {
+                systems: ['circulatory'],
+                protocols: ['httpRpc', 'grpc', 'bridge'],
+                peerKinds: ['networkClient', 'externalApi'],
+                includeConnectedOrgans: true,
+                includeSkeletalNeighbors: false
+            },
+            lymphatic: {
+                systems: ['muscular'],
+                protocols: ['ipcQueue'],
+                peerKinds: ['subprocess', 'queue', 'mcp'],
+                includeConnectedOrgans: true,
+                includeSkeletalNeighbors: false
+            },
+            nutrient: {
+                systems: ['digestive'],
+                protocols: ['storage'],
+                peerKinds: ['database', 'filesystem'],
+                includeConnectedOrgans: true,
+                includeSkeletalNeighbors: false
+            },
+            skeletal: {
+                systems: ['skeletal'],
+                protocols: [],
+                peerKinds: [],
+                includeConnectedOrgans: false,
+                includeSkeletalNeighbors: true
+            },
+            sensory: {
+                systems: ['sensory'],
+                protocols: ['bridge', 'httpRpc', 'inProcess'],
+                peerKinds: ['user', 'networkClient', 'browser'],
+                includeConnectedOrgans: false,
+                includeSkeletalNeighbors: false
+            },
+            muscular: {
+                systems: ['muscular'],
+                protocols: ['ipcQueue', 'inProcess'],
+                peerKinds: ['subprocess', 'queue', 'externalApi', 'mcp'],
+                includeConnectedOrgans: false,
+                includeSkeletalNeighbors: false
+            },
+            external: {
+                systems: [],
+                protocols: ['httpRpc', 'grpc', 'bridge', 'ipcQueue', 'storage'],
+                peerKinds: ['user', 'networkClient', 'externalApi', 'filesystem', 'database', 'subprocess', 'queue', 'mcp', 'browser'],
+                includeConnectedOrgans: false,
+                includeSkeletalNeighbors: false
+            }
+        };
+
+        const rule = rules[layer] || rules.nervous;
+        const sysSet = new Set(rule.systems);
+        const protoSet = new Set(rule.protocols);
+        const peerSet = new Set(rule.peerKinds);
+
+        /** @type {Set<string>} */ const activeModSet = new Set();
+        /** @type {Set<string>} */ const supportModSet = new Set();
+
+        modules.forEach(function (m) {
+            const oa = organs[m.id];
+            const sys = (oa && oa.system) || 'nervous';
+            if (sysSet.has(sys)) {
+                activeModSet.add(m.id);
+            }
+        });
+
+        // Evaluate vessels first so layers that highlight protocol-connected organs can promote endpoints.
+        vessels.forEach(function (v) {
+            const ch = resolveVesselChannel(v, model, chMap);
+            const proto = (ch && ch.primaryProtocol) || 'inProcess';
+            const detected = (ch && ch.detectedProtocols) || [proto];
+            const protoMatches = protoSet.has(proto) || detected.some(function (p) { return protoSet.has(p); });
+
+            let isActive = false;
+            if (layer === 'skeletal') {
+                isActive = activeModSet.has(v.sourceModuleId) || activeModSet.has(v.targetModuleId);
+                if (isActive) {
+                    if (!activeModSet.has(v.sourceModuleId)) supportModSet.add(v.sourceModuleId);
+                    if (!activeModSet.has(v.targetModuleId)) supportModSet.add(v.targetModuleId);
+                }
+            } else if (layer === 'sensory' || layer === 'muscular') {
+                isActive = protoMatches && (activeModSet.has(v.sourceModuleId) || activeModSet.has(v.targetModuleId));
+            } else if (layer === 'external') {
+                isActive = false;
+            } else {
+                isActive = protoMatches;
+                if (isActive && rule.includeConnectedOrgans) {
+                    activeModSet.add(v.sourceModuleId);
+                    activeModSet.add(v.targetModuleId);
+                }
+            }
+
+            vesselActive[v.id] = isActive;
+            vesselEmphasis[v.id] = isActive ? 1.0 : 0.1;
+        });
+
+        // Evaluate external exchanges by transport protocol, peer kind, or connected active organs.
+        exchanges.forEach(function (ex) {
+            const connected = ex.connectedModuleIds || [];
+            let isActive = false;
+            if (layer === 'external') {
+                isActive = true;
+                connected.forEach(function (id) { activeModSet.add(id); });
+            } else if (layer === 'sensory') {
+                isActive = ex.direction === 'inbound' || ex.direction === 'bidirectional' || peerSet.has(ex.peerKind);
+            } else if (layer === 'muscular') {
+                isActive = ex.direction === 'outbound' || peerSet.has(ex.peerKind);
+            } else if (layer === 'skeletal') {
+                isActive = connected.some(function (id) { return activeModSet.has(id); });
+            } else {
+                isActive = protoSet.has(ex.transport) || peerSet.has(ex.peerKind);
+                if (isActive && rule.includeConnectedOrgans) {
+                    connected.forEach(function (id) { activeModSet.add(id); });
+                }
+            }
+            exchangeActive[ex.id] = isActive;
+            exchangeEmphasis[ex.id] = isActive ? 1.0 : 0.12;
+        });
+
+        modules.forEach(function (m) {
+            if (activeModSet.has(m.id)) {
+                moduleActive[m.id] = true;
+                moduleEmphasis[m.id] = 1.0;
+            } else if (supportModSet.has(m.id)) {
+                moduleActive[m.id] = true;
+                moduleEmphasis[m.id] = 0.65;
+            } else {
+                moduleActive[m.id] = false;
+                moduleEmphasis[m.id] = 0.12;
+            }
+        });
+
+        return {
+            activeLayer: layer,
+            isFiltered: true,
+            moduleEmphasis: moduleEmphasis,
+            moduleActive: moduleActive,
+            vesselEmphasis: vesselEmphasis,
+            vesselActive: vesselActive,
+            exchangeEmphasis: exchangeEmphasis,
+            exchangeActive: exchangeActive,
+            spineEmphasis: layer === 'skeletal' ? 1.0 : 0.35,
+            dermisEmphasis: (layer === 'sensory' || layer === 'external') ? 1.0 : 0.55
+        };
+    }
+
+    /**
+     * Deterministic continuous living physiology & interactive stimulation evaluator (DEC-013, DEC-014).
+     * Drives flowing protocol packets, membrane excitation, and inbound/outbound external exchanges
+     * with zero side effects or randomness.
+     * @param {any} anatomy
+     * @param {string|null|undefined} activeFlowId
+     * @param {string|null|undefined} stimulatedModuleId
+     * @param {number} elapsedSec
+     * @param {any=} model
+     */
+    function evaluateVitalFlow(anatomy, activeFlowId, stimulatedModuleId, elapsedSec, model) {
+        const t = Number.isFinite(Number(elapsedSec)) ? Math.max(0, Number(elapsedSec)) : 0;
+        const flowId = String(activeFlowId || 'all');
+        const stimId = stimulatedModuleId ? String(stimulatedModuleId) : null;
+
+        /** @type {Record<string, number>} */ const activeOrganExcitation = {};
+        /** @type {Record<string, number>} */ const activeVesselExcitation = {};
+        /** @type {Record<string, number>} */ const activeExchangeExcitation = {};
+        /** @type {Set<string>} */ const involvedModuleIds = new Set();
+        /** @type {Set<string>} */ const involvedVesselIds = new Set();
+        /** @type {any[]} */ const activePackets = [];
+        /** @type {string[]} */ const cascadedModuleIds = [];
+        /** @type {any} */ let activeStep = null;
+        let activeStepScore = -1;
+
+        const exchanges = (anatomy && anatomy.externalExchanges) || [];
+        /** @type {Map<string, any>} */ const exchangeById = new Map();
+        /** @type {Map<string, any[]>} */ const outboundExchangesByMod = new Map();
+        exchanges.forEach(function (ex) {
+            exchangeById.set(ex.id, ex);
+            if (ex.direction === 'outbound' || ex.direction === 'bidirectional') {
+                (ex.connectedModuleIds || []).forEach(function (mid) {
+                    let list = outboundExchangesByMod.get(mid);
+                    if (!list) { list = []; outboundExchangesByMod.set(mid, list); }
+                    list.push(ex);
+                });
+            }
+        });
+
+        const chMap = anatomyChannelMap(model || { anatomy: anatomy });
+
+        /**
+         * Bump excitation monotonically to max.
+         * @param {Record<string, number>} map
+         * @param {string|null|undefined} id
+         * @param {number} value
+         */
+        function bumpExcite(map, id, value) {
+            if (!id) return;
+            const clamped = Math.max(0, Math.min(1, value));
+            if ((map[id] || 0) < clamped) map[id] = clamped;
+        }
+
+        /**
+         * Pick the strongest currently active step for HUD signal ticker.
+         * @param {any} stepObj
+         * @param {number} score
+         */
+        function considerActiveStep(stepObj, score) {
+            if (score > activeStepScore) {
+                activeStepScore = score;
+                activeStep = stepObj;
+            }
+        }
+
+        /**
+         * Resolve human-friendly module name when `model` is available.
+         * @param {string|null|undefined} id
+         * @returns {string}
+         */
+        function moduleName(id) {
+            if (!id) return '';
+            const mods = (model && model.modules) || [];
+            for (let i = 0; i < mods.length; i++) {
+                if (mods[i].id === id) return mods[i].name || id;
+            }
+            return id;
+        }
+
+        // -------------------------------------------------------------------
+        // Mode 1: Interactive Stimulation (organ OR external exchange boundary)
+        // -------------------------------------------------------------------
+        if (stimId) {
+            const stimulatedExchange = exchangeById.get(stimId) || null;
+            const seedModules = stimulatedExchange
+                ? (stimulatedExchange.connectedModuleIds || []).slice()
+                : [stimId];
+
+            // Build directed + bidirectional adjacency list from anatomy.channels and model.moduleVessels
+            /** @type {Map<string, Array<{ to: string, vesselId: string|null, transport: string, payloadLabel: string, sourcePath: string|null, line: number|null }>>} */
+            const adj = new Map();
+            /** @type {Map<string, Array<{ to: string, vesselId: string|null, transport: string, payloadLabel: string, sourcePath: string|null, line: number|null }>>} */
+            const revAdj = new Map();
+            /** @type {Set<string>} */ const edgeDedup = new Set();
+
+            /**
+             * @param {string} src
+             * @param {string} dst
+             * @param {string|null} vesselId
+             * @param {string} transport
+             * @param {string} payloadLabel
+             * @param {string|null} sourcePath
+             * @param {number|null} line
+             * @param {boolean} bidir
+             */
+            function addEdge(src, dst, vesselId, transport, payloadLabel, sourcePath, line, bidir) {
+                if (!src || !dst || src === dst) return;
+                const key = src + '->' + dst + ':' + (vesselId || transport);
+                if (!edgeDedup.has(key)) {
+                    edgeDedup.add(key);
+                    let list = adj.get(src);
+                    if (!list) { list = []; adj.set(src, list); }
+                    list.push({ to: dst, vesselId: vesselId, transport: transport, payloadLabel: payloadLabel, sourcePath: sourcePath, line: line });
+                    let rList = revAdj.get(dst);
+                    if (!rList) { rList = []; revAdj.set(dst, rList); }
+                    rList.push({ to: src, vesselId: vesselId, transport: transport, payloadLabel: payloadLabel, sourcePath: sourcePath, line: line });
+                }
+                if (bidir) {
+                    const rKey = dst + '->' + src + ':' + (vesselId || transport);
+                    if (!edgeDedup.has(rKey)) {
+                        edgeDedup.add(rKey);
+                        let listR = adj.get(dst);
+                        if (!listR) { listR = []; adj.set(dst, listR); }
+                        listR.push({ to: src, vesselId: vesselId, transport: transport, payloadLabel: payloadLabel, sourcePath: sourcePath, line: line });
+                    }
+                }
+            }
+
+            const vesselsById = new Map();
+            ((model && model.moduleVessels) || []).forEach(function (v) { vesselsById.set(v.id, v); });
+
+            ((anatomy && anatomy.channels) || []).forEach(function (ch) {
+                const v = ch.vesselId ? vesselsById.get(ch.vesselId) : null;
+                const ev = v && v.evidence && v.evidence[0];
+                addEdge(
+                    ch.sourceModuleId,
+                    ch.targetModuleId,
+                    ch.vesselId || null,
+                    ch.primaryProtocol || 'inProcess',
+                    ch.payloadLabel || '',
+                    ev ? ev.sourceFilePath : null,
+                    ev ? ev.line : null,
+                    Boolean(ch.isBidirectional)
+                );
+            });
+            ((model && model.moduleVessels) || []).forEach(function (v) {
+                const ch = resolveVesselChannel(v, model, chMap);
+                const ev = v.evidence && v.evidence[0];
+                addEdge(
+                    v.sourceModuleId,
+                    v.targetModuleId,
+                    v.id,
+                    (ch && ch.primaryProtocol) || 'inProcess',
+                    (ch && ch.payloadLabel) || '',
+                    ev ? ev.sourceFilePath : null,
+                    ev ? ev.line : null,
+                    Boolean(ch && ch.isBidirectional)
+                );
+            });
+
+            // Deterministic BFS up to depth 4 (strictly cycle-free!)
+            const MAX_DEPTH = 4;
+            /** @type {Map<string, number>} */ const depthByMod = new Map();
+            /** @type {Array<{ depth: number, from: string, to: string, vesselId: string|null, transport: string, payloadLabel: string, sourcePath: string|null, line: number|null }>} */
+            const hops = [];
+            /** @type {string[]} */ const queue = [];
+            seedModules.forEach(function (sm) {
+                if (!sm || depthByMod.has(sm)) return;
+                depthByMod.set(sm, 0);
+                involvedModuleIds.add(sm);
+                cascadedModuleIds.push(sm);
+                queue.push(sm);
+            });
+
+            // If stimulating an organ with zero outgoing edges, use reverse edges for depth 1 retrograde feedback.
+            let qHead = 0;
+            while (qHead < queue.length) {
+                const cur = queue[qHead++];
+                const d = depthByMod.get(cur) || 0;
+                if (d >= MAX_DEPTH) continue;
+                let neighbors = (adj.get(cur) || []).slice();
+                if (!neighbors.length && d === 0 && !stimulatedExchange) {
+                    neighbors = (revAdj.get(cur) || []).slice();
+                }
+                neighbors.sort(function (a, b) { return String(a.to).localeCompare(String(b.to)); });
+                neighbors.forEach(function (edge) {
+                    const prevDepth = depthByMod.get(edge.to);
+                    // Only traverse strictly forward in BFS tree depth so cycles never loop!
+                    if (prevDepth === undefined) {
+                        depthByMod.set(edge.to, d + 1);
+                        involvedModuleIds.add(edge.to);
+                        cascadedModuleIds.push(edge.to);
+                        queue.push(edge.to);
+                        hops.push({
+                            depth: d,
+                            from: cur,
+                            to: edge.to,
+                            vesselId: edge.vesselId,
+                            transport: edge.transport,
+                            payloadLabel: edge.payloadLabel,
+                            sourcePath: edge.sourcePath,
+                            line: edge.line
+                        });
+                        if (edge.vesselId) involvedVesselIds.add(edge.vesselId);
+                    } else if (prevDepth === d + 1) {
+                        // Converging parallel path at next wave level (still strictly DAG, cycle-free)
+                        hops.push({
+                            depth: d,
+                            from: cur,
+                            to: edge.to,
+                            vesselId: edge.vesselId,
+                            transport: edge.transport,
+                            payloadLabel: edge.payloadLabel,
+                            sourcePath: edge.sourcePath,
+                            line: edge.line
+                        });
+                        if (edge.vesselId) involvedVesselIds.add(edge.vesselId);
+                    }
+                });
+            }
+
+            // Collect outbound external exchanges attached to reached organs
+            /** @type {Array<{ exchange: any, fromModId: string, depth: number }>} */
+            const terminalOutbound = [];
+            /** @type {Set<string>} */ const seenOutEx = new Set();
+            cascadedModuleIds.forEach(function (mid) {
+                const outList = outboundExchangesByMod.get(mid) || [];
+                outList.forEach(function (ex) {
+                    if (stimulatedExchange && ex.id === stimulatedExchange.id && ex.direction === 'inbound') return;
+                    if (seenOutEx.has(ex.id + ':' + mid)) return;
+                    seenOutEx.add(ex.id + ':' + mid);
+                    terminalOutbound.push({ exchange: ex, fromModId: mid, depth: depthByMod.get(mid) || 0 });
+                });
+            });
+
+            const maxHopDepth = hops.reduce(function (mx, h) { return Math.max(mx, h.depth + 1); }, 0);
+            const hasInboundStage = Boolean(stimulatedExchange && stimulatedExchange.direction !== 'outbound');
+            const hasOutboundStage = terminalOutbound.length > 0;
+            const totalStages = Math.max(1, (hasInboundStage ? 1 : 0) + maxHopDepth + (hasOutboundStage ? 1 : 0));
+            const cycleDurationSec = Math.max(2.6, totalStages * 1.15);
+            const phase = ((t % cycleDurationSec) + cycleDurationSec) % cycleDurationSec / cycleDurationSec;
+            const stageWidth = 1 / totalStages;
+
+            // Keep root stimulated organ/exchange visibly pulsing throughout the cascade
+            if (stimulatedExchange) {
+                bumpExcite(activeExchangeExcitation, stimulatedExchange.id, 0.72 + 0.28 * Math.sin(phase * Math.PI * 2));
+            }
+            seedModules.forEach(function (sm) {
+                bumpExcite(activeOrganExcitation, sm, phase < stageWidth * 1.5 ? 1.0 : 0.55);
+            });
+
+            // Stage 0: inbound external boundary wave if an external exchange was stimulated
+            if (hasInboundStage && stimulatedExchange) {
+                const ps = protocolStyle(stimulatedExchange.transport, true);
+                const sEnd = Math.min(1, stageWidth * 1.25);
+                if (phase <= sEnd) {
+                    const prog = Math.max(0, Math.min(1, phase / Math.max(0.05, sEnd)));
+                    seedModules.forEach(function (sm, sIdx) {
+                        activePackets.push({
+                            id: 'stim:in:' + stimulatedExchange.id + ':' + sIdx,
+                            flowId: 'stimulated',
+                            isBoundary: true,
+                            boundaryDirection: 'inbound',
+                            exchangeId: stimulatedExchange.id,
+                            fromModuleId: null,
+                            toModuleId: sm,
+                            fromFileId: null,
+                            toFileId: null,
+                            vesselId: null,
+                            transport: ps.id,
+                            dataFormat: stimulatedExchange.dataFormat || '',
+                            peerName: stimulatedExchange.peerName || '',
+                            progress: prog,
+                            label: stimulatedExchange.peerName + ' (' + (stimulatedExchange.dataFormat || ps.label) + ')',
+                            shape: ps.shape,
+                            color: ps.colorDark,
+                            colorLight: ps.colorLight,
+                            intensity: 1.0
+                        });
+                        bumpExcite(activeOrganExcitation, sm, 0.4 + 0.6 * prog);
+                    });
+                    const firstEv = stimulatedExchange.evidence && stimulatedExchange.evidence[0];
+                    considerActiveStep({
+                        index: 0,
+                        isBoundary: true,
+                        boundaryDirection: 'inbound',
+                        exchangeId: stimulatedExchange.id,
+                        fromModuleId: null,
+                        toModuleId: seedModules[0] || null,
+                        transport: ps.id,
+                        dataFormat: stimulatedExchange.dataFormat || '',
+                        peerName: stimulatedExchange.peerName || '',
+                        actionLabel: 'Inbound: ' + stimulatedExchange.peerName + ' (' + (stimulatedExchange.dataFormat || ps.label) + ')',
+                        sourcePath: firstEv ? firstEv.filePath : null,
+                        line: firstEv ? firstEv.line : null,
+                        flowTitle: 'Stimulated Boundary'
+                    }, 1.4 - prog * 0.2);
+                }
+            }
+
+            // Internal BFS cascade hops
+            const hopOffset = hasInboundStage ? 1 : 0;
+            hops.forEach(function (hop, hIdx) {
+                const startP = (hop.depth + hopOffset) * stageWidth;
+                const endP = Math.min(1, startP + stageWidth * 1.22);
+                if (phase >= startP && phase <= endP) {
+                    const prog = Math.max(0, Math.min(1, (phase - startP) / Math.max(0.05, endP - startP)));
+                    const ps = protocolStyle(hop.transport, true);
+                    const lbl = hop.payloadLabel || (moduleName(hop.from) + ' → ' + moduleName(hop.to));
+                    activePackets.push({
+                        id: 'stim:hop:' + hIdx + ':' + hop.from + '->' + hop.to,
+                        flowId: 'stimulated',
+                        isBoundary: false,
+                        boundaryDirection: null,
+                        exchangeId: null,
+                        fromModuleId: hop.from,
+                        toModuleId: hop.to,
+                        fromFileId: null,
+                        toFileId: null,
+                        vesselId: hop.vesselId,
+                        transport: ps.id,
+                        dataFormat: hop.payloadLabel || '',
+                        peerName: null,
+                        progress: prog,
+                        label: lbl,
+                        shape: ps.shape,
+                        color: ps.colorDark,
+                        colorLight: ps.colorLight,
+                        intensity: 1.0
+                    });
+                    bumpExcite(activeOrganExcitation, hop.from, 0.95 * (1 - prog * 0.55));
+                    bumpExcite(activeOrganExcitation, hop.to, 0.35 + 0.65 * prog);
+                    if (hop.vesselId) bumpExcite(activeVesselExcitation, hop.vesselId, 1.0);
+                    considerActiveStep({
+                        index: hop.depth + 1,
+                        isBoundary: false,
+                        boundaryDirection: null,
+                        fromModuleId: hop.from,
+                        toModuleId: hop.to,
+                        vesselId: hop.vesselId,
+                        transport: ps.id,
+                        actionLabel: ps.label + ': ' + moduleName(hop.from) + ' → ' + moduleName(hop.to),
+                        sourcePath: hop.sourcePath,
+                        line: hop.line,
+                        flowTitle: 'Stimulated Signal'
+                    }, 1.2 - Math.abs(prog - 0.5));
+                }
+            });
+
+            // Final outbound external emissions from reached organs
+            if (hasOutboundStage) {
+                const outStart = Math.max(0.65, (totalStages - 1) * stageWidth - stageWidth * 0.15);
+                if (phase >= outStart) {
+                    const outProg = Math.max(0, Math.min(1, (phase - outStart) / Math.max(0.05, 1 - outStart)));
+                    terminalOutbound.slice(0, 6).forEach(function (item, oIdx) {
+                        const ex = item.exchange;
+                        const ps = protocolStyle(ex.transport, true);
+                        activePackets.push({
+                            id: 'stim:out:' + ex.id + ':' + oIdx,
+                            flowId: 'stimulated',
+                            isBoundary: true,
+                            boundaryDirection: 'outbound',
+                            exchangeId: ex.id,
+                            fromModuleId: item.fromModId,
+                            toModuleId: null,
+                            fromFileId: null,
+                            toFileId: null,
+                            vesselId: null,
+                            transport: ps.id,
+                            dataFormat: ex.dataFormat || '',
+                            peerName: ex.peerName || '',
+                            progress: outProg,
+                            label: ex.peerName + ' (' + (ex.dataFormat || ps.label) + ')',
+                            shape: ps.shape,
+                            color: ps.colorDark,
+                            colorLight: ps.colorLight,
+                            intensity: 0.95
+                        });
+                        bumpExcite(activeOrganExcitation, item.fromModId, 0.85 * (1 - outProg * 0.4));
+                        bumpExcite(activeExchangeExcitation, ex.id, 0.35 + 0.65 * outProg);
+                        const firstEv = ex.evidence && ex.evidence[0];
+                        considerActiveStep({
+                            index: totalStages,
+                            isBoundary: true,
+                            boundaryDirection: 'outbound',
+                            exchangeId: ex.id,
+                            fromModuleId: item.fromModId,
+                            toModuleId: null,
+                            transport: ps.id,
+                            dataFormat: ex.dataFormat || '',
+                            peerName: ex.peerName || '',
+                            actionLabel: 'Outbound: ' + ex.peerName + ' (' + (ex.dataFormat || ps.label) + ')',
+                            sourcePath: firstEv ? firstEv.filePath : null,
+                            line: firstEv ? firstEv.line : null,
+                            flowTitle: 'Stimulated Output'
+                        }, 1.0 - Math.abs(outProg - 0.5) * 0.4);
+                    });
+                }
+            }
+
+            return {
+                mode: 'stimulated',
+                activeFlowId: flowId,
+                stimulatedModuleId: stimId,
+                cycleProgress: phase,
+                activeOrganExcitation: activeOrganExcitation,
+                activeVesselExcitation: activeVesselExcitation,
+                activeExchangeExcitation: activeExchangeExcitation,
+                involvedModuleIds: involvedModuleIds,
+                involvedVesselIds: involvedVesselIds,
+                activePackets: activePackets,
+                activeStep: activeStep,
+                cascadedModuleIds: cascadedModuleIds
+            };
+        }
+
+        // -------------------------------------------------------------------
+        // Mode 2 & 3: Single Selected Vital Flow OR Baseline Top-3 Physiology
+        // -------------------------------------------------------------------
+        const allFlows = (anatomy && anatomy.vitalFlows) || [];
+        const matchedFlow = flowId !== 'all'
+            ? allFlows.find(function (f) { return f.id === flowId; }) || null
+            : null;
+
+        /** @type {Array<{ flow: any, phaseOffset: number, intensity: number }>} */
+        const flowsToRun = [];
+        if (matchedFlow) {
+            flowsToRun.push({ flow: matchedFlow, phaseOffset: 0, intensity: 1.0 });
+        } else if (allFlows.length > 0) {
+            const topFlows = allFlows.slice(0, 3);
+            topFlows.forEach(function (fl, i) {
+                flowsToRun.push({ flow: fl, phaseOffset: i / Math.max(1, topFlows.length), intensity: 0.78 });
+            });
+        } else if (model && (model.moduleVessels || []).length > 0) {
+            // Synthesize a gentle fallback physiological loop when legacy snapshot has no vitalFlows
+            const fallbackSteps = (model.moduleVessels || []).slice(0, 4).map(function (v, i, arr) {
+                const ch = resolveVesselChannel(v, model, chMap);
+                const ev = v.evidence && v.evidence[0];
+                const span = 1 / Math.max(1, arr.length);
+                return {
+                    index: i,
+                    fromModuleId: v.sourceModuleId,
+                    toModuleId: v.targetModuleId,
+                    fromFileId: null,
+                    toFileId: null,
+                    fromFunctionId: null,
+                    toFunctionId: null,
+                    vesselId: v.id,
+                    transport: (ch && ch.primaryProtocol) || 'inProcess',
+                    actionLabel: moduleName(v.sourceModuleId) + ' → ' + moduleName(v.targetModuleId),
+                    sourcePath: ev ? ev.sourceFilePath : null,
+                    line: ev ? ev.line : null,
+                    startPhase: i * span,
+                    endPhase: (i + 1) * span
+                };
+            });
+            flowsToRun.push({
+                flow: {
+                    id: 'baseline:fallback',
+                    title: 'Baseline Circulation',
+                    entryModuleId: fallbackSteps[0] ? fallbackSteps[0].fromModuleId : null,
+                    involvedModuleIds: Array.from(new Set(fallbackSteps.reduce(function (acc, s) {
+                        acc.push(s.fromModuleId, s.toModuleId);
+                        return acc;
+                    }, /** @type {string[]} */ ([])))),
+                    steps: fallbackSteps,
+                    cycleDurationSec: 5.5,
+                    inboundExchangeId: null,
+                    outboundExchangeIds: []
+                },
+                phaseOffset: 0,
+                intensity: 0.65
+            });
+        }
+
+        let primaryCycleProgress = 0;
+
+        /**
+         * Evaluate a single vital flow (including inbound & outbound boundary exchanges).
+         * @param {any} flow
+         * @param {number} phaseOffset
+         * @param {number} intensity
+         * @param {number} flowIndex
+         */
+        function evaluateOneFlow(flow, phaseOffset, intensity, flowIndex) {
+            const dur = Math.max(1.5, Number(flow.cycleDurationSec) || 5.0);
+            const rawPhase = ((t / dur) + phaseOffset) % 1;
+            const phase = rawPhase < 0 ? rawPhase + 1 : rawPhase;
+            if (flowIndex === 0) primaryCycleProgress = phase;
+
+            (flow.involvedModuleIds || []).forEach(function (mid) {
+                involvedModuleIds.add(mid);
+                if (matchedFlow) bumpExcite(activeOrganExcitation, mid, 0.22);
+            });
+
+            // 1. Inbound external exchange (phase 0.0 .. 0.18)
+            const inEx = flow.inboundExchangeId ? exchangeById.get(flow.inboundExchangeId) : null;
+            if (inEx) {
+                const targetMod = flow.entryModuleId || (inEx.connectedModuleIds && inEx.connectedModuleIds[0]) || null;
+                if (phase >= 0 && phase <= 0.18) {
+                    const bProg = Math.max(0, Math.min(1, phase / 0.18));
+                    const ps = protocolStyle(inEx.transport, true);
+                    activePackets.push({
+                        id: flow.id + ':in:' + inEx.id,
+                        flowId: flow.id,
+                        isBoundary: true,
+                        boundaryDirection: 'inbound',
+                        exchangeId: inEx.id,
+                        fromModuleId: null,
+                        toModuleId: targetMod,
+                        fromFileId: null,
+                        toFileId: null,
+                        vesselId: null,
+                        transport: ps.id,
+                        dataFormat: inEx.dataFormat || '',
+                        peerName: inEx.peerName || '',
+                        progress: bProg,
+                        label: inEx.peerName + ' (' + (inEx.dataFormat || ps.label) + ')',
+                        shape: ps.shape,
+                        color: ps.colorDark,
+                        colorLight: ps.colorLight,
+                        intensity: intensity
+                    });
+                    bumpExcite(activeExchangeExcitation, inEx.id, intensity * (1 - bProg * 0.35));
+                    bumpExcite(activeOrganExcitation, targetMod, intensity * (0.28 + 0.72 * bProg));
+                    const evIn = inEx.evidence && inEx.evidence[0];
+                    considerActiveStep({
+                        index: -1,
+                        isBoundary: true,
+                        boundaryDirection: 'inbound',
+                        exchangeId: inEx.id,
+                        fromModuleId: null,
+                        toModuleId: targetMod,
+                        transport: ps.id,
+                        dataFormat: inEx.dataFormat || '',
+                        peerName: inEx.peerName || '',
+                        actionLabel: '↘ ' + inEx.peerName + ' (' + (inEx.dataFormat || ps.label) + ') → ' + moduleName(targetMod),
+                        sourcePath: (evIn && evIn.filePath) || flow.entryFilePath || null,
+                        line: (evIn && evIn.line) || flow.entryLine || null,
+                        flowId: flow.id,
+                        flowTitle: flow.title || ''
+                    }, intensity * (1.05 - Math.abs(bProg - 0.5) * 0.3));
+                }
+            }
+
+            // 2. Internal physiological steps
+            const steps = flow.steps || [];
+            if (!steps.length && flow.entryModuleId) {
+                bumpExcite(activeOrganExcitation, flow.entryModuleId, intensity * (0.45 + 0.4 * Math.sin(phase * Math.PI * 2)));
+            }
+            steps.forEach(function (step, sIdx) {
+                if (step.vesselId) involvedVesselIds.add(step.vesselId);
+                if (step.fromModuleId) involvedModuleIds.add(step.fromModuleId);
+                if (step.toModuleId) involvedModuleIds.add(step.toModuleId);
+
+                const sStart = typeof step.startPhase === 'number' ? step.startPhase : (sIdx / Math.max(1, steps.length));
+                const sEnd = typeof step.endPhase === 'number' ? Math.max(sStart + 0.05, step.endPhase) : ((sIdx + 1) / Math.max(1, steps.length));
+                if (phase < sStart || phase > sEnd) return;
+
+                const stepProgress = Math.max(0, Math.min(1, (phase - sStart) / Math.max(0.02, sEnd - sStart)));
+                const ps = protocolStyle(step.transport, true);
+                const lbl = step.actionLabel || (moduleName(step.fromModuleId) + ' → ' + moduleName(step.toModuleId));
+
+                activePackets.push({
+                    id: flow.id + ':step:' + sIdx + ':a',
+                    flowId: flow.id,
+                    isBoundary: false,
+                    boundaryDirection: null,
+                    exchangeId: null,
+                    fromModuleId: step.fromModuleId,
+                    toModuleId: step.toModuleId,
+                    fromFileId: step.fromFileId || null,
+                    toFileId: step.toFileId || null,
+                    vesselId: step.vesselId || null,
+                    transport: ps.id,
+                    dataFormat: '',
+                    peerName: null,
+                    progress: stepProgress,
+                    label: lbl,
+                    shape: ps.shape,
+                    color: ps.colorDark,
+                    colorLight: ps.colorLight,
+                    intensity: intensity
+                });
+
+                // Emit a trailing harmonic corpuscle/spark when step duration is substantial
+                if ((sEnd - sStart) >= 0.22 && stepProgress >= 0.28) {
+                    activePackets.push({
+                        id: flow.id + ':step:' + sIdx + ':b',
+                        flowId: flow.id,
+                        isBoundary: false,
+                        boundaryDirection: null,
+                        exchangeId: null,
+                        fromModuleId: step.fromModuleId,
+                        toModuleId: step.toModuleId,
+                        fromFileId: step.fromFileId || null,
+                        toFileId: step.toFileId || null,
+                        vesselId: step.vesselId || null,
+                        transport: ps.id,
+                        dataFormat: '',
+                        peerName: null,
+                        progress: Math.max(0, stepProgress - 0.26),
+                        label: lbl,
+                        shape: ps.shape,
+                        color: ps.colorDark,
+                        colorLight: ps.colorLight,
+                        intensity: intensity * 0.72
+                    });
+                }
+
+                // Departure glow at source organ, arrival surge at target organ!
+                if (stepProgress < 0.4) {
+                    bumpExcite(activeOrganExcitation, step.fromModuleId, intensity * (1 - stepProgress * 1.4));
+                }
+                if (stepProgress > 0.55) {
+                    bumpExcite(activeOrganExcitation, step.toModuleId, intensity * ((stepProgress - 0.55) / 0.45));
+                }
+                if (step.vesselId) bumpExcite(activeVesselExcitation, step.vesselId, intensity);
+
+                considerActiveStep(Object.assign({}, step, {
+                    isBoundary: false,
+                    boundaryDirection: null,
+                    flowId: flow.id,
+                    flowTitle: flow.title || ''
+                }), intensity * (1.0 - Math.abs(stepProgress - 0.5) * 0.4));
+            });
+
+            // 3. Outbound external exchanges (phase 0.82 .. 1.0)
+            const outIds = flow.outboundExchangeIds || [];
+            if (outIds.length && phase >= 0.82 && phase <= 1.0) {
+                const outProg = Math.max(0, Math.min(1, (phase - 0.82) / 0.18));
+                const lastStep = steps.length ? steps[steps.length - 1] : null;
+                const flowModSet = new Set(flow.involvedModuleIds || []);
+                outIds.forEach(function (exId, oIdx) {
+                    const outEx = exchangeById.get(exId);
+                    if (!outEx) return;
+                    const connected = outEx.connectedModuleIds || [];
+                    let srcMod = null;
+                    if (lastStep && connected.indexOf(lastStep.toModuleId) >= 0) {
+                        srcMod = lastStep.toModuleId;
+                    } else {
+                        for (let c = 0; c < connected.length; c++) {
+                            if (flowModSet.has(connected[c])) { srcMod = connected[c]; break; }
+                        }
+                    }
+                    if (!srcMod) srcMod = connected[0] || (lastStep && lastStep.toModuleId) || flow.entryModuleId || null;
+                    if (!srcMod) return;
+
+                    const ps = protocolStyle(outEx.transport, true);
+                    activePackets.push({
+                        id: flow.id + ':out:' + outEx.id + ':' + oIdx,
+                        flowId: flow.id,
+                        isBoundary: true,
+                        boundaryDirection: 'outbound',
+                        exchangeId: outEx.id,
+                        fromModuleId: srcMod,
+                        toModuleId: null,
+                        fromFileId: null,
+                        toFileId: null,
+                        vesselId: null,
+                        transport: ps.id,
+                        dataFormat: outEx.dataFormat || '',
+                        peerName: outEx.peerName || '',
+                        progress: outProg,
+                        label: outEx.peerName + ' (' + (outEx.dataFormat || ps.label) + ')',
+                        shape: ps.shape,
+                        color: ps.colorDark,
+                        colorLight: ps.colorLight,
+                        intensity: intensity
+                    });
+                    bumpExcite(activeOrganExcitation, srcMod, intensity * (1 - outProg * 0.45));
+                    bumpExcite(activeExchangeExcitation, outEx.id, intensity * (0.28 + 0.72 * outProg));
+                    const evOut = outEx.evidence && outEx.evidence[0];
+                    considerActiveStep({
+                        index: steps.length + oIdx,
+                        isBoundary: true,
+                        boundaryDirection: 'outbound',
+                        exchangeId: outEx.id,
+                        fromModuleId: srcMod,
+                        toModuleId: null,
+                        transport: ps.id,
+                        dataFormat: outEx.dataFormat || '',
+                        peerName: outEx.peerName || '',
+                        actionLabel: '↗ ' + moduleName(srcMod) + ' → ' + outEx.peerName + ' (' + (outEx.dataFormat || ps.label) + ')',
+                        sourcePath: (evOut && evOut.filePath) || null,
+                        line: (evOut && evOut.line) || null,
+                        flowId: flow.id,
+                        flowTitle: flow.title || ''
+                    }, intensity * (1.02 - Math.abs(outProg - 0.5) * 0.3));
+                });
+            }
+        }
+
+        flowsToRun.forEach(function (entry, idx) {
+            evaluateOneFlow(entry.flow, entry.phaseOffset, entry.intensity, idx);
+        });
+
+        // In baseline 'all' mode, also run gentle ambient packets across any external exchanges not covered above
+        if (!matchedFlow && exchanges.length > 0) {
+            /** @type {Set<string>} */
+            const coveredExchanges = new Set();
+            activePackets.forEach(function (p) {
+                if (p.isBoundary && p.exchangeId) coveredExchanges.add(p.exchangeId);
+            });
+            exchanges.forEach(function (ex, exIdx) {
+                if (coveredExchanges.has(ex.id)) return;
+                const conn = ex.connectedModuleIds && ex.connectedModuleIds[0];
+                if (!conn) return;
+                const ps = protocolStyle(ex.transport, true);
+                const ambDur = Math.max(2.2, 4.4 / ps.speed);
+                const ambPhase = (((t / ambDur) + (exIdx * 0.27)) % 1 + 1) % 1;
+                const dir = ex.direction === 'outbound'
+                    ? 'outbound'
+                    : (ex.direction === 'bidirectional' && ambPhase >= 0.5 ? 'outbound' : 'inbound');
+                const segProg = ex.direction === 'bidirectional'
+                    ? (ambPhase >= 0.5 ? (ambPhase - 0.5) * 2 : ambPhase * 2)
+                    : ambPhase;
+                activePackets.push({
+                    id: 'ambient:ex:' + ex.id,
+                    flowId: 'ambient',
+                    isBoundary: true,
+                    boundaryDirection: dir,
+                    exchangeId: ex.id,
+                    fromModuleId: dir === 'outbound' ? conn : null,
+                    toModuleId: dir === 'inbound' ? conn : null,
+                    fromFileId: null,
+                    toFileId: null,
+                    vesselId: null,
+                    transport: ps.id,
+                    dataFormat: ex.dataFormat || '',
+                    peerName: ex.peerName || '',
+                    progress: segProg,
+                    label: ex.peerName + ' (' + (ex.dataFormat || ps.label) + ')',
+                    shape: ps.shape,
+                    color: ps.colorDark,
+                    colorLight: ps.colorLight,
+                    intensity: 0.58
+                });
+                bumpExcite(activeExchangeExcitation, ex.id, 0.32 + 0.25 * Math.sin(ambPhase * Math.PI));
+            });
+        }
+
+        return {
+            mode: matchedFlow ? 'singleFlow' : (flowsToRun.length ? 'baseline' : 'idle'),
+            activeFlowId: flowId,
+            stimulatedModuleId: null,
+            cycleProgress: primaryCycleProgress,
+            activeOrganExcitation: activeOrganExcitation,
+            activeVesselExcitation: activeVesselExcitation,
+            activeExchangeExcitation: activeExchangeExcitation,
+            involvedModuleIds: involvedModuleIds,
+            involvedVesselIds: involvedVesselIds,
+            activePackets: activePackets,
+            activeStep: activeStep,
+            cascadedModuleIds: cascadedModuleIds
+        };
+    }
+
+    /**
      * Small DOM builder helper safe in browser environments.
      * @param {string} tag
      * @param {string=} className
@@ -1519,6 +2840,17 @@
 
     Object.assign(O, {
         COMPARISON_ENCODING: COMPARISON_ENCODING,
+        SYSTEM_PALETTE: SYSTEM_PALETTE,
+        PROTOCOL_STYLES: PROTOCOL_STYLES,
+        PEER_KIND_META: PEER_KIND_META,
+        ATLAS_LAYERS: ATLAS_LAYERS,
+        systemPalette: systemPalette,
+        protocolStyle: protocolStyle,
+        peerKindMeta: peerKindMeta,
+        anatomyChannelMap: anatomyChannelMap,
+        resolveVesselChannel: resolveVesselChannel,
+        evaluateLayerVisibility: evaluateLayerVisibility,
+        evaluateVitalFlow: evaluateVitalFlow,
         hashString: hashString,
         hashUnit: hashUnit,
         organRadius: organRadius,

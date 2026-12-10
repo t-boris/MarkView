@@ -417,4 +417,198 @@ const selectedLod = O.computeLOD({ x: 0, y: 80, z: 220 }, large.model, large.lay
 check(selectedLod.byModule[targetMod.id] === 'functions' && selectedLod.showFileIds.size >= 10 && selectedLod.showFunctionIds.size >= 60,
     'Selecting an organ from overview reveals all of its file cells and function organelles immediately');
 
+// ---------------------------------------------------------------------------
+// 6. Living Biological Anatomy palettes, protocols & external peer metadata (DEC-013)
+// ---------------------------------------------------------------------------
+const requiredSystems = ['sensory', 'nervous', 'circulatory', 'digestive', 'skeletal', 'muscular'];
+check(requiredSystems.every(s => Boolean(O.SYSTEM_PALETTE[s] && O.systemPalette(s, true).membrane && O.systemPalette(s, false).membrane)),
+    'All 6 physiological organ systems have dark and light palettes');
+
+const requiredProtocols = ['inProcess', 'bridge', 'httpRpc', 'grpc', 'ipcQueue', 'storage'];
+check(requiredProtocols.every(p => {
+    const st = O.PROTOCOL_STYLES[p];
+    return Boolean(st && st.colorDark && st.colorLight && st.shape && st.speed > 0 && O.protocolStyle(p, true).color);
+}), 'All 6 transport protocols define distinct colors, packet shapes, and speeds');
+
+const requiredPeers = ['user', 'networkClient', 'externalApi', 'filesystem', 'database', 'subprocess', 'queue', 'mcp', 'browser'];
+check(requiredPeers.every(k => Boolean(O.PEER_KIND_META[k] && O.peerKindMeta(k).label)),
+    'All 9 external peer kinds have visual metadata');
+
+// ---------------------------------------------------------------------------
+// 7. Anatomical Atlas Layer filtering including external exchanges (DEC-013)
+// ---------------------------------------------------------------------------
+const anatomyModel = {
+    snapshotId: 'live:anatomy-test',
+    sourceKind: 'liveWorkspace',
+    modules: [
+        { id: 'mod:ui', modulePath: 'app/ui', name: 'UI', primaryLanguage: 'swift', loc: 900, fileCount: 4, entryPoints: [] },
+        { id: 'mod:brain', modulePath: 'app/core', name: 'Orchestrator', primaryLanguage: 'swift', loc: 1400, fileCount: 6, entryPoints: [] },
+        { id: 'mod:bridge', modulePath: 'app/bridge', name: 'Bridge', primaryLanguage: 'typescript', loc: 700, fileCount: 3, entryPoints: [] },
+        { id: 'mod:db', modulePath: 'app/storage', name: 'Database', primaryLanguage: 'swift', loc: 800, fileCount: 3, entryPoints: [] },
+        { id: 'mod:spine', modulePath: 'app/shared', name: 'SharedCore', primaryLanguage: 'swift', loc: 600, fileCount: 2, entryPoints: [] },
+        { id: 'mod:worker', modulePath: 'app/worker', name: 'Worker', primaryLanguage: 'go', loc: 750, fileCount: 3, entryPoints: [] }
+    ],
+    files: [],
+    functions: [],
+    fileDependencies: [],
+    moduleVessels: [
+        { id: 'v:ui-bridge', sourceModuleId: 'mod:ui', targetModuleId: 'mod:bridge', confidence: 'confirmed', distinctLineCount: 3, evidence: [{ sourceFilePath: 'app/ui/View.swift', targetFilePath: 'app/bridge/WebBridge.ts', line: 14, snippet: 'postMessage', confidence: 'confirmed' }] },
+        { id: 'v:bridge-brain', sourceModuleId: 'mod:bridge', targetModuleId: 'mod:brain', confidence: 'confirmed', distinctLineCount: 4, evidence: [{ sourceFilePath: 'app/bridge/WebBridge.ts', targetFilePath: 'app/core/Store.swift', line: 28, snippet: 'dispatch', confidence: 'confirmed' }] },
+        { id: 'v:brain-bridge-cycle', sourceModuleId: 'mod:brain', targetModuleId: 'mod:bridge', confidence: 'confirmed', distinctLineCount: 2, evidence: [] },
+        { id: 'v:brain-db', sourceModuleId: 'mod:brain', targetModuleId: 'mod:db', confidence: 'confirmed', distinctLineCount: 5, evidence: [{ sourceFilePath: 'app/core/Store.swift', targetFilePath: 'app/storage/DB.swift', line: 88, snippet: 'db.query', confidence: 'confirmed' }] },
+        { id: 'v:brain-worker', sourceModuleId: 'mod:brain', targetModuleId: 'mod:worker', confidence: 'confirmed', distinctLineCount: 2, evidence: [] },
+        { id: 'v:brain-spine', sourceModuleId: 'mod:brain', targetModuleId: 'mod:spine', confidence: 'confirmed', distinctLineCount: 6, evidence: [] }
+    ],
+    anatomy: {
+        profile: {
+            archetype: 'nativeDesktop',
+            archetypeLabel: 'Native Desktop Application',
+            summary: 'Desktop workbench with SwiftUI/WebView bridge, SQLite persistence, and CLI subprocess workers.',
+            complexityScore: 74,
+            complexityBand: 'Deep Multi-System',
+            systemBreakdown: [],
+            protocolBreakdown: [],
+            excludedFilesCount: 18,
+            excludedSummary: 'Excluded 18 test & doc files'
+        },
+        organs: {
+            'mod:ui': { moduleId: 'mod:ui', system: 'sensory', organRole: 'UI Cortex', anatomicalZone: 'cranial', dominantProtocols: ['bridge'], cellMembraneStyle: 'dermal', complexityWeight: 0.6, pulseRateHz: 0.9 },
+            'mod:brain': { moduleId: 'mod:brain', system: 'nervous', organRole: 'App Orchestrator', anatomicalZone: 'cranial', dominantProtocols: ['inProcess', 'storage'], cellMembraneStyle: 'neural', complexityWeight: 0.9, pulseRateHz: 1.0 },
+            'mod:bridge': { moduleId: 'mod:bridge', system: 'circulatory', organRole: 'JS-Swift Bridge', anatomicalZone: 'thoracic', dominantProtocols: ['bridge', 'httpRpc'], cellMembraneStyle: 'vascular', complexityWeight: 0.7, pulseRateHz: 1.25 },
+            'mod:db': { moduleId: 'mod:db', system: 'digestive', organRole: 'SQLite Store', anatomicalZone: 'visceral', dominantProtocols: ['storage'], cellMembraneStyle: 'visceral', complexityWeight: 0.65, pulseRateHz: 0.7 },
+            'mod:spine': { moduleId: 'mod:spine', system: 'skeletal', organRole: 'Shared Models', anatomicalZone: 'dorsal', dominantProtocols: ['inProcess'], cellMembraneStyle: 'cartilage', complexityWeight: 0.5, pulseRateHz: 0.5 },
+            'mod:worker': { moduleId: 'mod:worker', system: 'muscular', organRole: 'CLI Runner', anatomicalZone: 'flank', dominantProtocols: ['ipcQueue'], cellMembraneStyle: 'striated', complexityWeight: 0.55, pulseRateHz: 1.1 }
+        },
+        channels: [
+            { vesselId: 'v:ui-bridge', sourceModuleId: 'mod:ui', targetModuleId: 'mod:bridge', primaryProtocol: 'bridge', detectedProtocols: ['bridge'], physiologicalSystem: 'circulatory', payloadLabel: 'JSON bridge envelope', signalCount: 3, isBidirectional: true },
+            { vesselId: 'v:bridge-brain', sourceModuleId: 'mod:bridge', targetModuleId: 'mod:brain', primaryProtocol: 'httpRpc', detectedProtocols: ['httpRpc'], physiologicalSystem: 'circulatory', payloadLabel: 'REST command', signalCount: 4, isBidirectional: false },
+            { vesselId: 'v:brain-bridge-cycle', sourceModuleId: 'mod:brain', targetModuleId: 'mod:bridge', primaryProtocol: 'inProcess', detectedProtocols: ['inProcess'], physiologicalSystem: 'nervous', payloadLabel: 'State push', signalCount: 2, isBidirectional: false },
+            { vesselId: 'v:brain-db', sourceModuleId: 'mod:brain', targetModuleId: 'mod:db', primaryProtocol: 'storage', detectedProtocols: ['storage'], physiologicalSystem: 'digestive', payloadLabel: 'SQLite query', signalCount: 5, isBidirectional: false },
+            { vesselId: 'v:brain-worker', sourceModuleId: 'mod:brain', targetModuleId: 'mod:worker', primaryProtocol: 'ipcQueue', detectedProtocols: ['ipcQueue'], physiologicalSystem: 'muscular', payloadLabel: 'PTY / CLI job', signalCount: 2, isBidirectional: false },
+            { vesselId: 'v:brain-spine', sourceModuleId: 'mod:brain', targetModuleId: 'mod:spine', primaryProtocol: 'inProcess', detectedProtocols: ['inProcess'], physiologicalSystem: 'skeletal', payloadLabel: 'Core types', signalCount: 6, isBidirectional: false }
+        ],
+        externalExchanges: [
+            {
+                id: 'ex:user', direction: 'inbound', peerName: 'User & Desktop UI', peerKind: 'user',
+                transport: 'bridge', dataFormat: 'SwiftUI / DOM Events', summary: 'User gestures and editor commands',
+                connectedModuleIds: ['mod:ui'], evidence: [{ filePath: 'app/ui/View.swift', line: 5, snippet: 'onClick' }],
+                position: { x: 0, y: 26, z: 8 }
+            },
+            {
+                id: 'ex:sqlite', direction: 'outbound', peerName: 'SQLite Database', peerKind: 'database',
+                transport: 'storage', dataFormat: 'SQL Rows & Wal', summary: 'Persistent local storage',
+                connectedModuleIds: ['mod:db'], evidence: [{ filePath: 'app/storage/DB.swift', line: 22, snippet: 'sqlite3_step' }],
+                position: { x: -18, y: -16, z: 4 }
+            },
+            {
+                id: 'ex:cli', direction: 'outbound', peerName: 'OS Subprocess', peerKind: 'subprocess',
+                transport: 'ipcQueue', dataFormat: 'PTY / CLI Stream', summary: 'Spawns external git & compiler tools',
+                connectedModuleIds: ['mod:worker'], evidence: [{ filePath: 'app/worker/Run.go', line: 41, snippet: 'exec.Command' }],
+                position: { x: 20, y: -6, z: 4 }
+            }
+        ],
+        vitalFlows: [
+            {
+                id: 'flow:save',
+                title: 'User Command → SQLite Persistence',
+                entryPointName: 'UserClick',
+                entryModuleId: 'mod:ui',
+                entryFilePath: 'app/ui/View.swift',
+                entryLine: 14,
+                protocols: ['bridge', 'httpRpc', 'storage'],
+                involvedModuleIds: ['mod:ui', 'mod:bridge', 'mod:brain', 'mod:db'],
+                inboundExchangeId: 'ex:user',
+                outboundExchangeIds: ['ex:sqlite'],
+                cycleDurationSec: 5.0,
+                steps: [
+                    { index: 0, fromModuleId: 'mod:ui', toModuleId: 'mod:bridge', vesselId: 'v:ui-bridge', transport: 'bridge', actionLabel: 'UI → Bridge JSON', sourcePath: 'app/ui/View.swift', line: 14, startPhase: 0.18, endPhase: 0.42 },
+                    { index: 1, fromModuleId: 'mod:bridge', toModuleId: 'mod:brain', vesselId: 'v:bridge-brain', transport: 'httpRpc', actionLabel: 'Bridge → Orchestrator', sourcePath: 'app/bridge/WebBridge.ts', line: 28, startPhase: 0.42, endPhase: 0.64 },
+                    { index: 2, fromModuleId: 'mod:brain', toModuleId: 'mod:db', vesselId: 'v:brain-db', transport: 'storage', actionLabel: 'Orchestrator → SQLite', sourcePath: 'app/core/Store.swift', line: 88, startPhase: 0.64, endPhase: 0.82 }
+                ]
+            }
+        ],
+        spineAxis: [{ x: 0, y: 15, z: -4 }, { x: 0, y: 0, z: -6 }, { x: 0, y: -15, z: -3 }],
+        bodyBounds: { center: { x: 0, y: 0, z: 0 }, radii: { x: 14, y: 18, z: 10 } }
+    }
+};
+
+const layAll = O.evaluateLayerVisibility(anatomyModel, 'all');
+check(!layAll.isFiltered && layAll.moduleEmphasis['mod:db'] === 1.0 && layAll.exchangeEmphasis['ex:sqlite'] === 1.0,
+    'Atlas layer "all" shows every organ, vessel, and external exchange at full emphasis');
+
+const layNervous = O.evaluateLayerVisibility(anatomyModel, 'nervous');
+check(layNervous.moduleEmphasis['mod:brain'] === 1.0 && layNervous.moduleEmphasis['mod:ui'] === 1.0 &&
+      layNervous.moduleEmphasis['mod:db'] === 0.12 && layNervous.vesselActive['v:ui-bridge'] === true &&
+      layNervous.vesselActive['v:brain-db'] === false && layNervous.exchangeActive['ex:user'] === true &&
+      layNervous.exchangeActive['ex:sqlite'] === false,
+    'Atlas layer "nervous" isolates nervous/sensory organs, inProcess/bridge channels, and user/bridge exchanges');
+
+const layCirc = O.evaluateLayerVisibility(anatomyModel, 'circulatory');
+check(layCirc.moduleEmphasis['mod:bridge'] === 1.0 && layCirc.vesselActive['v:bridge-brain'] === true &&
+      layCirc.vesselActive['v:brain-worker'] === false && layCirc.exchangeActive['ex:user'] === true &&
+      layCirc.exchangeActive['ex:cli'] === false,
+    'Atlas layer "circulatory" highlights circulatory heart, bridge/HTTP channels, and connected organs');
+
+const layLymph = O.evaluateLayerVisibility(anatomyModel, 'lymphatic');
+check(layLymph.moduleEmphasis['mod:worker'] === 1.0 && layLymph.vesselActive['v:brain-worker'] === true &&
+      layLymph.exchangeActive['ex:cli'] === true && layLymph.exchangeActive['ex:sqlite'] === false,
+    'Atlas layer "lymphatic" highlights muscular/ipcQueue conduits and subprocess external peers');
+
+const layNutrient = O.evaluateLayerVisibility(anatomyModel, 'nutrient');
+check(layNutrient.moduleEmphasis['mod:db'] === 1.0 && layNutrient.vesselActive['v:brain-db'] === true &&
+      layNutrient.exchangeActive['ex:sqlite'] === true && layNutrient.exchangeActive['ex:cli'] === false &&
+      layNutrient.moduleEmphasis['mod:worker'] === 0.12,
+    'Atlas layer "nutrient" highlights digestive storage organs, storage ducts, and database external peers');
+
+const laySkeletal = O.evaluateLayerVisibility(anatomyModel, 'skeletal');
+check(laySkeletal.moduleEmphasis['mod:spine'] === 1.0 && laySkeletal.spineEmphasis === 1.0 &&
+      laySkeletal.vesselActive['v:brain-spine'] === true && laySkeletal.moduleEmphasis['mod:db'] === 0.12,
+    'Atlas layer "skeletal" highlights dorsal spine, skeletal organs, and directly supported organs');
+
+// ---------------------------------------------------------------------------
+// 8. Living Vital Flow continuous evaluation & Inbound/Outbound boundary packets (DEC-014)
+// ---------------------------------------------------------------------------
+// At t = 0.45s of 5.0s cycle => phase = 0.09 (inside inbound boundary window 0.0..0.18!)
+const vfInbound = O.evaluateVitalFlow(anatomyModel.anatomy, 'flow:save', null, 0.45, anatomyModel);
+check(vfInbound.mode === 'singleFlow' &&
+      vfInbound.activePackets.some(p => p.isBoundary === true && p.boundaryDirection === 'inbound' && p.exchangeId === 'ex:user' && p.dataFormat === 'SwiftUI / DOM Events'),
+    'Vital flow emits inbound boundary packet with dataFormat during phase 0.0..0.18');
+
+// At t = 2.6s of 5.0s cycle => phase = 0.52 (inside internal step 1: bridge -> brain via httpRpc!)
+const vfInternal = O.evaluateVitalFlow(anatomyModel.anatomy, 'flow:save', null, 2.6, anatomyModel);
+check(vfInternal.activePackets.some(p => !p.isBoundary && p.transport === 'httpRpc' && p.shape === 'corpuscle' && p.vesselId === 'v:bridge-brain') &&
+      vfInternal.activeOrganExcitation['mod:bridge'] >= 0 && vfInternal.activeStep && vfInternal.activeStep.transport === 'httpRpc',
+    'Vital flow emits protocol-styled internal packets and active step readout mid-cycle');
+
+// At t = 4.5s of 5.0s cycle => phase = 0.90 (inside outbound boundary window 0.82..1.0!)
+const vfOutbound = O.evaluateVitalFlow(anatomyModel.anatomy, 'flow:save', null, 4.5, anatomyModel);
+check(vfOutbound.activePackets.some(p => p.isBoundary === true && p.boundaryDirection === 'outbound' && p.exchangeId === 'ex:sqlite' && p.dataFormat === 'SQL Rows & Wal'),
+    'Vital flow emits outbound boundary packet with dataFormat leaving to external sink during phase 0.82..1.0');
+
+// Baseline 'all' mode runs living physiology across flows and ambient external boundaries
+const vfBaseline = O.evaluateVitalFlow(anatomyModel.anatomy, 'all', null, 2.5, anatomyModel);
+check(vfBaseline.mode === 'baseline' && vfBaseline.activePackets.length >= 2,
+    'Baseline physiology mode animates continuous internal and external boundary packets');
+
+// ---------------------------------------------------------------------------
+// 9. Interactive organ & external boundary stimulation without cycles (DEC-014)
+// ---------------------------------------------------------------------------
+// Stimulate mod:ui — graph has cycle bridge <-> brain; BFS must terminate cleanly and reach db/worker!
+const stimOrgan = O.evaluateVitalFlow(anatomyModel.anatomy, 'all', 'mod:ui', 0.4, anatomyModel);
+check(stimOrgan.mode === 'stimulated' &&
+      stimOrgan.cascadedModuleIds[0] === 'mod:ui' &&
+      stimOrgan.cascadedModuleIds.includes('mod:bridge') &&
+      stimOrgan.cascadedModuleIds.includes('mod:brain') &&
+      stimOrgan.cascadedModuleIds.includes('mod:db') &&
+      new Set(stimOrgan.cascadedModuleIds).size === stimOrgan.cascadedModuleIds.length,
+    'Interactive organ stimulation cascades downstream across protocol channels without duplicate cycle loops');
+
+// Stimulate external exchange 'ex:user' — emits inbound boundary packet at start of cycle!
+const stimBoundary = O.evaluateVitalFlow(anatomyModel.anatomy, 'all', 'ex:user', 0.15, anatomyModel);
+check(stimBoundary.mode === 'stimulated' &&
+      stimBoundary.activePackets.some(p => p.isBoundary === true && p.boundaryDirection === 'inbound' && p.exchangeId === 'ex:user') &&
+      stimBoundary.cascadedModuleIds.includes('mod:ui') &&
+      stimBoundary.cascadedModuleIds.includes('mod:brain'),
+    'Stimulating an external exchange pulses across the outer dermis membrane and cascades into internal organs');
+
 console.log(checks + ' code-organism web checks passed (100k LOC LOD: ' + lodMs.toFixed(2) + ' ms)');
