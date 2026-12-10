@@ -537,33 +537,42 @@ check(!layAll.isFiltered && layAll.moduleEmphasis['mod:db'] === 1.0 && layAll.ex
     'Atlas layer "all" shows every organ, vessel, and external exchange at full emphasis');
 
 const layNervous = O.evaluateLayerVisibility(anatomyModel, 'nervous');
-check(layNervous.moduleEmphasis['mod:brain'] === 1.0 && layNervous.moduleEmphasis['mod:ui'] === 1.0 &&
-      layNervous.moduleEmphasis['mod:db'] === 0.12 && layNervous.vesselActive['v:ui-bridge'] === true &&
-      layNervous.vesselActive['v:brain-db'] === false && layNervous.exchangeActive['ex:user'] === true &&
-      layNervous.exchangeActive['ex:sqlite'] === false,
-    'Atlas layer "nervous" isolates nervous/sensory organs, inProcess/bridge channels, and user/bridge exchanges');
+check(layNervous.moduleActive['mod:brain'] === true && layNervous.moduleEmphasis['mod:brain'] === 1.0 &&
+      layNervous.moduleActive['mod:ui'] === false && layNervous.moduleActive['mod:db'] === false &&
+      layNervous.vesselActive['v:bridge-brain'] === true && layNervous.vesselDangling['v:bridge-brain'] === true &&
+      layNervous.vesselActive['v:brain-db'] === true && layNervous.vesselDangling['v:brain-db'] === true &&
+      layNervous.vesselActive['v:ui-bridge'] === false &&
+      layNervous.exchangeActive['ex:user'] === false && layNervous.exchangeActive['ex:sqlite'] === false,
+    'Atlas layer "nervous" (Core Logic) isolates only core modules while keeping dangling connections radiating outward');
 
 const layCirc = O.evaluateLayerVisibility(anatomyModel, 'circulatory');
-check(layCirc.moduleEmphasis['mod:bridge'] === 1.0 && layCirc.vesselActive['v:bridge-brain'] === true &&
-      layCirc.vesselActive['v:brain-worker'] === false && layCirc.exchangeActive['ex:user'] === true &&
-      layCirc.exchangeActive['ex:cli'] === false,
-    'Atlas layer "circulatory" highlights circulatory heart, bridge/HTTP channels, and connected organs');
+check(layCirc.moduleActive['mod:bridge'] === true && layCirc.moduleEmphasis['mod:bridge'] === 1.0 &&
+      layCirc.moduleActive['mod:ui'] === false && layCirc.moduleActive['mod:brain'] === false &&
+      layCirc.vesselActive['v:ui-bridge'] === true && layCirc.vesselDangling['v:ui-bridge'] === true &&
+      layCirc.vesselActive['v:bridge-brain'] === true && layCirc.vesselDangling['v:bridge-brain'] === true &&
+      layCirc.vesselActive['v:brain-worker'] === false &&
+      layCirc.exchangeActive['ex:user'] === false && layCirc.exchangeActive['ex:cli'] === false,
+    'Atlas layer "circulatory" (Transport) hides non-transport modules and keeps dangling transport vessels');
 
 const layLymph = O.evaluateLayerVisibility(anatomyModel, 'lymphatic');
-check(layLymph.moduleEmphasis['mod:worker'] === 1.0 && layLymph.vesselActive['v:brain-worker'] === true &&
-      layLymph.exchangeActive['ex:cli'] === true && layLymph.exchangeActive['ex:sqlite'] === false,
-    'Atlas layer "lymphatic" highlights muscular/ipcQueue conduits and subprocess external peers');
+check(layLymph.moduleActive['mod:worker'] === true && layLymph.moduleActive['mod:brain'] === false &&
+      layLymph.vesselActive['v:brain-worker'] === true && layLymph.vesselDangling['v:brain-worker'] === true &&
+      layLymph.exchangeActive['ex:cli'] === false && layLymph.exchangeStreamActive['ex:cli'] === true &&
+      layLymph.exchangeStreamActive['ex:sqlite'] === false,
+    'Atlas layer "lymphatic" (Runtime) shows only runtime modules with dangling vessels & boundary streams');
 
 const layNutrient = O.evaluateLayerVisibility(anatomyModel, 'nutrient');
-check(layNutrient.moduleEmphasis['mod:db'] === 1.0 && layNutrient.vesselActive['v:brain-db'] === true &&
-      layNutrient.exchangeActive['ex:sqlite'] === true && layNutrient.exchangeActive['ex:cli'] === false &&
-      layNutrient.moduleEmphasis['mod:worker'] === 0.12,
-    'Atlas layer "nutrient" highlights digestive storage organs, storage ducts, and database external peers');
+check(layNutrient.moduleActive['mod:db'] === true && layNutrient.moduleActive['mod:worker'] === false &&
+      layNutrient.vesselActive['v:brain-db'] === true && layNutrient.vesselDangling['v:brain-db'] === true &&
+      layNutrient.exchangeActive['ex:sqlite'] === false && layNutrient.exchangeStreamActive['ex:sqlite'] === true &&
+      layNutrient.exchangeStreamActive['ex:cli'] === false,
+    'Atlas layer "nutrient" (Data) shows only storage modules with dangling vessels & database boundary stream');
 
 const laySkeletal = O.evaluateLayerVisibility(anatomyModel, 'skeletal');
-check(laySkeletal.moduleEmphasis['mod:spine'] === 1.0 && laySkeletal.spineEmphasis === 1.0 &&
-      laySkeletal.vesselActive['v:brain-spine'] === true && laySkeletal.moduleEmphasis['mod:db'] === 0.12,
-    'Atlas layer "skeletal" highlights dorsal spine, skeletal organs, and directly supported organs');
+check(laySkeletal.moduleActive['mod:spine'] === true && laySkeletal.spineEmphasis === 1.0 &&
+      laySkeletal.vesselActive['v:brain-spine'] === true && laySkeletal.vesselDangling['v:brain-spine'] === true &&
+      laySkeletal.moduleActive['mod:db'] === false,
+    'Atlas layer "skeletal" (Foundation) shows foundation modules, dorsal spine, and dangling dependent links');
 
 // ---------------------------------------------------------------------------
 // 8. Living Vital Flow continuous evaluation & Inbound/Outbound boundary packets (DEC-014)
@@ -630,13 +639,13 @@ const layData = O.evaluateLayerVisibility(anatomyModel, 'data');
 const layRuntime = O.evaluateLayerVisibility(anatomyModel, 'runtime');
 const layFoundation = O.evaluateLayerVisibility(anatomyModel, 'foundation');
 const layExternal = O.evaluateLayerVisibility(anatomyModel, 'external');
-check(layTransport.moduleEmphasis['mod:bridge'] === 1.0 &&
-      layData.moduleEmphasis['mod:db'] === 1.0 && layData.exchangeActive['ex:sqlite'] === true &&
-      layRuntime.moduleEmphasis['mod:worker'] === 1.0 && layRuntime.exchangeActive['ex:cli'] === true &&
-      layFoundation.moduleEmphasis['mod:spine'] === 1.0 &&
+check(layTransport.moduleActive['mod:bridge'] === true && layTransport.moduleActive['mod:ui'] === false &&
+      layData.moduleActive['mod:db'] === true && layData.exchangeStreamActive['ex:sqlite'] === true &&
+      layRuntime.moduleActive['mod:worker'] === true && layRuntime.exchangeStreamActive['ex:cli'] === true &&
+      layFoundation.moduleActive['mod:spine'] === true &&
       layExternal.exchangeActive['ex:user'] === true && layExternal.exchangeActive['ex:sqlite'] === true &&
-      layExternal.moduleActive['mod:ui'] === true,
-    'Engineering layer IDs (transport, data, runtime, foundation, external) isolate matching modules and I/O');
+      layExternal.moduleActive['mod:ui'] === false,
+    'Engineering layer IDs (transport, data, runtime, foundation, external) strictly filter matching elements and keep dangling streams');
 
 const isoBrain = O.evaluateNeighborIsolation(anatomyModel, { kind: 'module', id: 'mod:db' });
 check(isoBrain.isFiltered === true &&
@@ -885,5 +894,44 @@ const exposedChan = O.analyzeChannelSecurityAndInterfaces(
 check(exposedChan.securityStatus === 'exposed' &&
       exposedChan.interfaces.some(i => i.kind === 'externalExchange' && i.id === 'ex:sqlite'),
     'analyzeChannelSecurityAndInterfaces flags channels touching an exposed external boundary');
+
+// ---------------------------------------------------------------------------
+// 15. DEC-022: Distinct 8-Layer Palette & Multi-Select Layer Filtering with Dangling Links
+// ---------------------------------------------------------------------------
+const darkLayerColors = O.ATLAS_LAYERS.map(l => l.colorDark.toLowerCase());
+const lightLayerColors = O.ATLAS_LAYERS.map(l => l.colorLight.toLowerCase());
+check(new Set(darkLayerColors).size === O.ATLAS_LAYERS.length &&
+      new Set(lightLayerColors).size === O.ATLAS_LAYERS.length,
+    'All 9 top-bar architecture layer items (All + 8 layers) use unique distinct colors in both dark and light themes');
+
+const multiTD = O.evaluateLayerVisibility(anatomyModel, ['transport', 'data']);
+check(multiTD.isFiltered === true && multiTD.layerFiltered === true &&
+      multiTD.moduleActive['mod:bridge'] === true && multiTD.moduleActive['mod:db'] === true &&
+      multiTD.moduleActive['mod:ui'] === false && multiTD.moduleActive['mod:brain'] === false &&
+      multiTD.moduleActive['mod:worker'] === false && multiTD.moduleActive['mod:spine'] === false &&
+      multiTD.vesselActive['v:ui-bridge'] === true && multiTD.vesselDangling['v:ui-bridge'] === true &&
+      multiTD.vesselActive['v:brain-db'] === true && multiTD.vesselDangling['v:brain-db'] === true &&
+      multiTD.vesselActive['v:brain-worker'] === false &&
+      multiTD.exchangeActive['ex:sqlite'] === false && multiTD.exchangeStreamActive['ex:sqlite'] === true &&
+      multiTD.spineEmphasis === 0 && multiTD.dermisEmphasis === 0,
+    'Multi-select filter [transport, data] hides non-matching layers, keeps dangling links & boundary streams, and hides dermis/spine');
+
+const withoutInterface = O.evaluateLayerVisibility(
+    anatomyModel,
+    O.FILTERABLE_LAYER_IDS.filter(id => id !== 'interface')
+);
+check(withoutInterface.isFiltered === true &&
+      withoutInterface.moduleActive['mod:ui'] === false &&
+      withoutInterface.moduleActive['mod:brain'] === true &&
+      withoutInterface.moduleActive['mod:bridge'] === true &&
+      withoutInterface.vesselActive['v:ui-bridge'] === true &&
+      withoutInterface.vesselDangling['v:ui-bridge'] === true &&
+      withoutInterface.exchangeActive['ex:user'] === true,
+    'Disabling one layer (Interface) from All hides only Interface modules while keeping other 7 layers and dangling links');
+
+const allEightSet = O.evaluateLayerVisibility(anatomyModel, new Set(O.FILTERABLE_LAYER_IDS));
+check(allEightSet.isFiltered === false && allEightSet.activeLayer === 'all' &&
+      allEightSet.moduleActive['mod:ui'] === true && allEightSet.dermisEmphasis === 1.0,
+    'Enabling all 8 filterable layers normalizes cleanly back to full unfiltered All mode');
 
 console.log(checks + ' code-organism web checks passed (100k LOC LOD: ' + lodMs.toFixed(2) + ' ms)');

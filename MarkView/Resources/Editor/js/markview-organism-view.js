@@ -106,20 +106,58 @@
 
     liveGroup.append(sourcePill, compareRevSelect, refreshBtn, testsDocsBtn);
 
-    // Architecture Layer segmented pill strip (DEC-016: engineering layer names)
+    // Architecture Layer multi-select filter strip (DEC-016, DEC-022)
+    // "All" means all 8 layers are enabled; click any layer to toggle it on/off,
+    // double-click (or Alt/right-click) any layer to isolate ONLY that layer and zoom to it.
     const atlasStrip = mkEl('div', 'organism-atlas-strip');
     atlasStrip.setAttribute('role', 'group');
-    atlasStrip.setAttribute('aria-label', 'Architecture layers');
+    atlasStrip.setAttribute('aria-label', 'Architecture layer filters');
     /** @type {Map<string, HTMLButtonElement>} */
     const atlasButtons = new Map();
     (M.ATLAS_LAYERS || []).forEach(function (layerDef) {
-        const btn = mkButton('', function () {
-            setAtlasLayer(layerDef.id);
-        }, 'organism-atlas-btn' + (layerDef.id === 'all' ? ' on' : ''), 'Filter by ' + layerDef.label + ' layer');
-        btn.setAttribute('aria-pressed', layerDef.id === 'all' ? 'true' : 'false');
+        const tip = layerDef.id === 'all'
+            ? 'Enable all architecture layers and zoom to full system'
+            : ('Click to toggle ' + layerDef.label + ' on/off · Double-click (or Alt/right-click) for ONLY ' + layerDef.label);
+        const btn = /** @type {HTMLButtonElement} */ (document.createElement('button'));
+        btn.type = 'button';
+        btn.className = 'organism-atlas-btn on';
+        btn.title = tip;
+        btn.dataset.organismLayer = layerDef.id;
+        btn.setAttribute('aria-pressed', 'true');
+        const initCol = isDark() ? layerDef.colorDark : layerDef.colorLight;
+        btn.style.setProperty('--layer-color', initCol);
         const dot = mkEl('i', 'organism-swatch');
-        dot.style.background = isDark() ? layerDef.colorDark : layerDef.colorLight;
+        dot.style.background = initCol;
         btn.append(dot, document.createTextNode(layerDef.label));
+        /** @type {string|null} */ let soloBeforeFirstClick = null;
+        btn.addEventListener('click', function (ev) {
+            if (layerDef.id === 'all') {
+                setAllLayersEnabled(true);
+            } else if (ev.altKey || ev.metaKey) {
+                soloAtlasLayer(layerDef.id, { toggleBackToAll: true });
+            } else if (ev.detail >= 2) {
+                // Second click of a double-click: let dblclick handler apply clean Solo without flicker.
+                return;
+            } else {
+                soloBeforeFirstClick = soloLayerId();
+                toggleAtlasLayer(layerDef.id);
+            }
+        });
+        if (layerDef.id !== 'all') {
+            btn.addEventListener('dblclick', function (ev) {
+                ev.preventDefault();
+                if (soloBeforeFirstClick === layerDef.id) {
+                    setAllLayersEnabled(true);
+                } else {
+                    soloAtlasLayer(layerDef.id, { toggleBackToAll: false });
+                }
+                soloBeforeFirstClick = null;
+            });
+            btn.addEventListener('contextmenu', function (ev) {
+                ev.preventDefault();
+                soloAtlasLayer(layerDef.id, { toggleBackToAll: true });
+            });
+        }
         atlasButtons.set(layerDef.id, btn);
         atlasStrip.append(btn);
     });
@@ -408,11 +446,18 @@
 
     const insideModeBtn = mkButton('◎ Inside', function () {
         if (shellMode === 'inside') {
-            setShellMode('shell', { fitAfterExit: true });
+            // If a deeper child file or function is selected while inside its parent, drill into it! (DEC-022)
+            if (drillLevel === 'module' && selection && selection.kind === 'file' && selection.item) {
+                enterDrillLevel('file', { moduleId: selection.item.moduleId, fileId: selection.id });
+            } else if ((drillLevel === 'module' || drillLevel === 'file') && selection && selection.kind === 'function' && selection.item) {
+                enterDrillLevel('function', { moduleId: selection.item.moduleId, fileId: selection.item.fileId, functionId: selection.id });
+            } else {
+                setShellMode('shell', { fitAfterExit: true });
+            }
         } else {
             setShellMode('inside', { openInspector: true });
         }
-    }, 'organism-nav-btn', 'Make selected module primary, center it, and view only its expanded inner files & functions (Shortcut: I or double-click a module)');
+    }, 'organism-nav-btn', 'Dive deeper into selected module, file, or function — or exit Inside view (Shortcut: I or double-click)');
     insideModeBtn.setAttribute('aria-pressed', 'false');
     insideModeBtn.dataset.organismControl = 'inside-mode';
     shellGroup.append(shellModeBtn, peelModeBtn, insideModeBtn);
@@ -583,7 +628,11 @@
 
     // Architecture & Interactive Workbench state
     let includeTestsAndDocs = false;
-    let activeLayer = 'all';
+    /** @type {string[]} */
+    const ALL_FILTER_LAYER_IDS = (M.FILTERABLE_LAYER_IDS && M.FILTERABLE_LAYER_IDS.slice()) ||
+        ['interface', 'core', 'transport', 'data', 'runtime', 'foundation', 'external', 'security'];
+    /** @type {Set<string>} */
+    let activeLayers = new Set(ALL_FILTER_LAYER_IDS);
     let activeFlowId = 'all';
     /** @type {'orbit'|'pan'} */ let interactionMode = 'orbit';
     /** @type {'shell'|'peel'|'inside'} */ let shellMode = 'shell';
@@ -701,24 +750,144 @@
         A.post('organismOpenSource', fields);
     }
 
-    /** @param {string} layerId */
-    function setAtlasLayer(layerId) {
-        activeLayer = String(layerId || 'all');
-        atlasButtons.forEach(function (btn, id) {
-            const on = id === activeLayer;
+    function isAllLayersEnabled() {
+        return ALL_FILTER_LAYER_IDS.every(function (id) { return activeLayers.has(id); });
+    }
+
+    /** @returns {string|null} */
+    function soloLayerId() {
+        if (activeLayers.size !== 1) return null;
+        return Array.from(activeLayers)[0] || null;
+    }
+
+    /** @returns {string|string[]} */
+    function currentLayerFilterArg() {
+        return isAllLayersEnabled() ? 'all' : Array.from(activeLayers);
+    }
+
+    function syncAtlasButtonsUI() {
+        const dark = isDark();
+        const allOn = isAllLayersEnabled();
+        (M.ATLAS_LAYERS || []).forEach(function (layerDef) {
+            const btn = atlasButtons.get(layerDef.id);
+            if (!btn) return;
+            const col = dark ? layerDef.colorDark : layerDef.colorLight;
+            btn.style.setProperty('--layer-color', col);
+            const dot = btn.querySelector('.organism-swatch');
+            if (dot instanceof HTMLElement) {
+                dot.style.background = col;
+            }
+            const on = layerDef.id === 'all' ? allOn : activeLayers.has(layerDef.id);
             btn.classList.toggle('on', on);
+            btn.classList.toggle('is-off', !on);
             btn.setAttribute('aria-pressed', String(on));
         });
-        if (activeLayer === 'security') {
+    }
+
+    /**
+     * Apply the current multi-select layer filter set to the 3D scene (with optional smooth auto-zoom) & Inspector (DEC-022).
+     * @param {{ autoZoom?: boolean }=} opts
+     */
+    function applyActiveLayers(opts) {
+        syncAtlasButtonsUI();
+        // Exit Inside mode if the user adjusts top-bar system layer filters so they immediately see the filtered system
+        if (shellMode === 'inside') {
+            shellMode = 'shell';
+            drillLevel = 'system';
+            insideModuleId = null;
+            insideFileId = null;
+            insideFunctionId = null;
+            showSoloShell = false;
+            if (sceneApi && typeof sceneApi.setShellMode === 'function') {
+                sceneApi.setShellMode('shell', null, false, currentDrillTarget());
+            }
+            syncShellModeUI();
+        }
+        const solo = soloLayerId();
+        if (solo === 'security') {
             if (selection && selection.kind !== 'securityBoundary' && selection.kind !== 'securityControl') {
                 selection = null;
                 if (sceneApi) sceneApi.setSelection(null);
             }
             if (inspectorCollapsed) setInspectorCollapsed(false);
         }
-        if (sceneApi) sceneApi.setAtlasLayer(activeLayer);
+        if (sceneApi) {
+            sceneApi.setAtlasLayer(currentLayerFilterArg(), { autoZoom: !opts || opts.autoZoom !== false });
+        }
         syncInspectorHeader();
         renderInspector();
+    }
+
+    /** @param {boolean=} autoZoom */
+    function setAllLayersEnabled(autoZoom) {
+        activeLayers = new Set(ALL_FILTER_LAYER_IDS);
+        applyActiveLayers({ autoZoom: autoZoom !== false });
+    }
+
+    /** @param {string} layerId */
+    function toggleAtlasLayer(layerId) {
+        const id = M.normalizeLayerId ? M.normalizeLayerId(layerId) : String(layerId || '').toLowerCase();
+        if (!id || id === 'all') {
+            setAllLayersEnabled(true);
+            return;
+        }
+        if (activeLayers.has(id)) {
+            activeLayers.delete(id);
+            // Turning off the last enabled layer resets cleanly back to All so the stage is never empty
+            if (activeLayers.size === 0) {
+                activeLayers = new Set(ALL_FILTER_LAYER_IDS);
+            }
+        } else {
+            activeLayers.add(id);
+        }
+        applyActiveLayers({ autoZoom: true });
+    }
+
+    /**
+     * Isolate ONLY one layer (e.g., Transport or Interface) and zoom cleanly onto it (DEC-022).
+     * @param {string} layerId
+     * @param {{ toggleBackToAll?: boolean }=} opts
+     */
+    function soloAtlasLayer(layerId, opts) {
+        const id = M.normalizeLayerId ? M.normalizeLayerId(layerId) : String(layerId || '').toLowerCase();
+        if (!id || id === 'all') {
+            setAllLayersEnabled(true);
+            return;
+        }
+        if (opts && opts.toggleBackToAll && soloLayerId() === id) {
+            setAllLayersEnabled(true);
+            return;
+        }
+        activeLayers = new Set([id]);
+        applyActiveLayers({ autoZoom: true });
+    }
+
+    /**
+     * Ensure a target module's layer is visible when explicitly jumping to it from Search / Inspector / Channel links.
+     * @param {string|null|undefined} moduleId
+     */
+    function ensureModuleLayerVisible(moduleId) {
+        if (!moduleId || !visibleModel || isAllLayersEnabled()) return;
+        const oa = visibleModel.anatomy && visibleModel.anatomy.organs && visibleModel.anatomy.organs[moduleId];
+        const layerId = M.systemToLayerId ? M.systemToLayerId(oa && oa.system) : 'core';
+        if (layerId && !activeLayers.has(layerId)) {
+            activeLayers.add(layerId);
+            syncAtlasButtonsUI();
+            if (sceneApi) sceneApi.setAtlasLayer(currentLayerFilterArg(), { autoZoom: false });
+        }
+    }
+
+    /**
+     * Backwards-compatible layer setter used by Inspector shortcuts (`all` or solo one layer).
+     * @param {string} layerId
+     */
+    function setAtlasLayer(layerId) {
+        const id = M.normalizeLayerId ? M.normalizeLayerId(layerId) : String(layerId || 'all').toLowerCase();
+        if (!id || id === 'all') {
+            setAllLayersEnabled(true);
+        } else {
+            soloAtlasLayer(id, { toggleBackToAll: false });
+        }
     }
 
     /** @param {'orbit'|'pan'} mode */
@@ -832,6 +1001,13 @@
         peelModeBtn.setAttribute('aria-pressed', String(shellMode === 'peel'));
         insideModeBtn.classList.toggle('on', shellMode === 'inside');
         insideModeBtn.setAttribute('aria-pressed', String(shellMode === 'inside'));
+        if (shellMode === 'inside' && drillLevel === 'module' && selection && selection.kind === 'file') {
+            insideModeBtn.textContent = '◎ Inside File';
+        } else if (shellMode === 'inside' && (drillLevel === 'module' || drillLevel === 'file') && selection && selection.kind === 'function') {
+            insideModeBtn.textContent = '◎ Inside Fn';
+        } else {
+            insideModeBtn.textContent = '◎ Inside';
+        }
 
         const insideMod = (shellMode === 'inside' && insideModuleId && visibleIdx)
             ? visibleIdx.modulesById.get(insideModuleId)
@@ -1066,6 +1242,17 @@
         if (inspectorMode === 'mappings') inspectorMode = 'inspect';
         if (inspectorCollapsed) setInspectorCollapsed(false);
 
+        // Ensure a jumped-to module or external exchange isn't hidden by an active layer filter (DEC-022)
+        if (hit && hit.kind === 'module' && hit.id) {
+            ensureModuleLayerVisible(hit.id);
+        } else if (hit && (hit.kind === 'file' || hit.kind === 'function') && hit.item && hit.item.moduleId) {
+            ensureModuleLayerVisible(hit.item.moduleId);
+        } else if (hit && hit.kind === 'externalExchange' && !isAllLayersEnabled() && !activeLayers.has('external')) {
+            activeLayers.add('external');
+            syncAtlasButtonsUI();
+            if (sceneApi) sceneApi.setAtlasLayer(currentLayerFilterArg(), { autoZoom: false });
+        }
+
         // Keep Inside drill-down synchronized when navigating to another module, file, function, or external node
         let switchedInsideTarget = false;
         if (shellMode === 'inside') {
@@ -1224,6 +1411,7 @@
                     if (sceneApi) sceneApi.setVitalFlow(activeFlowId, stimulatedTargetId, vitalFlowPlaying);
                 }
                 if (sceneApi) sceneApi.setSelection(selection);
+                syncShellModeUI();
                 syncInspectorHeader();
                 renderInspector();
             },
@@ -1252,7 +1440,7 @@
             }
         });
         sceneApi.setLabelsVisible(labelsVisible);
-        sceneApi.setAtlasLayer(activeLayer);
+        sceneApi.setAtlasLayer(currentLayerFilterArg(), { autoZoom: false });
         if (sceneApi.setNeighborFocus) sceneApi.setNeighborFocus(neighborFocus);
         if (sceneApi.setShellMode) sceneApi.setShellMode(shellMode, insideModuleId, showSoloShell, currentDrillTarget());
         if (sceneApi.setShowStaticImports) sceneApi.setShowStaticImports(showStaticImports);
@@ -1338,7 +1526,7 @@
             }
             sceneApi.setData(visibleModel, visibleLayout);
             sceneApi.setSelection(selection);
-            sceneApi.setAtlasLayer(activeLayer);
+            sceneApi.setAtlasLayer(currentLayerFilterArg(), { autoZoom: false });
             if (sceneApi.setShellMode) sceneApi.setShellMode(shellMode, insideModuleId, showSoloShell, currentDrillTarget());
             sceneApi.setVitalFlow(activeFlowId, stimulatedTargetId, vitalFlowPlaying);
             syncShellModeUI();
@@ -1428,7 +1616,7 @@
                 seg.title = pal.label + ' (' + pal.organLabel + '): ' + Math.round(pct) + '% · ' + (item.organCount || 0) + ' modules';
                 seg.addEventListener('click', function () {
                     const mapLayer = pal.layerId || item.system;
-                    setAtlasLayer(activeLayer === mapLayer ? 'all' : mapLayer);
+                    soloAtlasLayer(mapLayer, { toggleBackToAll: true });
                 });
                 idCompBar.append(seg);
 
@@ -1703,15 +1891,8 @@
         refreshBtn.disabled = busy;
         testsDocsBtn.disabled = busy;
 
-        // Refresh Atlas Layer dot colors for theme
-        (M.ATLAS_LAYERS || []).forEach(function (layerDef) {
-            const btn = atlasButtons.get(layerDef.id);
-            if (!btn) return;
-            const dot = btn.querySelector('.organism-swatch');
-            if (dot instanceof HTMLElement) {
-                dot.style.background = dark ? layerDef.colorDark : layerDef.colorLight;
-            }
-        });
+        // Refresh Atlas Layer filter dot & active pill colors for theme
+        syncAtlasButtonsUI();
 
         // Live Flows dropdown
         const vitalFlows = (visibleModel && visibleModel.anatomy && visibleModel.anatomy.vitalFlows) || [];
@@ -2471,7 +2652,7 @@
             return;
         }
         const anatomy = visibleModel.anatomy || null;
-        if (activeLayer === 'security' && anatomy && anatomy.security) {
+        if (soloLayerId() === 'security' && anatomy && anatomy.security) {
             renderSecurityOverviewInspector(anatomy.security, currentSnapshotId());
             return;
         }
@@ -2514,17 +2695,18 @@
             { label: 'Lines', value: M.formatCompactNumber(totalLoc), sub: 'production', color: dark ? '#f5a623' : '#c27a08' }
         ]));
 
-        // Interactive Architecture Layers Breakdown
+        // Interactive Architecture Layers Breakdown (toggle or solo directly!)
         const breakdown = (profile && profile.systemBreakdown) || [];
         if (breakdown.length) {
             const sec = mkSection('Architecture Layers', breakdown.length, true);
             breakdown.forEach(function (item) {
                 const pal = M.systemPalette(item.system, dark);
                 const layerKey = pal.layerId || item.system;
-                const isActive = activeLayer === layerKey;
+                const isSolo = soloLayerId() === layerKey;
+                const isOn = activeLayers.has(layerKey);
                 const rowBtn = mkButton('', function () {
-                    setAtlasLayer(isActive ? 'all' : layerKey);
-                }, 'organism-layer-row' + (isActive ? ' is-active' : ''), 'Click to filter 3D view to ' + pal.label);
+                    soloAtlasLayer(layerKey, { toggleBackToAll: true });
+                }, 'organism-layer-row' + (isSolo ? ' is-active' : '') + (!isOn ? ' is-off' : ''), 'Click to isolate ONLY ' + pal.label + ' and zoom to it');
                 const top = mkEl('div', 'organism-layer-row-top');
                 const left = mkEl('span', 'organism-layer-row-name');
                 const dot = mkEl('i', 'organism-swatch');
@@ -2938,7 +3120,7 @@
         const actionRow = mkEl('div', 'organism-action-row');
         const isStim = stimulatedTargetId === mod.id;
         const isIso = Boolean(neighborFocus && neighborFocus.kind === 'module' && neighborFocus.id === mod.id);
-        const isInsideHere = shellMode === 'inside' && insideModuleId === mod.id;
+        const isInsideHere = shellMode === 'inside' && drillLevel === 'module' && insideModuleId === mod.id;
         const isPeelHere = shellMode === 'peel';
 
         const insideBtn = mkButton(isInsideHere ? '✕ Exit Inside' : '◎ Enter Inside', function () {
@@ -2954,7 +3136,7 @@
                 showSoloShell = !showSoloShell;
                 syncShellModeUI();
                 if (sceneApi && typeof sceneApi.setShellMode === 'function') {
-                    sceneApi.setShellMode('inside', insideModuleId, showSoloShell);
+                    sceneApi.setShellMode('inside', insideModuleId, showSoloShell, currentDrillTarget());
                 }
                 renderInspector();
             }, 'arch-btn' + (showSoloShell ? ' on' : ''), 'Toggle translucent outer shell contour around this module while keeping interior clickable');
@@ -4038,7 +4220,7 @@
             'The central structural axis anchoring your shared Foundation layer (core types, contracts, primitives, and shared utilities) that the rest of the application depends on. Connective ribs tether each Foundation module directly to this backbone.'));
         inspectorBody.append(hero);
 
-        const isFoundLayer = activeLayer === 'foundation';
+        const isFoundLayer = soloLayerId() === 'foundation';
         const isIsoBackbone = Boolean(neighborFocus && neighborFocus.kind === 'backbone');
         const actions = mkEl('div', 'organism-action-row');
         actions.append(mkButton(isFoundLayer ? '❖ Show All Layers' : '❖ Filter Foundation', function () {
@@ -5033,8 +5215,17 @@
         } else if (ev.key === 'p' || ev.key === 'P') {
             setShellMode(shellMode === 'peel' ? 'shell' : 'peel', { fitAfterExit: shellMode === 'inside' });
         } else if (ev.key === 'i' || ev.key === 'I') {
-            if (shellMode === 'inside') setShellMode('shell', { fitAfterExit: true });
-            else setShellMode('inside', { openInspector: true });
+            if (shellMode === 'inside') {
+                if (drillLevel === 'module' && selection && selection.kind === 'file' && selection.item) {
+                    enterDrillLevel('file', { moduleId: selection.item.moduleId, fileId: selection.id });
+                } else if ((drillLevel === 'module' || drillLevel === 'file') && selection && selection.kind === 'function' && selection.item) {
+                    enterDrillLevel('function', { moduleId: selection.item.moduleId, fileId: selection.item.fileId, functionId: selection.id });
+                } else {
+                    setShellMode('shell', { fitAfterExit: true });
+                }
+            } else {
+                setShellMode('inside', { openInspector: true });
+            }
         } else if (ev.key === 'f' || ev.key === 'F') {
             sceneApi.fitCamera();
         } else if (ev.key === 'Backspace') {
@@ -5177,6 +5368,8 @@
         searchClearBtn.hidden = true;
         moduleFileFilter = '';
         stimulatedTargetId = null;
+        activeLayers = new Set(ALL_FILTER_LAYER_IDS);
+        syncAtlasButtonsUI();
         activeFlowId = 'all';
         lastVitalStep = null;
         renderedModelKey = '';
@@ -5197,6 +5390,7 @@
         }
         if (sceneApi) {
             sceneApi.setSelection(null);
+            sceneApi.setAtlasLayer('all', { autoZoom: false });
             if (sceneApi.setNeighborFocus) sceneApi.setNeighborFocus(null);
             if (sceneApi.setShellMode) sceneApi.setShellMode('shell', null, false);
             if (sceneApi.setRevisionDiff) sceneApi.setRevisionDiff(null, false);

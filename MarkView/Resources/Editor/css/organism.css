@@ -99,13 +99,13 @@ html[data-theme="light"] .organism-source-pill.is-live {
     }
 }
 
-/* Anatomical Atlas Layers Segmented Strip */
+/* Architecture Layer Multi-Select Filter Strip (DEC-016, DEC-022) */
 .organism-atlas-strip {
     display: inline-flex;
     flex-wrap: wrap;
     align-items: center;
     padding: 2px;
-    gap: 2px;
+    gap: 3px;
     border-radius: 7px;
     background: color-mix(in srgb, var(--bg-primary) 82%, transparent);
     border: 1px solid var(--border-color);
@@ -123,15 +123,39 @@ html[data-theme="light"] .organism-source-pill.is-live {
     font: inherit;
     font-size: calc(11px * var(--ui-scale, 1));
     font-weight: 500;
+    transition: opacity 0.14s ease, background-color 0.14s ease, border-color 0.14s ease;
+}
+.organism-atlas-btn .organism-swatch {
+    width: 8px;
+    height: 8px;
+    box-shadow: 0 0 6px color-mix(in srgb, var(--layer-color, currentColor) 65%, transparent);
 }
 .organism-atlas-btn:hover {
     color: var(--text-primary);
-    background: color-mix(in srgb, var(--text-primary) 6%, transparent);
+    opacity: 1;
+    background: color-mix(in srgb, var(--layer-color, var(--text-primary)) 12%, transparent);
 }
 .organism-atlas-btn.on {
     color: var(--text-primary);
-    background: color-mix(in srgb, var(--accent-primary, #38e8d8) 18%, var(--bg-secondary));
-    border-color: color-mix(in srgb, var(--accent-primary, #38e8d8) 55%, var(--border-color));
+    opacity: 1;
+    background: color-mix(in srgb, var(--layer-color, var(--accent-primary, #38e8d8)) 18%, var(--bg-secondary));
+    border-color: color-mix(in srgb, var(--layer-color, var(--accent-primary, #38e8d8)) 62%, var(--border-color));
+}
+.organism-atlas-btn.is-off {
+    opacity: 0.42;
+    color: var(--text-secondary);
+    background: transparent;
+    border-color: transparent;
+}
+.organism-atlas-btn.is-off .organism-swatch {
+    box-shadow: none;
+    opacity: 0.55;
+}
+.organism-atlas-btn.is-off:hover {
+    opacity: 0.85;
+}
+.organism-layer-row.is-off {
+    opacity: 0.48;
 }
 
 /* Collapsible Secondary Bar (Snapshots & OTLP Traces) */
