@@ -44,11 +44,11 @@ private extension BackdropBuilder {
         addCellCompartments(to: cell)
 
         addCellCargo(to: cell, name: "ER-to-Golgi", start: sciencePoint(337, 155), end: sciencePoint(420, 218),
-                     controls: (sciencePoint(375, 145), sciencePoint(397, 166)), tint: colors.blue, seconds: 6)
+                     controls: (sciencePoint(375, 145), sciencePoint(397, 166)), tint: colors.blue, motorSpeed: 0.66)
         addCellCargo(to: cell, name: "Golgi-to-membrane", start: sciencePoint(499, 229), end: sciencePoint(617, 241),
-                     controls: (sciencePoint(544, 236), sciencePoint(586, 266)), tint: colors.orange, seconds: 7.5)
+                     controls: (sciencePoint(544, 236), sciencePoint(586, 266)), tint: colors.orange, motorSpeed: 0.78)
         addCellCargo(to: cell, name: "endocytosis", start: sciencePoint(659, 302), end: sciencePoint(540, 279),
-                     controls: (sciencePoint(631, 296), sciencePoint(578, 289)), tint: colors.blue, seconds: 9)
+                     controls: (sciencePoint(631, 296), sciencePoint(578, 289)), tint: colors.blue, motorSpeed: 0.58)
 
         sciencePulse(cell, "position.x", from: 334, to: 346, seconds: 9, offset: phase)
         sciencePulse(cell, "position.y", from: 225, to: 235, seconds: 12, offset: phase)
@@ -238,15 +238,28 @@ private extension BackdropBuilder {
         }
     }
 
-    func addCellCargo(to cell: CALayer, name: String, start: CGPoint, end: CGPoint, controls: (CGPoint, CGPoint), tint: NSColor, seconds: Double) {
+    func addCellCargo(to cell: CALayer, name: String, start: CGPoint, end: CGPoint,
+                      controls: (CGPoint, CGPoint), tint: NSColor, motorSpeed: Double) {
         let path = CGMutablePath()
         path.move(to: start)
         path.addCurve(to: end, control1: controls.0, control2: controls.1)
         cell.addSublayer(shape(path, stroke: tint.withAlphaComponent(0.22), width: 1.1))
+        let track = (0...32).map { segment -> CGPoint in
+            let t = CGFloat(segment) / 32
+            let u = 1 - t
+            let weights = [u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t]
+            return zip([start, controls.0, controls.1, end], weights).reduce(CGPoint.zero) { point, term in
+                sciencePoint(point.x + term.0.x * term.1, point.y + term.0.y * term.1)
+            }
+        }
+        let length = zip(track, track.dropFirst()).reduce(0.0) { sum, pair in
+            sum + hypot(pair.0.x - pair.1.x, pair.0.y - pair.1.y)
+        }
+        // The membrane's reference diameter is 20 μm. Motor speeds are in μm/s.
+        let seconds = length * (20.0 / 558) / motorSpeed
         for index in 0..<3 {
             let phase = Double(index) / 3
-            let t = CGFloat(index + 1) / 4
-            let point = sciencePoint(start.x + (end.x - start.x) * t, start.y + (end.y - start.y) * t - 8 * sin(t * .pi))
+            let point = track[(index + 1) * 8]
             let cargo = scienceDisc(at: point, radius: 5.8, color: tint.withAlphaComponent(0.50), name: name)
             cargo.borderColor = tint.cgColor
             cargo.borderWidth = 1.7

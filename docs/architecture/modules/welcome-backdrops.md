@@ -21,7 +21,8 @@ blinking caret (Typewriter, drawn as bars: no document text is involved);
 bubbles and jellyfish (Deep Sea) and a slow hyperspace field of streaks (Warp).
 The science scenes drift behind the entire welcome window, with shared brightness and
 playback limits. The window and picker share the same Shuffle choice, and the
-picker tooltip explains the process. Cells show organelles and vesicle transport.
+picker tooltip explains the process. Cell vesicle timing uses track length and
+[measured motor speeds](https://pubmed.ncbi.nlm.nih.gov/17400704/).
 The crystal scene uses a coordination-weighted lattice model for attachment and
 dissolution. Diffusion uses Gaussian steps joined into loops. A short-range
 Morse potential governs reversible association of the molecule pairs. The wave scene adds
