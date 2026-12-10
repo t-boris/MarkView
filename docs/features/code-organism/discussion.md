@@ -37,3 +37,27 @@ REQ-001 to REQ-006 were rewritten without Go-specific inputs. Proposed, not deci
 Должен ли инструментированный пример входить в поставку прототипа или достаточно провести приёмку на одном сервисе команды?
 
 B: accept the prototype on one chosen, instrumented team service; no example project is shipped with the feature.
+
+### AI updated the requirements · 2026-12-10
+
+DEC-006 written into REQ-004.
+
+### AI updated the requirements · 2026-12-10
+
+DEC-007 written into REQ-001, REQ-003, REQ-004, REQ-006, the overview.
+
+### AI updated the requirements · 2026-12-10
+
+DEC-008 written into REQ-004, REQ-005, the overview.
+
+### AI updated the requirements · 2026-12-10
+
+DEC-009 written into REQ-004, REQ-005, REQ-006, the overview.
+
+### AI updated the requirements · 2026-12-10
+
+DEC-010 written into REQ-004, REQ-006.
+
+### AI updated the requirements · 2026-12-10
+
+DEC-011 written into REQ-002, REQ-003.
