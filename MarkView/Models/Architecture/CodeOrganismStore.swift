@@ -115,9 +115,9 @@ final class CodeOrganismStore {
         state.repoRoot = repoRoot.standardizedFileURL.path
         state.folderScope = folderScope
         if useCommitMode {
-            state.status = trimmedRev.map { "Building organism for \($0.prefix(8))…" } ?? "Building commit snapshot…"
+            state.status = trimmedRev.map { "Building map for \($0.prefix(8))…" } ?? "Building commit snapshot…"
         } else {
-            state.status = "Analyzing live organism anatomy…"
+            state.status = "Analyzing live architecture…"
         }
         revision += 1
 
@@ -808,7 +808,7 @@ final class CodeOrganismStore {
             let recordings = OrganismTraceImporter.loadRecordings(in: repoRoot)
             let mappings = OrganismTraceImporter.loadMappings(in: repoRoot)
             let archetype = built.model.anatomy?.profile.archetypeLabel ?? "Application"
-            let status = "\(archetype) · \(built.model.modules.count) organs, \(built.model.files.count) files (live local)"
+            let status = "\(archetype) · \(built.model.modules.count) modules, \(built.model.files.count) files (live local)"
             return .success(LoadedPayload(
                 artifact: artifact,
                 snapshots: snapshots,
@@ -884,7 +884,7 @@ final class CodeOrganismStore {
                    existing.model.analyzerVersion == OrganismConstants.analyzerVersion,
                    existing.layout.visualRulesVersion == OrganismConstants.visualRulesVersion {
                     artifact = Self.ensureAnatomy(on: existing)
-                    status = "Restored organism for \(commitSha.prefix(8)) (\(existing.model.modules.count) organs, \(existing.model.files.count) files)"
+                    status = "Restored snapshot for \(commitSha.prefix(8)) (\(existing.model.modules.count) modules, \(existing.model.files.count) files)"
                 } else {
                     let rawModel = try OrganismModelBuilder.buildFromGitRevision(
                         repoRoot: repoRoot,
@@ -921,7 +921,7 @@ final class CodeOrganismStore {
                     )
                     _ = try OrganismStorage.saveSnapshot(built, in: repoRoot)
                     artifact = built
-                    status = "Built organism for \(commitSha.prefix(8)) (\(model.modules.count) organs, \(model.files.count) files, \(model.functions.count) functions)"
+                    status = "Built snapshot for \(commitSha.prefix(8)) (\(model.modules.count) modules, \(model.files.count) files, \(model.functions.count) functions)"
                 }
             } else if requestedRevision == nil {
                 // Non-Git repository fallback: model files directly from directory as a local snapshot.
@@ -931,7 +931,7 @@ final class CodeOrganismStore {
                     processEntryHints: processEntryHints
                 )
                 artifact = captured
-                status = "Built organism from local folder (\(captured.model.modules.count) organs, \(captured.model.files.count) files)"
+                status = "Built snapshot from local folder (\(captured.model.modules.count) modules, \(captured.model.files.count) files)"
             } else {
                 throw OrganismError.invalidGitRevision(revInput)
             }

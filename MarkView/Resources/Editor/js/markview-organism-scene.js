@@ -688,6 +688,13 @@
         let labelsVisible = true;
         let disposed = false;
         /** @type {Array<{ x: number, y: number, r: number, hit: any }>} */ let hitTargets = [];
+        /** @type {{ kind: string, id: string }|null} */ let neighborFocus = null;
+        let panX = 0;
+        let panY = 0;
+        let zoom = 1;
+        let dragActive = false;
+        let dragMoved = false;
+        let dragStart = { x: 0, y: 0, panX: 0, panY: 0 };
 
         function draw() {
             if (disposed) return;
@@ -714,22 +721,25 @@
                 ctx.fillStyle = dark ? 'rgba(180,220,230,0.65)' : 'rgba(20,55,68,0.65)';
                 ctx.font = '13px -apple-system, sans-serif';
                 ctx.textAlign = 'center';
-                ctx.fillText('No organism loaded', w / 2, h / 2);
+                ctx.fillText('No architecture model loaded', w / 2, h / 2);
                 ctx.restore();
                 return;
             }
 
             const bodyBounds = resolveBodyBounds(model, layout, idx);
-            const span = Math.max(14, Math.max(bodyBounds.radii.x, bodyBounds.radii.y) * 3.4);
-            const scale = Math.min(w, h) / span;
+            const spanX = Math.max(16, bodyBounds.radii.x * 3.8);
+            const spanY = Math.max(16, bodyBounds.radii.y * 3.4);
+            const scale = Math.min(w / spanX, h / spanY) * zoom;
             const proj = function (p) {
                 return {
-                    x: w / 2 + (p.x - bodyBounds.center.x) * scale,
-                    y: h / 2 - (p.y - bodyBounds.center.y) * scale
+                    x: w / 2 + panX + (p.x - bodyBounds.center.x) * scale,
+                    y: h / 2 + panY - (p.y - bodyBounds.center.y) * scale
                 };
             };
 
-            const layerVis = M.evaluateLayerVisibility(model, activeLayer);
+            const baseVis = M.evaluateLayerVisibility(model, activeLayer);
+            const isoVis = M.evaluateNeighborIsolation(model, neighborFocus);
+            const layerVis = M.combineVisibility(baseVis, isoVis);
             const anatomy = model.anatomy || null;
             const organsMap = (anatomy && anatomy.organs) || {};
             const chMap = M.anatomyChannelMap(model);
@@ -916,7 +926,42 @@
             ctx.restore();
         }
 
+        canvas.addEventListener('contextmenu', function (ev) { ev.preventDefault(); });
+        canvas.addEventListener('pointerdown', function (ev) {
+            dragActive = true;
+            dragMoved = false;
+            dragStart = { x: ev.clientX, y: ev.clientY, panX: panX, panY: panY };
+            canvas.style.cursor = 'grabbing';
+        });
+        canvas.addEventListener('pointermove', function (ev) {
+            if (!dragActive) return;
+            const dx = ev.clientX - dragStart.x;
+            const dy = ev.clientY - dragStart.y;
+            if (dx * dx + dy * dy > 16) dragMoved = true;
+            if (dragMoved) {
+                panX = dragStart.panX + dx;
+                panY = dragStart.panY + dy;
+                draw();
+            }
+        });
+        const endDrag = function () {
+            dragActive = false;
+            canvas.style.cursor = 'grab';
+        };
+        canvas.addEventListener('pointerup', endDrag);
+        canvas.addEventListener('pointercancel', endDrag);
+        canvas.addEventListener('wheel', function (ev) {
+            ev.preventDefault();
+            const factor = ev.deltaY < 0 ? 1.12 : 0.89;
+            zoom = Math.max(0.35, Math.min(4.5, zoom * factor));
+            draw();
+        }, { passive: false });
+
         canvas.addEventListener('click', function (ev) {
+            if (dragMoved) {
+                dragMoved = false;
+                return;
+            }
             const rect = canvas.getBoundingClientRect();
             const x = ev.clientX - rect.left;
             const y = ev.clientY - rect.top;
@@ -943,6 +988,19 @@
             setPlaybackState: function (pb, cmp) { playback = pb; comparison = cmp; draw(); },
             setLabelsVisible: function (vis) { labelsVisible = Boolean(vis); draw(); },
             setAtlasLayer: function (layer) { activeLayer = String(layer || 'all'); draw(); },
+            setNeighborFocus: function (focusSpec) { neighborFocus = focusSpec || null; draw(); },
+            setInteractionMode: function () {},
+            panBy: function (dxFrac, dyFrac) {
+                const w = host.clientWidth || 640;
+                const h = host.clientHeight || 420;
+                panX -= (Number(dxFrac) || 0) * w * 0.22;
+                panY += (Number(dyFrac) || 0) * h * 0.22;
+                draw();
+            },
+            zoomBy: function (factor) {
+                zoom = Math.max(0.35, Math.min(4.5, zoom / (Number(factor) || 1)));
+                draw();
+            },
             setVitalFlow: function (flowId, stim, playing) {
                 activeFlowId = String(flowId || 'all');
                 stimulatedId = stim || null;
@@ -951,8 +1009,10 @@
             },
             focusModule: function () {},
             focusExternalExchange: function () {},
+            focusFile: function () {},
+            focusVessel: function () {},
             setCamera: function () {},
-            fitCamera: function () { draw(); },
+            fitCamera: function () { panX = 0; panY = 0; zoom = 1; draw(); },
             setTheme: function () { draw(); },
             pause: function () {},
             resume: function () { draw(); },
@@ -1010,10 +1070,42 @@
         const controls = new THREE.OrbitControls(camera, renderer.domElement);
         controls.enableDamping = true;
         controls.dampingFactor = 0.08;
+        controls.enablePan = true;
+        controls.screenSpacePanning = true;
+        controls.panSpeed = 1.25;
         controls.minDistance = 2.2;
-        controls.maxDistance = 640;
+        controls.maxDistance = 680;
         controls.rotateSpeed = 0.72;
         controls.zoomSpeed = 0.95;
+
+        // Interaction mode: 'orbit' (left=rotate, right/Shift/Space+left=pan) or 'pan' (left=pan, right=rotate)
+        /** @type {'orbit'|'pan'} */ let interactionMode = 'orbit';
+        let spacePanActive = false;
+
+        function syncControlsInteraction() {
+            const panPrimary = interactionMode === 'pan' || spacePanActive;
+            const ROTATE = THREE.MOUSE ? THREE.MOUSE.ROTATE : 0;
+            const DOLLY = THREE.MOUSE ? THREE.MOUSE.DOLLY : 1;
+            const PAN = THREE.MOUSE ? THREE.MOUSE.PAN : 2;
+            controls.mouseButtons = {
+                LEFT: panPrimary ? PAN : ROTATE,
+                MIDDLE: DOLLY,
+                RIGHT: panPrimary ? ROTATE : PAN
+            };
+            if (THREE.TOUCH) {
+                controls.touches = {
+                    ONE: panPrimary ? THREE.TOUCH.PAN : THREE.TOUCH.ROTATE,
+                    TWO: THREE.TOUCH.DOLLY_PAN
+                };
+            }
+            renderer.domElement.style.cursor = panPrimary ? 'grab' : 'default';
+        }
+        syncControlsInteraction();
+
+        // Prevent context menu on right-click drag so panning never pops a native menu.
+        renderer.domElement.addEventListener('contextmenu', function (ev) {
+            ev.preventDefault();
+        });
 
         // Biological microscopy lighting rig: cool cyan rim + warm subsurface key + deep ventral bounce.
         const hemiLight = new THREE.HemisphereLight(0xc2f6f0, 0x102536, 1.18);
@@ -1206,7 +1298,13 @@
         /** @type {any} */ let playbackState = null;
         /** @type {any} */ let comparisonState = null;
         let activeLayer = 'all';
+        /** @type {{ kind: string, id: string }|null} */ let neighborFocus = null;
         /** @type {any} */ let layerVisibility = M.evaluateLayerVisibility(null, 'all');
+        function recomputeVisibility() {
+            const baseVis = M.evaluateLayerVisibility(model, activeLayer);
+            const isoVis = M.evaluateNeighborIsolation(model, neighborFocus);
+            layerVisibility = M.combineVisibility(baseVis, isoVis);
+        }
         let activeFlowId = 'all';
         /** @type {string|null} */ let stimulatedId = null;
         let flowPlaying = true;
@@ -1393,8 +1491,8 @@
                 });
             });
 
-            valveMaterial.opacity = layerVisibility.isFiltered && activeLayer !== 'circulatory' ? 0.16 : 0.72;
-            ciliaMaterial.opacity = (layerVisibility.isFiltered && activeLayer !== 'nervous' && activeLayer !== 'sensory') ? 0.15 : 0.78;
+            valveMaterial.opacity = (layerVisibility.isFiltered && activeLayer !== 'circulatory' && activeLayer !== 'transport') ? 0.16 : 0.72;
+            ciliaMaterial.opacity = (layerVisibility.isFiltered && activeLayer !== 'nervous' && activeLayer !== 'sensory' && activeLayer !== 'core' && activeLayer !== 'interface') ? 0.15 : 0.78;
         }
 
         /**
@@ -1714,7 +1812,7 @@
             const chMap = M.anatomyChannelMap(model);
             const bodyBounds = resolveBodyBounds(model, layout, idx);
 
-            layerVisibility = M.evaluateLayerVisibility(model, activeLayer);
+            recomputeVisibility();
 
             // 1. Translucent Outer Body Dermis & Internal Cartilage Spine
             buildBodyDermisAndSpine(dark, bodyBounds);
@@ -2845,23 +2943,52 @@
             return null;
         }
 
+        // Hold Spacebar anywhere while viewing the 3D scene to temporarily switch to hand Pan mode.
+        /** @param {KeyboardEvent} ev */
+        function onWindowKeyDown(ev) {
+            if (disposed || paused || ev.code !== 'Space' || ev.repeat) return;
+            const tag = ev.target && /** @type {HTMLElement} */ (ev.target).tagName;
+            if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' ||
+                (ev.target && /** @type {HTMLElement} */ (ev.target).isContentEditable)) {
+                return;
+            }
+            if (!host.offsetParent) return;
+            spacePanActive = true;
+            syncControlsInteraction();
+        }
+        /** @param {KeyboardEvent} ev */
+        function onWindowKeyUp(ev) {
+            if (ev.code !== 'Space' || !spacePanActive) return;
+            spacePanActive = false;
+            syncControlsInteraction();
+        }
+        window.addEventListener('keydown', onWindowKeyDown);
+        window.addEventListener('keyup', onWindowKeyUp);
+
         renderer.domElement.addEventListener('pointerdown', function (ev) {
             pointerDownPos = { x: ev.clientX, y: ev.clientY };
+            if (interactionMode === 'pan' || spacePanActive || ev.button === 2 || ev.shiftKey) {
+                renderer.domElement.style.cursor = 'grabbing';
+            }
         });
 
         renderer.domElement.addEventListener('pointerup', function (ev) {
             const dx = ev.clientX - pointerDownPos.x;
             const dy = ev.clientY - pointerDownPos.y;
-            if (dx * dx + dy * dy > 25) return; // Dragged orbit, not a click
+            const panPrimary = interactionMode === 'pan' || spacePanActive;
+            renderer.domElement.style.cursor = panPrimary ? 'grab' : 'default';
+            if (ev.button !== 0) return; // Right/middle drag is pan/dolly, never select
+            if (dx * dx + dy * dy > 25) return; // Dragged orbit/pan, not a click
             const hit = pickAtPointer(ev);
             if (callbacks.onSelect) callbacks.onSelect(hit);
         });
 
         renderer.domElement.addEventListener('pointermove', function (ev) {
             if (ev.buttons) return;
+            const panPrimary = interactionMode === 'pan' || spacePanActive;
             const hit = pickAtPointer(ev);
             hoveredHitKey = hit ? (hit.kind + ':' + hit.id) : '';
-            renderer.domElement.style.cursor = hit ? 'pointer' : 'grab';
+            renderer.domElement.style.cursor = panPrimary ? 'grab' : (hit ? 'pointer' : 'grab');
         });
 
         controls.addEventListener('end', function () {
@@ -2880,21 +3007,101 @@
             if (!model) return;
             cancelCameraEase();
             const bodyBounds = resolveBodyBounds(model, layout, idx);
-            const hasExchanges = Boolean(model.anatomy && model.anatomy.externalExchanges && model.anatomy.externalExchanges.length);
-            const maxR = Math.max(bodyBounds.radii.x, bodyBounds.radii.y, bodyBounds.radii.z) * (hasExchanges ? 1.56 : 1.24);
-            const fovRad = (camera.fov * Math.PI) / 180;
-            const dist = Math.max(16, (maxR / Math.sin(fovRad * 0.5)) * 1.08);
+            let minX = bodyBounds.center.x - bodyBounds.radii.x;
+            let maxX = bodyBounds.center.x + bodyBounds.radii.x;
+            let minY = bodyBounds.center.y - bodyBounds.radii.y;
+            let maxY = bodyBounds.center.y + bodyBounds.radii.y;
+            let minZ = bodyBounds.center.z - bodyBounds.radii.z;
+            let maxZ = bodyBounds.center.z + bodyBounds.radii.z;
+
+            organMeshes.forEach(function (entry) {
+                const p = entry.tf.position;
+                const r = (entry.tf.radius || 2.5) + 1.4;
+                if (p.x - r < minX) minX = p.x - r;
+                if (p.x + r > maxX) maxX = p.x + r;
+                if (p.y - r < minY) minY = p.y - r;
+                if (p.y + r > maxY) maxY = p.y + r;
+                if (p.z - r < minZ) minZ = p.z - r;
+                if (p.z + r > maxZ) maxZ = p.z + r;
+            });
+            exchangeObjects.forEach(function (entry) {
+                const p = entry.pos;
+                const padX = 5.2; // Room for outer node + floating peer/format badge
+                const padY = 3.8;
+                const padZ = 2.5;
+                if (p.x - padX < minX) minX = p.x - padX;
+                if (p.x + padX > maxX) maxX = p.x + padX;
+                if (p.y - padY < minY) minY = p.y - padY;
+                if (p.y + padY > maxY) maxY = p.y + padY;
+                if (p.z - padZ < minZ) minZ = p.z - padZ;
+                if (p.z + padZ > maxZ) maxZ = p.z + padZ;
+            });
+
+            const cx = (minX + maxX) * 0.5;
+            const cy = (minY + maxY) * 0.5;
+            const cz = (minZ + maxZ) * 0.5;
+            const halfX = Math.max(6, (maxX - minX) * 0.5);
+            const halfY = Math.max(6, (maxY - minY) * 0.5);
+            const halfZ = Math.max(4, (maxZ - minZ) * 0.5);
+
+            const vFov = (camera.fov * Math.PI) / 180;
+            const aspect = Math.max(0.45, camera.aspect || 1.35);
+            const hFov = 2 * Math.atan(Math.tan(vFov * 0.5) * aspect);
+            const distV = (halfY + halfZ * 0.35) / Math.tan(vFov * 0.5);
+            const distH = (halfX + halfZ * 0.35) / Math.tan(hFov * 0.5);
+            const dist = Math.max(18, Math.max(distV, distH) * 1.15);
+
             suppressCameraNotify = true;
-            controls.target.set(bodyBounds.center.x, bodyBounds.center.y, bodyBounds.center.z);
-            // Three-quarter anatomical hero framing showing dorsal spine, organs, and external world boundary
+            controls.target.set(cx, cy, cz);
+            // Gentle elevated framing so both internal core and wide left/right external nodes fit comfortably
             camera.position.set(
-                bodyBounds.center.x + dist * 0.30,
-                bodyBounds.center.y + dist * 0.24,
-                bodyBounds.center.z + dist * 0.92
+                cx + dist * 0.14,
+                cy + dist * 0.16,
+                cz + dist * 0.98
             );
             controls.update();
             suppressCameraNotify = false;
             updateLOD(true);
+        }
+
+        /**
+         * Smoothly pan the camera and target in screen space (dx > 0 moves view right, dy > 0 moves view up).
+         * @param {number} dxFraction
+         * @param {number} dyFraction
+         */
+        function panBy(dxFraction, dyFraction) {
+            const baseTarget = cameraEase.active ? cameraEase.goalTarget.clone() : controls.target.clone();
+            const basePos = cameraEase.active ? cameraEase.goalPos.clone() : camera.position.clone();
+            const dist = Math.max(10, basePos.distanceTo(baseTarget));
+            const step = dist * 0.24;
+
+            camera.updateMatrixWorld();
+            const right = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0).normalize();
+            const up = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 1).normalize();
+            const delta = new THREE.Vector3()
+                .addScaledVector(right, (Number(dxFraction) || 0) * step)
+                .addScaledVector(up, (Number(dyFraction) || 0) * step);
+
+            cameraEase.goalTarget.copy(baseTarget).add(delta);
+            cameraEase.goalPos.copy(basePos).add(delta);
+            cameraEase.active = true;
+        }
+
+        /**
+         * Smoothly zoom camera toward/away from target (factor < 1 zooms in, > 1 zooms out).
+         * @param {number} factor
+         */
+        function zoomBy(factor) {
+            const f = Math.max(0.4, Math.min(2.5, Number(factor) || 1));
+            const baseTarget = cameraEase.active ? cameraEase.goalTarget.clone() : controls.target.clone();
+            const basePos = cameraEase.active ? cameraEase.goalPos.clone() : camera.position.clone();
+            const offset = new THREE.Vector3().subVectors(basePos, baseTarget);
+            const curDist = Math.max(controls.minDistance, offset.length());
+            const nextDist = Math.max(controls.minDistance * 1.4, Math.min(controls.maxDistance * 0.9, curDist * f));
+            offset.normalize().multiplyScalar(nextDist);
+            cameraEase.goalTarget.copy(baseTarget);
+            cameraEase.goalPos.copy(baseTarget).add(offset);
+            cameraEase.active = true;
         }
 
         /**
@@ -2950,6 +3157,25 @@
             if (!exchangeId || !exchangeObjects.has(exchangeId)) return;
             const entry = exchangeObjects.get(exchangeId);
             if (entry) easeFocusTo(entry.pos, 4.5);
+        }
+
+        /** @param {string} fileId */
+        function focusFile(fileId) {
+            if (!fileId || !model || !idx) return;
+            const file = idx.filesById.get(fileId);
+            if (!file) return;
+            const tf = M.resolveNodeTransform(file, 'file', model, layout, idx);
+            if (tf && tf.position) easeFocusTo(tf.position, Math.max(2.6, (tf.radius || 1) * 1.6));
+        }
+
+        /** @param {string} vesselId */
+        function focusVessel(vesselId) {
+            if (!vesselId || !vesselObjects.has(vesselId)) return;
+            const entry = vesselObjects.get(vesselId);
+            if (entry && entry.curve) {
+                const mid = entry.curve.getPoint(0.5);
+                easeFocusTo({ x: mid.x, y: mid.y, z: mid.z }, 5.5);
+            }
         }
 
         function tick(nowMs) {
@@ -3033,11 +3259,24 @@
             },
             setAtlasLayer: function (layer) {
                 activeLayer = String(layer || 'all');
-                layerVisibility = M.evaluateLayerVisibility(model, activeLayer);
+                recomputeVisibility();
                 applyLayerEmphasisToStaticMeshes();
                 updateLOD(true);
                 updateProjectedLabels();
             },
+            setNeighborFocus: function (focusSpec) {
+                neighborFocus = focusSpec || null;
+                recomputeVisibility();
+                applyLayerEmphasisToStaticMeshes();
+                updateLOD(true);
+                updateProjectedLabels();
+            },
+            setInteractionMode: function (mode) {
+                interactionMode = mode === 'pan' ? 'pan' : 'orbit';
+                syncControlsInteraction();
+            },
+            panBy: panBy,
+            zoomBy: zoomBy,
             setVitalFlow: function (flowId, stim, playing) {
                 const nextFlow = String(flowId || 'all');
                 const nextStim = stim || null;
@@ -3051,6 +3290,8 @@
             },
             focusModule: focusModule,
             focusExternalExchange: focusExternalExchange,
+            focusFile: focusFile,
+            focusVessel: focusVessel,
             setCamera: setCamera,
             fitCamera: fitCamera,
             setTheme: applyTheme,
@@ -3071,6 +3312,8 @@
             dispose: function () {
                 disposed = true;
                 pause();
+                window.removeEventListener('keydown', onWindowKeyDown);
+                window.removeEventListener('keyup', onWindowKeyUp);
                 if (ro) ro.disconnect();
                 controls.dispose();
                 clearGroup(bodyGroup, false);

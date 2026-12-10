@@ -697,34 +697,34 @@ public enum OrganismAnatomyAnalyzer {
         let hasWebCode = files.contains { ["html", "css", "javascript", "typescript"].contains($0.language) }
         switch system {
         case .sensory:
-            if hints.httpServer > 0 || lowerPath.contains("api") || lowerPath.contains("route") || lowerPath.contains("handler") { return "API Receptor Layer" }
-            if hasWebCode && (lowerPath.contains("editor") || lowerPath.contains("resources")) { return "Dermal Web Editor" }
-            if hints.swiftUIOrAppKit > 0 || lowerPath.contains("view") || lowerPath.contains("ui") { return "Sensory UI Cortex" }
-            if hints.cliArgs > 0 || lowerPath.contains("cmd") || lowerPath.contains("cli") { return "CLI Entry Receptor" }
-            return "Sensory Interface"
+            if hints.httpServer > 0 || lowerPath.contains("api") || lowerPath.contains("route") || lowerPath.contains("handler") { return "API Entry Layer" }
+            if hasWebCode && (lowerPath.contains("editor") || lowerPath.contains("resources")) { return "Web Editor UI" }
+            if hints.swiftUIOrAppKit > 0 || lowerPath.contains("view") || lowerPath.contains("ui") { return "Native UI Layer" }
+            if hints.cliArgs > 0 || lowerPath.contains("cmd") || lowerPath.contains("cli") { return "CLI Interface" }
+            return "Interface Layer"
         case .nervous:
-            if lowerPath.contains("workspace") || lowerPath.contains("coordinator") || lowerPath.contains("app") { return "Neural Coordinator" }
-            if lowerPath.contains("analyzer") || lowerPath.contains("engine") || lowerPath.contains("planner") { return "Cognitive Engine" }
-            return "Neural Domain Core"
+            if lowerPath.contains("workspace") || lowerPath.contains("coordinator") || lowerPath.contains("app") { return "App Coordinator" }
+            if lowerPath.contains("analyzer") || lowerPath.contains("engine") || lowerPath.contains("planner") { return "Analysis & Logic Engine" }
+            return "Domain Core"
         case .circulatory:
-            if hints.webBridgeNative > 0 || lowerPath.contains("bridge") { return "Vascular Bridge" }
-            if hints.grpcClient > 0 || hints.grpcServer > 0 || lowerPath.contains("grpc") || lowerPath.contains("proto") { return "gRPC Artery Hub" }
-            if hints.mcpOrJsonRpc > 0 || lowerPath.contains("mcp") || lowerPath.contains("agenttools") { return "MCP Vascular Conduit" }
-            if hints.queueOrBus > 0 || lowerPath.contains("queue") || lowerPath.contains("socket") { return "IPC Lymphatic Conduit" }
-            return "RPC Transport Hub"
+            if hints.webBridgeNative > 0 || lowerPath.contains("bridge") { return "Web / Native Bridge" }
+            if hints.grpcClient > 0 || hints.grpcServer > 0 || lowerPath.contains("grpc") || lowerPath.contains("proto") { return "gRPC Service Hub" }
+            if hints.mcpOrJsonRpc > 0 || lowerPath.contains("mcp") || lowerPath.contains("agenttools") { return "MCP & Agent Channel" }
+            if hints.queueOrBus > 0 || lowerPath.contains("queue") || lowerPath.contains("socket") { return "IPC & Event Bus" }
+            return "Network & RPC Hub"
         case .digestive:
-            if hints.sqlDatabase > 0 || lowerPath.contains("sql") || lowerPath.contains("db") || lowerPath.contains("database") { return "Visceral SQL Storage" }
-            if lowerPath.contains("cache") || lowerPath.contains("redis") { return "Metabolic Cache Sac" }
-            return "Visceral Data Store"
+            if hints.sqlDatabase > 0 || lowerPath.contains("sql") || lowerPath.contains("db") || lowerPath.contains("database") { return "SQL & Database Layer" }
+            if lowerPath.contains("cache") || lowerPath.contains("redis") { return "Cache & Index Store" }
+            return "Persistence & Storage"
         case .skeletal:
-            if lowerPath.contains("type") || lowerPath.contains("contract") || lowerPath.contains("protocol") { return "Structural Contracts" }
-            if lowerPath.contains("util") || lowerPath.contains("helper") { return "Connective Utilities" }
-            return "Skeletal Core Spine"
+            if lowerPath.contains("type") || lowerPath.contains("contract") || lowerPath.contains("protocol") { return "Shared Contracts & Types" }
+            if lowerPath.contains("util") || lowerPath.contains("helper") { return "Shared Utilities" }
+            return "Core Foundation"
         case .muscular:
-            if hints.subprocessOrPTY > 0 || lowerPath.contains("terminal") || lowerPath.contains("git") || lowerPath.contains("runner") { return "Subprocess & Git Effector" }
-            if lowerPath.contains("adapter") || lowerPath.contains("stripe") || lowerPath.contains("external") || lowerPath.contains("connector") { return "External Effector Adapter" }
-            if lowerPath.contains("deploy") || lowerPath.contains("worker") || lowerPath.contains("job") { return "Execution Worker Limb" }
-            return "Muscular Effector"
+            if hints.subprocessOrPTY > 0 || lowerPath.contains("terminal") || lowerPath.contains("git") || lowerPath.contains("runner") { return "Process & Git Runner" }
+            if lowerPath.contains("adapter") || lowerPath.contains("stripe") || lowerPath.contains("external") || lowerPath.contains("connector") { return "External Integration" }
+            if lowerPath.contains("deploy") || lowerPath.contains("worker") || lowerPath.contains("job") { return "Background Worker" }
+            return "Runtime Executor"
         }
     }
 
@@ -1259,10 +1259,10 @@ public enum OrganismAnatomyAnalyzer {
             complexityScore = min(100, max(1, Int(raw.rounded())))
         }
 
-        let complexityBand = complexityScore < 25 ? "Compact" : (complexityScore < 50 ? "Moderate" : (complexityScore < 75 ? "Complex" : "Deep Organism"))
+        let complexityBand = complexityScore < 25 ? "Compact" : (complexityScore < 50 ? "Moderate" : (complexityScore < 75 ? "Complex" : "Large System"))
         let protoNames = protocolBreakdown.prefix(4).map(\.transport.displayName)
-        let protoPhrase = protoNames.isEmpty ? "isolated modules" : "\(channels.count) vessels over \(protoNames.joined(separator: ", "))"
-        let summary = "\(label) organized into \(modules.count) organs (\(files.count) production files) across \(systemBreakdown.count) physiological systems, linked by \(protoPhrase)."
+        let protoPhrase = protoNames.isEmpty ? "isolated modules" : "\(channels.count) channels over \(protoNames.joined(separator: ", "))"
+        let summary = "\(label) organized into \(modules.count) modules (\(files.count) production files) across \(systemBreakdown.count) layers, linked by \(protoPhrase)."
 
         return OrganismBodyProfile(
             archetype: archetype, archetypeLabel: label, summary: summary,

@@ -9,15 +9,15 @@ public enum OrganismPhysiologicalSystem: String, Codable, Equatable, Hashable, S
     case skeletal
     case muscular
 
-    /// Human-readable display label for the physiological system.
+    /// Human-readable software-architecture display label for this layer (DEC-016).
     public var displayName: String {
         switch self {
-        case .sensory: return "Sensory"
-        case .nervous: return "Nervous"
-        case .circulatory: return "Circulatory"
-        case .digestive: return "Digestive"
-        case .skeletal: return "Skeletal"
-        case .muscular: return "Muscular"
+        case .sensory: return "Interface"
+        case .nervous: return "Core Logic"
+        case .circulatory: return "Transport"
+        case .digestive: return "Data"
+        case .skeletal: return "Foundation"
+        case .muscular: return "Runtime"
         }
     }
 
