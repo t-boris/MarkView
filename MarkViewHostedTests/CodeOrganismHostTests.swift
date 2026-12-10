@@ -655,6 +655,15 @@ extension EditorHostTests {
         const atlasBtns = section ? Array.from(section.querySelectorAll('.organism-atlas-strip button')) : [];
         const atlasLayers = atlasBtns.length;
         const atlasLabels = atlasBtns.map(b => (b.textContent || '').trim());
+        // Verify Security layer renders Security & Trust Boundaries inspector view (DEC-019)
+        const secLayerBtn = atlasBtns.find(b => (b.textContent || '').trim() === 'Security');
+        let securityHeading = '';
+        if (secLayerBtn) {
+            secLayerBtn.click();
+            securityHeading = ((section && section.querySelector('.organism-hero-card h4')) || {}).textContent || '';
+            const allLayerBtn = atlasBtns.find(b => (b.textContent || '').trim() === 'All');
+            if (allLayerBtn) allLayerBtn.click();
+        }
         const panBtn = section && section.querySelector('button[data-organism-control="pan-mode"]');
         if (panBtn) panBtn.click();
         const panAfterToggle = panBtn ? panBtn.getAttribute('aria-pressed') : null;
@@ -715,6 +724,7 @@ extension EditorHostTests {
             langPills,
             atlasLayers,
             atlasLabels,
+            securityHeading,
             hasNavHud,
             panAfterToggle,
             peelAfterToggle,
@@ -757,7 +767,8 @@ extension EditorHostTests {
         XCTAssertGreaterThanOrEqual(report["langPills"] as? Int ?? 0, 2, "Language precision pills rendered: \(jsonText)")
         XCTAssertGreaterThanOrEqual(report["atlasLayers"] as? Int ?? 0, 7, "Engineering layer buttons rendered: \(jsonText)")
         let atlasLabels = (report["atlasLabels"] as? [String]) ?? []
-        XCTAssertTrue(atlasLabels.contains("Interface") && atlasLabels.contains("Transport") && atlasLabels.contains("Data"), "Engineering layer labels present: \(atlasLabels)")
+        XCTAssertTrue(atlasLabels.contains("Interface") && atlasLabels.contains("Transport") && atlasLabels.contains("Data") && atlasLabels.contains("Security"), "Engineering & Security layer labels present: \(atlasLabels)")
+        XCTAssertEqual(report["securityHeading"] as? String, "Security & Trust Boundaries", "Security layer renders Security Inspector overview: \(jsonText)")
         XCTAssertFalse(atlasLabels.contains("Circulatory") || atlasLabels.contains("Lymphatic") || atlasLabels.contains("Nutrient") || atlasLabels.contains("Skeleton"), "Biological layer jargon removed: \(atlasLabels)")
         XCTAssertEqual(report["hasNavHud"] as? Bool, true, "Pan/orbit/zoom navigation HUD rendered: \(jsonText)")
         XCTAssertEqual(report["panAfterToggle"] as? String, "true", "Move/Pan mode toggle updated aria-pressed: \(jsonText)")

@@ -602,6 +602,29 @@ html[data-theme="light"] .organism-label.is-channel-mid {
     background: rgba(248, 253, 255, 0.95);
     box-shadow: 0 3px 10px rgba(15, 50, 65, 0.16);
 }
+.organism-label.is-security {
+    font: 700 calc(10px * var(--ui-scale, 1)) var(--font-mono);
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(6, 20, 32, 0.92);
+}
+.organism-label.is-sec-protected { color: #6ef7bd; }
+.organism-label.is-sec-partial { color: #ffd166; }
+.organism-label.is-sec-exposed { color: #ff8fa3; }
+html[data-theme="light"] .organism-label.is-security {
+    background: rgba(248, 253, 255, 0.96);
+}
+html[data-theme="light"] .organism-label.is-sec-protected { color: #087a4b; }
+html[data-theme="light"] .organism-label.is-sec-partial { color: #9e6500; }
+html[data-theme="light"] .organism-label.is-sec-exposed { color: #b01d48; }
+.organism-sec-gap-line {
+    font-size: calc(10.5px * var(--ui-scale, 1));
+    color: #ff9ab5;
+    line-height: 1.38;
+}
+html[data-theme="light"] .organism-sec-gap-line {
+    color: #a61c42;
+}
 html[data-theme="light"] .organism-label {
     color: #0f2c36;
     background: rgba(248, 253, 254, 0.86);

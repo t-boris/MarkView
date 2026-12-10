@@ -390,8 +390,47 @@
         { id: 'data', label: 'Data', colorDark: '#f5a623', colorLight: '#c27a08' },
         { id: 'runtime', label: 'Runtime', colorDark: '#2ee89a', colorLight: '#0f995f' },
         { id: 'foundation', label: 'Foundation', colorDark: '#9fb8d4', colorLight: '#577394' },
-        { id: 'external', label: 'External I/O', colorDark: '#7ae8ff', colorLight: '#0c789c' }
+        { id: 'external', label: 'External I/O', colorDark: '#7ae8ff', colorLight: '#0c789c' },
+        { id: 'security', label: 'Security', colorDark: '#2ee89a', colorLight: '#0b8a57' }
     ];
+
+    /**
+     * Security control categories & boundary protection statuses (DEC-019).
+     * @type {Record<string, { id: string, label: string, icon: string, colorDark: string, colorLight: string }>}
+     */
+    const SECURITY_CATEGORY_META = {
+        authAccess: { id: 'authAccess', label: 'Auth & Access', icon: '🔑', colorDark: '#38e8d8', colorLight: '#0b8f82' },
+        perimeterIsolation: { id: 'perimeterIsolation', label: 'Perimeter & Isolation', icon: '🛡', colorDark: '#2ee89a', colorLight: '#0b8a57' },
+        inputValidation: { id: 'inputValidation', label: 'Input & Contract Guards', icon: '✓', colorDark: '#8b7cff', colorLight: '#5a48d6' },
+        secretsCrypto: { id: 'secretsCrypto', label: 'Secrets & Crypto', icon: '🔒', colorDark: '#f5b856', colorLight: '#b56d0b' },
+        executionEgress: { id: 'executionEgress', label: 'Execution & Egress Guards', icon: '⊘', colorDark: '#7ae8ff', colorLight: '#0c789c' }
+    };
+
+    /**
+     * @type {Record<string, { id: string, label: string, icon: string, colorDark: string, colorLight: string }>}
+     */
+    const SECURITY_STATUS_META = {
+        protected: { id: 'protected', label: 'Protected', icon: '🛡', colorDark: '#2ee89a', colorLight: '#0b8a57' },
+        partial: { id: 'partial', label: 'Partial', icon: '⚠', colorDark: '#f5b856', colorLight: '#b56d0b' },
+        exposed: { id: 'exposed', label: 'Exposed', icon: '⊘', colorDark: '#ff4d6d', colorLight: '#c81d46' }
+    };
+
+    /**
+     * Gather security controls implemented by a module and any external boundary assessments touching it (DEC-019).
+     * @param {any} model
+     * @param {string|null|undefined} moduleId
+     */
+    function securityControlsForModule(model, moduleId) {
+        const sec = model && model.anatomy && model.anatomy.security;
+        if (!sec || !moduleId) return { controls: [], assessments: [] };
+        const controls = (sec.controls || []).filter(function (c) {
+            return (c.moduleIds || []).indexOf(moduleId) >= 0;
+        });
+        const assessments = (sec.boundaryAssessments || []).filter(function (a) {
+            return (a.connectedModuleIds || []).indexOf(moduleId) >= 0;
+        });
+        return { controls: controls, assessments: assessments };
+    }
 
     const SHELL_MODES = [
         { id: 'shell', label: 'Shell', title: 'Show full system with outer shell and translucent membranes' },
@@ -2177,6 +2216,47 @@
             };
         }
 
+        if (layer === 'security') {
+            const sec = anatomy && anatomy.security;
+            const guardedSet = new Set((sec && sec.guardedModuleIds) || []);
+            const exposedSet = new Set((sec && sec.exposedModuleIds) || []);
+            /** @type {Set<string>} */ const boundaryConnected = new Set();
+            exchanges.forEach(function (ex) {
+                exchangeActive[ex.id] = true;
+                exchangeEmphasis[ex.id] = 1.0;
+                (ex.connectedModuleIds || []).forEach(function (mid) { boundaryConnected.add(mid); });
+            });
+            modules.forEach(function (m) {
+                if (guardedSet.has(m.id) || exposedSet.has(m.id)) {
+                    moduleActive[m.id] = true;
+                    moduleEmphasis[m.id] = 1.0;
+                } else if (boundaryConnected.has(m.id)) {
+                    moduleActive[m.id] = true;
+                    moduleEmphasis[m.id] = 0.80;
+                } else {
+                    moduleActive[m.id] = false;
+                    moduleEmphasis[m.id] = 0.14;
+                }
+            });
+            vessels.forEach(function (v) {
+                const touchesSec = Boolean(moduleActive[v.sourceModuleId] || moduleActive[v.targetModuleId]);
+                vesselActive[v.id] = touchesSec;
+                vesselEmphasis[v.id] = touchesSec ? 0.72 : 0.08;
+            });
+            return {
+                activeLayer: 'security',
+                isFiltered: true,
+                moduleEmphasis: moduleEmphasis,
+                moduleActive: moduleActive,
+                vesselEmphasis: vesselEmphasis,
+                vesselActive: vesselActive,
+                exchangeEmphasis: exchangeEmphasis,
+                exchangeActive: exchangeActive,
+                spineEmphasis: 0.22,
+                dermisEmphasis: 0.92
+            };
+        }
+
         /** @type {Record<string, { systems: string[], protocols: string[], peerKinds: string[], includeConnectedOrgans: boolean, includeSkeletalNeighbors: boolean }>} */
         const rules = {
             nervous: {
@@ -2580,6 +2660,30 @@
                     colorLight: psL.color,
                     score: s,
                     item: ex
+                });
+            }
+        });
+
+        // 2b. Security controls (DEC-019)
+        ((model.anatomy && model.anatomy.security && model.anatomy.security.controls) || []).forEach(function (ctrl) {
+            const meta = SECURITY_CATEGORY_META[ctrl.category] || SECURITY_CATEGORY_META.perimeterIsolation;
+            const s = Math.max(
+                matchScore(ctrl.title, 88),
+                matchScore(ctrl.threatMitigated, 80),
+                matchScore(meta.label, 72),
+                matchScore('security', 68)
+            );
+            if (s > 0) {
+                hits.push({
+                    kind: 'securityControl',
+                    id: ctrl.id,
+                    title: meta.icon + ' ' + ctrl.title,
+                    subtitle: ctrl.threatMitigated,
+                    badge: 'Security',
+                    colorDark: meta.colorDark,
+                    colorLight: meta.colorLight,
+                    score: s,
+                    item: ctrl
                 });
             }
         });
@@ -3500,6 +3604,9 @@
         PROTOCOL_STYLES: PROTOCOL_STYLES,
         PEER_KIND_META: PEER_KIND_META,
         ATLAS_LAYERS: ATLAS_LAYERS,
+        SECURITY_CATEGORY_META: SECURITY_CATEGORY_META,
+        SECURITY_STATUS_META: SECURITY_STATUS_META,
+        securityControlsForModule: securityControlsForModule,
         SHELL_MODES: SHELL_MODES,
         expandInteriorTransform: expandInteriorTransform,
         zoneDisplayLabel: zoneDisplayLabel,

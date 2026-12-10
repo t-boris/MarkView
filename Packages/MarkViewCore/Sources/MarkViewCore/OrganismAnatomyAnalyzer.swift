@@ -356,13 +356,17 @@ public enum OrganismAnatomyAnalyzer {
             modules: model.modules, files: model.files, organs: organs, channels: channels,
             moduleCodeHints: moduleCodeHints, excludedCount: excludedCount, excludedSummary: excludedSummary
         )
+        let security = OrganismSecurityAnalyzer.analyze(
+            model: model, files: normalizedFiles, externalExchanges: externalExchanges
+        )
 
         var enrichedModel = model
         enrichedModel.moduleVessels = allVessels
         enrichedModel.anatomy = OrganismAnatomy(
             profile: profile, organs: organs, channels: channels, vitalFlows: vitalFlows,
             spineAxis: [], bodyBounds: OrganismBodyEnvelope(center: .zero, radii: OrganismVec3(x: 12, y: 16, z: 10)),
-            externalExchanges: externalExchanges
+            externalExchanges: externalExchanges,
+            security: security
         )
         return enrichedModel
     }

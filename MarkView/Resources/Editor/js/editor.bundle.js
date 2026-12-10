@@ -12323,8 +12323,32 @@ window.MVPanels = {
     { id: "data", label: "Data", colorDark: "#f5a623", colorLight: "#c27a08" },
     { id: "runtime", label: "Runtime", colorDark: "#2ee89a", colorLight: "#0f995f" },
     { id: "foundation", label: "Foundation", colorDark: "#9fb8d4", colorLight: "#577394" },
-    { id: "external", label: "External I/O", colorDark: "#7ae8ff", colorLight: "#0c789c" }
+    { id: "external", label: "External I/O", colorDark: "#7ae8ff", colorLight: "#0c789c" },
+    { id: "security", label: "Security", colorDark: "#2ee89a", colorLight: "#0b8a57" }
   ];
+  const SECURITY_CATEGORY_META = {
+    authAccess: { id: "authAccess", label: "Auth & Access", icon: "\u{1F511}", colorDark: "#38e8d8", colorLight: "#0b8f82" },
+    perimeterIsolation: { id: "perimeterIsolation", label: "Perimeter & Isolation", icon: "\u{1F6E1}", colorDark: "#2ee89a", colorLight: "#0b8a57" },
+    inputValidation: { id: "inputValidation", label: "Input & Contract Guards", icon: "\u2713", colorDark: "#8b7cff", colorLight: "#5a48d6" },
+    secretsCrypto: { id: "secretsCrypto", label: "Secrets & Crypto", icon: "\u{1F512}", colorDark: "#f5b856", colorLight: "#b56d0b" },
+    executionEgress: { id: "executionEgress", label: "Execution & Egress Guards", icon: "\u2298", colorDark: "#7ae8ff", colorLight: "#0c789c" }
+  };
+  const SECURITY_STATUS_META = {
+    protected: { id: "protected", label: "Protected", icon: "\u{1F6E1}", colorDark: "#2ee89a", colorLight: "#0b8a57" },
+    partial: { id: "partial", label: "Partial", icon: "\u26A0", colorDark: "#f5b856", colorLight: "#b56d0b" },
+    exposed: { id: "exposed", label: "Exposed", icon: "\u2298", colorDark: "#ff4d6d", colorLight: "#c81d46" }
+  };
+  function securityControlsForModule(model, moduleId) {
+    const sec = model && model.anatomy && model.anatomy.security;
+    if (!sec || !moduleId) return { controls: [], assessments: [] };
+    const controls = (sec.controls || []).filter(function(c) {
+      return (c.moduleIds || []).indexOf(moduleId) >= 0;
+    });
+    const assessments = (sec.boundaryAssessments || []).filter(function(a) {
+      return (a.connectedModuleIds || []).indexOf(moduleId) >= 0;
+    });
+    return { controls, assessments };
+  }
   const SHELL_MODES = [
     { id: "shell", label: "Shell", title: "Show full system with outer shell and translucent membranes" },
     { id: "peel", label: "Peel", title: "Peel off outer shell and selected module membrane while keeping surroundings" },
@@ -13791,6 +13815,48 @@ window.MVPanels = {
         dermisEmphasis: 1
       };
     }
+    if (layer === "security") {
+      const sec = anatomy && anatomy.security;
+      const guardedSet = new Set(sec && sec.guardedModuleIds || []);
+      const exposedSet = new Set(sec && sec.exposedModuleIds || []);
+      const boundaryConnected = /* @__PURE__ */ new Set();
+      exchanges.forEach(function(ex) {
+        exchangeActive[ex.id] = true;
+        exchangeEmphasis[ex.id] = 1;
+        (ex.connectedModuleIds || []).forEach(function(mid) {
+          boundaryConnected.add(mid);
+        });
+      });
+      modules.forEach(function(m) {
+        if (guardedSet.has(m.id) || exposedSet.has(m.id)) {
+          moduleActive[m.id] = true;
+          moduleEmphasis[m.id] = 1;
+        } else if (boundaryConnected.has(m.id)) {
+          moduleActive[m.id] = true;
+          moduleEmphasis[m.id] = 0.8;
+        } else {
+          moduleActive[m.id] = false;
+          moduleEmphasis[m.id] = 0.14;
+        }
+      });
+      vessels.forEach(function(v) {
+        const touchesSec = Boolean(moduleActive[v.sourceModuleId] || moduleActive[v.targetModuleId]);
+        vesselActive[v.id] = touchesSec;
+        vesselEmphasis[v.id] = touchesSec ? 0.72 : 0.08;
+      });
+      return {
+        activeLayer: "security",
+        isFiltered: true,
+        moduleEmphasis,
+        moduleActive,
+        vesselEmphasis,
+        vesselActive,
+        exchangeEmphasis,
+        exchangeActive,
+        spineEmphasis: 0.22,
+        dermisEmphasis: 0.92
+      };
+    }
     const rules = {
       nervous: {
         systems: ["nervous", "sensory"],
@@ -14172,6 +14238,28 @@ window.MVPanels = {
           colorLight: psL.color,
           score: s,
           item: ex
+        });
+      }
+    });
+    (model.anatomy && model.anatomy.security && model.anatomy.security.controls || []).forEach(function(ctrl) {
+      const meta = SECURITY_CATEGORY_META[ctrl.category] || SECURITY_CATEGORY_META.perimeterIsolation;
+      const s = Math.max(
+        matchScore(ctrl.title, 88),
+        matchScore(ctrl.threatMitigated, 80),
+        matchScore(meta.label, 72),
+        matchScore("security", 68)
+      );
+      if (s > 0) {
+        hits.push({
+          kind: "securityControl",
+          id: ctrl.id,
+          title: meta.icon + " " + ctrl.title,
+          subtitle: ctrl.threatMitigated,
+          badge: "Security",
+          colorDark: meta.colorDark,
+          colorLight: meta.colorLight,
+          score: s,
+          item: ctrl
         });
       }
     });
@@ -14984,6 +15072,9 @@ window.MVPanels = {
     PROTOCOL_STYLES,
     PEER_KIND_META,
     ATLAS_LAYERS,
+    SECURITY_CATEGORY_META,
+    SECURITY_STATUS_META,
+    securityControlsForModule,
     SHELL_MODES,
     expandInteriorTransform,
     zoneDisplayLabel,
@@ -15918,6 +16009,8 @@ window.MVPanels = {
       },
       focusExternalExchange: function() {
       },
+      focusSecurityBoundary: function() {
+      },
       focusFile: function() {
       },
       focusVessel: function() {
@@ -16025,9 +16118,11 @@ window.MVPanels = {
     const externalGroup = new THREE.Group();
     const fileVesselGroup = new THREE.Group();
     const organGroup = new THREE.Group();
+    const securityGroup = new THREE.Group();
     const packetGroup = new THREE.Group();
     const overlayGroup = new THREE.Group();
-    worldGroup.add(bodyGroup, vesselGroup, externalGroup, fileVesselGroup, organGroup, packetGroup, overlayGroup);
+    securityGroup.visible = false;
+    worldGroup.add(bodyGroup, vesselGroup, externalGroup, fileVesselGroup, organGroup, securityGroup, packetGroup, overlayGroup);
     scene.add(worldGroup);
     const sharedCellGeom = createOrganicGeometry(THREE, 17, 2, 0.1, 1.22);
     const sharedCellMembraneGeom = createOrganicGeometry(THREE, 23, 2, 0.07, 1.2);
@@ -16235,6 +16330,9 @@ window.MVPanels = {
     const fileVesselObjects = /* @__PURE__ */ new Map();
     const exchangeObjects = /* @__PURE__ */ new Map();
     const externalPickables = [];
+    const securityPickables = [];
+    const securityGateObjects = /* @__PURE__ */ new Map();
+    const securityHaloMeshes = /* @__PURE__ */ new Map();
     const fallbackCurves = /* @__PURE__ */ new Map();
     const overlayPickables = [];
     const labelPool = [];
@@ -16287,7 +16385,20 @@ window.MVPanels = {
       });
       refreshVesselTheme();
       refreshExternalTheme();
+      refreshSecurityTheme();
       rebuildOverlay();
+    }
+    function refreshSecurityTheme() {
+      const dark = isDarkTheme();
+      securityGateObjects.forEach(function(entry) {
+        const meta = M.SECURITY_STATUS_META[entry.status] || M.SECURITY_STATUS_META.partial;
+        const col = dark ? meta.colorDark : meta.colorLight;
+        if (entry.ringMesh && entry.ringMesh.material) entry.ringMesh.material.color.set(col);
+        if (entry.coreMesh && entry.coreMesh.material) entry.coreMesh.material.color.set(col);
+      });
+      securityHaloMeshes.forEach(function(mesh) {
+        if (mesh && mesh.material) mesh.material.color.set(dark ? "#2ee89a" : "#0b8a57");
+      });
     }
     function refreshVesselTheme() {
       const dark = isDarkTheme();
@@ -16419,6 +16530,24 @@ window.MVPanels = {
           entry.mesh.scale.setScalar(entry.tf.radius);
         }
       });
+      const selSecBoundary = selection && selection.kind === "securityBoundary" ? selection.id : null;
+      const selSecCtrl = selection && selection.kind === "securityControl" ? selection.item : null;
+      const secActive = !activeInside && (activeLayer === "security" || Boolean(selSecBoundary) || Boolean(selSecCtrl));
+      securityGroup.visible = secActive;
+      if (secActive) {
+        const ctrlMods = selSecCtrl ? new Set(selSecCtrl.moduleIds || []) : null;
+        const ctrlExs = selSecCtrl ? new Set(selSecCtrl.protectedExchangeIds || []) : null;
+        securityGateObjects.forEach(function(entry, exId) {
+          const emph = selSecBoundary ? selSecBoundary === exId ? 1 : 0.28 : ctrlExs ? ctrlExs.has(exId) ? 1 : 0.22 : 0.96;
+          if (entry.ringMesh && entry.ringMesh.material) entry.ringMesh.material.opacity = emph;
+          if (entry.coreMesh && entry.coreMesh.material) entry.coreMesh.material.opacity = Math.max(0.1, emph * 0.34);
+        });
+        securityHaloMeshes.forEach(function(mesh, modId) {
+          const activeHalo = !ctrlMods || ctrlMods.has(modId);
+          mesh.visible = activeHalo;
+          if (mesh.material) mesh.material.opacity = ctrlMods ? 0.56 : 0.32;
+        });
+      }
     }
     function clearGroup(group, keepSharedGeom) {
       while (group.children.length > 0) {
@@ -16895,6 +17024,7 @@ window.MVPanels = {
         }
       });
       buildExternalExchanges(dark, bodyBounds, portEntries);
+      buildSecurityShields(dark);
       const portCount = Math.min(MAX_PORTS, portEntries.length);
       activePortList = portEntries.slice(0, portCount);
       const normVec = new THREE.Vector3();
@@ -16943,6 +17073,85 @@ window.MVPanels = {
       if (valveInstanced.instanceColor) valveInstanced.instanceColor.needsUpdate = true;
       applyLayerEmphasisToStaticMeshes();
       updateLOD(true);
+    }
+    function buildSecurityShields(dark) {
+      clearGroup(securityGroup, false);
+      securityPickables.length = 0;
+      securityGateObjects.clear();
+      securityHaloMeshes.clear();
+      const sec = model && model.anatomy && model.anatomy.security;
+      if (!sec) return;
+      (sec.boundaryAssessments || []).forEach(function(assessment) {
+        const exEntry = exchangeObjects.get(assessment.exchangeId);
+        if (!exEntry) return;
+        const status = assessment.status || "partial";
+        const meta = M.SECURITY_STATUS_META[status] || M.SECURITY_STATUS_META.partial;
+        const colStr = dark ? meta.colorDark : meta.colorLight;
+        let gatePos = new THREE.Vector3(exEntry.pos.x * 0.72, exEntry.pos.y * 0.72, exEntry.pos.z * 0.72);
+        let gateTan = new THREE.Vector3(0, 0, 1);
+        const firstCurveIter = exEntry.curvesByMod.values().next();
+        if (firstCurveIter && firstCurveIter.value) {
+          const curve = firstCurveIter.value;
+          const tGate = exEntry.exchange.direction === "outbound" ? 0.56 : 0.44;
+          curve.getPointAt(tGate, gatePos);
+          curve.getTangentAt(tGate, gateTan).normalize();
+        }
+        const ringGeom = new THREE.TorusGeometry(1.42, 0.14, 6, 6);
+        const ringMat = new THREE.MeshBasicMaterial({
+          color: colStr,
+          transparent: true,
+          opacity: 0.96
+        });
+        const ringMesh = new THREE.Mesh(ringGeom, ringMat);
+        ringMesh.position.copy(gatePos);
+        ringMesh.quaternion.setFromUnitVectors(fwdAxis, gateTan);
+        ringMesh.renderOrder = 6;
+        ringMesh.userData = { hitKind: "securityBoundary", id: assessment.exchangeId, item: assessment };
+        securityGroup.add(ringMesh);
+        securityPickables.push(ringMesh);
+        const coreGeom = new THREE.CylinderGeometry(1.16, 1.16, 0.14, 6);
+        coreGeom.rotateX(Math.PI * 0.5);
+        const coreMat = new THREE.MeshBasicMaterial({
+          color: colStr,
+          transparent: true,
+          opacity: status === "exposed" ? 0.34 : 0.24,
+          side: THREE.DoubleSide,
+          depthWrite: false
+        });
+        const coreMesh = new THREE.Mesh(coreGeom, coreMat);
+        coreMesh.position.copy(gatePos);
+        coreMesh.quaternion.setFromUnitVectors(fwdAxis, gateTan);
+        coreMesh.renderOrder = 5;
+        coreMesh.userData = { hitKind: "securityBoundary", id: assessment.exchangeId, item: assessment };
+        securityGroup.add(coreMesh);
+        securityPickables.push(coreMesh);
+        securityGateObjects.set(assessment.exchangeId, {
+          assessment,
+          pos: { x: gatePos.x, y: gatePos.y, z: gatePos.z },
+          ringMesh,
+          coreMesh,
+          status
+        });
+      });
+      const haloCol = dark ? "#2ee89a" : "#0b8a57";
+      (sec.guardedModuleIds || []).forEach(function(modId) {
+        const modEntry = organMeshes.get(modId);
+        if (!modEntry) return;
+        const haloGeom = new THREE.IcosahedronGeometry(1, 1);
+        const haloMat = new THREE.MeshBasicMaterial({
+          color: haloCol,
+          wireframe: true,
+          transparent: true,
+          opacity: 0.32,
+          depthWrite: false
+        });
+        const haloMesh = new THREE.Mesh(haloGeom, haloMat);
+        haloMesh.position.set(modEntry.tf.position.x, modEntry.tf.position.y, modEntry.tf.position.z);
+        haloMesh.scale.setScalar((modEntry.tf.radius || 2.5) * 1.16);
+        haloMesh.renderOrder = 5;
+        securityGroup.add(haloMesh);
+        securityHaloMeshes.set(modId, haloMesh);
+      });
     }
     function getSelectedModuleId() {
       if (!selection) return null;
@@ -17509,6 +17718,17 @@ window.MVPanels = {
         entry.nodeMesh.scale.setScalar(pulseScale);
         entry.ringMesh.scale.setScalar(1 + exExcite * 0.28 + (isSelEx ? 0.14 : 0));
       });
+      if (securityGroup.visible && !reduced) {
+        securityGateObjects.forEach(function(entry, exId) {
+          const isSelGate = selection && selection.kind === "securityBoundary" && selection.id === exId;
+          const pulse = entry.status === "exposed" ? 1.06 + 0.14 * Math.sin(elapsedSec * 4.2) : isSelGate ? 1.18 : 1;
+          entry.ringMesh.scale.setScalar(pulse);
+          entry.coreMesh.scale.setScalar(pulse);
+        });
+        securityHaloMeshes.forEach(function(halo) {
+          halo.rotation.y = elapsedSec * 0.16;
+        });
+      }
       const singleFlowActive = Boolean(vital && (vital.mode === "singleFlow" || vital.mode === "stimulated"));
       const activeInside = isInsideModeActive();
       const isPeel = shellMode === "peel";
@@ -17609,7 +17829,8 @@ window.MVPanels = {
       }
     }
     function updateProjectedLabels() {
-      if (!labelsVisible && !activeChannelFloatingLabels.length || !model || !(model.modules || []).length) {
+      const hasSecurityBadges = Boolean(securityGroup.visible && securityGateObjects.size);
+      if (!labelsVisible && !activeChannelFloatingLabels.length && !hasSecurityBadges || !model || !(model.modules || []).length) {
         labelLayer.hidden = true;
         return;
       }
@@ -17720,6 +17941,21 @@ window.MVPanels = {
           );
         });
       }
+      if (securityGroup.visible && securityGateObjects.size) {
+        const selGateId = selection && selection.kind === "securityBoundary" ? selection.id : null;
+        securityGateObjects.forEach(function(entry, exId) {
+          const meta = M.SECURITY_STATUS_META[entry.status] || M.SECURITY_STATUS_META.partial;
+          const col = dark ? meta.colorDark : meta.colorLight;
+          const nCtrl = (entry.assessment.controlIds || []).length;
+          const text = entry.status === "exposed" ? meta.icon + " Exposed \xB7 No guard" : meta.icon + " " + meta.label + " \xB7 " + nCtrl + (nCtrl === 1 ? " guard" : " guards");
+          placeLabel(
+            text,
+            { x: entry.pos.x, y: entry.pos.y + 1.55, z: entry.pos.z },
+            "is-security is-sec-" + entry.status + (selGateId === exId ? " is-selected" : ""),
+            col
+          );
+        });
+      }
       for (let i = used; i < labelPool.length; i++) {
         labelPool[i].hidden = true;
       }
@@ -17745,6 +17981,13 @@ window.MVPanels = {
         if (ovHits.length) {
           const u = ovHits[0].object.userData;
           return { kind: u.hitKind, id: u.id, side: u.side || null, item: u.item };
+        }
+      }
+      if (securityGroup.visible && securityPickables.length) {
+        const secHits = raycaster.intersectObjects(securityPickables, false);
+        if (secHits.length) {
+          const su = secHits[0].object.userData;
+          return { kind: "securityBoundary", id: su.id, item: su.item };
         }
       }
       if (externalGroup.visible && externalPickables.length) {
@@ -18033,6 +18276,15 @@ window.MVPanels = {
       const entry = exchangeObjects.get(exchangeId);
       if (entry) easeFocusTo(entry.pos, 4.5);
     }
+    function focusSecurityBoundary(exchangeId) {
+      if (!exchangeId) return;
+      const gate = securityGateObjects.get(exchangeId);
+      if (gate) {
+        easeFocusTo(gate.pos, 4.2);
+        return;
+      }
+      focusExternalExchange(exchangeId);
+    }
     function focusFile(fileId) {
       if (!fileId || !model || !idx) return;
       const file = idx.filesById.get(fileId);
@@ -18177,6 +18429,7 @@ window.MVPanels = {
       focusModule,
       focusInsideModule,
       focusExternalExchange,
+      focusSecurityBoundary,
       focusFile,
       focusVessel,
       setCamera,
@@ -18205,6 +18458,7 @@ window.MVPanels = {
         controls.dispose();
         clearGroup(bodyGroup, false);
         clearGroup(organGroup, false);
+        clearGroup(securityGroup, false);
         clearGroup(vesselGroup, false);
         clearGroup(externalGroup, false);
         clearGroup(fileVesselGroup, false);
@@ -18825,7 +19079,15 @@ window.MVPanels = {
       btn.classList.toggle("on", on);
       btn.setAttribute("aria-pressed", String(on));
     });
+    if (activeLayer === "security") {
+      if (selection && selection.kind !== "securityBoundary" && selection.kind !== "securityControl") {
+        selection = null;
+        if (sceneApi) sceneApi.setSelection(null);
+      }
+      if (inspectorCollapsed) setInspectorCollapsed(false);
+    }
     if (sceneApi) sceneApi.setAtlasLayer(activeLayer);
+    syncInspectorHeader();
     renderInspector();
   }
   function setInteractionMode(mode) {
@@ -18972,7 +19234,7 @@ window.MVPanels = {
       } else if ((hit.kind === "file" || hit.kind === "function") && hit.item && hit.item.moduleId && hit.item.moduleId !== insideModuleId) {
         insideModuleId = hit.item.moduleId;
         switchedInsideTarget = true;
-      } else if (hit.kind === "externalExchange" || hit.kind === "vessel") {
+      } else if (hit.kind === "externalExchange" || hit.kind === "vessel" || hit.kind === "securityBoundary" || hit.kind === "securityControl") {
         shellMode = "shell";
         insideModuleId = null;
         showSoloShell = false;
@@ -18991,6 +19253,7 @@ window.MVPanels = {
           sceneApi.focusInsideModule(hit.id);
         } else if (hit.kind === "module") sceneApi.focusModule(hit.id);
         else if (hit.kind === "externalExchange") sceneApi.focusExternalExchange(hit.id);
+        else if (hit.kind === "securityBoundary" && sceneApi.focusSecurityBoundary) sceneApi.focusSecurityBoundary(hit.id);
         else if (hit.kind === "file" && sceneApi.focusFile) sceneApi.focusFile(hit.id);
         else if (hit.kind === "function" && hit.item && hit.item.fileId && sceneApi.focusFile) sceneApi.focusFile(hit.item.fileId);
         else if (hit.kind === "vessel" && sceneApi.focusVessel) sceneApi.focusVessel(hit.id);
@@ -19993,6 +20256,10 @@ window.MVPanels = {
       renderModuleInspector(selection.item, snapId);
     } else if (selection.kind === "backbone") {
       renderBackboneInspector();
+    } else if (selection.kind === "securityBoundary") {
+      renderSecurityBoundaryInspector(selection.item, snapId);
+    } else if (selection.kind === "securityControl") {
+      renderSecurityControlInspector(selection.item, snapId);
     } else if (selection.kind === "externalExchange") {
       renderExternalExchangeInspector(selection.item, snapId);
     } else if (selection.kind === "file") {
@@ -20019,6 +20286,10 @@ window.MVPanels = {
       return;
     }
     const anatomy = visibleModel.anatomy || null;
+    if (activeLayer === "security" && anatomy && anatomy.security) {
+      renderSecurityOverviewInspector(anatomy.security, currentSnapshotId());
+      return;
+    }
     const profile = anatomy && anatomy.profile || null;
     const organsMap = anatomy && anatomy.organs || {};
     const exchanges = anatomy && anatomy.externalExchanges || [];
@@ -20506,6 +20777,47 @@ window.MVPanels = {
       profileCard.append(pRow);
     }
     inspectorBody.append(profileCard);
+    const modSec = M.securityControlsForModule(visibleModel, mod.id);
+    if (modSec.controls.length || modSec.assessments.some(function(a) {
+      return a.status !== "protected";
+    })) {
+      const secBox = mkSection("\u{1F6E1} Security Controls", modSec.controls.length, true);
+      const list = mkEl("div", "organism-card-list");
+      modSec.assessments.filter(function(a) {
+        return a.status !== "protected";
+      }).forEach(function(a) {
+        const stMeta = M.SECURITY_STATUS_META[a.status] || M.SECURITY_STATUS_META.partial;
+        const col = dark ? stMeta.colorDark : stMeta.colorLight;
+        const warn = mkButton("", function() {
+          selectAndInspect({ kind: "securityBoundary", id: a.exchangeId, item: a }, { focusCamera: true });
+        }, "organism-hotspot-row");
+        warn.style.borderLeftColor = col;
+        const top = mkEl("div", "organism-hit-top");
+        top.append(mkEl("span", "organism-hit-title", stMeta.icon + " " + a.peerName));
+        const b = mkEl("span", "organism-mini-badge", stMeta.label);
+        b.style.borderColor = col;
+        b.style.color = col;
+        top.append(b);
+        warn.append(top);
+        if (a.gapSummary) warn.append(mkEl("div", "organism-hit-sub", a.gapSummary));
+        list.append(warn);
+      });
+      modSec.controls.forEach(function(ctrl) {
+        const cMeta = M.SECURITY_CATEGORY_META[ctrl.category] || M.SECURITY_CATEGORY_META.perimeterIsolation;
+        const col = dark ? cMeta.colorDark : cMeta.colorLight;
+        const btn = mkButton("", function() {
+          selectAndInspect({ kind: "securityControl", id: ctrl.id, item: ctrl }, { focusCamera: false });
+        }, "organism-hotspot-row");
+        btn.style.borderLeftColor = col;
+        const top = mkEl("div", "organism-hit-top");
+        top.append(mkEl("span", "organism-hit-title", cMeta.icon + " " + ctrl.title));
+        top.append(mkEl("span", "organism-mini-badge", (ctrl.evidence || []).length + " sites"));
+        btn.append(top, mkEl("div", "organism-hit-sub", "Mitigates: " + ctrl.threatMitigated));
+        list.append(btn);
+      });
+      secBox.body.append(list);
+      inspectorBody.append(secBox.details);
+    }
     if (metrics.exchanges.length) {
       const sec = mkSection("External I/O Interfaces", metrics.exchanges.length, true);
       const list = mkEl("div", "organism-card-list");
@@ -20909,6 +21221,268 @@ window.MVPanels = {
       openSource(ep.filePath, ep.line || 1, void 0, snapId);
     }, "arch-btn"));
     inspectorBody.append(row);
+  }
+  function renderSecurityOverviewInspector(sec, snapId) {
+    const dark = isDark();
+    const controls = sec.controls || [];
+    const assessments = sec.boundaryAssessments || [];
+    const totalB = Math.max(1, assessments.length);
+    const protPct = Math.round((sec.protectedBoundaryCount || 0) / totalB * 100);
+    const partPct = Math.round((sec.partialBoundaryCount || 0) / totalB * 100);
+    const expPct = Math.max(0, 100 - protPct - partPct);
+    const hero = mkEl("div", "organism-hero-card");
+    hero.style.borderLeftColor = (sec.exposedBoundaryCount || 0) > 0 ? dark ? "#ff4d6d" : "#c81d46" : dark ? "#2ee89a" : "#0b8a57";
+    const head = mkEl("div", "organism-sel-head");
+    head.append(mkEl("span", "organism-kind-pill is-runtime-pill", "\u{1F6E1} Security Architecture"));
+    head.append(mkEl("span", "organism-mini-badge", controls.length + " controls"));
+    hero.append(head);
+    hero.append(mkEl("h4", "", "Security & Trust Boundaries"));
+    hero.append(mkEl("p", "organism-hero-summary", sec.summary || "Static inventory of security barriers protecting external access boundaries."));
+    if (assessments.length) {
+      const bar = mkEl("div", "organism-comp-bar");
+      if ((sec.protectedBoundaryCount || 0) > 0) {
+        const s1 = mkEl("div", "organism-comp-seg");
+        s1.style.width = Math.max(4, protPct) + "%";
+        s1.style.background = dark ? "#2ee89a" : "#0b8a57";
+        bar.append(s1);
+      }
+      if ((sec.partialBoundaryCount || 0) > 0) {
+        const s2 = mkEl("div", "organism-comp-seg");
+        s2.style.width = Math.max(4, partPct) + "%";
+        s2.style.background = dark ? "#f5b856" : "#b56d0b";
+        bar.append(s2);
+      }
+      if ((sec.exposedBoundaryCount || 0) > 0) {
+        const s3 = mkEl("div", "organism-comp-seg");
+        s3.style.width = Math.max(4, expPct) + "%";
+        s3.style.background = dark ? "#ff4d6d" : "#c81d46";
+        bar.append(s3);
+      }
+      hero.append(bar);
+    }
+    inspectorBody.append(hero);
+    inspectorBody.append(kpiGrid([
+      { label: "Controls", value: String(controls.length), sub: (sec.guardedModuleIds || []).length + " modules", color: dark ? "#38e8d8" : "#0b8f82" },
+      { label: "Protected", value: String(sec.protectedBoundaryCount || 0), sub: "boundaries", color: dark ? "#2ee89a" : "#0b8a57" },
+      { label: "Partial", value: String(sec.partialBoundaryCount || 0), sub: "needs layer", color: dark ? "#f5b856" : "#b56d0b" },
+      { label: "Exposed", value: String(sec.exposedBoundaryCount || 0), sub: "no guard", color: dark ? "#ff4d6d" : "#c81d46" }
+    ]));
+    if (assessments.length) {
+      const secB = mkSection("Boundary Shields & Exposure Gaps", assessments.length, true);
+      const list = mkEl("div", "organism-card-list");
+      const ctrlById = /* @__PURE__ */ new Map();
+      controls.forEach(function(c) {
+        ctrlById.set(c.id, c);
+      });
+      assessments.forEach(function(a) {
+        const stMeta = M.SECURITY_STATUS_META[a.status] || M.SECURITY_STATUS_META.partial;
+        const col = dark ? stMeta.colorDark : stMeta.colorLight;
+        const dirGlyph = a.direction === "inbound" ? "\u2198 IN" : a.direction === "outbound" ? "\u2197 OUT" : "\u21C4 I/O";
+        const btn = mkButton("", function() {
+          selectAndInspect({ kind: "securityBoundary", id: a.exchangeId, item: a }, { focusCamera: true });
+        }, "organism-io-card");
+        btn.style.borderLeftColor = col;
+        const top = mkEl("div", "organism-hit-top");
+        top.append(mkEl("span", "organism-hit-title", stMeta.icon + " " + a.peerName));
+        const badge = mkEl("span", "organism-mini-badge", stMeta.label + " \xB7 " + dirGlyph);
+        badge.style.borderColor = col;
+        badge.style.color = col;
+        top.append(badge);
+        btn.append(top);
+        const guardNames = (a.controlIds || []).map(function(cid) {
+          const c = ctrlById.get(cid);
+          return c ? c.title : cid;
+        });
+        if (guardNames.length) {
+          btn.append(mkEl("div", "organism-hit-sub", "Guards: " + guardNames.join(", ")));
+        }
+        if (a.gapSummary) {
+          btn.append(mkEl("div", "organism-sec-gap-line", a.gapSummary));
+        }
+        list.append(btn);
+      });
+      secB.body.append(list);
+      inspectorBody.append(secB.details);
+    }
+    if (controls.length) {
+      const secC = mkSection("Detected Security Controls", controls.length, true);
+      const list = mkEl("div", "organism-card-list");
+      controls.forEach(function(ctrl) {
+        const cMeta = M.SECURITY_CATEGORY_META[ctrl.category] || M.SECURITY_CATEGORY_META.perimeterIsolation;
+        const col = dark ? cMeta.colorDark : cMeta.colorLight;
+        const btn = mkButton("", function() {
+          selectAndInspect({ kind: "securityControl", id: ctrl.id, item: ctrl }, { focusCamera: false });
+        }, "organism-hotspot-row");
+        btn.style.borderLeftColor = col;
+        const top = mkEl("div", "organism-hit-top");
+        top.append(mkEl("span", "organism-hit-title", cMeta.icon + " " + ctrl.title));
+        const b = mkEl("span", "organism-mini-badge", cMeta.label);
+        b.style.borderColor = col;
+        b.style.color = col;
+        top.append(b);
+        btn.append(top);
+        btn.append(mkEl("div", "organism-hit-sub", "Mitigates: " + ctrl.threatMitigated));
+        const foot = mkEl(
+          "div",
+          "organism-hit-sub",
+          (ctrl.moduleIds || []).length + " modules \xB7 " + (ctrl.evidence || []).length + " code sites"
+        );
+        btn.append(foot);
+        list.append(btn);
+      });
+      secC.body.append(list);
+      inspectorBody.append(secC.details);
+    } else {
+      inspectorBody.append(mkEl(
+        "p",
+        "arch-muted organism-tip",
+        "No standard security guards (CSP, auth middleware, sanitization, path containment, or secret storage) were detected statically in production files."
+      ));
+    }
+    void snapId;
+  }
+  function renderSecurityBoundaryInspector(assessment, snapId) {
+    if (!assessment || !visibleModel || !visibleIdx) return;
+    const dark = isDark();
+    const sec = visibleModel.anatomy && visibleModel.anatomy.security;
+    const stMeta = M.SECURITY_STATUS_META[assessment.status] || M.SECURITY_STATUS_META.partial;
+    const col = dark ? stMeta.colorDark : stMeta.colorLight;
+    const hero = mkEl("div", "organism-hero-card");
+    hero.style.borderLeftColor = col;
+    const head = mkEl("div", "organism-sel-head");
+    const pill = mkEl("span", "organism-kind-pill", stMeta.icon + " Boundary Shield \xB7 " + stMeta.label);
+    pill.style.borderColor = col;
+    pill.style.color = col;
+    head.append(pill);
+    hero.append(head);
+    hero.append(mkEl("h4", "", assessment.peerName));
+    if (assessment.gapSummary) {
+      hero.append(mkEl("p", "organism-sec-gap-line", assessment.gapSummary));
+    } else {
+      hero.append(mkEl("p", "organism-hero-summary", "This external boundary is guarded by concrete security controls verified in source code."));
+    }
+    inspectorBody.append(hero);
+    const actions = mkEl("div", "organism-action-row");
+    actions.append(mkButton("\u2316 Center Shield", function() {
+      if (sceneApi && sceneApi.focusSecurityBoundary) sceneApi.focusSecurityBoundary(assessment.exchangeId);
+    }, "arch-btn organism-primary-btn"));
+    const matchingEx = (visibleModel.anatomy && visibleModel.anatomy.externalExchanges || []).find(function(e) {
+      return e.id === assessment.exchangeId;
+    });
+    if (matchingEx) {
+      actions.append(mkButton("Inspect External I/O", function() {
+        selectAndInspect({ kind: "externalExchange", id: matchingEx.id, item: matchingEx }, { focusCamera: true });
+      }, "arch-btn"));
+    }
+    actions.append(mkButton("\u2190 All Security", function() {
+      selection = null;
+      setAtlasLayer("security");
+    }, "arch-btn"));
+    inspectorBody.append(actions);
+    const ctrlMap = /* @__PURE__ */ new Map();
+    (sec && sec.controls || []).forEach(function(c) {
+      ctrlMap.set(c.id, c);
+    });
+    const activeControls = (assessment.controlIds || []).map(function(id) {
+      return ctrlMap.get(id);
+    }).filter(Boolean);
+    if (activeControls.length) {
+      const secCtrl = mkSection("Active Guards on This Boundary", activeControls.length, true);
+      activeControls.forEach(function(ctrl) {
+        const cMeta = M.SECURITY_CATEGORY_META[ctrl.category] || M.SECURITY_CATEGORY_META.perimeterIsolation;
+        const cCol = dark ? cMeta.colorDark : cMeta.colorLight;
+        const card = mkEl("div", "organism-evidence-card");
+        card.style.borderLeft = "3px solid " + cCol;
+        const top = mkEl("div", "organism-hit-top");
+        top.append(mkButton(cMeta.icon + " " + ctrl.title, function() {
+          selectAndInspect({ kind: "securityControl", id: ctrl.id, item: ctrl }, { focusCamera: false });
+        }, "arch-link organism-file-name"));
+        top.append(mkEl("span", "organism-mini-badge", cMeta.label));
+        card.append(top, mkEl("div", "organism-hit-sub", "Blocks: " + ctrl.threatMitigated));
+        const firstEv = ctrl.evidence && ctrl.evidence[0];
+        if (firstEv) {
+          card.append(mkButton(firstEv.filePath + ":" + (firstEv.line || 1), function() {
+            openSource(firstEv.filePath, firstEv.line || 1, void 0, snapId);
+          }, "arch-link organism-evidence-link"));
+        }
+        secCtrl.body.append(card);
+      });
+      inspectorBody.append(secCtrl.details);
+    }
+    const connectedIds = assessment.connectedModuleIds || [];
+    if (connectedIds.length) {
+      const secM = mkSection("Connected Modules at Boundary", connectedIds.length, true);
+      const list = mkEl("div", "organism-card-list");
+      connectedIds.forEach(function(mid) {
+        const mod = visibleIdx.modulesById.get(mid);
+        if (!mod) return;
+        const btn = mkButton("", function() {
+          selectAndInspect({ kind: "module", id: mod.id, item: mod }, { focusCamera: true });
+        }, "organism-hotspot-row");
+        btn.append(mkEl("span", "organism-hit-title", mod.name), mkEl("div", "organism-hit-sub", mod.modulePath || mod.id));
+        list.append(btn);
+      });
+      secM.body.append(list);
+      inspectorBody.append(secM.details);
+    }
+  }
+  function renderSecurityControlInspector(ctrl, snapId) {
+    if (!ctrl || !visibleModel || !visibleIdx) return;
+    const dark = isDark();
+    const cMeta = M.SECURITY_CATEGORY_META[ctrl.category] || M.SECURITY_CATEGORY_META.perimeterIsolation;
+    const col = dark ? cMeta.colorDark : cMeta.colorLight;
+    const hero = mkEl("div", "organism-hero-card");
+    hero.style.borderLeftColor = col;
+    const head = mkEl("div", "organism-sel-head");
+    const pill = mkEl("span", "organism-kind-pill", cMeta.icon + " " + cMeta.label);
+    pill.style.borderColor = col;
+    pill.style.color = col;
+    head.append(pill);
+    hero.append(head);
+    hero.append(mkEl("h4", "", ctrl.title));
+    hero.append(mkEl("p", "organism-hero-summary", ctrl.summary || ""));
+    inspectorBody.append(hero);
+    const threatBox = mkEl("div", "organism-format-box");
+    threatBox.style.borderColor = col;
+    threatBox.append(mkEl("span", "organism-format-label", "Threat Mitigated"));
+    threatBox.append(mkEl("div", "organism-format-value", ctrl.threatMitigated || "External access protection"));
+    inspectorBody.append(threatBox);
+    const actions = mkEl("div", "organism-action-row");
+    actions.append(mkButton("\u2190 Security Overview", function() {
+      selection = null;
+      setAtlasLayer("security");
+    }, "arch-btn"));
+    inspectorBody.append(actions);
+    const modIds = ctrl.moduleIds || [];
+    if (modIds.length) {
+      const secM = mkSection("Enforcing Modules", modIds.length, true);
+      const list = mkEl("div", "organism-card-list");
+      modIds.forEach(function(mid) {
+        const mod = visibleIdx.modulesById.get(mid);
+        if (!mod) return;
+        const btn = mkButton("", function() {
+          selectAndInspect({ kind: "module", id: mod.id, item: mod }, { focusCamera: true });
+        }, "organism-hotspot-row");
+        btn.style.borderLeftColor = col;
+        btn.append(mkEl("span", "organism-hit-title", mod.name), mkEl("div", "organism-hit-sub", mod.modulePath || mod.id));
+        list.append(btn);
+      });
+      secM.body.append(list);
+      inspectorBody.append(secM.details);
+    }
+    const evidence = ctrl.evidence || [];
+    if (evidence.length) {
+      const secE = mkSection("Source Code Evidence", evidence.length, true);
+      evidence.forEach(function(ev) {
+        const card = mkEl("div", "organism-evidence-card");
+        card.append(mkButton((ev.filePath || "") + ":" + (ev.line || 1), function() {
+          openSource(ev.filePath, ev.line || 1, void 0, snapId);
+        }, "arch-link organism-evidence-link"));
+        if (ev.snippet) card.append(mkEl("code", "organism-snippet", ev.snippet));
+        secE.body.append(card);
+      });
+      inspectorBody.append(secE.details);
+    }
   }
   function renderBackboneInspector() {
     if (!visibleModel || !visibleIdx) return;

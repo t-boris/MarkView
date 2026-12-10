@@ -1028,6 +1028,7 @@
             focusModule: function () {},
             focusInsideModule: function () {},
             focusExternalExchange: function () {},
+            focusSecurityBoundary: function () {},
             focusFile: function () {},
             focusVessel: function () {},
             setCamera: function () {},
@@ -1141,9 +1142,11 @@
         const externalGroup = new THREE.Group();
         const fileVesselGroup = new THREE.Group();
         const organGroup = new THREE.Group();
+        const securityGroup = new THREE.Group();
         const packetGroup = new THREE.Group();
         const overlayGroup = new THREE.Group();
-        worldGroup.add(bodyGroup, vesselGroup, externalGroup, fileVesselGroup, organGroup, packetGroup, overlayGroup);
+        securityGroup.visible = false;
+        worldGroup.add(bodyGroup, vesselGroup, externalGroup, fileVesselGroup, organGroup, securityGroup, packetGroup, overlayGroup);
         scene.add(worldGroup);
 
         // Shared organic & protocol templates for instanced layers (zero per-frame geometry allocation!)
@@ -1374,6 +1377,12 @@
         const exchangeObjects = new Map();
         /** @type {any[]} */
         const externalPickables = [];
+        /** @type {any[]} */
+        const securityPickables = [];
+        /** @type {Map<string, { assessment: any, pos: { x: number, y: number, z: number }, ringMesh: any, coreMesh: any, status: string }>} */
+        const securityGateObjects = new Map();
+        /** @type {Map<string, any>} */
+        const securityHaloMeshes = new Map();
         /** @type {Map<string, any>} */
         const fallbackCurves = new Map();
         /** @type {any[]} */
@@ -1434,7 +1443,21 @@
             });
             refreshVesselTheme();
             refreshExternalTheme();
+            refreshSecurityTheme();
             rebuildOverlay();
+        }
+
+        function refreshSecurityTheme() {
+            const dark = isDarkTheme();
+            securityGateObjects.forEach(function (entry) {
+                const meta = M.SECURITY_STATUS_META[entry.status] || M.SECURITY_STATUS_META.partial;
+                const col = dark ? meta.colorDark : meta.colorLight;
+                if (entry.ringMesh && entry.ringMesh.material) entry.ringMesh.material.color.set(col);
+                if (entry.coreMesh && entry.coreMesh.material) entry.coreMesh.material.color.set(col);
+            });
+            securityHaloMeshes.forEach(function (mesh) {
+                if (mesh && mesh.material) mesh.material.color.set(dark ? '#2ee89a' : '#0b8a57');
+            });
         }
 
         function refreshVesselTheme() {
@@ -1579,6 +1602,28 @@
                     entry.mesh.scale.setScalar(entry.tf.radius);
                 }
             });
+
+            // DEC-019: Show 3D Security Shields & Guarded Halos when Security layer or a security item is active
+            const selSecBoundary = selection && selection.kind === 'securityBoundary' ? selection.id : null;
+            const selSecCtrl = selection && selection.kind === 'securityControl' ? selection.item : null;
+            const secActive = !activeInside && (activeLayer === 'security' || Boolean(selSecBoundary) || Boolean(selSecCtrl));
+            securityGroup.visible = secActive;
+            if (secActive) {
+                const ctrlMods = selSecCtrl ? new Set(selSecCtrl.moduleIds || []) : null;
+                const ctrlExs = selSecCtrl ? new Set(selSecCtrl.protectedExchangeIds || []) : null;
+                securityGateObjects.forEach(function (entry, exId) {
+                    const emph = selSecBoundary
+                        ? (selSecBoundary === exId ? 1.0 : 0.28)
+                        : (ctrlExs ? (ctrlExs.has(exId) ? 1.0 : 0.22) : 0.96);
+                    if (entry.ringMesh && entry.ringMesh.material) entry.ringMesh.material.opacity = emph;
+                    if (entry.coreMesh && entry.coreMesh.material) entry.coreMesh.material.opacity = Math.max(0.10, emph * 0.34);
+                });
+                securityHaloMeshes.forEach(function (mesh, modId) {
+                    const activeHalo = !ctrlMods || ctrlMods.has(modId);
+                    mesh.visible = activeHalo;
+                    if (mesh.material) mesh.material.opacity = ctrlMods ? 0.56 : 0.32;
+                });
+            }
         }
 
         /**
@@ -2133,6 +2178,9 @@
             // 4. External Environment World Nodes (outside the body dermis!)
             buildExternalExchanges(dark, bodyBounds, portEntries);
 
+            // 5. Security Boundary Shields & Guarded Module Halos (DEC-019)
+            buildSecurityShields(dark);
+
             // Populate instanced membrane receptor pores + entry ports
             const portCount = Math.min(MAX_PORTS, portEntries.length);
             activePortList = portEntries.slice(0, portCount);
@@ -2187,6 +2235,101 @@
 
             applyLayerEmphasisToStaticMeshes();
             updateLOD(true);
+        }
+
+        /**
+         * Build clickable hexagonal 3D Security Shield Gates on external boundaries and
+         * translucent geodesic shield halos around modules enforcing security controls (DEC-019).
+         * @param {boolean} dark
+         */
+        function buildSecurityShields(dark) {
+            clearGroup(securityGroup, false);
+            securityPickables.length = 0;
+            securityGateObjects.clear();
+            securityHaloMeshes.clear();
+
+            const sec = model && model.anatomy && model.anatomy.security;
+            if (!sec) return;
+
+            // 1. Hexagonal Boundary Security Gates placed directly across external I/O streams
+            (sec.boundaryAssessments || []).forEach(function (assessment) {
+                const exEntry = exchangeObjects.get(assessment.exchangeId);
+                if (!exEntry) return;
+                const status = assessment.status || 'partial';
+                const meta = M.SECURITY_STATUS_META[status] || M.SECURITY_STATUS_META.partial;
+                const colStr = dark ? meta.colorDark : meta.colorLight;
+
+                // Place gate cleanly along the primary stream between external node and connected module
+                let gatePos = new THREE.Vector3(exEntry.pos.x * 0.72, exEntry.pos.y * 0.72, exEntry.pos.z * 0.72);
+                let gateTan = new THREE.Vector3(0, 0, 1);
+                const firstCurveIter = exEntry.curvesByMod.values().next();
+                if (firstCurveIter && firstCurveIter.value) {
+                    const curve = firstCurveIter.value;
+                    const tGate = exEntry.exchange.direction === 'outbound' ? 0.56 : 0.44;
+                    curve.getPointAt(tGate, gatePos);
+                    curve.getTangentAt(tGate, gateTan).normalize();
+                }
+
+                const ringGeom = new THREE.TorusGeometry(1.42, 0.14, 6, 6);
+                const ringMat = new THREE.MeshBasicMaterial({
+                    color: colStr,
+                    transparent: true,
+                    opacity: 0.96
+                });
+                const ringMesh = new THREE.Mesh(ringGeom, ringMat);
+                ringMesh.position.copy(gatePos);
+                ringMesh.quaternion.setFromUnitVectors(fwdAxis, gateTan);
+                ringMesh.renderOrder = 6;
+                ringMesh.userData = { hitKind: 'securityBoundary', id: assessment.exchangeId, item: assessment };
+                securityGroup.add(ringMesh);
+                securityPickables.push(ringMesh);
+
+                const coreGeom = new THREE.CylinderGeometry(1.16, 1.16, 0.14, 6);
+                coreGeom.rotateX(Math.PI * 0.5);
+                const coreMat = new THREE.MeshBasicMaterial({
+                    color: colStr,
+                    transparent: true,
+                    opacity: status === 'exposed' ? 0.34 : 0.24,
+                    side: THREE.DoubleSide,
+                    depthWrite: false
+                });
+                const coreMesh = new THREE.Mesh(coreGeom, coreMat);
+                coreMesh.position.copy(gatePos);
+                coreMesh.quaternion.setFromUnitVectors(fwdAxis, gateTan);
+                coreMesh.renderOrder = 5;
+                coreMesh.userData = { hitKind: 'securityBoundary', id: assessment.exchangeId, item: assessment };
+                securityGroup.add(coreMesh);
+                securityPickables.push(coreMesh);
+
+                securityGateObjects.set(assessment.exchangeId, {
+                    assessment: assessment,
+                    pos: { x: gatePos.x, y: gatePos.y, z: gatePos.z },
+                    ringMesh: ringMesh,
+                    coreMesh: coreMesh,
+                    status: status
+                });
+            });
+
+            // 2. Translucent protective geodesic shield halos around guarded modules
+            const haloCol = dark ? '#2ee89a' : '#0b8a57';
+            (sec.guardedModuleIds || []).forEach(function (modId) {
+                const modEntry = organMeshes.get(modId);
+                if (!modEntry) return;
+                const haloGeom = new THREE.IcosahedronGeometry(1, 1);
+                const haloMat = new THREE.MeshBasicMaterial({
+                    color: haloCol,
+                    wireframe: true,
+                    transparent: true,
+                    opacity: 0.32,
+                    depthWrite: false
+                });
+                const haloMesh = new THREE.Mesh(haloGeom, haloMat);
+                haloMesh.position.set(modEntry.tf.position.x, modEntry.tf.position.y, modEntry.tf.position.z);
+                haloMesh.scale.setScalar((modEntry.tf.radius || 2.5) * 1.16);
+                haloMesh.renderOrder = 5;
+                securityGroup.add(haloMesh);
+                securityHaloMeshes.set(modId, haloMesh);
+            });
         }
 
         function getSelectedModuleId() {
@@ -2866,6 +3009,21 @@
                 entry.ringMesh.scale.setScalar(1 + exExcite * 0.28 + (isSelEx ? 0.14 : 0));
             });
 
+            // Subtle security shield pulse (exposed gates gently throb so gaps stand out immediately; no attack animations!)
+            if (securityGroup.visible && !reduced) {
+                securityGateObjects.forEach(function (entry, exId) {
+                    const isSelGate = selection && selection.kind === 'securityBoundary' && selection.id === exId;
+                    const pulse = entry.status === 'exposed'
+                        ? (1.06 + 0.14 * Math.sin(elapsedSec * 4.2))
+                        : (isSelGate ? 1.18 : 1.0);
+                    entry.ringMesh.scale.setScalar(pulse);
+                    entry.coreMesh.scale.setScalar(pulse);
+                });
+                securityHaloMeshes.forEach(function (halo) {
+                    halo.rotation.y = elapsedSec * 0.16;
+                });
+            }
+
             const singleFlowActive = Boolean(vital && (vital.mode === 'singleFlow' || vital.mode === 'stimulated'));
             const activeInside = isInsideModeActive();
             const isPeel = shellMode === 'peel';
@@ -2988,7 +3146,8 @@
          * Project 3D organ, selected cell, and external exchange badges onto the 2D HTML overlay layer.
          */
         function updateProjectedLabels() {
-            if ((!labelsVisible && !activeChannelFloatingLabels.length) || !model || !(model.modules || []).length) {
+            const hasSecurityBadges = Boolean(securityGroup.visible && securityGateObjects.size);
+            if ((!labelsVisible && !activeChannelFloatingLabels.length && !hasSecurityBadges) || !model || !(model.modules || []).length) {
                 labelLayer.hidden = true;
                 return;
             }
@@ -3121,6 +3280,25 @@
                 });
             }
 
+            // 5. Boundary Security Shield status badges when Security layer or security item is active (DEC-019)
+            if (securityGroup.visible && securityGateObjects.size) {
+                const selGateId = selection && selection.kind === 'securityBoundary' ? selection.id : null;
+                securityGateObjects.forEach(function (entry, exId) {
+                    const meta = M.SECURITY_STATUS_META[entry.status] || M.SECURITY_STATUS_META.partial;
+                    const col = dark ? meta.colorDark : meta.colorLight;
+                    const nCtrl = (entry.assessment.controlIds || []).length;
+                    const text = entry.status === 'exposed'
+                        ? (meta.icon + ' Exposed · No guard')
+                        : (meta.icon + ' ' + meta.label + ' · ' + nCtrl + (nCtrl === 1 ? ' guard' : ' guards'));
+                    placeLabel(
+                        text,
+                        { x: entry.pos.x, y: entry.pos.y + 1.55, z: entry.pos.z },
+                        'is-security is-sec-' + entry.status + (selGateId === exId ? ' is-selected' : ''),
+                        col
+                    );
+                });
+            }
+
             for (let i = used; i < labelPool.length; i++) {
                 labelPool[i].hidden = true;
             }
@@ -3155,6 +3333,14 @@
                 if (ovHits.length) {
                     const u = ovHits[0].object.userData;
                     return { kind: u.hitKind, id: u.id, side: u.side || null, item: u.item };
+                }
+            }
+            // 1b. Security Boundary Shield Gates (when Security layer is active, DEC-019)
+            if (securityGroup.visible && securityPickables.length) {
+                const secHits = raycaster.intersectObjects(securityPickables, false);
+                if (secHits.length) {
+                    const su = secHits[0].object.userData;
+                    return { kind: 'securityBoundary', id: su.id, item: su.item };
                 }
             }
             // 2. External world exchange nodes & boundary ingestion/secretion streams
@@ -3495,6 +3681,17 @@
             if (entry) easeFocusTo(entry.pos, 4.5);
         }
 
+        /** @param {string} exchangeId */
+        function focusSecurityBoundary(exchangeId) {
+            if (!exchangeId) return;
+            const gate = securityGateObjects.get(exchangeId);
+            if (gate) {
+                easeFocusTo(gate.pos, 4.2);
+                return;
+            }
+            focusExternalExchange(exchangeId);
+        }
+
         /** @param {string} fileId */
         function focusFile(fileId) {
             if (!fileId || !model || !idx) return;
@@ -3649,6 +3846,7 @@
             focusModule: focusModule,
             focusInsideModule: focusInsideModule,
             focusExternalExchange: focusExternalExchange,
+            focusSecurityBoundary: focusSecurityBoundary,
             focusFile: focusFile,
             focusVessel: focusVessel,
             setCamera: setCamera,
@@ -3677,6 +3875,7 @@
                 controls.dispose();
                 clearGroup(bodyGroup, false);
                 clearGroup(organGroup, false);
+                clearGroup(securityGroup, false);
                 clearGroup(vesselGroup, false);
                 clearGroup(externalGroup, false);
                 clearGroup(fileVesselGroup, false);

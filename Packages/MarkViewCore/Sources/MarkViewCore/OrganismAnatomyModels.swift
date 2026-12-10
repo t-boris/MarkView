@@ -427,6 +427,130 @@ public struct OrganismBodyEnvelope: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+// MARK: - Security Posture & Controls (DEC-019)
+
+/// High-level engineering category of a detected security defense mechanism (DEC-019).
+public enum OrganismSecurityCategory: String, Codable, Equatable, Hashable, Sendable, CaseIterable {
+    case authAccess
+    case perimeterIsolation
+    case inputValidation
+    case secretsCrypto
+    case executionEgress
+
+    public var displayName: String {
+        switch self {
+        case .authAccess: return "Auth & Access"
+        case .perimeterIsolation: return "Perimeter & Isolation"
+        case .inputValidation: return "Input & Contract Guards"
+        case .secretsCrypto: return "Secrets & Crypto"
+        case .executionEgress: return "Execution & Egress Guards"
+        }
+    }
+}
+
+/// Protection level assessed for an external I/O boundary (DEC-019).
+public enum OrganismBoundaryProtectionStatus: String, Codable, Equatable, Hashable, Sendable, CaseIterable {
+    case protected
+    case partial
+    case exposed
+}
+
+/// One statically detected security control with owning modules, covered boundaries, and source evidence (DEC-019).
+public struct OrganismSecurityControl: Codable, Equatable, Hashable, Sendable {
+    public var id: String
+    public var category: OrganismSecurityCategory
+    public var title: String
+    public var threatMitigated: String
+    public var summary: String
+    public var moduleIds: [String]
+    public var protectedExchangeIds: [String]
+    public var evidence: [OrganismExchangeEvidence]
+
+    public init(
+        id: String,
+        category: OrganismSecurityCategory,
+        title: String,
+        threatMitigated: String,
+        summary: String,
+        moduleIds: [String],
+        protectedExchangeIds: [String],
+        evidence: [OrganismExchangeEvidence]
+    ) {
+        self.id = id
+        self.category = category
+        self.title = title
+        self.threatMitigated = threatMitigated
+        self.summary = summary
+        self.moduleIds = moduleIds
+        self.protectedExchangeIds = protectedExchangeIds
+        self.evidence = evidence
+    }
+}
+
+/// Boundary-level security assessment mapping an external I/O entry/exit point to its active controls or gaps (DEC-019).
+public struct OrganismBoundarySecurityAssessment: Codable, Equatable, Hashable, Sendable {
+    public var exchangeId: String
+    public var peerName: String
+    public var peerKind: OrganismExternalPeerKind
+    public var direction: OrganismExchangeDirection
+    public var status: OrganismBoundaryProtectionStatus
+    public var controlIds: [String]
+    public var connectedModuleIds: [String]
+    public var gapSummary: String?
+
+    public init(
+        exchangeId: String,
+        peerName: String,
+        peerKind: OrganismExternalPeerKind,
+        direction: OrganismExchangeDirection,
+        status: OrganismBoundaryProtectionStatus,
+        controlIds: [String],
+        connectedModuleIds: [String],
+        gapSummary: String? = nil
+    ) {
+        self.exchangeId = exchangeId
+        self.peerName = peerName
+        self.peerKind = peerKind
+        self.direction = direction
+        self.status = status
+        self.controlIds = controlIds
+        self.connectedModuleIds = connectedModuleIds
+        self.gapSummary = gapSummary
+    }
+}
+
+/// Complete evidence-backed security posture for a codebase (DEC-019).
+public struct OrganismSecurityPosture: Codable, Equatable, Hashable, Sendable {
+    public var controls: [OrganismSecurityControl]
+    public var boundaryAssessments: [OrganismBoundarySecurityAssessment]
+    public var protectedBoundaryCount: Int
+    public var partialBoundaryCount: Int
+    public var exposedBoundaryCount: Int
+    public var guardedModuleIds: [String]
+    public var exposedModuleIds: [String]
+    public var summary: String
+
+    public init(
+        controls: [OrganismSecurityControl],
+        boundaryAssessments: [OrganismBoundarySecurityAssessment],
+        protectedBoundaryCount: Int,
+        partialBoundaryCount: Int,
+        exposedBoundaryCount: Int,
+        guardedModuleIds: [String],
+        exposedModuleIds: [String],
+        summary: String
+    ) {
+        self.controls = controls
+        self.boundaryAssessments = boundaryAssessments
+        self.protectedBoundaryCount = protectedBoundaryCount
+        self.partialBoundaryCount = partialBoundaryCount
+        self.exposedBoundaryCount = exposedBoundaryCount
+        self.guardedModuleIds = guardedModuleIds
+        self.exposedModuleIds = exposedModuleIds
+        self.summary = summary
+    }
+}
+
 /// Complete Living Biological Anatomy attachment on an `OrganismProgramModel`.
 public struct OrganismAnatomy: Codable, Equatable, Sendable {
     public var profile: OrganismBodyProfile
@@ -436,6 +560,7 @@ public struct OrganismAnatomy: Codable, Equatable, Sendable {
     public var spineAxis: [OrganismVec3]
     public var bodyBounds: OrganismBodyEnvelope
     public var externalExchanges: [OrganismExternalExchange]
+    public var security: OrganismSecurityPosture?
 
     public init(
         profile: OrganismBodyProfile,
@@ -444,7 +569,8 @@ public struct OrganismAnatomy: Codable, Equatable, Sendable {
         vitalFlows: [OrganismVitalFlow],
         spineAxis: [OrganismVec3],
         bodyBounds: OrganismBodyEnvelope,
-        externalExchanges: [OrganismExternalExchange] = []
+        externalExchanges: [OrganismExternalExchange] = [],
+        security: OrganismSecurityPosture? = nil
     ) {
         self.profile = profile
         self.organs = organs
@@ -453,5 +579,6 @@ public struct OrganismAnatomy: Codable, Equatable, Sendable {
         self.spineAxis = spineAxis
         self.bodyBounds = bodyBounds
         self.externalExchanges = externalExchanges
+        self.security = security
     }
 }

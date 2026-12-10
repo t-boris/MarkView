@@ -641,7 +641,15 @@
             btn.classList.toggle('on', on);
             btn.setAttribute('aria-pressed', String(on));
         });
+        if (activeLayer === 'security') {
+            if (selection && selection.kind !== 'securityBoundary' && selection.kind !== 'securityControl') {
+                selection = null;
+                if (sceneApi) sceneApi.setSelection(null);
+            }
+            if (inspectorCollapsed) setInspectorCollapsed(false);
+        }
         if (sceneApi) sceneApi.setAtlasLayer(activeLayer);
+        syncInspectorHeader();
         renderInspector();
     }
 
@@ -826,7 +834,7 @@
             } else if ((hit.kind === 'file' || hit.kind === 'function') && hit.item && hit.item.moduleId && hit.item.moduleId !== insideModuleId) {
                 insideModuleId = hit.item.moduleId;
                 switchedInsideTarget = true;
-            } else if (hit.kind === 'externalExchange' || hit.kind === 'vessel') {
+            } else if (hit.kind === 'externalExchange' || hit.kind === 'vessel' || hit.kind === 'securityBoundary' || hit.kind === 'securityControl') {
                 shellMode = 'shell';
                 insideModuleId = null;
                 showSoloShell = false;
@@ -846,6 +854,7 @@
                     sceneApi.focusInsideModule(hit.id);
                 } else if (hit.kind === 'module') sceneApi.focusModule(hit.id);
                 else if (hit.kind === 'externalExchange') sceneApi.focusExternalExchange(hit.id);
+                else if (hit.kind === 'securityBoundary' && sceneApi.focusSecurityBoundary) sceneApi.focusSecurityBoundary(hit.id);
                 else if (hit.kind === 'file' && sceneApi.focusFile) sceneApi.focusFile(hit.id);
                 else if (hit.kind === 'function' && hit.item && hit.item.fileId && sceneApi.focusFile) sceneApi.focusFile(hit.item.fileId);
                 else if (hit.kind === 'vessel' && sceneApi.focusVessel) sceneApi.focusVessel(hit.id);
@@ -1970,6 +1979,10 @@
             renderModuleInspector(selection.item, snapId);
         } else if (selection.kind === 'backbone') {
             renderBackboneInspector();
+        } else if (selection.kind === 'securityBoundary') {
+            renderSecurityBoundaryInspector(selection.item, snapId);
+        } else if (selection.kind === 'securityControl') {
+            renderSecurityControlInspector(selection.item, snapId);
         } else if (selection.kind === 'externalExchange') {
             renderExternalExchangeInspector(selection.item, snapId);
         } else if (selection.kind === 'file') {
@@ -1997,6 +2010,10 @@
             return;
         }
         const anatomy = visibleModel.anatomy || null;
+        if (activeLayer === 'security' && anatomy && anatomy.security) {
+            renderSecurityOverviewInspector(anatomy.security, currentSnapshotId());
+            return;
+        }
         const profile = (anatomy && anatomy.profile) || null;
         const organsMap = (anatomy && anatomy.organs) || {};
         const exchanges = (anatomy && anatomy.externalExchanges) || [];
@@ -2546,6 +2563,45 @@
         }
         inspectorBody.append(profileCard);
 
+        // Security Controls & Boundary Protection Summary on this module (DEC-019)
+        const modSec = M.securityControlsForModule(visibleModel, mod.id);
+        if (modSec.controls.length || modSec.assessments.some(function (a) { return a.status !== 'protected'; })) {
+            const secBox = mkSection('🛡 Security Controls', modSec.controls.length, true);
+            const list = mkEl('div', 'organism-card-list');
+            modSec.assessments.filter(function (a) { return a.status !== 'protected'; }).forEach(function (a) {
+                const stMeta = M.SECURITY_STATUS_META[a.status] || M.SECURITY_STATUS_META.partial;
+                const col = dark ? stMeta.colorDark : stMeta.colorLight;
+                const warn = mkButton('', function () {
+                    selectAndInspect({ kind: 'securityBoundary', id: a.exchangeId, item: a }, { focusCamera: true });
+                }, 'organism-hotspot-row');
+                warn.style.borderLeftColor = col;
+                const top = mkEl('div', 'organism-hit-top');
+                top.append(mkEl('span', 'organism-hit-title', stMeta.icon + ' ' + a.peerName));
+                const b = mkEl('span', 'organism-mini-badge', stMeta.label);
+                b.style.borderColor = col;
+                b.style.color = col;
+                top.append(b);
+                warn.append(top);
+                if (a.gapSummary) warn.append(mkEl('div', 'organism-hit-sub', a.gapSummary));
+                list.append(warn);
+            });
+            modSec.controls.forEach(function (ctrl) {
+                const cMeta = M.SECURITY_CATEGORY_META[ctrl.category] || M.SECURITY_CATEGORY_META.perimeterIsolation;
+                const col = dark ? cMeta.colorDark : cMeta.colorLight;
+                const btn = mkButton('', function () {
+                    selectAndInspect({ kind: 'securityControl', id: ctrl.id, item: ctrl }, { focusCamera: false });
+                }, 'organism-hotspot-row');
+                btn.style.borderLeftColor = col;
+                const top = mkEl('div', 'organism-hit-top');
+                top.append(mkEl('span', 'organism-hit-title', cMeta.icon + ' ' + ctrl.title));
+                top.append(mkEl('span', 'organism-mini-badge', (ctrl.evidence || []).length + ' sites'));
+                btn.append(top, mkEl('div', 'organism-hit-sub', 'Mitigates: ' + ctrl.threatMitigated));
+                list.append(btn);
+            });
+            secBox.body.append(list);
+            inspectorBody.append(secBox.details);
+        }
+
         // External I/O Boundaries touching this module
         if (metrics.exchanges.length) {
             const sec = mkSection('External I/O Interfaces', metrics.exchanges.length, true);
@@ -2982,6 +3038,295 @@
             openSource(ep.filePath, ep.line || 1, undefined, snapId);
         }, 'arch-btn'));
         inspectorBody.append(row);
+    }
+
+    /**
+     * Security Layer Overview Inspector (DEC-019):
+     * Shows security posture, protected/partial/exposed external boundaries, and active controls grouped by category.
+     * @param {any} sec
+     * @param {string|null} snapId
+     */
+    function renderSecurityOverviewInspector(sec, snapId) {
+        const dark = isDark();
+        const controls = sec.controls || [];
+        const assessments = sec.boundaryAssessments || [];
+        const totalB = Math.max(1, assessments.length);
+        const protPct = Math.round(((sec.protectedBoundaryCount || 0) / totalB) * 100);
+        const partPct = Math.round(((sec.partialBoundaryCount || 0) / totalB) * 100);
+        const expPct = Math.max(0, 100 - protPct - partPct);
+
+        const hero = mkEl('div', 'organism-hero-card');
+        hero.style.borderLeftColor = (sec.exposedBoundaryCount || 0) > 0
+            ? (dark ? '#ff4d6d' : '#c81d46')
+            : (dark ? '#2ee89a' : '#0b8a57');
+        const head = mkEl('div', 'organism-sel-head');
+        head.append(mkEl('span', 'organism-kind-pill is-runtime-pill', '🛡 Security Architecture'));
+        head.append(mkEl('span', 'organism-mini-badge', controls.length + ' controls'));
+        hero.append(head);
+        hero.append(mkEl('h4', '', 'Security & Trust Boundaries'));
+        hero.append(mkEl('p', 'organism-hero-summary', sec.summary || 'Static inventory of security barriers protecting external access boundaries.'));
+
+        if (assessments.length) {
+            const bar = mkEl('div', 'organism-comp-bar');
+            if ((sec.protectedBoundaryCount || 0) > 0) {
+                const s1 = mkEl('div', 'organism-comp-seg');
+                s1.style.width = Math.max(4, protPct) + '%';
+                s1.style.background = dark ? '#2ee89a' : '#0b8a57';
+                bar.append(s1);
+            }
+            if ((sec.partialBoundaryCount || 0) > 0) {
+                const s2 = mkEl('div', 'organism-comp-seg');
+                s2.style.width = Math.max(4, partPct) + '%';
+                s2.style.background = dark ? '#f5b856' : '#b56d0b';
+                bar.append(s2);
+            }
+            if ((sec.exposedBoundaryCount || 0) > 0) {
+                const s3 = mkEl('div', 'organism-comp-seg');
+                s3.style.width = Math.max(4, expPct) + '%';
+                s3.style.background = dark ? '#ff4d6d' : '#c81d46';
+                bar.append(s3);
+            }
+            hero.append(bar);
+        }
+        inspectorBody.append(hero);
+
+        inspectorBody.append(kpiGrid([
+            { label: 'Controls', value: String(controls.length), sub: (sec.guardedModuleIds || []).length + ' modules', color: dark ? '#38e8d8' : '#0b8f82' },
+            { label: 'Protected', value: String(sec.protectedBoundaryCount || 0), sub: 'boundaries', color: dark ? '#2ee89a' : '#0b8a57' },
+            { label: 'Partial', value: String(sec.partialBoundaryCount || 0), sub: 'needs layer', color: dark ? '#f5b856' : '#b56d0b' },
+            { label: 'Exposed', value: String(sec.exposedBoundaryCount || 0), sub: 'no guard', color: dark ? '#ff4d6d' : '#c81d46' }
+        ]));
+
+        // 1. External Boundary Shields & Gaps (Exposed -> Partial -> Protected)
+        if (assessments.length) {
+            const secB = mkSection('Boundary Shields & Exposure Gaps', assessments.length, true);
+            const list = mkEl('div', 'organism-card-list');
+            const ctrlById = new Map();
+            controls.forEach(function (c) { ctrlById.set(c.id, c); });
+            assessments.forEach(function (a) {
+                const stMeta = M.SECURITY_STATUS_META[a.status] || M.SECURITY_STATUS_META.partial;
+                const col = dark ? stMeta.colorDark : stMeta.colorLight;
+                const dirGlyph = a.direction === 'inbound' ? '↘ IN' : (a.direction === 'outbound' ? '↗ OUT' : '⇄ I/O');
+                const btn = mkButton('', function () {
+                    selectAndInspect({ kind: 'securityBoundary', id: a.exchangeId, item: a }, { focusCamera: true });
+                }, 'organism-io-card');
+                btn.style.borderLeftColor = col;
+                const top = mkEl('div', 'organism-hit-top');
+                top.append(mkEl('span', 'organism-hit-title', stMeta.icon + ' ' + a.peerName));
+                const badge = mkEl('span', 'organism-mini-badge', stMeta.label + ' · ' + dirGlyph);
+                badge.style.borderColor = col;
+                badge.style.color = col;
+                top.append(badge);
+                btn.append(top);
+                const guardNames = (a.controlIds || []).map(function (cid) {
+                    const c = ctrlById.get(cid);
+                    return c ? c.title : cid;
+                });
+                if (guardNames.length) {
+                    btn.append(mkEl('div', 'organism-hit-sub', 'Guards: ' + guardNames.join(', ')));
+                }
+                if (a.gapSummary) {
+                    btn.append(mkEl('div', 'organism-sec-gap-line', a.gapSummary));
+                }
+                list.append(btn);
+            });
+            secB.body.append(list);
+            inspectorBody.append(secB.details);
+        }
+
+        // 2. Detected Security Controls grouped by engineering category
+        if (controls.length) {
+            const secC = mkSection('Detected Security Controls', controls.length, true);
+            const list = mkEl('div', 'organism-card-list');
+            controls.forEach(function (ctrl) {
+                const cMeta = M.SECURITY_CATEGORY_META[ctrl.category] || M.SECURITY_CATEGORY_META.perimeterIsolation;
+                const col = dark ? cMeta.colorDark : cMeta.colorLight;
+                const btn = mkButton('', function () {
+                    selectAndInspect({ kind: 'securityControl', id: ctrl.id, item: ctrl }, { focusCamera: false });
+                }, 'organism-hotspot-row');
+                btn.style.borderLeftColor = col;
+                const top = mkEl('div', 'organism-hit-top');
+                top.append(mkEl('span', 'organism-hit-title', cMeta.icon + ' ' + ctrl.title));
+                const b = mkEl('span', 'organism-mini-badge', cMeta.label);
+                b.style.borderColor = col;
+                b.style.color = col;
+                top.append(b);
+                btn.append(top);
+                btn.append(mkEl('div', 'organism-hit-sub', 'Mitigates: ' + ctrl.threatMitigated));
+                const foot = mkEl('div', 'organism-hit-sub',
+                    (ctrl.moduleIds || []).length + ' modules · ' + (ctrl.evidence || []).length + ' code sites');
+                btn.append(foot);
+                list.append(btn);
+            });
+            secC.body.append(list);
+            inspectorBody.append(secC.details);
+        } else {
+            inspectorBody.append(mkEl('p', 'arch-muted organism-tip',
+                'No standard security guards (CSP, auth middleware, sanitization, path containment, or secret storage) were detected statically in production files.'));
+        }
+        void snapId;
+    }
+
+    /**
+     * Boundary Security Shield Inspector (when clicking a 3D boundary shield gate or boundary card, DEC-019).
+     * @param {any} assessment
+     * @param {string|null} snapId
+     */
+    function renderSecurityBoundaryInspector(assessment, snapId) {
+        if (!assessment || !visibleModel || !visibleIdx) return;
+        const dark = isDark();
+        const sec = visibleModel.anatomy && visibleModel.anatomy.security;
+        const stMeta = M.SECURITY_STATUS_META[assessment.status] || M.SECURITY_STATUS_META.partial;
+        const col = dark ? stMeta.colorDark : stMeta.colorLight;
+
+        const hero = mkEl('div', 'organism-hero-card');
+        hero.style.borderLeftColor = col;
+        const head = mkEl('div', 'organism-sel-head');
+        const pill = mkEl('span', 'organism-kind-pill', stMeta.icon + ' Boundary Shield · ' + stMeta.label);
+        pill.style.borderColor = col;
+        pill.style.color = col;
+        head.append(pill);
+        hero.append(head);
+        hero.append(mkEl('h4', '', assessment.peerName));
+        if (assessment.gapSummary) {
+            hero.append(mkEl('p', 'organism-sec-gap-line', assessment.gapSummary));
+        } else {
+            hero.append(mkEl('p', 'organism-hero-summary', 'This external boundary is guarded by concrete security controls verified in source code.'));
+        }
+        inspectorBody.append(hero);
+
+        const actions = mkEl('div', 'organism-action-row');
+        actions.append(mkButton('⌖ Center Shield', function () {
+            if (sceneApi && sceneApi.focusSecurityBoundary) sceneApi.focusSecurityBoundary(assessment.exchangeId);
+        }, 'arch-btn organism-primary-btn'));
+        const matchingEx = ((visibleModel.anatomy && visibleModel.anatomy.externalExchanges) || []).find(function (e) {
+            return e.id === assessment.exchangeId;
+        });
+        if (matchingEx) {
+            actions.append(mkButton('Inspect External I/O', function () {
+                selectAndInspect({ kind: 'externalExchange', id: matchingEx.id, item: matchingEx }, { focusCamera: true });
+            }, 'arch-btn'));
+        }
+        actions.append(mkButton('← All Security', function () {
+            selection = null;
+            setAtlasLayer('security');
+        }, 'arch-btn'));
+        inspectorBody.append(actions);
+
+        const ctrlMap = new Map();
+        ((sec && sec.controls) || []).forEach(function (c) { ctrlMap.set(c.id, c); });
+        const activeControls = (assessment.controlIds || []).map(function (id) { return ctrlMap.get(id); }).filter(Boolean);
+
+        if (activeControls.length) {
+            const secCtrl = mkSection('Active Guards on This Boundary', activeControls.length, true);
+            activeControls.forEach(function (ctrl) {
+                const cMeta = M.SECURITY_CATEGORY_META[ctrl.category] || M.SECURITY_CATEGORY_META.perimeterIsolation;
+                const cCol = dark ? cMeta.colorDark : cMeta.colorLight;
+                const card = mkEl('div', 'organism-evidence-card');
+                card.style.borderLeft = '3px solid ' + cCol;
+                const top = mkEl('div', 'organism-hit-top');
+                top.append(mkButton(cMeta.icon + ' ' + ctrl.title, function () {
+                    selectAndInspect({ kind: 'securityControl', id: ctrl.id, item: ctrl }, { focusCamera: false });
+                }, 'arch-link organism-file-name'));
+                top.append(mkEl('span', 'organism-mini-badge', cMeta.label));
+                card.append(top, mkEl('div', 'organism-hit-sub', 'Blocks: ' + ctrl.threatMitigated));
+                const firstEv = ctrl.evidence && ctrl.evidence[0];
+                if (firstEv) {
+                    card.append(mkButton(firstEv.filePath + ':' + (firstEv.line || 1), function () {
+                        openSource(firstEv.filePath, firstEv.line || 1, undefined, snapId);
+                    }, 'arch-link organism-evidence-link'));
+                }
+                secCtrl.body.append(card);
+            });
+            inspectorBody.append(secCtrl.details);
+        }
+
+        const connectedIds = assessment.connectedModuleIds || [];
+        if (connectedIds.length) {
+            const secM = mkSection('Connected Modules at Boundary', connectedIds.length, true);
+            const list = mkEl('div', 'organism-card-list');
+            connectedIds.forEach(function (mid) {
+                const mod = visibleIdx.modulesById.get(mid);
+                if (!mod) return;
+                const btn = mkButton('', function () {
+                    selectAndInspect({ kind: 'module', id: mod.id, item: mod }, { focusCamera: true });
+                }, 'organism-hotspot-row');
+                btn.append(mkEl('span', 'organism-hit-title', mod.name), mkEl('div', 'organism-hit-sub', mod.modulePath || mod.id));
+                list.append(btn);
+            });
+            secM.body.append(list);
+            inspectorBody.append(secM.details);
+        }
+    }
+
+    /**
+     * Individual Security Control Inspector with threat mitigated, owning modules, covered boundaries,
+     * and clickable source code evidence lines (DEC-019).
+     * @param {any} ctrl
+     * @param {string|null} snapId
+     */
+    function renderSecurityControlInspector(ctrl, snapId) {
+        if (!ctrl || !visibleModel || !visibleIdx) return;
+        const dark = isDark();
+        const cMeta = M.SECURITY_CATEGORY_META[ctrl.category] || M.SECURITY_CATEGORY_META.perimeterIsolation;
+        const col = dark ? cMeta.colorDark : cMeta.colorLight;
+
+        const hero = mkEl('div', 'organism-hero-card');
+        hero.style.borderLeftColor = col;
+        const head = mkEl('div', 'organism-sel-head');
+        const pill = mkEl('span', 'organism-kind-pill', cMeta.icon + ' ' + cMeta.label);
+        pill.style.borderColor = col;
+        pill.style.color = col;
+        head.append(pill);
+        hero.append(head);
+        hero.append(mkEl('h4', '', ctrl.title));
+        hero.append(mkEl('p', 'organism-hero-summary', ctrl.summary || ''));
+        inspectorBody.append(hero);
+
+        const threatBox = mkEl('div', 'organism-format-box');
+        threatBox.style.borderColor = col;
+        threatBox.append(mkEl('span', 'organism-format-label', 'Threat Mitigated'));
+        threatBox.append(mkEl('div', 'organism-format-value', ctrl.threatMitigated || 'External access protection'));
+        inspectorBody.append(threatBox);
+
+        const actions = mkEl('div', 'organism-action-row');
+        actions.append(mkButton('← Security Overview', function () {
+            selection = null;
+            setAtlasLayer('security');
+        }, 'arch-btn'));
+        inspectorBody.append(actions);
+
+        const modIds = ctrl.moduleIds || [];
+        if (modIds.length) {
+            const secM = mkSection('Enforcing Modules', modIds.length, true);
+            const list = mkEl('div', 'organism-card-list');
+            modIds.forEach(function (mid) {
+                const mod = visibleIdx.modulesById.get(mid);
+                if (!mod) return;
+                const btn = mkButton('', function () {
+                    selectAndInspect({ kind: 'module', id: mod.id, item: mod }, { focusCamera: true });
+                }, 'organism-hotspot-row');
+                btn.style.borderLeftColor = col;
+                btn.append(mkEl('span', 'organism-hit-title', mod.name), mkEl('div', 'organism-hit-sub', mod.modulePath || mod.id));
+                list.append(btn);
+            });
+            secM.body.append(list);
+            inspectorBody.append(secM.details);
+        }
+
+        const evidence = ctrl.evidence || [];
+        if (evidence.length) {
+            const secE = mkSection('Source Code Evidence', evidence.length, true);
+            evidence.forEach(function (ev) {
+                const card = mkEl('div', 'organism-evidence-card');
+                card.append(mkButton((ev.filePath || '') + ':' + (ev.line || 1), function () {
+                    openSource(ev.filePath, ev.line || 1, undefined, snapId);
+                }, 'arch-link organism-evidence-link'));
+                if (ev.snippet) card.append(mkEl('code', 'organism-snippet', ev.snippet));
+                secE.body.append(card);
+            });
+            inspectorBody.append(secE.details);
+        }
     }
 
     /**
