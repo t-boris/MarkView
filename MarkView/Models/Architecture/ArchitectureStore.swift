@@ -33,7 +33,7 @@ final class ArchitectureStore: ObservableObject {
     /// The importance rating, the person's filters, the search and "I need to understand" answers.
     private(set) lazy var filters = XRayFilterStore(host: self)
     private(set) lazy var processes = ProcessGraphStore(host: self)
-
+    private(set) lazy var organism = CodeOrganismStore(host: self)
     @Published private(set) var snapshot: ArchitectureSnapshot?
     @Published private(set) var status: String?
     @Published private(set) var error: String?
@@ -149,7 +149,7 @@ final class ArchitectureStore: ObservableObject {
         changeWatcher = nil
         automaticState = .idle
         filters.reset()
-        processes.reset()
+        processes.reset(); organism.reset()
         rootPath = nil
         snapshot = nil
         outlines = [:]

@@ -1,0 +1,667 @@
+import AppKit
+import Foundation
+import MarkViewCore
+import WebKit
+import XCTest
+@testable import MarkView
+
+@MainActor
+private final class OrganismTestHost: ArchitectureHost {
+    var snapshot: ArchitectureSnapshot?
+    var project: URL?
+    var projectRoot: URL?
+    var rootPath: String?
+    var status: String?
+    var isBusy = false
+    var pageRevisions = 0
+    var error: String?
+    private var token = 0
+
+    init(project: URL, projectRoot: URL? = nil, snapshot: ArchitectureSnapshot? = nil) {
+        self.project = project
+        self.projectRoot = projectRoot
+        self.rootPath = project.standardizedFileURL.path
+        self.snapshot = snapshot
+    }
+
+    func processView(_ view: String) async -> ArchView? { snapshot?.view(view) }
+    func outline(for path: String) -> XRayContent.Outline? { nil }
+    func commit(_ next: ArchitectureSnapshot, db: SemanticDatabase?) { snapshot = next }
+    func show(_ next: ArchitectureSnapshot) { snapshot = next }
+    func answerCache(_ root: URL) -> URL { projectRoot ?? project ?? root }
+    func bump() { pageRevisions += 1 }
+    func setError(_ message: String?) { error = message }
+    func setStatus(_ text: String?) { status = text }
+    func beginRun() -> Int { token += 1; isBusy = true; return token }
+    func endRun(_ run: Int) { if run == token { isBusy = false } }
+    func assistantCall(
+        _ request: CLICompletion.Request,
+        root: URL,
+        db: SemanticDatabase?,
+        call: Int,
+        fresh: Bool
+    ) async throws -> [String: Any] {
+        [:]
+    }
+}
+
+private enum OrganismHostFixture {
+    @discardableResult
+    static func git(_ args: [String], in dir: URL) throws -> String {
+        let result = Subprocess.runBlocking(SubprocessSpec(
+            executable: "/usr/bin/env",
+            arguments: ["git", "-C", dir.path] + args,
+            timeout: 15,
+            maxOutputBytes: 1024 * 1024,
+            stderrRouting: .capture
+        ))
+        guard result.succeeded else {
+            throw NSError(
+                domain: "OrganismHostFixture",
+                code: Int(result.exitCode),
+                userInfo: [NSLocalizedDescriptionKey: "git \(args.joined(separator: " ")) failed: \(result.stderr)"]
+            )
+        }
+        return result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func makeMultiLanguageRepo() throws -> (repo: URL, commit1: String) {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mv-organism-host-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try git(["init", "-q"], in: root)
+        try git(["config", "user.name", "Test User"], in: root)
+        try git(["config", "user.email", "test@example.com"], in: root)
+
+        let files: [String: String] = [
+            "go.mod": "module example.com/pay\n\ngo 1.22\n",
+            "cmd/server/main.go": """
+                package main
+
+                import "example.com/pay/internal/payment"
+
+                func main() {
+                    h := payment.Handler{}
+                    h.Charge()
+                }
+                """,
+            "internal/payment/handler.go": """
+                package payment
+
+                import "example.com/pay/internal/adapter"
+
+                type Handler struct{}
+
+                func (h Handler) Charge() error {
+                    a := adapter.Gateway{}
+                    return a.Submit()
+                }
+                """,
+            "internal/adapter/gateway.go": """
+                package adapter
+
+                type Gateway struct{}
+
+                func (g Gateway) Submit() error {
+                    return nil
+                }
+                """,
+            "scripts/reconcile.py": """
+                def main():
+                    return compute_delta(10, 5)
+
+                def compute_delta(a, b):
+                    return a - b
+                """,
+            "notes/spec.custom": "line 1\nline 2\nline 3\n"
+        ]
+
+        for (rel, content) in files {
+            let target = root.appendingPathComponent(rel)
+            try AtomicFile.write(content, to: target)
+        }
+        try git(["add", "."], in: root)
+        try git(["commit", "-q", "-m", "Initial multi-language payment repo"], in: root)
+        let sha = try git(["rev-parse", "HEAD"], in: root)
+        return (root, sha)
+    }
+
+    static func writeBundle(
+        in parent: URL,
+        name: String,
+        manifest: [String: Any],
+        spans: [String: Any],
+        overlayFiles: [String: String] = [:]
+    ) throws -> URL {
+        let dir = parent.appendingPathComponent(name, isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let manifestData = try JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted, .sortedKeys])
+        let spansData = try JSONSerialization.data(withJSONObject: spans, options: [.prettyPrinted, .sortedKeys])
+        try AtomicFile.write(manifestData, to: dir.appendingPathComponent("manifest.json"))
+        try AtomicFile.write(spansData, to: dir.appendingPathComponent("spans.json"))
+        for (rel, content) in overlayFiles {
+            let fileURL = dir.appendingPathComponent("source").appendingPathComponent(rel)
+            try AtomicFile.write(content, to: fileURL)
+        }
+        return dir
+    }
+
+    static func makeSpan(
+        traceId: String,
+        spanId: String,
+        parentSpanId: String? = nil,
+        name: String,
+        startNs: Int64,
+        endNs: Int64,
+        statusCode: Int = 1,
+        attributes: [[String: Any]] = [],
+        links: [[String: Any]] = [],
+        events: [[String: Any]] = []
+    ) -> [String: Any] {
+        var span: [String: Any] = [
+            "traceId": traceId,
+            "spanId": spanId,
+            "name": name,
+            "startTimeUnixNano": String(startNs),
+            "endTimeUnixNano": String(endNs),
+            "status": ["code": statusCode],
+            "attributes": attributes,
+            "links": links,
+            "events": events
+        ]
+        if let parentSpanId { span["parentSpanId"] = parentSpanId }
+        return span
+    }
+
+    static func strAttr(_ key: String, _ value: String) -> [String: Any] {
+        ["key": key, "value": ["stringValue": value]]
+    }
+
+    static func intAttr(_ key: String, _ value: Int) -> [String: Any] {
+        ["key": key, "value": ["intValue": String(value)]]
+    }
+
+    static func boolAttr(_ key: String, _ value: Bool) -> [String: Any] {
+        ["key": key, "value": ["boolValue": value]]
+    }
+}
+
+extension EditorHostTests {
+    func testOrganismCommandsParseAndRejectMalformedPayloads() {
+        XCTAssertEqual(XRayCommand.parse("organismBuild", payload: [:]), .organismBuild(gitRevision: nil))
+        XCTAssertEqual(
+            XRayCommand.parse("organismBuild", payload: ["gitRevision": "abc1234"]),
+            .organismBuild(gitRevision: "abc1234")
+        )
+        XCTAssertNil(XRayCommand.parse("organismBuild", payload: ["gitRevision": "--exec=bad"]))
+
+        XCTAssertEqual(
+            XRayCommand.parse("organismSelectSnapshot", payload: ["snapshotId": "commit:abc"]),
+            .organismSelectSnapshot(snapshotId: "commit:abc")
+        )
+        XCTAssertNil(XRayCommand.parse("organismSelectSnapshot", payload: ["snapshotId": "  "]))
+
+        XCTAssertEqual(XRayCommand.parse("organismCaptureLocal", payload: [:]), .organismCaptureLocal)
+
+        XCTAssertEqual(
+            XRayCommand.parse("organismCamera", payload: [
+                "snapshotId": "commit:abc",
+                "position": ["x": 1, "y": 2, "z": 3],
+                "target": ["x": 0, "y": 0, "z": 0],
+                "fov": 50
+            ]),
+            .organismCamera(
+                snapshotId: "commit:abc",
+                camera: OrganismCameraState(
+                    position: OrganismVec3(x: 1, y: 2, z: 3),
+                    target: OrganismVec3(x: 0, y: 0, z: 0),
+                    fov: 50
+                )
+            )
+        )
+        XCTAssertNil(XRayCommand.parse("organismCamera", payload: [
+            "snapshotId": "commit:abc",
+            "position": ["x": 1, "y": 2, "z": 3],
+            "target": ["x": 0, "y": 0, "z": 0],
+            "fov": 5
+        ]))
+
+        XCTAssertEqual(XRayCommand.parse("organismImportTrace", payload: [:]), .organismImportTrace(path: nil))
+        XCTAssertEqual(
+            XRayCommand.parse("organismImportTrace", payload: ["path": "/tmp/run-1"]),
+            .organismImportTrace(path: "/tmp/run-1")
+        )
+
+        XCTAssertEqual(
+            XRayCommand.parse("organismSelectRecording", payload: ["recordingId": "rec-1"]),
+            .organismSelectRecording(recordingId: "rec-1")
+        )
+        XCTAssertEqual(XRayCommand.parse("organismSelectRecording", payload: [:]), .organismSelectRecording(recordingId: nil))
+
+        XCTAssertEqual(
+            XRayCommand.parse("organismCompare", payload: ["recordingIdA": "a", "recordingIdB": "b"]),
+            .organismCompare(recordingIdA: "a", recordingIdB: "b")
+        )
+        XCTAssertNil(XRayCommand.parse("organismCompare", payload: ["recordingIdA": "a"]))
+
+        XCTAssertEqual(
+            XRayCommand.parse("organismDeleteRecording", payload: ["recordingId": "rec-1"]),
+            .organismDeleteRecording(recordingId: "rec-1")
+        )
+        XCTAssertNil(XRayCommand.parse("organismDeleteRecording", payload: [:]))
+
+        XCTAssertEqual(
+            XRayCommand.parse("organismOpenSource", payload: ["snapshotId": "commit:abc", "path": "internal/payment/handler.go", "line": 7]),
+            .organismOpenSource(.init(snapshotId: "commit:abc", path: "internal/payment/handler.go", line: 7, endLine: nil))
+        )
+        XCTAssertNil(XRayCommand.parse("organismOpenSource", payload: ["snapshotId": "commit:abc", "path": "../secret.txt"]))
+        XCTAssertNil(XRayCommand.parse("organismOpenSource", payload: ["snapshotId": "commit:abc", "path": "/etc/passwd"]))
+
+        XCTAssertEqual(
+            XRayCommand.parse("organismSaveMapping", payload: [
+                "kind": "serviceOperation",
+                "service": "payment-svc",
+                "operation": "POST /pay",
+                "targetKind": "function",
+                "filePath": "internal/payment/handler.go",
+                "functionName": "Charge"
+            ]),
+            .organismSaveMapping(.init(
+                kind: .serviceOperation,
+                id: nil,
+                service: "payment-svc",
+                operation: "POST /pay",
+                targetKind: "function",
+                modulePath: nil,
+                filePath: "internal/payment/handler.go",
+                enclosingType: nil,
+                functionName: "Charge",
+                line: nil
+            ))
+        )
+        XCTAssertNil(XRayCommand.parse("organismSaveMapping", payload: ["kind": "serviceOnly", "service": "svc"]))
+        XCTAssertEqual(
+            XRayCommand.parse("organismDeleteMapping", payload: ["kind": "serviceOnly", "id": "rule-1"]),
+            .organismDeleteMapping(kind: .serviceOnly, id: "rule-1")
+        )
+    }
+
+    @MainActor
+    func testCodeOrganismStoreSnapshotsFolderScopeAndCapturedSourceAfterEdits() async throws {
+        let (repo, commit1) = try OrganismHostFixture.makeMultiLanguageRepo()
+        defer { try? FileManager.default.removeItem(at: repo) }
+
+        // 1. Build repo overview organism at commit1
+        let projectHost = OrganismTestHost(project: repo)
+        let store = CodeOrganismStore(host: projectHost)
+        await store.build(root: repo)?.value
+
+        XCTAssertNil(store.state.error)
+        let model1 = try XCTUnwrap(store.state.model)
+        let layout1 = try XCTUnwrap(store.state.layout)
+        XCTAssertEqual(model1.snapshotId, OrganismSnapshotIdentity.committedId(gitRevision: commit1))
+        XCTAssertTrue(model1.files.contains { $0.filePath == "notes/spec.custom" && !$0.isParsed && $0.loc == 3 })
+        XCTAssertTrue(model1.languageReports.contains { $0.language == "go" && $0.precision == .filesAndFunctions })
+        XCTAssertTrue(model1.languageReports.contains { $0.language == "python" && $0.precision == .filesAndFunctions })
+
+        // Save custom camera and verify reopen restores coordinates and camera (REQ-003)
+        let customCamera = OrganismCameraState(
+            position: OrganismVec3(x: 11, y: 22, z: 33),
+            target: OrganismVec3(x: 1, y: 2, z: 3),
+            fov: 48
+        )
+        await store.saveCamera(customCamera, snapshotId: model1.snapshotId, root: repo)?.value
+
+        let reopenedStore = CodeOrganismStore(host: OrganismTestHost(project: repo))
+        await reopenedStore.selectSnapshot(snapshotId: model1.snapshotId, root: repo)?.value
+        XCTAssertEqual(reopenedStore.state.layout?.camera, customCamera)
+        XCTAssertEqual(reopenedStore.state.layout?.modulePositions, layout1.modulePositions)
+
+        // 2. Folder scope filters repository map while preserving exact saved repository coordinates (DEC-011)
+        let folderURL = repo.appendingPathComponent("internal", isDirectory: true)
+        let folderHost = OrganismTestHost(project: folderURL, projectRoot: repo)
+        let folderStore = CodeOrganismStore(host: folderHost)
+        await folderStore.build(root: folderURL)?.value
+        let scopedModel = try XCTUnwrap(folderStore.state.model)
+        let scopedLayout = try XCTUnwrap(folderStore.state.layout)
+        XCTAssertEqual(folderStore.state.folderScope, "internal")
+        XCTAssertFalse(scopedModel.modules.contains { $0.modulePath == "cmd/server" })
+        XCTAssertFalse(scopedModel.modules.contains { $0.modulePath == "scripts" })
+        XCTAssertTrue(scopedModel.modules.contains { $0.modulePath == "internal/payment" })
+        XCTAssertTrue(scopedModel.modules.contains { $0.modulePath == "internal/adapter" })
+        XCTAssertEqual(
+            scopedLayout.modulePositions["mod:internal/payment"],
+            layout1.modulePositions["mod:internal/payment"],
+            "Folder scope must retain exact repository map coordinates"
+        )
+        XCTAssertTrue(scopedModel.moduleVessels.allSatisfy { vessel in
+            let ids = Set(scopedModel.modules.map(\.id))
+            return ids.contains(vessel.sourceModuleId) && ids.contains(vessel.targetModuleId)
+        })
+
+        // 3. Make a second commit modifying gateway.go, then open historical commit1 source (REQ-001, REQ-006)
+        let gwURL = repo.appendingPathComponent("internal/adapter/gateway.go")
+        try AtomicFile.write("package adapter\n\ntype Gateway struct{}\n\nfunc (g Gateway) Submit() error {\n\t// commit 2 version\n\treturn nil\n}\n", to: gwURL)
+        try OrganismHostFixture.git(["add", "internal/adapter/gateway.go"], in: repo)
+        try OrganismHostFixture.git(["commit", "-q", "-m", "Commit 2"], in: repo)
+
+        let resolvedHistorical = await store.resolveSourceURL(
+            snapshotId: model1.snapshotId,
+            path: "internal/adapter/gateway.go",
+            root: repo
+        )
+        let historicalURL = try XCTUnwrap(resolvedHistorical)
+        let historicalText = try String(contentsOf: historicalURL, encoding: .utf8)
+        XCTAssertFalse(historicalText.contains("commit 2 version"), "Must open exact commit1 blob even after HEAD advanced")
+        XCTAssertEqual(store.relativePath(for: historicalURL), "internal/adapter/gateway.go")
+
+        // 4. Local-edits snapshot with an UNTRACKED file, two traces imported & compared, then working tree mutated/deleted (DEC-007, REQ-006)
+        let untrackedPath = "internal/adapter/retry_helper.go"
+        let untrackedOriginal = "package adapter\n\nfunc BackoffRetry() error {\n\treturn nil // captured untracked v1\n}\n"
+        try AtomicFile.write(untrackedOriginal, to: repo.appendingPathComponent(untrackedPath))
+        await store.captureLocalSnapshot(root: repo)?.value
+        let localSnapshotId = try XCTUnwrap(store.state.currentSnapshotId)
+        XCTAssertTrue(localSnapshotId.hasPrefix("local:"))
+        let commit2 = try OrganismHostFixture.git(["rev-parse", "HEAD"], in: repo)
+        XCTAssertNotEqual(localSnapshotId, OrganismSnapshotIdentity.committedId(gitRevision: commit2))
+
+        // Import two conforming payment recordings referencing that local-edits snapshot
+        let bundleParent = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mv-organism-bundles-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: bundleParent) }
+
+        let baseNs: Int64 = 1_733_800_000_000_000_000
+        let runA = try OrganismHostFixture.writeBundle(
+            in: bundleParent,
+            name: "pay-ok",
+            manifest: [
+                "schemaVersion": 1,
+                "gitCommit": commit2,
+                "recordingId": "pay-ok",
+                "name": "Payment Success",
+                "recordingStartUnixNano": String(baseNs),
+                "sourceMode": "local-edits",
+                "sourceSnapshotId": localSnapshotId
+            ],
+            spans: [
+                "resourceSpans": [[
+                    "resource": ["attributes": [OrganismHostFixture.strAttr("service.name", "payment-svc")]],
+                    "scopeSpans": [[
+                        "spans": [
+                            OrganismHostFixture.makeSpan(
+                                traceId: "11111111111111111111111111111111",
+                                spanId: "aaaa000000000001",
+                                name: "Handler.Charge",
+                                startNs: baseNs + 5_000_000,
+                                endNs: baseNs + 60_000_000,
+                                attributes: [
+                                    OrganismHostFixture.strAttr("code.file.path", "internal/payment/handler.go"),
+                                    OrganismHostFixture.strAttr("code.function.name", "Charge"),
+                                    OrganismHostFixture.intAttr("code.line.number", 7),
+                                    OrganismHostFixture.strAttr("markview.step.key", "payment.handler"),
+                                    OrganismHostFixture.intAttr("markview.attempt", 1)
+                                ]
+                            ),
+                            OrganismHostFixture.makeSpan(
+                                traceId: "11111111111111111111111111111111",
+                                spanId: "aaaa000000000002",
+                                parentSpanId: "aaaa000000000001",
+                                name: "Gateway.Submit",
+                                startNs: baseNs + 15_000_000,
+                                endNs: baseNs + 50_000_000,
+                                attributes: [
+                                    OrganismHostFixture.strAttr("code.file.path", "internal/adapter/gateway.go"),
+                                    OrganismHostFixture.strAttr("code.function.name", "Submit"),
+                                    OrganismHostFixture.intAttr("code.line.number", 5),
+                                    OrganismHostFixture.strAttr("markview.step.key", "payment.adapter"),
+                                    OrganismHostFixture.intAttr("markview.attempt", 1)
+                                ]
+                            )
+                        ]
+                    ]]
+                ]]
+            ]
+        )
+
+        let runB = try OrganismHostFixture.writeBundle(
+            in: bundleParent,
+            name: "pay-retry",
+            manifest: [
+                "schemaVersion": 1,
+                "gitCommit": commit2,
+                "recordingId": "pay-retry",
+                "name": "Payment Retry",
+                "recordingStartUnixNano": String(baseNs + 10_000_000_000),
+                "sourceMode": "local-edits",
+                "sourceSnapshotId": localSnapshotId
+            ],
+            spans: [
+                "resourceSpans": [[
+                    "resource": ["attributes": [OrganismHostFixture.strAttr("service.name", "payment-svc")]],
+                    "scopeSpans": [[
+                        "spans": [
+                            OrganismHostFixture.makeSpan(
+                                traceId: "22222222222222222222222222222222",
+                                spanId: "bbbb000000000001",
+                                name: "Handler.Charge",
+                                startNs: baseNs + 10_005_000_000,
+                                endNs: baseNs + 10_180_000_000,
+                                attributes: [
+                                    OrganismHostFixture.strAttr("code.file.path", "internal/payment/handler.go"),
+                                    OrganismHostFixture.strAttr("code.function.name", "Charge"),
+                                    OrganismHostFixture.intAttr("code.line.number", 7),
+                                    OrganismHostFixture.strAttr("markview.step.key", "payment.handler"),
+                                    OrganismHostFixture.intAttr("markview.attempt", 1)
+                                ]
+                            ),
+                            OrganismHostFixture.makeSpan(
+                                traceId: "22222222222222222222222222222222",
+                                spanId: "bbbb000000000002",
+                                parentSpanId: "bbbb000000000001",
+                                name: "Gateway.Submit",
+                                startNs: baseNs + 10_015_000_000,
+                                endNs: baseNs + 10_045_000_000,
+                                statusCode: 2,
+                                attributes: [
+                                    OrganismHostFixture.strAttr("code.file.path", "internal/adapter/gateway.go"),
+                                    OrganismHostFixture.strAttr("code.function.name", "Submit"),
+                                    OrganismHostFixture.intAttr("code.line.number", 5),
+                                    OrganismHostFixture.strAttr("markview.step.key", "payment.adapter"),
+                                    OrganismHostFixture.intAttr("markview.attempt", 1)
+                                ]
+                            ),
+                            OrganismHostFixture.makeSpan(
+                                traceId: "22222222222222222222222222222222",
+                                spanId: "bbbb000000000003",
+                                parentSpanId: "bbbb000000000001",
+                                name: "BackoffRetry",
+                                startNs: baseNs + 10_080_000_000,
+                                endNs: baseNs + 10_150_000_000,
+                                attributes: [
+                                    OrganismHostFixture.strAttr("code.file.path", untrackedPath),
+                                    OrganismHostFixture.strAttr("code.function.name", "BackoffRetry"),
+                                    OrganismHostFixture.intAttr("code.line.number", 3),
+                                    OrganismHostFixture.strAttr("markview.step.key", "payment.adapter"),
+                                    OrganismHostFixture.intAttr("markview.attempt", 2)
+                                ],
+                                links: [[
+                                    "traceId": "22222222222222222222222222222222",
+                                    "spanId": "bbbb000000000002",
+                                    "attributes": [OrganismHostFixture.boolAttr("markview.retry", true)]
+                                ]]
+                            )
+                        ]
+                    ]]
+                ]]
+            ]
+        )
+
+        await store.importTrace(bundleURL: runA, root: repo)?.value
+        XCTAssertNil(store.state.error)
+        await store.importTrace(bundleURL: runB, root: repo)?.value
+        XCTAssertNil(store.state.error)
+        await store.compareRecordings(recordingIdA: "pay-ok", recordingIdB: "pay-retry", root: repo)?.value
+        XCTAssertNil(store.state.error)
+
+        let comparison = try XCTUnwrap(store.state.comparison)
+        XCTAssertEqual(comparison.snapshotId, localSnapshotId)
+        XCTAssertEqual(comparison.pairs.count, 2)
+        XCTAssertEqual(comparison.onlyInB.count, 1)
+        XCTAssertTrue(comparison.divergences.contains { $0.kind == .retryAdded && $0.resolution.filePath == untrackedPath })
+
+        // Delete the untracked file from the working tree — divergence navigation must STILL open exact captured v1 source!
+        try FileManager.default.removeItem(at: repo.appendingPathComponent(untrackedPath))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: repo.appendingPathComponent(untrackedPath).path))
+
+        let retryDiv = try XCTUnwrap(comparison.divergences.first { $0.kind == .retryAdded })
+        let retryFilePath = try XCTUnwrap(retryDiv.resolution.filePath)
+        let resolvedCaptured = await store.resolveSourceURL(
+            snapshotId: comparison.snapshotId,
+            path: retryFilePath,
+            root: repo
+        )
+        let capturedURL = try XCTUnwrap(resolvedCaptured)
+        let capturedText = try String(contentsOf: capturedURL, encoding: .utf8)
+        XCTAssertEqual(capturedText, untrackedOriginal)
+        XCTAssertEqual(store.relativePath(for: capturedURL), untrackedPath)
+    }
+
+    @MainActor
+    func testCodeOrganismViewAndThreeBundleInShippingEditor() async throws {
+        let (repo, _) = try OrganismHostFixture.makeMultiLanguageRepo()
+        defer { try? FileManager.default.removeItem(at: repo) }
+
+        let host = OrganismTestHost(project: repo)
+        let store = CodeOrganismStore(host: host)
+        await store.build(root: repo)?.value
+        XCTAssertNil(store.state.error)
+
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let stateData = try encoder.encode(store.state)
+        let stateJSON = try XCTUnwrap(String(data: stateData, encoding: .utf8))
+
+        let editor = try XCTUnwrap(Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "Editor"))
+            .deletingLastPathComponent()
+        _ = NSApplication.shared
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        let bridge = ArchitectureBridgeRecorder()
+        configuration.userContentController.add(bridge, name: "bridge")
+        let contract = try BridgeContract(contentsOf: editor.appendingPathComponent("js/bridge-contract.json"))
+        configuration.userContentController.addUserScript(contract.userScript)
+        let web = WKWebView(frame: NSRect(x: 0, y: 0, width: 1280, height: 820), configuration: configuration)
+        let window = NSWindow(contentRect: web.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = web
+        defer {
+            web.stopLoading()
+            web.navigationDelegate = nil
+            configuration.userContentController.removeScriptMessageHandler(forName: "bridge")
+            window.contentView = nil
+            window.close()
+        }
+
+        func waitUntil(_ seconds: TimeInterval, until done: () -> Bool) async {
+            let end = Date().addingTimeInterval(seconds)
+            while !done() && Date() < end {
+                try? await Task.sleep(nanoseconds: 50_000_000)
+            }
+        }
+
+        let loaded = ArchitecturePageLoad()
+        web.navigationDelegate = loaded
+        web.loadFileURL(editor.appendingPathComponent("index.html"), allowingReadAccessTo: editor)
+        await waitUntil(45) { loaded.done }
+        XCTAssertTrue(loaded.done, "shipping editor loaded")
+        guard loaded.done else { return }
+
+        let checkScript = """
+        const rootPath = root;
+        const orgState = JSON.parse(stateJSON);
+        const snapPayload = {
+            root: rootPath,
+            snapshot: {
+                views: [{ id: 'modules', nodes: [{ id: 'm:', kind: 'root', name: 'Repo' }], edges: [] }],
+                coverage: {},
+                metrics: {},
+                deploymentHints: [],
+                scannedAt: new Date().toISOString()
+            }
+        };
+        window.showArchitecture(snapPayload);
+        const orgBtn = document.querySelector('[data-arch-view="organism"]');
+        if (!orgBtn) return JSON.stringify({ error: 'missing organism button' });
+        orgBtn.click();
+        window.setOrganismState(rootPath, orgState);
+
+        // Wait up to 4s for lazy vendor/js/three.bundle.js to load into window.MVThree
+        const start = Date.now();
+        while (!window.MVThree && Date.now() - start < 4000) {
+            await new Promise(r => setTimeout(r, 40));
+        }
+
+        const section = document.getElementById('arch-organism');
+        const labelsBtn = section && section.querySelector('button[aria-pressed]');
+        if (labelsBtn && labelsBtn.getAttribute('aria-pressed') === 'true') {
+            labelsBtn.click();
+        }
+        const labelsAfterToggle = labelsBtn ? labelsBtn.getAttribute('aria-pressed') : null;
+
+        // Open source through mvBridge contract validation from the Organism view
+        const firstFile = orgState.model.files[0];
+        const sentOpen = window.mvBridge.send('arch', {
+            action: 'organismOpenSource',
+            snapshotId: orgState.currentSnapshotId,
+            path: firstFile.filePath,
+            line: 1
+        }, 'bridge');
+
+        const langPills = section ? section.querySelectorAll('.organism-precision-badge').length : 0;
+        const hasCanvas = !!(section && section.querySelector('canvas'));
+        const hasThree = !!(window.MVThree && window.MVThree.Scene && window.MVThree.OrbitControls);
+        const visible = !!(section && !section.hidden);
+
+        return JSON.stringify({
+            visible,
+            hasCanvas,
+            hasThree,
+            langPills,
+            labelsAfterToggle,
+            sentOpen
+        });
+        """
+
+        var jsResult: Result<Any, Error>?
+        web.callAsyncJavaScript(
+            checkScript,
+            arguments: ["root": repo.standardizedFileURL.path, "stateJSON": stateJSON],
+            in: nil,
+            in: .page
+        ) { jsResult = $0 }
+        await waitUntil(30) { jsResult != nil }
+
+        let raw = try XCTUnwrap(jsResult, "organism WebKit check finished").get()
+        let jsonText = try XCTUnwrap(raw as? String)
+        let report = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(jsonText.utf8)) as? [String: Any])
+
+        XCTAssertEqual(report["visible"] as? Bool, true, "Organism view container is visible: \(jsonText)")
+        XCTAssertEqual(report["hasThree"] as? Bool, true, "Three.js + OrbitControls loaded from local vendor bundle: \(jsonText)")
+        XCTAssertEqual(report["hasCanvas"] as? Bool, true, "Organism mounted rendering canvas: \(jsonText)")
+        XCTAssertGreaterThanOrEqual(report["langPills"] as? Int ?? 0, 2, "Language precision pills rendered: \(jsonText)")
+        XCTAssertEqual(report["labelsAfterToggle"] as? String, "false", "Labels toggle updated aria-pressed: \(jsonText)")
+        XCTAssertEqual(report["sentOpen"] as? Bool, true, "organismOpenSource passed mvBridge contract: \(jsonText)")
+
+        let hasOpenSource: () -> Bool = {
+            bridge.messages.contains { msg in
+                (msg["type"] as? String) == "arch"
+                    && ((msg["payload"] as? [String: Any])?["action"] as? String) == "organismOpenSource"
+            }
+        }
+        await waitUntil(5) { hasOpenSource() }
+        XCTAssertTrue(
+            hasOpenSource(),
+            "WebViewBridge received organismOpenSource from shipping editor: \(bridge.messages)"
+        )
+    }
+}

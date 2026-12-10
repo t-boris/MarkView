@@ -196,6 +196,21 @@ class WebViewBridge: NSObject {
         run(JS.call("window.setProcessState", args: [root ?? "", json], ifDefined: true), what: "updating the process map", in: webView)
     }
 
+    /// Code Organism snapshots, layouts, recordings, and comparisons travel independently of the 2D architecture snapshot.
+    func setOrganismState(_ state: CodeOrganismStore.State, root: String?, in webView: WKWebView) {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        guard let data = try? encoder.encode(state), let json = String(data: data, encoding: .utf8) else { return }
+        webView.callAsyncJavaScript(
+            "window.setOrganismState && window.setOrganismState(root, JSON.parse(state))",
+            arguments: ["root": root ?? "", "state": json],
+            in: nil,
+            in: .page
+        ) { result in
+            if case .failure(let error) = result { AppLog.bridge.error("Error updating Code Organism view: \(error)") }
+        }
+    }
+
     func showArchitecture(_ json: String, in webView: WKWebView) {
         // Pass already encoded data as a WebKit argument. Quoting the entire snapshot as
         // JavaScript on the main actor took another full pass over large projects.
