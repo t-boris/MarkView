@@ -466,34 +466,38 @@ private struct ProjectContextScreen: View {
     try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(name).png"))
 }
 
-@MainActor private func sciencePreviewChecks() {
-    NSApp.accessibilitySetValue(true, forAttribute: NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface"))
+@MainActor private func scienceBackdropChecks() {
     let sceneIDs = ["living-cell", "crystal-growth", "molecular-diffusion", "wave-interference", "thermal-convection"]
-    let scenes = WelcomeBackdrop.animated.filter { $0.previewDescription != nil }
+    let scenes = WelcomeBackdrop.animated.filter { $0.ambientDescription != nil }
     XCTAssertEqual(scenes.map(\.rawValue), sceneIDs)
-
     for scene in scenes {
         for theme in [AppTheme.classicDark, .classicLight] {
-            let palette = AppPalette(themePalette(theme))
-            let preview = BackdropPreview(scene: scene, seed: 11, still: true)
-            let hosting = NSHostingView(rootView: preview.environment(\.palette, palette))
-            let window = NSWindow(contentRect: NSRect(x: -20000, y: -20000, width: 670, height: 540), styleMask: [.borderless],
-                                  backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            window.contentView = hosting
-            window.orderFrontRegardless()
+            let size = CGSize(width: 1080, height: 690)
+            let (window, hosting) = host(project: nil, git: false, theme: theme, size: size, still: true, backdrop: scene)
             defer { window.close() }
-            settle(hosting, seconds: 0.2)
-            _ = accessibilityButtons(hosting)
-            settle(hosting, seconds: 0.2)
-
-            let host = descendants(hosting).compactMap { $0 as? BackdropHostView }.first
-            XCTAssertEqual(host?.currentKind, scene)
-            XCTAssertEqual(host?.isAnimating, false)
-            XCTAssertEqual(host?.bounds.height, 400)
-            let buttons = accessibilityButtons(hosting).map(\.label)
-            XCTAssertTrue(buttons.contains("Done"), "\(scene.title) preview exposes its Done button: \(buttons)")
-            snapshot(hosting, "preview-\(scene.rawValue)-\(theme.id)")
+            settle(hosting)
+            guard let view = descendants(hosting).compactMap({ $0 as? BackdropHostView }).first,
+                  let root = view.layer, let stage = root.sublayers?.first else {
+                XCTFail("Missing ambient backdrop for \(scene.title)")
+                continue
+            }
+            XCTAssertEqual(stage.frame, CGRect(origin: .zero, size: size))
+            XCTAssertLessThanOrEqual(stage.opacity, 0.31)
+            XCTAssertLessThan(stage.speed, 1)
+            XCTAssertFalse(view.isAnimating)
+            let background = NSColor(AppPalette(themePalette(theme)).model.bg)
+            guard let frame = presentationImage(root, size: size, background: background),
+                  let blank = presentationImage(CALayer(), size: size, background: background) else {
+                XCTFail("Could not render \(scene.title)")
+                continue
+            }
+            for point in [CGPoint(x: 4, y: 4), CGPoint(x: size.width - 55, y: 4),
+                          CGPoint(x: 4, y: size.height - 55), CGPoint(x: size.width - 55, y: size.height - 55)] {
+                let edge = CGRect(origin: point, size: CGSize(width: 50, height: 50))
+                guard let visible = frame.cropping(to: edge), let backdrop = blank.cropping(to: edge) else { continue }
+                XCTAssertGreaterThan(differingShare(visible, backdrop, threshold: 3), 0.75, "\(scene.title) extends to \(point)")
+            }
+            snapshot(hosting, "ambient-\(scene.rawValue)-\(theme.id)")
         }
     }
 
@@ -505,10 +509,24 @@ private struct ProjectContextScreen: View {
                  "mitochondrion", "cristae", "lysosome", "peroxisome", "endosome", "centriole", "free-ribosome"] {
         XCTAssertTrue(organelles.contains { $0.name == name }, "Living Cell draws \(name)")
     }
+    XCTAssertEqual(organelles.filter { $0.name == "animal-cell" }.count, 3)
     XCTAssertNotNil(organelles.first { $0.name == "plasma-membrane" }?.animation(forKey: "path"))
     for transport in ["ER-to-Golgi", "Golgi-to-membrane", "endocytosis"] {
         XCTAssertTrue(organelles.contains { $0.name == transport && $0.animation(forKey: "transport") != nil })
     }
+    let layersByScene = Dictionary(uniqueKeysWithValues: scenes.map { ($0.rawValue, builder.layers(for: $0).flatMap(allLayers)) })
+    XCTAssertEqual(layersByScene["crystal-growth"]?.filter { $0.name == "salt-crystal" }.count, 4)
+    XCTAssertTrue(layersByScene["crystal-growth"]?.contains { layer in
+        guard layer.name == "ionic-lattice-connection",
+              let bond = layer.animation(forKey: "opacity") as? CAKeyframeAnimation else { return false }
+        return bond.duration >= 80 && (bond.values as? [Int]) == [0, 0, 1, 1, 0, 0]
+    } ?? false)
+    XCTAssertEqual(layersByScene["molecular-diffusion"]?.filter { $0.name == "diffusing-molecule" }.count, 24)
+    XCTAssertTrue(layersByScene["molecular-diffusion"]?.contains { $0.name == "association-link" && $0.animation(forKey: "opacity") != nil } ?? false)
+    XCTAssertNotNil(ConvectionField.bundled)
+    XCTAssertTrue(layersByScene["thermal-convection"]?.contains { $0.name == "convection-temperature" && $0.contents != nil } ?? false)
+    XCTAssertTrue(layersByScene["thermal-convection"]?.contains { $0.name == "convection-filament" && $0.animation(forKey: "strokeStart") != nil } ?? false)
+
 }
 
 @MainActor private func hostedChecks() {
@@ -571,18 +589,20 @@ private struct ProjectContextScreen: View {
         }
         check(view.isAnimating, "motion \(backdrop.rawValue): the view animates (Reduce Motion is off in this session)")
         let layers = (root.sublayers ?? []).flatMap(allLayers).prefix(400)
-        func readings() -> [(position: CGPoint, contents: AnyObject?)] {
+        func readings() -> [(position: CGPoint, contents: AnyObject?, strokeEnd: CGFloat)] {
             CATransaction.flush()
             return layers.map { layer in
                 let presented = layer.presentation()
-                return (presented?.position ?? CGPoint(x: -1e9, y: -1e9), presented?.contents.map { $0 as AnyObject })
+                return (presented?.position ?? CGPoint(x: -1e9, y: -1e9), presented?.contents.map { $0 as AnyObject },
+                        (presented as? CAShapeLayer)?.strokeEnd ?? 0)
             }
         }
         let first = readings()
         RunLoop.main.run(until: Date().addingTimeInterval(0.6))
         let second = readings()
         let changed = zip(first, second).filter { before, after in
-            abs(before.position.x - after.position.x) > 0.5 || abs(before.position.y - after.position.y) > 0.5 || before.contents !== after.contents
+            abs(before.position.x - after.position.x) > 0.5 || abs(before.position.y - after.position.y) > 0.5 ||
+            before.contents !== after.contents || abs(before.strokeEnd - after.strokeEnd) > 0.001
         }
         check(first.allSatisfy { $0.position.x > -1e8 }, "motion \(backdrop.rawValue): every layer has a presentation layer")
         check(!changed.isEmpty, "motion \(backdrop.rawValue): \(changed.count) of \(first.count) layers changed in 0.6 seconds")
@@ -679,7 +699,7 @@ private struct ProjectContextScreen: View {
 }
 
 /// The share of pixels that differ between two pictures of the same size.
-private func differingShare(_ a: CGImage, _ b: CGImage) -> Double {
+private func differingShare(_ a: CGImage, _ b: CGImage, threshold: Int = 24) -> Double {
     let width = a.width, height = a.height
     guard b.width == width, b.height == height, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return 0 }
     func bytes(_ image: CGImage) -> [UInt8] {
@@ -694,7 +714,7 @@ private func differingShare(_ a: CGImage, _ b: CGImage) -> Double {
     let first = bytes(a), second = bytes(b)
     var differing = 0
     for pixel in 0..<(width * height) where abs(Int(first[pixel * 4]) - Int(second[pixel * 4])) + abs(Int(first[pixel * 4 + 1]) - Int(second[pixel * 4 + 1]))
-        + abs(Int(first[pixel * 4 + 2]) - Int(second[pixel * 4 + 2])) > 24 { differing += 1 }
+        + abs(Int(first[pixel * 4 + 2]) - Int(second[pixel * 4 + 2])) > threshold { differing += 1 }
     return Double(differing) / Double(width * height)
 }
 
@@ -729,15 +749,17 @@ private func angleBetween(_ a: CGFloat, _ b: CGFloat) -> CGFloat {
         guard let late = presentationImage(root, size: view.bounds.size, background: background) else { check(false, "frames \(backdrop.rawValue): a second frame can be drawn"); continue }
         savePNG(early, "frame-\(backdrop.rawValue)-0.0s")
         savePNG(late, "frame-\(backdrop.rawValue)-1.5s")
-        let share = differingShare(early, late)
-        check(share > 0.002, "frames \(backdrop.rawValue): the composed picture changes in 1.5 seconds (\(String(format: "%.1f", share * 100)) % of the pixels)", rebuilt())
+        let ambient = backdrop.ambientDescription != nil
+        let threshold = ambient ? 5 : 24
+        let share = differingShare(early, late, threshold: threshold)
+        check(share > (ambient ? 0.0005 : 0.002), "frames \(backdrop.rawValue): the composed picture changes in 1.5 seconds (\(String(format: "%.1f", share * 100)) % of the pixels)", rebuilt())
         let lit = differingShare(late, { () -> CGImage in
             let context = CGContext(data: nil, width: late.width, height: late.height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                     bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
             context.setFillColor(background.cgColor)
             context.fill(CGRect(x: 0, y: 0, width: late.width, height: late.height))
             return context.makeImage()!
-        }())
+        }(), threshold: threshold)
         check(lit > 0.005, "frames \(backdrop.rawValue): the frame is not the empty background (\(String(format: "%.1f", lit * 100)) % drawn)")
 
         if backdrop == .bugs {
@@ -934,9 +956,42 @@ private func angleBetween(_ a: CGFloat, _ b: CGFloat) -> CGFloat {
 
 
 final class WelcomeScreenHostTests: XCTestCase {
-    @MainActor func testSciencePreviews() throws {
+    @MainActor func testAmbientScienceBackdrops() throws {
         if ProcessInfo.processInfo.environment["WELCOME_SCROLL_ONLY"] != nil { throw XCTSkip("Accessibility-only run") }
-        sciencePreviewChecks()
+        scienceBackdropChecks()
+    }
+
+    @MainActor func testScienceSceneBehindWorkspacePanes() throws {
+        if ProcessInfo.processInfo.environment["WELCOME_SCROLL_ONLY"] != nil { throw XCTSkip("Accessibility-only run") }
+        let recent = FileManager.default.temporaryDirectory.appendingPathComponent("ambient-recents-\(UUID()).json")
+        let manager = WorkspaceManager(prompts: QAPlayerPrompts(), recentFilesURL: recent)
+        let scene = try XCTUnwrap(WelcomeBackdrop(rawValue: "crystal-growth"))
+        manager.layout.welcomeBackdrop = scene
+        manager.chrome.showFileTree = true
+        manager.chrome.showCenter = true
+        let size = NSSize(width: 1200, height: 760)
+        let hosting = NSHostingView(rootView: WorkspaceWindow(windowSessionID: UUID(), workspaceManager: manager).observingParts(of: manager))
+        let window = NSWindow(contentRect: NSRect(x: -20000, y: -20000, width: size.width, height: size.height),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = hosting
+        window.orderFrontRegardless()
+        defer {
+            window.close()
+            manager.composition.close()
+            try? FileManager.default.removeItem(at: recent)
+        }
+        settle(hosting, seconds: 0.6)
+        let views = descendants(hosting).compactMap { $0 as? BackdropHostView }
+        XCTAssertEqual(views.count, 1, "The welcome pane and workspace share one ambient renderer")
+        let backdrop = try XCTUnwrap(views.first)
+        XCTAssertEqual(backdrop.currentKind, scene)
+        XCTAssertEqual(backdrop.bounds.size, size, "The renderer spans the sidebar and the welcome pane")
+        XCTAssertNil(backdrop.hitTest(NSPoint(x: size.width / 2, y: size.height / 2)))
+        snapshot(hosting, "ambient-workspace-crystal")
+        manager.layout.welcomeBackdrop = .off
+        settle(hosting, seconds: 0.3)
+        XCTAssertFalse(descendants(hosting).contains { $0 is BackdropHostView })
     }
 
     @MainActor func testWelcomeCatalogue() throws {

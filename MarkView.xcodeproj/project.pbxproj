@@ -445,6 +445,8 @@
 		D0D7FF93BB1D5A81F5058989 /* CellBackdropLayers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8362E5A1021012E7FE2B5AC5 /* CellBackdropLayers.swift */; };
 		913ABF554C883271AE6A3557 /* CrystalBackdropLayers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D19C29BB5930A1998543054 /* CrystalBackdropLayers.swift */; };
 		1BB920B51A87B9A776316E80 /* ScienceBackdropLayers.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6EFBFDF65A557F0D4827EB8 /* ScienceBackdropLayers.swift */; };
+		4FB5002986C8441799AC0B10 /* ConvectionBackdropLayers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4FB5002986C8441799AC0B11 /* ConvectionBackdropLayers.swift */; };
+		4FB5002986C8441799AC0B14 /* ConvectionFieldData.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4FB5002986C8441799AC0B15 /* ConvectionFieldData.swift */; };
 		0CC06C2D5406C5129C5A0B9F /* WaveBackdropLayers.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED18CB58489DBACAEDCB9EF3 /* WaveBackdropLayers.swift */; };
 		0A01A9259E2AC7E186833B71 /* DevBackdropLayers.swift in Sources */ = {isa = PBXBuildFile; fileRef = B265080686BDFF0E1F19DEF2 /* DevBackdropLayers.swift */; };
 		D65DC6A2790B1DD0BECA74BB /* SemanticModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 234669AA71D7061108B72B97 /* SemanticModels.swift */; };
@@ -1242,6 +1244,8 @@
 		8362E5A1021012E7FE2B5AC5 /* CellBackdropLayers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CellBackdropLayers.swift; sourceTree = "<group>"; };
 		5D19C29BB5930A1998543054 /* CrystalBackdropLayers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CrystalBackdropLayers.swift; sourceTree = "<group>"; };
 		B6EFBFDF65A557F0D4827EB8 /* ScienceBackdropLayers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScienceBackdropLayers.swift; sourceTree = "<group>"; };
+		4FB5002986C8441799AC0B11 /* ConvectionBackdropLayers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConvectionBackdropLayers.swift; sourceTree = "<group>"; };
+		4FB5002986C8441799AC0B15 /* ConvectionFieldData.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConvectionFieldData.swift; sourceTree = "<group>"; };
 		ED18CB58489DBACAEDCB9EF3 /* WaveBackdropLayers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WaveBackdropLayers.swift; sourceTree = "<group>"; };
 		B265080686BDFF0E1F19DEF2 /* DevBackdropLayers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevBackdropLayers.swift; sourceTree = "<group>"; };
 		C9F34EA5D75C7F75E473333E /* NewProjectFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NewProjectFlow.swift; sourceTree = "<group>"; };
@@ -2199,6 +2203,8 @@
 				8362E5A1021012E7FE2B5AC5 /* CellBackdropLayers.swift */,
 				5D19C29BB5930A1998543054 /* CrystalBackdropLayers.swift */,
 				B6EFBFDF65A557F0D4827EB8 /* ScienceBackdropLayers.swift */,
+				4FB5002986C8441799AC0B11 /* ConvectionBackdropLayers.swift */,
+				4FB5002986C8441799AC0B15 /* ConvectionFieldData.swift */,
 				ED18CB58489DBACAEDCB9EF3 /* WaveBackdropLayers.swift */,
 				E8D80AC90FE5EF26207BAA3E /* BackdropLayerBuilders.swift */,
 				B265080686BDFF0E1F19DEF2 /* DevBackdropLayers.swift */,
@@ -3446,6 +3452,8 @@
 				D0D7FF93BB1D5A81F5058989 /* CellBackdropLayers.swift in Sources */,
 				913ABF554C883271AE6A3557 /* CrystalBackdropLayers.swift in Sources */,
 				1BB920B51A87B9A776316E80 /* ScienceBackdropLayers.swift in Sources */,
+				4FB5002986C8441799AC0B10 /* ConvectionBackdropLayers.swift in Sources */,
+				4FB5002986C8441799AC0B14 /* ConvectionFieldData.swift in Sources */,
 				0CC06C2D5406C5129C5A0B9F /* WaveBackdropLayers.swift in Sources */,
 				0A01A9259E2AC7E186833B71 /* DevBackdropLayers.swift in Sources */,
 				A24B49057B4B87E4278B429F /* ProjectBootstrap.swift in Sources */,
@@ -3876,7 +3884,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 7.33.0;
+				CURRENT_PROJECT_VERSION = 7.33.1;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -3891,7 +3899,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MarkView/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 7.33.0;
+				MARKETING_VERSION = 7.33.1;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = MarkView;
@@ -3959,7 +3967,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 7.33.0;
+				CURRENT_PROJECT_VERSION = 7.33.1;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -3980,7 +3988,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MarkView/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 7.33.0;
+				MARKETING_VERSION = 7.33.1;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -4081,7 +4089,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 7.33.0;
+				CURRENT_PROJECT_VERSION = 7.33.1;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -4102,7 +4110,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MarkView/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 7.33.0;
+				MARKETING_VERSION = 7.33.1;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;

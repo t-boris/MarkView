@@ -37,17 +37,17 @@ struct BackdropDescriptor: Sendable {
     /// Shuffle picks from the scenes that are animated.
     let animated: Bool
     let project: ProjectRule?
-    /// A scene with an explanation can be viewed away from the welcome tiles.
-    let previewDescription: String?
+    /// A scene drawn behind the entire welcome window, with an explanation for the picker.
+    let ambientDescription: String?
 
     static func scene(_ id: String, title: String, symbol: String, order: Int, animated: Bool = true, project: ProjectRule? = nil,
-                      previewDescription: String? = nil) -> BackdropDescriptor {
+                      ambientDescription: String? = nil) -> BackdropDescriptor {
         BackdropDescriptor(id: id, title: title, symbol: symbol, order: order, category: .scene, animated: animated, project: project,
-                           previewDescription: previewDescription)
+                           ambientDescription: ambientDescription)
     }
 
     static func mode(_ id: String, title: String, symbol: String, order: Int) -> BackdropDescriptor {
-        BackdropDescriptor(id: id, title: title, symbol: symbol, order: order, category: .mode, animated: false, project: nil, previewDescription: nil)
+        BackdropDescriptor(id: id, title: title, symbol: symbol, order: order, category: .mode, animated: false, project: nil, ambientDescription: nil)
     }
 }
 
