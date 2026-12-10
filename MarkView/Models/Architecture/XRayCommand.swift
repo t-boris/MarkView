@@ -107,7 +107,7 @@ enum XRayCommand: Equatable {
     case removeProcessStepQALink(workflowID: String, stepID: String)
     case openQAScenario(id: String)
     case describe(view: String, id: String)
-    case organismBuild(gitRevision: String?)
+    case organismBuild(mode: String?, gitRevision: String?, includeTestsAndDocs: Bool)
     case organismSelectSnapshot(snapshotId: String)
     case organismCaptureLocal
     case organismCamera(snapshotId: String, camera: OrganismCameraState)
@@ -280,12 +280,21 @@ enum XRayCommand: Equatable {
             return .openQAScenario(id: scenarioID)
         case "describe": return .describe(view: p["view"] as? String ?? "modules", id: text("id"))
         case "organismBuild":
+            let modeRaw = (p["mode"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let mode: String?
+            if let modeRaw, !modeRaw.isEmpty {
+                guard modeRaw == "live" || modeRaw == "commit" else { return nil }
+                mode = modeRaw
+            } else {
+                mode = nil
+            }
+            let includeTestsAndDocs = p["includeTestsAndDocs"] as? Bool == true
             let rev = (p["gitRevision"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
             if let rev, !rev.isEmpty {
                 guard rev.count <= 128, !rev.hasPrefix("-") else { return nil }
-                return .organismBuild(gitRevision: rev)
+                return .organismBuild(mode: mode, gitRevision: rev, includeTestsAndDocs: includeTestsAndDocs)
             }
-            return .organismBuild(gitRevision: nil)
+            return .organismBuild(mode: mode, gitRevision: nil, includeTestsAndDocs: includeTestsAndDocs)
         case "organismSelectSnapshot":
             let snapId = text("snapshotId").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !snapId.isEmpty, snapId.count <= 256 else { return nil }

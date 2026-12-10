@@ -652,8 +652,13 @@ final class CodeAndXRayCoordinator: ObservableObject {
             host?.openQAScenario(id)
         case .describe(let view, let id):
             architecture.describe(viewId: view, nodeId: id, root: root, db: db)
-        case .organismBuild(let gitRevision):
-            architecture.organism.build(gitRevision: gitRevision, root: root)
+        case .organismBuild(let mode, let gitRevision, let includeTestsAndDocs):
+            architecture.organism.build(
+                mode: mode,
+                gitRevision: gitRevision,
+                includeTestsAndDocs: includeTestsAndDocs,
+                root: root
+            )
         case .organismSelectSnapshot(let snapshotId):
             architecture.organism.selectSnapshot(snapshotId: snapshotId, root: root)
         case .organismCaptureLocal:

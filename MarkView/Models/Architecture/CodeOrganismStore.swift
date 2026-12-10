@@ -49,6 +49,8 @@ final class CodeOrganismStore {
         var loading = false
         var building = false
         var importing = false
+        var liveMode = true
+        var includeTestsAndDocs = false
         var error: String?
         var status: String?
         var repoRoot: String?
@@ -88,28 +90,50 @@ final class CodeOrganismStore {
 
     // MARK: - Build & Snapshot Navigation
 
-    /// Build or restore the organism snapshot for `gitRevision` (or repository `HEAD` when nil).
+    /// Build the living biological organism directly from local working-tree files by default (`DEC-013`, `DEC-014`),
+    /// or build/restore a committed Git snapshot when `mode == "commit"` or a `gitRevision` is explicitly requested.
     @discardableResult
-    func build(gitRevision: String? = nil, root: URL) -> Task<Void, Never>? {
+    func build(
+        mode: String? = nil,
+        gitRevision: String? = nil,
+        includeTestsAndDocs: Bool = false,
+        root: URL
+    ) -> Task<Void, Never>? {
         let context = resolveContext(fallbackRoot: root)
         let repoRoot = context.repoRoot
         let folderScope = context.folderScope
         let entryHints = processEntryHints()
         let previousArtifact = activeArtifact
+        let trimmedRev = gitRevision?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let useCommitMode = (mode == "commit") || (mode == nil && trimmedRev?.isEmpty == false)
         generation += 1
         let ticket = generation
         state.building = true
+        state.liveMode = !useCommitMode
+        state.includeTestsAndDocs = includeTestsAndDocs
         state.error = nil
         state.repoRoot = repoRoot.standardizedFileURL.path
         state.folderScope = folderScope
-        state.status = gitRevision.map { "Building organism for \($0.prefix(8))…" } ?? "Building organism…"
+        if useCommitMode {
+            state.status = trimmedRev.map { "Building organism for \($0.prefix(8))…" } ?? "Building commit snapshot…"
+        } else {
+            state.status = "Analyzing live organism anatomy…"
+        }
         revision += 1
 
         let task = Task<Void, Never> { [weak self] in
             let outcome = await Task.detached(priority: .userInitiated) {
-                Self.buildSnapshotOffMain(
+                if useCommitMode {
+                    return Self.buildSnapshotOffMain(
+                        repoRoot: repoRoot,
+                        requestedRevision: trimmedRev,
+                        previousArtifact: previousArtifact,
+                        processEntryHints: entryHints
+                    )
+                }
+                return Self.buildLiveWorkspaceOffMain(
                     repoRoot: repoRoot,
-                    requestedRevision: gitRevision,
+                    includeTestsAndDocs: includeTestsAndDocs,
                     previousArtifact: previousArtifact,
                     processEntryHints: entryHints
                 )
@@ -237,6 +261,8 @@ final class CodeOrganismStore {
             activeArtifact?.layout.camera = camera
             state.layout?.camera = camera
         }
+        // Live local workspace mode keeps camera in memory without creating disk snapshots (DEC-014).
+        guard !snapshotId.hasPrefix("live:") else { return nil }
         let task = Task<Void, Never> {
             await Task.detached(priority: .utility) {
                 do {
@@ -560,6 +586,17 @@ final class CodeOrganismStore {
         let activeSnap = activeArtifact
 
         return await Task.detached(priority: .userInitiated) { () -> URL? in
+            // 0. Live local workspace mode opens the live file directly on disk (DEC-014).
+            if resolvedSnapshotId.hasPrefix("live:")
+                || (resolvedSnapshotId.isEmpty && activeSnap?.model.sourceKind == .liveWorkspace) {
+                let liveFile = repoRoot.appendingPathComponent(trimmed).standardizedFileURL
+                if ProjectPaths.containsStrictly(liveFile, root: repoRoot),
+                   FileManager.default.fileExists(atPath: liveFile.path) {
+                    return liveFile
+                }
+                return nil
+            }
+
             // 1. Captured local-edit file takes priority when present for this snapshot.
             if !resolvedSnapshotId.isEmpty,
                let captured = OrganismStorage.capturedSourceFileURL(
@@ -679,11 +716,12 @@ final class CodeOrganismStore {
     ) {
         activeArtifact = artifact
         activeRepoRoot = repoRoot
-        let scoped = OrganismLayoutEngine.applyFolderScope(
+        let scoped = OrganismAnatomyLayout.applyFolderScope(
             model: artifact.model,
             layout: artifact.layout,
             folderPath: folderScope
         )
+        state.liveMode = artifact.model.sourceKind == .liveWorkspace
         state.repoRoot = repoRoot.standardizedFileURL.path
         state.folderScope = scoped.folderPath
         state.currentSnapshotId = artifact.model.snapshotId
@@ -727,6 +765,105 @@ final class CodeOrganismStore {
             .appendingPathComponent(OrganismSnapshotIdentity.safeFilename(for: snapshotId), isDirectory: true)
     }
 
+    private nonisolated static func buildLiveWorkspaceOffMain(
+        repoRoot: URL,
+        includeTestsAndDocs: Bool,
+        previousArtifact: OrganismSnapshotArtifact?,
+        processEntryHints: [OrganismExternalEntryHint]
+    ) -> Result<LoadedPayload, Error> {
+        do {
+            var built = try OrganismAnatomyAnalyzer.buildLiveWorkspace(
+                repoRoot: repoRoot,
+                includeTestsAndDocs: includeTestsAndDocs,
+                processEntryHints: processEntryHints
+            )
+            if let prev = previousArtifact,
+               prev.model.sourceKind == .liveWorkspace,
+               prev.model.snapshotId == built.model.snapshotId,
+               var anatomy = built.model.anatomy {
+                let carried = OrganismAnatomyLayout.carryForwardAnatomicalLayout(
+                    newModel: built.model,
+                    newAnatomy: anatomy,
+                    previousLayout: prev.layout,
+                    previousModel: prev.model
+                )
+                anatomy.spineAxis = carried.spineAxis
+                anatomy.bodyBounds = carried.bodyBounds
+                anatomy.externalExchanges = OrganismAnatomyLayout.placeExternalExchanges(
+                    anatomy.externalExchanges,
+                    modulePositions: carried.layout.modulePositions,
+                    bodyBounds: carried.bodyBounds
+                )
+                built.model.anatomy = anatomy
+                built.layout = carried.layout
+            }
+            let artifact = OrganismSnapshotArtifact(
+                schemaVersion: OrganismConstants.snapshotSchemaVersion,
+                model: built.model,
+                layout: built.layout,
+                capturedSourcesRelativePath: nil
+            )
+            let snapshots = OrganismStorage.listSnapshots(in: repoRoot)
+            let commits = recentCommitsOffMain(repoRoot: repoRoot)
+            let recordings = OrganismTraceImporter.loadRecordings(in: repoRoot)
+            let mappings = OrganismTraceImporter.loadMappings(in: repoRoot)
+            let archetype = built.model.anatomy?.profile.archetypeLabel ?? "Application"
+            let status = "\(archetype) · \(built.model.modules.count) organs, \(built.model.files.count) files (live local)"
+            return .success(LoadedPayload(
+                artifact: artifact,
+                snapshots: snapshots,
+                commits: commits,
+                recordings: recordings,
+                mappings: mappings,
+                status: status
+            ))
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    private nonisolated static func ensureAnatomy(
+        on artifact: OrganismSnapshotArtifact,
+        files: [String: String] = [:]
+    ) -> OrganismSnapshotArtifact {
+        guard artifact.model.anatomy == nil else { return artifact }
+        var copy = artifact
+        var enriched = OrganismAnatomyAnalyzer.enrich(model: copy.model, files: files)
+        if var anatomy = enriched.anatomy {
+            let positions = copy.layout.modulePositions
+            var minX = Double.greatestFiniteMagnitude, maxX = -Double.greatestFiniteMagnitude
+            var minY = Double.greatestFiniteMagnitude, maxY = -Double.greatestFiniteMagnitude
+            var minZ = Double.greatestFiniteMagnitude, maxZ = -Double.greatestFiniteMagnitude
+            for placement in positions.values {
+                minX = min(minX, placement.position.x - placement.radius)
+                maxX = max(maxX, placement.position.x + placement.radius)
+                minY = min(minY, placement.position.y - placement.radius)
+                maxY = max(maxY, placement.position.y + placement.radius)
+                minZ = min(minZ, placement.position.z - placement.radius)
+                maxZ = max(maxZ, placement.position.z + placement.radius)
+            }
+            if minX.isFinite, maxX.isFinite {
+                let bounds = OrganismBodyEnvelope(
+                    center: OrganismVec3(x: (minX + maxX) * 0.5, y: (minY + maxY) * 0.5, z: (minZ + maxZ) * 0.5),
+                    radii: OrganismVec3(
+                        x: max(8, (maxX - minX) * 0.5 + 3),
+                        y: max(10, (maxY - minY) * 0.5 + 3),
+                        z: max(8, (maxZ - minZ) * 0.5 + 3)
+                    )
+                )
+                anatomy.bodyBounds = bounds
+                anatomy.externalExchanges = OrganismAnatomyLayout.placeExternalExchanges(
+                    anatomy.externalExchanges,
+                    modulePositions: positions,
+                    bodyBounds: bounds
+                )
+            }
+            enriched.anatomy = anatomy
+        }
+        copy.model = enriched
+        return copy
+    }
+
     private nonisolated static func buildSnapshotOffMain(
         repoRoot: URL,
         requestedRevision: String?,
@@ -746,17 +883,18 @@ final class CodeOrganismStore {
                 if let existing = try OrganismStorage.loadSnapshot(snapshotId: snapshotId, in: repoRoot),
                    existing.model.analyzerVersion == OrganismConstants.analyzerVersion,
                    existing.layout.visualRulesVersion == OrganismConstants.visualRulesVersion {
-                    artifact = existing
+                    artifact = Self.ensureAnatomy(on: existing)
                     status = "Restored organism for \(commitSha.prefix(8)) (\(existing.model.modules.count) organs, \(existing.model.files.count) files)"
                 } else {
-                    let model = try OrganismModelBuilder.buildFromGitRevision(
+                    let rawModel = try OrganismModelBuilder.buildFromGitRevision(
                         repoRoot: repoRoot,
                         gitRevision: commitSha,
                         processEntryHints: processEntryHints
                     )
+                    var model = OrganismAnatomyAnalyzer.enrich(model: rawModel, files: [:])
                     let basePrevious = previousArtifact ?? latestSavedArtifactOffMain(in: repoRoot)
                     let layout: OrganismLayoutSnapshot
-                    if let basePrevious {
+                    if let basePrevious, basePrevious.model.sourceKind != .liveWorkspace {
                         let renames = OrganismModelBuilder.detectGitRenames(
                             repoRoot: repoRoot,
                             fromCommit: basePrevious.model.gitRevision,
@@ -768,6 +906,10 @@ final class CodeOrganismStore {
                             previousModel: basePrevious.model,
                             gitRenames: renames
                         )
+                    } else if let anatomy = model.anatomy {
+                        let arranged = OrganismAnatomyLayout.layoutAnatomy(model: model, anatomy: anatomy)
+                        model.anatomy = arranged.anatomy
+                        layout = arranged.layout
                     } else {
                         layout = OrganismLayoutEngine.computeInitialLayout(model: model)
                     }
@@ -815,9 +957,10 @@ final class CodeOrganismStore {
         repoRoot: URL
     ) -> Result<LoadedPayload, Error> {
         do {
-            guard let artifact = try OrganismStorage.loadSnapshot(snapshotId: snapshotId, in: repoRoot) else {
+            guard let rawArtifact = try OrganismStorage.loadSnapshot(snapshotId: snapshotId, in: repoRoot) else {
                 throw OrganismTraceImportError.snapshotNotFound(snapshotId)
             }
+            let artifact = Self.ensureAnatomy(on: rawArtifact)
             let snapshots = OrganismStorage.listSnapshots(in: repoRoot)
             let commits = recentCommitsOffMain(repoRoot: repoRoot)
             let recordings = OrganismTraceImporter.loadRecordings(in: repoRoot)
@@ -990,9 +1133,10 @@ final class CodeOrganismStore {
                 repoRoot: repoRoot,
                 mappings: mappings
             )
-            guard let artifact = try OrganismStorage.loadSnapshot(snapshotId: recording.snapshotId, in: repoRoot) else {
+            guard let rawArtifact = try OrganismStorage.loadSnapshot(snapshotId: recording.snapshotId, in: repoRoot) else {
                 throw OrganismTraceImportError.snapshotNotFound(recording.snapshotId)
             }
+            let artifact = Self.ensureAnatomy(on: rawArtifact)
             let snapshots = OrganismStorage.listSnapshots(in: repoRoot)
             let commits = recentCommitsOffMain(repoRoot: repoRoot)
             let recordings = OrganismTraceImporter.loadRecordings(in: repoRoot)

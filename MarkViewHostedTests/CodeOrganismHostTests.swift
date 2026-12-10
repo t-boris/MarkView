@@ -188,11 +188,19 @@ private enum OrganismHostFixture {
 
 extension EditorHostTests {
     func testOrganismCommandsParseAndRejectMalformedPayloads() {
-        XCTAssertEqual(XRayCommand.parse("organismBuild", payload: [:]), .organismBuild(gitRevision: nil))
         XCTAssertEqual(
-            XRayCommand.parse("organismBuild", payload: ["gitRevision": "abc1234"]),
-            .organismBuild(gitRevision: "abc1234")
+            XRayCommand.parse("organismBuild", payload: [:]),
+            .organismBuild(mode: nil, gitRevision: nil, includeTestsAndDocs: false)
         )
+        XCTAssertEqual(
+            XRayCommand.parse("organismBuild", payload: ["mode": "live", "includeTestsAndDocs": true]),
+            .organismBuild(mode: "live", gitRevision: nil, includeTestsAndDocs: true)
+        )
+        XCTAssertEqual(
+            XRayCommand.parse("organismBuild", payload: ["mode": "commit", "gitRevision": "abc1234"]),
+            .organismBuild(mode: "commit", gitRevision: "abc1234", includeTestsAndDocs: false)
+        )
+        XCTAssertNil(XRayCommand.parse("organismBuild", payload: ["mode": "invalid"]))
         XCTAssertNil(XRayCommand.parse("organismBuild", payload: ["gitRevision": "--exec=bad"]))
 
         XCTAssertEqual(
@@ -291,12 +299,38 @@ extension EditorHostTests {
         let (repo, commit1) = try OrganismHostFixture.makeMultiLanguageRepo()
         defer { try? FileManager.default.removeItem(at: repo) }
 
-        // 1. Build repo overview organism at commit1
+        // 0. Default build runs in Live Local Mode: excludes tests/docs, populates living anatomy + external boundaries, no .dde snapshots created
+        try AtomicFile.write("package payment\n\nfunc TestCharge() {}\n", to: repo.appendingPathComponent("internal/payment/handler_test.go"))
+        try AtomicFile.write("# Architecture Notes\n", to: repo.appendingPathComponent("docs/readme.md"))
         let projectHost = OrganismTestHost(project: repo)
         let store = CodeOrganismStore(host: projectHost)
         await store.build(root: repo)?.value
 
         XCTAssertNil(store.state.error)
+        XCTAssertTrue(store.state.liveMode)
+        let liveModel = try XCTUnwrap(store.state.model)
+        XCTAssertEqual(liveModel.sourceKind, .liveWorkspace)
+        XCTAssertFalse(liveModel.files.contains { $0.filePath == "internal/payment/handler_test.go" }, "Tests excluded by default")
+        XCTAssertFalse(liveModel.files.contains { $0.filePath == "docs/readme.md" }, "Docs excluded by default")
+        let liveAnatomy = try XCTUnwrap(liveModel.anatomy)
+        XCTAssertGreaterThan(liveAnatomy.profile.excludedFilesCount, 0)
+        XCTAssertFalse(liveAnatomy.organs.isEmpty)
+        XCTAssertFalse(liveAnatomy.vitalFlows.isEmpty)
+        let resolvedLiveFile = await store.resolveSourceURL(
+            snapshotId: liveModel.snapshotId,
+            path: "internal/payment/handler.go",
+            root: repo
+        )
+        XCTAssertEqual(
+            resolvedLiveFile.map { ProjectPaths.canonical($0).path },
+            ProjectPaths.canonical(repo.appendingPathComponent("internal/payment/handler.go")).path
+        )
+
+        // 1. Explicit commit mode builds & persists committed snapshot at commit1
+        await store.build(mode: "commit", gitRevision: commit1, root: repo)?.value
+
+        XCTAssertNil(store.state.error)
+        XCTAssertFalse(store.state.liveMode)
         let model1 = try XCTUnwrap(store.state.model)
         let layout1 = try XCTUnwrap(store.state.layout)
         XCTAssertEqual(model1.snapshotId, OrganismSnapshotIdentity.committedId(gitRevision: commit1))
@@ -321,7 +355,7 @@ extension EditorHostTests {
         let folderURL = repo.appendingPathComponent("internal", isDirectory: true)
         let folderHost = OrganismTestHost(project: folderURL, projectRoot: repo)
         let folderStore = CodeOrganismStore(host: folderHost)
-        await folderStore.build(root: folderURL)?.value
+        await folderStore.build(mode: "commit", gitRevision: commit1, root: folderURL)?.value
         let scopedModel = try XCTUnwrap(folderStore.state.model)
         let scopedLayout = try XCTUnwrap(folderStore.state.layout)
         XCTAssertEqual(folderStore.state.folderScope, "internal")
@@ -602,8 +636,8 @@ extension EditorHostTests {
         }
 
         const section = document.getElementById('arch-organism');
-        const labelsBtn = section && section.querySelector('button[aria-pressed]');
-        if (labelsBtn && labelsBtn.getAttribute('aria-pressed') === 'true') {
+        const labelsBtn = section && section.querySelector('button[data-organism-control="labels"]');
+        if (labelsBtn) {
             labelsBtn.click();
         }
         const labelsAfterToggle = labelsBtn ? labelsBtn.getAttribute('aria-pressed') : null;
@@ -618,6 +652,9 @@ extension EditorHostTests {
         }, 'bridge');
 
         const langPills = section ? section.querySelectorAll('.organism-precision-badge').length : 0;
+        const atlasLayers = section ? section.querySelectorAll('.organism-atlas-strip button').length : 0;
+        const identityCard = section && section.querySelector('.organism-identity-card');
+        const identityVisible = !!(identityCard && !identityCard.hidden);
         const hasCanvas = !!(section && section.querySelector('canvas'));
         const hasThree = !!(window.MVThree && window.MVThree.Scene && window.MVThree.OrbitControls);
         const visible = !!(section && !section.hidden);
@@ -627,6 +664,8 @@ extension EditorHostTests {
             hasCanvas,
             hasThree,
             langPills,
+            atlasLayers,
+            identityVisible,
             labelsAfterToggle,
             sentOpen
         });
@@ -649,6 +688,8 @@ extension EditorHostTests {
         XCTAssertEqual(report["hasThree"] as? Bool, true, "Three.js + OrbitControls loaded from local vendor bundle: \(jsonText)")
         XCTAssertEqual(report["hasCanvas"] as? Bool, true, "Organism mounted rendering canvas: \(jsonText)")
         XCTAssertGreaterThanOrEqual(report["langPills"] as? Int ?? 0, 2, "Language precision pills rendered: \(jsonText)")
+        XCTAssertGreaterThanOrEqual(report["atlasLayers"] as? Int ?? 0, 6, "Anatomical atlas layer buttons rendered: \(jsonText)")
+        XCTAssertEqual(report["identityVisible"] as? Bool, true, "Anatomical identity card rendered: \(jsonText)")
         XCTAssertEqual(report["labelsAfterToggle"] as? String, "false", "Labels toggle updated aria-pressed: \(jsonText)")
         XCTAssertEqual(report["sentOpen"] as? Bool, true, "organismOpenSource passed mvBridge contract: \(jsonText)")
 
