@@ -1,5 +1,6 @@
 import Foundation
 import MarkViewCore
+import Network
 import os
 import XCTest
 @testable import MarkView
@@ -459,58 +460,119 @@ final class DeploymentVerificationHostTests: XCTestCase {
         XCTAssertEqual(RevisionComparison.compare(expected: nil, observed: "f00dbabe1234"), .unknownExpected)
     }
 
+    private final class LoopbackProbeHTTPServer: @unchecked Sendable {
+        // unchecked Sendable: `lock` guards `readyPort` and `failed`; `listener` callbacks serialize on `queue`.
+        private let queue = DispatchQueue(label: "deployment-verification-loopback-http")
+        private let lock = NSLock()
+        private let servedSHA: String
+        private var listener: NWListener?
+        private var readyPort: UInt16 = 0
+        private var failed = false
+
+        init(servedSHA: String) {
+            self.servedSHA = servedSHA
+        }
+
+        func start() async throws -> Int {
+            let parameters = NWParameters.tcp
+            parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+            let listener = try NWListener(using: parameters)
+            self.listener = listener
+            listener.stateUpdateHandler = { [self] state in
+                lock.lock()
+                defer { lock.unlock() }
+                switch state {
+                case .ready:
+                    readyPort = listener.port?.rawValue ?? 0
+                case .failed, .cancelled:
+                    failed = true
+                default:
+                    break
+                }
+            }
+            listener.newConnectionHandler = { [self] connection in
+                connection.start(queue: queue)
+                receive(connection, Data())
+            }
+            listener.start(queue: queue)
+
+            let deadline = Date().addingTimeInterval(10)
+            while Date() < deadline {
+                let status: (port: UInt16, failed: Bool) = lock.withLock { (readyPort, failed) }
+                if status.port != 0 {
+                    return Int(status.port)
+                }
+                if status.failed {
+                    break
+                }
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+            listener.cancel()
+            throw NSError(
+                domain: "DeploymentVerificationHostTests",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "Local HTTP server did not bind a port"]
+            )
+        }
+
+        func stop() {
+            listener?.cancel()
+            listener = nil
+        }
+
+        private func receive(_ connection: NWConnection, _ previous: Data) {
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 8192) { [self] data, _, isComplete, error in
+                var buffer = previous
+                if let data { buffer.append(data) }
+                if buffer.range(of: Data("\r\n\r\n".utf8)) != nil {
+                    respond(connection, to: String(decoding: buffer, as: UTF8.self))
+                } else if isComplete || error != nil {
+                    connection.cancel()
+                } else {
+                    receive(connection, buffer)
+                }
+            }
+        }
+
+        private func respond(_ connection: NWConnection, to request: String) {
+            let requestLine = request.components(separatedBy: "\r\n").first ?? ""
+            let target = requestLine.split(separator: " ", maxSplits: 2).dropFirst().first.map(String.init) ?? "/"
+            let path = target.split(separator: "?", maxSplits: 1).first.map(String.init) ?? "/"
+
+            let statusLine: String
+            let contentType: String
+            let body: Data
+            if path == "/version" {
+                statusLine = "HTTP/1.1 200 OK"
+                contentType = "application/json"
+                body = Data("{\"revision\":\"\(servedSHA)\"}".utf8)
+            } else if path == "/health" {
+                statusLine = "HTTP/1.1 200 OK"
+                contentType = "text/plain"
+                body = Data("ok".utf8)
+            } else {
+                statusLine = "HTTP/1.1 404 Not Found"
+                contentType = "text/plain"
+                body = Data()
+            }
+            let header = "\(statusLine)\r\nContent-Type: \(contentType)\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
+            var payload = Data(header.utf8)
+            payload.append(body)
+            connection.send(content: payload, completion: .contentProcessed { _ in
+                connection.cancel()
+            })
+        }
+    }
+
     func testLiveLocalHTTPVersionProbeAndSmokeChecksThroughDeploymentStore() async throws {
         // Real loopback HTTP server serving /version and /health to exercise the real LocalExecutor + curl path (AC #1, #2, #11).
         let root = try tempFolder("deploy-live-http")
         defer { try? FileManager.default.removeItem(at: root) }
 
-        let portFile = root.appendingPathComponent("port.txt")
         let servedSHA = "4444444444444444444444444444444444444444"
-        let serverScript = """
-        import http.server, json, socketserver, sys
-        port_file, sha = sys.argv[1], sys.argv[2]
-        class Handler(http.server.BaseHTTPRequestHandler):
-            def do_GET(self):
-                if self.path == '/version':
-                    body = json.dumps({'revision': sha}).encode()
-                    self.send_response(200)
-                    self.send_header('Content-Type', 'application/json')
-                    self.send_header('Content-Length', str(len(body)))
-                    self.end_headers()
-                    self.wfile.write(body)
-                elif self.path == '/health':
-                    self.send_response(200)
-                    self.end_headers()
-                    self.wfile.write(b'ok')
-                else:
-                    self.send_response(404)
-                    self.end_headers()
-            def log_message(self, *args):
-                pass
-        with socketserver.TCPServer(('127.0.0.1', 0), Handler) as httpd:
-            with open(port_file, 'w') as fh:
-                fh.write(str(httpd.server_address[1]))
-            httpd.serve_forever()
-        """
-        let child = try Subprocess.start(SubprocessSpec(
-            executable: "/usr/bin/python3",
-            arguments: ["-u", "-c", serverScript, portFile.path, servedSHA],
-            cwd: root,
-            timeout: 30
-        )) { _, _ in }
-        defer { child.terminate() }
-
-        var port: Int?
-        for _ in 0..<60 {
-            if let text = try? String(contentsOf: portFile, encoding: .utf8),
-               let parsed = Int(text.trimmingCharacters(in: .whitespacesAndNewlines)),
-               parsed > 0 {
-                port = parsed
-                break
-            }
-            try await Task.sleep(nanoseconds: 50_000_000)
-        }
-        let listenPort = try XCTUnwrap(port, "Local HTTP server did not bind a port")
+        let server = LoopbackProbeHTTPServer(servedSHA: servedSHA)
+        defer { server.stop() }
+        let listenPort = try await server.start()
 
         let fetcher = ScriptedGitHubFetcher()
         fetcher.set(
