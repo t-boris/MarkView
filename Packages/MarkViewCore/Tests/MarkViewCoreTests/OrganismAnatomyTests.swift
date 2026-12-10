@@ -709,6 +709,15 @@ final class OrganismAnatomyTests: XCTestCase {
         for ex in anatomy.externalExchanges {
             XCTAssertGreaterThan(ellipsoidNorm(ex.position, envelope: anatomy.bodyBounds), 1.05)
         }
+        // DEC-016: software-architecture display names & roles contain no biological jargon.
+        let expectedDisplayNames = ["Interface", "Core Logic", "Transport", "Data", "Foundation", "Runtime"]
+        XCTAssertEqual(OrganismPhysiologicalSystem.allCases.map(\.displayName), expectedDisplayNames)
+        let forbiddenRoleFragments = ["Cortex", "Vascular", "Lymphatic", "Visceral", "Metabolic", "Skeletal", "Muscular", "Dermal", "Neural"]
+        for organ in anatomy.organs.values {
+            for bad in forbiddenRoleFragments {
+                XCTAssertFalse(organ.organRole.contains(bad), "Role '\(organ.organRole)' should not use biological jargon '\(bad)'")
+            }
+        }
         assertNoOrganOverlaps(arranged.layout)
     }
 }

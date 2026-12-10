@@ -611,4 +611,55 @@ check(stimBoundary.mode === 'stimulated' &&
       stimBoundary.cascadedModuleIds.includes('mod:brain'),
     'Stimulating an external exchange pulses across the outer dermis membrane and cascades into internal organs');
 
+// ---------------------------------------------------------------------------
+// 10. DEC-016: Engineering layer names, neighbor isolation, search & module metrics
+// ---------------------------------------------------------------------------
+const forbiddenBioTerms = /\b(circulatory|lymphatic|nutrient|skeleton|skeletal|digestive|muscular|sensory|nervous)\b/i;
+const layerLabels = O.ATLAS_LAYERS.map(l => l.label);
+const systemLabels = Object.values(O.SYSTEM_PALETTE).map(s => s.label);
+check(layerLabels.every(lbl => !forbiddenBioTerms.test(lbl)) &&
+      systemLabels.every(lbl => !forbiddenBioTerms.test(lbl)) &&
+      layerLabels.includes('Interface') && layerLabels.includes('Core Logic') &&
+      layerLabels.includes('Transport') && layerLabels.includes('Data') &&
+      layerLabels.includes('Runtime') && layerLabels.includes('Foundation') &&
+      layerLabels.includes('External I/O'),
+    'Layer and system display labels use clean engineering names with zero biological jargon');
+
+const layTransport = O.evaluateLayerVisibility(anatomyModel, 'transport');
+const layData = O.evaluateLayerVisibility(anatomyModel, 'data');
+const layRuntime = O.evaluateLayerVisibility(anatomyModel, 'runtime');
+const layFoundation = O.evaluateLayerVisibility(anatomyModel, 'foundation');
+const layExternal = O.evaluateLayerVisibility(anatomyModel, 'external');
+check(layTransport.moduleEmphasis['mod:bridge'] === 1.0 &&
+      layData.moduleEmphasis['mod:db'] === 1.0 && layData.exchangeActive['ex:sqlite'] === true &&
+      layRuntime.moduleEmphasis['mod:worker'] === 1.0 && layRuntime.exchangeActive['ex:cli'] === true &&
+      layFoundation.moduleEmphasis['mod:spine'] === 1.0 &&
+      layExternal.exchangeActive['ex:user'] === true && layExternal.exchangeActive['ex:sqlite'] === true &&
+      layExternal.moduleActive['mod:ui'] === true,
+    'Engineering layer IDs (transport, data, runtime, foundation, external) isolate matching modules and I/O');
+
+const isoBrain = O.evaluateNeighborIsolation(anatomyModel, { kind: 'module', id: 'mod:db' });
+check(isoBrain.isFiltered === true &&
+      isoBrain.moduleEmphasis['mod:db'] === 1.0 &&
+      isoBrain.moduleEmphasis['mod:brain'] === 0.85 &&
+      isoBrain.moduleEmphasis['mod:worker'] === 0.10 &&
+      isoBrain.exchangeActive['ex:sqlite'] === true &&
+      isoBrain.exchangeActive['ex:cli'] === false,
+    'Neighbor isolation highlights focused module, direct neighbors, and touching external I/O while dimming unrelated modules');
+
+const combinedVis = O.combineVisibility(layData, isoBrain);
+check(combinedVis.isFiltered === true && combinedVis.moduleEmphasis['mod:db'] === 1.0 && combinedVis.moduleEmphasis['mod:worker'] <= 0.12,
+    'combineVisibility intersects layer filter and neighbor isolation cleanly');
+
+const searchSql = O.searchOrganism(anatomyModel, 'sqlite', 10);
+check(searchSql.some(h => h.kind === 'externalExchange' && h.id === 'ex:sqlite') &&
+      searchSql.some(h => h.kind === 'module' && h.id === 'mod:db'),
+    'searchOrganism matches external I/O peers, data formats, and modules by query');
+
+const idxAnatomy = O.indexModel(anatomyModel);
+const brainMetrics = O.computeModuleMetrics(anatomyModel.modules[1], anatomyModel, idxAnatomy);
+check(brainMetrics.inDegree >= 1 && brainMetrics.outDegree >= 3 &&
+      brainMetrics.locSharePct > 0 && brainMetrics.flows.length === 1,
+    'computeModuleMetrics computes coupling degrees, LOC share, and flows for System Inspector');
+
 console.log(checks + ' code-organism web checks passed (100k LOC LOD: ' + lodMs.toFixed(2) + ' ms)');

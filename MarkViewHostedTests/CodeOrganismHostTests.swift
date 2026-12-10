@@ -652,7 +652,16 @@ extension EditorHostTests {
         }, 'bridge');
 
         const langPills = section ? section.querySelectorAll('.organism-precision-badge').length : 0;
-        const atlasLayers = section ? section.querySelectorAll('.organism-atlas-strip button').length : 0;
+        const atlasBtns = section ? Array.from(section.querySelectorAll('.organism-atlas-strip button')) : [];
+        const atlasLayers = atlasBtns.length;
+        const atlasLabels = atlasBtns.map(b => (b.textContent || '').trim());
+        const panBtn = section && section.querySelector('button[data-organism-control="pan-mode"]');
+        if (panBtn) panBtn.click();
+        const panAfterToggle = panBtn ? panBtn.getAttribute('aria-pressed') : null;
+        const hasNavHud = !!(section && section.querySelector('.organism-nav-hud'));
+        const hasSearchInput = !!(section && section.querySelector('.organism-search-input'));
+        const inspectorHeading = (section && section.querySelector('.organism-inspector-head h4') || {}).textContent || '';
+        const kpiTiles = section ? section.querySelectorAll('.organism-kpi-tile').length : 0;
         const identityCard = section && section.querySelector('.organism-identity-card');
         const identityVisible = !!(identityCard && !identityCard.hidden);
         const hasCanvas = !!(section && section.querySelector('canvas'));
@@ -665,6 +674,12 @@ extension EditorHostTests {
             hasThree,
             langPills,
             atlasLayers,
+            atlasLabels,
+            hasNavHud,
+            panAfterToggle,
+            hasSearchInput,
+            inspectorHeading,
+            kpiTiles,
             identityVisible,
             labelsAfterToggle,
             sentOpen
@@ -688,8 +703,16 @@ extension EditorHostTests {
         XCTAssertEqual(report["hasThree"] as? Bool, true, "Three.js + OrbitControls loaded from local vendor bundle: \(jsonText)")
         XCTAssertEqual(report["hasCanvas"] as? Bool, true, "Organism mounted rendering canvas: \(jsonText)")
         XCTAssertGreaterThanOrEqual(report["langPills"] as? Int ?? 0, 2, "Language precision pills rendered: \(jsonText)")
-        XCTAssertGreaterThanOrEqual(report["atlasLayers"] as? Int ?? 0, 6, "Anatomical atlas layer buttons rendered: \(jsonText)")
-        XCTAssertEqual(report["identityVisible"] as? Bool, true, "Anatomical identity card rendered: \(jsonText)")
+        XCTAssertGreaterThanOrEqual(report["atlasLayers"] as? Int ?? 0, 7, "Engineering layer buttons rendered: \(jsonText)")
+        let atlasLabels = (report["atlasLabels"] as? [String]) ?? []
+        XCTAssertTrue(atlasLabels.contains("Interface") && atlasLabels.contains("Transport") && atlasLabels.contains("Data"), "Engineering layer labels present: \(atlasLabels)")
+        XCTAssertFalse(atlasLabels.contains("Circulatory") || atlasLabels.contains("Lymphatic") || atlasLabels.contains("Nutrient") || atlasLabels.contains("Skeleton"), "Biological layer jargon removed: \(atlasLabels)")
+        XCTAssertEqual(report["hasNavHud"] as? Bool, true, "Pan/orbit/zoom navigation HUD rendered: \(jsonText)")
+        XCTAssertEqual(report["panAfterToggle"] as? String, "true", "Move/Pan mode toggle updated aria-pressed: \(jsonText)")
+        XCTAssertEqual(report["hasSearchInput"] as? Bool, true, "Quick search input rendered inside System Inspector: \(jsonText)")
+        XCTAssertEqual(report["inspectorHeading"] as? String, "System Inspector", "System Inspector heading rendered: \(jsonText)")
+        XCTAssertGreaterThanOrEqual(report["kpiTiles"] as? Int ?? 0, 4, "KPI metric tiles rendered in System Inspector: \(jsonText)")
+        XCTAssertEqual(report["identityVisible"] as? Bool, true, "System identity card rendered: \(jsonText)")
         XCTAssertEqual(report["labelsAfterToggle"] as? String, "false", "Labels toggle updated aria-pressed: \(jsonText)")
         XCTAssertEqual(report["sentOpen"] as? Bool, true, "organismOpenSource passed mvBridge contract: \(jsonText)")
 

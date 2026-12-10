@@ -92,16 +92,16 @@
 
     liveGroup.append(sourcePill, refreshBtn, testsDocsBtn);
 
-    // Anatomical Atlas Layers segmented pill strip
+    // Architecture Layer segmented pill strip (DEC-016: engineering layer names)
     const atlasStrip = mkEl('div', 'organism-atlas-strip');
     atlasStrip.setAttribute('role', 'group');
-    atlasStrip.setAttribute('aria-label', 'Anatomical atlas layers');
+    atlasStrip.setAttribute('aria-label', 'Architecture layers');
     /** @type {Map<string, HTMLButtonElement>} */
     const atlasButtons = new Map();
     (M.ATLAS_LAYERS || []).forEach(function (layerDef) {
         const btn = mkButton('', function () {
             setAtlasLayer(layerDef.id);
-        }, 'organism-atlas-btn' + (layerDef.id === 'all' ? ' on' : ''), 'Isolate ' + layerDef.label + ' physiological layer');
+        }, 'organism-atlas-btn' + (layerDef.id === 'all' ? ' on' : ''), 'Filter by ' + layerDef.label + ' layer');
         btn.setAttribute('aria-pressed', layerDef.id === 'all' ? 'true' : 'false');
         const dot = mkEl('i', 'organism-swatch');
         dot.style.background = isDark() ? layerDef.colorDark : layerDef.colorLight;
@@ -110,11 +110,11 @@
         atlasStrip.append(btn);
     });
 
-    // Vital Flows control group
+    // Live Flows control group
     const flowGroup = mkEl('div', 'organism-group organism-flow-group');
     const flowSelect = /** @type {HTMLSelectElement} */ (mkEl('select', 'organism-select organism-flow-select'));
     flowSelect.id = 'organism-flow-select';
-    flowSelect.setAttribute('aria-label', 'Vital physiological flow');
+    flowSelect.setAttribute('aria-label', 'Live execution flow');
 
     const flowPlayBtn = mkButton('Pause', function () {
         vitalFlowPlaying = !vitalFlowPlaying;
@@ -122,12 +122,12 @@
         flowPlayBtn.classList.toggle('on', vitalFlowPlaying);
         flowPlayBtn.setAttribute('aria-pressed', String(vitalFlowPlaying));
         if (sceneApi) sceneApi.setVitalFlow(activeFlowId, stimulatedTargetId, vitalFlowPlaying);
-    }, 'arch-btn on', 'Play or pause continuous living physiological flow');
+    }, 'arch-btn on', 'Play or pause continuous live signal animation');
     flowPlayBtn.setAttribute('aria-pressed', 'true');
 
-    const clearStimBtn = mkButton('✕ Clear Stimulation', function () {
+    const clearStimBtn = mkButton('✕ Clear Trace', function () {
         clearStimulation();
-    }, 'arch-btn organism-stim-clear', 'Stop organ/receptor stimulation and resume normal physiology');
+    }, 'arch-btn organism-stim-clear', 'Stop interactive signal trace and resume normal flow');
     clearStimBtn.hidden = true;
 
     flowGroup.append(flowSelect, flowPlayBtn, clearStimBtn);
@@ -236,9 +236,9 @@
     const stageWrap = mkEl('div', 'organism-stage-wrap');
     const canvasHost = mkEl('div', 'organism-canvas-host');
 
-    // Floating Anatomical Identity Card (top-left glass overlay, collapsible)
+    // Floating System Profile Card (top-left glass overlay, collapsible)
     const identityCard = mkEl('section', 'organism-identity-card');
-    identityCard.setAttribute('aria-label', 'Anatomical organism profile');
+    identityCard.setAttribute('aria-label', 'System profile');
     identityCard.hidden = true;
 
     const idHeader = mkEl('div', 'organism-id-header');
@@ -249,10 +249,10 @@
     const idCollapseBtn = mkButton('−', function () {
         identityCollapsed = !identityCollapsed;
         idCollapseBtn.textContent = identityCollapsed ? '+' : '−';
-        idCollapseBtn.title = identityCollapsed ? 'Expand anatomical profile' : 'Collapse anatomical profile';
+        idCollapseBtn.title = identityCollapsed ? 'Expand system profile' : 'Collapse system profile';
         idBody.hidden = identityCollapsed;
         identityCard.classList.toggle('is-collapsed', identityCollapsed);
-    }, 'arch-btn organism-btn-xs organism-id-collapse', 'Collapse anatomical profile');
+    }, 'arch-btn organism-btn-xs organism-id-collapse', 'Collapse system profile');
     idHeader.append(idTitleWrap, idCollapseBtn);
 
     const idBody = mkEl('div', 'organism-id-body');
@@ -264,34 +264,100 @@
     const idExcluded = mkEl('div', 'organism-id-excluded');
     idExcluded.hidden = true;
 
-    // Live 1-line Active Vital Signal Ticker
+    // Live 1-line Active Signal Ticker
     const idTicker = mkEl('div', 'organism-vital-ticker');
     const idTickerDot = mkEl('i', 'organism-ticker-dot');
-    const idTickerText = mkEl('span', 'organism-ticker-text', 'Living physiology active');
+    const idTickerText = mkEl('span', 'organism-ticker-text', 'Live signal flow active');
     const idTickerJump = mkButton('Source ↗', function () {
         if (lastVitalStep && lastVitalStep.sourcePath) {
             openSource(lastVitalStep.sourcePath, lastVitalStep.line || 1);
         }
-    }, 'arch-btn organism-btn-xs organism-ticker-btn', 'Open source line for active vital signal');
+    }, 'arch-btn organism-btn-xs organism-ticker-btn', 'Open source line for active signal');
     idTickerJump.hidden = true;
     idTicker.append(idTickerDot, idTickerText, idTickerJump);
 
     idBody.append(idSummary, idCompBar, idCompLabels, idBoundaries, idProtocols, idExcluded, idTicker);
     identityCard.append(idHeader, idBody);
 
+    // Floating Stage Camera Navigation HUD (bottom-right: Orbit / Move Pan + Pan Arrows + Zoom + Fit)
+    const navHud = mkEl('div', 'organism-nav-hud');
+    navHud.setAttribute('role', 'toolbar');
+    navHud.setAttribute('aria-label', 'Camera pan, orbit, and zoom controls');
+
+    const modeGroup = mkEl('div', 'organism-nav-seg');
+    const orbitModeBtn = mkButton('↻ Orbit', function () {
+        setInteractionMode('orbit');
+    }, 'organism-nav-btn on', 'Left-drag to rotate (Right-drag or Shift/Space+drag to move)');
+    orbitModeBtn.setAttribute('aria-pressed', 'true');
+    orbitModeBtn.dataset.organismControl = 'orbit-mode';
+
+    const panModeBtn = mkButton('✋ Move', function () {
+        setInteractionMode('pan');
+    }, 'organism-nav-btn', 'Left-drag to move/pan the diagram left, right, up, or down (Shortcut: H or hold Space)');
+    panModeBtn.setAttribute('aria-pressed', 'false');
+    panModeBtn.dataset.organismControl = 'pan-mode';
+    modeGroup.append(orbitModeBtn, panModeBtn);
+
+    const panPad = mkEl('div', 'organism-nav-seg');
+    const panLeftBtn = mkButton('←', function () { if (sceneApi) sceneApi.panBy(-1, 0); }, 'organism-nav-btn organism-nav-icon', 'Move view left (Left Arrow)');
+    const panUpBtn = mkButton('↑', function () { if (sceneApi) sceneApi.panBy(0, 1); }, 'organism-nav-btn organism-nav-icon', 'Move view up (Up Arrow)');
+    const panDownBtn = mkButton('↓', function () { if (sceneApi) sceneApi.panBy(0, -1); }, 'organism-nav-btn organism-nav-icon', 'Move view down (Down Arrow)');
+    const panRightBtn = mkButton('→', function () { if (sceneApi) sceneApi.panBy(1, 0); }, 'organism-nav-btn organism-nav-icon', 'Move view right (Right Arrow)');
+    panPad.append(panLeftBtn, panUpBtn, panDownBtn, panRightBtn);
+
+    const zoomGroup = mkEl('div', 'organism-nav-seg');
+    const zoomOutBtn = mkButton('−', function () { if (sceneApi) sceneApi.zoomBy(1.24); }, 'organism-nav-btn organism-nav-icon', 'Zoom out');
+    const zoomInBtn = mkButton('+', function () { if (sceneApi) sceneApi.zoomBy(0.8); }, 'organism-nav-btn organism-nav-icon', 'Zoom in');
+    const fitAllBtn = mkButton('⌖ Fit', function () { if (sceneApi) sceneApi.fitCamera(); }, 'organism-nav-btn', 'Frame entire system including outer I/O nodes (Shortcut: F)');
+    fitAllBtn.dataset.organismControl = 'fit-all';
+    zoomGroup.append(zoomOutBtn, zoomInBtn, fitAllBtn);
+
+    navHud.append(modeGroup, panPad, zoomGroup);
+
     const emptyOverlay = mkEl('div', 'organism-empty');
     emptyOverlay.hidden = true;
     const legendBar = mkEl('div', 'organism-legend');
-    legendBar.setAttribute('aria-label', 'Biological organism legend');
-    stageWrap.append(canvasHost, identityCard, emptyOverlay, legendBar);
+    legendBar.setAttribute('aria-label', 'Architecture layers and protocols legend');
+    stageWrap.append(canvasHost, identityCard, navHud, emptyOverlay, legendBar);
 
     const resizer = mkEl('div', 'mv-resizer organism-resizer');
     const inspector = mkEl('aside', 'organism-inspector');
-    inspector.setAttribute('aria-label', 'Organism inspector');
+    inspector.setAttribute('aria-label', 'System inspector');
     const inspectorHead = mkEl('div', 'organism-inspector-head');
-    const inspectorTitle = mkEl('h4', '', 'Organism Inspector');
+    const inspectorTitleRow = mkEl('div', 'organism-inspector-title-row');
+    const inspectorTitle = mkEl('h4', '', 'System Inspector');
+    const inspectorHeadActions = mkEl('div', 'organism-inspector-head-actions');
+    const inspectorBackBtn = mkButton('← Overview', function () {
+        selection = null;
+        if (sceneApi) sceneApi.setSelection(null);
+        syncInspectorHeader();
+        renderInspector();
+    }, 'arch-btn organism-btn-xs', 'Return to full system overview');
+    inspectorBackBtn.hidden = true;
+    const inspectorClearIsoBtn = mkButton('◎ Isolated ✕', function () {
+        setNeighborFocus(null);
+    }, 'arch-btn organism-btn-xs organism-iso-badge', 'Show all nodes again');
+    inspectorClearIsoBtn.hidden = true;
+    inspectorHeadActions.append(inspectorClearIsoBtn, inspectorBackBtn);
+    inspectorTitleRow.append(inspectorTitle, inspectorHeadActions);
+
+    const searchBar = mkEl('div', 'organism-search-bar');
+    const searchInput = /** @type {HTMLInputElement} */ (document.createElement('input'));
+    searchInput.type = 'search';
+    searchInput.className = 'organism-search-input';
+    searchInput.placeholder = 'Search modules, files, functions, I/O…';
+    searchInput.setAttribute('aria-label', 'Search modules, files, functions, and external interfaces');
+    const searchClearBtn = mkButton('✕', function () {
+        searchQuery = '';
+        searchInput.value = '';
+        searchClearBtn.hidden = true;
+        renderInspector();
+    }, 'arch-btn organism-btn-xs organism-search-clear', 'Clear search');
+    searchClearBtn.hidden = true;
+    searchBar.append(searchInput, searchClearBtn);
+
     const inspectorBody = mkEl('div', 'organism-inspector-body');
-    inspectorHead.append(inspectorTitle);
+    inspectorHead.append(inspectorTitleRow, searchBar);
     inspector.append(inspectorHead, inspectorBody);
 
     workspace.append(stageWrap, resizer, inspector);
@@ -382,10 +448,16 @@
     /** @type {'inspect'|'mappings'} */ let inspectorMode = 'inspect';
     /** @type {any} */ let selection = null;
 
-    // Anatomical Living Physiology state
+    // Architecture & Interactive Workbench state
     let includeTestsAndDocs = false;
     let activeLayer = 'all';
     let activeFlowId = 'all';
+    /** @type {'orbit'|'pan'} */ let interactionMode = 'orbit';
+    /** @type {{ kind: string, id: string }|null} */ let neighborFocus = null;
+    let searchQuery = '';
+    let moduleFileFilter = '';
+    /** @type {'loc'|'functions'|'name'} */ let moduleFileSort = 'loc';
+    /** @type {'loc'|'connections'|'name'} */ let overviewModSort = 'loc';
     /** @type {string|null} */ let stimulatedTargetId = null;
     let vitalFlowPlaying = true;
     /** @type {any} */ let lastVitalStep = null;
@@ -423,7 +495,7 @@
             panel: inspector,
             host: workspace,
             key: 'markview-organism-inspector-width',
-            width: 320,
+            width: 368,
             reserve: 280,
             onResize: function () {
                 if (sceneApi) sceneApi.resize();
@@ -494,6 +566,61 @@
             btn.setAttribute('aria-pressed', String(on));
         });
         if (sceneApi) sceneApi.setAtlasLayer(activeLayer);
+        renderInspector();
+    }
+
+    /** @param {'orbit'|'pan'} mode */
+    function setInteractionMode(mode) {
+        interactionMode = mode === 'pan' ? 'pan' : 'orbit';
+        orbitModeBtn.classList.toggle('on', interactionMode === 'orbit');
+        orbitModeBtn.setAttribute('aria-pressed', String(interactionMode === 'orbit'));
+        panModeBtn.classList.toggle('on', interactionMode === 'pan');
+        panModeBtn.setAttribute('aria-pressed', String(interactionMode === 'pan'));
+        if (sceneApi && typeof sceneApi.setInteractionMode === 'function') {
+            sceneApi.setInteractionMode(interactionMode);
+        }
+    }
+
+    /** @param {{ kind: string, id: string }|null} focusSpec */
+    function setNeighborFocus(focusSpec) {
+        neighborFocus = focusSpec && focusSpec.id ? focusSpec : null;
+        if (sceneApi && typeof sceneApi.setNeighborFocus === 'function') {
+            sceneApi.setNeighborFocus(neighborFocus);
+        }
+        syncInspectorHeader();
+        renderInspector();
+    }
+
+    /**
+     * Select an item, focus the 3D camera onto it, clear active search, and open the Inspector.
+     * @param {{ kind: string, id: string, item: any, side?: string|null }} hit
+     * @param {{ focusCamera?: boolean, stimulate?: boolean }=} opts
+     */
+    function selectAndInspect(hit, opts) {
+        selection = hit;
+        moduleFileFilter = '';
+        if (searchQuery) {
+            searchQuery = '';
+            searchInput.value = '';
+            searchClearBtn.hidden = true;
+        }
+        if (inspectorMode === 'mappings') inspectorMode = 'inspect';
+        if (inspectorCollapsed) setInspectorCollapsed(false);
+        if (sceneApi) {
+            sceneApi.setSelection(selection);
+            if (!opts || opts.focusCamera !== false) {
+                if (hit.kind === 'module') sceneApi.focusModule(hit.id);
+                else if (hit.kind === 'externalExchange') sceneApi.focusExternalExchange(hit.id);
+                else if (hit.kind === 'file' && sceneApi.focusFile) sceneApi.focusFile(hit.id);
+                else if (hit.kind === 'function' && hit.item && hit.item.fileId && sceneApi.focusFile) sceneApi.focusFile(hit.item.fileId);
+                else if (hit.kind === 'vessel' && sceneApi.focusVessel) sceneApi.focusVessel(hit.id);
+            }
+        }
+        if (opts && opts.stimulate && hit.id) {
+            stimulateTarget(hit.id);
+        }
+        syncInspectorHeader();
+        renderInspector();
     }
 
     /** @param {string} targetId */
@@ -537,7 +664,7 @@
         const dark = isDark();
         if (!step) {
             idTickerDot.style.background = dark ? '#38e8d8' : '#0b8f82';
-            idTickerText.textContent = stimulatedTargetId ? 'Pulsing stimulated signal…' : 'Baseline physiological circulation active';
+            idTickerText.textContent = stimulatedTargetId ? 'Tracing live signal cascade…' : 'Live signal flow active';
             idTickerJump.hidden = true;
             return;
         }
@@ -616,6 +743,8 @@
         });
         sceneApi.setLabelsVisible(labelsVisible);
         sceneApi.setAtlasLayer(activeLayer);
+        if (sceneApi.setNeighborFocus) sceneApi.setNeighborFocus(neighborFocus);
+        if (sceneApi.setInteractionMode) sceneApi.setInteractionMode(interactionMode);
         sceneApi.setVitalFlow(activeFlowId, stimulatedTargetId, vitalFlowPlaying);
         renderedModelKey = '';
         syncSceneData();
@@ -641,10 +770,10 @@
             emptyOverlay.textContent = '';
             const card = mkEl('div', 'organism-empty-card');
             if (st && (st.loading || st.building)) {
-                card.append(mkEl('h4', '', 'Growing Living Code Organism…'));
-                card.append(mkEl('p', '', st.status || 'Analyzing production anatomy, organs, protocol channels, and vital flows.'));
+                card.append(mkEl('h4', '', 'Analyzing Live Architecture…'));
+                card.append(mkEl('p', '', st.status || 'Mapping modules, communication channels, external interfaces, and live flows.'));
             } else if (st && st.error) {
-                card.append(mkEl('h4', '', 'Unable to build organism'));
+                card.append(mkEl('h4', '', 'Unable to build architecture map'));
                 card.append(mkEl('p', 'organism-error-text', st.error));
                 card.append(mkButton('Retry Build', function () {
                     A.post('organismBuild', { mode: 'live', includeTestsAndDocs: includeTestsAndDocs });
@@ -654,7 +783,7 @@
                 card.append(mkEl('p', '', 'No source modules or files matched "' + activeFolderScope + '".'));
             } else {
                 card.append(mkEl('h4', '', 'Code Organism'));
-                card.append(mkEl('p', '', 'Model your live codebase as a living biological body with physiological organs, protocol vessels, and external exchanges.'));
+                card.append(mkEl('p', '', 'Explore your live codebase as an interactive 3D living system with layers, communication protocols, and external I/O.'));
                 card.append(mkButton('Analyze Live Code', function () {
                     A.post('organismBuild', { mode: 'live', includeTestsAndDocs: includeTestsAndDocs });
                 }));
@@ -749,12 +878,9 @@
                 seg.className = 'organism-comp-seg';
                 seg.style.width = Math.max(4, pct) + '%';
                 seg.style.background = pal.membrane;
-                seg.title = pal.label + ' (' + pal.organLabel + '): ' + Math.round(pct) + '% · ' + (item.organCount || 0) + ' organs';
+                seg.title = pal.label + ' (' + pal.organLabel + '): ' + Math.round(pct) + '% · ' + (item.organCount || 0) + ' modules';
                 seg.addEventListener('click', function () {
-                    const mapLayer = item.system === 'digestive' ? 'nutrient'
-                        : item.system === 'muscular' ? 'lymphatic'
-                        : item.system === 'sensory' ? 'nervous'
-                        : item.system;
+                    const mapLayer = pal.layerId || item.system;
                     setAtlasLayer(activeLayer === mapLayer ? 'all' : mapLayer);
                 });
                 idCompBar.append(seg);
@@ -907,12 +1033,12 @@
             }
         });
 
-        // Vital Flows dropdown
+        // Live Flows dropdown
         const vitalFlows = (visibleModel && visibleModel.anatomy && visibleModel.anatomy.vitalFlows) || [];
         flowSelect.textContent = '';
         const allFlowOpt = /** @type {HTMLOptionElement} */ (document.createElement('option'));
         allFlowOpt.value = 'all';
-        allFlowOpt.textContent = vitalFlows.length ? ('All Vital Flows (' + vitalFlows.length + ')') : 'Baseline Physiology';
+        allFlowOpt.textContent = vitalFlows.length ? ('All Live Flows (' + vitalFlows.length + ')') : 'All Live Signals';
         flowSelect.append(allFlowOpt);
         let foundCurrentFlow = activeFlowId === 'all';
         vitalFlows.forEach(function (fl) {
@@ -944,7 +1070,7 @@
                 opt.value = 'snap:' + s.snapshotId;
                 const kindBadge = s.sourceKind === 'localEdits' ? '[Local edits] ' : '';
                 const rev = s.gitRevision ? s.gitRevision.slice(0, 7) : 'snapshot';
-                opt.textContent = kindBadge + rev + ' · ' + (s.moduleCount || 0) + ' organs, ' + (s.fileCount || 0) + ' files';
+                opt.textContent = kindBadge + rev + ' · ' + (s.moduleCount || 0) + ' modules, ' + (s.fileCount || 0) + ' files';
                 if (s.snapshotId === snapId) opt.selected = true;
                 ogSnap.append(opt);
             });
@@ -979,7 +1105,7 @@
         recSelect.textContent = '';
         const noneOpt = /** @type {HTMLOptionElement} */ (document.createElement('option'));
         noneOpt.value = '';
-        noneOpt.textContent = recordings.length ? 'Live physiology (no trace)' : 'No imported traces';
+        noneOpt.textContent = recordings.length ? 'Live flow (no trace)' : 'No imported traces';
         recSelect.append(noneOpt);
         recordings.forEach(function (r) {
             const opt = /** @type {HTMLOptionElement} */ (document.createElement('option'));
@@ -1030,7 +1156,7 @@
             const fileCount = visibleModel ? (visibleModel.files || []).length : 0;
             const vesCount = visibleModel ? (visibleModel.moduleVessels || []).length : 0;
             folderBanner.textContent = 'Filtered to folder "' + activeFolderScope + '" — repository coordinates preserved (' +
-                modCount + ' organs, ' + fileCount + ' files, ' + vesCount + ' internal vessels)';
+                modCount + ' modules, ' + fileCount + ' files, ' + vesCount + ' internal channels)';
         } else {
             folderBanner.hidden = true;
         }
@@ -1054,7 +1180,7 @@
             statusPill.textContent = st.error;
             statusPill.className = 'organism-status is-error';
         } else if (st.building) {
-            statusPill.textContent = st.status || 'Analyzing living anatomy…';
+            statusPill.textContent = st.status || 'Analyzing live architecture…';
             statusPill.className = 'organism-status is-working';
         } else if (st.importing) {
             statusPill.textContent = st.status || 'Importing OpenTelemetry trace…';
@@ -1463,7 +1589,10 @@
     function syncInspectorHeader() {
         mappingsBtn.setAttribute('aria-pressed', String(inspectorMode === 'mappings'));
         mappingsBtn.classList.toggle('on', inspectorMode === 'mappings');
-        inspectorTitle.textContent = inspectorMode === 'mappings' ? 'Trace-to-Source Mappings' : 'Anatomy Inspector';
+        inspectorTitle.textContent = inspectorMode === 'mappings' ? 'Trace-to-Source Mappings' : 'System Inspector';
+        inspectorBackBtn.hidden = inspectorMode === 'mappings' || !selection;
+        inspectorClearIsoBtn.hidden = !neighborFocus;
+        searchBar.hidden = inspectorMode === 'mappings';
     }
 
     /**
@@ -1496,10 +1625,90 @@
         return wrap;
     }
 
+    /**
+     * Create a KPI metric tile grid (adapts between 2 and 4 columns via CSS container queries).
+     * @param {Array<{ label: string, value: string, sub?: string, color?: string }>} items
+     */
+    function kpiGrid(items) {
+        const grid = mkEl('div', 'organism-kpi-grid');
+        items.forEach(function (it) {
+            const tile = mkEl('div', 'organism-kpi-tile');
+            if (it.color) tile.style.borderTopColor = it.color;
+            tile.append(mkEl('div', 'organism-kpi-val', it.value));
+            tile.append(mkEl('div', 'organism-kpi-lbl', it.label));
+            if (it.sub) tile.append(mkEl('div', 'organism-kpi-sub', it.sub));
+            grid.append(tile);
+        });
+        return grid;
+    }
+
+    /**
+     * Create a clean native collapsible section (`<details>` / `<summary>`, no heading inside `<summary>`).
+     * @param {string} title
+     * @param {string|number=} count
+     * @param {boolean=} openByDefault
+     */
+    function mkSection(title, count, openByDefault) {
+        const details = /** @type {HTMLDetailsElement} */ (document.createElement('details'));
+        details.className = 'organism-section';
+        if (openByDefault !== false) details.open = true;
+        const summary = document.createElement('summary');
+        summary.className = 'organism-section-sum';
+        summary.append(mkEl('span', 'organism-section-title', title));
+        if (count !== undefined && count !== '') {
+            summary.append(mkEl('span', 'organism-section-count', String(count)));
+        }
+        const body = mkEl('div', 'organism-section-body');
+        details.append(summary, body);
+        return { details: details, body: body };
+    }
+
+    /**
+     * Render live search results inside the Inspector when the user types in the Quick Search bar.
+     */
+    function renderSearchResults() {
+        const dark = isDark();
+        const hits = M.searchOrganism(visibleModel, searchQuery, 32);
+        const header = mkEl('div', 'organism-search-meta');
+        header.append(mkEl('span', '', hits.length + (hits.length === 1 ? ' match' : ' matches') + ' for "' + searchQuery + '"'));
+        inspectorBody.append(header);
+
+        if (!hits.length) {
+            inspectorBody.append(mkEl('p', 'arch-muted organism-tip', 'No modules, files, functions, or external interfaces matched. Try a partial name, file extension, or protocol (e.g. HTTP, SQL, Bridge).'));
+            return;
+        }
+
+        const list = mkEl('div', 'organism-card-list');
+        hits.forEach(function (hit) {
+            const btn = mkButton('', function () {
+                selectAndInspect({ kind: hit.kind, id: hit.id, item: hit.item }, {
+                    focusCamera: true,
+                    stimulate: hit.kind === 'externalExchange'
+                });
+            }, 'organism-search-hit');
+            const color = dark ? hit.colorDark : hit.colorLight;
+            btn.style.borderLeftColor = color;
+            const top = mkEl('div', 'organism-hit-top');
+            top.append(mkEl('span', 'organism-hit-title', hit.title));
+            const b = mkEl('span', 'organism-mini-badge', hit.badge);
+            b.style.borderColor = color;
+            b.style.color = color;
+            top.append(b);
+            btn.append(top);
+            if (hit.subtitle) btn.append(mkEl('div', 'organism-hit-sub', hit.subtitle));
+            list.append(btn);
+        });
+        inspectorBody.append(list);
+    }
+
     function renderInspector() {
         inspectorBody.textContent = '';
         if (inspectorMode === 'mappings') {
             renderMappingsEditor();
+            return;
+        }
+        if (searchQuery.trim() && visibleModel) {
+            renderSearchResults();
             return;
         }
         if (!selection) {
@@ -1533,7 +1742,7 @@
         const st = currentState();
         const dark = isDark();
         if (!visibleModel) {
-            inspectorBody.append(mkEl('p', 'arch-muted', 'Analyze your live repository to inspect its physiological organs, protocol channels, external inputs/outputs, and vital flows.'));
+            inspectorBody.append(mkEl('p', 'arch-muted', 'Analyze your live repository to inspect its architecture layers, communication protocols, external I/O formats, and live execution flows.'));
             return;
         }
         const anatomy = visibleModel.anatomy || null;
@@ -1541,57 +1750,173 @@
         const organsMap = (anatomy && anatomy.organs) || {};
         const exchanges = (anatomy && anatomy.externalExchanges) || [];
         const vitalFlows = (anatomy && anatomy.vitalFlows) || [];
+        const mods = visibleModel.modules || [];
+        const files = visibleModel.files || [];
+        const fns = visibleModel.functions || [];
+        const vessels = visibleModel.moduleVessels || [];
+        const totalLoc = mods.reduce(function (acc, m) { return acc + (Number(m.loc) || 0); }, 0);
 
-        inspectorBody.append(mkEl('h5', '', 'Anatomical Body Overview'));
-        if (profile) {
-            inspectorBody.append(factRow('Archetype', profile.archetypeLabel || profile.archetype || 'Application'));
-            if (typeof profile.complexityScore === 'number') {
-                inspectorBody.append(meterRow('Complexity (' + (profile.complexityBand || 'score') + ')', profile.complexityScore, dark ? '#38e8d8' : '#0b8f82'));
-            }
+        // Executive Hero Card
+        const hero = mkEl('div', 'organism-hero-card');
+        const heroTop = mkEl('div', 'organism-sel-head');
+        heroTop.append(mkEl('span', 'organism-kind-pill', (profile && profile.archetypeLabel) || 'Application Overview'));
+        const srcTag = visibleModel.sourceKind === 'liveWorkspace'
+            ? 'Live Local'
+            : (visibleModel.sourceKind === 'localEdits' ? 'Local Snapshot' : 'Git Commit');
+        heroTop.append(mkEl('span', 'organism-mini-badge', srcTag));
+        hero.append(heroTop);
+        if (profile && profile.summary) {
+            hero.append(mkEl('p', 'organism-hero-summary', profile.summary));
         }
-        const srcLabel = visibleModel.sourceKind === 'liveWorkspace'
-            ? 'Live local working tree'
-            : (visibleModel.sourceKind === 'localEdits' ? 'Local edits (captured)' : 'Committed Git revision');
-        inspectorBody.append(factRow('Source', srcLabel));
-        if (visibleModel.gitRevision) inspectorBody.append(factRow('Base commit', visibleModel.gitRevision.slice(0, 10)));
-        inspectorBody.append(factRow('Organs (modules)', String((visibleModel.modules || []).length)));
-        inspectorBody.append(factRow('Living cells (files)', String((visibleModel.files || []).length)));
-        inspectorBody.append(factRow('Function organelles', String((visibleModel.functions || []).length)));
-        inspectorBody.append(factRow('Protocol vessels', String((visibleModel.moduleVessels || []).length)));
-        if (exchanges.length) inspectorBody.append(factRow('External interfaces', String(exchanges.length)));
+        if (profile && typeof profile.complexityScore === 'number') {
+            hero.append(meterRow('System Complexity (' + (profile.complexityBand || 'score') + ')', profile.complexityScore, dark ? '#38e8d8' : '#0b8f82'));
+        }
+        inspectorBody.append(hero);
 
-        inspectorBody.append(mkEl('p', 'arch-muted organism-tip', 'Click any organ to peer through its translucent membrane into double-membrane cells, or click any outer world node to stimulate signals entering and leaving the organism.'));
+        // 4-tile KPI Grid
+        inspectorBody.append(kpiGrid([
+            { label: 'Modules', value: String(mods.length), sub: vessels.length + ' channels', color: dark ? '#8b7cff' : '#5a48d6' },
+            { label: 'Files', value: M.formatCompactNumber(files.length), sub: (visibleModel.languageReports || []).length + ' langs', color: dark ? '#38e8d8' : '#0c988b' },
+            { label: 'Functions', value: M.formatCompactNumber(fns.length), sub: exchanges.length + ' ext I/O', color: dark ? '#2ee89a' : '#0f995f' },
+            { label: 'Lines', value: M.formatCompactNumber(totalLoc), sub: 'production', color: dark ? '#f5a623' : '#c27a08' }
+        ]));
+
+        // Interactive Architecture Layers Breakdown
+        const breakdown = (profile && profile.systemBreakdown) || [];
+        if (breakdown.length) {
+            const sec = mkSection('Architecture Layers', breakdown.length, true);
+            breakdown.forEach(function (item) {
+                const pal = M.systemPalette(item.system, dark);
+                const layerKey = pal.layerId || item.system;
+                const isActive = activeLayer === layerKey;
+                const rowBtn = mkButton('', function () {
+                    setAtlasLayer(isActive ? 'all' : layerKey);
+                }, 'organism-layer-row' + (isActive ? ' is-active' : ''), 'Click to filter 3D view to ' + pal.label);
+                const top = mkEl('div', 'organism-layer-row-top');
+                const left = mkEl('span', 'organism-layer-row-name');
+                const dot = mkEl('i', 'organism-swatch');
+                dot.style.background = pal.membrane;
+                left.append(dot, document.createTextNode(pal.label));
+                const right = mkEl('span', 'organism-fact-val', (item.organCount || 0) + ' mod · ' + Math.round(item.percent || 0) + '%');
+                top.append(left, right);
+                const barTrack = mkEl('div', 'organism-meter-track');
+                const barFill = mkEl('div', 'organism-meter-fill');
+                barFill.style.width = Math.max(3, Math.min(100, Number(item.percent) || 0)) + '%';
+                barFill.style.background = pal.membrane;
+                barTrack.append(barFill);
+                const sub = mkEl('div', 'organism-layer-row-sub', pal.organLabel + ' · ' + M.formatCompactNumber(item.loc || 0) + ' LOC');
+                rowBtn.append(top, barTrack, sub);
+                sec.body.append(rowBtn);
+            });
+            inspectorBody.append(sec.details);
+        }
+
+        // Communication Protocols Matrix
+        const protos = (profile && profile.protocolBreakdown) || [];
+        if (protos.length) {
+            const sec = mkSection('Communication Protocols', protos.length, true);
+            const grid = mkEl('div', 'organism-proto-grid');
+            protos.forEach(function (pb) {
+                const ps = M.protocolStyle(pb.transport, dark);
+                const card = mkEl('div', 'organism-proto-card');
+                card.style.borderLeftColor = ps.color;
+                const head = mkEl('div', 'organism-proto-card-head');
+                head.append(mkEl('span', 'organism-proto-name', ps.symbol + ' ' + ps.label));
+                head.append(mkEl('span', 'organism-fact-val', String(pb.vesselCount || 0)));
+                card.append(head, mkEl('div', 'organism-proto-desc', ps.anatomyName));
+                grid.append(card);
+            });
+            sec.body.append(grid);
+            inspectorBody.append(sec.details);
+        }
 
         // External Interfaces (Inputs from outside & Outputs sent outward)
         if (exchanges.length) {
-            inspectorBody.append(mkEl('h5', '', 'External Boundaries (' + exchanges.length + ')'));
-            const exList = mkEl('div', 'organism-list');
+            const sec = mkSection('External I/O & Data Formats', exchanges.length, true);
+            const exList = mkEl('div', 'organism-card-list');
             exchanges.forEach(function (ex) {
-                const dirGlyph = ex.direction === 'inbound' ? '↘ ' : (ex.direction === 'outbound' ? '↗ ' : '⇄ ');
                 const ps = M.protocolStyle(ex.transport, dark);
-                const btn = mkButton(dirGlyph + ex.peerName + (ex.dataFormat ? ' · ' + ex.dataFormat : ''), function () {
-                    selection = { kind: 'externalExchange', id: ex.id, item: ex };
-                    if (sceneApi) {
-                        sceneApi.setSelection(selection);
-                        sceneApi.focusExternalExchange(ex.id);
-                    }
-                    stimulateTarget(ex.id);
-                    renderInspector();
-                }, 'arch-link');
-                btn.style.borderLeft = '3px solid ' + ps.color;
-                btn.style.paddingLeft = '6px';
-                exList.append(btn);
+                const meta = M.peerKindMeta(ex.peerKind);
+                const dirLabel = ex.direction === 'inbound' ? '↘ IN' : (ex.direction === 'outbound' ? '↗ OUT' : '⇄ I/O');
+                const card = mkButton('', function () {
+                    selectAndInspect({ kind: 'externalExchange', id: ex.id, item: ex }, { focusCamera: true, stimulate: true });
+                }, 'organism-io-card');
+                card.style.borderLeftColor = ps.color;
+                const top = mkEl('div', 'organism-hit-top');
+                top.append(mkEl('span', 'organism-hit-title', meta.icon + ' ' + ex.peerName));
+                const dirBadge = mkEl('span', 'organism-mini-badge is-' + (ex.direction || 'inbound'), dirLabel);
+                top.append(dirBadge);
+                card.append(top);
+                if (ex.dataFormat) {
+                    card.append(mkEl('code', 'organism-io-format', ex.dataFormat));
+                }
+                const foot = mkEl('div', 'organism-hit-sub', ps.label + ' · ' + ((ex.connectedModuleIds || []).length) + ' connected · ' + ((ex.evidence || []).length) + ' evidence');
+                card.append(foot);
+                exList.append(card);
             });
-            inspectorBody.append(exList);
+            sec.body.append(exList);
+            inspectorBody.append(sec.details);
         }
 
-        // Discovered Vital Flows (click to isolate & animate!)
+        // Architecture Hotspots (Largest Modules & Highest-Coupling Hubs)
+        if (mods.length) {
+            const sec = mkSection('Architecture Hotspots', Math.min(5, mods.length), true);
+            const maxModLoc = Math.max(1, mods.reduce(function (a, m) { return Math.max(a, m.loc || 0); }, 1));
+            const byCoupling = mods.map(function (m) {
+                const vs = visibleIdx ? (visibleIdx.vesselsByModule.get(m.id) || []) : [];
+                return { mod: m, deg: vs.length };
+            }).sort(function (a, b) { return b.deg - a.deg || (b.mod.loc || 0) - (a.mod.loc || 0); });
+
+            sec.body.append(mkEl('div', 'organism-subhead', 'Most Connected Hubs'));
+            const hubList = mkEl('div', 'organism-card-list');
+            byCoupling.slice(0, 4).forEach(function (entry) {
+                const mod = entry.mod;
+                const oa = organsMap[mod.id];
+                const pal = oa ? M.systemPalette(oa.system, dark) : M.languagePalette(mod.primaryLanguage, dark);
+                const btn = mkButton('', function () {
+                    selectAndInspect({ kind: 'module', id: mod.id, item: mod }, { focusCamera: true });
+                }, 'organism-hotspot-row');
+                btn.style.borderLeftColor = pal.membrane;
+                const top = mkEl('div', 'organism-hit-top');
+                top.append(mkEl('span', 'organism-hit-title', mod.name));
+                top.append(mkEl('span', 'organism-mini-badge', entry.deg + ' links'));
+                const sub = mkEl('div', 'organism-hit-sub', pal.label + (oa && oa.organRole ? ' · ' + oa.organRole : '') + ' · ' + M.formatCompactNumber(mod.loc) + ' LOC');
+                btn.append(top, sub);
+                hubList.append(btn);
+            });
+            sec.body.append(hubList);
+
+            sec.body.append(mkEl('div', 'organism-subhead', 'Largest by Lines of Code'));
+            const bigList = mkEl('div', 'organism-card-list');
+            mods.slice().sort(function (a, b) { return (b.loc || 0) - (a.loc || 0); }).slice(0, 4).forEach(function (mod) {
+                const oa = organsMap[mod.id];
+                const pal = oa ? M.systemPalette(oa.system, dark) : M.languagePalette(mod.primaryLanguage, dark);
+                const btn = mkButton('', function () {
+                    selectAndInspect({ kind: 'module', id: mod.id, item: mod }, { focusCamera: true });
+                }, 'organism-hotspot-row');
+                btn.style.borderLeftColor = pal.membrane;
+                const top = mkEl('div', 'organism-hit-top');
+                top.append(mkEl('span', 'organism-hit-title', mod.name));
+                top.append(mkEl('span', 'organism-fact-val', M.formatCompactNumber(mod.loc) + ' LOC'));
+                const track = mkEl('div', 'organism-meter-track');
+                const fill = mkEl('div', 'organism-meter-fill');
+                fill.style.width = Math.max(4, Math.round(((mod.loc || 0) / maxModLoc) * 100)) + '%';
+                fill.style.background = pal.membrane;
+                track.append(fill);
+                btn.append(top, track);
+                bigList.append(btn);
+            });
+            sec.body.append(bigList);
+            inspectorBody.append(sec.details);
+        }
+
+        // Discovered Live Execution Flows
         if (vitalFlows.length) {
-            inspectorBody.append(mkEl('h5', '', 'Vital Physiological Flows (' + vitalFlows.length + ')'));
-            const flList = mkEl('div', 'organism-list');
+            const sec = mkSection('Live Execution Flows', vitalFlows.length, true);
+            const flList = mkEl('div', 'organism-card-list');
             vitalFlows.forEach(function (fl) {
                 const isCur = activeFlowId === fl.id;
-                const btn = mkButton((isCur ? '● ' : '▸ ') + (fl.title || fl.entryPointName || fl.id), function () {
+                const btn = mkButton('', function () {
                     activeFlowId = isCur ? 'all' : fl.id;
                     stimulatedTargetId = null;
                     clearStimBtn.hidden = true;
@@ -1601,66 +1926,99 @@
                         if (activeFlowId !== 'all' && fl.entryModuleId) sceneApi.focusModule(fl.entryModuleId);
                     }
                     renderInspector();
-                }, 'arch-link' + (isCur ? ' is-active-flow' : ''));
+                }, 'organism-flow-card' + (isCur ? ' is-active' : ''));
+                const top = mkEl('div', 'organism-hit-top');
+                top.append(mkEl('span', 'organism-hit-title', (isCur ? '● ' : '▸ ') + (fl.title || fl.entryPointName || fl.id)));
+                top.append(mkEl('span', 'organism-mini-badge', ((fl.steps || []).length) + ' steps'));
+                btn.append(top);
+                const protoRow = mkEl('div', 'organism-pill-row');
+                (fl.protocols || []).forEach(function (p) {
+                    const ps = M.protocolStyle(p, dark);
+                    const chip = mkEl('span', 'organism-mini-badge', ps.label);
+                    chip.style.borderColor = ps.color;
+                    chip.style.color = ps.color;
+                    protoRow.append(chip);
+                });
+                if (protoRow.childNodes.length) btn.append(protoRow);
                 flList.append(btn);
             });
-            inspectorBody.append(flList);
+            sec.body.append(flList);
+            inspectorBody.append(sec.details);
         }
 
-        // Organs list with physiological system badges
-        const mods = (visibleModel.modules || []).slice().sort(function (a, b) { return (b.loc || 0) - (a.loc || 0); });
+        // All Modules Directory (sortable!)
         if (mods.length) {
-            inspectorBody.append(mkEl('h5', '', 'Organs (' + mods.length + ')'));
-            const list = mkEl('div', 'organism-list');
-            mods.slice(0, 40).forEach(function (mod) {
+            const sec = mkSection('All Modules', mods.length, false);
+            const sortBar = mkEl('div', 'organism-inline-tools');
+            [['loc', 'LOC'], ['connections', 'Links'], ['name', 'A–Z']].forEach(function (pair) {
+                const sb = mkButton(pair[1], function () {
+                    overviewModSort = /** @type {'loc'|'connections'|'name'} */ (pair[0]);
+                    renderInspector();
+                }, 'arch-btn organism-btn-xs' + (overviewModSort === pair[0] ? ' on' : ''));
+                sortBar.append(sb);
+            });
+            sec.body.append(sortBar);
+
+            const sortedMods = mods.slice().sort(function (a, b) {
+                if (overviewModSort === 'name') return a.name.localeCompare(b.name);
+                if (overviewModSort === 'connections') {
+                    const da = visibleIdx ? (visibleIdx.vesselsByModule.get(a.id) || []).length : 0;
+                    const db = visibleIdx ? (visibleIdx.vesselsByModule.get(b.id) || []).length : 0;
+                    return db - da || (b.loc || 0) - (a.loc || 0);
+                }
+                return (b.loc || 0) - (a.loc || 0);
+            });
+
+            const list = mkEl('div', 'organism-card-list');
+            sortedMods.slice(0, 60).forEach(function (mod) {
                 const oa = organsMap[mod.id];
                 const pal = oa ? M.systemPalette(oa.system, dark) : M.languagePalette(mod.primaryLanguage, dark);
-                const roleNote = oa && oa.organRole ? (' — ' + oa.organRole) : (' (' + (mod.loc || 0) + ' LOC)');
-                const btn = mkButton(mod.name + roleNote, function () {
-                    selection = { kind: 'module', id: mod.id, item: mod };
-                    if (sceneApi) {
-                        sceneApi.setSelection(selection);
-                        sceneApi.focusModule(mod.id);
-                    }
-                    renderInspector();
-                }, 'arch-link');
-                btn.style.borderLeft = '3px solid ' + pal.membrane;
-                btn.style.paddingLeft = '6px';
+                const deg = visibleIdx ? (visibleIdx.vesselsByModule.get(mod.id) || []).length : 0;
+                const btn = mkButton('', function () {
+                    selectAndInspect({ kind: 'module', id: mod.id, item: mod }, { focusCamera: true });
+                }, 'organism-hotspot-row');
+                btn.style.borderLeftColor = pal.membrane;
+                const top = mkEl('div', 'organism-hit-top');
+                top.append(mkEl('span', 'organism-hit-title', mod.name));
+                top.append(mkEl('span', 'organism-fact-val', M.formatCompactNumber(mod.loc) + ' · ' + deg + 'L'));
+                const sub = mkEl('div', 'organism-hit-sub', pal.label + (oa && oa.organRole ? ' · ' + oa.organRole : ''));
+                btn.append(top, sub);
                 list.append(btn);
             });
-            inspectorBody.append(list);
+            sec.body.append(list);
+            inspectorBody.append(sec.details);
         }
 
         // Recorded Errors / Divergences when an OTLP trace is active
         const errors = evaluatedPlayback ? evaluatedPlayback.errorMarkers
             : (evaluatedComparison ? evaluatedComparison.runA.errorMarkers.concat(evaluatedComparison.runB.errorMarkers) : []);
         if (errors.length) {
-            inspectorBody.append(mkEl('h5', '', 'Recorded Error Markers (' + errors.length + ')'));
+            const sec = mkSection('Recorded Errors', errors.length, true);
             errors.forEach(function (err) {
                 const btn = mkButton('✸ ' + err.name + ' @ ' + M.formatMs(err.startOffsetMs), function () {
-                    selection = { kind: 'error', id: err.spanKey, item: err };
-                    renderInspector();
+                    selectAndInspect({ kind: 'error', id: err.spanKey, item: err }, { focusCamera: false });
                 }, 'arch-link organism-err-link');
-                inspectorBody.append(btn);
+                sec.body.append(btn);
             });
+            inspectorBody.append(sec.details);
         }
 
         if (st && st.comparison && (st.comparison.divergences || []).length) {
-            inspectorBody.append(mkEl('h5', '', 'Divergence Points (' + st.comparison.divergences.length + ')'));
+            const sec = mkSection('Divergence Points', st.comparison.divergences.length, true);
             st.comparison.divergences.forEach(function (div) {
                 const btn = mkButton('✦ ' + (div.summary || div.kind) + ' @ ' + M.formatMs(div.offsetMs), function () {
                     seekTo(div.offsetMs || 0);
-                    selection = { kind: 'divergence', id: div.id, item: div };
-                    renderInspector();
+                    selectAndInspect({ kind: 'divergence', id: div.id, item: div }, { focusCamera: false });
                 }, 'arch-link organism-div-link');
-                inspectorBody.append(btn);
+                sec.body.append(btn);
             });
+            inspectorBody.append(sec.details);
         }
     }
 
     /**
-     * Render rich External Environment Exchange inspector (direction, peer kind, data format,
-     * wire representation, connected organs, boundary stimulation, and source evidence).
+     * Render rich External I/O Boundary inspector (direction, peer kind, data format,
+     * wire representation, connected modules, isolation, signal tracing, and source evidence).
      * @param {any} ex
      * @param {string|null} snapId
      */
@@ -1670,192 +2028,85 @@
         const ps = M.protocolStyle(ex.transport, dark);
         const meta = M.peerKindMeta(ex.peerKind);
         const dirLabel = ex.direction === 'inbound'
-            ? '↘ Inbound Stimulus'
-            : (ex.direction === 'outbound' ? '↗ Outbound Emission' : '⇄ Bidirectional Interface');
+            ? '↘ Inbound Input'
+            : (ex.direction === 'outbound' ? '↗ Outbound Output' : '⇄ Bidirectional I/O');
 
+        const hero = mkEl('div', 'organism-hero-card');
+        hero.style.borderLeftColor = ps.color;
         const head = mkEl('div', 'organism-sel-head');
         const pill = mkEl('span', 'organism-kind-pill', dirLabel);
         pill.style.borderColor = ps.color;
         pill.style.color = ps.color;
-        head.append(pill);
-        head.append(mkButton('Clear', function () {
-            selection = null;
-            if (sceneApi) sceneApi.setSelection(null);
-            renderInspector();
-        }, 'arch-btn organism-btn-xs'));
-        inspectorBody.append(head);
+        head.append(pill, mkEl('span', 'organism-mini-badge', meta.label));
+        hero.append(head);
+        hero.append(mkEl('h4', '', meta.icon + ' ' + (ex.peerName || ex.id)));
+        if (ex.summary) hero.append(mkEl('p', 'organism-hero-summary', ex.summary));
+        inspectorBody.append(hero);
 
-        inspectorBody.append(mkEl('h4', '', meta.icon + ' ' + (ex.peerName || ex.id)));
-        if (ex.summary) inspectorBody.append(mkEl('p', 'organism-tip', ex.summary));
+        // Wire / Data Format + Transport Highlight Card
+        const formatCard = mkEl('div', 'organism-format-box');
+        formatCard.style.borderColor = ps.color;
+        formatCard.append(mkEl('span', 'organism-format-label', 'Wire / Data Format'));
+        formatCard.append(mkEl('code', 'organism-format-value', ex.dataFormat || ps.label));
+        const protoSub = mkEl('div', 'organism-hit-sub', 'Transport: ' + ps.symbol + ' ' + ps.label + ' (' + ps.anatomyName + ')');
+        formatCard.append(protoSub);
+        inspectorBody.append(formatCard);
 
-        inspectorBody.append(factRow('External Peer', meta.label));
-        inspectorBody.append(factRow('Protocol', ps.label + ' (' + ps.anatomyName + ')'));
-        if (ex.dataFormat) {
-            const fmtCard = mkEl('div', 'organism-format-box');
-            fmtCard.append(mkEl('span', 'organism-format-label', 'Data Form / Wire Format'));
-            fmtCard.append(mkEl('code', 'organism-format-value', ex.dataFormat));
-            inspectorBody.append(fmtCard);
-        }
+        const connected = ex.connectedModuleIds || [];
+        const evidence = ex.evidence || [];
+        inspectorBody.append(kpiGrid([
+            { label: 'Modules', value: String(connected.length), sub: 'connected', color: ps.color },
+            { label: 'Evidence', value: String(evidence.length), sub: 'code sites', color: dark ? '#38e8d8' : '#0c988b' }
+        ]));
 
+        // Quick Action Row: Center + Isolate + Trace Signal
         const isStim = stimulatedTargetId === ex.id;
+        const isIso = Boolean(neighborFocus && neighborFocus.kind === 'externalExchange' && neighborFocus.id === ex.id);
         const actions = mkEl('div', 'organism-action-row');
-        actions.append(mkButton(isStim ? '⚡ Pulsing Across Membrane (Stop)' : '⚡ Stimulate Across Boundary', function () {
+        actions.append(mkButton('⌖ Center', function () {
+            if (sceneApi) sceneApi.focusExternalExchange(ex.id);
+        }, 'arch-btn', 'Fly camera directly to this external interface'));
+        actions.append(mkButton(isIso ? '◎ Show All' : '◎ Isolate', function () {
+            setNeighborFocus(isIso ? null : { kind: 'externalExchange', id: ex.id });
+        }, 'arch-btn' + (isIso ? ' on' : ''), 'Dim everything except this interface and connected modules'));
+        actions.append(mkButton(isStim ? '⚡ Stop Trace' : '⚡ Trace Signal', function () {
             if (isStim) clearStimulation();
             else stimulateTarget(ex.id);
         }, 'arch-btn organism-primary-btn'));
         inspectorBody.append(actions);
 
-        // Connected organs
-        const connected = ex.connectedModuleIds || [];
+        // Connected Internal Modules
         if (connected.length) {
-            inspectorBody.append(mkEl('h5', '', 'Connected Organs (' + connected.length + ')'));
+            const sec = mkSection('Connected Modules', connected.length, true);
+            const list = mkEl('div', 'organism-card-list');
+            const organsMap = (visibleModel && visibleModel.anatomy && visibleModel.anatomy.organs) || {};
             connected.forEach(function (mid) {
                 const mod = visibleIdx.modulesById.get(mid);
                 if (!mod) return;
-                const btn = mkButton('→ ' + mod.name + ' (' + (mod.loc || 0) + ' LOC)', function () {
-                    selection = { kind: 'module', id: mod.id, item: mod };
-                    if (sceneApi) {
-                        sceneApi.setSelection(selection);
-                        sceneApi.focusModule(mod.id);
-                    }
-                    renderInspector();
-                }, 'arch-link');
-                inspectorBody.append(btn);
+                const oa = organsMap[mod.id];
+                const pal = oa ? M.systemPalette(oa.system, dark) : M.languagePalette(mod.primaryLanguage, dark);
+                const btn = mkButton('', function () {
+                    selectAndInspect({ kind: 'module', id: mod.id, item: mod }, { focusCamera: true });
+                }, 'organism-hotspot-row');
+                btn.style.borderLeftColor = pal.membrane;
+                const top = mkEl('div', 'organism-hit-top');
+                top.append(mkEl('span', 'organism-hit-title', mod.name));
+                top.append(mkEl('span', 'organism-mini-badge', pal.label));
+                btn.append(top, mkEl('div', 'organism-hit-sub', (oa && oa.organRole ? oa.organRole + ' · ' : '') + M.formatCompactNumber(mod.loc) + ' LOC'));
+                list.append(btn);
             });
+            sec.body.append(list);
+            inspectorBody.append(sec.details);
         }
 
-        // Evidence lines
-        const evidence = ex.evidence || [];
-        if (evidence.length) {
-            inspectorBody.append(mkEl('h5', '', 'Boundary Source Evidence (' + evidence.length + ')'));
-            evidence.forEach(function (ev) {
-                const card = mkEl('div', 'organism-evidence-card');
-                const locBtn = mkButton((ev.filePath || '') + ':' + (ev.line || 1), function () {
-                    openSource(ev.filePath, ev.line || 1, undefined, snapId);
-                }, 'arch-link organism-evidence-link');
-                card.append(locBtn);
-                if (ev.snippet) card.append(mkEl('code', 'organism-snippet', ev.snippet));
-                inspectorBody.append(card);
-            });
-        }
-    }
-
-    /**
-     * Rich Organ inspector with physiological system, role, complexity bar, receptor stimulation,
-     * external boundaries (In/Out), grouped membrane protocols, vital flows, and nested cells/organelles.
-     * @param {any} mod
-     * @param {string|null} snapId
-     */
-    function renderModuleInspector(mod, snapId) {
-        if (!mod || !visibleIdx) return;
-        const dark = isDark();
-        const anatomy = visibleModel && visibleModel.anatomy;
-        const oa = (anatomy && anatomy.organs && anatomy.organs[mod.id]) || null;
-        const sysPal = oa ? M.systemPalette(oa.system, dark) : null;
-
-        const head = mkEl('div', 'organism-sel-head');
-        const pillText = sysPal
-            ? (sysPal.icon + ' ' + sysPal.label + ' · ' + (oa.organRole || sysPal.organLabel))
-            : ('Organ · ' + (mod.primaryLanguage || 'module'));
-        const pill = mkEl('span', 'organism-kind-pill', pillText);
-        if (sysPal) {
-            pill.style.borderColor = sysPal.membrane;
-            pill.style.color = sysPal.membrane;
-        }
-        head.append(pill);
-        head.append(mkButton('Clear', function () {
-            selection = null;
-            if (sceneApi) sceneApi.setSelection(null);
-            renderInspector();
-        }, 'arch-btn organism-btn-xs'));
-        inspectorBody.append(head);
-
-        inspectorBody.append(mkEl('h4', '', mod.name));
-        inspectorBody.append(mkEl('div', 'arch-path', mod.modulePath || mod.id));
-        if (oa && oa.anatomicalZone) inspectorBody.append(factRow('Anatomical zone', oa.anatomicalZone));
-        if (oa && typeof oa.complexityWeight === 'number') {
-            inspectorBody.append(meterRow('Organ complexity', oa.complexityWeight * 100, sysPal ? sysPal.membrane : '#38e8d8'));
-        }
-        inspectorBody.append(factRow('Lines of code', String(mod.loc || 0)));
-
-        const files = visibleIdx.filesByModule.get(mod.id) || [];
-        const fns = visibleIdx.functionsByModule.get(mod.id) || [];
-        inspectorBody.append(factRow('Living cells (files)', String(files.length)));
-        inspectorBody.append(factRow('Function organelles', String(fns.length)));
-        if (oa && oa.pulseRateHz) inspectorBody.append(factRow('Rhythm', Number(oa.pulseRateHz).toFixed(2) + ' Hz'));
-
-        // Primary action row: Stimulate Signal + Open Source
-        const actionRow = mkEl('div', 'organism-action-row');
-        const isStim = stimulatedTargetId === mod.id;
-        actionRow.append(mkButton(isStim ? '⚡ Stimulating (Stop)' : '⚡ Stimulate Signal From Here', function () {
-            if (isStim) clearStimulation();
-            else stimulateTarget(mod.id);
-        }, 'arch-btn organism-primary-btn', 'Trigger a live cascading physiological signal from this organ across connected protocols'));
-
-        const primaryEp = (mod.entryPoints || [])[0];
-        const primaryFile = files.slice().sort(function (a, b) { return (b.loc || 0) - (a.loc || 0); })[0];
-        if (primaryEp || primaryFile) {
-            actionRow.append(mkButton('Open Source', function () {
-                if (primaryEp) openSource(primaryEp.filePath, primaryEp.line || 1, undefined, snapId);
-                else if (primaryFile) openSource(primaryFile.filePath, (primaryFile.sourceLocation && primaryFile.sourceLocation.line) || 1, undefined, snapId);
-            }, 'arch-btn'));
-        }
-        inspectorBody.append(actionRow);
-
-        // External Boundaries (Inputs entering & Outputs leaving this organ!)
-        const modExchanges = ((anatomy && anatomy.externalExchanges) || []).filter(function (ex) {
-            return (ex.connectedModuleIds || []).indexOf(mod.id) >= 0;
+        // Related Live Flows touching this external interface
+        const relatedFlows = ((visibleModel && visibleModel.anatomy && visibleModel.anatomy.vitalFlows) || []).filter(function (fl) {
+            return fl.inboundExchangeId === ex.id || (fl.outboundExchangeIds || []).indexOf(ex.id) >= 0;
         });
-        if (modExchanges.length) {
-            inspectorBody.append(mkEl('h5', '', 'External Boundaries (' + modExchanges.length + ')'));
-            modExchanges.forEach(function (ex) {
-                const ps = M.protocolStyle(ex.transport, dark);
-                const dirGlyph = ex.direction === 'inbound' ? '↘ In: ' : (ex.direction === 'outbound' ? '↗ Out: ' : '⇄ Bi: ');
-                const btn = mkButton(dirGlyph + ex.peerName + (ex.dataFormat ? ' [' + ex.dataFormat + ']' : ''), function () {
-                    selection = { kind: 'externalExchange', id: ex.id, item: ex };
-                    if (sceneApi) {
-                        sceneApi.setSelection(selection);
-                        sceneApi.focusExternalExchange(ex.id);
-                    }
-                    renderInspector();
-                }, 'arch-link');
-                btn.style.borderLeft = '3px solid ' + ps.color;
-                btn.style.paddingLeft = '6px';
-                inspectorBody.append(btn);
-            });
-        }
-
-        // Membrane Protocols (grouped by incoming / outgoing channels)
-        const vessels = visibleIdx.vesselsByModule.get(mod.id) || [];
-        const chMap = M.anatomyChannelMap(visibleModel);
-        if (vessels.length) {
-            inspectorBody.append(mkEl('h5', '', 'Membrane Protocols (' + vessels.length + ')'));
-            vessels.forEach(function (v) {
-                const ch = M.resolveVesselChannel(v, visibleModel, chMap);
-                const ps = M.protocolStyle(ch && ch.primaryProtocol, dark);
-                const isOut = v.sourceModuleId === mod.id;
-                const otherId = isOut ? v.targetModuleId : v.sourceModuleId;
-                const other = visibleIdx.modulesById.get(otherId);
-                const arrow = (ch && ch.isBidirectional) ? ' ⇄ ' : (isOut ? ' → ' : ' ← ');
-                const confTag = v.confidence === 'inferred' ? ' [inferred]' : '';
-                const b = mkButton(ps.label + arrow + (other ? other.name : otherId) + ' (' + (v.distinctLineCount || 1) + 'L)' + confTag, function () {
-                    selection = { kind: 'vessel', id: v.id, item: v };
-                    if (sceneApi) sceneApi.setSelection(selection);
-                    renderInspector();
-                }, 'arch-link');
-                b.style.borderLeft = '3px solid ' + ps.color;
-                b.style.paddingLeft = '6px';
-                inspectorBody.append(b);
-            });
-        }
-
-        // Vital Flows passing through this organ
-        const modFlows = ((anatomy && anatomy.vitalFlows) || []).filter(function (fl) {
-            return (fl.involvedModuleIds || []).indexOf(mod.id) >= 0;
-        });
-        if (modFlows.length) {
-            inspectorBody.append(mkEl('h5', '', 'Vital Flows Through Organ (' + modFlows.length + ')'));
-            modFlows.forEach(function (fl) {
+        if (relatedFlows.length) {
+            const sec = mkSection('Related Live Flows', relatedFlows.length, true);
+            const flList = mkEl('div', 'organism-card-list');
+            relatedFlows.forEach(function (fl) {
                 const isCur = activeFlowId === fl.id;
                 const btn = mkButton((isCur ? '● ' : '▸ ') + (fl.title || fl.entryPointName || fl.id), function () {
                     activeFlowId = isCur ? 'all' : fl.id;
@@ -1864,99 +2115,447 @@
                     flowSelect.value = activeFlowId;
                     if (sceneApi) sceneApi.setVitalFlow(activeFlowId, null, vitalFlowPlaying);
                     renderInspector();
-                }, 'arch-link' + (isCur ? ' is-active-flow' : ''));
-                inspectorBody.append(btn);
+                }, 'organism-flow-card' + (isCur ? ' is-active' : ''));
+                flList.append(btn);
             });
+            sec.body.append(flList);
+            inspectorBody.append(sec.details);
         }
 
-        // Entry ports
-        const eps = mod.entryPoints || [];
-        if (eps.length) {
-            inspectorBody.append(mkEl('h5', '', 'Entry Receptors (' + eps.length + ')'));
-            eps.forEach(function (ep) {
+        // Evidence lines
+        if (evidence.length) {
+            const sec = mkSection('Source Evidence', evidence.length, true);
+            evidence.forEach(function (ev) {
+                const card = mkEl('div', 'organism-evidence-card');
+                const locBtn = mkButton((ev.filePath || '') + ':' + (ev.line || 1), function () {
+                    openSource(ev.filePath, ev.line || 1, undefined, snapId);
+                }, 'arch-link organism-evidence-link');
+                card.append(locBtn);
+                if (ev.snippet) card.append(mkEl('code', 'organism-snippet', ev.snippet));
+                sec.body.append(card);
+            });
+            inspectorBody.append(sec.details);
+        }
+    }
+
+    /**
+     * Rich Module Inspector: KPI strip, traffic balance, language mix, isolation,
+     * external I/O cards, grouped incoming/outgoing channels, live flows, and interactive file/function explorer.
+     * @param {any} mod
+     * @param {string|null} snapId
+     */
+    function renderModuleInspector(mod, snapId) {
+        if (!mod || !visibleIdx) return;
+        const dark = isDark();
+        const anatomy = visibleModel && visibleModel.anatomy;
+        const oa = (anatomy && anatomy.organs && anatomy.organs[mod.id]) || null;
+        const sysPal = oa ? M.systemPalette(oa.system, dark) : M.languagePalette(mod.primaryLanguage, dark);
+        const metrics = M.computeModuleMetrics(mod, visibleModel, visibleIdx);
+        const files = visibleIdx.filesByModule.get(mod.id) || [];
+        const fns = visibleIdx.functionsByModule.get(mod.id) || [];
+
+        // Hero Header Card
+        const hero = mkEl('div', 'organism-hero-card');
+        hero.style.borderLeftColor = sysPal.membrane;
+        const head = mkEl('div', 'organism-sel-head');
+        const pillText = oa
+            ? ((sysPal.icon ? sysPal.icon + ' ' : '') + sysPal.label + (oa.organRole ? ' · ' + oa.organRole : ''))
+            : ('Module · ' + (mod.primaryLanguage || 'source'));
+        const pill = mkEl('span', 'organism-kind-pill', pillText);
+        pill.style.borderColor = sysPal.membrane;
+        pill.style.color = sysPal.membrane;
+        head.append(pill);
+        hero.append(head);
+        hero.append(mkEl('h4', '', mod.name));
+        hero.append(mkEl('div', 'arch-path', mod.modulePath || mod.id));
+        if (oa && oa.anatomicalZone) {
+            hero.append(mkEl('div', 'organism-hit-sub', M.zoneDisplayLabel(oa.anatomicalZone)));
+        }
+        inspectorBody.append(hero);
+
+        // Quick Action Bar: Center + Isolate Neighbors + Trace Signal + Open Source
+        const actionRow = mkEl('div', 'organism-action-row');
+        const isStim = stimulatedTargetId === mod.id;
+        const isIso = Boolean(neighborFocus && neighborFocus.kind === 'module' && neighborFocus.id === mod.id);
+        actionRow.append(mkButton('⌖ Center', function () {
+            if (sceneApi) sceneApi.focusModule(mod.id);
+        }, 'arch-btn', 'Center 3D camera on this module'));
+        actionRow.append(mkButton(isIso ? '◎ Show All' : '◎ Isolate', function () {
+            setNeighborFocus(isIso ? null : { kind: 'module', id: mod.id });
+        }, 'arch-btn' + (isIso ? ' on' : ''), 'Isolate this module and its direct incoming/outgoing neighbors'));
+        actionRow.append(mkButton(isStim ? '⚡ Stop' : '⚡ Trace', function () {
+            if (isStim) clearStimulation();
+            else stimulateTarget(mod.id);
+        }, 'arch-btn organism-primary-btn', 'Trace live signal propagation downstream from this module'));
+
+        const primaryEp = (mod.entryPoints || [])[0];
+        const primaryFile = metrics.largestFiles[0];
+        if (primaryEp || primaryFile) {
+            actionRow.append(mkButton('Source ↗', function () {
+                if (primaryEp) openSource(primaryEp.filePath, primaryEp.line || 1, undefined, snapId);
+                else if (primaryFile) openSource(primaryFile.filePath, (primaryFile.sourceLocation && primaryFile.sourceLocation.line) || 1, undefined, snapId);
+            }, 'arch-btn', 'Open main entry or largest file in editor'));
+        }
+        inspectorBody.append(actionRow);
+
+        // 4-Tile KPI Metrics Grid
+        inspectorBody.append(kpiGrid([
+            { label: 'Files', value: String(metrics.fileCount), sub: metrics.languageMix.length + ' lang', color: sysPal.membrane },
+            { label: 'Functions', value: M.formatCompactNumber(metrics.functionCount), sub: metrics.entryPoints.length + ' entries', color: dark ? '#38d9ff' : '#0c8ab8' },
+            { label: 'Lines', value: M.formatCompactNumber(mod.loc || 0), sub: metrics.locSharePct + '% app', color: dark ? '#f5a623' : '#c27a08' },
+            { label: 'Coupling', value: metrics.inDegree + ' / ' + metrics.outDegree, sub: 'in · out', color: dark ? '#ff4d7d' : '#d12655' }
+        ]));
+
+        // Visual Profile Card: Complexity + Traffic Split + Language Mix + Protocols
+        const profileCard = mkEl('div', 'organism-metrics-card');
+        if (oa && typeof oa.complexityWeight === 'number') {
+            profileCard.append(meterRow('Module Complexity', oa.complexityWeight * 100, sysPal.membrane));
+        }
+
+        // Traffic Direction Balance Bar (Incoming vs Outgoing)
+        if (metrics.inLines > 0 || metrics.outLines > 0) {
+            const balWrap = mkEl('div', 'organism-balance');
+            const balHead = mkEl('div', 'organism-meter-head');
+            balHead.append(
+                mkEl('span', '', '← ' + metrics.inDegree + ' incoming (' + metrics.inLines + 'L)'),
+                mkEl('span', '', metrics.outDegree + ' outgoing (' + metrics.outLines + 'L) →')
+            );
+            const balTrack = mkEl('div', 'organism-split-bar');
+            const segIn = mkEl('div', 'organism-split-in');
+            segIn.style.width = metrics.inSharePct + '%';
+            const segOut = mkEl('div', 'organism-split-out');
+            segOut.style.width = (100 - metrics.inSharePct) + '%';
+            balTrack.append(segIn, segOut);
+            balWrap.append(balHead, balTrack);
+            profileCard.append(balWrap);
+        }
+
+        // Language Mix Bar
+        if (metrics.languageMix.length) {
+            const langWrap = mkEl('div', 'organism-balance');
+            const langBar = mkEl('div', 'organism-comp-bar');
+            const langTags = mkEl('div', 'organism-comp-labels');
+            metrics.languageMix.forEach(function (lm) {
+                const lp = M.languagePalette(lm.language, dark);
+                const seg = mkEl('div', 'organism-comp-seg');
+                seg.style.width = Math.max(4, lm.percent) + '%';
+                seg.style.background = lp.membrane;
+                langBar.append(seg);
+                const tag = mkEl('span', 'organism-comp-tag');
+                const dot = mkEl('i', 'organism-swatch');
+                dot.style.background = lp.membrane;
+                tag.append(dot, document.createTextNode(lp.label + ' ' + lm.percent + '%'));
+                langTags.append(tag);
+            });
+            langWrap.append(langBar, langTags);
+            profileCard.append(langWrap);
+        }
+
+        // Dominant Protocols
+        if (oa && oa.dominantProtocols && oa.dominantProtocols.length) {
+            const pRow = mkEl('div', 'organism-pill-row');
+            oa.dominantProtocols.forEach(function (proto) {
+                const ps = M.protocolStyle(proto, dark);
+                const badge = mkEl('span', 'organism-mini-badge', ps.symbol + ' ' + ps.label);
+                badge.style.borderColor = ps.color;
+                badge.style.color = ps.color;
+                pRow.append(badge);
+            });
+            profileCard.append(pRow);
+        }
+        inspectorBody.append(profileCard);
+
+        // External I/O Boundaries touching this module
+        if (metrics.exchanges.length) {
+            const sec = mkSection('External I/O Interfaces', metrics.exchanges.length, true);
+            const list = mkEl('div', 'organism-card-list');
+            metrics.exchanges.forEach(function (ex) {
+                const ps = M.protocolStyle(ex.transport, dark);
+                const meta = M.peerKindMeta(ex.peerKind);
+                const dirLabel = ex.direction === 'inbound' ? '↘ IN' : (ex.direction === 'outbound' ? '↗ OUT' : '⇄ I/O');
+                const card = mkButton('', function () {
+                    selectAndInspect({ kind: 'externalExchange', id: ex.id, item: ex }, { focusCamera: true, stimulate: true });
+                }, 'organism-io-card');
+                card.style.borderLeftColor = ps.color;
+                const top = mkEl('div', 'organism-hit-top');
+                top.append(mkEl('span', 'organism-hit-title', meta.icon + ' ' + ex.peerName));
+                top.append(mkEl('span', 'organism-mini-badge is-' + (ex.direction || 'inbound'), dirLabel));
+                card.append(top);
+                if (ex.dataFormat) card.append(mkEl('code', 'organism-io-format', ex.dataFormat));
+                list.append(card);
+            });
+            sec.body.append(list);
+            inspectorBody.append(sec.details);
+        }
+
+        /**
+         * Helper to render grouped Incoming / Outgoing connection cards with Jump + Evidence buttons.
+         * @param {string} title
+         * @param {any[]} entries
+         * @param {'in'|'out'} dir
+         */
+        function renderConnectionSection(title, entries, dir) {
+            if (!entries.length) return;
+            const sec = mkSection(title, entries.length, true);
+            const maxL = Math.max(1, entries.reduce(function (a, e) { return Math.max(a, e.lines || 1); }, 1));
+            const organsMap = (anatomy && anatomy.organs) || {};
+            const list = mkEl('div', 'organism-card-list');
+            entries.forEach(function (entry) {
+                const v = entry.vessel;
+                const ch = entry.channel;
+                const ps = M.protocolStyle(ch && ch.primaryProtocol, dark);
+                const otherId = v.sourceModuleId === mod.id ? v.targetModuleId : v.sourceModuleId;
+                const other = visibleIdx.modulesById.get(otherId);
+                const otherOa = organsMap[otherId];
+                const otherPal = otherOa ? M.systemPalette(otherOa.system, dark) : null;
+
+                const card = mkEl('div', 'organism-conn-card');
+                card.style.borderLeftColor = ps.color;
+                const top = mkEl('div', 'organism-hit-top');
+                const peerBtn = mkButton('', function () {
+                    if (other) selectAndInspect({ kind: 'module', id: other.id, item: other }, { focusCamera: true });
+                }, 'organism-conn-peer', 'Inspect and focus ' + (other ? other.name : otherId));
+                if (otherPal) {
+                    const dot = mkEl('i', 'organism-swatch');
+                    dot.style.background = otherPal.membrane;
+                    peerBtn.append(dot);
+                }
+                const arrow = (ch && ch.isBidirectional) ? '⇄ ' : (dir === 'out' ? '→ ' : '← ');
+                peerBtn.append(document.createTextNode(arrow + (other ? other.name : otherId)));
+
+                const evBtn = mkButton(entry.lines + 'L ↗', function () {
+                    selectAndInspect({ kind: 'vessel', id: v.id, item: v }, { focusCamera: true });
+                }, 'arch-btn organism-btn-xs', 'Inspect channel details and source code evidence');
+                top.append(peerBtn, evBtn);
+
+                const metaRow = mkEl('div', 'organism-conn-meta');
+                const pTag = mkEl('span', 'organism-mini-badge', ps.label);
+                pTag.style.borderColor = ps.color;
+                pTag.style.color = ps.color;
+                metaRow.append(pTag);
+                if (ch && ch.payloadLabel) metaRow.append(mkEl('span', 'organism-hit-sub', ch.payloadLabel));
+                if (v.confidence === 'inferred') metaRow.append(mkEl('span', 'organism-mini-badge', 'inferred'));
+
+                const bar = mkEl('div', 'organism-meter-track organism-meter-thin');
+                const fill = mkEl('div', 'organism-meter-fill');
+                fill.style.width = Math.max(8, Math.round(((entry.lines || 1) / maxL) * 100)) + '%';
+                fill.style.background = ps.color;
+                bar.append(fill);
+
+                card.append(top, metaRow, bar);
+                list.append(card);
+            });
+            sec.body.append(list);
+            inspectorBody.append(sec.details);
+        }
+
+        renderConnectionSection('Incoming Connections', metrics.inVessels, 'in');
+        renderConnectionSection('Outgoing Connections', metrics.outVessels, 'out');
+
+        // Live Flows passing through this module
+        if (metrics.flows.length) {
+            const sec = mkSection('Live Flows Through Module', metrics.flows.length, true);
+            const list = mkEl('div', 'organism-card-list');
+            metrics.flows.forEach(function (fl) {
+                const isCur = activeFlowId === fl.id;
+                const btn = mkButton('', function () {
+                    activeFlowId = isCur ? 'all' : fl.id;
+                    stimulatedTargetId = null;
+                    clearStimBtn.hidden = true;
+                    flowSelect.value = activeFlowId;
+                    if (sceneApi) sceneApi.setVitalFlow(activeFlowId, null, vitalFlowPlaying);
+                    renderInspector();
+                }, 'organism-flow-card' + (isCur ? ' is-active' : ''));
+                btn.append(mkEl('div', 'organism-hit-title', (isCur ? '● ' : '▸ ') + (fl.title || fl.entryPointName || fl.id)));
+                const hopNames = (fl.involvedModuleIds || []).map(function (id) {
+                    const m = visibleIdx.modulesById.get(id);
+                    return m ? m.name : id;
+                });
+                if (hopNames.length) {
+                    btn.append(mkEl('div', 'organism-hit-sub', hopNames.join(' → ')));
+                }
+                list.append(btn);
+            });
+            sec.body.append(list);
+            inspectorBody.append(sec.details);
+        }
+
+        // Entry Points
+        if (metrics.entryPoints.length) {
+            const sec = mkSection('Entry Points', metrics.entryPoints.length, true);
+            metrics.entryPoints.forEach(function (ep) {
                 const b = mkButton('◎ ' + ep.name + ' (' + ep.kind + ') — ' + ep.filePath + ':' + ep.line, function () {
                     openSource(ep.filePath, ep.line, undefined, snapId);
                 }, 'arch-link');
-                inspectorBody.append(b);
+                sec.body.append(b);
             });
+            inspectorBody.append(sec.details);
         }
 
-        // Nested file cells & grouped function organelles
+        // Interactive Files Explorer (with local filter + sort!)
         if (files.length) {
-            inspectorBody.append(mkEl('h5', '', 'Cells (Files · ' + files.length + ')'));
-            files.forEach(function (file) {
-                const row = mkEl('div', 'organism-item-row');
-                const selBtn = mkButton(file.name + ' (' + (file.loc || 0) + ' LOC)', function () {
-                    selection = { kind: 'file', id: file.id, item: file };
-                    if (sceneApi) sceneApi.setSelection(selection);
-                    renderInspector();
-                }, 'arch-link');
-                const openBtn = mkButton('Open', function () {
-                    openSource(file.filePath, file.sourceLocation && file.sourceLocation.line, file.sourceLocation && file.sourceLocation.endLine, snapId);
-                }, 'arch-btn organism-btn-xs');
-                row.append(selBtn, openBtn);
-                inspectorBody.append(row);
-            });
+            const sec = mkSection('Files & Source Explorer', files.length, true);
+            if (files.length > 4) {
+                const tools = mkEl('div', 'organism-inline-tools');
+                const fInput = /** @type {HTMLInputElement} */ (document.createElement('input'));
+                fInput.type = 'search';
+                fInput.className = 'organism-mini-input';
+                fInput.placeholder = 'Filter files…';
+                fInput.value = moduleFileFilter;
+                fInput.addEventListener('input', function () {
+                    moduleFileFilter = fInput.value;
+                    renderFileRows();
+                });
+                const sortSel = /** @type {HTMLSelectElement} */ (mkEl('select', 'organism-select organism-mini-select'));
+                sortSel.setAttribute('aria-label', 'Sort files');
+                [['loc', 'By LOC'], ['functions', 'By Fn'], ['name', 'A–Z']].forEach(function (pair) {
+                    const o = /** @type {HTMLOptionElement} */ (document.createElement('option'));
+                    o.value = pair[0]; o.textContent = pair[1];
+                    if (moduleFileSort === pair[0]) o.selected = true;
+                    sortSel.append(o);
+                });
+                sortSel.addEventListener('change', function () {
+                    moduleFileSort = /** @type {'loc'|'functions'|'name'} */ (sortSel.value);
+                    renderFileRows();
+                });
+                tools.append(fInput, sortSel);
+                sec.body.append(tools);
+            }
+
+            const fileList = mkEl('div', 'organism-card-list');
+            sec.body.append(fileList);
+
+            const maxFileLoc = Math.max(1, files.reduce(function (a, f) { return Math.max(a, f.loc || 0); }, 1));
+            function renderFileRows() {
+                fileList.textContent = '';
+                const q = moduleFileFilter.trim().toLowerCase();
+                const filtered = files.filter(function (f) {
+                    return !q || f.name.toLowerCase().indexOf(q) >= 0 || (f.filePath || '').toLowerCase().indexOf(q) >= 0;
+                }).sort(function (a, b) {
+                    if (moduleFileSort === 'name') return a.name.localeCompare(b.name);
+                    if (moduleFileSort === 'functions') {
+                        const fa = (visibleIdx.functionsByFile.get(a.id) || []).length;
+                        const fb = (visibleIdx.functionsByFile.get(b.id) || []).length;
+                        return fb - fa || (b.loc || 0) - (a.loc || 0);
+                    }
+                    return (b.loc || 0) - (a.loc || 0);
+                });
+
+                if (!filtered.length) {
+                    fileList.append(mkEl('p', 'arch-muted organism-tip', 'No files match "' + moduleFileFilter + '".'));
+                    return;
+                }
+                filtered.slice(0, 60).forEach(function (file) {
+                    const fileFns = visibleIdx.functionsByFile.get(file.id) || [];
+                    const lp = M.languagePalette(file.language, dark);
+                    const row = mkEl('div', 'organism-file-card');
+                    row.style.borderLeftColor = lp.membrane;
+                    const top = mkEl('div', 'organism-item-row');
+                    const selBtn = mkButton(file.name, function () {
+                        selectAndInspect({ kind: 'file', id: file.id, item: file }, { focusCamera: true });
+                    }, 'arch-link organism-file-name');
+                    const openBtn = mkButton('Open', function () {
+                        openSource(file.filePath, file.sourceLocation && file.sourceLocation.line, file.sourceLocation && file.sourceLocation.endLine, snapId);
+                    }, 'arch-btn organism-btn-xs');
+                    top.append(selBtn, openBtn);
+
+                    const meta = mkEl('div', 'organism-hit-sub',
+                        lp.label + ' · ' + (file.loc || 0) + ' LOC' +
+                        (fileFns.length ? (' · ' + fileFns.length + ' fn') : ''));
+                    const bar = mkEl('div', 'organism-meter-track organism-meter-thin');
+                    const fill = mkEl('div', 'organism-meter-fill');
+                    fill.style.width = Math.max(4, Math.round(((file.loc || 0) / maxFileLoc) * 100)) + '%';
+                    fill.style.background = lp.membrane;
+                    bar.append(fill);
+
+                    row.append(top, meta, bar);
+                    fileList.append(row);
+                });
+            }
+            renderFileRows();
+            inspectorBody.append(sec.details);
         }
 
+        // Top Key Functions grouped by type
         if (fns.length) {
-            inspectorBody.append(mkEl('h5', '', 'Function Organelles (' + fns.length + ')'));
+            const sec = mkSection('Key Functions', fns.length, false);
             /** @type {Map<string, any[]>} */
             const byType = new Map();
-            fns.slice(0, 48).forEach(function (fn) {
+            fns.slice(0, 60).forEach(function (fn) {
                 const key = fn.enclosingType || 'Top-level';
                 let arr = byType.get(key);
                 if (!arr) { arr = []; byType.set(key, arr); }
                 arr.push(fn);
             });
             byType.forEach(function (group, typeName) {
-                inspectorBody.append(mkEl('div', 'organism-type-head', typeName));
+                sec.body.append(mkEl('div', 'organism-type-head', typeName));
                 group.forEach(function (fn) {
                     const line = fn.sourceLocation && fn.sourceLocation.line;
                     const row = mkEl('div', 'organism-item-row');
                     const selBtn = mkButton((fn.isEntryPoint ? '◎ ' : '') + fn.name + (line ? ' :' + line : ''), function () {
-                        selection = { kind: 'function', id: fn.id, item: fn };
-                        if (sceneApi) sceneApi.setSelection(selection);
-                        renderInspector();
+                        selectAndInspect({ kind: 'function', id: fn.id, item: fn }, { focusCamera: true });
                     }, 'arch-link');
                     const openBtn = mkButton('Open', function () {
                         openSource(fn.filePath, line || 1, fn.sourceLocation && fn.sourceLocation.endLine, snapId);
                     }, 'arch-btn organism-btn-xs');
                     row.append(selBtn, openBtn);
-                    inspectorBody.append(row);
+                    sec.body.append(row);
                 });
             });
+            inspectorBody.append(sec.details);
         }
     }
 
     /**
+     * Rich File Inspector with breadcrumb, KPIs, imports/usages, and functions.
      * @param {any} file
      * @param {string|null} snapId
      */
     function renderFileInspector(file, snapId) {
         if (!file || !visibleIdx) return;
-        const head = mkEl('div', 'organism-sel-head');
-        head.append(mkEl('span', 'organism-kind-pill', 'Living Cell · ' + (file.language || 'source')));
+        const dark = isDark();
+        const lp = M.languagePalette(file.language, dark);
         const parentMod = visibleIdx.modulesById.get(file.moduleId);
+        const fns = visibleIdx.functionsByFile.get(file.id) || [];
+        const deps = (visibleModel && visibleModel.fileDependencies || []).filter(function (d) {
+            return d.sourceFileId === file.id || d.targetFileId === file.id;
+        });
+        const modShare = parentMod && parentMod.loc ? Math.max(1, Math.round(((file.loc || 0) / parentMod.loc) * 100)) : 100;
+
+        const hero = mkEl('div', 'organism-hero-card');
+        hero.style.borderLeftColor = lp.membrane;
+        const head = mkEl('div', 'organism-sel-head');
+        const pill = mkEl('span', 'organism-kind-pill', 'File · ' + lp.label);
+        pill.style.borderColor = lp.membrane;
+        pill.style.color = lp.membrane;
+        head.append(pill);
         if (parentMod) {
             head.append(mkButton('↑ ' + parentMod.name, function () {
-                selection = { kind: 'module', id: parentMod.id, item: parentMod };
-                if (sceneApi) sceneApi.setSelection(selection);
-                renderInspector();
+                selectAndInspect({ kind: 'module', id: parentMod.id, item: parentMod }, { focusCamera: true });
             }, 'arch-btn organism-btn-xs'));
         }
-        inspectorBody.append(head);
-        inspectorBody.append(mkEl('h4', '', file.name));
-        inspectorBody.append(mkEl('div', 'arch-path', file.filePath));
-        inspectorBody.append(factRow('Precision', file.precision === 'filesAndFunctions' ? 'Files + functions' : 'Files only'));
-        inspectorBody.append(factRow('Lines of code', String(file.loc || 0)));
-        inspectorBody.append(mkButton('Open Source File', function () {
+        hero.append(head);
+        hero.append(mkEl('h4', '', file.name));
+        hero.append(mkEl('div', 'arch-path', file.filePath));
+        inspectorBody.append(hero);
+
+        inspectorBody.append(kpiGrid([
+            { label: 'Lines', value: M.formatCompactNumber(file.loc || 0), sub: modShare + '% mod', color: lp.membrane },
+            { label: 'Functions', value: String(fns.length), sub: file.precision === 'filesAndFunctions' ? 'parsed' : 'file-only', color: dark ? '#38d9ff' : '#0c8ab8' },
+            { label: 'File Links', value: String(deps.length), sub: 'in + out', color: dark ? '#ff4d7d' : '#d12655' }
+        ]));
+
+        const actions = mkEl('div', 'organism-action-row');
+        actions.append(mkButton('Open Source File', function () {
             openSource(file.filePath, (file.sourceLocation && file.sourceLocation.line) || 1, file.sourceLocation && file.sourceLocation.endLine, snapId);
         }, 'arch-btn organism-primary-btn'));
+        actions.append(mkButton('⌖ Center', function () {
+            if (sceneApi && sceneApi.focusFile) sceneApi.focusFile(file.id);
+        }, 'arch-btn'));
+        inspectorBody.append(actions);
 
-        const fns = visibleIdx.functionsByFile.get(file.id) || [];
         if (fns.length) {
-            inspectorBody.append(mkEl('h5', '', 'Function Organelles (' + fns.length + ')'));
+            const sec = mkSection('Functions in File', fns.length, true);
             /** @type {Map<string, any[]>} */
             const byType = new Map();
             fns.forEach(function (fn) {
@@ -1966,72 +2565,95 @@
                 arr.push(fn);
             });
             byType.forEach(function (group, typeName) {
-                inspectorBody.append(mkEl('div', 'organism-type-head', typeName));
+                sec.body.append(mkEl('div', 'organism-type-head', typeName));
                 group.forEach(function (fn) {
                     const line = fn.sourceLocation && fn.sourceLocation.line;
                     const row = mkEl('div', 'organism-item-row');
                     const selBtn = mkButton((fn.isEntryPoint ? '◎ ' : '') + fn.name + (line ? ' :' + line : ''), function () {
-                        selection = { kind: 'function', id: fn.id, item: fn };
-                        if (sceneApi) sceneApi.setSelection(selection);
-                        renderInspector();
+                        selectAndInspect({ kind: 'function', id: fn.id, item: fn }, { focusCamera: false });
                     }, 'arch-link');
                     const openBtn = mkButton('Open', function () {
                         openSource(fn.filePath, line, fn.sourceLocation && fn.sourceLocation.endLine, snapId);
                     }, 'arch-btn organism-btn-xs');
                     row.append(selBtn, openBtn);
-                    inspectorBody.append(row);
+                    sec.body.append(row);
                 });
             });
+            inspectorBody.append(sec.details);
         } else if (file.precision === 'filesOnly') {
             inspectorBody.append(mkEl('p', 'arch-muted', 'This language is analyzed at file-level precision.'));
         }
 
-        const deps = (visibleModel && visibleModel.fileDependencies || []).filter(function (d) {
-            return d.sourceFileId === file.id || d.targetFileId === file.id;
-        });
         if (deps.length) {
-            inspectorBody.append(mkEl('h5', '', 'Inter-Cellular Exchange (' + deps.length + ')'));
+            const sec = mkSection('File Dependencies', deps.length, true);
+            const list = mkEl('div', 'organism-card-list');
             deps.forEach(function (d) {
-                const otherId = d.sourceFileId === file.id ? d.targetFileId : d.sourceFileId;
+                const isOut = d.sourceFileId === file.id;
+                const otherId = isOut ? d.targetFileId : d.sourceFileId;
                 const other = visibleIdx.filesById.get(otherId);
-                const dir = d.sourceFileId === file.id ? '→ ' : '← ';
-                const b = mkButton(dir + (other ? other.name : otherId) + (d.confidence === 'inferred' ? ' [inferred]' : ''), function () {
-                    selection = { kind: 'fileDependency', id: d.id, item: d };
-                    renderInspector();
+                const row = mkEl('div', 'organism-item-row');
+                const peerBtn = mkButton((isOut ? '→ ' : '← ') + (other ? other.name : otherId) + (d.confidence === 'inferred' ? ' [inferred]' : ''), function () {
+                    if (other) selectAndInspect({ kind: 'file', id: other.id, item: other }, { focusCamera: true });
                 }, 'arch-link');
-                inspectorBody.append(b);
+                const evBtn = mkButton('Lines', function () {
+                    selectAndInspect({ kind: 'fileDependency', id: d.id, item: d }, { focusCamera: false });
+                }, 'arch-btn organism-btn-xs');
+                row.append(peerBtn, evBtn);
+                list.append(row);
             });
+            sec.body.append(list);
+            inspectorBody.append(sec.details);
         }
     }
 
     /**
+     * Rich Function Inspector.
      * @param {any} fn
      * @param {string|null} snapId
      */
     function renderFunctionInspector(fn, snapId) {
         if (!fn || !visibleIdx) return;
-        const head = mkEl('div', 'organism-sel-head');
-        head.append(mkEl('span', 'organism-kind-pill', 'Function Organelle'));
+        const dark = isDark();
+        const lp = M.languagePalette(fn.language, dark);
         const parentFile = visibleIdx.filesById.get(fn.fileId);
-        if (parentFile) {
-            head.append(mkButton('↑ ' + parentFile.name, function () {
-                selection = { kind: 'file', id: parentFile.id, item: parentFile };
-                if (sceneApi) sceneApi.setSelection(selection);
-                renderInspector();
-            }, 'arch-btn organism-btn-xs'));
-        }
-        inspectorBody.append(head);
-        inspectorBody.append(mkEl('h4', '', fn.qualifiedName || fn.name));
+        const parentMod = parentFile ? visibleIdx.modulesById.get(parentFile.moduleId) : null;
         const line = fn.sourceLocation && fn.sourceLocation.line;
         const endLine = fn.sourceLocation && fn.sourceLocation.endLine;
-        inspectorBody.append(mkEl('div', 'arch-path', fn.filePath + (line ? ':' + line + (endLine ? '-' + endLine : '') : '')));
+
+        const hero = mkEl('div', 'organism-hero-card');
+        hero.style.borderLeftColor = lp.rim;
+        const head = mkEl('div', 'organism-sel-head');
+        head.append(mkEl('span', 'organism-kind-pill', fn.isEntryPoint ? '◎ Entry Function' : 'Function'));
+        if (parentFile) {
+            head.append(mkButton('↑ ' + parentFile.name, function () {
+                selectAndInspect({ kind: 'file', id: parentFile.id, item: parentFile }, { focusCamera: true });
+            }, 'arch-btn organism-btn-xs'));
+        }
+        hero.append(head);
+        hero.append(mkEl('h4', '', fn.qualifiedName || fn.name));
+        hero.append(mkEl('div', 'arch-path', fn.filePath + (line ? ':' + line + (endLine ? '-' + endLine : '') : '')));
+        inspectorBody.append(hero);
+
+        inspectorBody.append(kpiGrid([
+            { label: 'Lines', value: String(fn.loc || 0), color: lp.membrane },
+            { label: 'Language', value: lp.label, color: lp.rim },
+            { label: 'Line #', value: String(line || 1), sub: endLine ? ('to ' + endLine) : '' }
+        ]));
+
         if (fn.enclosingType) inspectorBody.append(factRow('Enclosing type', fn.enclosingType));
-        inspectorBody.append(factRow('Language', fn.language || 'unknown'));
-        inspectorBody.append(factRow('Lines', String(fn.loc || 0)));
+        if (parentMod) inspectorBody.append(factRow('Module', parentMod.name));
         if (fn.isEntryPoint) inspectorBody.append(factRow('Entry point', 'Yes'));
-        inspectorBody.append(mkButton('Open Source at Line ' + (line || 1), function () {
+
+        const actions = mkEl('div', 'organism-action-row');
+        actions.append(mkButton('Open at Line ' + (line || 1), function () {
             openSource(fn.filePath, line || 1, endLine, snapId);
         }, 'arch-btn organism-primary-btn'));
+        if (parentMod) {
+            actions.append(mkButton('Inspect Module', function () {
+                selectAndInspect({ kind: 'module', id: parentMod.id, item: parentMod }, { focusCamera: true });
+            }, 'arch-btn'));
+        }
+        inspectorBody.append(actions);
     }
 
     /**
@@ -2040,23 +2662,25 @@
      */
     function renderEntryPointInspector(ep, snapId) {
         if (!ep) return;
-        inspectorBody.append(mkEl('span', 'organism-kind-pill', 'Membrane Receptor · ' + (ep.kind || 'entry')));
-        inspectorBody.append(mkEl('h4', '', ep.name || 'Entry receptor'));
-        inspectorBody.append(mkEl('div', 'arch-path', (ep.filePath || '') + (ep.line ? ':' + ep.line : '')));
+        const hero = mkEl('div', 'organism-hero-card');
+        hero.append(mkEl('span', 'organism-kind-pill', '◎ Entry Point · ' + (ep.kind || 'entry')));
+        hero.append(mkEl('h4', '', ep.name || 'Entry point'));
+        hero.append(mkEl('div', 'arch-path', (ep.filePath || '') + (ep.line ? ':' + ep.line : '')));
+        inspectorBody.append(hero);
         const row = mkEl('div', 'organism-action-row');
         if (ep.moduleId) {
-            row.append(mkButton('⚡ Stimulate Signal', function () {
+            row.append(mkButton('⚡ Trace Signal', function () {
                 stimulateTarget(ep.moduleId);
             }, 'arch-btn organism-primary-btn'));
         }
-        row.append(mkButton('Open Source at Line ' + (ep.line || 1), function () {
+        row.append(mkButton('Open at Line ' + (ep.line || 1), function () {
             openSource(ep.filePath, ep.line || 1, undefined, snapId);
         }, 'arch-btn'));
         inspectorBody.append(row);
     }
 
     /**
-     * Rich Vessel / Protocol Channel inspector.
+     * Rich Communication Channel / Dependency Inspector with clickable visual endpoint flow card.
      * @param {any} vessel
      * @param {'vessel'|'fileDependency'} kind
      * @param {string|null} snapId
@@ -2076,7 +2700,7 @@
             pills.append(pBadge);
         }
         pills.append(mkEl('span', 'organism-kind-pill ' + (isInf ? 'is-inferred' : 'is-confirmed'),
-            isInf ? 'Inferred type ref' : 'Confirmed import'));
+            isInf ? 'Inferred ref' : 'Confirmed import'));
         if (ch && ch.isBidirectional) {
             pills.append(mkEl('span', 'organism-kind-pill', '⇄ Bidirectional'));
         }
@@ -2085,11 +2709,34 @@
         if (kind === 'vessel') {
             const src = visibleIdx.modulesById.get(vessel.sourceModuleId);
             const dst = visibleIdx.modulesById.get(vessel.targetModuleId);
-            const arrow = (ch && ch.isBidirectional) ? ' ⇄ ' : ' → ';
-            inspectorBody.append(mkEl('h4', '', (src ? src.name : vessel.sourceModuleId) + arrow + (dst ? dst.name : vessel.targetModuleId)));
-            if (ps) inspectorBody.append(factRow('Physiological vessel', ps.anatomyName));
+            // Visual clickable endpoint bridge card
+            const flowBox = mkEl('div', 'organism-endpoint-flow');
+            if (ps) flowBox.style.borderColor = ps.color;
+            const srcBtn = mkButton(src ? src.name : vessel.sourceModuleId, function () {
+                if (src) selectAndInspect({ kind: 'module', id: src.id, item: src }, { focusCamera: true });
+            }, 'organism-endpoint-btn', 'Inspect source module');
+            const midArrow = mkEl('span', 'organism-endpoint-arrow', (ch && ch.isBidirectional) ? '⇄' : '→');
+            if (ps) midArrow.style.color = ps.color;
+            const dstBtn = mkButton(dst ? dst.name : vessel.targetModuleId, function () {
+                if (dst) selectAndInspect({ kind: 'module', id: dst.id, item: dst }, { focusCamera: true });
+            }, 'organism-endpoint-btn', 'Inspect target module');
+            flowBox.append(srcBtn, midArrow, dstBtn);
+            inspectorBody.append(flowBox);
+
+            const lineCount = vessel.distinctLineCount || (vessel.evidence || []).length;
+            inspectorBody.append(kpiGrid([
+                { label: 'Protocol', value: ps ? ps.label : 'In-Process', sub: ps ? ps.anatomyName : '', color: ps ? ps.color : undefined },
+                { label: 'Evidence', value: String(lineCount), sub: 'dep lines', color: dark ? '#38e8d8' : '#0c988b' }
+            ]));
+
+            const actions = mkEl('div', 'organism-action-row');
+            actions.append(mkButton('⌖ Center Channel', function () {
+                if (sceneApi && sceneApi.focusVessel) sceneApi.focusVessel(vessel.id);
+            }, 'arch-btn'));
+            inspectorBody.append(actions);
+
             if (ch && ch.physiologicalSystem) {
-                inspectorBody.append(factRow('System', M.systemPalette(ch.physiologicalSystem, dark).label));
+                inspectorBody.append(factRow('Layer', M.systemPalette(ch.physiologicalSystem, dark).label));
             }
             if (ch && ch.payloadLabel) inspectorBody.append(factRow('Payload / Signal', ch.payloadLabel));
             if (ch && ch.signalCount) inspectorBody.append(factRow('Signals detected', String(ch.signalCount)));
@@ -2098,30 +2745,40 @@
                     return M.protocolStyle(p, dark).label;
                 }).join(', ')));
             }
-            inspectorBody.append(factRow('Distinct dependency lines', String(vessel.distinctLineCount || (vessel.evidence || []).length)));
         } else {
             const srcF = visibleIdx.filesById.get(vessel.sourceFileId);
             const dstF = visibleIdx.filesById.get(vessel.targetFileId);
-            inspectorBody.append(mkEl('h4', '', (srcF ? srcF.name : vessel.sourceFileId) + ' → ' + (dstF ? dstF.name : vessel.targetFileId)));
+            const flowBox = mkEl('div', 'organism-endpoint-flow');
+            flowBox.append(
+                mkButton(srcF ? srcF.name : vessel.sourceFileId, function () {
+                    if (srcF) selectAndInspect({ kind: 'file', id: srcF.id, item: srcF }, { focusCamera: true });
+                }, 'organism-endpoint-btn'),
+                mkEl('span', 'organism-endpoint-arrow', '→'),
+                mkButton(dstF ? dstF.name : vessel.targetFileId, function () {
+                    if (dstF) selectAndInspect({ kind: 'file', id: dstF.id, item: dstF }, { focusCamera: true });
+                }, 'organism-endpoint-btn')
+            );
+            inspectorBody.append(flowBox);
         }
 
         const evidence = vessel.evidence || [];
-        inspectorBody.append(mkEl('h5', '', 'Evidence Lines (' + evidence.length + ')'));
+        const sec = mkSection('Evidence Lines', evidence.length, true);
         if (!evidence.length) {
-            inspectorBody.append(mkEl('p', 'arch-muted', 'No source lines attached.'));
-            return;
+            sec.body.append(mkEl('p', 'arch-muted', 'No source lines attached.'));
+        } else {
+            evidence.forEach(function (ev) {
+                const card = mkEl('div', 'organism-evidence-card');
+                const locBtn = mkButton((ev.sourceFilePath || '') + ':' + (ev.line || 1) + ' → ' + (ev.targetFilePath || ''), function () {
+                    openSource(ev.sourceFilePath, ev.line || 1, undefined, snapId);
+                }, 'arch-link organism-evidence-link');
+                card.append(locBtn);
+                if (ev.snippet) {
+                    card.append(mkEl('code', 'organism-snippet', ev.snippet));
+                }
+                sec.body.append(card);
+            });
         }
-        evidence.forEach(function (ev) {
-            const card = mkEl('div', 'organism-evidence-card');
-            const locBtn = mkButton((ev.sourceFilePath || '') + ':' + (ev.line || 1) + ' → ' + (ev.targetFilePath || ''), function () {
-                openSource(ev.sourceFilePath, ev.line || 1, undefined, snapId);
-            }, 'arch-link organism-evidence-link');
-            card.append(locBtn);
-            if (ev.snippet) {
-                card.append(mkEl('code', 'organism-snippet', ev.snippet));
-            }
-            inspectorBody.append(card);
-        });
+        inspectorBody.append(sec.details);
     }
 
     /**
@@ -2168,10 +2825,8 @@
             }, 'arch-btn organism-primary-btn'));
         } else if (target.moduleId && visibleIdx && visibleIdx.modulesById.has(target.moduleId)) {
             const mod = visibleIdx.modulesById.get(target.moduleId);
-            inspectorBody.append(mkButton('Inspect Organ: ' + mod.name, function () {
-                selection = { kind: 'module', id: mod.id, item: mod };
-                if (sceneApi) sceneApi.setSelection(selection);
-                renderInspector();
+            inspectorBody.append(mkButton('Inspect Module: ' + mod.name, function () {
+                selectAndInspect({ kind: 'module', id: mod.id, item: mod }, { focusCamera: true });
             }, 'arch-btn'));
         }
 
@@ -2330,6 +2985,56 @@
 
     // ------------------------------------------------------------------ Event listeners
 
+    searchInput.addEventListener('input', function () {
+        searchQuery = searchInput.value;
+        searchClearBtn.hidden = !searchQuery;
+        renderInspector();
+    });
+    searchInput.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Escape' && searchQuery) {
+            searchQuery = '';
+            searchInput.value = '';
+            searchClearBtn.hidden = true;
+            renderInspector();
+            ev.stopPropagation();
+        }
+    });
+
+    // Keyboard shortcuts for smooth pan, mode toggle (H), fit (F), and clearing isolation/selection (Esc).
+    window.addEventListener('keydown', function (ev) {
+        if (!active || !sceneApi) return;
+        const target = /** @type {HTMLElement|null} */ (ev.target);
+        if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) {
+            return;
+        }
+        if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
+        if (ev.key === 'ArrowLeft') {
+            ev.preventDefault();
+            sceneApi.panBy(-1, 0);
+        } else if (ev.key === 'ArrowRight') {
+            ev.preventDefault();
+            sceneApi.panBy(1, 0);
+        } else if (ev.key === 'ArrowUp') {
+            ev.preventDefault();
+            sceneApi.panBy(0, 1);
+        } else if (ev.key === 'ArrowDown') {
+            ev.preventDefault();
+            sceneApi.panBy(0, -1);
+        } else if (ev.key === 'h' || ev.key === 'H') {
+            setInteractionMode(interactionMode === 'pan' ? 'orbit' : 'pan');
+        } else if (ev.key === 'f' || ev.key === 'F') {
+            sceneApi.fitCamera();
+        } else if (ev.key === 'Escape') {
+            if (neighborFocus) setNeighborFocus(null);
+            else if (selection) {
+                selection = null;
+                if (sceneApi) sceneApi.setSelection(null);
+                syncInspectorHeader();
+                renderInspector();
+            }
+        }
+    });
+
     flowSelect.addEventListener('change', function () {
         activeFlowId = flowSelect.value || 'all';
         stimulatedTargetId = null;
@@ -2389,6 +3094,11 @@
     function reset() {
         pausePlayback();
         selection = null;
+        neighborFocus = null;
+        searchQuery = '';
+        searchInput.value = '';
+        searchClearBtn.hidden = true;
+        moduleFileFilter = '';
         stimulatedTargetId = null;
         activeFlowId = 'all';
         lastVitalStep = null;
@@ -2406,6 +3116,7 @@
         }
         if (sceneApi) {
             sceneApi.setSelection(null);
+            if (sceneApi.setNeighborFocus) sceneApi.setNeighborFocus(null);
             sceneApi.setPlaybackState(null, null);
             sceneApi.setVitalFlow('all', null, vitalFlowPlaying);
         }
