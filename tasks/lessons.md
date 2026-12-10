@@ -472,6 +472,10 @@ Rule book by topic, distilled 2026-11-16. The verbatim chronological text up to 
   a role or workflow lookup; when code and a record disagree fix the record through MarkView and tell Boris. [A: feature-3, 2026-11-08 | a flow that is only data, 2026-11-09]
 - A harness that drives UI by labels breaks with each wording change: update `tools/tests/cockpit-e2e` in the same change and give unlabeled controls an accessibility label.
   [A: A screen the person supervises, 2026-11-14]
+- 2026-12-10: an example in Boris's request (a Go service, a payment run) is not the scope; a feature record that names one language, framework or project in its
+  title, requirements or out-of-scope list is checked against "would this work on any repository MarkView opens?". Reworking a feature record: the MarkView tools change
+  the title, Idea, understanding states and objects, not Problem, Scope, understanding notes, decision `applied` or the slug; those need his consent for a hand edit
+  (rename the folder plus every `feature:`/`id:` line, then read the feature back). Why: the intake built "Go Execution Map" from his Go example; he renamed it Code Organism.
 
 ## 13. Diagnosing hangs, performance and crashes
 
