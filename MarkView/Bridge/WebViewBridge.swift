@@ -196,6 +196,19 @@ class WebViewBridge: NSObject {
         run(JS.call("window.setProcessState", args: [root ?? "", json], ifDefined: true), what: "updating the process map", in: webView)
     }
 
+    /// The answer to the organism's search inside files; `nil` clears it.
+    func setOrganismContentSearch(_ result: CodeOrganismStore.ContentSearchPayload?, root: String?, in webView: WKWebView) {
+        guard let data = try? JSONEncoder().encode(result), let json = String(data: data, encoding: .utf8) else { return }
+        webView.callAsyncJavaScript(
+            "window.setOrganismContentSearch && window.setOrganismContentSearch(root, JSON.parse(result))",
+            arguments: ["root": root ?? "", "result": json],
+            in: nil,
+            in: .page
+        ) { result in
+            if case .failure(let error) = result { AppLog.bridge.error("Error updating Code Organism search: \(error)") }
+        }
+    }
+
     /// Code Organism snapshots, layouts, recordings, and comparisons travel independently of the 2D architecture snapshot.
     func setOrganismState(_ state: CodeOrganismStore.State, root: String?, in webView: WKWebView) {
         let encoder = JSONEncoder()

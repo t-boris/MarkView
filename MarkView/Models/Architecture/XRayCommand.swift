@@ -117,6 +117,7 @@ enum XRayCommand: Equatable {
     case organismCompareRevisions(baseRevision: String?, targetRevision: String?, includeTestsAndDocs: Bool)
     case organismDeleteRecording(recordingId: String)
     case organismOpenSource(OrganismOpenSource)
+    case organismSearchContent(query: String)
     case organismSaveMapping(OrganismMappingSave)
     case organismDeleteMapping(kind: OrganismMappingKind, id: String)
 
@@ -346,6 +347,10 @@ enum XRayCommand: Equatable {
             let recId = text("recordingId").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !recId.isEmpty, recId.count <= 256 else { return nil }
             return .organismDeleteRecording(recordingId: recId)
+        case "organismSearchContent":
+            // An empty query clears the result; a longer one than any name or phrase is not a search.
+            guard let raw = p["query"] as? String, raw.count <= 200 else { return nil }
+            return .organismSearchContent(query: raw.trimmingCharacters(in: .whitespacesAndNewlines))
         case "organismOpenSource":
             let path = text("path").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !path.isEmpty, path.count <= 2048,

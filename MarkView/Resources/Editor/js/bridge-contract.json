@@ -51,7 +51,7 @@
                 "operationDismissReport", "operationEdit", "operationOpen", "operationRejectProposal", "operationRun",
                 "organismBuild", "organismCamera", "organismCaptureLocal", "organismCompare", "organismCompareRevisions",
                 "organismDeleteMapping", "organismDeleteRecording", "organismImportTrace", "organismOpenSource",
-                "organismSaveMapping", "organismSelectRecording", "organismSelectSnapshot",
+                "organismSaveMapping", "organismSearchContent", "organismSelectRecording", "organismSelectSnapshot",
                 "outlineFile", "prAction", "prFileDiff", "prFindingComment", "prFindingDismiss", "prFindingExplain",
                 "prFindingFix", "prFindingIssue", "prFixAll", "prTasksToTerminal", "processLevel", "processSource",
                 "rateImportance", "recursiveInsight", "refreshCode", "refreshPRSources", "removeProcessStepQALink",

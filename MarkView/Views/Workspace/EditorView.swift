@@ -588,6 +588,13 @@ struct EditorView: NSViewRepresentable {
                         guard let self, let store, let webView else { return }
                         self.bridge.setOrganismState(store.organism.state, root: store.rootPath, in: webView)
                     }
+                let organismSearchChanges = store.organism.$contentSearchRevision
+                    .dropFirst()
+                    .receive(on: DispatchQueue.main)
+                    .sink { [weak self, weak store, weak webView] _ in
+                        guard let self, let store, let webView else { return }
+                        self.bridge.setOrganismContentSearch(store.organism.contentSearch, root: store.rootPath, in: webView)
+                    }
                 let operationChanges = operations?.$revision
                     .receive(on: DispatchQueue.main)
                     .sink { [weak self, weak webView, weak operations] _ in
@@ -595,7 +602,7 @@ struct EditorView: NSViewRepresentable {
                         self.bridge.setProjectOperations(operations.payloadJSON(), in: webView)
                     }
                 architectureCancellable = AnyCancellable {
-                    content.cancel(); progress.cancel(); processChanges.cancel(); organismChanges.cancel(); rendering?.cancel(); operationChanges?.cancel()
+                    content.cancel(); progress.cancel(); processChanges.cancel(); organismChanges.cancel(); organismSearchChanges.cancel(); rendering?.cancel(); operationChanges?.cancel()
                 }
             }
         }

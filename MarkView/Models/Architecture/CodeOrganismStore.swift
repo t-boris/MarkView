@@ -77,8 +77,22 @@ final class CodeOrganismStore {
         var mappings: OrganismMappingTable?
     }
 
+    /// The files of the loaded snapshot whose text holds a query. It travels apart from `State`, which carries the
+    /// whole model: a search must not send the model again.
+    struct ContentSearchPayload: Encodable, Sendable {
+        var snapshotId: String
+        var query: String
+        var hits: [OrganismContentSearch.Hit]
+        var truncated: Bool
+        var error: String?
+    }
+
     private weak var host: ArchitectureHost?
     private let tasks = TaskBag()
+    @Published private(set) var contentSearchRevision = 0
+    private(set) var contentSearch: ContentSearchPayload?
+    /// The file texts of the snapshot last searched, kept so that the next query does not read the repository again.
+    private var contentSearchTexts: (key: String, texts: [String: String])?
     private var generation = 0
     /// Unfiltered repository-level artifact currently loaded; folder scope filters this without changing repository coordinates.
     private var activeArtifact: OrganismSnapshotArtifact?
@@ -95,8 +109,52 @@ final class CodeOrganismStore {
         tasks.cancelAll()
         activeArtifact = nil
         activeRepoRoot = nil
+        contentSearch = nil
+        contentSearchTexts = nil
         state = State()
         revision += 1
+    }
+
+    // MARK: - Search Inside Files
+
+    /// Find the files of the loaded snapshot whose text holds `query`. An empty query clears the result.
+    func searchContent(query: String, root: URL) {
+        tasks.cancel(key: "organism-content-search")
+        guard let model = activeArtifact?.model, query.count >= OrganismContentSearch.minimumQueryLength else {
+            contentSearch = nil
+            contentSearchRevision += 1
+            return
+        }
+        let repoRoot = resolveContext(fallbackRoot: root).repoRoot
+        let key = "\(repoRoot.path)|\(model.snapshotId)|\(model.createdAt.timeIntervalSince1970)"
+        let cached = contentSearchTexts?.key == key ? contentSearchTexts?.texts : nil
+        let paths = model.files.map(\.filePath)
+        let snapshotId = model.snapshotId
+        tasks.store(Task { [weak self] in
+            let outcome = await Task.detached(priority: .userInitiated) { () -> (texts: [String: String]?, result: OrganismContentSearch.Result?) in
+                guard let texts = cached ?? (try? OrganismContentSearch.loadTexts(for: model, repoRoot: repoRoot)) else {
+                    return (nil, nil)
+                }
+                guard !Task.isCancelled else { return (texts, nil) }
+                return (texts, OrganismContentSearch.search(query: query, files: texts, paths: paths))
+            }.value
+            guard let self else { return }
+            if let texts = outcome.texts { self.contentSearchTexts = (key, texts) }
+            guard !Task.isCancelled, self.activeArtifact?.model.snapshotId == snapshotId else { return }
+            if let result = outcome.result {
+                self.contentSearch = ContentSearchPayload(
+                    snapshotId: snapshotId, query: result.query, hits: result.hits, truncated: result.truncated, error: nil
+                )
+            } else if outcome.texts == nil {
+                self.contentSearch = ContentSearchPayload(
+                    snapshotId: snapshotId, query: query, hits: [], truncated: false,
+                    error: "The files of this snapshot could not be read."
+                )
+            } else {
+                return
+            }
+            self.contentSearchRevision += 1
+        }, for: "organism-content-search")
     }
 
     // MARK: - Build & Snapshot Navigation
@@ -926,13 +984,7 @@ final class CodeOrganismStore {
                     previousLayout: prev.layout,
                     previousModel: prev.model
                 )
-                anatomy.spineAxis = carried.spineAxis
-                anatomy.bodyBounds = carried.bodyBounds
-                anatomy.externalExchanges = OrganismAnatomyLayout.placeExternalExchanges(
-                    anatomy.externalExchanges,
-                    modulePositions: carried.layout.modulePositions,
-                    bodyBounds: carried.bodyBounds
-                )
+                OrganismAnatomyLayout.settle(&anatomy, layout: carried.layout, spineAxis: carried.spineAxis, bodyBounds: carried.bodyBounds)
                 built.model.anatomy = anatomy
                 built.layout = carried.layout
             }
@@ -994,12 +1046,7 @@ final class CodeOrganismStore {
                         z: max(8, (maxZ - minZ) * 0.5 + 3)
                     )
                 )
-                anatomy.bodyBounds = bounds
-                anatomy.externalExchanges = OrganismAnatomyLayout.placeExternalExchanges(
-                    anatomy.externalExchanges,
-                    modulePositions: positions,
-                    bodyBounds: bounds
-                )
+                OrganismAnatomyLayout.settle(&anatomy, layout: copy.layout, spineAxis: anatomy.spineAxis, bodyBounds: bounds)
             }
             enriched.anatomy = anatomy
         }
@@ -1053,13 +1100,7 @@ final class CodeOrganismStore {
                             previousLayout: basePrevious.layout,
                             previousModel: basePrevious.model
                         )
-                        anatomy.spineAxis = carried.spineAxis
-                        anatomy.bodyBounds = carried.bodyBounds
-                        anatomy.externalExchanges = OrganismAnatomyLayout.placeExternalExchanges(
-                            anatomy.externalExchanges,
-                            modulePositions: carried.layout.modulePositions,
-                            bodyBounds: carried.bodyBounds
-                        )
+                        OrganismAnatomyLayout.settle(&anatomy, layout: carried.layout, spineAxis: carried.spineAxis, bodyBounds: carried.bodyBounds)
                         builtRev.model.anatomy = anatomy
                         builtRev.layout = carried.layout
                     }
@@ -1171,13 +1212,7 @@ final class CodeOrganismStore {
                     previousLayout: baseBuilt.layout,
                     previousModel: baseBuilt.model
                 )
-                anatomy.spineAxis = carried.spineAxis
-                anatomy.bodyBounds = carried.bodyBounds
-                anatomy.externalExchanges = OrganismAnatomyLayout.placeExternalExchanges(
-                    anatomy.externalExchanges,
-                    modulePositions: carried.layout.modulePositions,
-                    bodyBounds: carried.bodyBounds
-                )
+                OrganismAnatomyLayout.settle(&anatomy, layout: carried.layout, spineAxis: carried.spineAxis, bodyBounds: carried.bodyBounds)
                 targetModel.anatomy = anatomy
                 targetLayout = carried.layout
             }

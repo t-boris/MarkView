@@ -627,3 +627,11 @@ to the assistant, the turn answers what they said, records what is agreed and as
 (checks against main, rewrites) stay behind their own buttons. Before wiring a chat into an existing pipeline, read
 `ai-calls.jsonl` for a real conversation and count the calls per message.
 
+## Profile the whole run before optimizing a slow analysis (2026-12-10)
+
+The Code Organism analysis of a 1500-file repository took 171 s. I first rewrote the part I suspected (regular expressions
+rescanned per channel) and the time did not move. A 3-second `sample` taken over the whole run showed the cost elsewhere:
+`String.contains` on Swift strings, called for a few hundred needles per file in five scans (code hints, outside peers,
+security, protocol signals, messaging). Byte comparison (`memmem` on the UTF-8 bytes, `OrganismTextScan`) brought it to 11.7 s.
+Sample the entire run first, read which frames own the time, then change those; a substring test of ASCII needles in a hot
+loop compares bytes, never `String.contains`.

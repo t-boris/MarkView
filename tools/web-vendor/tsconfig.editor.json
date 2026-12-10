@@ -40,6 +40,7 @@
     "../../MarkView/Resources/Editor/js/markview-process-viewport.js",
     "../../MarkView/Resources/Editor/js/markview-process-view.js",
     "../../MarkView/Resources/Editor/js/markview-organism-model.js",
+    "../../MarkView/Resources/Editor/js/markview-organism-focus.js",
     "../../MarkView/Resources/Editor/js/markview-organism-scene.js",
     "../../MarkView/Resources/Editor/js/markview-organism-view.js",
     "../../MarkView/Resources/Editor/js/markview-architecture-toolbar.js",

@@ -684,6 +684,8 @@ final class CodeAndXRayCoordinator: ObservableObject {
             )
         case .organismDeleteRecording(let recordingId):
             architecture.organism.deleteRecording(recordingId: recordingId, root: root)
+        case .organismSearchContent(let query):
+            architecture.organism.searchContent(query: query, root: root)
         case .organismOpenSource(let request):
             tasks.store(Task { @MainActor [weak self] in
                 guard let self else { return }

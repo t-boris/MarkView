@@ -237,6 +237,54 @@
             accentDark: '#fb923c',
             accentLight: '#c2410c',
             icon: '⚡'
+        },
+        immune: {
+            id: 'immune',
+            layerId: 'security',
+            label: 'Security',
+            organLabel: 'Authentication, Authorization & Secrets',
+            membraneStyle: 'cartilage',
+            membraneDark: '#22c55e',
+            coreDark: '#0b3d1f',
+            rimDark: '#86efac',
+            membraneLight: '#16a34a',
+            coreLight: '#dcfce7',
+            rimLight: '#166534',
+            accentDark: '#4ade80',
+            accentLight: '#15803d',
+            icon: '⛨'
+        },
+        connective: {
+            id: 'connective',
+            layerId: 'types',
+            label: 'Types & Contracts',
+            organLabel: 'Shared Types, Schemas & Generated Contracts',
+            membraneStyle: 'cartilage',
+            membraneDark: '#d9a066',
+            coreDark: '#4a3015',
+            rimDark: '#f2d3ad',
+            membraneLight: '#a8703a',
+            coreLight: '#f6e7d5',
+            rimLight: '#754a22',
+            accentDark: '#e6b887',
+            accentLight: '#8a5a2b',
+            icon: '◇'
+        },
+        respiratory: {
+            id: 'respiratory',
+            layerId: 'external',
+            label: 'Adapters & External I/O',
+            organLabel: 'Clients, Providers & Gateways to the Outside',
+            membraneStyle: 'dermal',
+            membraneDark: '#00e5ff',
+            coreDark: '#053e47',
+            rimDark: '#a5f3fc',
+            membraneLight: '#0891b2',
+            coreLight: '#cffafe',
+            rimLight: '#155e75',
+            accentDark: '#22d3ee',
+            accentLight: '#0e7490',
+            icon: '⇄'
         }
     };
 
@@ -358,6 +406,22 @@
             isBraided: false,
             isUndulating: false,
             symbol: '━◆'
+        },
+        messageBus: {
+            id: 'messageBus',
+            label: 'Events',
+            anatomyName: 'Message bus (publish / subscribe)',
+            colorDark: '#f472d0',
+            colorLight: '#be1f93',
+            emissiveDark: '#5c1049',
+            emissiveLight: '#4a0c3a',
+            shape: 'vesicle',
+            speed: 1.25,
+            radiusScale: 0.92,
+            hasValves: false,
+            isBraided: false,
+            isUndulating: true,
+            symbol: '◌⇢'
         }
     };
 
@@ -392,14 +456,19 @@
         { id: 'data', label: 'Data', colorDark: '#facc15', colorLight: '#ca8a04' },
         { id: 'runtime', label: 'Runtime', colorDark: '#ff6b2b', colorLight: '#ea580c' },
         { id: 'foundation', label: 'Foundation', colorDark: '#94a3b8', colorLight: '#64748b' },
-        { id: 'external', label: 'External I/O', colorDark: '#00e5ff', colorLight: '#0891b2' },
+        { id: 'types', label: 'Types', colorDark: '#d9a066', colorLight: '#a8703a' },
+        { id: 'external', label: 'Adapters & I/O', colorDark: '#00e5ff', colorLight: '#0891b2' },
         { id: 'security', label: 'Security', colorDark: '#22c55e', colorLight: '#16a34a' }
     ];
 
     /** @type {string[]} */
-    const FILTERABLE_LAYER_IDS = ['interface', 'core', 'transport', 'data', 'runtime', 'foundation', 'external', 'security'];
-    /** @type {string[]} */
-    const MODULE_LAYER_IDS = ['interface', 'core', 'transport', 'data', 'runtime', 'foundation'];
+    const FILTERABLE_LAYER_IDS = ['interface', 'core', 'transport', 'data', 'runtime', 'foundation', 'types', 'external', 'security'];
+    /**
+     * Layers that hold only modules. `external` and `security` also hold modules (adapters, security code), next to
+     * the outside peers and the guard overlay they have always shown.
+     * @type {string[]}
+     */
+    const MODULE_LAYER_IDS = ['interface', 'core', 'transport', 'data', 'runtime', 'foundation', 'types'];
 
     /**
      * Normalize any canonical or legacy layer/system identifier into a canonical filterable layer ID.
@@ -424,8 +493,13 @@
             case 'lymphatic': return 'runtime';
             case 'foundation':
             case 'skeletal': return 'foundation';
-            case 'external': return 'external';
-            case 'security': return 'security';
+            case 'types':
+            case 'connective': return 'types';
+            case 'external':
+            case 'adapters':
+            case 'respiratory': return 'external';
+            case 'security':
+            case 'immune': return 'security';
             default: return '';
         }
     }
@@ -953,11 +1027,35 @@
                     connectedModuleIds: (ex.connectedModuleIds || []).filter(function (id) { return keptModuleIds.has(id); })
                 });
             });
+            const keptGroups = (rawAnatomy.organGroups || []).map(function (group) {
+                return Object.assign({}, group, {
+                    moduleIds: (group.moduleIds || []).filter(function (id) { return keptModuleIds.has(id); })
+                });
+            }).filter(function (group) { return group.moduleIds.length > 0; });
+            const keptBuses = (rawAnatomy.messageBuses || []).map(function (bus) {
+                /** @param {any} ep */
+                function kept(ep) { return keptModuleIds.has(ep.moduleId); }
+                const subjects = (bus.subjects || []).map(function (subject) {
+                    return Object.assign({}, subject, {
+                        publishers: (subject.publishers || []).filter(kept),
+                        subscribers: (subject.subscribers || []).filter(kept)
+                    });
+                }).filter(function (subject) { return subject.publishers.length + subject.subscribers.length > 0; });
+                return Object.assign({}, bus, {
+                    subjects: subjects,
+                    deliveries: (bus.deliveries || []).filter(function (d) {
+                        return keptModuleIds.has(d.sourceModuleId) && keptModuleIds.has(d.targetModuleId);
+                    }),
+                    moduleIds: (bus.moduleIds || []).filter(function (id) { return keptModuleIds.has(id); })
+                });
+            }).filter(function (bus) { return bus.moduleIds.length > 0; });
             filteredAnatomy = Object.assign({}, rawAnatomy, {
                 organs: keptOrgans,
                 channels: keptChannels,
                 vitalFlows: keptFlows,
-                externalExchanges: keptExchanges
+                externalExchanges: keptExchanges,
+                organGroups: keptGroups,
+                messageBuses: keptBuses
             });
         }
 
@@ -2102,7 +2200,7 @@
                 const callMatch = !isImp ? snip.match(/\b([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*){0,2})\s*\(/) : null;
                 let kind = isImp ? 'import' : (callMatch ? 'call' : 'typeRef');
                 if (primary !== 'inProcess' && !isImp) {
-                    kind = primary === 'httpRpc' ? 'http' : (primary === 'storage' ? 'sql' : (primary === 'ipcQueue' ? 'ipc' : primary));
+                    kind = primary === 'httpRpc' ? 'http' : (primary === 'storage' ? 'sql' : (primary === 'ipcQueue' ? 'ipc' : (primary === 'messageBus' ? 'event' : primary)));
                 }
                 const name = isImp
                     ? (snip.length <= 44 ? snip : ('import ' + String(ev.targetFilePath || '').split('/').pop()))
@@ -2297,15 +2395,14 @@
 
         /** @type {Set<string>} */ const activeModSet = new Set();
 
-        if (hasAnyModuleLayer) {
-            modules.forEach(function (m) {
-                const oa = organs[m.id];
-                const layerId = systemToLayerId(oa && oa.system);
-                if (enabledSet.has(layerId)) {
-                    activeModSet.add(m.id);
-                }
-            });
-        } else if (securityEnabled) {
+        modules.forEach(function (m) {
+            const oa = organs[m.id];
+            const layerId = systemToLayerId(oa && oa.system);
+            if (enabledSet.has(layerId)) {
+                activeModSet.add(m.id);
+            }
+        });
+        if (!hasAnyModuleLayer && securityEnabled) {
             // Security soloed (or Security + External I/O): show guarded, exposed, and boundary-connected modules
             const sec = anatomy && anatomy.security;
             ((sec && sec.guardedModuleIds) || []).forEach(function (id) { activeModSet.add(id); });
@@ -3941,7 +4038,7 @@
 
         const hasExposed = allAssessments.some(function (a) { return a.status === 'exposed'; });
         const hasPartial = allAssessments.some(function (a) { return a.status === 'partial'; });
-        const crossesTrust = proto === 'bridge' || proto === 'httpRpc' || proto === 'grpc' || proto === 'ipcQueue' || proto === 'storage';
+        const crossesTrust = proto === 'bridge' || proto === 'httpRpc' || proto === 'grpc' || proto === 'ipcQueue' || proto === 'messageBus' || proto === 'storage';
 
         let securityStatus = 'internal';
         let securityLabel = 'Internal Trust Boundary';

@@ -346,6 +346,10 @@ public enum OrganismAnatomyAnalyzer {
             moduleCodeHints[file.moduleId] = hints
         }
 
+        // Publish/subscribe traffic: publishers and subscribers share only a subject string, so no import shows it.
+        let messaging = OrganismMessagingAnalyzer.analyzeWithDefinitions(model: model, files: normalizedFiles)
+        let busSubjectModuleIds = messaging.subjectModuleIds
+
         // Synthesize cross-boundary bridge & proto vessels where static imports cannot cross language boundaries.
         var allVessels = model.moduleVessels
         let syntheticVessels = detectCrossBoundaryVessels(
@@ -376,7 +380,8 @@ public enum OrganismAnatomyAnalyzer {
             let modIn = inDegree[mod.id] ?? 0, modOut = outDegree[mod.id] ?? 0
             let system = classifyPhysiologicalSystem(
                 module: mod, files: modFiles, hints: hints,
-                protocols: moduleProtocols[mod.id] ?? [:], inDegree: modIn, outDegree: modOut
+                protocols: moduleProtocols[mod.id] ?? [:], inDegree: modIn, outDegree: modOut,
+                definesBusSubjects: busSubjectModuleIds.contains(mod.id)
             )
             let weight = computeComplexityWeight(
                 loc: mod.loc, maxLoc: maxLoc, fnCount: functionsByModule[mod.id]?.count ?? 0,
@@ -393,12 +398,13 @@ public enum OrganismAnatomyAnalyzer {
         }
 
         let moduleById = Dictionary(uniqueKeysWithValues: model.modules.map { ($0.id, $0) })
+        let scanCache = OrganismChannelScanCache(files: normalizedFiles)
         let channels = allVessels.sorted { $0.id < $1.id }.map { vessel in
             classifyVesselChannel(
                 vessel: vessel, sourceOrgan: organs[vessel.sourceModuleId], targetOrgan: organs[vessel.targetModuleId],
                 sourceModule: moduleById[vessel.sourceModuleId], targetModule: moduleById[vessel.targetModuleId],
                 fileProtocols: fileProtocols, moduleProtocols: moduleProtocols,
-                files: normalizedFiles, targetFunctions: functionsByModule[vessel.targetModuleId] ?? [],
+                scan: scanCache, targetFunctions: functionsByModule[vessel.targetModuleId] ?? [],
                 reversePairs: reversePairs, syntheticOverride: syntheticOverrideById[vessel.id]
             )
         }
@@ -418,9 +424,18 @@ public enum OrganismAnatomyAnalyzer {
             organs[modId] = organ
         }
 
-        let externalExchanges = detectExternalExchanges(
+        var externalExchanges = detectExternalExchanges(
             model: model, organs: organs, files: normalizedFiles, moduleCodeHints: moduleCodeHints
         )
+        if let bus = messaging.buses.first, let idx = externalExchanges.firstIndex(where: { $0.id == "ext:message-queue" }) {
+            externalExchanges[idx].peerName = "\(bus.displayName) Server"
+            externalExchanges[idx].transport = .messageBus
+            externalExchanges[idx].dataFormat = "\(bus.subjects.count) subjects"
+        }
+        let organGroups = OrganismOrganGrouping.group(modules: model.modules)
+        for group in organGroups {
+            for moduleId in group.moduleIds { organs[moduleId]?.groupId = group.id }
+        }
         let vitalFlows = discoverVitalFlows(
             modules: model.modules, organs: organs, vessels: allVessels, channels: channels,
             filesByModule: filesByModule, functionsByFile: functionsByFile, externalExchanges: externalExchanges
@@ -428,7 +443,7 @@ public enum OrganismAnatomyAnalyzer {
         let profile = synthesizeBodyProfile(
             modules: model.modules, files: model.files, organs: organs, channels: channels,
             moduleCodeHints: moduleCodeHints, excludedCount: excludedCount, excludedSummary: excludedSummary,
-            includesTestsAndDocs: includesTestsAndDocs
+            includesTestsAndDocs: includesTestsAndDocs, messageBuses: messaging.buses
         )
         let security = OrganismSecurityAnalyzer.analyze(
             model: model, files: normalizedFiles, externalExchanges: externalExchanges
@@ -440,7 +455,9 @@ public enum OrganismAnatomyAnalyzer {
             profile: profile, organs: organs, channels: channels, vitalFlows: vitalFlows,
             spineAxis: [], bodyBounds: OrganismBodyEnvelope(center: .zero, radii: OrganismVec3(x: 12, y: 16, z: 10)),
             externalExchanges: externalExchanges,
-            security: security
+            security: security,
+            organGroups: organGroups,
+            messageBuses: messaging.buses.isEmpty ? nil : messaging.buses
         )
         return enrichedModel
     }
@@ -453,14 +470,43 @@ public enum OrganismAnatomyAnalyzer {
         var sqlDatabase = 0, fileStorage = 0, subprocessOrPTY = 0, queueOrBus = 0
         var cliArgs = 0, mcpOrJsonRpc = 0, browserAutomation = 0, exportOrPDF = 0
         var githubApi = 0, aiAssistant = 0, isMainEntry = false
+        /// Files seen, and files of each kind: a share of the module's files tells what the module is for,
+        /// where a raw count only tells that it uses something.
+        var fileCount = 0, busFiles = 0, grpcFiles = 0, bridgeFiles = 0, httpClientFiles = 0
+        var securityFiles = 0, generatedFiles = 0, typeOnlyFiles = 0, externalFiles = 0, httpServerFiles = 0
+
+        func share(_ files: Int) -> Double { Double(files) / Double(max(1, fileCount)) }
     }
 
+    private static let generatedSuffixes = [
+        ".pb.go", "_grpc.pb.go", "_pb2.py", "_pb2_grpc.py", "_pb.ts", "_pb.js", "_pb.d.ts", ".pb.swift", ".grpc.swift",
+        ".pb.cc", ".pb.h", ".g.dart", ".gen.go", ".gen.ts", ".generated.ts", ".generated.swift", ".proto",
+    ]
+
     private static func containsAny(_ text: String, _ needles: [String]) -> Bool {
-        needles.contains { text.contains($0) }
+        OrganismTextScan.containsAny(text, needles)
     }
 
     private static func accumulateCodeHints(text: String, filePath: String, language: String, into hints: inout ModuleCodeHints) {
         let lowerPath = filePath.lowercased()
+        hints.fileCount += 1
+        if generatedSuffixes.contains(where: { lowerPath.hasSuffix($0) })
+            || containsAny(text, ["Code generated by", "DO NOT EDIT", "@generated", "Generated by the protocol buffer compiler"]) {
+            hints.generatedFiles += 1
+        }
+        if lowerPath.hasSuffix(".d.ts") || lowerPath.hasSuffix("types.ts") || lowerPath.hasSuffix("types.go")
+            || lowerPath.hasSuffix("types.swift") || lowerPath.hasSuffix("types.py") {
+            hints.typeOnlyFiles += 1
+        }
+        // Hashing alone is not security: only keys, tokens, passwords and certificates count. A dependency list that
+        // names a security library is not security code.
+        if language != "unknown", containsAny(text, [
+            "jwt", "JWT", "bcrypt", "argon2", "crypto/tls", "crypto/x509", "crypto/rsa", "crypto/ecdsa", "crypto/ed25519",
+            "crypto/hmac", "crypto/aes", "golang.org/x/crypto", "CryptoKit", "SecKey", "SecItem", "Keychain", "oauth", "OAuth",
+            "tls.Config", "hmac.New", "createHmac", "passlib",
+        ]) {
+            hints.securityFiles += 1
+        }
         if language == "html" || language == "css" || language == "scss" { hints.webFrontend += 3 }
         if lowerPath.hasSuffix(".proto") { hints.grpcServer += 2; hints.grpcClient += 2 }
         if lowerPath.hasSuffix(".sql") { hints.sqlDatabase += 3 }
@@ -473,19 +519,27 @@ public enum OrganismAnatomyAnalyzer {
         }
         if containsAny(text, ["http.HandleFunc", "http.Handle(", "http.ListenAndServe", "http.ResponseWriter", "gin.Context", "gin.Default", "echo.Context", "chi.NewRouter", "mux.NewRouter", "FastAPI(", "@app.route", "@router.", "express()", "app.listen(", "axum::Router", "NWListener"]) {
             hints.httpServer += 3
+            hints.httpServerFiles += 1
         }
-        if containsAny(text, ["URLSession", "URLRequest", "http.Client", "http.Post(", "http.Get(", "http.NewRequest", "fetch(", "axios.", "requests.get", "requests.post", "httpx.", "reqwest::"]) {
+        if containsAny(text, [
+            "URLSession", "URLRequest", "http.Client", "http.Post(", "http.Get(", "http.NewRequest", "fetch(", "axios.",
+            "requests.get", "requests.post", "httpx.", "reqwest::", "net.Dial", "tls.Dial", "websocket.Dial",
+            "websocket.DefaultDialer", "new WebSocket(",
+        ]) {
             hints.httpClient += 2
+            hints.httpClientFiles += 1
         }
         if containsAny(text, ["grpc.NewServer", "tonic::transport::Server", "add_servicer_to_server"]) {
             hints.grpcServer += 3
         }
         if containsAny(text, ["google.golang.org/grpc", "grpc.Dial", "grpc.NewClient", "grpc.insecure_channel", "tonic::transport::Channel", "ManagedChannel", "ClientConn"]) {
             hints.grpcClient += 3
+            hints.grpcFiles += 1
         }
         if language != "javascript" && language != "typescript" && language != "html" {
             if containsAny(text, ["WKWebView", "WKScriptMessageHandler", "TypedWebBridge", "WebViewBridge", "evaluateJavaScript", "callAsyncJavaScript", "JS.call", "ipcMain", "contextBridge"]) {
                 hints.webBridgeNative += 3
+                hints.bridgeFiles += 1
             }
         } else if containsAny(text, ["mvBridge", "webkit.messageHandlers", "window.webkit", "ipcRenderer", "postMessage("]) {
             hints.webBridgeJS += 3
@@ -501,6 +555,7 @@ public enum OrganismAnatomyAnalyzer {
         }
         if containsAny(text, ["kafka", "sarama", "nats.", "amqp", "rabbitmq", "go-redis", "redis.NewClient", "bullmq", "celery", "PrivateSocket", "AF_UNIX", "URLSessionWebSocketTask"]) {
             hints.queueOrBus += 2
+            hints.busFiles += 1
         }
         if containsAny(text, ["CommandLine.arguments", "ArgumentParser", "os.Args", "flag.Parse", "cobra.Command", "argparse", "click.command", "clap::Parser", "process.argv"]) {
             hints.cliArgs += 2
@@ -516,9 +571,11 @@ public enum OrganismAnatomyAnalyzer {
         }
         if containsAny(text, ["api.github.com", "GitHubPublisher", "Octokit", "\"gh\""]) {
             hints.githubApi += 2
+            hints.externalFiles += 1
         }
         if containsAny(text, ["AIOperation", "AssistantProvider", "anthropic.com", "api.openai.com", "generativelanguage.googleapis.com", "CLICompletion"]) {
             hints.aiAssistant += 2
+            hints.externalFiles += 1
         }
         if containsAny(text, ["@main", "func main()", "def main(", "fn main()", "if __name__ == \"__main__\""]) {
             hints.isMainEntry = true
@@ -532,12 +589,14 @@ public enum OrganismAnatomyAnalyzer {
         if lowerPath.hasSuffix(".sql") { counts[.storage, default: 0] += 4 }
 
         func bump(_ proto: OrganismTransportProtocol, _ tokens: [String], _ weight: Int) {
-            for token in tokens where text.contains(token) { counts[proto, default: 0] += weight }
+            let found = OrganismTextScan.count(in: text, of: tokens)
+            if found > 0 { counts[proto, default: 0] += weight * found }
         }
         bump(.grpc, ["google.golang.org/grpc", "grpc.Dial", "grpc.NewServer", "grpc.NewClient", "grpc.ClientConn", "tonic::", "grpcio", "proto3", "protobuf", "ManagedChannel"], 3)
         bump(.bridge, ["WKWebView", "WKScriptMessageHandler", "TypedWebBridge", "WebViewBridge", "mvBridge", "window.webkit", "webkit.messageHandlers", "evaluateJavaScript", "callAsyncJavaScript", "JS.call", "postMessage(", "ipcRenderer", "ipcMain", "contextBridge", "WebHost"], 3)
         bump(.httpRpc, ["net/http", "http.HandleFunc", "http.Handle(", "http.ListenAndServe", "http.Client", "http.Post(", "http.Get(", "http.NewRequest", "http.ResponseWriter", "URLSession", "URLRequest", "HTTPURLResponse", "fetch(", "axios.", "FastAPI", "Flask", "express()", "gin.Context", "echo.Context", "chi.NewRouter", "requests.get", "requests.post", "httpx.", "reqwest::", "https://", "GraphQL"], 2)
-        bump(.ipcQueue, ["Subprocess.", "SubprocessSpec", "forkpty", "posix_spawn", "exec.Command", "subprocess.run", "subprocess.Popen", "child_process", "Command::new", "PrivateSocket", "AF_UNIX", "NSXPCConnection", "URLSessionWebSocketTask", "WebSocket", "kafka", "sarama", "nats.", "amqp", "rabbitmq", "celery", "bullmq", "jsonrpc", "JSON-RPC", "McpServer"], 2)
+        bump(.ipcQueue, ["Subprocess.", "SubprocessSpec", "forkpty", "posix_spawn", "exec.Command", "subprocess.run", "subprocess.Popen", "child_process", "Command::new", "PrivateSocket", "AF_UNIX", "NSXPCConnection", "URLSessionWebSocketTask", "WebSocket", "jsonrpc", "JSON-RPC", "McpServer"], 2)
+        bump(.messageBus, ["kafka", "sarama", "nats.", "jetstream", "amqp", "rabbitmq", "celery", "bullmq", "pubsub"], 2)
         bump(.storage, ["sqlite3_", "SQLite", "SemanticDatabase", "GRDB", "CoreData", "SwiftData", "database/sql", "pgx", "lib/pq", "gorm", "sqlx", "psycopg", "sqlalchemy", "prisma", "typeorm", "sequelize", "mongoose", "redis.", "go-redis", "SchemaVersionedStore", "StoredJSON", "AtomicFile", "JSONLinesFile", "CREATE TABLE", "INSERT INTO", "SELECT ", "DELETE FROM"], 2)
         return counts
     }
@@ -646,34 +705,56 @@ public enum OrganismAnatomyAnalyzer {
         "models", "model", "domain", "engine", "engines", "service", "services", "coordinator",
         "coordinators", "workspace", "workflow", "workflows", "planner", "analyzer", "analyzers",
         "scheduler", "brain", "logic", "rules", "policy", "billing", "payment", "payments",
-        "orders", "order", "auth", "session", "state", "cockpit", "lifecycle", "research",
+        "orders", "order", "session", "state", "cockpit", "lifecycle", "research",
         "insight", "book", "discussion", "prototype", "qa", "uistudio", "architecture", "app",
+        "strategy", "risk", "usecases", "usecase", "features", "feature",
     ]
+    /// Modules whose purpose is to carry messages: bridges, buses, RPC plumbing. A module that only calls
+    /// through one of them is not transport.
     private static let circulatoryTokens: Set<String> = [
-        "bridge", "bridges", "rpc", "grpc", "grpcclient", "proto", "protos", "transport",
-        "network", "net", "http", "client", "clients", "gateway", "proxy", "relay", "remote",
-        "socket", "sockets", "ws", "websocket", "bus", "events", "eventbus", "broker", "queue",
-        "queues", "pubsub", "stream", "streaming", "ipc", "mcp", "providers", "provider",
-        "sync", "webhook", "webhooks", "messenger", "agenttools",
+        "bridge", "bridges", "rpc", "grpc", "grpcclient", "transport", "transports",
+        "network", "net", "http", "gateway", "proxy", "relay", "remote",
+        "socket", "sockets", "ws", "websocket", "bus", "events", "eventbus", "eventing", "queue",
+        "queues", "pubsub", "stream", "streaming", "ipc", "mcp", "sync", "messenger", "messaging",
+        "nats", "natsutil", "kafka", "amqp", "mq", "subjects", "topics", "dispatcher", "agenttools",
     ]
     private static let digestiveTokens: Set<String> = [
         "db", "database", "databases", "sql", "sqlite", "postgres", "pg", "mysql", "mongo",
         "redis", "storage", "store", "stores", "repo", "repository", "repositories", "persistence",
-        "persist", "dao", "dal", "cache", "caches", "schema", "migrations", "migration",
-        "index", "indexer", "data", "catalog", "ledger", "vault", "archive",
+        "persist", "dao", "dal", "cache", "caches", "migrations", "migration",
+        "index", "indexer", "data", "catalog", "ledger", "archive",
     ]
     private static let skeletalTokens: Set<String> = [
-        "core", "shared", "common", "base", "foundation", "types", "type", "primitives",
-        "contracts", "protocols", "interfaces", "errors", "utils", "util", "helpers", "helper",
-        "lib", "sdk", "kit", "config", "constants", "support", "kernel", "infra", "infrastructure", "markviewcore",
+        "core", "shared", "common", "base", "foundation", "errors", "utils", "util", "helpers", "helper",
+        "lib", "sdk", "kit", "config", "support", "kernel", "infra", "infrastructure", "markviewcore",
+        "logging", "log", "platform", "testutil",
     ]
     private static let muscularTokens: Set<String> = [
         "worker", "workers", "job", "jobs", "runner", "runners", "exec", "executor", "subprocess",
         "pty", "terminal", "terminals", "git", "deploy", "deployment", "deployments", "export",
         "exporter", "exporters", "render", "renderer", "audio", "dictation", "browser", "automation",
-        "adapter", "adapters", "external", "connector", "connectors", "stripe", "mailer", "email",
-        "notify", "notifier", "notifications", "filetransfer", "ops", "projectops", "actions",
+        "filetransfer", "ops", "projectops", "actions", "runtime", "daemon", "watchdog",
         "commands", "tasks", "build", "compiler", "generator",
+    ]
+    /// Security: who may do what, and how secrets are kept.
+    private static let immuneTokens: Set<String> = [
+        "auth", "authn", "authz", "security", "secure", "crypto", "cryptography", "secrets", "secret",
+        "guard", "guards", "acl", "rbac", "permissions", "permission", "oauth", "jwt", "sso", "identity",
+        "keychain", "signing", "tls", "x509", "firewall", "sanitizer", "vault", "passwords",
+        "credentials", "login", "runtimeguard",
+    ]
+    /// Types and contracts: what other modules agree on, with little behaviour of its own.
+    private static let connectiveTokens: Set<String> = [
+        "types", "type", "typings", "proto", "protos", "protobuf", "pb", "gen", "generated", "schema", "schemas",
+        "contracts", "contract", "protocols", "interfaces", "dto", "dtos", "idl", "primitives", "constants",
+        "enums", "definitions", "messages",
+    ]
+    /// Adapters and external I/O: clients of systems that live outside the repository.
+    private static let respiratoryTokens: Set<String> = [
+        "adapter", "adapters", "connector", "connectors", "integration", "integrations", "external",
+        "vendor", "vendors", "client", "clients", "provider", "providers", "webhook", "webhooks",
+        "stripe", "mailer", "email", "smtp", "notify", "notifier", "notifications", "llm", "openai",
+        "anthropic", "github", "slack", "s3", "aws", "gcp", "twilio", "thirdparty",
     ]
 
     private static func classifyPhysiologicalSystem(
@@ -682,7 +763,8 @@ public enum OrganismAnatomyAnalyzer {
         hints: ModuleCodeHints,
         protocols: [OrganismTransportProtocol: Int],
         inDegree: Int,
-        outDegree: Int
+        outDegree: Int,
+        definesBusSubjects: Bool
     ) -> OrganismPhysiologicalSystem {
         var scores: [OrganismPhysiologicalSystem: Double] = Dictionary(uniqueKeysWithValues: OrganismPhysiologicalSystem.allCases.map { ($0, 0.0) })
         let segments = module.modulePath.split(separator: "/").map(String.init)
@@ -704,59 +786,112 @@ public enum OrganismAnatomyAnalyzer {
                 if nervousTokens.contains(token) || token.hasSuffix("service") || token.hasSuffix("engine") || token.hasSuffix("coordinator") {
                     scores[.nervous, default: 0] += 4.2 * weight
                 }
-                if circulatoryTokens.contains(token) || token.hasSuffix("grpc") || token.hasSuffix("bridge") || token.hasSuffix("gateway") || token.hasSuffix("proxy") || token.hasSuffix("relay") {
+                if circulatoryTokens.contains(token) || token.hasSuffix("grpc") || token.hasSuffix("bridge") || token.hasSuffix("gateway") || token.hasSuffix("proxy") || token.hasSuffix("relay") || token.hasSuffix("bus") {
                     scores[.circulatory, default: 0] += 5.0 * weight
                 }
                 if digestiveTokens.contains(token) || token.hasSuffix("store") || token.hasSuffix("storage") || token.hasSuffix("repo") || token.hasSuffix("cache") || token.hasSuffix("db") {
                     scores[.digestive, default: 0] += 5.2 * weight
                 }
-                if skeletalTokens.contains(token) || token.hasSuffix("types") || token.hasSuffix("core") {
+                if skeletalTokens.contains(token) || token.hasSuffix("core") || token.hasSuffix("util") || token.hasSuffix("utils") {
                     scores[.skeletal, default: 0] += 4.8 * weight
                 }
-                if muscularTokens.contains(token) || token.hasSuffix("adapter") || token.hasSuffix("adapters") || token.hasSuffix("runner") || token.hasSuffix("worker") || token.hasSuffix("executor") || token.hasPrefix("stripe") {
+                if muscularTokens.contains(token) || token.hasSuffix("runner") || token.hasSuffix("worker") || token.hasSuffix("executor") {
                     scores[.muscular, default: 0] += 5.2 * weight
+                }
+                if immuneTokens.contains(token) || token.hasSuffix("auth") || token.hasSuffix("guard") {
+                    scores[.immune, default: 0] += 5.6 * weight
+                }
+                if connectiveTokens.contains(token) || token.hasSuffix("types") || token.hasSuffix("schemas") || token.hasSuffix("pb") {
+                    scores[.connective, default: 0] += 5.4 * weight
+                }
+                if respiratoryTokens.contains(token) || token.hasSuffix("adapter") || token.hasSuffix("adapters") || token.hasSuffix("client") || token.hasPrefix("stripe") {
+                    scores[.respiratory, default: 0] += 5.2 * weight
                 }
             }
         }
 
         scoreTokens(pathTokens(leafSegment), weight: 1.6)
-        for seg in segments.dropLast() where !["pkg", "src", "internal", "sources"].contains(seg.lowercased()) {
+        for seg in segments.dropLast() where !["pkg", "src", "internal", "sources", "packages", "go", "app", "apps", "main"].contains(seg.lowercased()) {
             scoreTokens(pathTokens(seg), weight: 0.7)
         }
 
         if hints.swiftUIOrAppKit > 0 { scores[.sensory, default: 0] += min(6.0, Double(hints.swiftUIOrAppKit) * 1.4) }
         if hints.webFrontend > 0 { scores[.sensory, default: 0] += min(5.5, Double(hints.webFrontend) * 1.2) }
-        if hints.httpServer > 0 { scores[.sensory, default: 0] += min(6.5, Double(hints.httpServer) * 1.6) }
-        if hints.webBridgeNative > 0 { scores[.circulatory, default: 0] += min(6.5, Double(hints.webBridgeNative) * 1.5) }
-        if hints.grpcClient > 0 || hints.grpcServer > 0 { scores[.circulatory, default: 0] += min(6.5, Double(hints.grpcClient + hints.grpcServer) * 1.5) }
-        if hints.httpClient > 0 {
-            scores[.circulatory, default: 0] += min(3.6, Double(hints.httpClient) * 0.9)
-            scores[.muscular, default: 0] += min(3.2, Double(hints.httpClient) * 0.8)
-        }
+        // A module is an entry layer when serving requests is much of what it does, not when one file of many does it.
+        let serverShare = hints.share(hints.httpServerFiles)
+        let serverWeight = min(1.0, serverShare / 0.34)
+        if hints.httpServer > 0 { scores[.sensory, default: 0] += min(6.5, Double(hints.httpServer) * 1.6) * serverWeight }
         if hints.sqlDatabase > 0 { scores[.digestive, default: 0] += min(7.0, Double(hints.sqlDatabase) * 1.8) }
         if hints.fileStorage > 0 && hints.sqlDatabase == 0 { scores[.digestive, default: 0] += min(3.5, Double(hints.fileStorage) * 0.9) }
         if hints.subprocessOrPTY > 0 { scores[.muscular, default: 0] += min(6.5, Double(hints.subprocessOrPTY) * 1.6) }
-        if hints.queueOrBus > 0 { scores[.circulatory, default: 0] += min(4.5, Double(hints.queueOrBus) * 1.2) }
-        if hints.mcpOrJsonRpc > 0 { scores[.circulatory, default: 0] += min(4.0, Double(hints.mcpOrJsonRpc) * 1.1) }
         if hints.exportOrPDF > 0 { scores[.muscular, default: 0] += min(3.5, Double(hints.exportOrPDF) * 1.1) }
 
-        let isStrongDigestive = (scores[.digestive] ?? 0) >= 5.5
-        if inDegree >= 3 && Double(inDegree) >= Double(max(1, outDegree)) * 2.0 && !isStrongDigestive {
-            scores[.skeletal, default: 0] += outDegree == 0 ? 8.5 : 6.5
-        } else if inDegree >= 2 && outDegree == 0 && !isStrongDigestive && (scores[.muscular] ?? 0) < 5.0 && (scores[.circulatory] ?? 0) < 5.0 {
-            scores[.skeletal, default: 0] += 5.0
+        // Using a transport does not make a module transport, however much of its code talks through it: a service
+        // that lives on a bus is still a service. Transport is a module made to carry messages, which its name or the
+        // subjects it defines say; the share of its files that speak the protocol only strengthens that.
+        if definesBusSubjects { scores[.circulatory, default: 0] += 7.0 }
+        if (scores[.circulatory] ?? 0) > 0 {
+            let bridgeShare = hints.share(hints.bridgeFiles)
+            if bridgeShare >= 0.34 { scores[.circulatory, default: 0] += 6.5 * bridgeShare }
+            let grpcShare = hints.share(hints.grpcFiles)
+            if grpcShare >= 0.5 { scores[.circulatory, default: 0] += 4.5 * grpcShare }
+            let busShare = hints.share(hints.busFiles)
+            if busShare >= 0.5 { scores[.circulatory, default: 0] += 4.5 * busShare }
+            if hints.mcpOrJsonRpc > 0 {
+                let mcpShare = Double(hints.mcpOrJsonRpc) / 2.0 / Double(max(1, hints.fileCount))
+                scores[.circulatory, default: 0] += min(4.0, Double(hints.mcpOrJsonRpc) * 1.1) * max(0.2, min(1.0, mcpShare))
+            }
+        }
+
+        let generatedShare = hints.share(hints.generatedFiles)
+        if generatedShare >= 0.5 { scores[.connective, default: 0] += 9.0 * generatedShare }
+        let typeShare = hints.share(hints.typeOnlyFiles)
+        if typeShare >= 0.5 { scores[.connective, default: 0] += 5.0 * typeShare }
+
+        // Security code named as such needs a third of its files to confirm it; unnamed, at least half.
+        let securityShare = hints.share(hints.securityFiles)
+        if securityShare >= ((scores[.immune] ?? 0) > 0 ? 0.34 : 0.5) { scores[.immune, default: 0] += min(5.0, 6.0 * securityShare) }
+
+        let clientShare = hints.share(hints.httpClientFiles)
+        if clientShare >= 0.25 && hints.httpServer == 0 { scores[.respiratory, default: 0] += min(6.0, 8.0 * clientShare) }
+        let externalShare = hints.share(hints.externalFiles)
+        if externalShare >= 0.34 { scores[.respiratory, default: 0] += min(4.0, 5.0 * externalShare) }
+
+        let isStrong: (OrganismPhysiologicalSystem) -> Bool = { (scores[$0] ?? 0) >= 5.5 }
+        let hasOwnPurpose = isStrong(.digestive) || isStrong(.immune) || isStrong(.respiratory) || isStrong(.circulatory)
+        // Something many modules depend on and that depends on little is shared ground: types when it reads as types,
+        // foundation otherwise.
+        // A shared module that reaches outside the repository is an adapter the others go through.
+        let reachesOutside = hints.httpServer == 0 && (clientShare >= 0.1 || externalShare >= 0.1)
+        let sharedGround: OrganismPhysiologicalSystem = (scores[.connective] ?? 0) >= 4.0
+            ? .connective
+            : (reachesOutside ? .respiratory : .skeletal)
+        if inDegree >= 3 && Double(inDegree) >= Double(max(1, outDegree)) * 2.0 && !hasOwnPurpose {
+            scores[sharedGround, default: 0] += outDegree == 0 ? 8.5 : 6.5
+        } else if inDegree >= 2 && outDegree == 0 && !hasOwnPurpose && (scores[.muscular] ?? 0) < 5.0 {
+            scores[sharedGround, default: 0] += 5.0
         }
 
         if module.entryPoints.contains(where: { $0.kind == "handler" }) {
-            scores[.sensory, default: 0] += 3.5
+            if hints.httpServer > 0 {
+                scores[.sensory, default: 0] += max(1.0, 3.5 * serverWeight)
+            } else if hints.swiftUIOrAppKit > 0 || hints.webFrontend > 0 || hints.cliArgs > 0 {
+                scores[.sensory, default: 0] += 3.5
+            } else {
+                // Handlers of messages and callbacks, with nothing a person or another program enters through, are
+                // the logic of a service.
+                scores[.nervous, default: 0] += 3.5
+            }
         } else if module.entryPoints.contains(where: { $0.kind == "programEntry" }) && inDegree == 0 && outDegree > 0 {
             scores[hints.httpServer > 0 || hints.swiftUIOrAppKit > 0 || hints.cliArgs > 0 ? .sensory : .nervous, default: 0] += 3.0
         }
-        if module.modulePath == "." && files.allSatisfy({ $0.filePath == "go.mod" || $0.language == "unknown" }) {
+        if files.allSatisfy({ $0.language == "unknown" }) {
             scores[.skeletal, default: 0] += 6.0
         }
 
-        let tieOrder: [OrganismPhysiologicalSystem] = [.nervous, .skeletal, .sensory, .circulatory, .digestive, .muscular]
+        let tieOrder: [OrganismPhysiologicalSystem] = [
+            .nervous, .skeletal, .sensory, .circulatory, .digestive, .muscular, .immune, .connective, .respiratory,
+        ]
         var bestSystem: OrganismPhysiologicalSystem = .nervous
         var bestScore = -1.0
         for sys in tieOrder {
@@ -789,7 +924,8 @@ public enum OrganismAnatomyAnalyzer {
             if hints.webBridgeNative > 0 || lowerPath.contains("bridge") { return "Web / Native Bridge" }
             if hints.grpcClient > 0 || hints.grpcServer > 0 || lowerPath.contains("grpc") || lowerPath.contains("proto") { return "gRPC Service Hub" }
             if hints.mcpOrJsonRpc > 0 || lowerPath.contains("mcp") || lowerPath.contains("agenttools") { return "MCP & Agent Channel" }
-            if hints.queueOrBus > 0 || lowerPath.contains("queue") || lowerPath.contains("socket") { return "IPC & Event Bus" }
+            if hints.busFiles > 0 || lowerPath.contains("queue") || lowerPath.contains("bus") || lowerPath.contains("subject") || lowerPath.contains("event") { return "Message Bus Plumbing" }
+            if lowerPath.contains("socket") || lowerPath.contains("ipc") { return "IPC Channel" }
             return "Network & RPC Hub"
         case .digestive:
             if hints.sqlDatabase > 0 || lowerPath.contains("sql") || lowerPath.contains("db") || lowerPath.contains("database") { return "SQL & Database Layer" }
@@ -804,6 +940,17 @@ public enum OrganismAnatomyAnalyzer {
             if lowerPath.contains("adapter") || lowerPath.contains("stripe") || lowerPath.contains("external") || lowerPath.contains("connector") { return "External Integration" }
             if lowerPath.contains("deploy") || lowerPath.contains("worker") || lowerPath.contains("job") { return "Background Worker" }
             return "Runtime Executor"
+        case .immune:
+            if lowerPath.contains("auth") || lowerPath.contains("login") || lowerPath.contains("identity") { return "Authentication & Access" }
+            if lowerPath.contains("crypto") || lowerPath.contains("secret") || lowerPath.contains("vault") || lowerPath.contains("keychain") { return "Secrets & Crypto" }
+            return "Security Guard"
+        case .connective:
+            if hints.share(hints.generatedFiles) >= 0.5 { return "Generated Protocol Types" }
+            if lowerPath.contains("schema") { return "Schemas" }
+            return "Shared Types & Contracts"
+        case .respiratory:
+            if hints.share(hints.httpClientFiles) >= 0.25 { return "External API Client" }
+            return "External Integration"
         }
     }
 
@@ -817,7 +964,9 @@ public enum OrganismAnatomyAnalyzer {
         case .nervous, .circulatory: return "thoracic"
         case .skeletal: return "axialSpine"
         case .digestive: return "visceral"
-        case .muscular: return "lateralEffector"
+        case .muscular, .respiratory: return "lateralEffector"
+        case .immune: return "dermal"
+        case .connective: return "axialSpine"
         }
     }
 
@@ -836,7 +985,9 @@ public enum OrganismAnatomyAnalyzer {
         case .nervous: range = (0.75, 1.15)
         case .muscular: range = (0.65, 1.05)
         case .digestive: range = (0.45, 0.75)
-        case .skeletal: range = (0.30, 0.50)
+        case .skeletal, .connective: range = (0.30, 0.50)
+        case .immune: range = (0.55, 0.85)
+        case .respiratory: range = (0.70, 1.10)
         }
         return ((range.0 + (range.1 - range.0) * weight) * 100.0).rounded() / 100.0
     }
@@ -859,7 +1010,7 @@ public enum OrganismAnatomyAnalyzer {
         targetModule: OrganismModule?,
         fileProtocols: [String: [OrganismTransportProtocol: Int]],
         moduleProtocols: [String: [OrganismTransportProtocol: Int]],
-        files: [String: String],
+        scan: OrganismChannelScanCache,
         targetFunctions: [OrganismFunction],
         reversePairs: Set<String>,
         syntheticOverride: (OrganismTransportProtocol, Bool, String)?
@@ -868,7 +1019,7 @@ public enum OrganismAnatomyAnalyzer {
         if let override = syntheticOverride {
             let elements = extractChannelFlowElements(
                 vessel: vessel, primary: override.0, targetModule: targetModule,
-                files: files, targetFunctions: targetFunctions
+                scan: scan, targetFunctions: targetFunctions
             )
             return OrganismProtocolChannel(
                 vesselId: vessel.id, sourceModuleId: vessel.sourceModuleId, targetModuleId: vessel.targetModuleId,
@@ -899,6 +1050,7 @@ public enum OrganismAnatomyAnalyzer {
             if targetPath.contains("bridge") || targetPath.contains("webview") { scores[.bridge, default: 0] += 9 }
             if targetPath.contains("http") || targetPath.contains("rest") || targetPath.contains("stripe") || targetPath.contains("api") { scores[.httpRpc, default: 0] += 7 }
             if targetPath.contains("runner") || targetPath.contains("subprocess") || targetPath.contains("terminal") || targetPath.contains("queue") || targetPath.contains("socket") || targetPath.contains("ipc") { scores[.ipcQueue, default: 0] += 7 }
+            if targetPath.contains("nats") || targetPath.contains("kafka") || targetPath.contains("eventing") || targetPath.contains("eventbus") || targetPath.contains("pubsub") { scores[.messageBus, default: 0] += 8 }
             if targetPath.contains("db") || targetPath.contains("database") || targetPath.contains("store") || targetPath.contains("storage") || targetPath.contains("sql") || targetPath.contains("repo") { scores[.storage, default: 0] += 8 }
         }
         if targetOrgan?.system == .circulatory {
@@ -906,6 +1058,7 @@ public enum OrganismAnatomyAnalyzer {
             if (targetProtos[.grpc] ?? 0) > 0 { scores[.grpc, default: 0] += 6 }
             if (targetProtos[.httpRpc] ?? 0) > 0 { scores[.httpRpc, default: 0] += 5 }
             if (targetProtos[.ipcQueue] ?? 0) > 0 { scores[.ipcQueue, default: 0] += 5 }
+            if (targetProtos[.messageBus] ?? 0) > 0 { scores[.messageBus, default: 0] += 5 }
         }
         if targetOrgan?.system == .muscular {
             if (targetProtos[.ipcQueue] ?? 0) > 0 { scores[.ipcQueue, default: 0] += 6 }
@@ -917,8 +1070,10 @@ public enum OrganismAnatomyAnalyzer {
         if targetOrgan?.system == .skeletal && (targetProtos[.grpc] ?? 0) == 0 && (targetProtos[.bridge] ?? 0) == 0 {
             scores.removeAll()
         }
+        // A reference to shared types is a reference, whatever protocol those types describe.
+        if targetOrgan?.system == .connective { scores.removeAll() }
 
-        let priority: [OrganismTransportProtocol] = [.grpc, .bridge, .httpRpc, .ipcQueue, .storage, .inProcess]
+        let priority: [OrganismTransportProtocol] = [.grpc, .bridge, .httpRpc, .messageBus, .ipcQueue, .storage, .inProcess]
         let ranked = scores.filter { $0.value >= 4 }.sorted { lhs, rhs in
             if lhs.value != rhs.value { return lhs.value > rhs.value }
             return (priority.firstIndex(of: lhs.key) ?? 99) < (priority.firstIndex(of: rhs.key) ?? 99)
@@ -929,9 +1084,9 @@ public enum OrganismAnatomyAnalyzer {
         let signalCount = max(1, vessel.distinctLineCount)
         let elements = extractChannelFlowElements(
             vessel: vessel, primary: primary, targetModule: targetModule,
-            files: files, targetFunctions: targetFunctions
+            scan: scan, targetFunctions: targetFunctions
         )
-        let runtimeKinds: Set<String> = ["call", "http", "grpc", "bridge", "ipc", "sql"]
+        let runtimeKinds: Set<String> = ["call", "http", "grpc", "bridge", "ipc", "sql", "event"]
         let hasRuntimeActivity = elements.contains { runtimeKinds.contains($0.kind) }
         let channelKind: OrganismChannelKind
         if primary != .inProcess {
@@ -959,7 +1114,7 @@ public enum OrganismAnatomyAnalyzer {
 
     private static func channelSystem(for proto: OrganismTransportProtocol, source: OrganismPhysiologicalSystem?, target: OrganismPhysiologicalSystem?) -> OrganismPhysiologicalSystem {
         switch proto {
-        case .bridge, .httpRpc, .grpc: return .circulatory
+        case .bridge, .httpRpc, .grpc, .messageBus: return .circulatory
         case .storage: return .digestive
         case .ipcQueue: return target == .muscular ? .muscular : .circulatory
         case .inProcess:
@@ -990,6 +1145,8 @@ public enum OrganismAnatomyAnalyzer {
             return runtimeFirst.map { "IPC · \($0.name)" } ?? "Subprocess / IPC Pipe"
         case .storage:
             return runtimeFirst.map { "SQL / Storage · \($0.name)" } ?? "SQL / Storage I/O"
+        case .messageBus:
+            return runtimeFirst.map { "Events · \($0.name)" } ?? "Message Bus"
         case .inProcess:
             if let call = runtimeFirst {
                 let extra = max(0, elements.filter { $0.kind == "call" }.count - 1)
@@ -1007,7 +1164,7 @@ public enum OrganismAnatomyAnalyzer {
         "require(", "require ", "require_relative ", "export ",
     ]
 
-    private static func isPureImportSnippet(_ raw: String) -> Bool {
+    static func isPureImportSnippet(_ raw: String) -> Bool {
         let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if s.isEmpty { return false }
         for prefix in importLinePrefixes where s.hasPrefix(prefix) {
@@ -1073,7 +1230,7 @@ public enum OrganismAnatomyAnalyzer {
         return nil
     }
 
-    private static func extractProtocolSpecificElement(from snippet: String, primary: OrganismTransportProtocol) -> (name: String, kind: String)? {
+    static func extractProtocolSpecificElement(from snippet: String, primary: OrganismTransportProtocol) -> (name: String, kind: String)? {
         if let m = firstRegexGroup(bridgeElementRegex, in: snippet) {
             return ("bridge: \(m)", "bridge")
         }
@@ -1096,7 +1253,7 @@ public enum OrganismAnatomyAnalyzer {
         return nil
     }
 
-    private static func extractCallName(from snippet: String) -> String? {
+    static func extractCallName(from snippet: String) -> String? {
         let s = snippet.trimmingCharacters(in: .whitespacesAndNewlines)
         if s.isEmpty || s.hasPrefix("//") || s.hasPrefix("#") || s.hasPrefix("/*") || s.hasPrefix("*") { return nil }
         if s.hasPrefix("func ") || s.hasPrefix("public func ") || s.hasPrefix("private func ")
@@ -1125,7 +1282,7 @@ public enum OrganismAnatomyAnalyzer {
         vessel: OrganismModuleVessel,
         primary: OrganismTransportProtocol,
         targetModule: OrganismModule?,
-        files: [String: String],
+        scan: OrganismChannelScanCache,
         targetFunctions: [OrganismFunction]
     ) -> [OrganismChannelFlowElement] {
         var elements: [OrganismChannelFlowElement] = []
@@ -1165,6 +1322,7 @@ public enum OrganismAnatomyAnalyzer {
                 case .grpc: kind = "grpc"
                 case .ipcQueue: kind = "ipc"
                 case .storage: kind = "sql"
+                case .messageBus: kind = "event"
                 case .inProcess: kind = "call"
                 }
                 appendElement(callName + "()", kind: kind, src: ev.sourceFilePath, dst: ev.targetFilePath, line: ev.line, snippet: snip)
@@ -1193,34 +1351,34 @@ public enum OrganismAnatomyAnalyzer {
                 }
             }
 
+            let qualifiedKind: String
+            switch primary {
+            case .inProcess: qualifiedKind = "call"
+            case .storage: qualifiedKind = "sql"
+            case .httpRpc: qualifiedKind = "http"
+            case .grpc: qualifiedKind = "grpc"
+            case .bridge: qualifiedKind = "bridge"
+            case .messageBus: qualifiedKind = "event"
+            case .ipcQueue: qualifiedKind = "ipc"
+            }
             for pair in importedSourceFiles.prefix(8) {
-                guard let text = files[pair.sourceFile], !text.isEmpty else { continue }
-                let lines = RevisionFileContent.normalizedLines(text)
-                for (lineIdx, rawLine) in lines.enumerated() {
+                for line in scan.codeLines(of: pair.sourceFile) {
                     if elements.count >= 14 { break }
-                    let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if trimmed.isEmpty || isPureImportSnippet(trimmed)
-                        || trimmed.hasPrefix("//") || trimmed.hasPrefix("#") || trimmed.hasPrefix("/*") || trimmed.hasPrefix("*") {
-                        continue
-                    }
+                    guard let callName = line.callName else { continue }
                     // Qualified module/package call like `billing.Charge(req)` or `store.SaveLedger(amount)`
-                    if !pkgPrefix.isEmpty, trimmed.contains(pkgPrefix), let callName = extractCallName(from: trimmed),
-                       callName.hasPrefix(pkgPrefix) {
+                    if !pkgPrefix.isEmpty, callName.hasPrefix(pkgPrefix) {
                         let methodPart = String(callName.dropFirst(pkgPrefix.count))
                         let dst = targetFileBySymbol[methodPart] ?? pair.targetFile
-                        let kind = primary == .inProcess ? "call" : (primary == .storage ? "sql" : (primary == .httpRpc ? "http" : (primary == .grpc ? "grpc" : (primary == .bridge ? "bridge" : "ipc"))))
-                        appendElement(callName + "()", kind: kind, src: pair.sourceFile, dst: dst, line: lineIdx + 1, snippet: trimmed)
+                        appendElement(callName + "()", kind: qualifiedKind, src: pair.sourceFile, dst: dst, line: line.number, snippet: line.text)
                         continue
                     }
                     // Direct call to a known target function or target type method (`TargetType.foo(...)`)
-                    if let callName = extractCallName(from: trimmed) {
-                        let parts = callName.split(separator: ".").map(String.init)
-                        let matchedType = parts.first.map { targetTypeNames.contains($0) } ?? false
-                        let matchedFn = parts.count == 1 && targetFnNames.contains(callName)
-                        if matchedType || matchedFn {
-                            let dst = targetFileBySymbol[parts.first ?? callName] ?? targetFileBySymbol[callName] ?? pair.targetFile
-                            appendElement(callName + "()", kind: "call", src: pair.sourceFile, dst: dst, line: lineIdx + 1, snippet: trimmed)
-                        }
+                    let parts = callName.split(separator: ".").map(String.init)
+                    let matchedType = parts.first.map { targetTypeNames.contains($0) } ?? false
+                    let matchedFn = parts.count == 1 && targetFnNames.contains(callName)
+                    if matchedType || matchedFn {
+                        let dst = targetFileBySymbol[parts.first ?? callName] ?? targetFileBySymbol[callName] ?? pair.targetFile
+                        appendElement(callName + "()", kind: "call", src: pair.sourceFile, dst: dst, line: line.number, snippet: line.text)
                     }
                 }
             }
@@ -1230,15 +1388,9 @@ public enum OrganismAnatomyAnalyzer {
         if primary != .inProcess && elements.count < 8 {
             var seenTargetFiles = Set<String>()
             for ev in vessel.evidence.prefix(6) where seenTargetFiles.insert(ev.targetFilePath).inserted {
-                guard let text = files[ev.targetFilePath], !text.isEmpty else { continue }
-                let lines = RevisionFileContent.normalizedLines(text)
-                for (lineIdx, rawLine) in lines.enumerated() {
+                for found in scan.protocolElements(of: ev.targetFilePath, primary: primary) {
                     if elements.count >= 12 { break }
-                    let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if trimmed.isEmpty || trimmed.hasPrefix("//") || trimmed.hasPrefix("#") { continue }
-                    if let protoEl = extractProtocolSpecificElement(from: trimmed, primary: primary) {
-                        appendElement(protoEl.name, kind: protoEl.kind, src: ev.sourceFilePath, dst: ev.targetFilePath, line: lineIdx + 1, snippet: trimmed)
-                    }
+                    appendElement(found.name, kind: found.kind, src: ev.sourceFilePath, dst: ev.targetFilePath, line: found.line, snippet: found.text)
                 }
             }
         }
@@ -1345,7 +1497,8 @@ public enum OrganismAnatomyAnalyzer {
         let preferred: OrganismPhysiologicalSystem
         switch peerKind {
         case .user, .networkClient, .browser: preferred = .sensory
-        case .externalApi, .subprocess: preferred = .muscular
+        case .externalApi: preferred = .respiratory
+        case .subprocess: preferred = .muscular
         case .database, .filesystem: preferred = .digestive
         case .queue, .mcp: preferred = .circulatory
         }
@@ -1584,6 +1737,7 @@ public enum OrganismAnatomyAnalyzer {
         case .httpRpc: return "HTTP request → \(toName)"
         case .storage: return "Persist / query \(toName)"
         case .ipcQueue: return "IPC dispatch → \(toName)"
+        case .messageBus: return "Publish → \(toName)"
         case .inProcess: return "Invoke \(toName)"
         }
     }
@@ -1598,7 +1752,8 @@ public enum OrganismAnatomyAnalyzer {
         moduleCodeHints: [String: ModuleCodeHints],
         excludedCount: Int,
         excludedSummary: String,
-        includesTestsAndDocs: Bool? = nil
+        includesTestsAndDocs: Bool? = nil,
+        messageBuses: [OrganismMessageBus] = []
     ) -> OrganismBodyProfile {
         let archetype = inferArchetype(modules: modules, files: files, organs: organs, moduleCodeHints: moduleCodeHints)
         let label = archetypeDisplayLabel(archetype)
@@ -1626,6 +1781,15 @@ public enum OrganismAnatomyAnalyzer {
             vesselsByProto[ch.primaryProtocol, default: 0] += 1
             signalsByProto[ch.primaryProtocol, default: 0] += ch.signalCount
         }
+        // Bus traffic is counted by module pair and by delivery: it has no import edge of its own.
+        for bus in messageBuses {
+            var pairs = Set<String>()
+            for delivery in bus.deliveries where delivery.sourceModuleId != delivery.targetModuleId {
+                pairs.insert("\(delivery.sourceModuleId)->\(delivery.targetModuleId)")
+            }
+            vesselsByProto[.messageBus, default: 0] += pairs.count
+            signalsByProto[.messageBus, default: 0] += bus.deliveries.count
+        }
         let protocolBreakdown = OrganismTransportProtocol.allCases.compactMap { proto -> OrganismProtocolShare? in
             let count = vesselsByProto[proto] ?? 0
             guard count > 0 else { return nil }
@@ -1651,8 +1815,9 @@ public enum OrganismAnatomyAnalyzer {
 
         let complexityBand = complexityScore < 25 ? "Compact" : (complexityScore < 50 ? "Moderate" : (complexityScore < 75 ? "Complex" : "Large System"))
         let protoNames = protocolBreakdown.prefix(4).map(\.transport.displayName)
+        let busPhrase = messageBuses.isEmpty ? "" : " " + messageBuses.map { "\($0.displayName) carries \($0.subjects.count) subjects between \($0.moduleIds.count) modules." }.joined(separator: " ")
         let protoPhrase = protoNames.isEmpty ? "isolated modules" : "\(channels.count) channels over \(protoNames.joined(separator: ", "))"
-        let summary = "\(label) organized into \(modules.count) modules (\(files.count) production files) across \(systemBreakdown.count) layers, linked by \(protoPhrase)."
+        let summary = "\(label) organized into \(modules.count) modules (\(files.count) production files) across \(systemBreakdown.count) systems, linked by \(protoPhrase).\(busPhrase)"
 
         return OrganismBodyProfile(
             archetype: archetype, archetypeLabel: label, summary: summary,
