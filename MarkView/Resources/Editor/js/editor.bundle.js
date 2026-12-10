@@ -11897,6 +11897,4224 @@ window.MVPanels = {
   } });
 })(window["MVProcess"], window["MVArchitecture"]);
 ;
+(function(O) {
+  "use strict";
+  const LANGUAGE_PALETTES = {
+    go: {
+      membraneDark: "#2fd6c6",
+      coreDark: "#0e4a52",
+      rimDark: "#7cf7ea",
+      membraneLight: "#0c9a8d",
+      coreLight: "#bcebe5",
+      rimLight: "#08776d",
+      label: "Go"
+    },
+    swift: {
+      membraneDark: "#f47b5c",
+      coreDark: "#5a221c",
+      rimDark: "#ffc0a8",
+      membraneLight: "#d45232",
+      coreLight: "#f9d2c5",
+      rimLight: "#a6361c",
+      label: "Swift"
+    },
+    typescript: {
+      membraneDark: "#58a8ff",
+      coreDark: "#163560",
+      rimDark: "#a8d4ff",
+      membraneLight: "#2570cc",
+      coreLight: "#c8e0fa",
+      rimLight: "#174f96",
+      label: "TypeScript"
+    },
+    javascript: {
+      membraneDark: "#e9c856",
+      coreDark: "#524414",
+      rimDark: "#fff0a6",
+      membraneLight: "#b58e14",
+      coreLight: "#f6e8b1",
+      rimLight: "#856607",
+      label: "JavaScript"
+    },
+    python: {
+      membraneDark: "#69d17b",
+      coreDark: "#174a28",
+      rimDark: "#b6f7c2",
+      membraneLight: "#2a9440",
+      coreLight: "#c7edd0",
+      rimLight: "#1c6d2c",
+      label: "Python"
+    },
+    rust: {
+      membraneDark: "#e38752",
+      coreDark: "#542a16",
+      rimDark: "#ffc39e",
+      membraneLight: "#bc5a24",
+      coreLight: "#f4d3bf",
+      rimLight: "#8a3d12",
+      label: "Rust"
+    },
+    java: {
+      membraneDark: "#c97ef2",
+      coreDark: "#3f1d59",
+      rimDark: "#e7bdff",
+      membraneLight: "#8c3dc0",
+      coreLight: "#e4cef5",
+      rimLight: "#642390",
+      label: "Java"
+    },
+    kotlin: {
+      membraneDark: "#9e84ff",
+      coreDark: "#2b2060",
+      rimDark: "#d0c2ff",
+      membraneLight: "#5f46cc",
+      coreLight: "#d8d0fa",
+      rimLight: "#422c9e",
+      label: "Kotlin"
+    },
+    c: {
+      membraneDark: "#67c2e8",
+      coreDark: "#153d52",
+      rimDark: "#b2e7fc",
+      membraneLight: "#2383ad",
+      coreLight: "#c6e7f5",
+      rimLight: "#155e7f",
+      label: "C"
+    },
+    cpp: {
+      membraneDark: "#829cff",
+      coreDark: "#1f2b5e",
+      rimDark: "#c1d0ff",
+      membraneLight: "#3c59cc",
+      coreLight: "#cfd9fa",
+      rimLight: "#283e99",
+      label: "C++"
+    },
+    ruby: {
+      membraneDark: "#f06a93",
+      coreDark: "#591b31",
+      rimDark: "#ffb3ca",
+      membraneLight: "#c22f5e",
+      coreLight: "#f6cad8",
+      rimLight: "#911d43",
+      label: "Ruby"
+    },
+    csharp: {
+      membraneDark: "#89d459",
+      coreDark: "#244a14",
+      rimDark: "#c9f7a8",
+      membraneLight: "#4c9620",
+      coreLight: "#d4edc5",
+      rimLight: "#336b12",
+      label: "C#"
+    },
+    dart: {
+      membraneDark: "#42d4e8",
+      coreDark: "#114452",
+      rimDark: "#9ef2ff",
+      membraneLight: "#0f8fa1",
+      coreLight: "#c1ecf2",
+      rimLight: "#0a6978",
+      label: "Dart"
+    },
+    scala: {
+      membraneDark: "#f06e6e",
+      coreDark: "#571c1c",
+      rimDark: "#ffb5b5",
+      membraneLight: "#bf3434",
+      coreLight: "#f5cccc",
+      rimLight: "#8f1f1f",
+      label: "Scala"
+    },
+    objc: {
+      membraneDark: "#69b4f2",
+      coreDark: "#183857",
+      rimDark: "#b5dcff",
+      membraneLight: "#2976b8",
+      coreLight: "#c9e2f7",
+      rimLight: "#1b5587",
+      label: "Objective-C"
+    },
+    html: {
+      membraneDark: "#eb995c",
+      coreDark: "#4f2c14",
+      rimDark: "#ffd0ab",
+      membraneLight: "#bd6524",
+      coreLight: "#f4d9c4",
+      rimLight: "#8f4712",
+      label: "HTML"
+    },
+    css: {
+      membraneDark: "#62b8f0",
+      coreDark: "#173852",
+      rimDark: "#b0dfff",
+      membraneLight: "#247bb5",
+      coreLight: "#c8e4f7",
+      rimLight: "#175985",
+      label: "CSS"
+    }
+  };
+  const COMPARISON_ENCODING = {
+    runA: {
+      side: "A",
+      label: "Run A",
+      shape: "sphere",
+      linePattern: "solid",
+      colorDark: "#38e8d5",
+      colorLight: "#0b8f82",
+      marker: "\u25CF"
+    },
+    runB: {
+      side: "B",
+      label: "Run B",
+      shape: "diamond",
+      linePattern: "dashed",
+      colorDark: "#ff9d47",
+      colorLight: "#c9560a",
+      marker: "\u25C6"
+    },
+    shared: {
+      side: "shared",
+      label: "Shared",
+      shape: "braid",
+      linePattern: "double",
+      colorDark: "#9cf6cc",
+      colorLight: "#1f7a6d",
+      marker: "\u25C9"
+    },
+    divergence: {
+      side: "divergence",
+      label: "Divergence",
+      shape: "beacon",
+      linePattern: "pulse",
+      colorDark: "#ff5c7a",
+      colorLight: "#c81d46",
+      marker: "\u2726"
+    }
+  };
+  function hashString(value) {
+    const text = String(value || "");
+    let h = 2166136261;
+    for (let i = 0; i < text.length; i++) {
+      h ^= text.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+  }
+  function hashUnit(value, salt) {
+    return hashString(String(value || "") + "#" + String(salt || 0)) % 1e5 / 1e5;
+  }
+  function organRadius(loc) {
+    const safe = Math.max(1, Number(loc) || 1);
+    return Math.max(1.25, Math.min(8.8, 0.95 + Math.cbrt(safe) * 0.34));
+  }
+  function vesselRadius(distinctLineCount) {
+    const count = Math.max(1, Number(distinctLineCount) || 1);
+    return Math.max(0.06, Math.min(0.46, 0.055 + Math.log1p(count) * 0.085));
+  }
+  function hslToHex(h, s, l) {
+    const hue = (h % 360 + 360) % 360;
+    const c = (1 - Math.abs(2 * l - 1)) * s;
+    const x = c * (1 - Math.abs(hue / 60 % 2 - 1));
+    const m = l - c / 2;
+    let r = 0, g = 0, b = 0;
+    if (hue < 60) {
+      r = c;
+      g = x;
+    } else if (hue < 120) {
+      r = x;
+      g = c;
+    } else if (hue < 180) {
+      g = c;
+      b = x;
+    } else if (hue < 240) {
+      g = x;
+      b = c;
+    } else if (hue < 300) {
+      r = x;
+      b = c;
+    } else {
+      r = c;
+      b = x;
+    }
+    const toHex = function(v) {
+      return Math.round(Math.max(0, Math.min(255, (v + m) * 255))).toString(16).padStart(2, "0");
+    };
+    return "#" + toHex(r) + toHex(g) + toHex(b);
+  }
+  function languagePalette(language, isDark) {
+    const dark = isDark !== false;
+    const key = String(language || "other").toLowerCase().trim();
+    const entry = LANGUAGE_PALETTES[key];
+    if (entry) {
+      return {
+        membrane: dark ? entry.membraneDark : entry.membraneLight,
+        core: dark ? entry.coreDark : entry.coreLight,
+        rim: dark ? entry.rimDark : entry.rimLight,
+        label: entry.label
+      };
+    }
+    const hue = hashString(key) * 137.508 % 360;
+    return {
+      membrane: hslToHex(hue, dark ? 0.62 : 0.56, dark ? 0.62 : 0.42),
+      core: hslToHex(hue, dark ? 0.48 : 0.42, dark ? 0.22 : 0.82),
+      rim: hslToHex(hue, dark ? 0.8 : 0.65, dark ? 0.78 : 0.3),
+      label: key || "Unknown"
+    };
+  }
+  function normalizePath(path) {
+    if (!path) return "";
+    let p = String(path).replace(/\\/g, "/").trim();
+    while (p.startsWith("./")) p = p.slice(2);
+    while (p.startsWith("/")) p = p.slice(1);
+    while (p.endsWith("/")) p = p.slice(0, -1);
+    return p === "." ? "" : p;
+  }
+  function isPathInFolder(path, folder) {
+    const f = normalizePath(folder);
+    if (!f) return true;
+    const p = normalizePath(path);
+    if (!p) return false;
+    return p === f || p.indexOf(f + "/") === 0;
+  }
+  function indexModel(model) {
+    const modulesById = /* @__PURE__ */ new Map();
+    const filesById = /* @__PURE__ */ new Map();
+    const functionsById = /* @__PURE__ */ new Map();
+    const filesByModule = /* @__PURE__ */ new Map();
+    const functionsByFile = /* @__PURE__ */ new Map();
+    const functionsByModule = /* @__PURE__ */ new Map();
+    const vesselsById = /* @__PURE__ */ new Map();
+    const fileDepsById = /* @__PURE__ */ new Map();
+    const vesselsByModule = /* @__PURE__ */ new Map();
+    const fileDepsByModule = /* @__PURE__ */ new Map();
+    const entryPointsById = /* @__PURE__ */ new Map();
+    if (!model) {
+      return {
+        modulesById,
+        filesById,
+        functionsById,
+        filesByModule,
+        functionsByFile,
+        functionsByModule,
+        vesselsById,
+        fileDepsById,
+        vesselsByModule,
+        fileDepsByModule,
+        entryPointsById
+      };
+    }
+    (model.modules || []).forEach(function(mod) {
+      modulesById.set(mod.id, mod);
+      filesByModule.set(mod.id, []);
+      functionsByModule.set(mod.id, []);
+      vesselsByModule.set(mod.id, []);
+      fileDepsByModule.set(mod.id, []);
+      (mod.entryPoints || []).forEach(function(ep) {
+        entryPointsById.set(ep.id, Object.assign({ moduleId: mod.id }, ep));
+      });
+    });
+    (model.files || []).forEach(function(file) {
+      filesById.set(file.id, file);
+      functionsByFile.set(file.id, []);
+      let arr = filesByModule.get(file.moduleId);
+      if (!arr) {
+        arr = [];
+        filesByModule.set(file.moduleId, arr);
+      }
+      arr.push(file);
+    });
+    (model.functions || []).forEach(function(fn) {
+      functionsById.set(fn.id, fn);
+      let fArr = functionsByFile.get(fn.fileId);
+      if (!fArr) {
+        fArr = [];
+        functionsByFile.set(fn.fileId, fArr);
+      }
+      fArr.push(fn);
+      let mArr = functionsByModule.get(fn.moduleId);
+      if (!mArr) {
+        mArr = [];
+        functionsByModule.set(fn.moduleId, mArr);
+      }
+      mArr.push(fn);
+    });
+    (model.moduleVessels || []).forEach(function(vessel) {
+      vesselsById.set(vessel.id, vessel);
+      let sArr = vesselsByModule.get(vessel.sourceModuleId);
+      if (sArr) sArr.push(vessel);
+      if (vessel.targetModuleId !== vessel.sourceModuleId) {
+        let tArr = vesselsByModule.get(vessel.targetModuleId);
+        if (tArr) tArr.push(vessel);
+      }
+    });
+    (model.fileDependencies || []).forEach(function(dep) {
+      fileDepsById.set(dep.id, dep);
+      let sArr = fileDepsByModule.get(dep.sourceModuleId);
+      if (sArr) sArr.push(dep);
+      if (dep.targetModuleId !== dep.sourceModuleId) {
+        let tArr = fileDepsByModule.get(dep.targetModuleId);
+        if (tArr) tArr.push(dep);
+      }
+    });
+    return {
+      modulesById,
+      filesById,
+      functionsById,
+      filesByModule,
+      functionsByFile,
+      functionsByModule,
+      vesselsById,
+      fileDepsById,
+      vesselsByModule,
+      fileDepsByModule,
+      entryPointsById
+    };
+  }
+  function filterModelByFolder(model, layout, folderPath) {
+    const normalizedFolder = normalizePath(folderPath);
+    if (!model || !normalizedFolder) {
+      return {
+        model: model || null,
+        layout: layout || null,
+        filtered: false,
+        folderPath: null
+      };
+    }
+    const keptFiles = (model.files || []).filter(function(f) {
+      return isPathInFolder(f.filePath, normalizedFolder);
+    });
+    const keptFileIds = new Set(keptFiles.map(function(f) {
+      return f.id;
+    }));
+    const keptModuleIdsFromFiles = new Set(keptFiles.map(function(f) {
+      return f.moduleId;
+    }));
+    const keptModules = (model.modules || []).filter(function(m) {
+      return isPathInFolder(m.modulePath, normalizedFolder) || keptModuleIdsFromFiles.has(m.id);
+    }).map(function(m) {
+      const entryPoints = (m.entryPoints || []).filter(function(ep) {
+        return isPathInFolder(ep.filePath, normalizedFolder);
+      });
+      return Object.assign({}, m, { entryPoints });
+    });
+    const keptModuleIds = new Set(keptModules.map(function(m) {
+      return m.id;
+    }));
+    const keptFunctions = (model.functions || []).filter(function(fn) {
+      return keptFileIds.has(fn.fileId) || isPathInFolder(fn.filePath, normalizedFolder);
+    });
+    const keptFileDeps = (model.fileDependencies || []).filter(function(dep) {
+      return keptFileIds.has(dep.sourceFileId) && keptFileIds.has(dep.targetFileId);
+    });
+    const keptVessels = (model.moduleVessels || []).filter(function(v) {
+      if (!keptModuleIds.has(v.sourceModuleId) || !keptModuleIds.has(v.targetModuleId)) return false;
+      if (!v.evidence || !v.evidence.length) return true;
+      return v.evidence.some(function(ev) {
+        return isPathInFolder(ev.sourceFilePath, normalizedFolder) && isPathInFolder(ev.targetFilePath, normalizedFolder);
+      });
+    }).map(function(v) {
+      if (!v.evidence || !v.evidence.length) return v;
+      const scopedEvidence = v.evidence.filter(function(ev) {
+        return isPathInFolder(ev.sourceFilePath, normalizedFolder) && isPathInFolder(ev.targetFilePath, normalizedFolder);
+      });
+      const distinctKeys = new Set(scopedEvidence.map(function(ev) {
+        return ev.sourceFilePath + ":" + ev.line + "->" + ev.targetFilePath;
+      }));
+      return Object.assign({}, v, {
+        evidence: scopedEvidence,
+        distinctLineCount: distinctKeys.size || v.distinctLineCount
+      });
+    });
+    const langMap = /* @__PURE__ */ new Map();
+    keptFiles.forEach(function(f) {
+      const lang = f.language || "other";
+      let rep = langMap.get(lang);
+      if (!rep) {
+        rep = { language: lang, precision: f.precision || "filesOnly", fileCount: 0, functionCount: 0, parsedFileCount: 0 };
+        langMap.set(lang, rep);
+      }
+      rep.fileCount += 1;
+      if (f.isParsed) rep.parsedFileCount += 1;
+      if (f.precision === "filesAndFunctions") rep.precision = "filesAndFunctions";
+    });
+    keptFunctions.forEach(function(fn) {
+      const lang = fn.language || "other";
+      const rep = langMap.get(lang);
+      if (rep) rep.functionCount += 1;
+    });
+    const filteredModel = Object.assign({}, model, {
+      modules: keptModules,
+      files: keptFiles,
+      functions: keptFunctions,
+      fileDependencies: keptFileDeps,
+      moduleVessels: keptVessels,
+      languageReports: Array.from(langMap.values()).sort(function(a, b) {
+        return b.fileCount - a.fileCount || a.language.localeCompare(b.language);
+      })
+    });
+    return {
+      model: filteredModel,
+      layout: layout || null,
+      filtered: true,
+      folderPath: normalizedFolder
+    };
+  }
+  function resolveNodeTransform(item, kind, model, layout, idx) {
+    if (!item) return { position: { x: 0, y: 0, z: 0 }, radius: 1 };
+    const lay = layout || {};
+    if (kind === "module") {
+      const saved = lay.modulePositions && lay.modulePositions[item.id];
+      if (saved && saved.position) {
+        return {
+          position: { x: Number(saved.position.x) || 0, y: Number(saved.position.y) || 0, z: Number(saved.position.z) || 0 },
+          radius: Number(saved.radius) || organRadius(item.loc)
+        };
+      }
+      const modules = model && model.modules || [];
+      const i = Math.max(0, modules.findIndex(function(m) {
+        return m.id === item.id;
+      }));
+      const golden = 2.399963229728653;
+      const ring = Math.sqrt(i + 1) * 11.5;
+      const theta = i * golden;
+      const y = (hashUnit(item.id, 3) - 0.5) * 14;
+      return {
+        position: { x: Math.cos(theta) * ring, y, z: Math.sin(theta) * ring },
+        radius: organRadius(item.loc)
+      };
+    }
+    if (kind === "file") {
+      const savedF = lay.filePositions && lay.filePositions[item.id];
+      if (savedF && savedF.position) {
+        return {
+          position: { x: Number(savedF.position.x) || 0, y: Number(savedF.position.y) || 0, z: Number(savedF.position.z) || 0 },
+          radius: Number(savedF.radius) || Math.max(0.28, Math.min(1.3, 0.22 + Math.cbrt(Math.max(1, item.loc || 1)) * 0.08))
+        };
+      }
+      const index = idx || indexModel(model);
+      const mod = index.modulesById.get(item.moduleId);
+      const modTf = mod ? resolveNodeTransform(mod, "module", model, layout, index) : { position: { x: 0, y: 0, z: 0 }, radius: 2.5 };
+      const siblings = index.filesByModule.get(item.moduleId) || [item];
+      const fi = Math.max(0, siblings.findIndex(function(f) {
+        return f.id === item.id;
+      }));
+      const count = Math.max(1, siblings.length);
+      const phi = Math.acos(1 - 2 * (fi + 0.5) / count);
+      const thetaF = Math.PI * (1 + Math.sqrt(5)) * fi;
+      const radial = modTf.radius * (0.28 + 0.44 * Math.cbrt((fi + 1) / (count + 1)));
+      return {
+        position: {
+          x: modTf.position.x + Math.sin(phi) * Math.cos(thetaF) * radial,
+          y: modTf.position.y + Math.cos(phi) * radial,
+          z: modTf.position.z + Math.sin(phi) * Math.sin(thetaF) * radial
+        },
+        radius: Math.max(0.26, Math.min(modTf.radius * 0.34, 0.22 + Math.cbrt(Math.max(1, item.loc || 1)) * 0.075))
+      };
+    }
+    const savedFn = lay.functionPositions && lay.functionPositions[item.id];
+    if (savedFn && savedFn.position) {
+      return {
+        position: { x: Number(savedFn.position.x) || 0, y: Number(savedFn.position.y) || 0, z: Number(savedFn.position.z) || 0 },
+        radius: Number(savedFn.radius) || Math.max(0.11, Math.min(0.45, 0.1 + Math.cbrt(Math.max(1, item.loc || 1)) * 0.032))
+      };
+    }
+    const indexFn = idx || indexModel(model);
+    const file = indexFn.filesById.get(item.fileId);
+    const fileTf = file ? resolveNodeTransform(file, "file", model, layout, indexFn) : { position: { x: 0, y: 0, z: 0 }, radius: 0.6 };
+    const fileFns = indexFn.functionsByFile.get(item.fileId) || [item];
+    const typeKey = item.enclosingType || "__top__";
+    const typeOffsetAngle = hashUnit(item.fileId + "|" + typeKey, 7) * Math.PI * 2;
+    const typeOffsetDist = item.enclosingType ? fileTf.radius * 0.28 : 0;
+    const cx = fileTf.position.x + Math.cos(typeOffsetAngle) * typeOffsetDist;
+    const cy = fileTf.position.y + (hashUnit(typeKey, 11) - 0.5) * typeOffsetDist;
+    const cz = fileTf.position.z + Math.sin(typeOffsetAngle) * typeOffsetDist;
+    const fni = Math.max(0, fileFns.findIndex(function(f) {
+      return f.id === item.id;
+    }));
+    const fnCount = Math.max(1, fileFns.length);
+    const phiFn = Math.acos(1 - 2 * (fni + 0.5) / fnCount);
+    const thetaFn = Math.PI * (1 + Math.sqrt(5)) * fni;
+    const rFn = fileTf.radius * 0.42;
+    return {
+      position: {
+        x: cx + Math.sin(phiFn) * Math.cos(thetaFn) * rFn,
+        y: cy + Math.cos(phiFn) * rFn,
+        z: cz + Math.sin(phiFn) * Math.sin(thetaFn) * rFn
+      },
+      radius: Math.max(0.1, Math.min(fileTf.radius * 0.34, 0.09 + Math.cbrt(Math.max(1, item.loc || 1)) * 0.028))
+    };
+  }
+  function resolveTargetPoint(resolution, model, layout, idx) {
+    if (!resolution || !model) return null;
+    const index = idx || indexModel(model);
+    if (resolution.functionId && index.functionsById.has(resolution.functionId)) {
+      const fn = index.functionsById.get(resolution.functionId);
+      const tfFn = resolveNodeTransform(fn, "function", model, layout, index);
+      return { position: tfFn.position, radius: tfFn.radius, kind: "function", id: fn.id };
+    }
+    if (resolution.fileId && index.filesById.has(resolution.fileId)) {
+      const file = index.filesById.get(resolution.fileId);
+      const tfF = resolveNodeTransform(file, "file", model, layout, index);
+      return { position: tfF.position, radius: tfF.radius, kind: "file", id: file.id };
+    }
+    if (resolution.moduleId && index.modulesById.has(resolution.moduleId)) {
+      const mod = index.modulesById.get(resolution.moduleId);
+      const tfM = resolveNodeTransform(mod, "module", model, layout, index);
+      return { position: tfM.position, radius: tfM.radius, kind: "module", id: mod.id };
+    }
+    return null;
+  }
+  function computeBounds(model, layout, idx) {
+    const modules = model && model.modules || [];
+    if (!modules.length) return { center: { x: 0, y: 0, z: 0 }, radius: 12 };
+    const index = idx || indexModel(model);
+    let minX = Infinity, minY = Infinity, minZ = Infinity;
+    let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+    modules.forEach(function(mod) {
+      const tf = resolveNodeTransform(mod, "module", model, layout, index);
+      minX = Math.min(minX, tf.position.x - tf.radius);
+      minY = Math.min(minY, tf.position.y - tf.radius);
+      minZ = Math.min(minZ, tf.position.z - tf.radius);
+      maxX = Math.max(maxX, tf.position.x + tf.radius);
+      maxY = Math.max(maxY, tf.position.y + tf.radius);
+      maxZ = Math.max(maxZ, tf.position.z + tf.radius);
+    });
+    const cx = (minX + maxX) * 0.5;
+    const cy = (minY + maxY) * 0.5;
+    const cz = (minZ + maxZ) * 0.5;
+    const dx = (maxX - minX) * 0.5;
+    const dy = (maxY - minY) * 0.5;
+    const dz = (maxZ - minZ) * 0.5;
+    return {
+      center: { x: cx, y: cy, z: cz },
+      radius: Math.max(6, Math.sqrt(dx * dx + dy * dy + dz * dz))
+    };
+  }
+  function computeLOD(cameraPos, model, layout, selectedModuleId, options) {
+    const opts = options || {};
+    const maxFileCells = opts.maxFileCells || 1400;
+    const maxFunctionCells = opts.maxFunctionCells || 2600;
+    const maxFileVessels = opts.maxFileVessels || 420;
+    const activeModuleIds = opts.activeModuleIds || null;
+    const cam = cameraPos || { x: 0, y: 0, z: 60 };
+    const byModule = {};
+    const showFileIds = /* @__PURE__ */ new Set();
+    const showFunctionIds = /* @__PURE__ */ new Set();
+    const showFileDepIds = /* @__PURE__ */ new Set();
+    const detailCounts = { overview: 0, cells: 0, functions: 0 };
+    if (!model || !(model.modules || []).length) {
+      return {
+        byModule,
+        showFileIds,
+        showFunctionIds,
+        showFileDepIds,
+        detailCounts
+      };
+    }
+    const idx = indexModel(model);
+    const ranked = (model.modules || []).map(function(mod) {
+      const tf = resolveNodeTransform(mod, "module", model, layout, idx);
+      const dx = cam.x - tf.position.x;
+      const dy = cam.y - tf.position.y;
+      const dz = cam.z - tf.position.z;
+      const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+      const ratio = dist / Math.max(tf.radius, 1);
+      const isSelected = Boolean(selectedModuleId && mod.id === selectedModuleId);
+      const isExcited = Boolean(activeModuleIds && activeModuleIds.has(mod.id));
+      return { mod, tf, dist, ratio, isSelected, isExcited };
+    }).sort(function(a, b) {
+      if (a.isSelected !== b.isSelected) return a.isSelected ? -1 : 1;
+      if (a.isExcited !== b.isExcited) return a.isExcited ? -1 : 1;
+      return a.ratio - b.ratio;
+    });
+    let fileBudget = maxFileCells;
+    let fnBudget = maxFunctionCells;
+    let depBudget = maxFileVessels;
+    ranked.forEach(function(entry) {
+      const mod = entry.mod;
+      const files = idx.filesByModule.get(mod.id) || [];
+      const fns = idx.functionsByModule.get(mod.id) || [];
+      let level = "overview";
+      if (entry.isSelected || entry.ratio < 3.6 || entry.dist < entry.tf.radius * 2.8 + 7.5) {
+        level = "functions";
+      } else if (entry.isExcited || entry.ratio < 6.4 || entry.dist < entry.tf.radius * 4.8 + 13) {
+        level = "cells";
+      }
+      if (level === "functions") {
+        if (entry.isSelected || fileBudget > 0) {
+          const takeFiles = entry.isSelected ? files : files.slice(0, Math.max(0, fileBudget));
+          takeFiles.forEach(function(f) {
+            showFileIds.add(f.id);
+          });
+          fileBudget = Math.max(0, fileBudget - takeFiles.length);
+        } else {
+          level = "overview";
+        }
+        if (level === "functions" && (entry.isSelected || fnBudget > 0)) {
+          const takeFns = entry.isSelected ? fns.slice(0, Math.max(fns.length, maxFunctionCells)) : fns.slice(0, Math.max(0, fnBudget));
+          takeFns.forEach(function(fn) {
+            showFunctionIds.add(fn.id);
+          });
+          fnBudget = Math.max(0, fnBudget - takeFns.length);
+        } else if (level === "functions") {
+          level = "cells";
+        }
+      } else if (level === "cells") {
+        if (fileBudget > 0 && files.length) {
+          const take = files.slice(0, Math.max(0, fileBudget));
+          take.forEach(function(f) {
+            showFileIds.add(f.id);
+          });
+          fileBudget = Math.max(0, fileBudget - take.length);
+        } else {
+          level = "overview";
+        }
+      }
+      byModule[mod.id] = level;
+      detailCounts[level] += 1;
+      if (level === "functions" && depBudget > 0) {
+        const deps = idx.fileDepsByModule.get(mod.id) || [];
+        for (let i = 0; i < deps.length && depBudget > 0; i++) {
+          const d = deps[i];
+          if (!showFileDepIds.has(d.id)) {
+            showFileDepIds.add(d.id);
+            depBudget -= 1;
+          }
+        }
+      }
+    });
+    return {
+      byModule,
+      showFileIds,
+      showFunctionIds,
+      showFileDepIds,
+      detailCounts
+    };
+  }
+  function spanTargetInfo(span) {
+    const res = span && span.resolution;
+    if (!res || res.status !== "mapped") {
+      return {
+        mapped: false,
+        precision: "none",
+        source: res && res.source || "unmapped",
+        moduleId: null,
+        fileId: null,
+        functionId: null,
+        targetId: null,
+        filePath: res && res.filePath || null,
+        line: res && res.line || null,
+        label: res && res.label || span && span.name || "Unmapped span"
+      };
+    }
+    const targetId = res.functionId ? "function:" + res.functionId : res.fileId ? "file:" + res.fileId : res.moduleId ? "module:" + res.moduleId : null;
+    return {
+      mapped: Boolean(targetId),
+      precision: res.precision || (res.functionId ? "function" : res.fileId ? "file" : res.moduleId ? "module" : "none"),
+      source: res.source || "mapping",
+      moduleId: res.moduleId || null,
+      fileId: res.fileId || null,
+      functionId: res.functionId || null,
+      targetId,
+      filePath: res.filePath || null,
+      line: typeof res.line === "number" ? res.line : null,
+      label: res.label || span.name || ""
+    };
+  }
+  function collectEventTimestamps(recording) {
+    if (!recording) return [];
+    const stamps = /* @__PURE__ */ new Set();
+    stamps.add(0);
+    const add = function(v) {
+      if (typeof v === "number" && Number.isFinite(v) && v >= 0) {
+        stamps.add(Math.round(v * 1e3) / 1e3);
+      }
+    };
+    add(recording.durationMs);
+    (recording.spans || []).forEach(function(span) {
+      add(span.startOffsetMs);
+      add(span.endOffsetMs);
+      (span.events || []).forEach(function(ev) {
+        add(ev.offsetMs);
+      });
+    });
+    (recording.messageLinks || []).forEach(function(link) {
+      add(link.sendOffsetMs);
+      add(link.receiveOffsetMs);
+    });
+    (recording.observationGaps || []).forEach(function(gap) {
+      add(gap.startOffsetMs);
+      add(gap.endOffsetMs);
+    });
+    return Array.from(stamps).sort(function(a, b) {
+      return a - b;
+    });
+  }
+  function nextEventTime(timestamps, currentMs) {
+    if (!timestamps || !timestamps.length) return currentMs || 0;
+    const cur = Number(currentMs) || 0;
+    for (let i = 0; i < timestamps.length; i++) {
+      if (timestamps[i] > cur + 5e-4) return timestamps[i];
+    }
+    return timestamps[timestamps.length - 1];
+  }
+  function prevEventTime(timestamps, currentMs) {
+    if (!timestamps || !timestamps.length) return 0;
+    const cur = Number(currentMs) || 0;
+    for (let i = timestamps.length - 1; i >= 0; i--) {
+      if (timestamps[i] < cur - 5e-4) return timestamps[i];
+    }
+    return timestamps[0];
+  }
+  function isIntervalActive(start, end, t) {
+    const s = Number(start) || 0;
+    const e = Math.max(s, Number(end) || 0);
+    if (e === s) return Math.abs(t - s) <= 1e-3;
+    return t >= s - 1e-4 && t <= e + 1e-4;
+  }
+  function evaluatePlayback(recording, elapsedMs) {
+    const durationMs = recording && typeof recording.durationMs === "number" ? Math.max(0, recording.durationMs) : 0;
+    const t = Math.max(0, Math.min(Number(elapsedMs) || 0, durationMs));
+    const timestamps = collectEventTimestamps(recording);
+    const activeSpans = [];
+    const activeMappedSpans = [];
+    const activeWaitingSpans = [];
+    const activeUnmappedSpans = [];
+    const activeGaps = [];
+    const activePulses = [];
+    const messageEvents = [];
+    const connectedMessagePairs = [];
+    const errorMarkers = [];
+    const targetHighlights = {};
+    if (!recording) {
+      return {
+        elapsedMs: t,
+        durationMs,
+        activeSpans,
+        activeMappedSpans,
+        activeWaitingSpans,
+        activeUnmappedSpans,
+        activeGaps,
+        activePulses,
+        messageEvents,
+        connectedMessagePairs,
+        errorMarkers,
+        targetHighlights,
+        eventTimestamps: timestamps
+      };
+    }
+    const spans = recording.spans || [];
+    const spanByKey = /* @__PURE__ */ new Map();
+    const spanByTraceAndId = /* @__PURE__ */ new Map();
+    const targetBySpanKey = /* @__PURE__ */ new Map();
+    spans.forEach(function(span) {
+      spanByKey.set(span.spanKey, span);
+      if (span.traceId && span.spanId) {
+        spanByTraceAndId.set(span.traceId + ":" + span.spanId, span);
+      }
+      targetBySpanKey.set(span.spanKey, spanTargetInfo(span));
+    });
+    function ensureHighlight(id, target) {
+      let bucket = targetHighlights[id];
+      if (!bucket) {
+        bucket = {
+          targetId: id,
+          moduleId: target.moduleId,
+          fileId: target.fileId,
+          functionId: target.functionId,
+          precision: target.precision,
+          activeCount: 0,
+          waitCount: 0,
+          retryCount: 0,
+          hasError: false,
+          excite: 0,
+          wait: 0,
+          spanKeys: []
+        };
+        targetHighlights[id] = bucket;
+      }
+      return bucket;
+    }
+    spans.forEach(function(span) {
+      const target = targetBySpanKey.get(span.spanKey);
+      const active = isIntervalActive(span.startOffsetMs, span.endOffsetMs, t);
+      const isWait = Boolean(span.isWaitingInterval);
+      const isRetry = Boolean(span.isRetryAttempt);
+      (span.events || []).forEach(function(ev, evIdx) {
+        if (ev.kind === "messageSend" || ev.kind === "messageReceive") {
+          const offset = Number(ev.offsetMs) || 0;
+          const eventActive = Math.abs(t - offset) <= 45 || offset <= t && t <= (span.endOffsetMs || offset);
+          messageEvents.push({
+            id: span.spanKey + ":ev:" + evIdx,
+            spanKey: span.spanKey,
+            kind: ev.kind,
+            name: ev.name || ev.kind,
+            offsetMs: offset,
+            messageId: ev.messageId || null,
+            destination: ev.destination || null,
+            target,
+            occurred: offset <= t + 1e-4,
+            active: eventActive
+          });
+        }
+      });
+      if (span.statusCode === "error" && (Number(span.startOffsetMs) || 0) <= t + 1e-4) {
+        errorMarkers.push({
+          id: "err:" + span.spanKey,
+          spanKey: span.spanKey,
+          name: span.name,
+          serviceName: span.serviceName,
+          statusMessage: span.statusMessage || "Recorded error",
+          startOffsetMs: span.startOffsetMs,
+          endOffsetMs: span.endOffsetMs,
+          stepKey: span.stepKey || null,
+          attemptNumber: span.attemptNumber || 1,
+          target,
+          mapped: target.mapped,
+          resolution: span.resolution || null
+        });
+        if (target.mapped && target.targetId) {
+          const hbErr = ensureHighlight(target.targetId, target);
+          hbErr.hasError = true;
+        }
+      }
+      if (!active) return;
+      const spanEntry = {
+        span,
+        spanKey: span.spanKey,
+        target,
+        isWaitingInterval: isWait,
+        isRetryAttempt: isRetry,
+        progress: span.durationMs > 0 ? Math.max(0, Math.min(1, (t - span.startOffsetMs) / span.durationMs)) : 1
+      };
+      activeSpans.push(spanEntry);
+      if (!target.mapped) {
+        activeUnmappedSpans.push(spanEntry);
+        return;
+      }
+      if (isWait) {
+        activeWaitingSpans.push(spanEntry);
+        const waitBucket = ensureHighlight(target.targetId, target);
+        waitBucket.waitCount += 1;
+        waitBucket.wait = Math.min(1, waitBucket.wait + 0.85);
+        waitBucket.spanKeys.push(span.spanKey);
+        if (target.moduleId && target.targetId !== "module:" + target.moduleId) {
+          const modWait = ensureHighlight("module:" + target.moduleId, {
+            moduleId: target.moduleId,
+            fileId: null,
+            functionId: null,
+            precision: "module"
+          });
+          modWait.wait = Math.max(modWait.wait, 0.45);
+        }
+      } else {
+        activeMappedSpans.push(spanEntry);
+        const bucket = ensureHighlight(target.targetId, target);
+        bucket.activeCount += 1;
+        bucket.excite = Math.min(1, bucket.excite + 0.9);
+        bucket.spanKeys.push(span.spanKey);
+        if (isRetry) bucket.retryCount += 1;
+        if (target.fileId && target.targetId !== "file:" + target.fileId) {
+          const fileBucket = ensureHighlight("file:" + target.fileId, {
+            moduleId: target.moduleId,
+            fileId: target.fileId,
+            functionId: null,
+            precision: "file"
+          });
+          fileBucket.excite = Math.max(fileBucket.excite, 0.55);
+        }
+        if (target.moduleId && target.targetId !== "module:" + target.moduleId) {
+          const modBucket = ensureHighlight("module:" + target.moduleId, {
+            moduleId: target.moduleId,
+            fileId: null,
+            functionId: null,
+            precision: "module"
+          });
+          modBucket.excite = Math.max(modBucket.excite, 0.38);
+        }
+      }
+      if (span.parentSpanId && span.traceId) {
+        const parentSpan = spanByTraceAndId.get(span.traceId + ":" + span.parentSpanId);
+        const parentTarget = parentSpan ? targetBySpanKey.get(parentSpan.spanKey) : null;
+        if (parentSpan && parentTarget && parentTarget.mapped) {
+          const pulseDur = Math.max(1, Math.min(280, Math.max(40, (span.durationMs || 80) * 0.65)));
+          const elapsedInSpan = Math.max(0, t - span.startOffsetMs);
+          const progress = Math.max(0, Math.min(1, elapsedInSpan / pulseDur));
+          activePulses.push({
+            id: "call:" + parentSpan.spanKey + "->" + span.spanKey,
+            kind: isRetry ? "retry" : isWait ? "wait" : "call",
+            spanKey: span.spanKey,
+            sourceSpanKey: parentSpan.spanKey,
+            sourceTarget: parentTarget,
+            target,
+            progress,
+            isRetry,
+            attemptNumber: span.attemptNumber || 1,
+            retryOfSpanKey: span.retryOfSpanKey || null,
+            stepKey: span.stepKey || null
+          });
+        }
+      }
+      if (isRetry) {
+        const retryOf = span.retryOfSpanKey ? spanByKey.get(span.retryOfSpanKey) : null;
+        const retrySourceTarget = retryOf && targetBySpanKey.get(retryOf.spanKey) && targetBySpanKey.get(retryOf.spanKey).mapped ? targetBySpanKey.get(retryOf.spanKey) : target;
+        const alreadyAdded = activePulses.some(function(p) {
+          return p.spanKey === span.spanKey && p.isRetry;
+        });
+        if (!alreadyAdded) {
+          activePulses.push({
+            id: "retry:" + span.spanKey,
+            kind: "retry",
+            spanKey: span.spanKey,
+            sourceSpanKey: span.retryOfSpanKey || span.spanKey,
+            sourceTarget: retrySourceTarget,
+            target,
+            progress: spanEntry.progress,
+            isRetry: true,
+            attemptNumber: span.attemptNumber || 2,
+            retryOfSpanKey: span.retryOfSpanKey || null,
+            stepKey: span.stepKey || null
+          });
+        }
+      }
+    });
+    (recording.messageLinks || []).forEach(function(link) {
+      const sendSpan = spanByKey.get(link.sendSpanKey);
+      const recvSpan = spanByKey.get(link.receiveSpanKey);
+      const sendTarget = sendSpan ? targetBySpanKey.get(sendSpan.spanKey) : null;
+      const recvTarget = recvSpan ? targetBySpanKey.get(recvSpan.spanKey) : null;
+      const sendT = Number(link.sendOffsetMs) || 0;
+      const recvT = Math.max(sendT, Number(link.receiveOffsetMs) || sendT);
+      const active = recvT > sendT ? t >= sendT - 1e-4 && t <= recvT + 1e-4 : Math.abs(t - sendT) <= 35;
+      const progress = recvT > sendT ? Math.max(0, Math.min(1, (t - sendT) / (recvT - sendT))) : 1;
+      const pair = {
+        id: link.id || "msg:" + link.sendSpanKey + "->" + link.receiveSpanKey,
+        sendSpanKey: link.sendSpanKey,
+        receiveSpanKey: link.receiveSpanKey,
+        sendOffsetMs: sendT,
+        receiveOffsetMs: recvT,
+        causalKind: link.causalKind || "spanLink",
+        messageId: link.messageId || null,
+        destination: link.destination || null,
+        sendTarget,
+        receiveTarget: recvTarget,
+        active,
+        occurred: sendT <= t + 1e-4,
+        progress
+      };
+      connectedMessagePairs.push(pair);
+      if (active && sendTarget && sendTarget.mapped && recvTarget && recvTarget.mapped) {
+        activePulses.push({
+          id: "msgpulse:" + pair.id,
+          kind: "message",
+          spanKey: link.receiveSpanKey,
+          sourceSpanKey: link.sendSpanKey,
+          sourceTarget: sendTarget,
+          target: recvTarget,
+          progress,
+          isRetry: false,
+          causalKind: pair.causalKind,
+          messageId: pair.messageId,
+          destination: pair.destination
+        });
+      }
+    });
+    (recording.observationGaps || []).forEach(function(gap) {
+      if (isIntervalActive(gap.startOffsetMs, gap.endOffsetMs, t)) {
+        activeGaps.push(gap);
+      }
+    });
+    return {
+      elapsedMs: t,
+      durationMs,
+      activeSpans,
+      activeMappedSpans,
+      activeWaitingSpans,
+      activeUnmappedSpans,
+      activeGaps,
+      activePulses,
+      messageEvents,
+      connectedMessagePairs,
+      errorMarkers,
+      targetHighlights,
+      eventTimestamps: timestamps
+    };
+  }
+  function canCompareRecordings(recA, recB) {
+    if (!recA || !recB) return false;
+    if (!recA.snapshotId || !recB.snapshotId) return false;
+    if (recA.snapshotId !== recB.snapshotId) return false;
+    if (recA.recordingId && recB.recordingId && recA.recordingId === recB.recordingId) return false;
+    return true;
+  }
+  function eligibleComparisonPairs(recordings, snapshotId, excludeRecordingId) {
+    if (!snapshotId || !Array.isArray(recordings)) return [];
+    return recordings.filter(function(rec) {
+      if (!rec || rec.snapshotId !== snapshotId) return false;
+      if (excludeRecordingId && rec.recordingId === excludeRecordingId) return false;
+      return true;
+    });
+  }
+  function computeVisitOccurrences(recording, elapsedMs) {
+    if (!recording || !Array.isArray(recording.spans)) return [];
+    const sorted = recording.spans.slice().sort(function(a, b) {
+      return a.startOffsetMs - b.startOffsetMs || String(a.spanKey).localeCompare(String(b.spanKey));
+    });
+    const counts = /* @__PURE__ */ new Map();
+    const visits = [];
+    sorted.forEach(function(span) {
+      const target = spanTargetInfo(span);
+      if (!target.mapped || !target.targetId) return;
+      const prev = counts.get(target.targetId) || 0;
+      const occurrenceIndex = prev + 1;
+      counts.set(target.targetId, occurrenceIndex);
+      visits.push({
+        spanKey: span.spanKey,
+        targetId: target.targetId,
+        target,
+        occurrenceIndex,
+        isRepeatedVisit: occurrenceIndex > 1,
+        isRetryAttempt: Boolean(span.isRetryAttempt),
+        isWaitingInterval: Boolean(span.isWaitingInterval),
+        stepKey: span.stepKey || null,
+        attemptNumber: span.attemptNumber || 1,
+        startOffsetMs: span.startOffsetMs,
+        endOffsetMs: span.endOffsetMs,
+        active: isIntervalActive(span.startOffsetMs, span.endOffsetMs, elapsedMs),
+        occurred: (Number(span.startOffsetMs) || 0) <= elapsedMs + 1e-4
+      });
+    });
+    return visits;
+  }
+  function evaluateComparison(comparison, elapsedMs) {
+    if (!comparison || !comparison.recordingA || !comparison.recordingB) {
+      return null;
+    }
+    const totalDurationMs = Math.max(
+      Number(comparison.totalDurationMs) || 0,
+      Number(comparison.recordingA.durationMs) || 0,
+      Number(comparison.recordingB.durationMs) || 0
+    );
+    const t = Math.max(0, Math.min(Number(elapsedMs) || 0, totalDurationMs));
+    const runA = evaluatePlayback(comparison.recordingA, t);
+    const runB = evaluatePlayback(comparison.recordingB, t);
+    const activeKeysA = new Set(runA.activeSpans.map(function(s) {
+      return s.spanKey;
+    }));
+    const activeKeysB = new Set(runB.activeSpans.map(function(s) {
+      return s.spanKey;
+    }));
+    const pairs = comparison.pairs || [];
+    const sharedActive = [];
+    pairs.forEach(function(pair) {
+      const activeOnA = activeKeysA.has(pair.spanKeyA);
+      const activeOnB = activeKeysB.has(pair.spanKeyB);
+      if (activeOnA || activeOnB) {
+        sharedActive.push(Object.assign({}, pair, {
+          activeOnA,
+          activeOnB,
+          bothActiveNow: activeOnA && activeOnB
+        }));
+      }
+    });
+    const onlyAActive = (comparison.onlyInA || []).filter(function(item) {
+      return isIntervalActive(item.startOffsetMs, item.endOffsetMs, t);
+    });
+    const onlyBActive = (comparison.onlyInB || []).filter(function(item) {
+      return isIntervalActive(item.startOffsetMs, item.endOffsetMs, t);
+    });
+    const allDivergences = (comparison.divergences || []).slice().sort(function(a, b) {
+      return (Number(a.offsetMs) || 0) - (Number(b.offsetMs) || 0);
+    });
+    const divergencesAtOrBefore = allDivergences.filter(function(div) {
+      return (Number(div.offsetMs) || 0) <= t + 1e-4;
+    });
+    const stampSet = /* @__PURE__ */ new Set();
+    stampSet.add(0);
+    stampSet.add(Math.round(totalDurationMs * 1e3) / 1e3);
+    runA.eventTimestamps.forEach(function(s) {
+      stampSet.add(s);
+    });
+    runB.eventTimestamps.forEach(function(s) {
+      stampSet.add(s);
+    });
+    allDivergences.forEach(function(d) {
+      if (typeof d.offsetMs === "number" && Number.isFinite(d.offsetMs)) {
+        stampSet.add(Math.round(d.offsetMs * 1e3) / 1e3);
+      }
+    });
+    const eventTimestamps = Array.from(stampSet).sort(function(a, b) {
+      return a - b;
+    });
+    return {
+      snapshotId: comparison.snapshotId || comparison.recordingA.snapshotId || null,
+      elapsedMs: t,
+      totalDurationMs,
+      encoding: COMPARISON_ENCODING,
+      runA,
+      runB,
+      pairs,
+      sharedActive,
+      onlyInA: comparison.onlyInA || [],
+      onlyInB: comparison.onlyInB || [],
+      onlyAActive,
+      onlyBActive,
+      allDivergences,
+      divergencesAtOrBefore,
+      visitsA: computeVisitOccurrences(comparison.recordingA, t),
+      visitsB: computeVisitOccurrences(comparison.recordingB, t),
+      eventTimestamps
+    };
+  }
+  function syntheticLargeModel(targetLoc) {
+    const goal = Math.max(1e3, Number(targetLoc) || 1e5);
+    const langs = ["go", "swift", "typescript", "python", "rust"];
+    const moduleCount = Math.max(8, Math.round(goal / 2500));
+    const filesPerModule = 10;
+    const locPerFile = Math.max(40, Math.round(goal / (moduleCount * filesPerModule)));
+    const funcsPerFile = 6;
+    const modules = [];
+    const files = [];
+    const functions = [];
+    const fileDependencies = [];
+    const moduleVessels = [];
+    const modulePositions = {};
+    const filePositions = {};
+    const functionPositions = {};
+    const golden = 2.399963229728653;
+    for (let m = 0; m < moduleCount; m++) {
+      const lang = langs[m % langs.length];
+      const modId = "mod:" + m;
+      const modPath = "services/mod_" + String(m).padStart(2, "0");
+      const modLoc = filesPerModule * locPerFile;
+      const r = organRadius(modLoc);
+      const ring = Math.sqrt(m + 1) * 14.5;
+      const theta = m * golden;
+      const mx = Math.cos(theta) * ring;
+      const my = (m % 5 - 2) * 5.5;
+      const mz = Math.sin(theta) * ring;
+      const entryFnId = "fn:" + m + ":0:0";
+      modules.push({
+        id: modId,
+        modulePath: modPath,
+        name: "mod_" + String(m).padStart(2, "0"),
+        parentId: null,
+        primaryLanguage: lang,
+        loc: modLoc,
+        fileCount: filesPerModule,
+        entryPoints: m % 3 === 0 ? [{
+          id: "ep:" + m,
+          name: "main",
+          kind: "main",
+          filePath: modPath + "/file_0." + lang,
+          line: 10,
+          functionId: entryFnId
+        }] : []
+      });
+      modulePositions[modId] = { position: { x: mx, y: my, z: mz }, radius: r };
+      for (let f = 0; f < filesPerModule; f++) {
+        const fileId = "file:" + m + ":" + f;
+        const filePath = modPath + "/file_" + f + "." + lang;
+        const phi = Math.acos(1 - 2 * (f + 0.5) / filesPerModule);
+        const thF = Math.PI * (1 + Math.sqrt(5)) * f;
+        const fr = r * 0.52;
+        const fx = mx + Math.sin(phi) * Math.cos(thF) * fr;
+        const fy = my + Math.cos(phi) * fr;
+        const fz = mz + Math.sin(phi) * Math.sin(thF) * fr;
+        const fileRadius = Math.max(0.35, r * 0.19);
+        files.push({
+          id: fileId,
+          moduleId: modId,
+          modulePath: modPath,
+          filePath,
+          name: "file_" + f + "." + lang,
+          language: lang,
+          precision: "filesAndFunctions",
+          loc: locPerFile,
+          isParsed: true,
+          sourceLocation: { filePath, line: 1, endLine: locPerFile }
+        });
+        filePositions[fileId] = { position: { x: fx, y: fy, z: fz }, radius: fileRadius };
+        for (let k = 0; k < funcsPerFile; k++) {
+          const fnId = "fn:" + m + ":" + f + ":" + k;
+          const enc = k < 3 ? "Service" + f : "Worker" + f;
+          const ang = k / funcsPerFile * Math.PI * 2;
+          functions.push({
+            id: fnId,
+            fileId,
+            moduleId: modId,
+            modulePath: modPath,
+            filePath,
+            enclosingType: enc,
+            name: "handle_" + k,
+            qualifiedName: enc + ".handle_" + k,
+            language: lang,
+            loc: Math.round(locPerFile / funcsPerFile),
+            sourceLocation: { filePath, line: 10 + k * 20, endLine: 25 + k * 20 },
+            isEntryPoint: m % 3 === 0 && f === 0 && k === 0
+          });
+          functionPositions[fnId] = {
+            position: {
+              x: fx + Math.cos(ang) * fileRadius * 0.45,
+              y: fy + (k < 3 ? 0.12 : -0.12) * fileRadius,
+              z: fz + Math.sin(ang) * fileRadius * 0.45
+            },
+            radius: Math.max(0.11, fileRadius * 0.28)
+          };
+        }
+      }
+    }
+    for (let m = 0; m < moduleCount; m++) {
+      const targetM = (m + 1) % moduleCount;
+      const conf = m % 4 === 0 ? "inferred" : "confirmed";
+      const srcFile = "services/mod_" + String(m).padStart(2, "0") + "/file_0." + langs[m % langs.length];
+      const dstFile = "services/mod_" + String(targetM).padStart(2, "0") + "/file_0." + langs[targetM % langs.length];
+      const ev = [{ sourceFilePath: srcFile, targetFilePath: dstFile, line: 4, snippet: "import mod_" + targetM, confidence: conf }];
+      moduleVessels.push({
+        id: "vessel:" + m + "->" + targetM,
+        sourceModuleId: "mod:" + m,
+        targetModuleId: "mod:" + targetM,
+        confidence: conf,
+        distinctLineCount: 1 + m % 6,
+        evidence: ev
+      });
+      fileDependencies.push({
+        id: "fdep:" + m + "->" + targetM,
+        sourceFileId: "file:" + m + ":0",
+        targetFileId: "file:" + targetM + ":0",
+        sourceModuleId: "mod:" + m,
+        targetModuleId: "mod:" + targetM,
+        confidence: conf,
+        evidence: ev
+      });
+    }
+    const languageReports = langs.map(function(lang) {
+      const lf = files.filter(function(f) {
+        return f.language === lang;
+      });
+      const lfn = functions.filter(function(fn) {
+        return fn.language === lang;
+      });
+      return {
+        language: lang,
+        precision: "filesAndFunctions",
+        fileCount: lf.length,
+        functionCount: lfn.length,
+        parsedFileCount: lf.length
+      };
+    });
+    const model = {
+      snapshotId: "synthetic-100k",
+      sourceKind: "committed",
+      gitRevision: "0000000000000000000000000000000000000000",
+      analyzerVersion: "1",
+      createdAt: "2026-12-10T00:00:00Z",
+      modules,
+      files,
+      functions,
+      fileDependencies,
+      moduleVessels,
+      languageReports
+    };
+    const layout = {
+      snapshotId: "synthetic-100k",
+      sourceKind: "committed",
+      gitRevision: "0000000000000000000000000000000000000000",
+      analyzerVersion: "1",
+      visualRulesVersion: "1",
+      updatedAt: "2026-12-10T00:00:00Z",
+      modulePositions,
+      filePositions,
+      functionPositions,
+      camera: { position: { x: 0, y: 42, z: 140 }, target: { x: 0, y: 0, z: 0 }, fov: 45 }
+    };
+    return { model, layout };
+  }
+  function formatMs(ms) {
+    const val = Number(ms);
+    if (!Number.isFinite(val)) return "0 ms";
+    if (Math.abs(val) >= 1e4) return (val / 1e3).toFixed(2) + " s";
+    if (Math.abs(val) >= 100) return Math.round(val) + " ms";
+    return Math.round(val * 10) / 10 + " ms";
+  }
+  function domElement(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== void 0) node.textContent = text;
+    return node;
+  }
+  Object.assign(O, {
+    COMPARISON_ENCODING,
+    hashString,
+    hashUnit,
+    organRadius,
+    vesselRadius,
+    languagePalette,
+    normalizePath,
+    isPathInFolder,
+    indexModel,
+    filterModelByFolder,
+    resolveNodeTransform,
+    resolveTargetPoint,
+    computeBounds,
+    computeLOD,
+    spanTargetInfo,
+    collectEventTimestamps,
+    nextEventTime,
+    prevEventTime,
+    evaluatePlayback,
+    canCompareRecordings,
+    eligibleComparisonPairs,
+    computeVisitOccurrences,
+    evaluateComparison,
+    syntheticLargeModel,
+    formatMs,
+    el: domElement
+  });
+})(window["MVOrganism"] = {});
+;
+(function(S, M) {
+  "use strict";
+  let threePromise = null;
+  function loadThree() {
+    if (window["MVThree"]) return Promise.resolve(window["MVThree"]);
+    if (threePromise) return threePromise;
+    threePromise = new Promise(function(resolve, reject) {
+      const script = document.createElement("script");
+      script.src = "vendor/js/three.bundle.js";
+      script.onload = function() {
+        if (window["MVThree"]) resolve(window["MVThree"]);
+        else reject(new Error("MVThree bundle did not initialize"));
+      };
+      script.onerror = function() {
+        threePromise = null;
+        reject(new Error("vendor/js/three.bundle.js failed to load"));
+      };
+      document.head.appendChild(script);
+    });
+    return threePromise;
+  }
+  function prefersReducedMotion() {
+    try {
+      return Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    } catch (e) {
+      return false;
+    }
+  }
+  function isDarkTheme() {
+    return document.documentElement.getAttribute("data-theme") !== "light";
+  }
+  function createOrganicGeometry(THREE, seed, detail, amplitude, stretchY) {
+    const geom = new THREE.IcosahedronGeometry(1, detail);
+    const pos = geom.attributes.position;
+    const p1 = seed % 97 * 0.13;
+    const p2 = (seed >>> 6) % 89 * 0.17;
+    const p3 = (seed >>> 12) % 83 * 0.19;
+    const sy = stretchY || 1;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      const h1 = Math.sin(x * 2.4 + p1) * Math.cos(y * 2.2 + p2) * Math.sin(z * 2.5 + p3);
+      const h2 = Math.sin((x + y) * 3.7 + p2) * Math.cos((y - z) * 3.4 + p1) * 0.45;
+      const h3 = Math.cos(x * 5.1 - z * 4.8 + p3) * 0.22;
+      const scale = 1 + amplitude * (h1 + h2 + h3);
+      pos.setXYZ(i, x * scale, y * scale * sy, z * scale);
+    }
+    pos.needsUpdate = true;
+    geom.computeVertexNormals();
+    return geom;
+  }
+  function createSoftGlowTexture(THREE) {
+    const canvas = document.createElement("canvas");
+    canvas.width = 64;
+    canvas.height = 64;
+    const ctx = canvas.getContext("2d");
+    if (ctx) {
+      const grad = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
+      grad.addColorStop(0, "rgba(255,255,255,0.95)");
+      grad.addColorStop(0.35, "rgba(180,245,240,0.45)");
+      grad.addColorStop(1, "rgba(120,210,220,0.0)");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 64, 64);
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.needsUpdate = true;
+    return tex;
+  }
+  function createBiologicalMembraneMaterial(THREE, pal, phase, dark) {
+    const vertexShader = [
+      "uniform float uTime;",
+      "uniform float uPhase;",
+      "uniform float uBreath;",
+      "varying vec3 vNormalView;",
+      "varying vec3 vViewPos;",
+      "varying vec3 vLocalPos;",
+      "void main() {",
+      "    vLocalPos = position;",
+      "    float pulse = sin(uTime * 1.15 + uPhase + position.y * 2.5 + position.x * 1.8) * 0.022 * uBreath;",
+      "    vec3 displaced = position + normal * pulse;",
+      "    vec4 mvPos = modelViewMatrix * vec4(displaced, 1.0);",
+      "    vViewPos = -mvPos.xyz;",
+      "    vNormalView = normalize(normalMatrix * normal);",
+      "    gl_Position = projectionMatrix * mvPos;",
+      "}"
+    ].join("\n");
+    const fragmentShader = [
+      "uniform vec3 uCoreColor;",
+      "uniform vec3 uMembraneColor;",
+      "uniform vec3 uRimColor;",
+      "uniform vec3 uExciteColor;",
+      "uniform vec3 uWaitColor;",
+      "uniform float uTime;",
+      "uniform float uPhase;",
+      "uniform float uSelected;",
+      "uniform float uHovered;",
+      "uniform float uExcite;",
+      "uniform float uWait;",
+      "uniform float uDim;",
+      "uniform float uDark;",
+      "varying vec3 vNormalView;",
+      "varying vec3 vViewPos;",
+      "varying vec3 vLocalPos;",
+      "void main() {",
+      "    vec3 N = normalize(vNormalView);",
+      "    vec3 V = normalize(vViewPos);",
+      "    float ndv = clamp(abs(dot(N, V)), 0.0, 1.0);",
+      "    float fresnel = pow(1.0 - ndv, 2.15);",
+      "    float innerGlow = pow(ndv, 1.45);",
+      "    // Subtle cellular membrane veil / biological micro-vein modulation",
+      "    float veinA = sin(vLocalPos.x * 6.5 + vLocalPos.y * 4.2 + uPhase) * cos(vLocalPos.z * 5.8 - uPhase * 0.6);",
+      "    float veinB = sin(vLocalPos.y * 9.0 - vLocalPos.z * 7.2 + uTime * 0.35);",
+      "    float vein = smoothstep(0.32, 0.92, abs(veinA * 0.65 + veinB * 0.35));",
+      "    vec3 baseCol = mix(uCoreColor, uMembraneColor, 0.42 + fresnel * 0.58);",
+      "    baseCol = mix(baseCol, uRimColor, fresnel * 0.72 + vein * 0.16);",
+      "    // Bioluminescent excitation during execution replay",
+      "    float wave = 0.5 + 0.5 * sin(vLocalPos.y * 5.5 - uTime * 4.2 + uPhase);",
+      "    baseCol = mix(baseCol, uExciteColor, clamp(uExcite * (0.58 + 0.32 * fresnel + 0.18 * wave), 0.0, 0.95));",
+      "    // Calm translucent stasis halo for explicit markview.wait intervals",
+      "    baseCol = mix(baseCol, uWaitColor, clamp(uWait * (0.42 + 0.38 * fresnel), 0.0, 0.8));",
+      "    // Hover and selection rim luminescence",
+      "    baseCol += uRimColor * (uHovered * 0.22 + uSelected * fresnel * 0.35);",
+      "    // Translucent cytoplasm interior; fades clear when selected so nested cells shine",
+      "    float restAlpha = mix(0.24, 0.34, uDark) + fresnel * 0.52 + vein * 0.06;",
+      "    float selAlpha = 0.055 + fresnel * 0.48;",
+      "    float alpha = mix(restAlpha, selAlpha, uSelected);",
+      "    alpha += uHovered * 0.12 + uExcite * (0.18 + 0.14 * fresnel) + uWait * 0.12;",
+      "    alpha *= mix(1.0, 0.26, uDim);",
+      "    alpha = clamp(alpha, 0.04, 0.92);",
+      "    gl_FragColor = vec4(baseCol, alpha);",
+      "}"
+    ].join("\n");
+    return new THREE.ShaderMaterial({
+      uniforms: {
+        uCoreColor: { value: new THREE.Color(pal.core) },
+        uMembraneColor: { value: new THREE.Color(pal.membrane) },
+        uRimColor: { value: new THREE.Color(pal.rim) },
+        uExciteColor: { value: new THREE.Color(dark ? "#4ef7e2" : "#0b9b8a") },
+        uWaitColor: { value: new THREE.Color(dark ? "#f5b856" : "#c27b14") },
+        uTime: { value: 0 },
+        uPhase: { value: phase },
+        uBreath: { value: 1 },
+        uSelected: { value: 0 },
+        uHovered: { value: 0 },
+        uExcite: { value: 0 },
+        uWait: { value: 0 },
+        uDim: { value: 0 },
+        uDark: { value: dark ? 1 : 0 }
+      },
+      vertexShader,
+      fragmentShader,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.FrontSide
+    });
+  }
+  function buildOrganicCurve(THREE, a, b, seedKey, bowScale) {
+    const p0 = new THREE.Vector3(a.x, a.y, a.z);
+    const p3 = new THREE.Vector3(b.x, b.y, b.z);
+    const delta = new THREE.Vector3().subVectors(p3, p0);
+    const len = delta.length();
+    if (len < 1e-3) {
+      const loopR = Math.max(0.85, bowScale || 1.2);
+      return new THREE.CatmullRomCurve3([
+        p0.clone(),
+        p0.clone().add(new THREE.Vector3(loopR * 0.75, loopR * 0.85, loopR * 0.35)),
+        p0.clone().add(new THREE.Vector3(-loopR * 0.65, loopR * 0.95, -loopR * 0.4)),
+        p0.clone().add(new THREE.Vector3(0.05, 0.05, 0.05))
+      ]);
+    }
+    const dir = delta.clone().normalize();
+    const refUp = Math.abs(dir.y) > 0.88 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
+    const ortho1 = new THREE.Vector3().crossVectors(dir, refUp).normalize();
+    const ortho2 = new THREE.Vector3().crossVectors(dir, ortho1).normalize();
+    const angle = M.hashUnit(seedKey, 19) * Math.PI * 2;
+    const twist = (M.hashUnit(seedKey, 23) - 0.5) * 1.1;
+    const bend = Math.min(8.5, Math.max(0.7, len * (bowScale || 0.22)));
+    const n1 = ortho1.clone().multiplyScalar(Math.cos(angle)).add(ortho2.clone().multiplyScalar(Math.sin(angle)));
+    const n2 = ortho1.clone().multiplyScalar(Math.cos(angle + twist)).add(ortho2.clone().multiplyScalar(Math.sin(angle + twist)));
+    const c1 = p0.clone().lerp(p3, 0.32).addScaledVector(n1, bend);
+    const c2 = p0.clone().lerp(p3, 0.68).addScaledVector(n2, bend * 0.82);
+    return new THREE.CatmullRomCurve3([p0, c1, c2, p3]);
+  }
+  function buildDashedCapillary(THREE, curve, colorHex, opacity) {
+    const samples = 28;
+    const pts = curve.getPoints(samples);
+    const positions = [];
+    for (let i = 0; i < pts.length - 1; i += 2) {
+      const pA = pts[i];
+      const pB = pts[i + 1];
+      positions.push(pA.x, pA.y, pA.z, pB.x, pB.y, pB.z);
+    }
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    const mat = new THREE.LineBasicMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity
+    });
+    return new THREE.LineSegments(geom, mat);
+  }
+  function createCanvasFallback(host, callbacks) {
+    const canvas = document.createElement("canvas");
+    canvas.className = "organism-fallback-canvas";
+    canvas.setAttribute("aria-label", "Code Organism biological projection");
+    host.appendChild(canvas);
+    let model = null;
+    let layout = null;
+    let idx = null;
+    let playback = null;
+    let comparison = null;
+    let selection = null;
+    let labelsVisible = true;
+    let disposed = false;
+    let hitTargets = [];
+    function draw() {
+      if (disposed) return;
+      const rect = host.getBoundingClientRect();
+      const w = Math.max(200, Math.round(rect.width || 640));
+      const h = Math.max(160, Math.round(rect.height || 420));
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+        canvas.width = Math.round(w * dpr);
+        canvas.height = Math.round(h * dpr);
+        canvas.style.width = w + "px";
+        canvas.style.height = h + "px";
+      }
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      const dark = isDarkTheme();
+      ctx.fillStyle = dark ? "#07111a" : "#eef5f7";
+      ctx.fillRect(0, 0, w, h);
+      hitTargets = [];
+      if (!model || !(model.modules || []).length) {
+        ctx.fillStyle = dark ? "rgba(180,220,230,0.65)" : "rgba(20,55,68,0.65)";
+        ctx.font = "13px -apple-system, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("No organism loaded", w / 2, h / 2);
+        ctx.restore();
+        return;
+      }
+      const bounds = M.computeBounds(model, layout, idx);
+      const span = Math.max(10, bounds.radius * 2.4);
+      const scale = Math.min(w, h) / span;
+      const proj = function(p) {
+        return {
+          x: w / 2 + (p.x - bounds.center.x) * scale,
+          y: h / 2 - (p.y - bounds.center.y) * scale
+        };
+      };
+      (model.moduleVessels || []).forEach(function(v) {
+        const sm = idx.modulesById.get(v.sourceModuleId);
+        const tm = idx.modulesById.get(v.targetModuleId);
+        if (!sm || !tm) return;
+        const a = proj(M.resolveNodeTransform(sm, "module", model, layout, idx).position);
+        const b = proj(M.resolveNodeTransform(tm, "module", model, layout, idx).position);
+        ctx.beginPath();
+        if (v.confidence === "inferred") ctx.setLineDash([5, 5]);
+        else ctx.setLineDash([]);
+        ctx.strokeStyle = v.confidence === "inferred" ? dark ? "rgba(130,200,230,0.45)" : "rgba(40,110,140,0.45)" : dark ? "rgba(65,220,200,0.58)" : "rgba(15,135,125,0.55)";
+        ctx.lineWidth = Math.max(1.2, M.vesselRadius(v.distinctLineCount) * 8);
+        const mx = (a.x + b.x) / 2 + (b.y - a.y) * 0.14;
+        const my = (a.y + b.y) / 2 - (b.x - a.x) * 0.14;
+        ctx.moveTo(a.x, a.y);
+        ctx.quadraticCurveTo(mx, my, b.x, b.y);
+        ctx.stroke();
+      });
+      ctx.setLineDash([]);
+      (model.modules || []).forEach(function(mod) {
+        const tf = M.resolveNodeTransform(mod, "module", model, layout, idx);
+        const pt = proj(tf.position);
+        const r = Math.max(12, tf.radius * scale);
+        const pal = M.languagePalette(mod.primaryLanguage, dark);
+        const isSel = selection && selection.kind === "module" && selection.id === mod.id;
+        const grad = ctx.createRadialGradient(pt.x - r * 0.25, pt.y - r * 0.25, r * 0.12, pt.x, pt.y, r);
+        grad.addColorStop(0, pal.core);
+        grad.addColorStop(0.78, pal.membrane);
+        grad.addColorStop(1, pal.rim);
+        ctx.globalAlpha = isSel ? 0.35 : 0.78;
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 0.95;
+        ctx.strokeStyle = pal.rim;
+        ctx.lineWidth = isSel ? 2.5 : 1.2;
+        ctx.stroke();
+        hitTargets.push({ x: pt.x, y: pt.y, r, hit: { kind: "module", id: mod.id, item: mod } });
+        if (labelsVisible) {
+          ctx.fillStyle = dark ? "#e4f7f5" : "#0f2d38";
+          ctx.font = "11px -apple-system, sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillText(mod.name, pt.x, pt.y + r + 13);
+        }
+      });
+      const activePulses = comparison ? (comparison.runA.activePulses || []).concat(comparison.runB.activePulses || []) : playback ? playback.activePulses : [];
+      activePulses.forEach(function(pulse) {
+        const pt = M.resolveTargetPoint(pulse.target, model, layout, idx);
+        if (!pt) return;
+        const p2 = proj(pt.position);
+        ctx.fillStyle = "#5df7e4";
+        ctx.beginPath();
+        ctx.arc(p2.x, p2.y, 5, 0, Math.PI * 2);
+        ctx.fill();
+      });
+      ctx.restore();
+    }
+    canvas.addEventListener("click", function(ev) {
+      const rect = canvas.getBoundingClientRect();
+      const x = ev.clientX - rect.left;
+      const y = ev.clientY - rect.top;
+      for (let i = hitTargets.length - 1; i >= 0; i--) {
+        const t = hitTargets[i];
+        const dx = x - t.x;
+        const dy = y - t.y;
+        if (dx * dx + dy * dy <= t.r * t.r) {
+          if (callbacks.onSelect) callbacks.onSelect(t.hit);
+          return;
+        }
+      }
+      if (callbacks.onSelect) callbacks.onSelect(null);
+    });
+    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(function() {
+      draw();
+    }) : null;
+    if (ro) ro.observe(host);
+    return {
+      setData: function(nextModel, nextLayout) {
+        model = nextModel;
+        layout = nextLayout;
+        idx = M.indexModel(model);
+        draw();
+      },
+      setSelection: function(sel) {
+        selection = sel;
+        draw();
+      },
+      setPlaybackState: function(pb, cmp) {
+        playback = pb;
+        comparison = cmp;
+        draw();
+      },
+      setLabelsVisible: function(vis) {
+        labelsVisible = Boolean(vis);
+        draw();
+      },
+      setCamera: function() {
+      },
+      fitCamera: function() {
+        draw();
+      },
+      setTheme: function() {
+        draw();
+      },
+      pause: function() {
+      },
+      resume: function() {
+        draw();
+      },
+      resize: function() {
+        draw();
+      },
+      getStats: function() {
+        return {
+          webglAvailable: false,
+          drawCalls: 0,
+          fps: 60,
+          visibleModules: model ? (model.modules || []).length : 0,
+          visibleFiles: model ? (model.files || []).length : 0,
+          visibleFunctions: model ? (model.functions || []).length : 0
+        };
+      },
+      dispose: function() {
+        disposed = true;
+        if (ro) ro.disconnect();
+        if (canvas.parentElement) canvas.parentElement.removeChild(canvas);
+      }
+    };
+  }
+  function createScene(host, callbacks) {
+    const THREE = window["MVThree"];
+    if (!THREE) return createCanvasFallback(host, callbacks);
+    let renderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: "high-performance" });
+    } catch (err) {
+      return createCanvasFallback(host, callbacks);
+    }
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.outputColorSpace = THREE.SRGBColorSpace || void 0;
+    renderer.domElement.className = "organism-webgl-canvas";
+    renderer.domElement.setAttribute("aria-label", "Interactive 3D Code Organism view");
+    host.appendChild(renderer.domElement);
+    const labelLayer = document.createElement("div");
+    labelLayer.className = "organism-labels-layer";
+    labelLayer.setAttribute("aria-hidden", "true");
+    host.appendChild(labelLayer);
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(45, 1, 0.2, 2400);
+    camera.position.set(0, 20, 52);
+    const controls = new THREE.OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.08;
+    controls.minDistance = 2.2;
+    controls.maxDistance = 600;
+    controls.rotateSpeed = 0.72;
+    controls.zoomSpeed = 0.95;
+    const hemiLight = new THREE.HemisphereLight(12514798, 1058102, 1.15);
+    const keyLight = new THREE.DirectionalLight(16773596, 1.25);
+    keyLight.position.set(32, 48, 36);
+    const rimLight = new THREE.DirectionalLight(5432796, 0.85);
+    rimLight.position.set(-42, -18, -34);
+    scene.add(hemiLight, keyLight, rimLight);
+    const worldGroup = new THREE.Group();
+    const organGroup = new THREE.Group();
+    const vesselGroup = new THREE.Group();
+    const fileVesselGroup = new THREE.Group();
+    const overlayGroup = new THREE.Group();
+    worldGroup.add(vesselGroup, fileVesselGroup, organGroup, overlayGroup);
+    scene.add(worldGroup);
+    const sharedCellGeom = createOrganicGeometry(THREE, 17, 2, 0.11, 1.24);
+    const sharedOrganelleGeom = createOrganicGeometry(THREE, 41, 1, 0.09, 1.14);
+    const sharedPortGeom = new THREE.TorusGeometry(0.28, 0.09, 10, 18);
+    const sharedSphereGeom = new THREE.SphereGeometry(0.32, 14, 12);
+    const sharedDiamondGeom = new THREE.OctahedronGeometry(0.38, 0);
+    const sharedRippleGeom = new THREE.TorusGeometry(0.65, 0.045, 8, 28);
+    const sharedStasisGeom = new THREE.TorusGeometry(0.75, 0.075, 10, 30);
+    const sharedErrorGeom = createOrganicGeometry(THREE, 99, 1, 0.24, 1);
+    const sharedBeaconGeom = new THREE.ConeGeometry(0.28, 1.4, 6);
+    const cellMaterial = new THREE.MeshPhongMaterial({
+      color: 16777215,
+      emissive: 731696,
+      shininess: 48,
+      transparent: true,
+      opacity: 0.86
+    });
+    const organelleMaterial = new THREE.MeshPhongMaterial({
+      color: 16777215,
+      emissive: 1919570,
+      shininess: 68,
+      transparent: true,
+      opacity: 0.94
+    });
+    const portMaterial = new THREE.MeshPhongMaterial({
+      color: 6488040,
+      emissive: 2536869,
+      shininess: 72,
+      transparent: true,
+      opacity: 0.94
+    });
+    const MAX_FILES = 1500;
+    const MAX_FUNCTIONS = 2800;
+    const MAX_PORTS = 600;
+    const fileInstanced = new THREE.InstancedMesh(sharedCellGeom, cellMaterial, MAX_FILES);
+    fileInstanced.setColorAt(0, new THREE.Color(16777215));
+    fileInstanced.count = 0;
+    fileInstanced.frustumCulled = false;
+    fileInstanced.renderOrder = 1;
+    const fnInstanced = new THREE.InstancedMesh(sharedOrganelleGeom, organelleMaterial, MAX_FUNCTIONS);
+    fnInstanced.setColorAt(0, new THREE.Color(16777215));
+    fnInstanced.count = 0;
+    fnInstanced.frustumCulled = false;
+    fnInstanced.renderOrder = 2;
+    const portInstanced = new THREE.InstancedMesh(sharedPortGeom, portMaterial, MAX_PORTS);
+    portInstanced.setColorAt(0, new THREE.Color(6488040));
+    portInstanced.count = 0;
+    portInstanced.frustumCulled = false;
+    portInstanced.renderOrder = 4;
+    worldGroup.add(fileInstanced, fnInstanced, portInstanced);
+    const glowTexture = createSoftGlowTexture(THREE);
+    const dustCount = 260;
+    const dustPos = new Float32Array(dustCount * 3);
+    for (let i = 0; i < dustCount; i++) {
+      dustPos[i * 3] = (M.hashUnit("dust", i * 3) - 0.5) * 160;
+      dustPos[i * 3 + 1] = (M.hashUnit("dust", i * 3 + 1) - 0.5) * 110;
+      dustPos[i * 3 + 2] = (M.hashUnit("dust", i * 3 + 2) - 0.5) * 160;
+    }
+    const dustGeom = new THREE.BufferGeometry();
+    dustGeom.setAttribute("position", new THREE.BufferAttribute(dustPos, 3));
+    const dustMat = new THREE.PointsMaterial({
+      size: 1.3,
+      map: glowTexture,
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      color: 7139040
+    });
+    const dustPoints = new THREE.Points(dustGeom, dustMat);
+    scene.add(dustPoints);
+    let model = null;
+    let layout = null;
+    let idx = null;
+    let selection = null;
+    let playbackState = null;
+    let comparisonState = null;
+    let labelsVisible = true;
+    let hoveredHitKey = "";
+    let paused = false;
+    let disposed = false;
+    let rafId = 0;
+    let suppressCameraNotify = false;
+    let lastFrameMs = performance.now();
+    let fpsSmooth = 60;
+    let lastLodCheckMs = 0;
+    let lastLodSignature = "";
+    let activeFileList = (
+      /** @type {any[]} */
+      []
+    );
+    let activeFnList = (
+      /** @type {any[]} */
+      []
+    );
+    let activePortList = (
+      /** @type {any[]} */
+      []
+    );
+    const organMeshes = /* @__PURE__ */ new Map();
+    const vesselObjects = /* @__PURE__ */ new Map();
+    const fileVesselObjects = /* @__PURE__ */ new Map();
+    const overlayPickables = [];
+    const labelPool = [];
+    const dummy = new THREE.Object3D();
+    const tmpColor = new THREE.Color();
+    const tmpVec = new THREE.Vector3();
+    const raycaster = new THREE.Raycaster();
+    const pointerNdc = new THREE.Vector2();
+    let pointerDownPos = { x: 0, y: 0 };
+    function applyTheme2() {
+      const dark = isDarkTheme();
+      scene.fog = new THREE.FogExp2(dark ? 397336 : 15332085, dark ? 36e-4 : 24e-4);
+      hemiLight.color.setHex(dark ? 12514798 : 16777215);
+      hemiLight.groundColor.setHex(dark ? 795187 : 11915739);
+      hemiLight.intensity = dark ? 1.15 : 1.35;
+      dustMat.color.setHex(dark ? 7139040 : 2525590);
+      dustMat.opacity = dark ? 0.34 : 0.22;
+      dustMat.blending = dark ? THREE.AdditiveBlending : THREE.NormalBlending;
+      cellMaterial.emissive.setHex(dark ? 863027 : 2244424);
+      organelleMaterial.emissive.setHex(dark ? 1723735 : 2381408);
+      organMeshes.forEach(function(entry) {
+        const pal = M.languagePalette(entry.mod.primaryLanguage, dark);
+        entry.basePal = pal;
+        entry.mat.uniforms.uCoreColor.value.set(pal.core);
+        entry.mat.uniforms.uMembraneColor.value.set(pal.membrane);
+        entry.mat.uniforms.uRimColor.value.set(pal.rim);
+        entry.mat.uniforms.uExciteColor.value.set(dark ? "#4ef7e2" : "#0b9b8a");
+        entry.mat.uniforms.uWaitColor.value.set(dark ? "#f5b856" : "#c27b14");
+        entry.mat.uniforms.uDark.value = dark ? 1 : 0;
+      });
+      refreshVesselTheme();
+      rebuildOverlay();
+    }
+    function refreshVesselTheme() {
+      const dark = isDarkTheme();
+      vesselObjects.forEach(function(entry) {
+        if (entry.isInferred) {
+          entry.obj.material.color.setHex(dark ? 9032434 : 3505054);
+        } else {
+          entry.obj.material.color.setHex(dark ? 3788738 : 1214333);
+          if (entry.obj.material.emissive) entry.obj.material.emissive.setHex(dark ? 872268 : 604726);
+        }
+      });
+    }
+    function clearGroup(group, keepSharedGeom) {
+      while (group.children.length > 0) {
+        const child = group.children[0];
+        group.remove(child);
+        if (!keepSharedGeom && child.geometry && child.geometry !== sharedSphereGeom && child.geometry !== sharedDiamondGeom && child.geometry !== sharedRippleGeom && child.geometry !== sharedStasisGeom && child.geometry !== sharedErrorGeom && child.geometry !== sharedBeaconGeom) {
+          child.geometry.dispose();
+        }
+        if (child.material) {
+          if (Array.isArray(child.material)) child.material.forEach(function(m) {
+            m.dispose();
+          });
+          else child.material.dispose();
+        }
+      }
+    }
+    function rebuildOrganismMeshes() {
+      clearGroup(organGroup, false);
+      clearGroup(vesselGroup, false);
+      clearGroup(fileVesselGroup, false);
+      organMeshes.clear();
+      vesselObjects.clear();
+      fileVesselObjects.clear();
+      activeFileList = [];
+      activeFnList = [];
+      activePortList = [];
+      fileInstanced.count = 0;
+      fnInstanced.count = 0;
+      portInstanced.count = 0;
+      lastLodSignature = "";
+      if (!model) return;
+      const dark = isDarkTheme();
+      const portEntries = [];
+      (model.modules || []).forEach(function(mod) {
+        const tf = M.resolveNodeTransform(mod, "module", model, layout, idx);
+        const seed = M.hashString(mod.id);
+        const geom = createOrganicGeometry(THREE, seed, 3, 0.088, 1);
+        const pal = M.languagePalette(mod.primaryLanguage, dark);
+        const mat = createBiologicalMembraneMaterial(THREE, pal, seed % 628 * 0.01, dark);
+        const mesh = new THREE.Mesh(geom, mat);
+        mesh.position.set(tf.position.x, tf.position.y, tf.position.z);
+        mesh.scale.setScalar(tf.radius);
+        mesh.renderOrder = 3;
+        mesh.userData = { hitKind: "module", id: mod.id, item: mod };
+        organGroup.add(mesh);
+        organMeshes.set(mod.id, { mesh, mat, mod, tf, basePal: pal });
+        (mod.entryPoints || []).forEach(function(ep, epIdx) {
+          const ang = M.hashUnit(ep.id, 31) * Math.PI * 2;
+          const elev = (M.hashUnit(ep.id, 37) - 0.5) * 1.1;
+          const nx = Math.cos(elev) * Math.cos(ang);
+          const ny = Math.sin(elev);
+          const nz = Math.cos(elev) * Math.sin(ang);
+          const dist = tf.radius * 1.03;
+          portEntries.push({
+            ep,
+            mod,
+            x: tf.position.x + nx * dist,
+            y: tf.position.y + ny * dist,
+            z: tf.position.z + nz * dist,
+            nx,
+            ny,
+            nz,
+            scale: Math.max(0.7, Math.min(1.5, tf.radius * 0.22)),
+            idx: epIdx
+          });
+        });
+      });
+      const portCount = Math.min(MAX_PORTS, portEntries.length);
+      activePortList = portEntries.slice(0, portCount);
+      const upVec = new THREE.Vector3(0, 0, 1);
+      const normVec = new THREE.Vector3();
+      for (let i = 0; i < portCount; i++) {
+        const pe = activePortList[i];
+        dummy.position.set(pe.x, pe.y, pe.z);
+        normVec.set(pe.nx, pe.ny, pe.nz).normalize();
+        dummy.quaternion.setFromUnitVectors(upVec, normVec);
+        dummy.scale.setScalar(pe.scale);
+        dummy.updateMatrix();
+        portInstanced.setMatrixAt(i, dummy.matrix);
+        tmpColor.set(pe.ep.kind === "main" ? "#5efce8" : "#7ae8ff");
+        portInstanced.setColorAt(i, tmpColor);
+      }
+      portInstanced.count = portCount;
+      portInstanced.instanceMatrix.needsUpdate = true;
+      if (portInstanced.instanceColor) portInstanced.instanceColor.needsUpdate = true;
+      (model.moduleVessels || []).forEach(function(vessel) {
+        const srcMod = idx.modulesById.get(vessel.sourceModuleId);
+        const dstMod = idx.modulesById.get(vessel.targetModuleId);
+        if (!srcMod || !dstMod) return;
+        const tfA = M.resolveNodeTransform(srcMod, "module", model, layout, idx);
+        const tfB = M.resolveNodeTransform(dstMod, "module", model, layout, idx);
+        const curve = buildOrganicCurve(THREE, tfA.position, tfB.position, vessel.id, 0.22);
+        const isInferred = vessel.confidence === "inferred";
+        let obj;
+        if (isInferred) {
+          obj = buildDashedCapillary(THREE, curve, dark ? 9032434 : 3505054, 0.62);
+        } else {
+          const rad = M.vesselRadius(vessel.distinctLineCount);
+          const tubeGeom = new THREE.TubeGeometry(curve, 20, rad, 8, false);
+          const tubeMat = new THREE.MeshPhongMaterial({
+            color: dark ? 3788738 : 1214333,
+            emissive: dark ? 872268 : 604726,
+            shininess: 52,
+            transparent: true,
+            opacity: 0.64,
+            depthWrite: false
+          });
+          obj = new THREE.Mesh(tubeGeom, tubeMat);
+        }
+        obj.userData = { hitKind: "vessel", id: vessel.id, item: vessel };
+        vesselGroup.add(obj);
+        vesselObjects.set(vessel.id, { obj, vessel, curve, isInferred });
+      });
+      updateLOD(true);
+    }
+    function getSelectedModuleId() {
+      if (!selection) return null;
+      if (selection.kind === "module") return selection.id;
+      if (selection.kind === "file" && selection.item) return selection.item.moduleId;
+      if (selection.kind === "function" && selection.item) return selection.item.moduleId;
+      if (selection.kind === "entryPoint" && selection.item) return selection.item.moduleId;
+      if ((selection.kind === "span" || selection.kind === "error" || selection.kind === "divergence") && selection.item) {
+        const res = selection.item.resolution || selection.item.target;
+        if (res && res.moduleId) return res.moduleId;
+      }
+      return null;
+    }
+    function getActiveHighlightModuleIds() {
+      const set = /* @__PURE__ */ new Set();
+      const collect = function(pb) {
+        if (!pb || !pb.targetHighlights) return;
+        Object.keys(pb.targetHighlights).forEach(function(k) {
+          const h = pb.targetHighlights[k];
+          if (h && h.moduleId && (h.excite > 0.1 || h.wait > 0.1 || h.hasError)) {
+            set.add(h.moduleId);
+          }
+        });
+      };
+      if (comparisonState) {
+        collect(comparisonState.runA);
+        collect(comparisonState.runB);
+      } else if (playbackState) {
+        collect(playbackState);
+      }
+      return set.size ? set : null;
+    }
+    function updateLOD(force) {
+      if (!model || !idx) return;
+      const now = performance.now();
+      if (!force && now - lastLodCheckMs < 140) return;
+      lastLodCheckMs = now;
+      const selModId = getSelectedModuleId();
+      const activeMods = getActiveHighlightModuleIds();
+      const lod = M.computeLOD(
+        { x: camera.position.x, y: camera.position.y, z: camera.position.z },
+        model,
+        layout,
+        selModId,
+        { maxFileCells: MAX_FILES, maxFunctionCells: MAX_FUNCTIONS, maxFileVessels: 320, activeModuleIds: activeMods }
+      );
+      const sig = selModId + "|" + lod.showFileIds.size + "|" + lod.showFunctionIds.size + "|" + lod.showFileDepIds.size + "|" + Array.from(lod.showFileIds).slice(0, 8).join(",");
+      if (!force && sig === lastLodSignature) return;
+      lastLodSignature = sig;
+      const dark = isDarkTheme();
+      const nextFiles = [];
+      (model.files || []).forEach(function(file) {
+        if (lod.showFileIds.has(file.id) && nextFiles.length < MAX_FILES) {
+          nextFiles.push(file);
+        }
+      });
+      activeFileList = nextFiles;
+      for (let i = 0; i < nextFiles.length; i++) {
+        const file = nextFiles[i];
+        const tf = M.resolveNodeTransform(file, "file", model, layout, idx);
+        const seed = M.hashString(file.id);
+        dummy.position.set(tf.position.x, tf.position.y, tf.position.z);
+        dummy.rotation.set(seed % 100 * 0.06, (seed >>> 5) % 100 * 0.06, 0);
+        dummy.scale.setScalar(tf.radius);
+        dummy.updateMatrix();
+        fileInstanced.setMatrixAt(i, dummy.matrix);
+        const pal = M.languagePalette(file.language, dark);
+        tmpColor.set(pal.membrane);
+        fileInstanced.setColorAt(i, tmpColor);
+      }
+      fileInstanced.count = nextFiles.length;
+      fileInstanced.instanceMatrix.needsUpdate = true;
+      if (fileInstanced.instanceColor) fileInstanced.instanceColor.needsUpdate = true;
+      const nextFns = [];
+      (model.functions || []).forEach(function(fn) {
+        if (lod.showFunctionIds.has(fn.id) && nextFns.length < MAX_FUNCTIONS) {
+          nextFns.push(fn);
+        }
+      });
+      activeFnList = nextFns;
+      for (let j = 0; j < nextFns.length; j++) {
+        const fn = nextFns[j];
+        const tfFn = M.resolveNodeTransform(fn, "function", model, layout, idx);
+        dummy.position.set(tfFn.position.x, tfFn.position.y, tfFn.position.z);
+        dummy.rotation.set(0, M.hashString(fn.enclosingType || fn.id) % 314 * 0.02, 0);
+        dummy.scale.setScalar(tfFn.radius);
+        dummy.updateMatrix();
+        fnInstanced.setMatrixAt(j, dummy.matrix);
+        const palFn = M.languagePalette(fn.language, dark);
+        tmpColor.set(fn.isEntryPoint ? "#78ffea" : palFn.rim);
+        fnInstanced.setColorAt(j, tmpColor);
+      }
+      fnInstanced.count = nextFns.length;
+      fnInstanced.instanceMatrix.needsUpdate = true;
+      if (fnInstanced.instanceColor) fnInstanced.instanceColor.needsUpdate = true;
+      clearGroup(fileVesselGroup, false);
+      fileVesselObjects.clear();
+      (model.fileDependencies || []).forEach(function(dep) {
+        if (!lod.showFileDepIds.has(dep.id)) return;
+        const srcF = idx.filesById.get(dep.sourceFileId);
+        const dstF = idx.filesById.get(dep.targetFileId);
+        if (!srcF || !dstF) return;
+        const tfA = M.resolveNodeTransform(srcF, "file", model, layout, idx);
+        const tfB = M.resolveNodeTransform(dstF, "file", model, layout, idx);
+        const curve = buildOrganicCurve(THREE, tfA.position, tfB.position, dep.id, 0.25);
+        const isInf = dep.confidence === "inferred";
+        let obj;
+        if (isInf) {
+          obj = buildDashedCapillary(THREE, curve, dark ? 10281727 : 2520473, 0.72);
+        } else {
+          const g = new THREE.TubeGeometry(curve, 14, 0.048, 6, false);
+          const m = new THREE.MeshPhongMaterial({
+            color: dark ? 6484704 : 887422,
+            emissive: dark ? 1203799 : 473910,
+            transparent: true,
+            opacity: 0.78,
+            depthWrite: false
+          });
+          obj = new THREE.Mesh(g, m);
+        }
+        obj.userData = { hitKind: "fileDependency", id: dep.id, item: dep };
+        fileVesselGroup.add(obj);
+        fileVesselObjects.set(dep.id, { obj, dep, curve, isInferred: isInf });
+      });
+      vesselObjects.forEach(function(entry) {
+        const touchesSel = selModId && (entry.vessel.sourceModuleId === selModId || entry.vessel.targetModuleId === selModId);
+        const isSelVessel = selection && selection.kind === "vessel" && selection.id === entry.vessel.id;
+        if (isSelVessel) {
+          entry.obj.material.opacity = 0.96;
+        } else if (touchesSel && fileVesselObjects.size > 0) {
+          entry.obj.material.opacity = entry.isInferred ? 0.22 : 0.2;
+        } else {
+          entry.obj.material.opacity = entry.isInferred ? 0.58 : 0.62;
+        }
+      });
+    }
+    function rebuildOverlay() {
+      clearGroup(overlayGroup, true);
+      overlayPickables.length = 0;
+      overlayGroup.renderOrder = 5;
+      if (!model || !idx) return;
+      const dark = isDarkTheme();
+      const enc = M.COMPARISON_ENCODING;
+      const colorRunA = dark ? enc.runA.colorDark : enc.runA.colorLight;
+      const colorRunB = dark ? enc.runB.colorDark : enc.runB.colorLight;
+      const colorShared = dark ? enc.shared.colorDark : enc.shared.colorLight;
+      const colorDiv = dark ? enc.divergence.colorDark : enc.divergence.colorLight;
+      const colorWait = dark ? "#f5b856" : "#c27b14";
+      const colorErr = dark ? "#ff4d6d" : "#c4183c";
+      function addPulseVisual(pulse, lane) {
+        const dstPt = M.resolveTargetPoint(pulse.target, model, layout, idx);
+        if (!dstPt) return;
+        const srcPt = M.resolveTargetPoint(pulse.sourceTarget, model, layout, idx) || dstPt;
+        const colorHex = lane === "B" ? colorRunB : colorRunA;
+        const isDashed = lane === "B";
+        const curve = buildOrganicCurve(THREE, srcPt.position, dstPt.position, pulse.id + ":" + lane, 0.28);
+        if (isDashed) {
+          const dashed = buildDashedCapillary(THREE, curve, new THREE.Color(colorHex).getHex(), 0.92);
+          overlayGroup.add(dashed);
+        } else {
+          const strandGeom = new THREE.TubeGeometry(curve, 18, pulse.kind === "message" ? 0.08 : 0.065, 6, false);
+          const strandMat = new THREE.MeshBasicMaterial({
+            color: colorHex,
+            transparent: true,
+            opacity: 0.78
+          });
+          overlayGroup.add(new THREE.Mesh(strandGeom, strandMat));
+        }
+        const tPos = curve.getPoint(Math.max(0, Math.min(1, pulse.progress || 0)));
+        const geom = lane === "B" ? sharedDiamondGeom : sharedSphereGeom;
+        const mat = new THREE.MeshBasicMaterial({ color: colorHex });
+        const vesicle = new THREE.Mesh(geom, mat);
+        vesicle.position.copy(tPos);
+        const pulseScale = pulse.isRetry ? 1.35 : 1.05;
+        vesicle.scale.setScalar(pulseScale);
+        vesicle.userData = { hitKind: "span", id: pulse.spanKey, side: lane, item: pulse };
+        overlayGroup.add(vesicle);
+        overlayPickables.push(vesicle);
+        if (pulse.isRetry) {
+          for (let rIdx = 0; rIdx < 2; rIdx++) {
+            const ringPhase = ((pulse.progress || 0) + rIdx * 0.45) % 1;
+            const rippleMat = new THREE.MeshBasicMaterial({
+              color: colorHex,
+              transparent: true,
+              opacity: Math.max(0.12, (1 - ringPhase) * 0.85),
+              side: THREE.DoubleSide
+            });
+            const ripple = new THREE.Mesh(sharedRippleGeom, rippleMat);
+            ripple.position.set(dstPt.position.x, dstPt.position.y, dstPt.position.z);
+            ripple.scale.setScalar(Math.max(0.6, dstPt.radius * (1.05 + ringPhase * 1.45)));
+            ripple.rotation.x = Math.PI * 0.5 + rIdx * 0.55;
+            overlayGroup.add(ripple);
+          }
+        }
+      }
+      function addWaitStasis(waitEntry, lane) {
+        const pt = M.resolveTargetPoint(waitEntry.target, model, layout, idx);
+        if (!pt) return;
+        const mat = new THREE.MeshBasicMaterial({
+          color: colorWait,
+          transparent: true,
+          opacity: 0.52,
+          side: THREE.DoubleSide
+        });
+        const ring = new THREE.Mesh(sharedStasisGeom, mat);
+        ring.position.set(pt.position.x, pt.position.y, pt.position.z);
+        ring.scale.setScalar(Math.max(0.75, pt.radius * 1.55));
+        ring.rotation.x = Math.PI * 0.5;
+        ring.userData = { hitKind: "span", id: waitEntry.spanKey, side: lane, item: waitEntry.span };
+        overlayGroup.add(ring);
+        overlayPickables.push(ring);
+      }
+      function addMessageIndicators(events, lane) {
+        (events || []).forEach(function(ev) {
+          if (!ev.active || !ev.target || !ev.target.mapped) return;
+          const pt = M.resolveTargetPoint(ev.target, model, layout, idx);
+          if (!pt) return;
+          const isSend = ev.kind === "messageSend";
+          const col = isSend ? lane === "B" ? colorRunB : "#59f2ff" : "#8df7a6";
+          const mat = new THREE.MeshBasicMaterial({
+            color: col,
+            transparent: true,
+            opacity: 0.85
+          });
+          const marker = new THREE.Mesh(isSend ? sharedDiamondGeom : sharedRippleGeom, mat);
+          marker.position.set(
+            pt.position.x + (isSend ? 0.35 : -0.35),
+            pt.position.y + (isSend ? 0.55 : -0.45),
+            pt.position.z
+          );
+          marker.scale.setScalar(isSend ? 0.72 : 0.62);
+          overlayGroup.add(marker);
+        });
+      }
+      function addErrorSpores(errors, lane) {
+        (errors || []).forEach(function(err, errIdx) {
+          if (!err.mapped || !err.target) return;
+          const pt = M.resolveTargetPoint(err.target, model, layout, idx);
+          if (!pt) return;
+          const sporeMat = new THREE.MeshPhongMaterial({
+            color: colorErr,
+            emissive: 9375019,
+            shininess: 35,
+            transparent: true,
+            opacity: 0.96
+          });
+          const spore = new THREE.Mesh(sharedErrorGeom, sporeMat);
+          const off = lane === "B" ? 0.45 : lane === "A" ? -0.45 : 0;
+          spore.position.set(
+            pt.position.x + off,
+            pt.position.y + Math.max(0.45, pt.radius * 0.72) + errIdx % 3 * 0.22,
+            pt.position.z + 0.25
+          );
+          spore.scale.setScalar(Math.max(0.28, Math.min(0.62, pt.radius * 0.38)));
+          spore.userData = { hitKind: "error", id: err.spanKey, side: lane, item: err };
+          overlayGroup.add(spore);
+          overlayPickables.push(spore);
+        });
+      }
+      if (comparisonState) {
+        (comparisonState.runA.activePulses || []).forEach(function(p) {
+          addPulseVisual(p, "A");
+        });
+        (comparisonState.runB.activePulses || []).forEach(function(p) {
+          addPulseVisual(p, "B");
+        });
+        (comparisonState.runA.activeWaitingSpans || []).forEach(function(w) {
+          addWaitStasis(w, "A");
+        });
+        (comparisonState.runB.activeWaitingSpans || []).forEach(function(w) {
+          addWaitStasis(w, "B");
+        });
+        addMessageIndicators(comparisonState.runA.messageEvents, "A");
+        addMessageIndicators(comparisonState.runB.messageEvents, "B");
+        addErrorSpores(comparisonState.runA.errorMarkers, "A");
+        addErrorSpores(comparisonState.runB.errorMarkers, "B");
+        (comparisonState.sharedActive || []).forEach(function(pair) {
+          const pt = M.resolveTargetPoint({
+            moduleId: pair.targetModuleId,
+            fileId: pair.targetFileId,
+            functionId: pair.targetFunctionId
+          }, model, layout, idx);
+          if (!pt) return;
+          const braidMat = new THREE.MeshBasicMaterial({
+            color: colorShared,
+            transparent: true,
+            opacity: pair.bothActiveNow ? 0.85 : 0.45
+          });
+          const braid = new THREE.Mesh(sharedRippleGeom, braidMat);
+          braid.position.set(pt.position.x, pt.position.y, pt.position.z);
+          braid.scale.setScalar(Math.max(0.65, pt.radius * 1.35));
+          overlayGroup.add(braid);
+        });
+        (comparisonState.divergencesAtOrBefore || []).forEach(function(div, dIdx) {
+          const pt = M.resolveTargetPoint(div.resolution, model, layout, idx);
+          if (!pt) return;
+          const beaconMat = new THREE.MeshBasicMaterial({
+            color: colorDiv,
+            transparent: true,
+            opacity: 0.92
+          });
+          const beacon = new THREE.Mesh(sharedBeaconGeom, beaconMat);
+          beacon.position.set(pt.position.x, pt.position.y + Math.max(1.1, pt.radius * 1.15) + dIdx % 2 * 0.3, pt.position.z);
+          beacon.rotation.x = Math.PI;
+          beacon.userData = { hitKind: "divergence", id: div.id, item: div };
+          overlayGroup.add(beacon);
+          overlayPickables.push(beacon);
+          const halo = new THREE.Mesh(sharedRippleGeom, new THREE.MeshBasicMaterial({
+            color: colorDiv,
+            transparent: true,
+            opacity: 0.72
+          }));
+          halo.position.set(pt.position.x, pt.position.y, pt.position.z);
+          halo.scale.setScalar(Math.max(0.8, pt.radius * 1.5));
+          halo.rotation.x = Math.PI * 0.5;
+          overlayGroup.add(halo);
+        });
+      } else if (playbackState) {
+        (playbackState.activePulses || []).forEach(function(p) {
+          addPulseVisual(p, "single");
+        });
+        (playbackState.activeWaitingSpans || []).forEach(function(w) {
+          addWaitStasis(w, "single");
+        });
+        addMessageIndicators(playbackState.messageEvents, "single");
+        addErrorSpores(playbackState.errorMarkers, "single");
+      }
+    }
+    function updateOrganShaders(elapsedSec, dtSec) {
+      const reduced = prefersReducedMotion();
+      const selModId = getSelectedModuleId();
+      const hasPlayback = Boolean(playbackState || comparisonState);
+      const lerpRate = Math.min(1, dtSec * 8);
+      organMeshes.forEach(function(entry, modId) {
+        const u = entry.mat.uniforms;
+        u.uTime.value = reduced ? 0 : elapsedSec;
+        u.uBreath.value = reduced ? 0 : 1;
+        const targetSel = selModId === modId ? 1 : 0;
+        const targetHover = hoveredHitKey === "module:" + modId ? 1 : 0;
+        u.uSelected.value += (targetSel - u.uSelected.value) * lerpRate;
+        u.uHovered.value += (targetHover - u.uHovered.value) * lerpRate;
+        let excite = 0;
+        let wait = 0;
+        let exciteCol = isDarkTheme() ? "#4ef7e2" : "#0b9b8a";
+        if (comparisonState) {
+          const hA = comparisonState.runA.targetHighlights["module:" + modId];
+          const hB = comparisonState.runB.targetHighlights["module:" + modId];
+          const exA = hA ? hA.excite : 0;
+          const exB = hB ? hB.excite : 0;
+          excite = Math.max(exA, exB);
+          wait = Math.max(hA ? hA.wait : 0, hB ? hB.wait : 0);
+          if (exA > 0 && exB > 0) exciteCol = isDarkTheme() ? "#9cf6cc" : "#1f7a6d";
+          else if (exB > exA) exciteCol = isDarkTheme() ? "#ff9d47" : "#c9560a";
+          else exciteCol = isDarkTheme() ? "#38e8d5" : "#0b8f82";
+        } else if (playbackState) {
+          const h = playbackState.targetHighlights["module:" + modId];
+          if (h) {
+            excite = h.excite || 0;
+            wait = h.wait || 0;
+          }
+        }
+        u.uExcite.value += (excite - u.uExcite.value) * Math.min(1, dtSec * 12);
+        u.uWait.value += (wait - u.uWait.value) * Math.min(1, dtSec * 10);
+        u.uExciteColor.value.set(exciteCol);
+        const shouldDim = selModId && selModId !== modId || hasPlayback && excite < 0.05 && wait < 0.05;
+        const targetDim = shouldDim ? 0.52 : 0;
+        u.uDim.value += (targetDim - u.uDim.value) * lerpRate;
+      });
+      if (activeFileList.length > 0 && fileInstanced.instanceColor) {
+        const dark = isDarkTheme();
+        for (let i = 0; i < activeFileList.length; i++) {
+          const file = activeFileList[i];
+          const isSelFile = selection && selection.kind === "file" && selection.id === file.id;
+          const hSingle = playbackState && playbackState.targetHighlights["file:" + file.id];
+          const hA = comparisonState && comparisonState.runA.targetHighlights["file:" + file.id];
+          const hB = comparisonState && comparisonState.runB.targetHighlights["file:" + file.id];
+          if (isSelFile) {
+            tmpColor.set("#ffffff");
+          } else if (hA && hA.excite > 0.1 && hB && hB.excite > 0.1) {
+            tmpColor.set(dark ? "#9cf6cc" : "#1f7a6d");
+          } else if (hB && hB.excite > 0.1) {
+            tmpColor.set(dark ? "#ff9d47" : "#c9560a");
+          } else if (hA && hA.excite > 0.1 || hSingle && hSingle.excite > 0.1) {
+            tmpColor.set(dark ? "#4ef7e2" : "#0b8f82");
+          } else if (hSingle && hSingle.wait > 0.1 || hA && hA.wait > 0.1 || hB && hB.wait > 0.1) {
+            tmpColor.set(dark ? "#f5b856" : "#c27b14");
+          } else {
+            tmpColor.set(M.languagePalette(file.language, dark).membrane);
+          }
+          fileInstanced.setColorAt(i, tmpColor);
+        }
+        fileInstanced.instanceColor.needsUpdate = true;
+      }
+      if (activeFnList.length > 0 && fnInstanced.instanceColor) {
+        const dark = isDarkTheme();
+        for (let j = 0; j < activeFnList.length; j++) {
+          const fn = activeFnList[j];
+          const isSelFn = selection && selection.kind === "function" && selection.id === fn.id;
+          const hS = playbackState && playbackState.targetHighlights["function:" + fn.id];
+          const hA = comparisonState && comparisonState.runA.targetHighlights["function:" + fn.id];
+          const hB = comparisonState && comparisonState.runB.targetHighlights["function:" + fn.id];
+          if (isSelFn) {
+            tmpColor.set("#ffffff");
+          } else if (hA && hA.excite > 0.1 && hB && hB.excite > 0.1) {
+            tmpColor.set(dark ? "#9cf6cc" : "#1f7a6d");
+          } else if (hB && hB.excite > 0.1) {
+            tmpColor.set(dark ? "#ff9d47" : "#c9560a");
+          } else if (hA && hA.excite > 0.1 || hS && hS.excite > 0.1) {
+            tmpColor.set(dark ? "#5efce8" : "#0a8f82");
+          } else if (hS && hS.wait > 0.1 || hA && hA.wait > 0.1 || hB && hB.wait > 0.1) {
+            tmpColor.set(dark ? "#f5b856" : "#c27b14");
+          } else {
+            tmpColor.set(fn.isEntryPoint ? "#78ffea" : M.languagePalette(fn.language, dark).rim);
+          }
+          fnInstanced.setColorAt(j, tmpColor);
+        }
+        fnInstanced.instanceColor.needsUpdate = true;
+      }
+    }
+    function updateProjectedLabels() {
+      if (!labelsVisible || !model || !(model.modules || []).length) {
+        labelLayer.hidden = true;
+        return;
+      }
+      labelLayer.hidden = false;
+      const w = host.clientWidth || 1;
+      const h = host.clientHeight || 1;
+      const selModId = getSelectedModuleId();
+      let used = 0;
+      function placeLabel(text, pos, extraClass) {
+        tmpVec.set(pos.x, pos.y, pos.z);
+        tmpVec.project(camera);
+        if (tmpVec.z < -1 || tmpVec.z > 1) return;
+        const sx = (tmpVec.x * 0.5 + 0.5) * w;
+        const sy = (-tmpVec.y * 0.5 + 0.5) * h;
+        if (sx < -60 || sx > w + 60 || sy < -30 || sy > h + 30) return;
+        let chip = labelPool[used];
+        if (!chip) {
+          chip = document.createElement("span");
+          labelPool.push(chip);
+          labelLayer.appendChild(chip);
+        }
+        chip.className = "organism-label" + (extraClass ? " " + extraClass : "");
+        chip.textContent = text;
+        chip.style.transform = "translate3d(" + Math.round(sx) + "px," + Math.round(sy) + "px,0) translate(-50%,-100%)";
+        chip.hidden = false;
+        used += 1;
+      }
+      const mods = (model.modules || []).slice(0, 48);
+      mods.forEach(function(mod) {
+        const entry = organMeshes.get(mod.id);
+        if (!entry) return;
+        const p = { x: entry.tf.position.x, y: entry.tf.position.y + entry.tf.radius * 1.08, z: entry.tf.position.z };
+        placeLabel(mod.name, p, selModId === mod.id ? "is-selected" : "");
+      });
+      if (selModId) {
+        const files = (idx.filesByModule.get(selModId) || []).slice(0, 16);
+        files.forEach(function(file) {
+          const tf = M.resolveNodeTransform(file, "file", model, layout, idx);
+          placeLabel(file.name, { x: tf.position.x, y: tf.position.y + tf.radius * 1.1, z: tf.position.z }, "is-cell");
+        });
+      }
+      for (let i = used; i < labelPool.length; i++) {
+        labelPool[i].hidden = true;
+      }
+    }
+    function resize() {
+      if (disposed) return;
+      const w = Math.max(100, host.clientWidth || 640);
+      const h = Math.max(100, host.clientHeight || 400);
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h, false);
+    }
+    function pickAtPointer(ev) {
+      const rect = renderer.domElement.getBoundingClientRect();
+      if (!rect.width || !rect.height) return null;
+      pointerNdc.x = (ev.clientX - rect.left) / rect.width * 2 - 1;
+      pointerNdc.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(pointerNdc, camera);
+      raycaster.params.Line.threshold = 0.45;
+      if (overlayPickables.length) {
+        const ovHits = raycaster.intersectObjects(overlayPickables, false);
+        if (ovHits.length) {
+          const u = ovHits[0].object.userData;
+          return { kind: u.hitKind, id: u.id, side: u.side || null, item: u.item };
+        }
+      }
+      if (portInstanced.count > 0) {
+        const pHits = raycaster.intersectObject(portInstanced, false);
+        if (pHits.length && typeof pHits[0].instanceId === "number") {
+          const pe = activePortList[pHits[0].instanceId];
+          if (pe) return { kind: "entryPoint", id: pe.ep.id, item: Object.assign({ moduleId: pe.mod.id }, pe.ep) };
+        }
+      }
+      if (fnInstanced.count > 0) {
+        const fnHits = raycaster.intersectObject(fnInstanced, false);
+        if (fnHits.length && typeof fnHits[0].instanceId === "number") {
+          const fn = activeFnList[fnHits[0].instanceId];
+          if (fn) return { kind: "function", id: fn.id, item: fn };
+        }
+      }
+      if (fileInstanced.count > 0) {
+        const fHits = raycaster.intersectObject(fileInstanced, false);
+        if (fHits.length && typeof fHits[0].instanceId === "number") {
+          const file = activeFileList[fHits[0].instanceId];
+          if (file) return { kind: "file", id: file.id, item: file };
+        }
+      }
+      if (fileVesselGroup.children.length) {
+        const fvHits = raycaster.intersectObjects(fileVesselGroup.children, false);
+        if (fvHits.length) {
+          const fd = fvHits[0].object.userData;
+          return { kind: "fileDependency", id: fd.id, item: fd.item };
+        }
+      }
+      if (vesselGroup.children.length) {
+        const vHits = raycaster.intersectObjects(vesselGroup.children, false);
+        if (vHits.length) {
+          const vd = vHits[0].object.userData;
+          return { kind: "vessel", id: vd.id, item: vd.item };
+        }
+      }
+      if (organGroup.children.length) {
+        const oHits = raycaster.intersectObjects(organGroup.children, false);
+        if (oHits.length) {
+          const od = oHits[0].object.userData;
+          return { kind: "module", id: od.id, item: od.item };
+        }
+      }
+      return null;
+    }
+    renderer.domElement.addEventListener("pointerdown", function(ev) {
+      pointerDownPos = { x: ev.clientX, y: ev.clientY };
+    });
+    renderer.domElement.addEventListener("pointerup", function(ev) {
+      const dx = ev.clientX - pointerDownPos.x;
+      const dy = ev.clientY - pointerDownPos.y;
+      if (dx * dx + dy * dy > 25) return;
+      const hit = pickAtPointer(ev);
+      if (callbacks.onSelect) callbacks.onSelect(hit);
+    });
+    renderer.domElement.addEventListener("pointermove", function(ev) {
+      if (ev.buttons) return;
+      const hit = pickAtPointer(ev);
+      hoveredHitKey = hit ? hit.kind + ":" + hit.id : "";
+      renderer.domElement.style.cursor = hit ? "pointer" : "grab";
+    });
+    controls.addEventListener("end", function() {
+      if (suppressCameraNotify || !callbacks.onCameraChange) return;
+      callbacks.onCameraChange({
+        position: { x: round3(camera.position.x), y: round3(camera.position.y), z: round3(camera.position.z) },
+        target: { x: round3(controls.target.x), y: round3(controls.target.y), z: round3(controls.target.z) },
+        fov: round3(camera.fov)
+      });
+    });
+    function round3(n) {
+      return Math.round(n * 1e3) / 1e3;
+    }
+    function fitCamera() {
+      if (!model) return;
+      const bounds = M.computeBounds(model, layout, idx);
+      const fovRad = camera.fov * Math.PI / 180;
+      const dist = Math.max(14, bounds.radius / Math.sin(fovRad * 0.5) * 1.18);
+      suppressCameraNotify = true;
+      controls.target.set(bounds.center.x, bounds.center.y, bounds.center.z);
+      camera.position.set(bounds.center.x + dist * 0.24, bounds.center.y + dist * 0.34, bounds.center.z + dist * 0.92);
+      controls.update();
+      suppressCameraNotify = false;
+      updateLOD(true);
+    }
+    function setCamera(cam) {
+      if (!cam || !cam.position || !cam.target) {
+        fitCamera();
+        return;
+      }
+      suppressCameraNotify = true;
+      camera.position.set(Number(cam.position.x) || 0, Number(cam.position.y) || 20, Number(cam.position.z) || 52);
+      controls.target.set(Number(cam.target.x) || 0, Number(cam.target.y) || 0, Number(cam.target.z) || 0);
+      if (cam.fov && Number(cam.fov) >= 20 && Number(cam.fov) <= 95) {
+        camera.fov = Number(cam.fov);
+        camera.updateProjectionMatrix();
+      }
+      controls.update();
+      suppressCameraNotify = false;
+      updateLOD(true);
+    }
+    function tick(nowMs) {
+      if (disposed || paused) return;
+      rafId = requestAnimationFrame(tick);
+      const dtMs = Math.max(1, Math.min(100, nowMs - lastFrameMs));
+      lastFrameMs = nowMs;
+      fpsSmooth = fpsSmooth * 0.9 + 1e3 / dtMs * 0.1;
+      controls.update();
+      const elapsedSec = nowMs * 1e-3;
+      if (!prefersReducedMotion()) {
+        dustPoints.rotation.y = elapsedSec * 0.014;
+        dustPoints.rotation.x = Math.sin(elapsedSec * 9e-3) * 0.04;
+      }
+      updateOrganShaders(elapsedSec, dtMs * 1e-3);
+      updateLOD(false);
+      renderer.render(scene, camera);
+      updateProjectedLabels();
+    }
+    function pause() {
+      paused = true;
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    }
+    function resume() {
+      if (disposed) return;
+      if (!paused && rafId) return;
+      paused = false;
+      resize();
+      lastFrameMs = performance.now();
+      rafId = requestAnimationFrame(tick);
+    }
+    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(function() {
+      resize();
+    }) : null;
+    if (ro) ro.observe(host);
+    applyTheme2();
+    resize();
+    resume();
+    return {
+      setData: function(nextModel, nextLayout) {
+        model = nextModel;
+        layout = nextLayout;
+        idx = M.indexModel(model);
+        rebuildOrganismMeshes();
+        rebuildOverlay();
+      },
+      setSelection: function(sel) {
+        selection = sel;
+        updateLOD(true);
+      },
+      setPlaybackState: function(pb, cmp) {
+        playbackState = pb;
+        comparisonState = cmp;
+        rebuildOverlay();
+        updateLOD(false);
+      },
+      setLabelsVisible: function(vis) {
+        labelsVisible = Boolean(vis);
+        updateProjectedLabels();
+      },
+      setCamera,
+      fitCamera,
+      setTheme: applyTheme2,
+      pause,
+      resume,
+      resize,
+      getStats: function() {
+        return {
+          webglAvailable: true,
+          drawCalls: renderer.info && renderer.info.render ? renderer.info.render.calls : 0,
+          fps: Math.round(fpsSmooth),
+          visibleModules: organMeshes.size,
+          visibleFiles: fileInstanced.count,
+          visibleFunctions: fnInstanced.count
+        };
+      },
+      dispose: function() {
+        disposed = true;
+        pause();
+        if (ro) ro.disconnect();
+        controls.dispose();
+        clearGroup(organGroup, false);
+        clearGroup(vesselGroup, false);
+        clearGroup(fileVesselGroup, false);
+        clearGroup(overlayGroup, true);
+        sharedCellGeom.dispose();
+        sharedOrganelleGeom.dispose();
+        sharedPortGeom.dispose();
+        sharedSphereGeom.dispose();
+        sharedDiamondGeom.dispose();
+        sharedRippleGeom.dispose();
+        sharedStasisGeom.dispose();
+        sharedErrorGeom.dispose();
+        sharedBeaconGeom.dispose();
+        cellMaterial.dispose();
+        organelleMaterial.dispose();
+        portMaterial.dispose();
+        dustGeom.dispose();
+        dustMat.dispose();
+        glowTexture.dispose();
+        renderer.dispose();
+        if (renderer.domElement.parentElement) renderer.domElement.parentElement.removeChild(renderer.domElement);
+        if (labelLayer.parentElement) labelLayer.parentElement.removeChild(labelLayer);
+      }
+    };
+  }
+  Object.assign(S, {
+    loadThree,
+    createScene
+  });
+})(window["MVOrganismScene"] = {}, window["MVOrganism"]);
+;
+(function(M, S, A) {
+  "use strict";
+  if (!A || !A.ready || !M || !S) return;
+  const root = document.getElementById("arch-organism");
+  const main = root && root.parentElement;
+  if (!root || !main) return;
+  function mkButton(text, onClick, className, title) {
+    const b = (
+      /** @type {HTMLButtonElement} */
+      document.createElement("button")
+    );
+    b.type = "button";
+    b.className = className || "arch-btn";
+    b.textContent = text;
+    if (title) b.title = title;
+    b.addEventListener("click", onClick);
+    return b;
+  }
+  function mkEl(tag, className, text) {
+    return M.el(tag, className, text);
+  }
+  const topBar = mkEl("div", "organism-toolbar");
+  topBar.setAttribute("role", "toolbar");
+  topBar.setAttribute("aria-label", "Code Organism controls");
+  const snapGroup = mkEl("div", "organism-group");
+  const snapLabel = (
+    /** @type {HTMLLabelElement} */
+    mkEl("label", "organism-field-label", "Snapshot")
+  );
+  snapLabel.htmlFor = "organism-snapshot-select";
+  const snapSelect = (
+    /** @type {HTMLSelectElement} */
+    mkEl("select", "organism-select")
+  );
+  snapSelect.id = "organism-snapshot-select";
+  snapSelect.setAttribute("aria-label", "Source snapshot or Git commit");
+  const buildBtn = mkButton("Build", function() {
+    const val = snapSelect.value;
+    if (val && val.indexOf("commit:") === 0) {
+      A.post("organismBuild", { gitRevision: val.slice(7) });
+    } else {
+      A.post("organismBuild", {});
+    }
+  }, "arch-btn", "Build or refresh the organism for the selected revision");
+  const captureLocalBtn = mkButton("Capture Local", function() {
+    A.post("organismCaptureLocal", {});
+  }, "arch-btn", "Capture exact local working-tree edits (including untracked files) as a distinct snapshot");
+  snapGroup.append(snapLabel, snapSelect, buildBtn, captureLocalBtn);
+  const traceGroup = mkEl("div", "organism-group");
+  const importTraceBtn = mkButton("Import Trace\u2026", function() {
+    A.post("organismImportTrace", {});
+  }, "arch-btn", "Import an OpenTelemetry JSON trace recording for this snapshot");
+  const recLabel = (
+    /** @type {HTMLLabelElement} */
+    mkEl("label", "organism-field-label", "Trace")
+  );
+  recLabel.htmlFor = "organism-recording-select";
+  const recSelect = (
+    /** @type {HTMLSelectElement} */
+    mkEl("select", "organism-select")
+  );
+  recSelect.id = "organism-recording-select";
+  recSelect.setAttribute("aria-label", "Recorded execution trace");
+  const cmpLabel = (
+    /** @type {HTMLLabelElement} */
+    mkEl("label", "organism-field-label", "Compare")
+  );
+  cmpLabel.htmlFor = "organism-compare-select";
+  const cmpSelect = (
+    /** @type {HTMLSelectElement} */
+    mkEl("select", "organism-select")
+  );
+  cmpSelect.id = "organism-compare-select";
+  cmpSelect.setAttribute("aria-label", "Compare with second trace on the same snapshot");
+  const deleteRecBtn = mkButton("Delete Trace", function() {
+    const st = currentState();
+    const activeId = st && st.activeRecording && st.activeRecording.recordingId;
+    if (activeId) A.post("organismDeleteRecording", { recordingId: activeId });
+  }, "arch-btn organism-btn-danger", "Delete the currently selected trace recording");
+  deleteRecBtn.hidden = true;
+  traceGroup.append(importTraceBtn, recLabel, recSelect, cmpLabel, cmpSelect, deleteRecBtn);
+  const viewGroup = mkEl("div", "organism-group organism-group-right");
+  const labelsBtn = mkButton("Labels", function() {
+    labelsVisible = !labelsVisible;
+    labelsBtn.setAttribute("aria-pressed", String(labelsVisible));
+    labelsBtn.classList.toggle("on", labelsVisible);
+    if (sceneApi) sceneApi.setLabelsVisible(labelsVisible);
+  }, "arch-btn on", "Show or hide 3D floating labels (names and source stay available via click selection)");
+  labelsBtn.setAttribute("aria-pressed", "true");
+  const mappingsBtn = mkButton("Mappings\u2026", function() {
+    inspectorMode = inspectorMode === "mappings" ? "inspect" : "mappings";
+    if (inspectorCollapsed && inspectorMode === "mappings") setInspectorCollapsed(false);
+    syncInspectorHeader();
+    renderInspector();
+  }, "arch-btn", "Edit project trace-to-source mapping rules");
+  mappingsBtn.setAttribute("aria-pressed", "false");
+  const inspectorToggleBtn = mkButton("Inspector", function() {
+    setInspectorCollapsed(!inspectorCollapsed);
+  }, "arch-btn on", "Show or hide the organism inspector panel");
+  inspectorToggleBtn.setAttribute("aria-pressed", "true");
+  viewGroup.append(labelsBtn, mappingsBtn, inspectorToggleBtn);
+  topBar.append(snapGroup, traceGroup, viewGroup);
+  const metaBar = mkEl("div", "organism-metabar");
+  const folderBanner = mkEl("div", "organism-folder-banner");
+  folderBanner.hidden = true;
+  const precisionStrip = mkEl("div", "organism-precision-strip");
+  precisionStrip.setAttribute("aria-label", "Language analysis precision");
+  const statusPill = mkEl("div", "organism-status");
+  statusPill.setAttribute("role", "status");
+  statusPill.setAttribute("aria-live", "polite");
+  metaBar.append(folderBanner, precisionStrip, statusPill);
+  const workspace = mkEl("div", "organism-workspace");
+  const stageWrap = mkEl("div", "organism-stage-wrap");
+  const canvasHost = mkEl("div", "organism-canvas-host");
+  const emptyOverlay = mkEl("div", "organism-empty");
+  emptyOverlay.hidden = true;
+  const legendBar = mkEl("div", "organism-legend");
+  legendBar.setAttribute("aria-label", "Biological organism legend");
+  stageWrap.append(canvasHost, emptyOverlay, legendBar);
+  const resizer = mkEl("div", "mv-resizer organism-resizer");
+  const inspector = mkEl("aside", "organism-inspector");
+  inspector.setAttribute("aria-label", "Organism inspector");
+  const inspectorHead = mkEl("div", "organism-inspector-head");
+  const inspectorTitle = mkEl("h4", "", "Organism Inspector");
+  const inspectorBody = mkEl("div", "organism-inspector-body");
+  inspectorHead.append(inspectorTitle);
+  inspector.append(inspectorHead, inspectorBody);
+  workspace.append(stageWrap, resizer, inspector);
+  const timelineWrap = mkEl("section", "organism-timeline");
+  timelineWrap.setAttribute("aria-label", "Execution playback and comparison timeline");
+  timelineWrap.hidden = true;
+  const tlControls = mkEl("div", "organism-tl-controls");
+  const resetPlayBtn = mkButton("\u23EE", function() {
+    pausePlayback();
+    seekTo(0);
+  }, "arch-btn organism-icon-btn", "Reset playback to t = 0 ms");
+  resetPlayBtn.setAttribute("aria-label", "Reset playback to start");
+  const prevEventBtn = mkButton("\u23EA", function() {
+    pausePlayback();
+    seekTo(M.prevEventTime(currentEventTimestamps(), playbackMs));
+  }, "arch-btn organism-icon-btn", "Step to previous recorded event");
+  prevEventBtn.setAttribute("aria-label", "Step to previous event");
+  const playPauseBtn = mkButton("Play", function() {
+    if (isPlaying) pausePlayback();
+    else startPlayback();
+  }, "arch-btn organism-play-btn", "Play or pause execution replay");
+  const nextEventBtn = mkButton("\u23ED", function() {
+    pausePlayback();
+    seekTo(M.nextEventTime(currentEventTimestamps(), playbackMs));
+  }, "arch-btn organism-icon-btn", "Step to next recorded event");
+  nextEventBtn.setAttribute("aria-label", "Step to next event");
+  const speedSelect = (
+    /** @type {HTMLSelectElement} */
+    mkEl("select", "organism-select organism-speed")
+  );
+  speedSelect.setAttribute("aria-label", "Playback speed");
+  [
+    ["0.25", "0.25\xD7"],
+    ["0.5", "0.5\xD7"],
+    ["1", "1\xD7"],
+    ["2", "2\xD7"],
+    ["4", "4\xD7"]
+  ].forEach(function(pair) {
+    const opt = (
+      /** @type {HTMLOptionElement} */
+      document.createElement("option")
+    );
+    opt.value = pair[0];
+    opt.textContent = pair[1];
+    if (pair[0] === "1") opt.selected = true;
+    speedSelect.append(opt);
+  });
+  const scrubberWrap = mkEl("div", "organism-scrubber-wrap");
+  const scrubberLabel = (
+    /** @type {HTMLLabelElement} */
+    mkEl("label", "organism-sr-only", "Playback position in milliseconds")
+  );
+  scrubberLabel.htmlFor = "organism-scrubber";
+  const scrubber = (
+    /** @type {HTMLInputElement} */
+    document.createElement("input")
+  );
+  scrubber.type = "range";
+  scrubber.id = "organism-scrubber";
+  scrubber.className = "organism-scrubber";
+  scrubber.min = "0";
+  scrubber.max = "1000";
+  scrubber.step = "1";
+  scrubber.value = "0";
+  scrubberWrap.append(scrubberLabel, scrubber);
+  const timeReadout = mkEl("span", "organism-time-readout", "t = 0 ms / 0 ms");
+  const tlSummaryBadges = mkEl("div", "organism-tl-badges");
+  tlControls.append(resetPlayBtn, prevEventBtn, playPauseBtn, nextEventBtn, speedSelect, scrubberWrap, timeReadout, tlSummaryBadges);
+  const tlTracksWrap = mkEl("div", "organism-tl-tracks-wrap");
+  const tlPlayhead = mkEl("div", "organism-playhead");
+  const tlTracks = mkEl("div", "organism-tl-tracks");
+  tlTracksWrap.append(tlTracks, tlPlayhead);
+  timelineWrap.append(tlControls, tlTracksWrap);
+  root.append(topBar, metaBar, workspace, timelineWrap);
+  let payload = {};
+  const pendingStates = /* @__PURE__ */ new Map();
+  const autoBuildRequestedRoots = /* @__PURE__ */ new Set();
+  let sceneApi = null;
+  let sceneInitializing = false;
+  let active = false;
+  let labelsVisible = true;
+  let inspectorCollapsed = false;
+  let inspectorMode = "inspect";
+  let selection = null;
+  let renderedModelKey = "";
+  let restoredCameraSnapshotId = "";
+  let renderedTimelineKey = "";
+  let visibleModel = null;
+  let visibleLayout = null;
+  let visibleIdx = null;
+  let isFolderFiltered = false;
+  let activeFolderScope = null;
+  let playbackMs = 0;
+  let playbackDurationMs = 0;
+  let playbackSpeed = 1;
+  let isPlaying = false;
+  let playRafId = 0;
+  let playLastTickMs = 0;
+  let evaluatedPlayback = null;
+  let evaluatedComparison = null;
+  let cameraDebounceTimer = 0;
+  try {
+    inspectorCollapsed = localStorage.getItem("markview-organism-inspector-collapsed") === "1";
+  } catch (e) {
+  }
+  if (window["MVPanels"] && typeof window["MVPanels"].resizable === "function") {
+    window["MVPanels"].resizable({
+      handle: resizer,
+      panel: inspector,
+      host: workspace,
+      key: "markview-organism-inspector-width",
+      width: 310,
+      reserve: 280,
+      onResize: function() {
+        if (sceneApi) sceneApi.resize();
+      }
+    });
+  }
+  function setInspectorCollapsed(collapsed) {
+    inspectorCollapsed = Boolean(collapsed);
+    inspector.hidden = inspectorCollapsed;
+    resizer.hidden = inspectorCollapsed;
+    inspectorToggleBtn.classList.toggle("on", !inspectorCollapsed);
+    inspectorToggleBtn.setAttribute("aria-pressed", String(!inspectorCollapsed));
+    try {
+      localStorage.setItem("markview-organism-inspector-collapsed", inspectorCollapsed ? "1" : "0");
+    } catch (e) {
+    }
+    if (sceneApi) sceneApi.resize();
+  }
+  setInspectorCollapsed(inspectorCollapsed);
+  function currentState() {
+    return payload && payload.organismState || null;
+  }
+  function currentSnapshotId() {
+    const st = currentState();
+    if (!st) return null;
+    return st.currentSnapshotId || st.model && st.model.snapshotId || st.comparison && st.comparison.snapshotId || null;
+  }
+  function currentEventTimestamps() {
+    if (evaluatedComparison) return evaluatedComparison.eventTimestamps || [];
+    if (evaluatedPlayback) return evaluatedPlayback.eventTimestamps || [];
+    return [];
+  }
+  function openSource(path, line, endLine, snapshotOverride) {
+    if (!path) return;
+    const snapId = snapshotOverride || currentSnapshotId() || "";
+    const fields = { snapshotId: snapId, path };
+    if (typeof line === "number" && line > 0) fields.line = line;
+    if (typeof endLine === "number" && endLine > 0) fields.endLine = endLine;
+    A.post("organismOpenSource", fields);
+  }
+  function ensureScene() {
+    if (sceneApi || sceneInitializing) return;
+    sceneInitializing = true;
+    S.loadThree().then(function() {
+      sceneInitializing = false;
+      if (!active && !sceneApi) {
+        return;
+      }
+      mountScene();
+    }).catch(function() {
+      sceneInitializing = false;
+      mountScene();
+    });
+  }
+  function mountScene() {
+    if (sceneApi) return;
+    sceneApi = S.createScene(canvasHost, {
+      onSelect: function(hit) {
+        selection = hit;
+        if (inspectorMode === "mappings" && hit) inspectorMode = "inspect";
+        if (hit && inspectorCollapsed) setInspectorCollapsed(false);
+        if (sceneApi) sceneApi.setSelection(selection);
+        syncInspectorHeader();
+        renderInspector();
+      },
+      onCameraChange: function(cam) {
+        const snapId = currentSnapshotId();
+        if (!snapId || !cam) return;
+        if (cameraDebounceTimer) window.clearTimeout(cameraDebounceTimer);
+        cameraDebounceTimer = window.setTimeout(function() {
+          cameraDebounceTimer = 0;
+          A.post("organismCamera", {
+            snapshotId: snapId,
+            position: cam.position,
+            target: cam.target,
+            fov: cam.fov
+          });
+        }, 400);
+      }
+    });
+    sceneApi.setLabelsVisible(labelsVisible);
+    renderedModelKey = "";
+    syncSceneData();
+    applyTimelineInstant(playbackMs);
+    if (!active) sceneApi.pause();
+  }
+  function syncSceneData() {
+    const st = currentState();
+    const rawModel = st && st.model;
+    const rawLayout = st && st.layout;
+    const folderScope = st && st.folderScope || null;
+    const filtered = M.filterModelByFolder(rawModel, rawLayout, folderScope);
+    visibleModel = filtered.model;
+    visibleLayout = filtered.layout;
+    visibleIdx = M.indexModel(visibleModel);
+    isFolderFiltered = filtered.filtered;
+    activeFolderScope = filtered.folderPath;
+    if (!visibleModel || !(visibleModel.modules || []).length) {
+      emptyOverlay.hidden = false;
+      emptyOverlay.textContent = "";
+      const card = mkEl("div", "organism-empty-card");
+      if (st && (st.loading || st.building)) {
+        card.append(mkEl("h4", "", "Growing Code Organism\u2026"));
+        card.append(mkEl("p", "", st.status || "Analyzing modules, files, functions and dependencies for this snapshot."));
+      } else if (st && st.error) {
+        card.append(mkEl("h4", "", "Unable to build organism"));
+        card.append(mkEl("p", "organism-error-text", st.error));
+        card.append(mkButton("Retry Build", function() {
+          A.post("organismBuild", {});
+        }));
+      } else if (isFolderFiltered) {
+        card.append(mkEl("h4", "", "No elements in folder scope"));
+        card.append(mkEl("p", "", 'No source modules or files matched "' + activeFolderScope + '".'));
+      } else {
+        card.append(mkEl("h4", "", "Code Organism"));
+        card.append(mkEl("p", "", "Build a living 3D map of this repository's organs, cells, and vascular dependencies."));
+        card.append(mkButton("Build Organism", function() {
+          A.post("organismBuild", {});
+        }));
+      }
+      emptyOverlay.append(card);
+    } else {
+      emptyOverlay.hidden = true;
+    }
+    if (!sceneApi) return;
+    const modelKey = visibleModel ? [
+      visibleModel.snapshotId || "",
+      visibleModel.createdAt || "",
+      activeFolderScope || "",
+      (visibleModel.modules || []).length,
+      (visibleModel.files || []).length,
+      (visibleModel.functions || []).length,
+      (visibleModel.moduleVessels || []).length,
+      visibleLayout ? visibleLayout.updatedAt || "" : ""
+    ].join("|") : "empty";
+    if (modelKey !== renderedModelKey) {
+      renderedModelKey = modelKey;
+      sceneApi.setData(visibleModel, visibleLayout);
+      sceneApi.setSelection(selection);
+      const snapId = visibleModel && visibleModel.snapshotId || "";
+      if (snapId && snapId !== restoredCameraSnapshotId) {
+        restoredCameraSnapshotId = snapId;
+        if (visibleLayout && visibleLayout.camera && !isFolderFiltered) {
+          sceneApi.setCamera(visibleLayout.camera);
+        } else {
+          sceneApi.fitCamera();
+        }
+      }
+    }
+  }
+  function renderControls() {
+    const st = currentState() || {};
+    const snapId = currentSnapshotId() || "";
+    const busy = Boolean(st.loading || st.building || st.importing);
+    snapSelect.textContent = "";
+    const snapshots = st.snapshots || [];
+    const commits = st.recentCommits || [];
+    if (snapshots.length) {
+      const ogSnap = document.createElement("optgroup");
+      ogSnap.label = "Saved Snapshots";
+      snapshots.forEach(function(s) {
+        const opt = (
+          /** @type {HTMLOptionElement} */
+          document.createElement("option")
+        );
+        opt.value = "snap:" + s.snapshotId;
+        const kindBadge = s.sourceKind === "localEdits" ? "[Local edits] " : "";
+        const rev = s.gitRevision ? s.gitRevision.slice(0, 7) : "snapshot";
+        opt.textContent = kindBadge + rev + " \xB7 " + (s.moduleCount || 0) + " organs, " + (s.fileCount || 0) + " files";
+        if (s.snapshotId === snapId) opt.selected = true;
+        ogSnap.append(opt);
+      });
+      snapSelect.append(ogSnap);
+    }
+    if (commits.length) {
+      const ogCommit = document.createElement("optgroup");
+      ogCommit.label = "Git Commits";
+      commits.forEach(function(c) {
+        const opt = (
+          /** @type {HTMLOptionElement} */
+          document.createElement("option")
+        );
+        opt.value = "commit:" + c.sha;
+        const subj = (c.subject || "").slice(0, 42);
+        opt.textContent = (c.shortSha || c.sha.slice(0, 7)) + " \u2014 " + subj;
+        ogCommit.append(opt);
+      });
+      snapSelect.append(ogCommit);
+    }
+    if (!snapSelect.options.length) {
+      const opt = (
+        /** @type {HTMLOptionElement} */
+        document.createElement("option")
+      );
+      opt.value = "";
+      opt.textContent = "Current repository";
+      snapSelect.append(opt);
+    }
+    buildBtn.disabled = busy;
+    captureLocalBtn.disabled = busy;
+    importTraceBtn.disabled = busy || !visibleModel;
+    const recordings = st.recordings || [];
+    const activeRecId = st.activeRecording ? st.activeRecording.recordingId : "";
+    recSelect.textContent = "";
+    const noneOpt = (
+      /** @type {HTMLOptionElement} */
+      document.createElement("option")
+    );
+    noneOpt.value = "";
+    noneOpt.textContent = recordings.length ? "Structure only (no trace)" : "No imported traces";
+    recSelect.append(noneOpt);
+    recordings.forEach(function(r) {
+      const opt = (
+        /** @type {HTMLOptionElement} */
+        document.createElement("option")
+      );
+      opt.value = r.recordingId;
+      const errNote = r.errorCount ? " \xB7 " + r.errorCount + " err" : "";
+      const retryNote = r.retryCount ? " \xB7 " + r.retryCount + " retry" : "";
+      const sameSnap = r.snapshotId === snapId ? "" : " [other snapshot]";
+      opt.textContent = r.name + " (" + M.formatMs(r.durationMs) + errNote + retryNote + ")" + sameSnap;
+      if (r.recordingId === activeRecId) opt.selected = true;
+      recSelect.append(opt);
+    });
+    recSelect.disabled = busy || !recordings.length;
+    deleteRecBtn.hidden = !activeRecId;
+    deleteRecBtn.disabled = busy;
+    const eligible = M.eligibleComparisonPairs(recordings, snapId, activeRecId);
+    const cmpBId = st.comparison && st.comparison.recordingB ? st.comparison.recordingB.recordingId : "";
+    cmpSelect.textContent = "";
+    const cmpNone = (
+      /** @type {HTMLOptionElement} */
+      document.createElement("option")
+    );
+    cmpNone.value = "";
+    if (!activeRecId) {
+      cmpNone.textContent = "Select a trace first";
+      cmpSelect.title = "Choose an active recording first to compare two traces on this snapshot";
+    } else if (!eligible.length) {
+      cmpNone.textContent = "No matching trace on snapshot";
+      cmpSelect.title = "Two-trace comparison requires both recordings to reference the exact same source snapshot identity";
+    } else {
+      cmpNone.textContent = "Single trace (no compare)";
+      cmpSelect.title = "Compare with another recording on this exact source snapshot";
+    }
+    cmpSelect.append(cmpNone);
+    eligible.forEach(function(r) {
+      const opt = (
+        /** @type {HTMLOptionElement} */
+        document.createElement("option")
+      );
+      opt.value = r.recordingId;
+      opt.textContent = r.name + " (" + M.formatMs(r.durationMs) + ")";
+      if (r.recordingId === cmpBId) opt.selected = true;
+      cmpSelect.append(opt);
+    });
+    cmpSelect.disabled = busy || !activeRecId || !eligible.length;
+    if (isFolderFiltered && activeFolderScope) {
+      folderBanner.hidden = false;
+      const modCount = visibleModel ? (visibleModel.modules || []).length : 0;
+      const fileCount = visibleModel ? (visibleModel.files || []).length : 0;
+      const vesCount = visibleModel ? (visibleModel.moduleVessels || []).length : 0;
+      folderBanner.textContent = 'Filtered to folder "' + activeFolderScope + '" \u2014 repository coordinates preserved (' + modCount + " organs, " + fileCount + " files, " + vesCount + " internal vessels)";
+    } else {
+      folderBanner.hidden = true;
+    }
+    precisionStrip.textContent = "";
+    const reports = visibleModel && visibleModel.languageReports || [];
+    reports.forEach(function(rep) {
+      const badge = mkEl("span", "organism-precision-badge");
+      const precLabel = rep.precision === "filesAndFunctions" ? "files + functions" : "files only";
+      const dot = mkEl("i", "organism-swatch");
+      const pal = M.languagePalette(rep.language, document.documentElement.getAttribute("data-theme") !== "light");
+      dot.style.background = pal.membrane;
+      badge.append(dot, document.createTextNode(rep.language + ": " + precLabel + " (" + rep.fileCount + "f" + (rep.functionCount ? "/" + rep.functionCount + "fn" : "") + ")"));
+      precisionStrip.append(badge);
+    });
+    if (st.error) {
+      statusPill.textContent = st.error;
+      statusPill.className = "organism-status is-error";
+    } else if (st.building) {
+      statusPill.textContent = st.status || "Building organism\u2026";
+      statusPill.className = "organism-status is-working";
+    } else if (st.importing) {
+      statusPill.textContent = st.status || "Importing OpenTelemetry trace\u2026";
+      statusPill.className = "organism-status is-working";
+    } else if (st.loading) {
+      statusPill.textContent = st.status || "Loading organism\u2026";
+      statusPill.className = "organism-status is-working";
+    } else {
+      statusPill.textContent = st.status || "";
+      statusPill.className = "organism-status";
+    }
+    renderLegend(Boolean(st.comparison));
+  }
+  function renderLegend(isComparison) {
+    legendBar.textContent = "";
+    function addItem(cls, sym, text) {
+      const item = mkEl("span", "organism-legend-item");
+      const icon = mkEl("span", "organism-legend-sym " + cls, sym);
+      item.append(icon, document.createTextNode(text));
+      legendBar.append(item);
+    }
+    addItem("is-organ", "\u25EF", "Organ membrane");
+    addItem("is-port", "\u25CE", "Entry port");
+    addItem("is-confirmed", "\u2501", "Confirmed vessel");
+    addItem("is-inferred", "\u254C", "Inferred capillary");
+    if (isComparison) {
+      addItem("is-run-a", "\u25CF\u2501", "Run A (sphere / solid)");
+      addItem("is-run-b", "\u25C6\u254C", "Run B (diamond / dashed)");
+      addItem("is-shared", "\u25C9", "Shared step");
+      addItem("is-divergence", "\u2726", "Divergence");
+    } else {
+      addItem("is-pulse", "\u25CF", "Active pulse");
+      addItem("is-retry", "\u25CE", "Retry ripple");
+    }
+    addItem("is-wait", "\u25CC", "Wait stasis");
+    addItem("is-error", "\u2738", "Error spore");
+  }
+  function syncTimelineStructure() {
+    const st = currentState();
+    const cmp = st && st.comparison;
+    const rec = st && st.activeRecording;
+    if (!cmp && !rec) {
+      pausePlayback();
+      timelineWrap.hidden = true;
+      evaluatedPlayback = null;
+      evaluatedComparison = null;
+      renderedTimelineKey = "";
+      if (sceneApi) sceneApi.setPlaybackState(null, null);
+      return;
+    }
+    timelineWrap.hidden = false;
+    const nextDur = cmp ? Math.max(Number(cmp.totalDurationMs) || 0, Number(cmp.recordingA && cmp.recordingA.durationMs) || 0, Number(cmp.recordingB && cmp.recordingB.durationMs) || 0) : Math.max(0, Number(rec.durationMs) || 0);
+    const tlKey = cmp ? "cmp|" + (cmp.snapshotId || "") + "|" + cmp.recordingA.recordingId + "|" + cmp.recordingB.recordingId + "|" + nextDur : "rec|" + rec.recordingId + "|" + rec.importedAt + "|" + nextDur;
+    if (tlKey !== renderedTimelineKey) {
+      pausePlayback();
+      renderedTimelineKey = tlKey;
+      playbackDurationMs = Math.max(1, nextDur);
+      playbackMs = 0;
+      scrubber.min = "0";
+      scrubber.max = String(Math.ceil(playbackDurationMs));
+      buildTimelineLanes(rec, cmp, playbackDurationMs);
+    }
+    applyTimelineInstant(playbackMs);
+  }
+  function buildTimelineLanes(rec, cmp, totalMs) {
+    tlTracks.textContent = "";
+    tlSummaryBadges.textContent = "";
+    const spanDenom = Math.max(1, totalMs);
+    function createLane(labelText, extraClass) {
+      const row = mkEl("div", "organism-lane" + (extraClass ? " " + extraClass : ""));
+      const lbl = mkEl("div", "organism-lane-label", labelText);
+      const track = mkEl("div", "organism-lane-track");
+      row.append(lbl, track);
+      tlTracks.append(row);
+      return track;
+    }
+    function placeBar(bar, startMs, endMs) {
+      const leftPct = Math.max(0, Math.min(99.5, startMs / spanDenom * 100));
+      const widthPct = Math.max(0.8, Math.min(100 - leftPct, (Math.max(endMs, startMs) - startMs) / spanDenom * 100));
+      bar.style.left = leftPct + "%";
+      bar.style.width = widthPct + "%";
+    }
+    function populateSpanTrack(track, recording, laneKind, mappedOnly, unpairedKeys) {
+      const spans = recording && recording.spans || [];
+      spans.forEach(function(span) {
+        const target = M.spanTargetInfo(span);
+        if (mappedOnly && !target.mapped) return;
+        if (!mappedOnly && target.mapped) return;
+        const isUnpaired = Boolean(unpairedKeys && unpairedKeys.has(span.spanKey));
+        const classes = ["organism-span-bar", "lane-" + laneKind];
+        if (!target.mapped) classes.push("is-unmapped");
+        if (span.isWaitingInterval) classes.push("is-wait");
+        if (span.isRetryAttempt) classes.push("is-retry");
+        if (span.statusCode === "error") classes.push("is-error");
+        if (isUnpaired) classes.push("is-unpaired");
+        const bar = (
+          /** @type {HTMLButtonElement} */
+          document.createElement("button")
+        );
+        bar.type = "button";
+        bar.className = classes.join(" ");
+        bar.dataset.spanKey = span.spanKey;
+        bar.dataset.startMs = String(span.startOffsetMs || 0);
+        bar.dataset.endMs = String(span.endOffsetMs || 0);
+        placeBar(bar, span.startOffsetMs || 0, span.endOffsetMs || 0);
+        const prefix = span.isWaitingInterval ? "\u23F3 " : span.isRetryAttempt ? "\u21BB#" + (span.attemptNumber || 2) + " " : "";
+        bar.textContent = prefix + (span.name || span.spanKey);
+        bar.title = (span.serviceName ? span.serviceName + " \xB7 " : "") + (span.name || "") + " [" + M.formatMs(span.startOffsetMs) + " \u2192 " + M.formatMs(span.endOffsetMs) + ", " + M.formatMs(span.durationMs) + "]" + (span.isWaitingInterval ? " (wait: " + (span.waitKind || "recorded") + ")" : "") + (span.isRetryAttempt ? " (retry attempt #" + (span.attemptNumber || 2) + ")" : "") + (span.statusCode === "error" ? " \u2014 ERROR: " + (span.statusMessage || "") : "") + (!target.mapped ? " \u2014 Observed (unmapped)" : "");
+        bar.addEventListener("click", function() {
+          pausePlayback();
+          seekTo(span.startOffsetMs || 0);
+          selection = { kind: "span", id: span.spanKey, side: laneKind, item: span };
+          if (sceneApi) sceneApi.setSelection(selection);
+          if (inspectorCollapsed) setInspectorCollapsed(false);
+          inspectorMode = "inspect";
+          syncInspectorHeader();
+          renderInspector();
+        });
+        track.append(bar);
+        (span.events || []).forEach(function(ev) {
+          if (ev.kind !== "messageSend" && ev.kind !== "messageReceive") return;
+          const tick = mkEl(
+            "span",
+            "organism-msg-tick " + (ev.kind === "messageSend" ? "is-send" : "is-recv"),
+            ev.kind === "messageSend" ? "\u2197" : "\u2198"
+          );
+          tick.style.left = Math.max(0, Math.min(99.5, (ev.offsetMs || 0) / spanDenom * 100)) + "%";
+          tick.title = (ev.kind === "messageSend" ? "Message Send" : "Message Receive") + (ev.destination ? " (" + ev.destination + ")" : "") + " @ " + M.formatMs(ev.offsetMs);
+          track.append(tick);
+        });
+      });
+      if (mappedOnly) {
+        (recording && recording.messageLinks || []).forEach(function(link) {
+          const conn = mkEl("div", "organism-msg-link");
+          placeBar(conn, link.sendOffsetMs || 0, link.receiveOffsetMs || link.sendOffsetMs || 0);
+          conn.title = "Causal message link (" + (link.causalKind || "recorded") + "): " + M.formatMs(link.sendOffsetMs) + " \u2192 " + M.formatMs(link.receiveOffsetMs);
+          track.append(conn);
+        });
+      }
+    }
+    if (cmp) {
+      const onlyAKeys = new Set((cmp.onlyInA || []).map(function(x) {
+        return x.spanKey;
+      }));
+      const onlyBKeys = new Set((cmp.onlyInB || []).map(function(x) {
+        return x.spanKey;
+      }));
+      const trackA = createLane("\u25CF Run A: " + (cmp.recordingA.name || "A"), "is-run-a");
+      populateSpanTrack(trackA, cmp.recordingA, "A", true, onlyAKeys);
+      const trackB = createLane("\u25C6 Run B: " + (cmp.recordingB.name || "B"), "is-run-b");
+      populateSpanTrack(trackB, cmp.recordingB, "B", true, onlyBKeys);
+      const divergences = cmp.divergences || [];
+      const divTrack = createLane("\u2726 Divergences (" + divergences.length + ")", "is-divergence-lane");
+      divergences.forEach(function(div) {
+        const pin = (
+          /** @type {HTMLButtonElement} */
+          document.createElement("button")
+        );
+        pin.type = "button";
+        pin.className = "organism-div-pin";
+        pin.style.left = Math.max(0, Math.min(98.5, (div.offsetMs || 0) / spanDenom * 100)) + "%";
+        pin.textContent = "\u2726";
+        pin.title = (div.summary || div.kind) + " @ " + M.formatMs(div.offsetMs);
+        pin.addEventListener("click", function() {
+          pausePlayback();
+          seekTo(div.offsetMs || 0);
+          selection = { kind: "divergence", id: div.id, item: div };
+          if (sceneApi) sceneApi.setSelection(selection);
+          if (inspectorCollapsed) setInspectorCollapsed(false);
+          inspectorMode = "inspect";
+          syncInspectorHeader();
+          renderInspector();
+        });
+        divTrack.append(pin);
+      });
+      const unmappedA = (cmp.recordingA.spans || []).filter(function(s) {
+        return !M.spanTargetInfo(s).mapped;
+      });
+      const unmappedB = (cmp.recordingB.spans || []).filter(function(s) {
+        return !M.spanTargetInfo(s).mapped;
+      });
+      if (unmappedA.length || unmappedB.length) {
+        const unTrack = createLane("Observed (unmapped)", "is-unmapped-lane");
+        populateSpanTrack(unTrack, cmp.recordingA, "A", false);
+        populateSpanTrack(unTrack, cmp.recordingB, "B", false);
+      }
+      tlSummaryBadges.append(mkEl("span", "organism-tl-pill is-shared", (cmp.pairs || []).length + " paired"));
+      if ((cmp.onlyInA || []).length) {
+        tlSummaryBadges.append(mkEl("span", "organism-tl-pill is-run-a", cmp.onlyInA.length + " only A"));
+      }
+      if ((cmp.onlyInB || []).length) {
+        tlSummaryBadges.append(mkEl("span", "organism-tl-pill is-run-b", cmp.onlyInB.length + " only B"));
+      }
+      if (divergences.length) {
+        const jumpDivBtn = mkButton("\u2726 " + divergences.length + " divergences", function() {
+          const first = divergences[0];
+          if (!first) return;
+          pausePlayback();
+          seekTo(first.offsetMs || 0);
+          selection = { kind: "divergence", id: first.id, item: first };
+          if (sceneApi) sceneApi.setSelection(selection);
+          if (inspectorCollapsed) setInspectorCollapsed(false);
+          inspectorMode = "inspect";
+          syncInspectorHeader();
+          renderInspector();
+        }, "organism-tl-pill is-divergence", "Jump to first divergence point");
+        tlSummaryBadges.append(jumpDivBtn);
+      }
+    } else if (rec) {
+      const mappedTrack = createLane("Mapped Execution", "is-mapped-lane");
+      populateSpanTrack(mappedTrack, rec, "single", true);
+      const hasUnmapped = (rec.spans || []).some(function(s) {
+        return !M.spanTargetInfo(s).mapped;
+      });
+      if (hasUnmapped) {
+        const unmappedTrack = createLane("Observed (unmapped)", "is-unmapped-lane");
+        populateSpanTrack(unmappedTrack, rec, "single", false);
+      }
+      const gaps = rec.observationGaps || [];
+      if (gaps.length) {
+        const gapTrack = createLane("Unobserved Gaps", "is-gap-lane");
+        gaps.forEach(function(gap) {
+          const gEl = mkEl("div", "organism-gap-bar", gap.reason || "Unobserved gap");
+          placeBar(gEl, gap.startOffsetMs || 0, gap.endOffsetMs || 0);
+          gEl.title = "Unobserved gap: " + M.formatMs(gap.startOffsetMs) + " \u2192 " + M.formatMs(gap.endOffsetMs) + (gap.reason ? " (" + gap.reason + ")" : "");
+          gapTrack.append(gEl);
+        });
+      }
+      const errors = (rec.spans || []).filter(function(s) {
+        return s.statusCode === "error";
+      });
+      if (errors.length) {
+        const errJump = mkButton("\u2738 " + errors.length + (errors.length === 1 ? " error" : " errors"), function() {
+          const firstErr = errors[0];
+          pausePlayback();
+          seekTo(firstErr.startOffsetMs || 0);
+          selection = { kind: "span", id: firstErr.spanKey, side: "single", item: firstErr };
+          if (sceneApi) sceneApi.setSelection(selection);
+          if (inspectorCollapsed) setInspectorCollapsed(false);
+          inspectorMode = "inspect";
+          syncInspectorHeader();
+          renderInspector();
+        }, "organism-tl-pill is-error", "Jump to recorded error");
+        tlSummaryBadges.append(errJump);
+      }
+    }
+  }
+  function applyTimelineInstant(targetMs) {
+    const st = currentState();
+    const cmp = st && st.comparison;
+    const rec = st && st.activeRecording;
+    playbackMs = Math.max(0, Math.min(Number(targetMs) || 0, playbackDurationMs));
+    if (cmp) {
+      evaluatedComparison = M.evaluateComparison(cmp, playbackMs);
+      evaluatedPlayback = null;
+    } else if (rec) {
+      evaluatedPlayback = M.evaluatePlayback(rec, playbackMs);
+      evaluatedComparison = null;
+    } else {
+      evaluatedPlayback = null;
+      evaluatedComparison = null;
+    }
+    const ratio = playbackDurationMs > 0 ? Math.max(0, Math.min(1, playbackMs / playbackDurationMs)) : 0;
+    const pct = ratio * 100;
+    scrubber.value = String(Math.round(playbackMs));
+    scrubber.style.setProperty("--attr-min", "0");
+    scrubber.style.setProperty("--attr-max", String(Math.max(1, Math.ceil(playbackDurationMs))));
+    scrubber.style.setProperty("--control-value", String(playbackMs));
+    scrubber.style.setProperty("--slider-pct", pct.toFixed(2) + "%");
+    scrubber.setAttribute("aria-valuetext", M.formatMs(playbackMs) + " of " + M.formatMs(playbackDurationMs));
+    timeReadout.textContent = "t = " + M.formatMs(playbackMs) + " / " + M.formatMs(playbackDurationMs);
+    tlPlayhead.style.setProperty("--playhead-ratio", String(ratio));
+    const activeKeys = /* @__PURE__ */ new Set();
+    if (evaluatedComparison) {
+      evaluatedComparison.runA.activeSpans.forEach(function(s) {
+        activeKeys.add(s.spanKey);
+      });
+      evaluatedComparison.runB.activeSpans.forEach(function(s) {
+        activeKeys.add(s.spanKey);
+      });
+    } else if (evaluatedPlayback) {
+      evaluatedPlayback.activeSpans.forEach(function(s) {
+        activeKeys.add(s.spanKey);
+      });
+    }
+    const bars = tlTracks.querySelectorAll(".organism-span-bar");
+    for (let i = 0; i < bars.length; i++) {
+      const bar = (
+        /** @type {HTMLElement} */
+        bars[i]
+      );
+      bar.classList.toggle("is-active", activeKeys.has(bar.dataset.spanKey || ""));
+    }
+    if (sceneApi) {
+      sceneApi.setPlaybackState(evaluatedPlayback, evaluatedComparison);
+    }
+  }
+  function seekTo(ms) {
+    applyTimelineInstant(ms);
+  }
+  function startPlayback() {
+    if (isPlaying || !evaluatedPlayback && !evaluatedComparison) return;
+    if (playbackMs >= playbackDurationMs - 0.5) playbackMs = 0;
+    isPlaying = true;
+    playPauseBtn.textContent = "Pause";
+    playLastTickMs = performance.now();
+    const step = function(now) {
+      if (!isPlaying || !active) return;
+      const dt = Math.min(100, Math.max(0, now - playLastTickMs));
+      playLastTickMs = now;
+      const next = playbackMs + dt * playbackSpeed;
+      if (next >= playbackDurationMs) {
+        applyTimelineInstant(playbackDurationMs);
+        pausePlayback();
+        return;
+      }
+      applyTimelineInstant(next);
+      playRafId = requestAnimationFrame(step);
+    };
+    playRafId = requestAnimationFrame(step);
+  }
+  function pausePlayback() {
+    isPlaying = false;
+    playPauseBtn.textContent = "Play";
+    if (playRafId) {
+      cancelAnimationFrame(playRafId);
+      playRafId = 0;
+    }
+  }
+  function syncInspectorHeader() {
+    mappingsBtn.setAttribute("aria-pressed", String(inspectorMode === "mappings"));
+    mappingsBtn.classList.toggle("on", inspectorMode === "mappings");
+    inspectorTitle.textContent = inspectorMode === "mappings" ? "Trace-to-Source Mappings" : "Organism Inspector";
+  }
+  function factRow(label, value) {
+    const row = mkEl("div", "arch-row");
+    row.append(mkEl("span", "", label), mkEl("span", "organism-fact-val", value));
+    return row;
+  }
+  function renderInspector() {
+    inspectorBody.textContent = "";
+    if (inspectorMode === "mappings") {
+      renderMappingsEditor();
+      return;
+    }
+    if (!selection) {
+      renderOverviewInspector();
+      return;
+    }
+    const snapId = currentSnapshotId();
+    if (selection.kind === "module") {
+      renderModuleInspector(selection.item, snapId);
+    } else if (selection.kind === "file") {
+      renderFileInspector(selection.item, snapId);
+    } else if (selection.kind === "function") {
+      renderFunctionInspector(selection.item, snapId);
+    } else if (selection.kind === "entryPoint") {
+      renderEntryPointInspector(selection.item, snapId);
+    } else if (selection.kind === "vessel" || selection.kind === "fileDependency") {
+      renderVesselInspector(selection.item, selection.kind, snapId);
+    } else if (selection.kind === "span" || selection.kind === "error") {
+      renderSpanInspector(selection.item, selection.side, snapId);
+    } else if (selection.kind === "divergence") {
+      renderDivergenceInspector(selection.item, snapId);
+    } else {
+      renderOverviewInspector();
+    }
+  }
+  function renderOverviewInspector() {
+    const st = currentState();
+    if (!visibleModel) {
+      inspectorBody.append(mkEl("p", "arch-muted", "Build or select a repository snapshot to explore its organs, cells, vessels, and recorded executions."));
+      return;
+    }
+    const h = mkEl("h5", "", "Snapshot Summary");
+    inspectorBody.append(h);
+    inspectorBody.append(factRow("Snapshot", (visibleModel.snapshotId || "").slice(0, 14) || "active"));
+    inspectorBody.append(factRow("Source kind", visibleModel.sourceKind === "localEdits" ? "Local edits (captured)" : "Committed Git revision"));
+    if (visibleModel.gitRevision) inspectorBody.append(factRow("Base commit", visibleModel.gitRevision.slice(0, 10)));
+    inspectorBody.append(factRow("Organs (modules)", String((visibleModel.modules || []).length)));
+    inspectorBody.append(factRow("File cells", String((visibleModel.files || []).length)));
+    inspectorBody.append(factRow("Function organelles", String((visibleModel.functions || []).length)));
+    inspectorBody.append(factRow("Vessels", String((visibleModel.moduleVessels || []).length)));
+    inspectorBody.append(mkEl("p", "arch-muted organism-tip", "Click any translucent organ membrane to open it and reveal its file cells, function organelles, and file-level vessels. Turn Labels off at any time \u2014 click selection still shows names and opens source."));
+    const mods = (visibleModel.modules || []).slice().sort(function(a, b) {
+      return (b.loc || 0) - (a.loc || 0);
+    });
+    if (mods.length) {
+      inspectorBody.append(mkEl("h5", "", "Organs"));
+      const list = mkEl("div", "organism-list");
+      mods.slice(0, 40).forEach(function(mod) {
+        const btn = mkButton(mod.name + " (" + (mod.loc || 0) + " LOC)", function() {
+          selection = { kind: "module", id: mod.id, item: mod };
+          if (sceneApi) sceneApi.setSelection(selection);
+          renderInspector();
+        }, "arch-link");
+        list.append(btn);
+      });
+      inspectorBody.append(list);
+    }
+    const errors = evaluatedPlayback ? evaluatedPlayback.errorMarkers : evaluatedComparison ? evaluatedComparison.runA.errorMarkers.concat(evaluatedComparison.runB.errorMarkers) : [];
+    if (errors.length) {
+      inspectorBody.append(mkEl("h5", "", "Recorded Error Markers (" + errors.length + ")"));
+      errors.forEach(function(err) {
+        const btn = mkButton("\u2738 " + err.name + " @ " + M.formatMs(err.startOffsetMs), function() {
+          selection = { kind: "error", id: err.spanKey, item: err };
+          renderInspector();
+        }, "arch-link organism-err-link");
+        inspectorBody.append(btn);
+      });
+    }
+    if (st && st.comparison && (st.comparison.divergences || []).length) {
+      inspectorBody.append(mkEl("h5", "", "Divergence Points (" + st.comparison.divergences.length + ")"));
+      st.comparison.divergences.forEach(function(div) {
+        const btn = mkButton("\u2726 " + (div.summary || div.kind) + " @ " + M.formatMs(div.offsetMs), function() {
+          seekTo(div.offsetMs || 0);
+          selection = { kind: "divergence", id: div.id, item: div };
+          renderInspector();
+        }, "arch-link organism-div-link");
+        inspectorBody.append(btn);
+      });
+    }
+  }
+  function renderModuleInspector(mod, snapId) {
+    if (!mod || !visibleIdx) return;
+    const head = mkEl("div", "organism-sel-head");
+    head.append(mkEl("span", "organism-kind-pill", "Organ \xB7 " + (mod.primaryLanguage || "module")));
+    head.append(mkButton("Clear", function() {
+      selection = null;
+      if (sceneApi) sceneApi.setSelection(null);
+      renderInspector();
+    }, "arch-btn organism-btn-xs"));
+    inspectorBody.append(head);
+    inspectorBody.append(mkEl("h4", "", mod.name));
+    inspectorBody.append(mkEl("div", "arch-path", mod.modulePath || mod.id));
+    inspectorBody.append(factRow("Lines of code", String(mod.loc || 0)));
+    const files = visibleIdx.filesByModule.get(mod.id) || [];
+    const fns = visibleIdx.functionsByModule.get(mod.id) || [];
+    inspectorBody.append(factRow("File cells", String(files.length)));
+    inspectorBody.append(factRow("Function organelles", String(fns.length)));
+    const eps = mod.entryPoints || [];
+    if (eps.length) {
+      inspectorBody.append(mkEl("h5", "", "Entry Ports (" + eps.length + ")"));
+      eps.forEach(function(ep) {
+        const b = mkButton("\u25CE " + ep.name + " (" + ep.kind + ") \u2014 " + ep.filePath + ":" + ep.line, function() {
+          openSource(ep.filePath, ep.line, void 0, snapId);
+        }, "arch-link");
+        inspectorBody.append(b);
+      });
+    }
+    const vessels = visibleIdx.vesselsByModule.get(mod.id) || [];
+    if (vessels.length) {
+      inspectorBody.append(mkEl("h5", "", "Connected Vessels (" + vessels.length + ")"));
+      vessels.forEach(function(v) {
+        const otherId = v.sourceModuleId === mod.id ? v.targetModuleId : v.sourceModuleId;
+        const other = visibleIdx.modulesById.get(otherId);
+        const dir = v.sourceModuleId === mod.id ? "\u2192 " : "\u2190 ";
+        const confTag = v.confidence === "inferred" ? " [inferred]" : "";
+        const b = mkButton(dir + (other ? other.name : otherId) + " (" + (v.distinctLineCount || 1) + " lines)" + confTag, function() {
+          selection = { kind: "vessel", id: v.id, item: v };
+          if (sceneApi) sceneApi.setSelection(selection);
+          renderInspector();
+        }, "arch-link");
+        inspectorBody.append(b);
+      });
+    }
+    if (files.length) {
+      inspectorBody.append(mkEl("h5", "", "File Cells (" + files.length + ")"));
+      files.forEach(function(file) {
+        const row = mkEl("div", "organism-item-row");
+        const selBtn = mkButton(file.name + " (" + (file.loc || 0) + " LOC)", function() {
+          selection = { kind: "file", id: file.id, item: file };
+          if (sceneApi) sceneApi.setSelection(selection);
+          renderInspector();
+        }, "arch-link");
+        const openBtn = mkButton("Open", function() {
+          openSource(file.filePath, file.sourceLocation && file.sourceLocation.line, file.sourceLocation && file.sourceLocation.endLine, snapId);
+        }, "arch-btn organism-btn-xs");
+        row.append(selBtn, openBtn);
+        inspectorBody.append(row);
+      });
+    }
+  }
+  function renderFileInspector(file, snapId) {
+    if (!file || !visibleIdx) return;
+    const head = mkEl("div", "organism-sel-head");
+    head.append(mkEl("span", "organism-kind-pill", "File Cell \xB7 " + (file.language || "source")));
+    const parentMod = visibleIdx.modulesById.get(file.moduleId);
+    if (parentMod) {
+      head.append(mkButton("\u2191 " + parentMod.name, function() {
+        selection = { kind: "module", id: parentMod.id, item: parentMod };
+        if (sceneApi) sceneApi.setSelection(selection);
+        renderInspector();
+      }, "arch-btn organism-btn-xs"));
+    }
+    inspectorBody.append(head);
+    inspectorBody.append(mkEl("h4", "", file.name));
+    inspectorBody.append(mkEl("div", "arch-path", file.filePath));
+    inspectorBody.append(factRow("Precision", file.precision === "filesAndFunctions" ? "Files & functions" : "Files only"));
+    inspectorBody.append(factRow("Lines of code", String(file.loc || 0)));
+    inspectorBody.append(mkButton("Open Source File", function() {
+      openSource(file.filePath, file.sourceLocation && file.sourceLocation.line || 1, file.sourceLocation && file.sourceLocation.endLine, snapId);
+    }, "arch-btn organism-primary-btn"));
+    const fns = visibleIdx.functionsByFile.get(file.id) || [];
+    if (fns.length) {
+      inspectorBody.append(mkEl("h5", "", "Function Organelles (" + fns.length + ")"));
+      const byType = /* @__PURE__ */ new Map();
+      fns.forEach(function(fn) {
+        const key = fn.enclosingType || "Top-level";
+        let arr = byType.get(key);
+        if (!arr) {
+          arr = [];
+          byType.set(key, arr);
+        }
+        arr.push(fn);
+      });
+      byType.forEach(function(group, typeName) {
+        inspectorBody.append(mkEl("div", "organism-type-head", typeName));
+        group.forEach(function(fn) {
+          const line = fn.sourceLocation && fn.sourceLocation.line;
+          const row = mkEl("div", "organism-item-row");
+          const selBtn = mkButton((fn.isEntryPoint ? "\u25CE " : "") + fn.name + (line ? " :" + line : ""), function() {
+            selection = { kind: "function", id: fn.id, item: fn };
+            if (sceneApi) sceneApi.setSelection(selection);
+            renderInspector();
+          }, "arch-link");
+          const openBtn = mkButton("Open", function() {
+            openSource(fn.filePath, line, fn.sourceLocation && fn.sourceLocation.endLine, snapId);
+          }, "arch-btn organism-btn-xs");
+          row.append(selBtn, openBtn);
+          inspectorBody.append(row);
+        });
+      });
+    } else if (file.precision === "filesOnly") {
+      inspectorBody.append(mkEl("p", "arch-muted", "This language is analyzed at file-level precision."));
+    }
+    const deps = (visibleModel && visibleModel.fileDependencies || []).filter(function(d) {
+      return d.sourceFileId === file.id || d.targetFileId === file.id;
+    });
+    if (deps.length) {
+      inspectorBody.append(mkEl("h5", "", "File Dependencies (" + deps.length + ")"));
+      deps.forEach(function(d) {
+        const otherId = d.sourceFileId === file.id ? d.targetFileId : d.sourceFileId;
+        const other = visibleIdx.filesById.get(otherId);
+        const dir = d.sourceFileId === file.id ? "\u2192 " : "\u2190 ";
+        const b = mkButton(dir + (other ? other.name : otherId) + (d.confidence === "inferred" ? " [inferred]" : ""), function() {
+          selection = { kind: "fileDependency", id: d.id, item: d };
+          renderInspector();
+        }, "arch-link");
+        inspectorBody.append(b);
+      });
+    }
+  }
+  function renderFunctionInspector(fn, snapId) {
+    if (!fn || !visibleIdx) return;
+    const head = mkEl("div", "organism-sel-head");
+    head.append(mkEl("span", "organism-kind-pill", "Function Organelle"));
+    const parentFile = visibleIdx.filesById.get(fn.fileId);
+    if (parentFile) {
+      head.append(mkButton("\u2191 " + parentFile.name, function() {
+        selection = { kind: "file", id: parentFile.id, item: parentFile };
+        if (sceneApi) sceneApi.setSelection(selection);
+        renderInspector();
+      }, "arch-btn organism-btn-xs"));
+    }
+    inspectorBody.append(head);
+    inspectorBody.append(mkEl("h4", "", fn.qualifiedName || fn.name));
+    const line = fn.sourceLocation && fn.sourceLocation.line;
+    const endLine = fn.sourceLocation && fn.sourceLocation.endLine;
+    inspectorBody.append(mkEl("div", "arch-path", fn.filePath + (line ? ":" + line + (endLine ? "-" + endLine : "") : "")));
+    if (fn.enclosingType) inspectorBody.append(factRow("Enclosing type", fn.enclosingType));
+    inspectorBody.append(factRow("Language", fn.language || "unknown"));
+    inspectorBody.append(factRow("Lines", String(fn.loc || 0)));
+    if (fn.isEntryPoint) inspectorBody.append(factRow("Entry point", "Yes"));
+    inspectorBody.append(mkButton("Open Source at Line " + (line || 1), function() {
+      openSource(fn.filePath, line || 1, endLine, snapId);
+    }, "arch-btn organism-primary-btn"));
+  }
+  function renderEntryPointInspector(ep, snapId) {
+    if (!ep) return;
+    inspectorBody.append(mkEl("span", "organism-kind-pill", "Membrane Entry Port \xB7 " + (ep.kind || "entry")));
+    inspectorBody.append(mkEl("h4", "", ep.name || "Entry point"));
+    inspectorBody.append(mkEl("div", "arch-path", (ep.filePath || "") + (ep.line ? ":" + ep.line : "")));
+    inspectorBody.append(mkButton("Open Source at Line " + (ep.line || 1), function() {
+      openSource(ep.filePath, ep.line || 1, void 0, snapId);
+    }, "arch-btn organism-primary-btn"));
+  }
+  function renderVesselInspector(vessel, kind, snapId) {
+    if (!vessel || !visibleIdx) return;
+    const isInf = vessel.confidence === "inferred";
+    inspectorBody.append(mkEl(
+      "span",
+      "organism-kind-pill " + (isInf ? "is-inferred" : "is-confirmed"),
+      (kind === "fileDependency" ? "File Vessel" : "Organ Vessel") + " \xB7 " + (isInf ? "Inferred type reference" : "Confirmed import")
+    ));
+    if (kind === "vessel") {
+      const src = visibleIdx.modulesById.get(vessel.sourceModuleId);
+      const dst = visibleIdx.modulesById.get(vessel.targetModuleId);
+      inspectorBody.append(mkEl("h4", "", (src ? src.name : vessel.sourceModuleId) + " \u2192 " + (dst ? dst.name : vessel.targetModuleId)));
+      inspectorBody.append(factRow("Distinct dependency lines", String(vessel.distinctLineCount || (vessel.evidence || []).length)));
+    } else {
+      const srcF = visibleIdx.filesById.get(vessel.sourceFileId);
+      const dstF = visibleIdx.filesById.get(vessel.targetFileId);
+      inspectorBody.append(mkEl("h4", "", (srcF ? srcF.name : vessel.sourceFileId) + " \u2192 " + (dstF ? dstF.name : vessel.targetFileId)));
+    }
+    const evidence = vessel.evidence || [];
+    inspectorBody.append(mkEl("h5", "", "Evidence Lines (" + evidence.length + ")"));
+    if (!evidence.length) {
+      inspectorBody.append(mkEl("p", "arch-muted", "No source lines attached."));
+      return;
+    }
+    evidence.forEach(function(ev) {
+      const card = mkEl("div", "organism-evidence-card");
+      const locBtn = mkButton((ev.sourceFilePath || "") + ":" + (ev.line || 1) + " \u2192 " + (ev.targetFilePath || ""), function() {
+        openSource(ev.sourceFilePath, ev.line || 1, void 0, snapId);
+      }, "arch-link organism-evidence-link");
+      card.append(locBtn);
+      if (ev.snippet) {
+        card.append(mkEl("code", "organism-snippet", ev.snippet));
+      }
+      inspectorBody.append(card);
+    });
+  }
+  function renderSpanInspector(rawItem, side, snapId) {
+    if (!rawItem) return;
+    const st = currentState();
+    let span = rawItem;
+    if (!span.events && rawItem.spanKey) {
+      const searchRecs = [];
+      if (st && st.comparison) {
+        if (side === "B") searchRecs.push(st.comparison.recordingB, st.comparison.recordingA);
+        else searchRecs.push(st.comparison.recordingA, st.comparison.recordingB);
+      } else if (st && st.activeRecording) {
+        searchRecs.push(st.activeRecording);
+      }
+      for (let i = 0; i < searchRecs.length; i++) {
+        const found = (searchRecs[i] && searchRecs[i].spans || []).find(function(s) {
+          return s.spanKey === rawItem.spanKey;
+        });
+        if (found) {
+          span = found;
+          break;
+        }
+      }
+    }
+    const target = M.spanTargetInfo(span);
+    const sideLabel = side === "A" ? "Run A \xB7 " : side === "B" ? "Run B \xB7 " : "";
+    inspectorBody.append(mkEl(
+      "span",
+      "organism-kind-pill" + (span.statusCode === "error" ? " is-error" : ""),
+      sideLabel + (span.statusCode === "error" ? "Recorded Error Span" : span.isWaitingInterval ? "Waiting Interval" : "Recorded Span")
+    ));
+    inspectorBody.append(mkEl("h4", "", span.name || span.spanKey || "Span"));
+    if (span.serviceName) inspectorBody.append(factRow("Service", span.serviceName));
+    if (span.stepKey) inspectorBody.append(factRow("Step key", span.stepKey));
+    if (span.attemptNumber) inspectorBody.append(factRow("Attempt #", String(span.attemptNumber)));
+    inspectorBody.append(factRow("Timing", M.formatMs(span.startOffsetMs) + " \u2192 " + M.formatMs(span.endOffsetMs) + " (" + M.formatMs(span.durationMs) + ")"));
+    if (span.isWaitingInterval) inspectorBody.append(factRow("Wait kind", span.waitKind || "recorded wait"));
+    if (span.isRetryAttempt) inspectorBody.append(factRow("Retry of", span.retryOfSpanKey || "explicitly linked"));
+    if (span.statusCode === "error") inspectorBody.append(factRow("Error", span.statusMessage || "error"));
+    inspectorBody.append(factRow("Mapping status", target.mapped ? "Mapped (" + target.precision + " via " + target.source + ")" : "Observed (unmapped \u2014 no unique target)"));
+    if (target.filePath) {
+      inspectorBody.append(mkEl("div", "arch-path", target.filePath + (target.line ? ":" + target.line : "")));
+      inspectorBody.append(mkButton("Open Snapshot Source", function() {
+        openSource(target.filePath, target.line || 1, void 0, snapId);
+      }, "arch-btn organism-primary-btn"));
+    } else if (target.moduleId && visibleIdx && visibleIdx.modulesById.has(target.moduleId)) {
+      const mod = visibleIdx.modulesById.get(target.moduleId);
+      inspectorBody.append(mkButton("Inspect Organ: " + mod.name, function() {
+        selection = { kind: "module", id: mod.id, item: mod };
+        if (sceneApi) sceneApi.setSelection(selection);
+        renderInspector();
+      }, "arch-btn"));
+    }
+    const evs = span.events || [];
+    if (evs.length) {
+      inspectorBody.append(mkEl("h5", "", "Recorded Events (" + evs.length + ")"));
+      evs.forEach(function(ev) {
+        const line = mkEl("div", "organism-event-row");
+        const icon = ev.kind === "messageSend" ? "\u2197 Send" : ev.kind === "messageReceive" ? "\u2198 Receive" : ev.kind;
+        line.textContent = icon + " \xB7 " + (ev.name || "") + (ev.destination ? " [" + ev.destination + "]" : "") + " @ " + M.formatMs(ev.offsetMs);
+        inspectorBody.append(line);
+      });
+    }
+  }
+  function renderDivergenceInspector(div, snapId) {
+    if (!div) return;
+    const st = currentState();
+    const cmpSnap = st && st.comparison && st.comparison.snapshotId || snapId;
+    inspectorBody.append(mkEl("span", "organism-kind-pill is-divergence", "\u2726 Divergence Point \xB7 " + (div.kind || "diff")));
+    inspectorBody.append(mkEl("h4", "", div.summary || div.stepKey || "Divergence"));
+    inspectorBody.append(factRow("Elapsed offset", M.formatMs(div.offsetMs)));
+    if (div.side) inspectorBody.append(factRow("Side", div.side));
+    if (div.stepKey) inspectorBody.append(factRow("Step key", div.stepKey));
+    if (div.attemptNumber) inspectorBody.append(factRow("Attempt #", String(div.attemptNumber)));
+    const res = div.resolution;
+    if (res && res.filePath) {
+      inspectorBody.append(mkEl("div", "arch-path", res.filePath + (res.line ? ":" + res.line : "")));
+      inspectorBody.append(mkButton("Open Snapshot Source at Line " + (res.line || 1), function() {
+        openSource(res.filePath, res.line || 1, void 0, cmpSnap);
+      }, "arch-btn organism-primary-btn"));
+    }
+    if (div.spanKeyA) {
+      inspectorBody.append(mkButton("Inspect Run A Span", function() {
+        selection = { kind: "span", id: div.spanKeyA, side: "A", item: { spanKey: div.spanKeyA } };
+        renderInspector();
+      }, "arch-link"));
+    }
+    if (div.spanKeyB) {
+      inspectorBody.append(mkButton("Inspect Run B Span", function() {
+        selection = { kind: "span", id: div.spanKeyB, side: "B", item: { spanKey: div.spanKeyB } };
+        renderInspector();
+      }, "arch-link"));
+    }
+  }
+  function renderMappingsEditor() {
+    const st = currentState();
+    const mappings = st && st.mappings || { schemaVersion: 1, serviceOperations: [], serviceModules: [] };
+    inspectorBody.append(mkEl(
+      "p",
+      "arch-muted organism-mapping-note",
+      "Resolution order on import: (1) service + operation rule, (2) OTLP code attributes, (3) service-only rule to one module. Imported recordings keep their import-time mappings unchanged."
+    ));
+    inspectorBody.append(mkEl("h5", "", "Service + Operation Rules (" + (mappings.serviceOperations || []).length + ")"));
+    (mappings.serviceOperations || []).forEach(function(rule) {
+      const card = mkEl("div", "organism-mapping-card");
+      const summary = (rule.service || "*") + " :: " + (rule.operation || "*") + " \u2192 " + (rule.targetKind || "module") + " " + (rule.filePath || rule.modulePath || "") + (rule.functionName ? " #" + (rule.enclosingType ? rule.enclosingType + "." : "") + rule.functionName : "");
+      card.append(mkEl("div", "organism-mapping-text", summary));
+      card.append(mkButton("Remove", function() {
+        A.post("organismDeleteMapping", { kind: "serviceOperation", id: rule.id });
+      }, "arch-btn organism-btn-xs"));
+      inspectorBody.append(card);
+    });
+    const opForm = document.createElement("form");
+    opForm.className = "organism-mapping-form";
+    const opSvc = mkInput("Service name", "e.g. payments");
+    const opName = mkInput("Operation / span name", "e.g. POST /charge");
+    const opKind = (
+      /** @type {HTMLSelectElement} */
+      mkEl("select", "organism-select")
+    );
+    opKind.setAttribute("aria-label", "Target kind");
+    [["module", "Module"], ["file", "File"], ["function", "Function"]].forEach(function(pair) {
+      const o = (
+        /** @type {HTMLOptionElement} */
+        document.createElement("option")
+      );
+      o.value = pair[0];
+      o.textContent = pair[1];
+      opKind.append(o);
+    });
+    const opMod = mkInput("Module path", "e.g. services/payments");
+    const opFile = mkInput("File path (for file/function)", "e.g. services/payments/charge.go");
+    const opType = mkInput("Enclosing type (optional)", "e.g. ChargeHandler");
+    const opFn = mkInput("Function name (for function)", "e.g. Execute");
+    const opSubmit = (
+      /** @type {HTMLButtonElement} */
+      mkEl("button", "arch-btn organism-primary-btn", "Save Operation Rule")
+    );
+    opSubmit.type = "submit";
+    opForm.append(opSvc.wrap, opName.wrap, opKind, opMod.wrap, opFile.wrap, opType.wrap, opFn.wrap, opSubmit);
+    opForm.addEventListener("submit", function(ev) {
+      ev.preventDefault();
+      if (!opSvc.input.value.trim() || !opName.input.value.trim()) return;
+      const fields = {
+        kind: "serviceOperation",
+        service: opSvc.input.value.trim(),
+        operation: opName.input.value.trim(),
+        targetKind: opKind.value
+      };
+      if (opMod.input.value.trim()) fields.modulePath = opMod.input.value.trim();
+      if (opFile.input.value.trim()) fields.filePath = opFile.input.value.trim();
+      if (opType.input.value.trim()) fields.enclosingType = opType.input.value.trim();
+      if (opFn.input.value.trim()) fields.functionName = opFn.input.value.trim();
+      A.post("organismSaveMapping", fields);
+      opForm.reset();
+    });
+    inspectorBody.append(opForm);
+    inspectorBody.append(mkEl("h5", "", "Service-Only Module Rules (" + (mappings.serviceModules || []).length + ")"));
+    (mappings.serviceModules || []).forEach(function(rule) {
+      const card = mkEl("div", "organism-mapping-card");
+      card.append(mkEl("div", "organism-mapping-text", (rule.service || "") + " \u2192 module " + (rule.modulePath || "")));
+      card.append(mkButton("Remove", function() {
+        A.post("organismDeleteMapping", { kind: "serviceOnly", id: rule.id });
+      }, "arch-btn organism-btn-xs"));
+      inspectorBody.append(card);
+    });
+    const svcForm = document.createElement("form");
+    svcForm.className = "organism-mapping-form";
+    const sSvc = mkInput("Service name", "e.g. ledger-worker");
+    const sMod = mkInput("Target module path", "e.g. services/ledger");
+    const sSubmit = (
+      /** @type {HTMLButtonElement} */
+      mkEl("button", "arch-btn", "Save Service Rule")
+    );
+    sSubmit.type = "submit";
+    svcForm.append(sSvc.wrap, sMod.wrap, sSubmit);
+    svcForm.addEventListener("submit", function(ev) {
+      ev.preventDefault();
+      if (!sSvc.input.value.trim() || !sMod.input.value.trim()) return;
+      A.post("organismSaveMapping", {
+        kind: "serviceOnly",
+        service: sSvc.input.value.trim(),
+        modulePath: sMod.input.value.trim()
+      });
+      svcForm.reset();
+    });
+    inspectorBody.append(svcForm);
+  }
+  function mkInput(labelText, placeholder) {
+    const wrap = mkEl("label", "organism-form-field");
+    wrap.append(mkEl("span", "", labelText));
+    const input = (
+      /** @type {HTMLInputElement} */
+      document.createElement("input")
+    );
+    input.type = "text";
+    input.placeholder = placeholder;
+    wrap.append(input);
+    return { wrap, input };
+  }
+  snapSelect.addEventListener("change", function() {
+    const val = snapSelect.value;
+    if (!val) return;
+    if (val.indexOf("snap:") === 0) {
+      A.post("organismSelectSnapshot", { snapshotId: val.slice(5) });
+    } else if (val.indexOf("commit:") === 0) {
+      A.post("organismBuild", { gitRevision: val.slice(7) });
+    }
+  });
+  recSelect.addEventListener("change", function() {
+    const id = recSelect.value;
+    A.post("organismSelectRecording", id ? { recordingId: id } : {});
+  });
+  cmpSelect.addEventListener("change", function() {
+    const st = currentState();
+    const activeId = st && st.activeRecording && st.activeRecording.recordingId;
+    const otherId = cmpSelect.value;
+    if (!activeId) return;
+    if (!otherId) {
+      A.post("organismSelectRecording", { recordingId: activeId });
+    } else {
+      A.post("organismCompare", { recordingIdA: activeId, recordingIdB: otherId });
+    }
+  });
+  speedSelect.addEventListener("change", function() {
+    playbackSpeed = Math.max(0.1, Number(speedSelect.value) || 1);
+  });
+  scrubber.addEventListener("input", function() {
+    pausePlayback();
+    seekTo(Number(scrubber.value) || 0);
+  });
+  function beginSnapshot() {
+  }
+  function reset() {
+    pausePlayback();
+    selection = null;
+    renderedModelKey = "";
+    restoredCameraSnapshotId = "";
+    renderedTimelineKey = "";
+    evaluatedPlayback = null;
+    evaluatedComparison = null;
+    playbackMs = 0;
+    playbackDurationMs = 0;
+    if (cameraDebounceTimer) {
+      window.clearTimeout(cameraDebounceTimer);
+      cameraDebounceTimer = 0;
+    }
+    if (sceneApi) {
+      sceneApi.setSelection(null);
+      sceneApi.setPlaybackState(null, null);
+    }
+  }
+  function normRoot(p) {
+    return String(p || "").replace(/\/+$/, "");
+  }
+  function render(nextPayload) {
+    payload = nextPayload || {};
+    const rootKey = normRoot(payload.root);
+    if (!payload.organismState && pendingStates.has(rootKey)) {
+      payload.organismState = pendingStates.get(rootKey);
+    }
+    active = true;
+    root.hidden = false;
+    main.classList.add("organism-mode");
+    if (!sceneApi) {
+      ensureScene();
+    } else {
+      sceneApi.resume();
+      sceneApi.resize();
+    }
+    if (!payload.organismState && !autoBuildRequestedRoots.has(rootKey)) {
+      autoBuildRequestedRoots.add(rootKey);
+      A.post("organismBuild", {});
+    }
+    syncSceneData();
+    renderControls();
+    syncTimelineStructure();
+    syncInspectorHeader();
+    renderInspector();
+  }
+  function hide() {
+    active = false;
+    pausePlayback();
+    if (sceneApi) sceneApi.pause();
+    root.hidden = true;
+    main.classList.remove("organism-mode");
+  }
+  function fit() {
+    if (sceneApi) sceneApi.fitCamera();
+  }
+  function setTheme() {
+    if (sceneApi) sceneApi.setTheme();
+    renderControls();
+  }
+  function setState(rootPath, state2) {
+    const key = normRoot(rootPath);
+    pendingStates.set(key, state2);
+    if (A.ui && A.ui.payload && normRoot(A.ui.payload.root) === key) {
+      A.ui.payload.organismState = state2;
+      if (A.ui.view === "organism") {
+        render(A.ui.payload);
+      }
+    }
+  }
+  window["setOrganismState"] = setState;
+  Object.assign(A, {
+    organism: {
+      beginSnapshot,
+      render,
+      hide,
+      reset,
+      fit,
+      setTheme,
+      setState,
+      getStats: function() {
+        return sceneApi ? sceneApi.getStats() : null;
+      }
+    }
+  });
+})(window["MVOrganism"], window["MVOrganismScene"], window["MVArchitecture"]);
+;
 (function(A) {
   if (!A.ready) return;
   const {
@@ -12006,14 +16224,15 @@ window.MVPanels = {
     });
     const prTab = p.mode === "pr";
     const prMode = prTab || overlayApplies() && ui.overlay === "pr";
+    const isCustomView = ui.view === "process" || ui.view === "organism";
     el.views[0].parentElement.hidden = prTab;
-    el.overlay.hidden = ui.view === "process";
-    el.tempFilter.hidden = prTab || ui.view === "process";
+    el.overlay.hidden = isCustomView;
+    el.tempFilter.hidden = prTab || isCustomView;
     el.prMap.hidden = !prTab;
     Array.prototype.forEach.call(el.prMap.querySelectorAll("[data-arch-pr-map]"), function(b) {
       b.classList.toggle("on", b.getAttribute("data-arch-pr-map") === ui.prMap);
     });
-    el.prDate.hidden = p.mode === "folder" || ui.view === "process";
+    el.prDate.hidden = p.mode === "folder" || isCustomView;
     el.hide.hidden = el.hide.hidden || prTab;
     el.flagged.parentElement.hidden = el.flagged.parentElement.hidden || prTab;
     el.prOpen.hidden = prTab;
@@ -12027,8 +16246,8 @@ window.MVPanels = {
     el.review.textContent = p.pr && p.pr.reviewed ? "Review again" : "Review with AI";
     el.review.title = p.pr && p.pr.reviewed ? "Reload the change as it is now and review it again (no cached answers)" : "AI review of every changed file";
     el.codeTrace.hidden = ui.view !== "code" || p.mode === "pr";
-    el.analyze.hidden = ui.view === "process";
-    el.detailsToggle.hidden = ui.view === "process";
+    el.analyze.hidden = isCustomView;
+    el.detailsToggle.hidden = isCustomView;
     renderHistory();
     el.analyze.disabled = !!p.busy || !p.snapshot;
     el.analyze.textContent = ui.view === "code" ? "Refresh" : "Analyze";
@@ -12153,6 +16372,7 @@ window.MVPanels = {
     return true;
   };
   window.leaveArchitectureView = function() {
+    if (A.organism) A.organism.hide();
     if (!container.classList.contains("visible")) return;
     container.classList.remove("visible");
     document.body.classList.remove("arch-mode");
@@ -12160,6 +16380,7 @@ window.MVPanels = {
   };
   function resetForRoot(root) {
     if (A.process) A.process.reset();
+    if (A.organism) A.organism.reset();
     ui.root = root;
     ui.codeFilterInitialized = false;
     ui.codeHidden.clear();
@@ -12199,9 +16420,13 @@ window.MVPanels = {
   window.showArchitecture = function(payload) {
     A.beginSnapshot();
     if (A.process) A.process.beginSnapshot();
+    if (A.organism) A.organism.beginSnapshot();
     enter();
     if (payload && !payload.processState && ui.payload && payload.root === ui.payload.root) {
       payload.processState = ui.payload.processState;
+    }
+    if (payload && !payload.organismState && ui.payload && payload.root === ui.payload.root) {
+      payload.organismState = ui.payload.organismState;
     }
     ui.payload = payload || {};
     if ((ui.payload.root || null) !== ui.root) resetForRoot(ui.payload.root || null);
@@ -12230,13 +16455,20 @@ window.MVPanels = {
       ui.overlay = "none";
     }
     renderToolbar();
-    el.crumbs.hidden = ui.view === "process";
-    el.legend.hidden = ui.view === "process";
+    el.crumbs.hidden = ui.view === "process" || ui.view === "organism";
+    el.legend.hidden = ui.view === "process" || ui.view === "organism";
     if (ui.view === "process" && A.process) {
+      if (A.organism) A.organism.hide();
       A.process.render(ui.payload);
       return;
     }
+    if (ui.view === "organism" && A.organism) {
+      if (A.process) A.process.hide();
+      A.organism.render(ui.payload);
+      return;
+    }
     if (A.process) A.process.hide();
+    if (A.organism) A.organism.hide();
     renderDetails();
     const snap = ui.payload.snapshot;
     const traces = snap && snap.codeSequences || [];
@@ -12287,7 +16519,7 @@ window.MVPanels = {
       }
     }
     loadLibraries().then(function() {
-      if (ui.view === "process" || snap !== ui.payload.snapshot) return;
+      if (ui.view === "process" || ui.view === "organism" || snap !== ui.payload.snapshot) return;
       ensureCy();
       const shape = (snap.components || []).map(function(c) {
         return c.id + "<" + c.parent;
@@ -12554,11 +16786,19 @@ window.MVPanels = {
     post(ui.view === "code" ? "refreshCode" : "analyze");
   });
   el.rescan.addEventListener("click", function() {
+    if (ui.view === "organism") {
+      post("organismBuild", {});
+      return;
+    }
     post("rescan");
   });
   el.fit.addEventListener("click", function() {
     if (ui.view === "process" && A.process) {
       A.process.fit();
+      return;
+    }
+    if (ui.view === "organism" && A.organism) {
+      A.organism.fit();
       return;
     }
     if (!A.cy) return;
@@ -12580,6 +16820,7 @@ window.MVPanels = {
       A.cy.style(stylesheet());
       restyle();
     }
+    if (A.organism && A.organism.setTheme) A.organism.setTheme();
   };
 })(window.MVArchitecture);
 ;

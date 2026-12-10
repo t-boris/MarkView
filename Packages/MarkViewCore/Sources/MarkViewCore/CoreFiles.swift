@@ -282,6 +282,11 @@ extension ProjectPaths {
     public static func xrayCacheFolder(_ root: URL) -> URL { cacheFolder(root).appendingPathComponent("xray", isDirectory: true) }
     public static func xrayContentFolder(_ root: URL) -> URL { cacheFolder(root).appendingPathComponent("xray-content", isDirectory: true) }
     public static func explainCacheFolder(_ root: URL) -> URL { cacheFolder(root).appendingPathComponent("explain", isDirectory: true) }
+    public static func organismFolder(_ root: URL) -> URL { localFolder(root).appendingPathComponent("organism", isDirectory: true) }
+    public static func organismSnapshotsFolder(_ root: URL) -> URL { organismFolder(root).appendingPathComponent("snapshots", isDirectory: true) }
+    public static func organismSourcesFolder(_ root: URL) -> URL { organismFolder(root).appendingPathComponent("sources", isDirectory: true) }
+    public static func organismRecordingsFolder(_ root: URL) -> URL { organismFolder(root).appendingPathComponent("recordings", isDirectory: true) }
+    public static func organismMappingsFile(_ root: URL) -> URL { organismFolder(root).appendingPathComponent("trace-mappings.json") }
     public static func insightFolder(_ root: URL) -> URL { root.appendingPathComponent(insightFolderName, isDirectory: true) }
 
     // MARK: Placeholder names

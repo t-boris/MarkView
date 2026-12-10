@@ -2,7 +2,7 @@
 type: feature
 id: code-organism
 title: Code Organism
-status: backlog
+status: in-progress
 owner: Boris Tsekinovsky
 created: 2026-12-10
 provenance: Created from the feature intake
@@ -16,22 +16,22 @@ understanding:
   Notifications: n/a
   Security: known
   Analytics: n/a
-  Dependencies: partial
-  Acceptance Criteria: partial
+  Dependencies: known
+  Acceptance Criteria: known
 schema: 1
 understanding_notes:
-  Problem: Developers need one stable organic picture of a repository in any language, and need to see real runs and their differences on it, linked to the code.
-  Target Users: Developers who explore a large or unfamiliar repository in any language and investigate its behaviour through recorded test runs.
-  Primary Workflow: Open the Organism view in X-Ray, drill into organs and cells and open the source; import a recording, replay it, compare two runs and open the source at the recorded revision.
-  Permissions: Local access to the chosen repository and to the test recordings.
-  Failure Scenarios: Gaps for unobserved segments, a whole organ or file lit for coarse mapping, files-only precision for languages without recognized declarations, and removal plus addition for ambiguous matches.
-  Data Model: Modules, files and functions with stable identities, confirmed and inferred dependencies with their source lines, a revision snapshot with coordinates, scenario recordings and span data.
-  Notifications: Feedback in the view while the organism is built and while a recording is imported and replayed.
-  Security: Source and recordings are processed locally on the developer's machine.
-  Analytics: Traces serve to analyse code execution. No product usage analytics.
-  Dependencies: X-Ray's scanner and per-language recognizers, OpenTelemetry recordings with code attributes, and a 3D renderer (Three.js proposed in DEC-005, awaiting approval).
-  Acceptance Criteria: Language independence, geometry stability and two-run checks are defined. Acceptance runs on one instrumented team service (Q-002). 100,000 lines and 30 FPS remain proposed targets.
-questions_left: 2
+  Problem: Разработчику нужна узнаваемая карта репозитория, которая сохраняет геометрию между сессиями и коммитами и показывает записанные прогоны.
+  Target Users: Разработчики, которые изучают устройство репозитория и разбирают поведение кода по записям локальных тестов.
+  Primary Workflow: Q-001 закрепляет 3D-вкладку Organism в X-Ray. DEC-004 закрепляет импорт, воспроизведение и сравнение двух записей на одном снимке. X-Ray уже открывает исходник на выбранной строке. [CodeAndXRayCoordinator.swift](/Users/boris/github.com/MarkView/MarkView/Models/Architecture/CodeAndXRayCoordinator.swift:677)
+  Permissions: Нужен локальный доступ к выбранному репозиторию и файлам записей тестов.
+  Failure Scenarios: При неполной привязке спан отображается с доступной точностью до файла или модуля. Ненаблюдавшиеся участки отображаются как пробелы, неоднозначное сопоставление элементов между ревизиями — как удаление и добавление.
+  Data Model: "DEC-001 и DEC-003 закрепляют модель для любого языка: модули, файлы, распознанные функции и зависимости, которые разрешает X-Ray. Снимок привязан к Git-ревизии, записи прогонов используют его геометрию."
+  Notifications: Состояние построения карты и импорта видно в самой вкладке.
+  Security: Исходники и записи обрабатываются локально. Для открытия исторического исходника есть прецедент в PR X-Ray. [ChangeReviewStore.swift](/Users/boris/github.com/MarkView/MarkView/Models/Architecture/ChangeReviewStore.swift:154)
+  Analytics: OpenTelemetry используется для разбора выполнения тестируемого кода.
+  Dependencies: X-Ray уже использует сканер исходников и 2D-граф на Cytoscape и ELK. Записи OpenTelemetry поступают из локальных тестов проекта. Согласование Three.js остаётся открытым в DEC-005. [Architecture and X-Ray](/Users/boris/github.com/MarkView/docs/architecture/modules/architecture-and-xray.md:230)
+  Acceptance Criteria: REQ-001–REQ-006 задают проверки на нескольких языках, сохранение геометрии и открытие исходника на записанной ревизии. Q-002 закрепляет приёмку на одном сервисе команды с двумя платёжными прогонами. В спецификации 30 FPS на ~100 000 строк сохраняю как предложенный ориентир прототипа. [REQ-002](/Users/boris/github.com/MarkView/docs/features/code-organism/requirements/REQ-002.md:28)
+questions_left: 0
 issue: "#509"
 updated: 2026-12-10
 ---
@@ -42,7 +42,7 @@ updated: 2026-12-10
 
 Show a local repository in any programming language as a living organism: modules are organs, files and functions are cells inside them, and dependencies are vessels between organs. The organism keeps its shape across sessions and commits, so a developer learns the geography of a system once and recognizes it afterwards. Every organ, cell and vessel opens the exact source behind it.
 
-On top of the same organism, recorded executions (OpenTelemetry traces from local tests) replay as light pulses and two runs can be compared in one view, down to the span and the source line at the recorded revision.
+On top of the same organism, recorded executions (OpenTelemetry traces from local tests) replay as light pulses. Two runs that reference the same source snapshot can be compared in one view, down to the span and the exact source line used by the test, even after further working-tree edits.
 
 The original request used a Go payment service with two test runs as its example. The feature is not tied to Go: Go, Python, Swift or any other language MarkView opens gets the same organism, at the precision MarkView recognizes for that language (DEC-001).
 
@@ -52,7 +52,7 @@ MarkView can show source structure and infer workflows from code, but its graphs
 
 ## Scope
 
-In scope — a local repository in any language MarkView opens; an Organism view in X-Ray with modules, files, recognized functions and the dependencies X-Ray resolves; revision-specific snapshots with stable positions and camera; import of OpenTelemetry spans recorded by local tests, mapped through the standard code attributes; replay and two-trace comparison on one snapshot. Acceptance uses one instrumented team service and two payment runs. Out of scope — a function-level call graph and interface dispatch (a later step, DEC-003), multi-service deployments, live production trace collection, comparison across different snapshots, and reconstruction of internal calls from uninstrumented execution.
+In scope — a local repository in any language MarkView opens; an Organism view in X-Ray with modules, files, recognized functions and the dependencies X-Ray resolves; source snapshots with stable positions and camera, including distinct snapshots that capture the exact source used by tests run with local edits, including any untracked files those tests use; import of OpenTelemetry spans recorded by local tests, bound to the corresponding source snapshot, with replay and two-trace comparison on that snapshot. MarkView defines one OpenTelemetry instrumentation profile for separate message send and receive events, explicitly linked retry attempts, and recorded waiting intervals. Import preserves the events, attributes, timestamps, and span links used to replay those signals. For each span, MarkView tries a valid project-configured service-and-operation mapping to a module, file, or function first, then the span's standard code attributes, then a valid service-only mapping to a single module. The imported recording stores the mappings used so later project configuration edits cannot change replay. Spans without a unique target remain visible on the timeline without a map highlight and are distinguished from gaps in observation. Acceptance uses two payment runs from one instrumented team service. The service team produces recordings that conform to the MarkView profile through instrumentation or export conversion. Out of scope — a function-level call graph and interface dispatch (a later step, DEC-003), multi-service deployments, live production trace collection, comparison across different snapshots, and reconstruction of internal calls from uninstrumented execution.
 
 ## Existing behaviour
 

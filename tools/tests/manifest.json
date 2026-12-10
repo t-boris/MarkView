@@ -1,7 +1,28 @@
 {
   "schema": 1,
-  "suiteCount": 35,
+  "suiteCount": 36,
   "suites": [
+    {
+      "name": "code-organism-web-tests",
+      "script": "tools/tests/code-organism-web-tests.sh",
+      "tier": "pure",
+      "sources": [
+        "MarkView/Resources/Editor/css/organism.css",
+        "MarkView/Resources/Editor/js/markview-organism-model.js",
+        "MarkView/Resources/Editor/js/markview-organism-scene.js",
+        "MarkView/Resources/Editor/js/markview-organism-view.js",
+        "MarkView/Resources/Editor/vendor/js/three.bundle.js",
+        "tools/web-vendor/three-entry.js",
+        "tools/web-vendor/build.sh",
+        "tools/web-vendor/package.json",
+        "tools/web-vendor/package-lock.json",
+        "tools/web-vendor/editor-inputs.json",
+        "tools/web-vendor/tsconfig.editor.json",
+        "tools/organism/capture-recording.sh",
+        "tools/tests/code-organism-web-tests.sh",
+        "tools/tests/code-organism-web-tests.mjs"
+      ]
+    },
     {
       "name": "process-graph-layout-tests",
       "script": "tools/tests/process-graph-layout-tests.sh",
@@ -645,6 +666,16 @@
         "MarkView/Models/Architecture/XRayDigest.swift",
         "MarkViewHostedTests/CodeArchitectureHostTests.swift",
         "MarkViewHostedTests/ProcessGraphHostTests.swift",
+        "MarkViewHostedTests/CodeOrganismHostTests.swift",
+        "MarkView/Models/Architecture/CodeOrganismStore.swift",
+        "Packages/MarkViewCore/Sources/MarkViewCore/OrganismModels.swift",
+        "Packages/MarkViewCore/Sources/MarkViewCore/OrganismModelBuilder.swift",
+        "Packages/MarkViewCore/Sources/MarkViewCore/OrganismLayoutEngine.swift",
+        "Packages/MarkViewCore/Sources/MarkViewCore/OrganismStorage.swift",
+        "Packages/MarkViewCore/Sources/MarkViewCore/OrganismTraceModels.swift",
+        "Packages/MarkViewCore/Sources/MarkViewCore/OrganismTraceImporter.swift",
+        "Packages/MarkViewCore/Sources/MarkViewCore/OrganismPlaybackEngine.swift",
+        "Packages/MarkViewCore/Sources/MarkViewCore/OrganismComparisonEngine.swift",
         "MarkViewHostedTests/PRWorkflowImpactHostTests.swift",
         "MarkView/Models/Architecture/WorkflowQALinkStore.swift",
         "MarkView/Models/Architecture/PRWorkflowImpactRunner.swift",

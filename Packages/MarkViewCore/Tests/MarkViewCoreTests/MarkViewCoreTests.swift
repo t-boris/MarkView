@@ -503,6 +503,11 @@ final class MarkViewCoreTests: XCTestCase {
             (".dde/cache/xray", ProjectPaths.xrayCacheFolder(root)),
             (".dde/cache/xray-content", ProjectPaths.xrayContentFolder(root)),
             (".dde/cache/explain", ProjectPaths.explainCacheFolder(root)),
+            (".dde/organism", ProjectPaths.organismFolder(root)),
+            (".dde/organism/snapshots", ProjectPaths.organismSnapshotsFolder(root)),
+            (".dde/organism/sources", ProjectPaths.organismSourcesFolder(root)),
+            (".dde/organism/recordings", ProjectPaths.organismRecordingsFolder(root)),
+            (".dde/organism/trace-mappings.json", ProjectPaths.organismMappingsFile(root)),
             (".markview-insight", ProjectPaths.insightFolder(root)),
         ]
         for (relative, url) in folders {

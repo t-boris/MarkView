@@ -1,0 +1,1110 @@
+import Foundation
+import MarkViewCore
+
+/// Manages Code Organism snapshots, persistent layouts, OpenTelemetry trace recordings,
+/// two-trace comparisons, and bound-snapshot source resolution for an X-Ray tab.
+@MainActor
+final class CodeOrganismStore {
+    private enum StoreError: LocalizedError, Sendable {
+        case recordingNotFound(String)
+
+        var errorDescription: String? {
+            switch self {
+            case .recordingNotFound(let id):
+                return "Recording '\(id)' was not found."
+            }
+        }
+    }
+
+    struct CommitSummary: Codable, Equatable, Sendable {
+        var sha: String
+        var shortSha: String
+        var subject: String
+        var date: Date
+    }
+
+    struct ComparisonPayload: Encodable, Sendable {
+        var snapshotId: String
+        var recordingA: OrganismImportedRecording
+        var recordingB: OrganismImportedRecording
+        var totalDurationMs: Double
+        var pairs: [OrganismSpanComparisonPair]
+        var onlyInA: [OrganismUnpairedSpan]
+        var onlyInB: [OrganismUnpairedSpan]
+        var divergences: [OrganismComparisonDivergence]
+
+        init(comparison: OrganismTraceComparison, recordingA: OrganismImportedRecording, recordingB: OrganismImportedRecording) {
+            self.snapshotId = comparison.snapshotId
+            self.recordingA = recordingA
+            self.recordingB = recordingB
+            self.totalDurationMs = comparison.totalDurationMs
+            self.pairs = comparison.pairs
+            self.onlyInA = comparison.onlyInA
+            self.onlyInB = comparison.onlyInB
+            self.divergences = comparison.divergences
+        }
+    }
+
+    struct State: Encodable, Sendable {
+        var loading = false
+        var building = false
+        var importing = false
+        var error: String?
+        var status: String?
+        var repoRoot: String?
+        var folderScope: String?
+        var currentSnapshotId: String?
+        var model: OrganismProgramModel?
+        var layout: OrganismLayoutSnapshot?
+        var snapshots: [OrganismSnapshotSummary] = []
+        var recentCommits: [CommitSummary] = []
+        var recordings: [OrganismRecordingSummary] = []
+        var activeRecording: OrganismImportedRecording?
+        var comparison: ComparisonPayload?
+        var mappings: OrganismMappingTable?
+    }
+
+    private weak var host: ArchitectureHost?
+    private let tasks = TaskBag()
+    private var generation = 0
+    /// Unfiltered repository-level artifact currently loaded; folder scope filters this without changing repository coordinates.
+    private var activeArtifact: OrganismSnapshotArtifact?
+    private var activeRepoRoot: URL?
+    @Published private(set) var revision = 0
+    private(set) var state = State()
+
+    init(host: ArchitectureHost) {
+        self.host = host
+    }
+
+    func reset() {
+        generation += 1
+        tasks.cancelAll()
+        activeArtifact = nil
+        activeRepoRoot = nil
+        state = State()
+        revision += 1
+    }
+
+    // MARK: - Build & Snapshot Navigation
+
+    /// Build or restore the organism snapshot for `gitRevision` (or repository `HEAD` when nil).
+    @discardableResult
+    func build(gitRevision: String? = nil, root: URL) -> Task<Void, Never>? {
+        let context = resolveContext(fallbackRoot: root)
+        let repoRoot = context.repoRoot
+        let folderScope = context.folderScope
+        let entryHints = processEntryHints()
+        let previousArtifact = activeArtifact
+        generation += 1
+        let ticket = generation
+        state.building = true
+        state.error = nil
+        state.repoRoot = repoRoot.standardizedFileURL.path
+        state.folderScope = folderScope
+        state.status = gitRevision.map { "Building organism for \($0.prefix(8))…" } ?? "Building organism…"
+        revision += 1
+
+        let task = Task<Void, Never> { [weak self] in
+            let outcome = await Task.detached(priority: .userInitiated) {
+                Self.buildSnapshotOffMain(
+                    repoRoot: repoRoot,
+                    requestedRevision: gitRevision,
+                    previousArtifact: previousArtifact,
+                    processEntryHints: entryHints
+                )
+            }.value
+            guard let self, self.generation == ticket, !Task.isCancelled else { return }
+            self.state.building = false
+            switch outcome {
+            case .success(let loaded):
+                self.applyLoadedSnapshot(
+                    loaded.artifact,
+                    repoRoot: repoRoot,
+                    folderScope: folderScope,
+                    snapshots: loaded.snapshots,
+                    commits: loaded.commits,
+                    recordings: loaded.recordings,
+                    mappings: loaded.mappings,
+                    status: loaded.status,
+                    keepRecordingsIfSameSnapshot: true
+                )
+            case .failure(let error):
+                self.state.error = error.localizedDescription
+                self.state.status = nil
+                self.revision += 1
+            }
+        }
+        tasks.store(task, for: "organism-build")
+        return task
+    }
+
+    /// Reopen a persisted snapshot by identity, restoring its saved coordinates and camera (REQ-003).
+    @discardableResult
+    func selectSnapshot(snapshotId: String, root: URL) -> Task<Void, Never>? {
+        let context = resolveContext(fallbackRoot: root)
+        let repoRoot = context.repoRoot
+        let folderScope = context.folderScope
+        generation += 1
+        let ticket = generation
+        state.loading = true
+        state.error = nil
+        state.status = "Loading snapshot…"
+        revision += 1
+
+        let task = Task<Void, Never> { [weak self] in
+            let outcome = await Task.detached(priority: .userInitiated) {
+                Self.loadSnapshotOffMain(snapshotId: snapshotId, repoRoot: repoRoot)
+            }.value
+            guard let self, self.generation == ticket, !Task.isCancelled else { return }
+            self.state.loading = false
+            switch outcome {
+            case .success(let loaded):
+                self.applyLoadedSnapshot(
+                    loaded.artifact,
+                    repoRoot: repoRoot,
+                    folderScope: folderScope,
+                    snapshots: loaded.snapshots,
+                    commits: loaded.commits,
+                    recordings: loaded.recordings,
+                    mappings: loaded.mappings,
+                    status: loaded.status,
+                    keepRecordingsIfSameSnapshot: true
+                )
+            case .failure(let error):
+                self.state.error = error.localizedDescription
+                self.state.status = nil
+                self.revision += 1
+            }
+        }
+        tasks.store(task, for: "organism-build")
+        return task
+    }
+
+    /// Capture the current working tree (including untracked files) as a distinct local-edits snapshot (DEC-007).
+    @discardableResult
+    func captureLocalSnapshot(root: URL) -> Task<Void, Never>? {
+        let context = resolveContext(fallbackRoot: root)
+        let repoRoot = context.repoRoot
+        let folderScope = context.folderScope
+        let entryHints = processEntryHints()
+        let previousArtifact = activeArtifact
+        generation += 1
+        let ticket = generation
+        state.building = true
+        state.error = nil
+        state.status = "Capturing working tree snapshot…"
+        revision += 1
+
+        let task = Task<Void, Never> { [weak self] in
+            let outcome = await Task.detached(priority: .userInitiated) {
+                Self.captureLocalSnapshotOffMain(
+                    repoRoot: repoRoot,
+                    previousArtifact: previousArtifact,
+                    processEntryHints: entryHints
+                )
+            }.value
+            guard let self, self.generation == ticket, !Task.isCancelled else { return }
+            self.state.building = false
+            switch outcome {
+            case .success(let loaded):
+                self.applyLoadedSnapshot(
+                    loaded.artifact,
+                    repoRoot: repoRoot,
+                    folderScope: folderScope,
+                    snapshots: loaded.snapshots,
+                    commits: loaded.commits,
+                    recordings: loaded.recordings,
+                    mappings: loaded.mappings,
+                    status: loaded.status,
+                    keepRecordingsIfSameSnapshot: true
+                )
+            case .failure(let error):
+                self.state.error = error.localizedDescription
+                self.state.status = nil
+                self.revision += 1
+            }
+        }
+        tasks.store(task, for: "organism-build")
+        return task
+    }
+
+    /// Persist the updated 3D camera state for `snapshotId` without resetting geometry (REQ-003).
+    @discardableResult
+    func saveCamera(_ camera: OrganismCameraState, snapshotId: String, root: URL) -> Task<Void, Never>? {
+        let repoRoot = resolveContext(fallbackRoot: root).repoRoot
+        if activeArtifact?.model.snapshotId == snapshotId {
+            activeArtifact?.layout.camera = camera
+            state.layout?.camera = camera
+        }
+        let task = Task<Void, Never> {
+            await Task.detached(priority: .utility) {
+                do {
+                    try OrganismStorage.updateCamera(camera, snapshotId: snapshotId, in: repoRoot)
+                } catch {
+                    AppLog.store.error("CodeOrganismStore.saveCamera failed: \(error.localizedDescription)")
+                }
+            }.value
+        }
+        tasks.store(task, for: "organism-camera")
+        return task
+    }
+
+    // MARK: - Traces, Comparison & Project Mappings
+
+    /// Import a local OTLP recording bundle folder (`manifest.json` + `spans.json` + optional `source/`).
+    @discardableResult
+    func importTrace(bundleURL: URL, root: URL) -> Task<Void, Never>? {
+        let context = resolveContext(fallbackRoot: root)
+        let repoRoot = context.repoRoot
+        let folderScope = context.folderScope
+        generation += 1
+        let ticket = generation
+        state.importing = true
+        state.error = nil
+        state.status = "Importing recording \(bundleURL.lastPathComponent)…"
+        revision += 1
+
+        let task = Task<Void, Never> { [weak self] in
+            let outcome = await Task.detached(priority: .userInitiated) {
+                Self.importTraceOffMain(bundleURL: bundleURL, repoRoot: repoRoot)
+            }.value
+            guard let self, self.generation == ticket, !Task.isCancelled else { return }
+            self.state.importing = false
+            switch outcome {
+            case .success(let imported):
+                self.applyLoadedSnapshot(
+                    imported.loaded.artifact,
+                    repoRoot: repoRoot,
+                    folderScope: folderScope,
+                    snapshots: imported.loaded.snapshots,
+                    commits: imported.loaded.commits,
+                    recordings: imported.loaded.recordings,
+                    mappings: imported.loaded.mappings,
+                    status: "Imported \(imported.recording.name) (\(imported.recording.spans.count) spans)",
+                    keepRecordingsIfSameSnapshot: false
+                )
+                self.state.activeRecording = imported.recording
+                self.state.comparison = nil
+                self.revision += 1
+            case .failure(let error):
+                self.state.error = error.localizedDescription
+                self.state.status = nil
+                self.revision += 1
+            }
+        }
+        tasks.store(task, for: "organism-trace")
+        return task
+    }
+
+    /// Select a single imported recording for playback, reusing the bound snapshot's saved layout (REQ-003, REQ-005).
+    @discardableResult
+    func selectRecording(recordingId: String?, root: URL) -> Task<Void, Never>? {
+        guard let recordingId, !recordingId.isEmpty else {
+            state.activeRecording = nil
+            state.comparison = nil
+            state.error = nil
+            revision += 1
+            return nil
+        }
+        let context = resolveContext(fallbackRoot: root)
+        let repoRoot = context.repoRoot
+        let folderScope = context.folderScope
+        let currentArtifact = activeArtifact
+        generation += 1
+        let ticket = generation
+        state.loading = true
+        state.error = nil
+        revision += 1
+
+        let task = Task<Void, Never> { [weak self] in
+            let outcome = await Task.detached(priority: .userInitiated) {
+                Self.selectRecordingOffMain(
+                    recordingId: recordingId,
+                    repoRoot: repoRoot,
+                    currentArtifact: currentArtifact
+                )
+            }.value
+            guard let self, self.generation == ticket, !Task.isCancelled else { return }
+            self.state.loading = false
+            switch outcome {
+            case .success(let selected):
+                if let loaded = selected.loaded {
+                    self.applyLoadedSnapshot(
+                        loaded.artifact,
+                        repoRoot: repoRoot,
+                        folderScope: folderScope,
+                        snapshots: loaded.snapshots,
+                        commits: loaded.commits,
+                        recordings: loaded.recordings,
+                        mappings: loaded.mappings,
+                        status: "Loaded recording \(selected.recording.name)",
+                        keepRecordingsIfSameSnapshot: false
+                    )
+                } else {
+                    self.state.status = "Loaded recording \(selected.recording.name)"
+                }
+                self.state.activeRecording = selected.recording
+                self.state.comparison = nil
+                self.state.error = nil
+                self.revision += 1
+            case .failure(let error):
+                self.state.error = error.localizedDescription
+                self.revision += 1
+            }
+        }
+        tasks.store(task, for: "organism-trace")
+        return task
+    }
+
+    /// Compare two imported recordings that reference the exact same snapshot identity (REQ-006).
+    @discardableResult
+    func compareRecordings(recordingIdA: String, recordingIdB: String, root: URL) -> Task<Void, Never>? {
+        let context = resolveContext(fallbackRoot: root)
+        let repoRoot = context.repoRoot
+        let folderScope = context.folderScope
+        let currentArtifact = activeArtifact
+        generation += 1
+        let ticket = generation
+        state.loading = true
+        state.error = nil
+        revision += 1
+
+        let task = Task<Void, Never> { [weak self] in
+            let outcome = await Task.detached(priority: .userInitiated) {
+                Self.compareRecordingsOffMain(
+                    recordingIdA: recordingIdA,
+                    recordingIdB: recordingIdB,
+                    repoRoot: repoRoot,
+                    currentArtifact: currentArtifact
+                )
+            }.value
+            guard let self, self.generation == ticket, !Task.isCancelled else { return }
+            self.state.loading = false
+            switch outcome {
+            case .success(let compared):
+                if let loaded = compared.loaded {
+                    self.applyLoadedSnapshot(
+                        loaded.artifact,
+                        repoRoot: repoRoot,
+                        folderScope: folderScope,
+                        snapshots: loaded.snapshots,
+                        commits: loaded.commits,
+                        recordings: loaded.recordings,
+                        mappings: loaded.mappings,
+                        status: "Comparing \(compared.comparison.recordingA.name) vs \(compared.comparison.recordingB.name)",
+                        keepRecordingsIfSameSnapshot: false
+                    )
+                } else {
+                    self.state.status = "Comparing \(compared.comparison.recordingA.name) vs \(compared.comparison.recordingB.name)"
+                }
+                self.state.activeRecording = compared.comparison.recordingA
+                self.state.comparison = compared.comparison
+                self.state.error = nil
+                self.revision += 1
+            case .failure(let error):
+                self.state.error = error.localizedDescription
+                self.revision += 1
+            }
+        }
+        tasks.store(task, for: "organism-trace")
+        return task
+    }
+
+    /// Delete an imported recording from local storage.
+    @discardableResult
+    func deleteRecording(recordingId: String, root: URL) -> Task<Void, Never>? {
+        let repoRoot = resolveContext(fallbackRoot: root).repoRoot
+        generation += 1
+        let ticket = generation
+        let task = Task<Void, Never> { [weak self] in
+            let outcome = await Task.detached(priority: .userInitiated) { () -> Result<[OrganismRecordingSummary], Error> in
+                do {
+                    try OrganismTraceImporter.deleteRecording(id: recordingId, in: repoRoot)
+                    return .success(OrganismTraceImporter.loadRecordings(in: repoRoot))
+                } catch {
+                    return .failure(error)
+                }
+            }.value
+            guard let self, self.generation == ticket, !Task.isCancelled else { return }
+            switch outcome {
+            case .success(let recordings):
+                self.state.recordings = recordings
+                if self.state.activeRecording?.recordingId == recordingId {
+                    self.state.activeRecording = nil
+                }
+                if self.state.comparison?.recordingA.recordingId == recordingId
+                    || self.state.comparison?.recordingB.recordingId == recordingId {
+                    self.state.comparison = nil
+                }
+                self.state.error = nil
+                self.state.status = "Deleted recording"
+                self.revision += 1
+            case .failure(let error):
+                self.state.error = error.localizedDescription
+                self.revision += 1
+            }
+        }
+        tasks.store(task, for: "organism-trace")
+        return task
+    }
+
+    /// Add or update an entry in the project trace-to-source mapping table (DEC-008).
+    /// Existing imported recordings keep their frozen import-time mappings unchanged.
+    @discardableResult
+    func saveMapping(_ request: XRayCommand.OrganismMappingSave, root: URL) -> Task<Void, Never>? {
+        let repoRoot = resolveContext(fallbackRoot: root).repoRoot
+        let task = Task<Void, Never> { [weak self] in
+            let outcome = await Task.detached(priority: .userInitiated) { () -> Result<OrganismMappingTable, Error> in
+                do {
+                    var table = OrganismTraceImporter.loadMappings(in: repoRoot)
+                    switch request.kind {
+                    case .serviceOperation:
+                        let entry = OrganismServiceOperationMapping(
+                            id: request.id ?? UUID().uuidString.lowercased(),
+                            service: request.service,
+                            operation: request.operation ?? "",
+                            targetKind: request.targetKind ?? "module",
+                            modulePath: request.modulePath,
+                            filePath: request.filePath,
+                            enclosingType: request.enclosingType,
+                            functionName: request.functionName,
+                            line: request.line
+                        )
+                        if let idx = table.serviceOperations.firstIndex(where: { $0.id == entry.id }) {
+                            table.serviceOperations[idx] = entry
+                        } else {
+                            table.serviceOperations.append(entry)
+                        }
+                    case .serviceOnly:
+                        let entry = OrganismServiceModuleMapping(
+                            id: request.id ?? UUID().uuidString.lowercased(),
+                            service: request.service,
+                            modulePath: request.modulePath ?? ""
+                        )
+                        if let idx = table.serviceModules.firstIndex(where: { $0.id == entry.id }) {
+                            table.serviceModules[idx] = entry
+                        } else {
+                            table.serviceModules.append(entry)
+                        }
+                    }
+                    try OrganismTraceImporter.saveMappings(table, in: repoRoot)
+                    return .success(table)
+                } catch {
+                    return .failure(error)
+                }
+            }.value
+            guard let self, !Task.isCancelled else { return }
+            switch outcome {
+            case .success(let table):
+                self.state.mappings = table
+                self.state.error = nil
+                self.state.status = "Saved trace-to-source mapping"
+                self.revision += 1
+            case .failure(let error):
+                self.state.error = error.localizedDescription
+                self.revision += 1
+            }
+        }
+        tasks.store(task, for: "organism-mappings")
+        return task
+    }
+
+    /// Delete a project trace-to-source mapping entry by id.
+    @discardableResult
+    func deleteMapping(kind: XRayCommand.OrganismMappingKind, id: String, root: URL) -> Task<Void, Never>? {
+        let repoRoot = resolveContext(fallbackRoot: root).repoRoot
+        let task = Task<Void, Never> { [weak self] in
+            let outcome = await Task.detached(priority: .userInitiated) { () -> Result<OrganismMappingTable, Error> in
+                do {
+                    var table = OrganismTraceImporter.loadMappings(in: repoRoot)
+                    switch kind {
+                    case .serviceOperation:
+                        table.serviceOperations.removeAll { $0.id == id }
+                    case .serviceOnly:
+                        table.serviceModules.removeAll { $0.id == id }
+                    }
+                    try OrganismTraceImporter.saveMappings(table, in: repoRoot)
+                    return .success(table)
+                } catch {
+                    return .failure(error)
+                }
+            }.value
+            guard let self, !Task.isCancelled else { return }
+            switch outcome {
+            case .success(let table):
+                self.state.mappings = table
+                self.state.error = nil
+                self.state.status = "Removed trace-to-source mapping"
+                self.revision += 1
+            case .failure(let error):
+                self.state.error = error.localizedDescription
+                self.revision += 1
+            }
+        }
+        tasks.store(task, for: "organism-mappings")
+        return task
+    }
+
+    // MARK: - Bound Snapshot Source Materialization (REQ-001, REQ-004, REQ-006)
+
+    /// Resolve a file from the bound organism snapshot (captured local-edit file or materialized Git commit blob)
+    /// so source navigation always opens the exact version modeled or recorded, even after working-tree edits.
+    func resolveSourceURL(snapshotId: String, path: String, root: URL) async -> URL? {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              !trimmed.hasPrefix("/"),
+              !trimmed.split(separator: "/").contains("..") else { return nil }
+        let repoRoot = resolveContext(fallbackRoot: root).repoRoot
+        let resolvedSnapshotId = snapshotId.isEmpty ? (state.currentSnapshotId ?? "") : snapshotId
+        let activeSnap = activeArtifact
+
+        return await Task.detached(priority: .userInitiated) { () -> URL? in
+            // 1. Captured local-edit file takes priority when present for this snapshot.
+            if !resolvedSnapshotId.isEmpty,
+               let captured = OrganismStorage.capturedSourceFileURL(
+                   snapshotId: resolvedSnapshotId,
+                   relativePath: trimmed,
+                   in: repoRoot
+               ) {
+                return captured
+            }
+
+            // 2. Load snapshot metadata to find its exact Git revision.
+            let artifact: OrganismSnapshotArtifact?
+            if let activeSnap, activeSnap.model.snapshotId == resolvedSnapshotId || resolvedSnapshotId.isEmpty {
+                artifact = activeSnap
+            } else if !resolvedSnapshotId.isEmpty {
+                artifact = try? OrganismStorage.loadSnapshot(snapshotId: resolvedSnapshotId, in: repoRoot)
+            } else {
+                artifact = nil
+            }
+
+            // 3. Committed snapshot: materialize exact blob at gitRevision into Caches/MarkView/organism/...
+            if let artifact, artifact.model.sourceKind == .committed,
+               OrganismSnapshotIdentity.isValidCommitHash(artifact.model.gitRevision) {
+                let cacheDir = Self.commitCacheDirectory(repoRoot: repoRoot, snapshotId: artifact.model.snapshotId)
+                if let materialized = await ChangeSource.materialize(
+                    path: trimmed,
+                    at: artifact.model.gitRevision,
+                    into: cacheDir,
+                    root: repoRoot
+                ) {
+                    return materialized
+                }
+            }
+
+            // 4. Local-edits snapshot fallback: if file wasn't in captured overlay, materialize from base commit.
+            if let artifact, artifact.model.sourceKind == .localEdits,
+               OrganismSnapshotIdentity.isValidCommitHash(artifact.model.gitRevision) {
+                let cacheDir = Self.commitCacheDirectory(repoRoot: repoRoot, snapshotId: artifact.model.snapshotId)
+                if let materialized = await ChangeSource.materialize(
+                    path: trimmed,
+                    at: artifact.model.gitRevision,
+                    into: cacheDir,
+                    root: repoRoot
+                ) {
+                    return materialized
+                }
+            }
+
+            return nil
+        }.value
+    }
+
+    /// Recover the repository-relative path when `url` is a cached commit file or captured local-edits file opened from Organism.
+    func relativePath(for url: URL) -> String? {
+        guard let repoRoot = activeRepoRoot ?? host?.projectRoot ?? host?.project else { return nil }
+        let stdPath = ProjectPaths.canonical(url).path
+
+        // Check captured local-edits sources folder: .dde/organism/sources/<snapshotKey>/<relPath>
+        let capturedRoot = ProjectPaths.canonical(ProjectPaths.organismSourcesFolder(repoRoot)).path + "/"
+        if stdPath.hasPrefix(capturedRoot) {
+            let tail = String(stdPath.dropFirst(capturedRoot.count))
+            if let slash = tail.firstIndex(of: "/") {
+                let rel = String(tail[tail.index(after: slash)...])
+                if !rel.isEmpty { return rel }
+            }
+        }
+
+        // Check committed blob cache: ~/Library/Caches/MarkView/organism/<repoId>/<snapshotKey>/<relPath>
+        let cacheRoot = ProjectPaths.canonical(Self.repoCacheRoot(repoRoot: repoRoot)).path + "/"
+        if stdPath.hasPrefix(cacheRoot) {
+            let tail = String(stdPath.dropFirst(cacheRoot.count))
+            if let slash = tail.firstIndex(of: "/") {
+                let rel = String(tail[tail.index(after: slash)...])
+                if !rel.isEmpty { return rel }
+            }
+        }
+        return nil
+    }
+
+    // MARK: - Private Helpers
+
+    private func resolveContext(fallbackRoot: URL) -> (repoRoot: URL, folderScope: String?) {
+        let targetRoot = host?.project ?? fallbackRoot
+        if let projectRoot = host?.projectRoot {
+            let rel = ProjectPaths.relativePath(of: targetRoot, under: projectRoot)
+            let scope = (rel?.isEmpty == false) ? rel : nil
+            return (projectRoot, scope)
+        }
+        return (targetRoot, nil)
+    }
+
+    private func processEntryHints() -> [OrganismExternalEntryHint] {
+        guard let scenarios = host?.snapshot?.processGraphs else { return [] }
+        var hints: [OrganismExternalEntryHint] = []
+        for scenario in scenarios {
+            if let firstCited = scenario.graph.nodes.first(where: { !$0.sources.isEmpty })?.sources.first {
+                hints.append(OrganismExternalEntryHint(
+                    name: scenario.graph.title.isEmpty ? "Process Entry" : scenario.graph.title,
+                    filePath: firstCited.path,
+                    line: max(1, firstCited.line)
+                ))
+            }
+        }
+        return hints
+    }
+
+    private func applyLoadedSnapshot(
+        _ artifact: OrganismSnapshotArtifact,
+        repoRoot: URL,
+        folderScope: String?,
+        snapshots: [OrganismSnapshotSummary],
+        commits: [CommitSummary],
+        recordings: [OrganismRecordingSummary],
+        mappings: OrganismMappingTable,
+        status: String,
+        keepRecordingsIfSameSnapshot: Bool
+    ) {
+        activeArtifact = artifact
+        activeRepoRoot = repoRoot
+        let scoped = OrganismLayoutEngine.applyFolderScope(
+            model: artifact.model,
+            layout: artifact.layout,
+            folderPath: folderScope
+        )
+        state.repoRoot = repoRoot.standardizedFileURL.path
+        state.folderScope = scoped.folderPath
+        state.currentSnapshotId = artifact.model.snapshotId
+        state.model = scoped.model
+        state.layout = scoped.layout
+        state.snapshots = snapshots
+        state.recentCommits = commits
+        state.recordings = recordings
+        state.mappings = mappings
+        state.error = nil
+        state.status = status
+        if !keepRecordingsIfSameSnapshot || state.activeRecording?.snapshotId != artifact.model.snapshotId {
+            state.activeRecording = nil
+            state.comparison = nil
+        }
+        revision += 1
+    }
+
+    // MARK: - Off-Main Operations
+
+    private struct LoadedPayload: Sendable {
+        var artifact: OrganismSnapshotArtifact
+        var snapshots: [OrganismSnapshotSummary]
+        var commits: [CommitSummary]
+        var recordings: [OrganismRecordingSummary]
+        var mappings: OrganismMappingTable
+        var status: String
+    }
+
+    private nonisolated static func repoCacheRoot(repoRoot: URL) -> URL {
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return base
+            .appendingPathComponent("MarkView", isDirectory: true)
+            .appendingPathComponent("organism", isDirectory: true)
+            .appendingPathComponent(ProjectPaths.projectCacheIdentifier(for: repoRoot), isDirectory: true)
+    }
+
+    private nonisolated static func commitCacheDirectory(repoRoot: URL, snapshotId: String) -> URL {
+        repoCacheRoot(repoRoot: repoRoot)
+            .appendingPathComponent(OrganismSnapshotIdentity.safeFilename(for: snapshotId), isDirectory: true)
+    }
+
+    private nonisolated static func buildSnapshotOffMain(
+        repoRoot: URL,
+        requestedRevision: String?,
+        previousArtifact: OrganismSnapshotArtifact?,
+        processEntryHints: [OrganismExternalEntryHint]
+    ) -> Result<LoadedPayload, Error> {
+        do {
+            let commits = recentCommitsOffMain(repoRoot: repoRoot)
+            let revInput = (requestedRevision?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? "HEAD"
+            let resolvedCommit = resolveGitCommitOffMain(revInput, repoRoot: repoRoot)
+
+            let artifact: OrganismSnapshotArtifact
+            let status: String
+
+            if let commitSha = resolvedCommit {
+                let snapshotId = OrganismSnapshotIdentity.committedId(gitRevision: commitSha)
+                if let existing = try OrganismStorage.loadSnapshot(snapshotId: snapshotId, in: repoRoot),
+                   existing.model.analyzerVersion == OrganismConstants.analyzerVersion,
+                   existing.layout.visualRulesVersion == OrganismConstants.visualRulesVersion {
+                    artifact = existing
+                    status = "Restored organism for \(commitSha.prefix(8)) (\(existing.model.modules.count) organs, \(existing.model.files.count) files)"
+                } else {
+                    let model = try OrganismModelBuilder.buildFromGitRevision(
+                        repoRoot: repoRoot,
+                        gitRevision: commitSha,
+                        processEntryHints: processEntryHints
+                    )
+                    let basePrevious = previousArtifact ?? latestSavedArtifactOffMain(in: repoRoot)
+                    let layout: OrganismLayoutSnapshot
+                    if let basePrevious {
+                        let renames = OrganismModelBuilder.detectGitRenames(
+                            repoRoot: repoRoot,
+                            fromCommit: basePrevious.model.gitRevision,
+                            toCommit: commitSha
+                        )
+                        layout = OrganismLayoutEngine.carryForwardLayout(
+                            newModel: model,
+                            previousLayout: basePrevious.layout,
+                            previousModel: basePrevious.model,
+                            gitRenames: renames
+                        )
+                    } else {
+                        layout = OrganismLayoutEngine.computeInitialLayout(model: model)
+                    }
+                    let built = OrganismSnapshotArtifact(
+                        schemaVersion: OrganismConstants.snapshotSchemaVersion,
+                        model: model,
+                        layout: layout,
+                        capturedSourcesRelativePath: nil
+                    )
+                    _ = try OrganismStorage.saveSnapshot(built, in: repoRoot)
+                    artifact = built
+                    status = "Built organism for \(commitSha.prefix(8)) (\(model.modules.count) organs, \(model.files.count) files, \(model.functions.count) functions)"
+                }
+            } else if requestedRevision == nil {
+                // Non-Git repository fallback: model files directly from directory as a local snapshot.
+                let captured = try captureDirectoryFallbackOffMain(
+                    repoRoot: repoRoot,
+                    previousArtifact: previousArtifact,
+                    processEntryHints: processEntryHints
+                )
+                artifact = captured
+                status = "Built organism from local folder (\(captured.model.modules.count) organs, \(captured.model.files.count) files)"
+            } else {
+                throw OrganismError.invalidGitRevision(revInput)
+            }
+
+            let snapshots = OrganismStorage.listSnapshots(in: repoRoot)
+            let recordings = OrganismTraceImporter.loadRecordings(in: repoRoot)
+            let mappings = OrganismTraceImporter.loadMappings(in: repoRoot)
+            return .success(LoadedPayload(
+                artifact: artifact,
+                snapshots: snapshots,
+                commits: commits,
+                recordings: recordings,
+                mappings: mappings,
+                status: status
+            ))
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    private nonisolated static func loadSnapshotOffMain(
+        snapshotId: String,
+        repoRoot: URL
+    ) -> Result<LoadedPayload, Error> {
+        do {
+            guard let artifact = try OrganismStorage.loadSnapshot(snapshotId: snapshotId, in: repoRoot) else {
+                throw OrganismTraceImportError.snapshotNotFound(snapshotId)
+            }
+            let snapshots = OrganismStorage.listSnapshots(in: repoRoot)
+            let commits = recentCommitsOffMain(repoRoot: repoRoot)
+            let recordings = OrganismTraceImporter.loadRecordings(in: repoRoot)
+            let mappings = OrganismTraceImporter.loadMappings(in: repoRoot)
+            let label = artifact.model.sourceKind == .localEdits
+                ? "local snapshot \(artifact.model.gitRevision.prefix(8))"
+                : "commit \(artifact.model.gitRevision.prefix(8))"
+            return .success(LoadedPayload(
+                artifact: artifact,
+                snapshots: snapshots,
+                commits: commits,
+                recordings: recordings,
+                mappings: mappings,
+                status: "Restored \(label) (\(artifact.model.modules.count) organs, \(artifact.model.files.count) files)"
+            ))
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    private nonisolated static func captureLocalSnapshotOffMain(
+        repoRoot: URL,
+        previousArtifact: OrganismSnapshotArtifact?,
+        processEntryHints: [OrganismExternalEntryHint]
+    ) -> Result<LoadedPayload, Error> {
+        do {
+            let captured = try OrganismModelBuilder.captureWorkingTreeSnapshot(
+                repoRoot: repoRoot,
+                baseCommit: nil,
+                includeUntracked: true,
+                explicitFiles: nil
+            )
+            let artifact: OrganismSnapshotArtifact
+            if let existing = try OrganismStorage.loadSnapshot(snapshotId: captured.snapshotId, in: repoRoot) {
+                artifact = existing
+            } else {
+                let sourceDir = try OrganismStorage.persistCapturedSources(
+                    captured.files,
+                    snapshotId: captured.snapshotId,
+                    in: repoRoot
+                )
+                let model = try OrganismModelBuilder.buildFromCapturedDirectory(
+                    sourceDirectory: sourceDir,
+                    snapshotId: captured.snapshotId,
+                    gitRevision: captured.gitRevision,
+                    processEntryHints: processEntryHints
+                )
+                let basePrevious = previousArtifact
+                    ?? (try? OrganismStorage.loadSnapshot(
+                        snapshotId: OrganismSnapshotIdentity.committedId(gitRevision: captured.gitRevision),
+                        in: repoRoot
+                    ))
+                    ?? latestSavedArtifactOffMain(in: repoRoot)
+                let layout: OrganismLayoutSnapshot
+                if let basePrevious {
+                    layout = OrganismLayoutEngine.carryForwardLayout(
+                        newModel: model,
+                        previousLayout: basePrevious.layout,
+                        previousModel: basePrevious.model,
+                        gitRenames: [:]
+                    )
+                } else {
+                    layout = OrganismLayoutEngine.computeInitialLayout(model: model)
+                }
+                let built = OrganismSnapshotArtifact(
+                    schemaVersion: OrganismConstants.snapshotSchemaVersion,
+                    model: model,
+                    layout: layout,
+                    capturedSourcesRelativePath: OrganismStorage.capturedSourcesRelativePath(
+                        for: captured.snapshotId,
+                        in: repoRoot
+                    )
+                )
+                _ = try OrganismStorage.saveSnapshot(built, in: repoRoot)
+                artifact = built
+            }
+            let snapshots = OrganismStorage.listSnapshots(in: repoRoot)
+            let commits = recentCommitsOffMain(repoRoot: repoRoot)
+            let recordings = OrganismTraceImporter.loadRecordings(in: repoRoot)
+            let mappings = OrganismTraceImporter.loadMappings(in: repoRoot)
+            return .success(LoadedPayload(
+                artifact: artifact,
+                snapshots: snapshots,
+                commits: commits,
+                recordings: recordings,
+                mappings: mappings,
+                status: "Captured local snapshot at \(artifact.model.gitRevision.prefix(8)) (\(artifact.model.files.count) files)"
+            ))
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    private nonisolated static func captureDirectoryFallbackOffMain(
+        repoRoot: URL,
+        previousArtifact: OrganismSnapshotArtifact?,
+        processEntryHints: [OrganismExternalEntryHint]
+    ) throws -> OrganismSnapshotArtifact {
+        let syntheticBase = String(repeating: "0", count: 40)
+        var rawFiles: [String: Data] = [:]
+        var textFiles: [String: String] = [:]
+        let canonicalRoot = ProjectPaths.canonical(repoRoot)
+        let skipped: Set<String> = [
+            "node_modules", "build", "dist", "out", "target", "Pods", "DerivedData",
+            ".build", "venv", ".venv", "__pycache__", ".git", ProjectPaths.localFolderName,
+            ProjectPaths.insightFolderName
+        ]
+        if let enumerator = FileManager.default.enumerator(
+            at: canonicalRoot,
+            includingPropertiesForKeys: [.isDirectoryKey, .isRegularFileKey, .fileSizeKey],
+            options: [.skipsHiddenFiles]
+        ) {
+            for case let fileURL as URL in enumerator {
+                let name = fileURL.lastPathComponent
+                let values = try? fileURL.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey, .fileSizeKey])
+                if values?.isDirectory == true {
+                    if skipped.contains(name) { enumerator.skipDescendants() }
+                    continue
+                }
+                guard values?.isRegularFile == true,
+                      (values?.fileSize ?? 0) <= 512 * 1024,
+                      let rel = ProjectPaths.relativePath(of: fileURL, under: canonicalRoot),
+                      !rel.isEmpty,
+                      let data = try? Data(contentsOf: fileURL),
+                      !data.contains(0),
+                      let text = String(data: data, encoding: .utf8) else { continue }
+                rawFiles[rel] = data
+                textFiles[rel] = text
+            }
+        }
+        let digest = OrganismSnapshotIdentity.computeCanonicalDigest(files: rawFiles)
+        let snapshotId = OrganismSnapshotIdentity.localEditsId(baseCommit: syntheticBase, contentDigest: digest)
+        if let existing = try OrganismStorage.loadSnapshot(snapshotId: snapshotId, in: repoRoot) {
+            return existing
+        }
+        _ = try OrganismStorage.persistCapturedSources(rawFiles, snapshotId: snapshotId, in: repoRoot)
+        let model = OrganismModelBuilder.buildFromFiles(
+            snapshotId: snapshotId,
+            sourceKind: .localEdits,
+            gitRevision: syntheticBase,
+            files: textFiles,
+            processEntryHints: processEntryHints
+        )
+        let layout = previousArtifact.map {
+            OrganismLayoutEngine.carryForwardLayout(newModel: model, previousLayout: $0.layout, previousModel: $0.model)
+        } ?? OrganismLayoutEngine.computeInitialLayout(model: model)
+        let artifact = OrganismSnapshotArtifact(
+            schemaVersion: OrganismConstants.snapshotSchemaVersion,
+            model: model,
+            layout: layout,
+            capturedSourcesRelativePath: OrganismStorage.capturedSourcesRelativePath(for: snapshotId, in: repoRoot)
+        )
+        _ = try OrganismStorage.saveSnapshot(artifact, in: repoRoot)
+        return artifact
+    }
+
+    private struct ImportedResult: Sendable {
+        var recording: OrganismImportedRecording
+        var loaded: LoadedPayload
+    }
+
+    private nonisolated static func importTraceOffMain(
+        bundleURL: URL,
+        repoRoot: URL
+    ) -> Result<ImportedResult, Error> {
+        do {
+            let mappings = OrganismTraceImporter.loadMappings(in: repoRoot)
+            let recording = try OrganismTraceImporter.importRecording(
+                bundleURL: bundleURL,
+                repoRoot: repoRoot,
+                mappings: mappings
+            )
+            guard let artifact = try OrganismStorage.loadSnapshot(snapshotId: recording.snapshotId, in: repoRoot) else {
+                throw OrganismTraceImportError.snapshotNotFound(recording.snapshotId)
+            }
+            let snapshots = OrganismStorage.listSnapshots(in: repoRoot)
+            let commits = recentCommitsOffMain(repoRoot: repoRoot)
+            let recordings = OrganismTraceImporter.loadRecordings(in: repoRoot)
+            let loaded = LoadedPayload(
+                artifact: artifact,
+                snapshots: snapshots,
+                commits: commits,
+                recordings: recordings,
+                mappings: mappings,
+                status: "Imported \(recording.name)"
+            )
+            return .success(ImportedResult(recording: recording, loaded: loaded))
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    private struct SelectedRecordingResult: Sendable {
+        var recording: OrganismImportedRecording
+        var loaded: LoadedPayload?
+    }
+
+    private nonisolated static func selectRecordingOffMain(
+        recordingId: String,
+        repoRoot: URL,
+        currentArtifact: OrganismSnapshotArtifact?
+    ) -> Result<SelectedRecordingResult, Error> {
+        do {
+            guard let recording = try OrganismTraceImporter.loadRecording(id: recordingId, in: repoRoot) else {
+                throw StoreError.recordingNotFound(recordingId)
+            }
+            if currentArtifact?.model.snapshotId == recording.snapshotId {
+                return .success(SelectedRecordingResult(recording: recording, loaded: nil))
+            }
+            let loaded = try loadSnapshotOffMain(snapshotId: recording.snapshotId, repoRoot: repoRoot).get()
+            return .success(SelectedRecordingResult(recording: recording, loaded: loaded))
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    private struct ComparisonResult: Sendable {
+        var comparison: ComparisonPayload
+        var loaded: LoadedPayload?
+    }
+
+    private nonisolated static func compareRecordingsOffMain(
+        recordingIdA: String,
+        recordingIdB: String,
+        repoRoot: URL,
+        currentArtifact: OrganismSnapshotArtifact?
+    ) -> Result<ComparisonResult, Error> {
+        do {
+            guard let recA = try OrganismTraceImporter.loadRecording(id: recordingIdA, in: repoRoot) else {
+                throw StoreError.recordingNotFound(recordingIdA)
+            }
+            guard let recB = try OrganismTraceImporter.loadRecording(id: recordingIdB, in: repoRoot) else {
+                throw StoreError.recordingNotFound(recordingIdB)
+            }
+            let comparison = try OrganismComparisonEngine.compare(recA, recB)
+            let payload = ComparisonPayload(comparison: comparison, recordingA: recA, recordingB: recB)
+            let loaded: LoadedPayload?
+            if currentArtifact?.model.snapshotId == comparison.snapshotId {
+                loaded = nil
+            } else {
+                loaded = try loadSnapshotOffMain(snapshotId: comparison.snapshotId, repoRoot: repoRoot).get()
+            }
+            return .success(ComparisonResult(comparison: payload, loaded: loaded))
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    private nonisolated static func latestSavedArtifactOffMain(in repoRoot: URL) -> OrganismSnapshotArtifact? {
+        guard let latest = OrganismStorage.listSnapshots(in: repoRoot).first else { return nil }
+        return try? OrganismStorage.loadSnapshot(snapshotId: latest.snapshotId, in: repoRoot)
+    }
+
+    private nonisolated static func resolveGitCommitOffMain(_ rev: String, repoRoot: URL) -> String? {
+        let result = Subprocess.runBlocking(SubprocessSpec(
+            executable: "/usr/bin/env",
+            arguments: ["git", "-C", repoRoot.path, "rev-parse", "--verify", "\(rev)^{commit}"],
+            timeout: 10,
+            maxOutputBytes: 4096,
+            stderrRouting: .discard
+        ))
+        guard result.succeeded else { return nil }
+        let sha = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        return OrganismSnapshotIdentity.isValidCommitHash(sha) ? sha : nil
+    }
+
+    private nonisolated static func recentCommitsOffMain(repoRoot: URL) -> [CommitSummary] {
+        let result = Subprocess.runBlocking(SubprocessSpec(
+            executable: "/usr/bin/env",
+            arguments: ["git", "-C", repoRoot.path, "log", "-n", "30", "--no-color", "--format=%H%x1f%ct%x1f%s"],
+            timeout: 10,
+            maxOutputBytes: 64 * 1024,
+            stderrRouting: .discard
+        ))
+        guard result.succeeded else { return [] }
+        return result.stdout.split(separator: "\n", omittingEmptySubsequences: true).compactMap { line in
+            let parts = line.split(separator: "\u{1F}", maxSplits: 2, omittingEmptySubsequences: false)
+            guard parts.count == 3 else { return nil }
+            let sha = String(parts[0])
+            guard OrganismSnapshotIdentity.isValidCommitHash(sha),
+                  let epoch = TimeInterval(parts[1]) else { return nil }
+            return CommitSummary(
+                sha: sha,
+                shortSha: String(sha.prefix(8)),
+                subject: String(parts[2]),
+                date: Date(timeIntervalSince1970: epoch)
+            )
+        }
+    }
+}

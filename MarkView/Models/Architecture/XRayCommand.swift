@@ -1,4 +1,5 @@
 import Foundation
+import MarkViewCore
 
 /// What an X-Ray tab's page asks for, parsed from its bridge message (`AR-14` step 11). The page sends an action name and a loose
 /// payload; this turns them into one case with typed arguments, so what the page may ask is listed in one place and a request that is
@@ -29,6 +30,31 @@ enum XRayCommand: Equatable {
     struct Finding: Equatable {
         var path: String
         var index: Int
+    }
+
+    enum OrganismMappingKind: String, Equatable, Sendable {
+        case serviceOperation
+        case serviceOnly
+    }
+
+    struct OrganismMappingSave: Equatable, Sendable {
+        var kind: OrganismMappingKind
+        var id: String?
+        var service: String
+        var operation: String?
+        var targetKind: String?
+        var modulePath: String?
+        var filePath: String?
+        var enclosingType: String?
+        var functionName: String?
+        var line: Int?
+    }
+
+    struct OrganismOpenSource: Equatable, Sendable {
+        var snapshotId: String
+        var path: String
+        var line: Int?
+        var endLine: Int?
     }
 
     case operation(Operation)
@@ -81,6 +107,17 @@ enum XRayCommand: Equatable {
     case removeProcessStepQALink(workflowID: String, stepID: String)
     case openQAScenario(id: String)
     case describe(view: String, id: String)
+    case organismBuild(gitRevision: String?)
+    case organismSelectSnapshot(snapshotId: String)
+    case organismCaptureLocal
+    case organismCamera(snapshotId: String, camera: OrganismCameraState)
+    case organismImportTrace(path: String?)
+    case organismSelectRecording(recordingId: String?)
+    case organismCompare(recordingIdA: String, recordingIdB: String)
+    case organismDeleteRecording(recordingId: String)
+    case organismOpenSource(OrganismOpenSource)
+    case organismSaveMapping(OrganismMappingSave)
+    case organismDeleteMapping(kind: OrganismMappingKind, id: String)
 
     /// The pull-request operations the page may ask for.
     static let prOperations: Set<String> = ["approve", "requestChanges", "comment", "merge", "close"]
@@ -242,7 +279,130 @@ enum XRayCommand: Equatable {
             }
             return .openQAScenario(id: scenarioID)
         case "describe": return .describe(view: p["view"] as? String ?? "modules", id: text("id"))
+        case "organismBuild":
+            let rev = (p["gitRevision"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let rev, !rev.isEmpty {
+                guard rev.count <= 128, !rev.hasPrefix("-") else { return nil }
+                return .organismBuild(gitRevision: rev)
+            }
+            return .organismBuild(gitRevision: nil)
+        case "organismSelectSnapshot":
+            let snapId = text("snapshotId").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !snapId.isEmpty, snapId.count <= 256 else { return nil }
+            return .organismSelectSnapshot(snapshotId: snapId)
+        case "organismCaptureLocal":
+            return .organismCaptureLocal
+        case "organismCamera":
+            let snapId = text("snapshotId").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !snapId.isEmpty, snapId.count <= 256,
+                  let pos = Self.parseVec3(p["position"]),
+                  let target = Self.parseVec3(p["target"]) else { return nil }
+            let fov = Self.parseDouble(p["fov"]) ?? 45.0
+            guard fov.isFinite, fov >= 10, fov <= 120 else { return nil }
+            return .organismCamera(snapshotId: snapId, camera: OrganismCameraState(position: pos, target: target, fov: fov))
+        case "organismImportTrace":
+            let path = (p["path"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let path, !path.isEmpty {
+                guard path.count <= 2048 else { return nil }
+                return .organismImportTrace(path: path)
+            }
+            return .organismImportTrace(path: nil)
+        case "organismSelectRecording":
+            let recId = (p["recordingId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let recId, !recId.isEmpty {
+                guard recId.count <= 256 else { return nil }
+                return .organismSelectRecording(recordingId: recId)
+            }
+            return .organismSelectRecording(recordingId: nil)
+        case "organismCompare":
+            let idA = text("recordingIdA").trimmingCharacters(in: .whitespacesAndNewlines)
+            let idB = text("recordingIdB").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !idA.isEmpty, !idB.isEmpty, idA.count <= 256, idB.count <= 256 else { return nil }
+            return .organismCompare(recordingIdA: idA, recordingIdB: idB)
+        case "organismDeleteRecording":
+            let recId = text("recordingId").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !recId.isEmpty, recId.count <= 256 else { return nil }
+            return .organismDeleteRecording(recordingId: recId)
+        case "organismOpenSource":
+            let path = text("path").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !path.isEmpty, path.count <= 2048,
+                  !path.hasPrefix("/"),
+                  !path.split(separator: "/").contains("..") else { return nil }
+            let snapId = text("snapshotId").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard snapId.count <= 256 else { return nil }
+            let line = (p["line"] as? Int) ?? (p["line"] as? Double).map { Int($0) }
+            let endLine = (p["endLine"] as? Int) ?? (p["endLine"] as? Double).map { Int($0) }
+            return .organismOpenSource(OrganismOpenSource(
+                snapshotId: snapId,
+                path: path,
+                line: line.flatMap { $0 > 0 ? $0 : nil },
+                endLine: endLine.flatMap { $0 > 0 ? $0 : nil }
+            ))
+        case "organismSaveMapping":
+            guard let kind = OrganismMappingKind(rawValue: text("kind")) else { return nil }
+            let service = text("service").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !service.isEmpty, service.count <= 256 else { return nil }
+            let cleanOpt: (String) -> String? = { key in
+                guard let raw = p[key] as? String else { return nil }
+                let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                return trimmed.isEmpty ? nil : String(trimmed.prefix(1024))
+            }
+            let targetKind = cleanOpt("targetKind")
+            if kind == .serviceOperation {
+                guard let op = cleanOpt("operation"), !op.isEmpty else { return nil }
+                if let targetKind, !["module", "file", "function"].contains(targetKind) { return nil }
+                let line = (p["line"] as? Int) ?? (p["line"] as? Double).map { Int($0) }
+                return .organismSaveMapping(OrganismMappingSave(
+                    kind: kind,
+                    id: cleanOpt("id"),
+                    service: service,
+                    operation: op,
+                    targetKind: targetKind ?? "module",
+                    modulePath: cleanOpt("modulePath"),
+                    filePath: cleanOpt("filePath"),
+                    enclosingType: cleanOpt("enclosingType"),
+                    functionName: cleanOpt("functionName"),
+                    line: line.flatMap { $0 > 0 ? $0 : nil }
+                ))
+            } else {
+                guard let modulePath = cleanOpt("modulePath"), !modulePath.isEmpty else { return nil }
+                return .organismSaveMapping(OrganismMappingSave(
+                    kind: kind,
+                    id: cleanOpt("id"),
+                    service: service,
+                    operation: nil,
+                    targetKind: "module",
+                    modulePath: modulePath,
+                    filePath: nil,
+                    enclosingType: nil,
+                    functionName: nil,
+                    line: nil
+                ))
+            }
+        case "organismDeleteMapping":
+            guard let kind = OrganismMappingKind(rawValue: text("kind")) else { return nil }
+            let id = text("id").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !id.isEmpty, id.count <= 256 else { return nil }
+            return .organismDeleteMapping(kind: kind, id: id)
         default: return nil
         }
+    }
+
+    private static func parseDouble(_ value: Any?) -> Double? {
+        if let d = value as? Double, d.isFinite { return d }
+        if let i = value as? Int { return Double(i) }
+        if let n = value as? NSNumber {
+            let d = n.doubleValue
+            return d.isFinite ? d : nil
+        }
+        return nil
+    }
+
+    private static func parseVec3(_ value: Any?) -> OrganismVec3? {
+        guard let dict = value as? [String: Any],
+              let x = parseDouble(dict["x"]),
+              let y = parseDouble(dict["y"]),
+              let z = parseDouble(dict["z"]) else { return nil }
+        return OrganismVec3(x: x, y: y, z: z)
     }
 }
