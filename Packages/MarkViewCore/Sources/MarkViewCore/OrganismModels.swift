@@ -10,10 +10,11 @@ public enum OrganismConstants {
     public static let snapshotSchemaVersion = 1
 }
 
-/// Whether a Code Organism snapshot models a committed Git revision or a local-edit capture.
+/// Whether a Code Organism snapshot models a committed Git revision, a local-edit capture, or live workspace files.
 public enum OrganismSourceKind: String, Codable, Equatable, Hashable, Sendable {
     case committed
     case localEdits
+    case liveWorkspace
 }
 
 /// Deterministic identity, validation, digest, and filesystem-key helpers for Code Organism snapshots.
@@ -35,6 +36,11 @@ public enum OrganismSnapshotIdentity {
     /// Snapshot identifier for a captured local-edit snapshot anchored at `baseCommit`.
     public static func localEditsId(baseCommit: String, contentDigest: String) -> String {
         "local:\(baseCommit):\(contentDigest.prefix(24))"
+    }
+
+    /// Snapshot identifier for a live local working-tree workspace view (DEC-014).
+    public static func liveWorkspaceId(includeTestsAndDocs: Bool = false) -> String {
+        includeTestsAndDocs ? "live:workspace:all" : "live:workspace"
     }
 
     /// Deterministic, collision-free, filesystem-safe filename key for a snapshot identifier.
@@ -379,6 +385,7 @@ public struct OrganismProgramModel: Codable, Equatable, Sendable {
     public var fileDependencies: [OrganismFileDependency]
     public var moduleVessels: [OrganismModuleVessel]
     public var languageReports: [OrganismLanguageReport]
+    public var anatomy: OrganismAnatomy?
 
     public init(
         snapshotId: String,
@@ -391,7 +398,8 @@ public struct OrganismProgramModel: Codable, Equatable, Sendable {
         functions: [OrganismFunction],
         fileDependencies: [OrganismFileDependency],
         moduleVessels: [OrganismModuleVessel],
-        languageReports: [OrganismLanguageReport]
+        languageReports: [OrganismLanguageReport],
+        anatomy: OrganismAnatomy? = nil
     ) {
         self.snapshotId = snapshotId
         self.sourceKind = sourceKind
@@ -404,6 +412,7 @@ public struct OrganismProgramModel: Codable, Equatable, Sendable {
         self.fileDependencies = fileDependencies
         self.moduleVessels = moduleVessels
         self.languageReports = languageReports
+        self.anatomy = anatomy
     }
 }
 
