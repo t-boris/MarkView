@@ -1029,6 +1029,8 @@
             focusInsideModule: function () {},
             focusExternalExchange: function () {},
             focusSecurityBoundary: function () {},
+            focusRemovedModule: function () {},
+            setRevisionDiff: function () { draw(); },
             focusFile: function () {},
             focusVessel: function () {},
             setCamera: function () {},
@@ -1143,10 +1145,12 @@
         const fileVesselGroup = new THREE.Group();
         const organGroup = new THREE.Group();
         const securityGroup = new THREE.Group();
+        const diffGhostGroup = new THREE.Group();
         const packetGroup = new THREE.Group();
         const overlayGroup = new THREE.Group();
         securityGroup.visible = false;
-        worldGroup.add(bodyGroup, vesselGroup, externalGroup, fileVesselGroup, organGroup, securityGroup, packetGroup, overlayGroup);
+        diffGhostGroup.visible = false;
+        worldGroup.add(bodyGroup, vesselGroup, externalGroup, fileVesselGroup, organGroup, securityGroup, diffGhostGroup, packetGroup, overlayGroup);
         scene.add(worldGroup);
 
         // Shared organic & protocol templates for instanced layers (zero per-frame geometry allocation!)
@@ -1319,6 +1323,9 @@
         /** @type {any} */ let selection = null;
         /** @type {any} */ let playbackState = null;
         /** @type {any} */ let comparisonState = null;
+        /** @type {any} */ let revisionDiff = null;
+        /** @type {any} */ let revisionDiffIdx = M.indexRevisionDiff(null);
+        let diffChangedOnly = false;
         let activeLayer = 'all';
         /** @type {{ kind: string, id: string }|null} */ let neighborFocus = null;
         /** @type {'shell'|'peel'|'inside'} */ let shellMode = 'shell';
@@ -1383,6 +1390,10 @@
         const securityGateObjects = new Map();
         /** @type {Map<string, any>} */
         const securityHaloMeshes = new Map();
+        /** @type {any[]} */
+        const diffGhostPickables = [];
+        /** @type {Map<string, { mod: any, diff: any, pos: { x: number, y: number, z: number }, radius: number, shellMesh: any, coreMesh: any }>} */
+        const diffGhostObjects = new Map();
         /** @type {Map<string, any>} */
         const fallbackCurves = new Map();
         /** @type {any[]} */
@@ -1444,6 +1455,7 @@
             refreshVesselTheme();
             refreshExternalTheme();
             refreshSecurityTheme();
+            buildDiffGhosts(dark);
             rebuildOverlay();
         }
 
@@ -1521,7 +1533,16 @@
 
             vesselObjects.forEach(function (entry) {
                 const isSelected = isSelVesselId === entry.vessel.id;
-                const visibleByImportFilter = !entry.isStaticImport || showStaticImports || isSelected;
+                const chDiff = revisionDiff ? revisionDiffIdx.byVesselId.get(entry.vessel.id) : null;
+                const srcDiff = revisionDiff ? revisionDiffIdx.byModuleId.get(entry.vessel.sourceModuleId) : null;
+                const dstDiff = revisionDiff ? revisionDiffIdx.byModuleId.get(entry.vessel.targetModuleId) : null;
+                const touchesChangedMod = Boolean(
+                    (srcDiff && srcDiff.status !== 'unchanged') ||
+                    (dstDiff && dstDiff.status !== 'unchanged') ||
+                    chDiff
+                );
+                const visibleByDiff = !revisionDiff || !diffChangedOnly || touchesChangedMod || isSelected;
+                const visibleByImportFilter = (!entry.isStaticImport || showStaticImports || isSelected) && visibleByDiff;
                 entry.obj.visible = visibleByImportFilter;
                 entry.extraObjs.forEach(function (exObj) { exObj.visible = visibleByImportFilter; });
 
@@ -1532,6 +1553,10 @@
                 let baseOp = entry.isStaticImport ? 0.36 : (entry.isInferred ? 0.62 : 0.74);
                 if (isSelected) {
                     baseOp = 0.98;
+                } else if (revisionDiff && chDiff) {
+                    baseOp = 0.94;
+                } else if (revisionDiff && !touchesChangedMod) {
+                    baseOp = 0.12;
                 } else if (isSelVesselId) {
                     baseOp = entry.isStaticImport ? 0.08 : 0.14;
                 } else if (touchesSel && fileVesselObjects.size > 0) {
@@ -1590,18 +1615,23 @@
             cellMembraneMaterial.opacity = activeInside ? 0.22 : 0.26;
 
             organMeshes.forEach(function (entry, modId) {
+                const mDiff = revisionDiff ? revisionDiffIdx.byModuleId.get(modId) : null;
+                const hiddenByDiffFilter = Boolean(revisionDiff && diffChangedOnly && mDiff && mDiff.status === 'unchanged' && selModId !== modId);
                 if (activeInside) {
                     const isTarget = modId === insideModuleId;
                     entry.mesh.visible = isTarget && showSoloShell;
                     entry.mesh.scale.setScalar(entry.tf.radius * (isTarget && showSoloShell ? 1.46 : 1.0));
                 } else if (isPeel) {
-                    entry.mesh.visible = !(selModId && modId === selModId);
+                    entry.mesh.visible = !hiddenByDiffFilter && !(selModId && modId === selModId);
                     entry.mesh.scale.setScalar(entry.tf.radius);
                 } else {
-                    entry.mesh.visible = true;
+                    entry.mesh.visible = !hiddenByDiffFilter;
                     entry.mesh.scale.setScalar(entry.tf.radius);
                 }
             });
+
+            // DEC-020: Show translucent crimson ghost silhouettes for removed modules during revision comparison
+            diffGhostGroup.visible = !activeInside && Boolean(revisionDiff && diffGhostObjects.size);
 
             // DEC-019: Show 3D Security Shields & Guarded Halos when Security layer or a security item is active
             const selSecBoundary = selection && selection.kind === 'securityBoundary' ? selection.id : null;
@@ -2181,6 +2211,9 @@
             // 5. Security Boundary Shields & Guarded Module Halos (DEC-019)
             buildSecurityShields(dark);
 
+            // 6. Removed-module Crimson Ghosts for active Revision Diff (DEC-020)
+            buildDiffGhosts(dark);
+
             // Populate instanced membrane receptor pores + entry ports
             const portCount = Math.min(MAX_PORTS, portEntries.length);
             activePortList = portEntries.slice(0, portCount);
@@ -2329,6 +2362,85 @@
                 haloMesh.renderOrder = 5;
                 securityGroup.add(haloMesh);
                 securityHaloMeshes.set(modId, haloMesh);
+            });
+        }
+
+        /**
+         * Build clickable crimson ghost silhouettes for modules removed between base and target revisions (DEC-020).
+         * @param {boolean} dark
+         */
+        function buildDiffGhosts(dark) {
+            clearGroup(diffGhostGroup, false);
+            diffGhostPickables.length = 0;
+            diffGhostObjects.clear();
+
+            if (!revisionDiff || !(revisionDiff.removedModuleModels || []).length) return;
+            const ghostCol = dark ? '#ff4d6d' : '#c4183c';
+            const positions = revisionDiff.removedModulePositions || {};
+
+            (revisionDiff.removedModuleModels || []).forEach(function (mod, idxRem) {
+                const modDiff = revisionDiffIdx.byModuleId.get(mod.id) || {
+                    moduleId: mod.id,
+                    name: mod.name,
+                    modulePath: mod.modulePath,
+                    status: 'removed',
+                    locBefore: mod.loc || 0,
+                    locAfter: 0,
+                    locDelta: -(mod.loc || 0),
+                    filesBefore: mod.fileCount || 0,
+                    filesAfter: 0,
+                    functionsBefore: 0,
+                    functionsAfter: 0,
+                    addedFiles: [],
+                    removedFiles: [],
+                    modifiedFiles: []
+                };
+                const placement = positions[mod.id];
+                const pos = placement && placement.position
+                    ? { x: Number(placement.position.x) || 0, y: Number(placement.position.y) || 0, z: Number(placement.position.z) || 0 }
+                    : { x: -12 + (idxRem % 4) * 8, y: -8 - Math.floor(idxRem / 4) * 6, z: 6 };
+                const radius = Math.max(1.4, (placement && Number(placement.radius)) || M.organRadius(mod.loc || 80));
+
+                const shellGeom = new THREE.IcosahedronGeometry(1, 1);
+                const shellMat = new THREE.MeshBasicMaterial({
+                    color: ghostCol,
+                    wireframe: true,
+                    transparent: true,
+                    opacity: 0.62,
+                    depthWrite: false
+                });
+                const shellMesh = new THREE.Mesh(shellGeom, shellMat);
+                shellMesh.position.set(pos.x, pos.y, pos.z);
+                shellMesh.scale.setScalar(radius);
+                shellMesh.renderOrder = 5;
+                shellMesh.userData = { hitKind: 'removedModule', id: mod.id, item: modDiff };
+                diffGhostGroup.add(shellMesh);
+                diffGhostPickables.push(shellMesh);
+
+                const coreGeom = new THREE.IcosahedronGeometry(1, 1);
+                const coreMat = new THREE.MeshBasicMaterial({
+                    color: ghostCol,
+                    transparent: true,
+                    opacity: 0.16,
+                    side: THREE.DoubleSide,
+                    depthWrite: false
+                });
+                const coreMesh = new THREE.Mesh(coreGeom, coreMat);
+                coreMesh.position.set(pos.x, pos.y, pos.z);
+                coreMesh.scale.setScalar(radius * 0.92);
+                coreMesh.renderOrder = 4;
+                coreMesh.userData = { hitKind: 'removedModule', id: mod.id, item: modDiff };
+                diffGhostGroup.add(coreMesh);
+                diffGhostPickables.push(coreMesh);
+
+                diffGhostObjects.set(mod.id, {
+                    mod: mod,
+                    diff: modDiff,
+                    pos: pos,
+                    radius: radius,
+                    shellMesh: shellMesh,
+                    coreMesh: coreMesh
+                });
             });
         }
 
@@ -3044,17 +3156,25 @@
                 u.uSelected.value += (targetSel - u.uSelected.value) * lerpRate;
                 u.uHovered.value += (targetHover - u.uHovered.value) * lerpRate;
 
-                // Atlas Layer ghosting (60 FPS smooth transition!)
+                // Atlas Layer + Revision Diff ghosting (60 FPS smooth transition!)
+                const mDiff = revisionDiff ? revisionDiffIdx.byModuleId.get(modId) : null;
+                const diffStatus = mDiff ? mDiff.status : null;
                 const emph = layerVisibility.moduleEmphasis[modId] !== undefined ? layerVisibility.moduleEmphasis[modId] : 1.0;
                 const targetGhost = (isSoloOutline || selModId === modId || isChannelEnd || isBackboneMember)
                     ? 0
-                    : (emph < 0.2 ? 0.88 : (emph < 0.8 ? 0.32 : 0));
+                    : (revisionDiff && diffStatus === 'unchanged'
+                        ? 0.86
+                        : (emph < 0.2 ? 0.88 : (emph < 0.8 ? 0.32 : 0)));
                 u.uGhost.value += (targetGhost - u.uGhost.value) * lerpRate;
 
                 let excite = 0;
                 let wait = 0;
                 let exciteCol = dark ? '#56fff0' : '#0b9b8a';
-                if (comparisonState) {
+                if (revisionDiff && (diffStatus === 'added' || diffStatus === 'modified')) {
+                    excite = diffStatus === 'added' ? 0.86 : 0.72;
+                    const dm = M.DIFF_STATUS_META[diffStatus];
+                    exciteCol = dark ? dm.colorDark : dm.colorLight;
+                } else if (comparisonState) {
                     const hA = comparisonState.runA.targetHighlights['module:' + modId];
                     const hB = comparisonState.runB.targetHighlights['module:' + modId];
                     const exA = hA ? hA.excite : 0;
@@ -3082,6 +3202,7 @@
                 const shouldDim = !isSoloOutline && !isChannelEnd && !isBackboneMember && (
                     Boolean(selVesselForDim) ||
                     isSelBackbone ||
+                    (revisionDiff && diffStatus === 'unchanged' && selModId !== modId) ||
                     (selModId && selModId !== modId) ||
                     (hasPlayback && excite < 0.05 && wait < 0.05) ||
                     (outsideFlow && !selModId)
@@ -3147,7 +3268,8 @@
          */
         function updateProjectedLabels() {
             const hasSecurityBadges = Boolean(securityGroup.visible && securityGateObjects.size);
-            if ((!labelsVisible && !activeChannelFloatingLabels.length && !hasSecurityBadges) || !model || !(model.modules || []).length) {
+            const hasDiffBadges = Boolean(revisionDiff);
+            if ((!labelsVisible && !activeChannelFloatingLabels.length && !hasSecurityBadges && !hasDiffBadges) || !model || !(model.modules || []).length) {
                 labelLayer.hidden = true;
                 return;
             }
@@ -3240,16 +3362,27 @@
                     placeLabel(dirGlyph + ex.peerName + fmtPart, { x: entry.pos.x, y: entry.pos.y + 1.9, z: entry.pos.z }, cls, ps.color);
                 });
 
-                // 2. Organ labels (skip ghosted organs when an Atlas Layer is active!)
+                // 2. Organ labels (skip ghosted organs when an Atlas Layer or Changed-Only diff filter is active!)
                 const mods = (model.modules || []).slice(0, 48);
                 mods.forEach(function (mod) {
                     const entry = organMeshes.get(mod.id);
-                    if (!entry) return;
+                    if (!entry || !entry.mesh.visible) return;
+                    const mDiff = revisionDiff ? revisionDiffIdx.byModuleId.get(mod.id) : null;
+                    if (revisionDiff && mDiff && mDiff.status === 'unchanged' && selModId !== mod.id) return;
                     const emph = layerVisibility.moduleEmphasis[mod.id] !== undefined ? layerVisibility.moduleEmphasis[mod.id] : 1;
                     if (layerVisibility.isFiltered && emph < 0.25 && selModId !== mod.id) return;
                     const p = { x: entry.tf.position.x, y: entry.tf.position.y + entry.tf.radius * 1.12, z: entry.tf.position.z };
-                    const sysBorder = entry.basePal ? entry.basePal.membrane : '';
-                    placeLabel(mod.name, p, selModId === mod.id ? 'is-selected' : '', selModId === mod.id ? '' : sysBorder);
+                    if (mDiff && (mDiff.status === 'added' || mDiff.status === 'modified')) {
+                        const dm = M.DIFF_STATUS_META[mDiff.status];
+                        const col = dark ? dm.colorDark : dm.colorLight;
+                        const deltaTxt = mDiff.status === 'added'
+                            ? ('+ ' + mod.name)
+                            : ('~ ' + mod.name + (mDiff.locDelta ? (' (' + (mDiff.locDelta > 0 ? '+' : '') + mDiff.locDelta + 'L)') : ''));
+                        placeLabel(deltaTxt, p, 'is-diff-' + mDiff.status + (selModId === mod.id ? ' is-selected' : ''), col);
+                    } else {
+                        const sysBorder = entry.basePal ? entry.basePal.membrane : '';
+                        placeLabel(mod.name, p, selModId === mod.id ? 'is-selected' : '', selModId === mod.id ? '' : sysBorder);
+                    }
                 });
 
                 // 3. Selected organ's file cells (up to 24 when shell peeled, 16 normally)
@@ -3299,6 +3432,21 @@
                 });
             }
 
+            // 6. Removed-module Crimson Ghost labels during Revision Diff (DEC-020)
+            if (diffGhostGroup.visible && diffGhostObjects.size) {
+                const remMeta = M.DIFF_STATUS_META.removed;
+                const remCol = dark ? remMeta.colorDark : remMeta.colorLight;
+                const selRemId = selection && selection.kind === 'removedModule' ? selection.id : null;
+                diffGhostObjects.forEach(function (entry, modId) {
+                    placeLabel(
+                        '− ' + entry.mod.name + ' (removed)',
+                        { x: entry.pos.x, y: entry.pos.y + entry.radius * 1.12, z: entry.pos.z },
+                        'is-diff-removed' + (selRemId === modId ? ' is-selected' : ''),
+                        remCol
+                    );
+                });
+            }
+
             for (let i = used; i < labelPool.length; i++) {
                 labelPool[i].hidden = true;
             }
@@ -3341,6 +3489,14 @@
                 if (secHits.length) {
                     const su = secHits[0].object.userData;
                     return { kind: 'securityBoundary', id: su.id, item: su.item };
+                }
+            }
+            // 1c. Removed-module Crimson Ghosts during Revision Diff (DEC-020)
+            if (diffGhostGroup.visible && diffGhostPickables.length) {
+                const dgHits = raycaster.intersectObjects(diffGhostPickables, false);
+                if (dgHits.length) {
+                    const dgu = dgHits[0].object.userData;
+                    return { kind: 'removedModule', id: dgu.id, item: dgu.item };
                 }
             }
             // 2. External world exchange nodes & boundary ingestion/secretion streams
@@ -3692,6 +3848,13 @@
             focusExternalExchange(exchangeId);
         }
 
+        /** @param {string} moduleId */
+        function focusRemovedModule(moduleId) {
+            if (!moduleId) return;
+            const entry = diffGhostObjects.get(moduleId);
+            if (entry) easeFocusTo(entry.pos, entry.radius);
+        }
+
         /** @param {string} fileId */
         function focusFile(fileId) {
             if (!fileId || !model || !idx) return;
@@ -3847,6 +4010,16 @@
             focusInsideModule: focusInsideModule,
             focusExternalExchange: focusExternalExchange,
             focusSecurityBoundary: focusSecurityBoundary,
+            focusRemovedModule: focusRemovedModule,
+            setRevisionDiff: function (diff, changedOnly) {
+                revisionDiff = diff || null;
+                revisionDiffIdx = M.indexRevisionDiff(revisionDiff);
+                diffChangedOnly = Boolean(changedOnly);
+                buildDiffGhosts(isDarkTheme());
+                applyLayerEmphasisToStaticMeshes();
+                updateLOD(true);
+                updateProjectedLabels();
+            },
             focusFile: focusFile,
             focusVessel: focusVessel,
             setCamera: setCamera,
@@ -3876,6 +4049,7 @@
                 clearGroup(bodyGroup, false);
                 clearGroup(organGroup, false);
                 clearGroup(securityGroup, false);
+                clearGroup(diffGhostGroup, false);
                 clearGroup(vesselGroup, false);
                 clearGroup(externalGroup, false);
                 clearGroup(fileVesselGroup, false);

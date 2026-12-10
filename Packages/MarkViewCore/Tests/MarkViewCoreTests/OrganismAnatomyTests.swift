@@ -829,4 +829,116 @@ final class OrganismAnatomyTests: XCTestCase {
         let apiBoundary = sec.boundaryAssessments.first { $0.peerKind == .externalApi }
         XCTAssertEqual(apiBoundary?.status, .protected, "Vaulted HTTPS Bearer outbound API must be protected")
     }
+
+    // MARK: - Test 8: Git Revision Production Filtering, Full Anatomy Enrichment & Revision Diff (DEC-020)
+
+    func testBuildGitRevisionFilteringAndRevisionDiffAnalyzer() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mv-org-revdiff-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        func git(_ args: [String]) throws -> String {
+            let res = Subprocess.runBlocking(SubprocessSpec(
+                executable: "/usr/bin/env",
+                arguments: ["git", "-C", dir.path] + args,
+                timeout: 15,
+                maxOutputBytes: 1024 * 1024,
+                stderrRouting: .capture
+            ))
+            XCTAssertTrue(res.succeeded, "git \(args.joined(separator: " ")) failed: \(res.stderr)")
+            return res.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        _ = try git(["init", "-q"])
+        _ = try git(["config", "user.name", "Test User"])
+        _ = try git(["config", "user.email", "test@example.com"])
+
+        try writeFile("api/server.go", content: """
+        package api
+        import "net/http"
+        func Start() {
+            http.HandleFunc("/orders", handleOrders)
+            _ = http.ListenAndServe(":8080", nil)
+        }
+        func handleOrders(w http.ResponseWriter, r *http.Request) {}
+        """, in: dir)
+        try writeFile("legacy/old.go", content: """
+        package legacy
+        func OldTask() int { return 1 }
+        """, in: dir)
+        try writeFile("api/server_test.go", content: "package api\nfunc TestStart() {}\n", in: dir)
+        try writeFile("docs/README.md", content: "# API Docs\n", in: dir)
+        _ = try git(["add", "."])
+        _ = try git(["commit", "-q", "-m", "Base commit"])
+        let baseSha = try git(["rev-parse", "HEAD"])
+
+        // 1. Default buildGitRevision excludes tests & docs and runs full protocol/I/O/security enrichment over commit blobs!
+        let baseProd = try OrganismAnatomyAnalyzer.buildGitRevisionWithFiles(
+            repoRoot: dir, gitRevision: baseSha, includeTestsAndDocs: false
+        )
+        XCTAssertEqual(baseProd.resolvedCommit, baseSha)
+        XCTAssertFalse(baseProd.model.files.contains { $0.filePath == "api/server_test.go" })
+        XCTAssertFalse(baseProd.model.files.contains { $0.filePath == "docs/README.md" })
+        let baseAnatomy = try XCTUnwrap(baseProd.model.anatomy)
+        XCTAssertEqual(baseAnatomy.profile.includesTestsAndDocs, false)
+        XCTAssertGreaterThanOrEqual(baseAnatomy.profile.excludedFilesCount, 2)
+        XCTAssertFalse(baseAnatomy.externalExchanges.isEmpty, "Real commit blobs must populate external boundaries")
+        XCTAssertNotNil(baseAnatomy.security, "Real commit blobs must populate security posture")
+
+        // With includeTestsAndDocs: true, tests & docs ARE included
+        let baseAll = try OrganismAnatomyAnalyzer.buildGitRevision(
+            repoRoot: dir, gitRevision: baseSha, includeTestsAndDocs: true
+        )
+        XCTAssertTrue(baseAll.model.files.contains { $0.filePath == "api/server_test.go" })
+        XCTAssertTrue(baseAll.model.files.contains { $0.filePath == "docs/README.md" })
+        XCTAssertEqual(baseAll.model.anatomy?.profile.includesTestsAndDocs, true)
+
+        // 2. Mutate working tree: modify api/server.go (add auth guard!), remove legacy/old.go, add billing/charge.go
+        try writeFile("api/server.go", content: """
+        package api
+        import "net/http"
+        func Start() {
+            http.HandleFunc("/orders", handleOrders)
+            _ = http.ListenAndServeTLS(":443", "cert.pem", "key.pem", nil)
+        }
+        func handleOrders(w http.ResponseWriter, r *http.Request) {
+            _ = r.Header.Get("Authorization")
+        }
+        """, in: dir)
+        try FileManager.default.removeItem(at: dir.appendingPathComponent("legacy/old.go"))
+        try writeFile("billing/charge.go", content: """
+        package billing
+        func Charge(amount int) int { return amount * 2 }
+        """, in: dir)
+
+        let targetLive = try OrganismAnatomyAnalyzer.buildLiveWorkspaceWithFiles(
+            repoRoot: dir, includeTestsAndDocs: false
+        )
+        let diff = OrganismRevisionDiffAnalyzer.diff(
+            baseModel: baseProd.model,
+            baseLayout: baseProd.layout,
+            baseFiles: baseProd.files,
+            baseLabel: "main",
+            targetModel: targetLive.model,
+            targetFiles: targetLive.files,
+            targetLabel: "Live Local",
+            includeTestsAndDocs: false
+        )
+
+        XCTAssertEqual(diff.addedModuleCount, 1)
+        XCTAssertEqual(diff.modifiedModuleCount, 1)
+        XCTAssertEqual(diff.removedModuleCount, 1)
+        XCTAssertTrue(diff.modules.contains { $0.moduleId == "mod:billing" && $0.status == .added })
+        XCTAssertTrue(diff.modules.contains { $0.moduleId == "mod:api" && $0.status == .modified && $0.modifiedFiles == ["api/server.go"] })
+        XCTAssertTrue(diff.modules.contains { $0.moduleId == "mod:legacy" && $0.status == .removed && $0.removedFiles == ["legacy/old.go"] })
+        XCTAssertEqual(diff.removedModuleModels.map(\.id), ["mod:legacy"])
+        XCTAssertNotNil(diff.removedModulePositions["mod:legacy"])
+        XCTAssertFalse(diff.security?.addedControlIds.isEmpty ?? true, "Adding Authorization + TLS should register new security controls")
+
+        let scoped = OrganismRevisionDiffAnalyzer.applyFolderScope(diff, folderPath: "billing")
+        XCTAssertEqual(scoped.addedModuleCount, 1)
+        XCTAssertEqual(scoped.modifiedModuleCount, 0)
+        XCTAssertEqual(scoped.removedModuleCount, 0)
+    }
 }

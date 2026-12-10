@@ -804,4 +804,29 @@ const secSearch = O.searchOrganism(secAnatomyModel, 'csp', 10);
 check(secSearch.some(h => h.kind === 'securityControl' && h.id === 'sec:csp'),
     'searchOrganism matches security controls by title and threat');
 
+// ---------------------------------------------------------------------------
+// 13. DEC-020: Revision / Branch / PR Diff indexing & visual grammar
+// ---------------------------------------------------------------------------
+const revDiffSample = {
+    baseLabel: 'main',
+    targetLabel: 'Live Local',
+    modules: [
+        { moduleId: 'mod:new', name: 'NewSvc', modulePath: 'svc/new', status: 'added', locDelta: 80, addedFiles: ['svc/new/a.swift'] },
+        { moduleId: 'mod:brain', name: 'Brain', modulePath: 'app/brain', status: 'modified', locDelta: 12, modifiedFiles: ['app/brain/core.swift'] },
+        { moduleId: 'mod:old', name: 'Legacy', modulePath: 'app/old', status: 'removed', locDelta: -50, removedFiles: ['app/old/dead.swift'] },
+        { moduleId: 'mod:ui', name: 'UI', modulePath: 'app/ui', status: 'unchanged', locDelta: 0 }
+    ],
+    channels: [{ vesselId: 'v:new', status: 'added', sourceName: 'NewSvc', targetName: 'Brain' }],
+    externalExchanges: [{ exchangeId: 'ex:api', status: 'added', peerName: 'Billing API' }]
+};
+const diffIdx = O.indexRevisionDiff(revDiffSample);
+check(Boolean(O.DIFF_STATUS_META.added && O.DIFF_STATUS_META.modified && O.DIFF_STATUS_META.removed) &&
+      diffIdx.addedModules.length === 1 &&
+      diffIdx.modifiedModules.length === 1 &&
+      diffIdx.removedModules.length === 1 &&
+      diffIdx.byModuleId.get('mod:brain').status === 'modified' &&
+      diffIdx.byVesselId.get('v:new').status === 'added' &&
+      diffIdx.byExchangeId.get('ex:api').status === 'added',
+    'indexRevisionDiff indexes added, modified, removed modules, channels, and external I/O');
+
 console.log(checks + ' code-organism web checks passed (100k LOC LOD: ' + lodMs.toFixed(2) + ' ms)');

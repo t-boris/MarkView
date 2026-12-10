@@ -3586,6 +3586,65 @@
     }
 
     /**
+     * Architectural Revision Diff visual grammar (DEC-020).
+     * @type {Record<string, { id: string, label: string, icon: string, colorDark: string, colorLight: string }>}
+     */
+    const DIFF_STATUS_META = {
+        added: { id: 'added', label: 'Added', icon: '+', colorDark: '#2ee89a', colorLight: '#0b8a57' },
+        modified: { id: 'modified', label: 'Modified', icon: '~', colorDark: '#f5b856', colorLight: '#c27b14' },
+        removed: { id: 'removed', label: 'Removed', icon: '−', colorDark: '#ff4d6d', colorLight: '#c4183c' },
+        unchanged: { id: 'unchanged', label: 'Unchanged', icon: '○', colorDark: '#7a95b3', colorLight: '#627d9c' }
+    };
+
+    /**
+     * Index an `OrganismRevisionDiff` payload for O(1) lookup in 3D rendering and Inspector cards (DEC-020).
+     * @param {any} diff
+     */
+    function indexRevisionDiff(diff) {
+        /** @type {Map<string, any>} */ const byModuleId = new Map();
+        /** @type {Map<string, any>} */ const byVesselId = new Map();
+        /** @type {Map<string, any>} */ const byExchangeId = new Map();
+        /** @type {any[]} */ const addedModules = [];
+        /** @type {any[]} */ const modifiedModules = [];
+        /** @type {any[]} */ const removedModules = [];
+        if (!diff) {
+            return {
+                byModuleId: byModuleId,
+                byVesselId: byVesselId,
+                byExchangeId: byExchangeId,
+                addedModules: addedModules,
+                modifiedModules: modifiedModules,
+                removedModules: removedModules,
+                changedChannels: [],
+                changedExchanges: []
+            };
+        }
+        (diff.modules || []).forEach(function (m) {
+            if (!m || !m.moduleId) return;
+            byModuleId.set(m.moduleId, m);
+            if (m.status === 'added') addedModules.push(m);
+            else if (m.status === 'modified') modifiedModules.push(m);
+            else if (m.status === 'removed') removedModules.push(m);
+        });
+        (diff.channels || []).forEach(function (c) {
+            if (c && c.vesselId) byVesselId.set(c.vesselId, c);
+        });
+        (diff.externalExchanges || []).forEach(function (e) {
+            if (e && e.exchangeId) byExchangeId.set(e.exchangeId, e);
+        });
+        return {
+            byModuleId: byModuleId,
+            byVesselId: byVesselId,
+            byExchangeId: byExchangeId,
+            addedModules: addedModules,
+            modifiedModules: modifiedModules,
+            removedModules: removedModules,
+            changedChannels: diff.channels || [],
+            changedExchanges: diff.externalExchanges || []
+        };
+    }
+
+    /**
      * Small DOM builder helper safe in browser environments.
      * @param {string} tag
      * @param {string=} className
@@ -3607,6 +3666,8 @@
         SECURITY_CATEGORY_META: SECURITY_CATEGORY_META,
         SECURITY_STATUS_META: SECURITY_STATUS_META,
         securityControlsForModule: securityControlsForModule,
+        DIFF_STATUS_META: DIFF_STATUS_META,
+        indexRevisionDiff: indexRevisionDiff,
         SHELL_MODES: SHELL_MODES,
         expandInteriorTransform: expandInteriorTransform,
         zoneDisplayLabel: zoneDisplayLabel,

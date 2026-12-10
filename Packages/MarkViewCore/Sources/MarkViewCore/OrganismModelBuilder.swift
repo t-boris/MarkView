@@ -40,20 +40,29 @@ public enum OrganismModelBuilder {
 
     // MARK: - Public Entry Points
 
+    /// Resolves `gitRevision` in `repoRoot` and decodes all non-skipped UTF-8 text blobs at that revision (DEC-020).
+    public static func readGitRevisionTextFiles(
+        repoRoot: URL,
+        gitRevision: String
+    ) throws -> (commitSha: String, files: [String: String]) {
+        let resolvedCommit = try resolveCommitHash(repoRoot: repoRoot, revision: gitRevision)
+        let blobs = try readGitCommitBlobs(repoRoot: repoRoot, commit: resolvedCommit, maxBytes: maxFileBytes)
+        let textFiles = decodeTextFiles(from: blobs)
+        return (commitSha: resolvedCommit, files: textFiles)
+    }
+
     /// Builds a program model from a committed Git revision in `repoRoot`.
     public static func buildFromGitRevision(
         repoRoot: URL,
         gitRevision: String,
         processEntryHints: [OrganismExternalEntryHint] = []
     ) throws -> OrganismProgramModel {
-        let resolvedCommit = try resolveCommitHash(repoRoot: repoRoot, revision: gitRevision)
-        let blobs = try readGitCommitBlobs(repoRoot: repoRoot, commit: resolvedCommit, maxBytes: maxFileBytes)
-        let textFiles = decodeTextFiles(from: blobs)
+        let loaded = try readGitRevisionTextFiles(repoRoot: repoRoot, gitRevision: gitRevision)
         return buildFromFiles(
-            snapshotId: OrganismSnapshotIdentity.committedId(gitRevision: resolvedCommit),
+            snapshotId: OrganismSnapshotIdentity.committedId(gitRevision: loaded.commitSha),
             sourceKind: .committed,
-            gitRevision: resolvedCommit,
-            files: textFiles,
+            gitRevision: loaded.commitSha,
+            files: loaded.files,
             processEntryHints: processEntryHints
         )
     }

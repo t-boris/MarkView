@@ -23,6 +23,14 @@ final class CodeOrganismStore {
         var date: Date
     }
 
+    struct BranchSummary: Codable, Equatable, Sendable {
+        var name: String
+        var sha: String
+        var shortSha: String
+        var isCurrent: Bool
+        var isRemote: Bool
+    }
+
     struct ComparisonPayload: Encodable, Sendable {
         var snapshotId: String
         var recordingA: OrganismImportedRecording
@@ -51,6 +59,7 @@ final class CodeOrganismStore {
         var importing = false
         var liveMode = true
         var includeTestsAndDocs = false
+        var activeGitRef: String?
         var error: String?
         var status: String?
         var repoRoot: String?
@@ -59,10 +68,12 @@ final class CodeOrganismStore {
         var model: OrganismProgramModel?
         var layout: OrganismLayoutSnapshot?
         var snapshots: [OrganismSnapshotSummary] = []
+        var branches: [BranchSummary] = []
         var recentCommits: [CommitSummary] = []
         var recordings: [OrganismRecordingSummary] = []
         var activeRecording: OrganismImportedRecording?
         var comparison: ComparisonPayload?
+        var revisionDiff: OrganismRevisionDiff?
         var mappings: OrganismMappingTable?
     }
 
@@ -111,11 +122,14 @@ final class CodeOrganismStore {
         state.building = true
         state.liveMode = !useCommitMode
         state.includeTestsAndDocs = includeTestsAndDocs
+        state.activeGitRef = useCommitMode ? (trimmedRev ?? "HEAD") : nil
+        state.revisionDiff = nil
         state.error = nil
         state.repoRoot = repoRoot.standardizedFileURL.path
         state.folderScope = folderScope
         if useCommitMode {
-            state.status = trimmedRev.map { "Building map for \($0.prefix(8))…" } ?? "Building commit snapshot…"
+            let label = trimmedRev.map { $0.count > 12 ? String($0.prefix(8)) : $0 } ?? "HEAD"
+            state.status = "Analyzing \(label)…"
         } else {
             state.status = "Analyzing live architecture…"
         }
@@ -127,6 +141,7 @@ final class CodeOrganismStore {
                     return Self.buildSnapshotOffMain(
                         repoRoot: repoRoot,
                         requestedRevision: trimmedRev,
+                        includeTestsAndDocs: includeTestsAndDocs,
                         previousArtifact: previousArtifact,
                         processEntryHints: entryHints
                     )
@@ -147,11 +162,92 @@ final class CodeOrganismStore {
                     repoRoot: repoRoot,
                     folderScope: folderScope,
                     snapshots: loaded.snapshots,
+                    branches: loaded.branches,
                     commits: loaded.commits,
                     recordings: loaded.recordings,
                     mappings: loaded.mappings,
                     status: loaded.status,
+                    activeGitRef: loaded.activeGitRef,
+                    revisionDiff: nil,
                     keepRecordingsIfSameSnapshot: true
+                )
+            case .failure(let error):
+                self.state.error = error.localizedDescription
+                self.state.status = nil
+                self.revision += 1
+            }
+        }
+        tasks.store(task, for: "organism-build")
+        return task
+    }
+
+    /// Compare a base Git revision (branch, PR ref, or commit) against a target revision (`"live"` / `nil` for local working tree,
+    /// or another branch/commit) with identical production filtering and anatomical carry-forward layout (DEC-020).
+    @discardableResult
+    func compareRevisions(
+        baseRevision: String?,
+        targetRevision: String?,
+        includeTestsAndDocs: Bool = false,
+        root: URL
+    ) -> Task<Void, Never>? {
+        let trimmedBase = baseRevision?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let baseRef = trimmedBase, !baseRef.isEmpty else {
+            state.revisionDiff = nil
+            state.error = nil
+            if let mod = state.model {
+                let archetype = mod.anatomy?.profile.archetypeLabel ?? "Application"
+                state.status = "\(archetype) · \(mod.modules.count) modules, \(mod.files.count) files"
+            }
+            revision += 1
+            return nil
+        }
+
+        let context = resolveContext(fallbackRoot: root)
+        let repoRoot = context.repoRoot
+        let folderScope = context.folderScope
+        let entryHints = processEntryHints()
+        let trimmedTarget = targetRevision?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let targetRef = (trimmedTarget?.isEmpty == false && trimmedTarget != "live") ? trimmedTarget : nil
+
+        generation += 1
+        let ticket = generation
+        state.building = true
+        state.includeTestsAndDocs = includeTestsAndDocs
+        state.error = nil
+        state.repoRoot = repoRoot.standardizedFileURL.path
+        state.folderScope = folderScope
+        let shortBase = baseRef.count > 16 ? String(baseRef.prefix(8)) : baseRef
+        let shortTarget = targetRef.map { $0.count > 16 ? String($0.prefix(8)) : $0 } ?? "Live Local"
+        state.status = "Comparing \(shortBase) → \(shortTarget)…"
+        revision += 1
+
+        let task = Task<Void, Never> { [weak self] in
+            let outcome = await Task.detached(priority: .userInitiated) {
+                Self.compareRevisionsOffMain(
+                    repoRoot: repoRoot,
+                    baseRevision: baseRef,
+                    targetRevision: targetRef,
+                    includeTestsAndDocs: includeTestsAndDocs,
+                    processEntryHints: entryHints
+                )
+            }.value
+            guard let self, self.generation == ticket, !Task.isCancelled else { return }
+            self.state.building = false
+            switch outcome {
+            case .success(let loaded):
+                self.applyLoadedSnapshot(
+                    loaded.artifact,
+                    repoRoot: repoRoot,
+                    folderScope: folderScope,
+                    snapshots: loaded.snapshots,
+                    branches: loaded.branches,
+                    commits: loaded.commits,
+                    recordings: loaded.recordings,
+                    mappings: loaded.mappings,
+                    status: loaded.status,
+                    activeGitRef: loaded.activeGitRef,
+                    revisionDiff: loaded.revisionDiff,
+                    keepRecordingsIfSameSnapshot: false
                 )
             case .failure(let error):
                 self.state.error = error.localizedDescription
@@ -189,10 +285,13 @@ final class CodeOrganismStore {
                     repoRoot: repoRoot,
                     folderScope: folderScope,
                     snapshots: loaded.snapshots,
+                    branches: loaded.branches,
                     commits: loaded.commits,
                     recordings: loaded.recordings,
                     mappings: loaded.mappings,
                     status: loaded.status,
+                    activeGitRef: loaded.activeGitRef,
+                    revisionDiff: nil,
                     keepRecordingsIfSameSnapshot: true
                 )
             case .failure(let error):
@@ -237,10 +336,13 @@ final class CodeOrganismStore {
                     repoRoot: repoRoot,
                     folderScope: folderScope,
                     snapshots: loaded.snapshots,
+                    branches: loaded.branches,
                     commits: loaded.commits,
                     recordings: loaded.recordings,
                     mappings: loaded.mappings,
                     status: loaded.status,
+                    activeGitRef: loaded.activeGitRef,
+                    revisionDiff: nil,
                     keepRecordingsIfSameSnapshot: true
                 )
             case .failure(let error):
@@ -304,10 +406,13 @@ final class CodeOrganismStore {
                     repoRoot: repoRoot,
                     folderScope: folderScope,
                     snapshots: imported.loaded.snapshots,
+                    branches: imported.loaded.branches,
                     commits: imported.loaded.commits,
                     recordings: imported.loaded.recordings,
                     mappings: imported.loaded.mappings,
                     status: "Imported \(imported.recording.name) (\(imported.recording.spans.count) spans)",
+                    activeGitRef: imported.loaded.activeGitRef,
+                    revisionDiff: nil,
                     keepRecordingsIfSameSnapshot: false
                 )
                 self.state.activeRecording = imported.recording
@@ -361,10 +466,13 @@ final class CodeOrganismStore {
                         repoRoot: repoRoot,
                         folderScope: folderScope,
                         snapshots: loaded.snapshots,
+                        branches: loaded.branches,
                         commits: loaded.commits,
                         recordings: loaded.recordings,
                         mappings: loaded.mappings,
                         status: "Loaded recording \(selected.recording.name)",
+                        activeGitRef: loaded.activeGitRef,
+                        revisionDiff: nil,
                         keepRecordingsIfSameSnapshot: false
                     )
                 } else {
@@ -415,10 +523,13 @@ final class CodeOrganismStore {
                         repoRoot: repoRoot,
                         folderScope: folderScope,
                         snapshots: loaded.snapshots,
+                        branches: loaded.branches,
                         commits: loaded.commits,
                         recordings: loaded.recordings,
                         mappings: loaded.mappings,
                         status: "Comparing \(compared.comparison.recordingA.name) vs \(compared.comparison.recordingB.name)",
+                        activeGitRef: loaded.activeGitRef,
+                        revisionDiff: nil,
                         keepRecordingsIfSameSnapshot: false
                     )
                 } else {
@@ -645,6 +756,22 @@ final class CodeOrganismStore {
                 }
             }
 
+            // 5. Direct commit:<sha> materialization (e.g. removed files inspected in a revision diff, DEC-020).
+            if resolvedSnapshotId.hasPrefix("commit:") {
+                let sha = String(resolvedSnapshotId.dropFirst("commit:".count))
+                if OrganismSnapshotIdentity.isValidCommitHash(sha) {
+                    let cacheDir = Self.commitCacheDirectory(repoRoot: repoRoot, snapshotId: resolvedSnapshotId)
+                    if let materialized = await ChangeSource.materialize(
+                        path: trimmed,
+                        at: sha,
+                        into: cacheDir,
+                        root: repoRoot
+                    ) {
+                        return materialized
+                    }
+                }
+            }
+
             return nil
         }.value
     }
@@ -708,10 +835,13 @@ final class CodeOrganismStore {
         repoRoot: URL,
         folderScope: String?,
         snapshots: [OrganismSnapshotSummary],
+        branches: [BranchSummary],
         commits: [CommitSummary],
         recordings: [OrganismRecordingSummary],
         mappings: OrganismMappingTable,
         status: String,
+        activeGitRef: String?,
+        revisionDiff: OrganismRevisionDiff?,
         keepRecordingsIfSameSnapshot: Bool
     ) {
         activeArtifact = artifact
@@ -721,16 +851,22 @@ final class CodeOrganismStore {
             layout: artifact.layout,
             folderPath: folderScope
         )
+        let scopedDiff = revisionDiff.map {
+            OrganismRevisionDiffAnalyzer.applyFolderScope($0, folderPath: scoped.folderPath)
+        }
         state.liveMode = artifact.model.sourceKind == .liveWorkspace
+        state.activeGitRef = activeGitRef
         state.repoRoot = repoRoot.standardizedFileURL.path
         state.folderScope = scoped.folderPath
         state.currentSnapshotId = artifact.model.snapshotId
         state.model = scoped.model
         state.layout = scoped.layout
         state.snapshots = snapshots
+        state.branches = branches
         state.recentCommits = commits
         state.recordings = recordings
         state.mappings = mappings
+        state.revisionDiff = scopedDiff
         state.error = nil
         state.status = status
         if !keepRecordingsIfSameSnapshot || state.activeRecording?.snapshotId != artifact.model.snapshotId {
@@ -745,10 +881,13 @@ final class CodeOrganismStore {
     private struct LoadedPayload: Sendable {
         var artifact: OrganismSnapshotArtifact
         var snapshots: [OrganismSnapshotSummary]
+        var branches: [BranchSummary]
         var commits: [CommitSummary]
         var recordings: [OrganismRecordingSummary]
         var mappings: OrganismMappingTable
         var status: String
+        var activeGitRef: String?
+        var revisionDiff: OrganismRevisionDiff?
     }
 
     private nonisolated static func repoCacheRoot(repoRoot: URL) -> URL {
@@ -804,6 +943,7 @@ final class CodeOrganismStore {
                 capturedSourcesRelativePath: nil
             )
             let snapshots = OrganismStorage.listSnapshots(in: repoRoot)
+            let branches = listBranchesOffMain(repoRoot: repoRoot)
             let commits = recentCommitsOffMain(repoRoot: repoRoot)
             let recordings = OrganismTraceImporter.loadRecordings(in: repoRoot)
             let mappings = OrganismTraceImporter.loadMappings(in: repoRoot)
@@ -812,10 +952,13 @@ final class CodeOrganismStore {
             return .success(LoadedPayload(
                 artifact: artifact,
                 snapshots: snapshots,
+                branches: branches,
                 commits: commits,
                 recordings: recordings,
                 mappings: mappings,
-                status: status
+                status: status,
+                activeGitRef: nil,
+                revisionDiff: nil
             ))
         } catch {
             return .failure(error)
@@ -867,61 +1010,72 @@ final class CodeOrganismStore {
     private nonisolated static func buildSnapshotOffMain(
         repoRoot: URL,
         requestedRevision: String?,
+        includeTestsAndDocs: Bool,
         previousArtifact: OrganismSnapshotArtifact?,
         processEntryHints: [OrganismExternalEntryHint]
     ) -> Result<LoadedPayload, Error> {
         do {
+            let branches = listBranchesOffMain(repoRoot: repoRoot)
             let commits = recentCommitsOffMain(repoRoot: repoRoot)
             let revInput = (requestedRevision?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? "HEAD"
             let resolvedCommit = resolveGitCommitOffMain(revInput, repoRoot: repoRoot)
+            let displayRef = (requestedRevision?.isEmpty == false) ? requestedRevision! : String((resolvedCommit ?? revInput).prefix(8))
 
             let artifact: OrganismSnapshotArtifact
             let status: String
 
             if let commitSha = resolvedCommit {
                 let snapshotId = OrganismSnapshotIdentity.committedId(gitRevision: commitSha)
-                if let existing = try OrganismStorage.loadSnapshot(snapshotId: snapshotId, in: repoRoot),
+                let existing = try OrganismStorage.loadSnapshot(snapshotId: snapshotId, in: repoRoot)
+                if let existing,
                    existing.model.analyzerVersion == OrganismConstants.analyzerVersion,
-                   existing.layout.visualRulesVersion == OrganismConstants.visualRulesVersion {
-                    artifact = Self.ensureAnatomy(on: existing)
-                    status = "Restored snapshot for \(commitSha.prefix(8)) (\(existing.model.modules.count) modules, \(existing.model.files.count) files)"
+                   existing.layout.visualRulesVersion == OrganismConstants.visualRulesVersion,
+                   existing.model.anatomy?.security != nil,
+                   existing.model.anatomy?.profile.includesTestsAndDocs == includeTestsAndDocs {
+                    artifact = existing
+                    let archetype = existing.model.anatomy?.profile.archetypeLabel ?? "Application"
+                    status = "\(archetype) · \(displayRef) (\(existing.model.modules.count) modules, \(existing.model.files.count) files)"
                 } else {
-                    let rawModel = try OrganismModelBuilder.buildFromGitRevision(
+                    var builtRev = try OrganismAnatomyAnalyzer.buildGitRevision(
                         repoRoot: repoRoot,
                         gitRevision: commitSha,
+                        includeTestsAndDocs: includeTestsAndDocs,
                         processEntryHints: processEntryHints
                     )
-                    var model = OrganismAnatomyAnalyzer.enrich(model: rawModel, files: [:])
                     let basePrevious = previousArtifact ?? latestSavedArtifactOffMain(in: repoRoot)
-                    let layout: OrganismLayoutSnapshot
-                    if let basePrevious, basePrevious.model.sourceKind != .liveWorkspace {
-                        let renames = OrganismModelBuilder.detectGitRenames(
-                            repoRoot: repoRoot,
-                            fromCommit: basePrevious.model.gitRevision,
-                            toCommit: commitSha
-                        )
-                        layout = OrganismLayoutEngine.carryForwardLayout(
-                            newModel: model,
+                    if let basePrevious,
+                       basePrevious.model.sourceKind != .liveWorkspace,
+                       basePrevious.model.gitRevision != commitSha,
+                       var anatomy = builtRev.model.anatomy {
+                        let carried = OrganismAnatomyLayout.carryForwardAnatomicalLayout(
+                            newModel: builtRev.model,
+                            newAnatomy: anatomy,
                             previousLayout: basePrevious.layout,
-                            previousModel: basePrevious.model,
-                            gitRenames: renames
+                            previousModel: basePrevious.model
                         )
-                    } else if let anatomy = model.anatomy {
-                        let arranged = OrganismAnatomyLayout.layoutAnatomy(model: model, anatomy: anatomy)
-                        model.anatomy = arranged.anatomy
-                        layout = arranged.layout
-                    } else {
-                        layout = OrganismLayoutEngine.computeInitialLayout(model: model)
+                        anatomy.spineAxis = carried.spineAxis
+                        anatomy.bodyBounds = carried.bodyBounds
+                        anatomy.externalExchanges = OrganismAnatomyLayout.placeExternalExchanges(
+                            anatomy.externalExchanges,
+                            modulePositions: carried.layout.modulePositions,
+                            bodyBounds: carried.bodyBounds
+                        )
+                        builtRev.model.anatomy = anatomy
+                        builtRev.layout = carried.layout
+                    }
+                    if let savedCam = existing?.layout.camera {
+                        builtRev.layout.camera = savedCam
                     }
                     let built = OrganismSnapshotArtifact(
                         schemaVersion: OrganismConstants.snapshotSchemaVersion,
-                        model: model,
-                        layout: layout,
+                        model: builtRev.model,
+                        layout: builtRev.layout,
                         capturedSourcesRelativePath: nil
                     )
                     _ = try OrganismStorage.saveSnapshot(built, in: repoRoot)
                     artifact = built
-                    status = "Built snapshot for \(commitSha.prefix(8)) (\(model.modules.count) modules, \(model.files.count) files, \(model.functions.count) functions)"
+                    let archetype = builtRev.model.anatomy?.profile.archetypeLabel ?? "Application"
+                    status = "\(archetype) · \(displayRef) (\(builtRev.model.modules.count) modules, \(builtRev.model.files.count) files)"
                 }
             } else if requestedRevision == nil {
                 // Non-Git repository fallback: model files directly from directory as a local snapshot.
@@ -942,14 +1096,133 @@ final class CodeOrganismStore {
             return .success(LoadedPayload(
                 artifact: artifact,
                 snapshots: snapshots,
+                branches: branches,
                 commits: commits,
                 recordings: recordings,
                 mappings: mappings,
-                status: status
+                status: status,
+                activeGitRef: displayRef,
+                revisionDiff: nil
             ))
         } catch {
             return .failure(error)
         }
+    }
+
+    private nonisolated static func compareRevisionsOffMain(
+        repoRoot: URL,
+        baseRevision: String,
+        targetRevision: String?,
+        includeTestsAndDocs: Bool,
+        processEntryHints: [OrganismExternalEntryHint]
+    ) -> Result<LoadedPayload, Error> {
+        do {
+            let branches = listBranchesOffMain(repoRoot: repoRoot)
+            let commits = recentCommitsOffMain(repoRoot: repoRoot)
+            guard let resolvedBase = resolveGitCommitOffMain(baseRevision, repoRoot: repoRoot) else {
+                throw OrganismError.invalidGitRevision(baseRevision)
+            }
+            let baseBuilt = try OrganismAnatomyAnalyzer.buildGitRevisionWithFiles(
+                repoRoot: repoRoot,
+                gitRevision: resolvedBase,
+                includeTestsAndDocs: includeTestsAndDocs,
+                processEntryHints: processEntryHints
+            )
+
+            var targetModel: OrganismProgramModel
+            var targetLayout: OrganismLayoutSnapshot
+            let targetFiles: [String: String]
+            let targetLabel: String
+            let activeGitRef: String?
+
+            if let targetRevision {
+                guard let resolvedTarget = resolveGitCommitOffMain(targetRevision, repoRoot: repoRoot) else {
+                    throw OrganismError.invalidGitRevision(targetRevision)
+                }
+                let built = try OrganismAnatomyAnalyzer.buildGitRevisionWithFiles(
+                    repoRoot: repoRoot,
+                    gitRevision: resolvedTarget,
+                    includeTestsAndDocs: includeTestsAndDocs,
+                    processEntryHints: processEntryHints
+                )
+                targetModel = built.model
+                targetLayout = built.layout
+                targetFiles = built.files
+                targetLabel = formatRefLabel(targetRevision, sha: resolvedTarget)
+                activeGitRef = targetRevision
+            } else {
+                let built = try OrganismAnatomyAnalyzer.buildLiveWorkspaceWithFiles(
+                    repoRoot: repoRoot,
+                    includeTestsAndDocs: includeTestsAndDocs,
+                    processEntryHints: processEntryHints
+                )
+                targetModel = built.model
+                targetLayout = built.layout
+                targetFiles = built.files
+                targetLabel = "Live Local"
+                activeGitRef = nil
+            }
+
+            // Carry forward base positions onto target so unchanged/modified modules stay in place during comparison.
+            if var anatomy = targetModel.anatomy {
+                let carried = OrganismAnatomyLayout.carryForwardAnatomicalLayout(
+                    newModel: targetModel,
+                    newAnatomy: anatomy,
+                    previousLayout: baseBuilt.layout,
+                    previousModel: baseBuilt.model
+                )
+                anatomy.spineAxis = carried.spineAxis
+                anatomy.bodyBounds = carried.bodyBounds
+                anatomy.externalExchanges = OrganismAnatomyLayout.placeExternalExchanges(
+                    anatomy.externalExchanges,
+                    modulePositions: carried.layout.modulePositions,
+                    bodyBounds: carried.bodyBounds
+                )
+                targetModel.anatomy = anatomy
+                targetLayout = carried.layout
+            }
+
+            let baseLabel = formatRefLabel(baseRevision, sha: resolvedBase)
+            let diff = OrganismRevisionDiffAnalyzer.diff(
+                baseModel: baseBuilt.model,
+                baseLayout: baseBuilt.layout,
+                baseFiles: baseBuilt.files,
+                baseLabel: baseLabel,
+                targetModel: targetModel,
+                targetFiles: targetFiles,
+                targetLabel: targetLabel,
+                includeTestsAndDocs: includeTestsAndDocs
+            )
+            let artifact = OrganismSnapshotArtifact(
+                schemaVersion: OrganismConstants.snapshotSchemaVersion,
+                model: targetModel,
+                layout: targetLayout,
+                capturedSourcesRelativePath: nil
+            )
+            let snapshots = OrganismStorage.listSnapshots(in: repoRoot)
+            let recordings = OrganismTraceImporter.loadRecordings(in: repoRoot)
+            let mappings = OrganismTraceImporter.loadMappings(in: repoRoot)
+            return .success(LoadedPayload(
+                artifact: artifact,
+                snapshots: snapshots,
+                branches: branches,
+                commits: commits,
+                recordings: recordings,
+                mappings: mappings,
+                status: "Diff \(baseLabel) → \(targetLabel): \(diff.summary)",
+                activeGitRef: activeGitRef,
+                revisionDiff: diff
+            ))
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    private nonisolated static func formatRefLabel(_ ref: String, sha: String) -> String {
+        if OrganismSnapshotIdentity.isValidCommitHash(ref) {
+            return String(sha.prefix(7))
+        }
+        return ref.count > 28 ? String(ref.prefix(25)) + "…" : ref
     }
 
     private nonisolated static func loadSnapshotOffMain(
@@ -962,6 +1235,7 @@ final class CodeOrganismStore {
             }
             let artifact = Self.ensureAnatomy(on: rawArtifact)
             let snapshots = OrganismStorage.listSnapshots(in: repoRoot)
+            let branches = listBranchesOffMain(repoRoot: repoRoot)
             let commits = recentCommitsOffMain(repoRoot: repoRoot)
             let recordings = OrganismTraceImporter.loadRecordings(in: repoRoot)
             let mappings = OrganismTraceImporter.loadMappings(in: repoRoot)
@@ -971,10 +1245,13 @@ final class CodeOrganismStore {
             return .success(LoadedPayload(
                 artifact: artifact,
                 snapshots: snapshots,
+                branches: branches,
                 commits: commits,
                 recordings: recordings,
                 mappings: mappings,
-                status: "Restored \(label) (\(artifact.model.modules.count) organs, \(artifact.model.files.count) files)"
+                status: "Restored \(label) (\(artifact.model.modules.count) organs, \(artifact.model.files.count) files)",
+                activeGitRef: artifact.model.sourceKind == .committed ? String(artifact.model.gitRevision.prefix(8)) : nil,
+                revisionDiff: nil
             ))
         } catch {
             return .failure(error)
@@ -1038,16 +1315,20 @@ final class CodeOrganismStore {
                 artifact = built
             }
             let snapshots = OrganismStorage.listSnapshots(in: repoRoot)
+            let branches = listBranchesOffMain(repoRoot: repoRoot)
             let commits = recentCommitsOffMain(repoRoot: repoRoot)
             let recordings = OrganismTraceImporter.loadRecordings(in: repoRoot)
             let mappings = OrganismTraceImporter.loadMappings(in: repoRoot)
             return .success(LoadedPayload(
                 artifact: artifact,
                 snapshots: snapshots,
+                branches: branches,
                 commits: commits,
                 recordings: recordings,
                 mappings: mappings,
-                status: "Captured local snapshot at \(artifact.model.gitRevision.prefix(8)) (\(artifact.model.files.count) files)"
+                status: "Captured local snapshot at \(artifact.model.gitRevision.prefix(8)) (\(artifact.model.files.count) files)",
+                activeGitRef: nil,
+                revisionDiff: nil
             ))
         } catch {
             return .failure(error)
@@ -1138,15 +1419,19 @@ final class CodeOrganismStore {
             }
             let artifact = Self.ensureAnatomy(on: rawArtifact)
             let snapshots = OrganismStorage.listSnapshots(in: repoRoot)
+            let branches = listBranchesOffMain(repoRoot: repoRoot)
             let commits = recentCommitsOffMain(repoRoot: repoRoot)
             let recordings = OrganismTraceImporter.loadRecordings(in: repoRoot)
             let loaded = LoadedPayload(
                 artifact: artifact,
                 snapshots: snapshots,
+                branches: branches,
                 commits: commits,
                 recordings: recordings,
                 mappings: mappings,
-                status: "Imported \(recording.name)"
+                status: "Imported \(recording.name)",
+                activeGitRef: artifact.model.sourceKind == .committed ? String(artifact.model.gitRevision.prefix(8)) : nil,
+                revisionDiff: nil
             )
             return .success(ImportedResult(recording: recording, loaded: loaded))
         } catch {
@@ -1226,6 +1511,54 @@ final class CodeOrganismStore {
         guard result.succeeded else { return nil }
         let sha = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
         return OrganismSnapshotIdentity.isValidCommitHash(sha) ? sha : nil
+    }
+
+    private nonisolated static func listBranchesOffMain(repoRoot: URL) -> [BranchSummary] {
+        let result = Subprocess.runBlocking(SubprocessSpec(
+            executable: "/usr/bin/env",
+            arguments: [
+                "git", "-C", repoRoot.path, "for-each-ref",
+                "--sort=-committerdate",
+                "--format=%(HEAD)%1f%(refname:short)%1f%(objectname)%1f%(refname)",
+                "refs/heads", "refs/remotes/origin"
+            ],
+            timeout: 10,
+            maxOutputBytes: 64 * 1024,
+            stderrRouting: .discard
+        ))
+        guard result.succeeded else { return [] }
+        var seenNames = Set<String>()
+        var parsed: [BranchSummary] = []
+        for line in result.stdout.split(separator: "\n", omittingEmptySubsequences: true) {
+            let parts = line.split(separator: "\u{1F}", maxSplits: 3, omittingEmptySubsequences: false)
+            guard parts.count == 4 else { continue }
+            let name = String(parts[1]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let sha = String(parts[2]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let fullRef = String(parts[3])
+            guard !name.isEmpty, name != "origin/HEAD", !name.hasSuffix("/HEAD"),
+                  OrganismSnapshotIdentity.isValidCommitHash(sha),
+                  seenNames.insert(name).inserted else { continue }
+            let isCurrent = parts[0] == "*"
+            let isRemote = fullRef.hasPrefix("refs/remotes/")
+            parsed.append(BranchSummary(
+                name: name,
+                sha: sha,
+                shortSha: String(sha.prefix(7)),
+                isCurrent: isCurrent,
+                isRemote: isRemote
+            ))
+        }
+        // Keep primary branches (main/master, origin/main, current branch) near the top while preserving recency order.
+        let priority: (BranchSummary) -> Int = { b in
+            if b.name == "main" || b.name == "master" { return 0 }
+            if b.name == "origin/main" || b.name == "origin/master" { return 1 }
+            if b.isCurrent { return 2 }
+            return b.isRemote ? 4 : 3
+        }
+        return parsed.enumerated().sorted { lhs, rhs in
+            let lp = priority(lhs.element), rp = priority(rhs.element)
+            return lp != rp ? lp < rp : lhs.offset < rhs.offset
+        }.prefix(35).map(\.element)
     }
 
     private nonisolated static func recentCommitsOffMain(repoRoot: URL) -> [CommitSummary] {

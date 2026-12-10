@@ -15060,6 +15060,55 @@ window.MVPanels = {
       cascadedModuleIds
     };
   }
+  const DIFF_STATUS_META = {
+    added: { id: "added", label: "Added", icon: "+", colorDark: "#2ee89a", colorLight: "#0b8a57" },
+    modified: { id: "modified", label: "Modified", icon: "~", colorDark: "#f5b856", colorLight: "#c27b14" },
+    removed: { id: "removed", label: "Removed", icon: "\u2212", colorDark: "#ff4d6d", colorLight: "#c4183c" },
+    unchanged: { id: "unchanged", label: "Unchanged", icon: "\u25CB", colorDark: "#7a95b3", colorLight: "#627d9c" }
+  };
+  function indexRevisionDiff(diff) {
+    const byModuleId = /* @__PURE__ */ new Map();
+    const byVesselId = /* @__PURE__ */ new Map();
+    const byExchangeId = /* @__PURE__ */ new Map();
+    const addedModules = [];
+    const modifiedModules = [];
+    const removedModules = [];
+    if (!diff) {
+      return {
+        byModuleId,
+        byVesselId,
+        byExchangeId,
+        addedModules,
+        modifiedModules,
+        removedModules,
+        changedChannels: [],
+        changedExchanges: []
+      };
+    }
+    (diff.modules || []).forEach(function(m) {
+      if (!m || !m.moduleId) return;
+      byModuleId.set(m.moduleId, m);
+      if (m.status === "added") addedModules.push(m);
+      else if (m.status === "modified") modifiedModules.push(m);
+      else if (m.status === "removed") removedModules.push(m);
+    });
+    (diff.channels || []).forEach(function(c) {
+      if (c && c.vesselId) byVesselId.set(c.vesselId, c);
+    });
+    (diff.externalExchanges || []).forEach(function(e) {
+      if (e && e.exchangeId) byExchangeId.set(e.exchangeId, e);
+    });
+    return {
+      byModuleId,
+      byVesselId,
+      byExchangeId,
+      addedModules,
+      modifiedModules,
+      removedModules,
+      changedChannels: diff.channels || [],
+      changedExchanges: diff.externalExchanges || []
+    };
+  }
   function domElement(tag, className, text) {
     const node = document.createElement(tag);
     if (className) node.className = className;
@@ -15075,6 +15124,8 @@ window.MVPanels = {
     SECURITY_CATEGORY_META,
     SECURITY_STATUS_META,
     securityControlsForModule,
+    DIFF_STATUS_META,
+    indexRevisionDiff,
     SHELL_MODES,
     expandInteriorTransform,
     zoneDisplayLabel,
@@ -16011,6 +16062,11 @@ window.MVPanels = {
       },
       focusSecurityBoundary: function() {
       },
+      focusRemovedModule: function() {
+      },
+      setRevisionDiff: function() {
+        draw();
+      },
       focusFile: function() {
       },
       focusVessel: function() {
@@ -16119,10 +16175,12 @@ window.MVPanels = {
     const fileVesselGroup = new THREE.Group();
     const organGroup = new THREE.Group();
     const securityGroup = new THREE.Group();
+    const diffGhostGroup = new THREE.Group();
     const packetGroup = new THREE.Group();
     const overlayGroup = new THREE.Group();
     securityGroup.visible = false;
-    worldGroup.add(bodyGroup, vesselGroup, externalGroup, fileVesselGroup, organGroup, securityGroup, packetGroup, overlayGroup);
+    diffGhostGroup.visible = false;
+    worldGroup.add(bodyGroup, vesselGroup, externalGroup, fileVesselGroup, organGroup, securityGroup, diffGhostGroup, packetGroup, overlayGroup);
     scene.add(worldGroup);
     const sharedCellGeom = createOrganicGeometry(THREE, 17, 2, 0.1, 1.22);
     const sharedCellMembraneGeom = createOrganicGeometry(THREE, 23, 2, 0.07, 1.2);
@@ -16274,6 +16332,9 @@ window.MVPanels = {
     let selection = null;
     let playbackState = null;
     let comparisonState = null;
+    let revisionDiff = null;
+    let revisionDiffIdx = M.indexRevisionDiff(null);
+    let diffChangedOnly = false;
     let activeLayer = "all";
     let neighborFocus = null;
     let shellMode = "shell";
@@ -16333,6 +16394,8 @@ window.MVPanels = {
     const securityPickables = [];
     const securityGateObjects = /* @__PURE__ */ new Map();
     const securityHaloMeshes = /* @__PURE__ */ new Map();
+    const diffGhostPickables = [];
+    const diffGhostObjects = /* @__PURE__ */ new Map();
     const fallbackCurves = /* @__PURE__ */ new Map();
     const overlayPickables = [];
     const labelPool = [];
@@ -16386,6 +16449,7 @@ window.MVPanels = {
       refreshVesselTheme();
       refreshExternalTheme();
       refreshSecurityTheme();
+      buildDiffGhosts(dark);
       rebuildOverlay();
     }
     function refreshSecurityTheme() {
@@ -16457,7 +16521,14 @@ window.MVPanels = {
       }
       vesselObjects.forEach(function(entry) {
         const isSelected = isSelVesselId === entry.vessel.id;
-        const visibleByImportFilter = !entry.isStaticImport || showStaticImports || isSelected;
+        const chDiff = revisionDiff ? revisionDiffIdx.byVesselId.get(entry.vessel.id) : null;
+        const srcDiff = revisionDiff ? revisionDiffIdx.byModuleId.get(entry.vessel.sourceModuleId) : null;
+        const dstDiff = revisionDiff ? revisionDiffIdx.byModuleId.get(entry.vessel.targetModuleId) : null;
+        const touchesChangedMod = Boolean(
+          srcDiff && srcDiff.status !== "unchanged" || dstDiff && dstDiff.status !== "unchanged" || chDiff
+        );
+        const visibleByDiff = !revisionDiff || !diffChangedOnly || touchesChangedMod || isSelected;
+        const visibleByImportFilter = (!entry.isStaticImport || showStaticImports || isSelected) && visibleByDiff;
         entry.obj.visible = visibleByImportFilter;
         entry.extraObjs.forEach(function(exObj) {
           exObj.visible = visibleByImportFilter;
@@ -16467,6 +16538,10 @@ window.MVPanels = {
         let baseOp = entry.isStaticImport ? 0.36 : entry.isInferred ? 0.62 : 0.74;
         if (isSelected) {
           baseOp = 0.98;
+        } else if (revisionDiff && chDiff) {
+          baseOp = 0.94;
+        } else if (revisionDiff && !touchesChangedMod) {
+          baseOp = 0.12;
         } else if (isSelVesselId) {
           baseOp = entry.isStaticImport ? 0.08 : 0.14;
         } else if (touchesSel && fileVesselObjects.size > 0) {
@@ -16518,18 +16593,21 @@ window.MVPanels = {
       cellMaterial.opacity = activeInside ? 0.62 : isPeel ? 0.76 : 0.9;
       cellMembraneMaterial.opacity = activeInside ? 0.22 : 0.26;
       organMeshes.forEach(function(entry, modId) {
+        const mDiff = revisionDiff ? revisionDiffIdx.byModuleId.get(modId) : null;
+        const hiddenByDiffFilter = Boolean(revisionDiff && diffChangedOnly && mDiff && mDiff.status === "unchanged" && selModId !== modId);
         if (activeInside) {
           const isTarget = modId === insideModuleId;
           entry.mesh.visible = isTarget && showSoloShell;
           entry.mesh.scale.setScalar(entry.tf.radius * (isTarget && showSoloShell ? 1.46 : 1));
         } else if (isPeel) {
-          entry.mesh.visible = !(selModId && modId === selModId);
+          entry.mesh.visible = !hiddenByDiffFilter && !(selModId && modId === selModId);
           entry.mesh.scale.setScalar(entry.tf.radius);
         } else {
-          entry.mesh.visible = true;
+          entry.mesh.visible = !hiddenByDiffFilter;
           entry.mesh.scale.setScalar(entry.tf.radius);
         }
       });
+      diffGhostGroup.visible = !activeInside && Boolean(revisionDiff && diffGhostObjects.size);
       const selSecBoundary = selection && selection.kind === "securityBoundary" ? selection.id : null;
       const selSecCtrl = selection && selection.kind === "securityControl" ? selection.item : null;
       const secActive = !activeInside && (activeLayer === "security" || Boolean(selSecBoundary) || Boolean(selSecCtrl));
@@ -17025,6 +17103,7 @@ window.MVPanels = {
       });
       buildExternalExchanges(dark, bodyBounds, portEntries);
       buildSecurityShields(dark);
+      buildDiffGhosts(dark);
       const portCount = Math.min(MAX_PORTS, portEntries.length);
       activePortList = portEntries.slice(0, portCount);
       const normVec = new THREE.Vector3();
@@ -17151,6 +17230,73 @@ window.MVPanels = {
         haloMesh.renderOrder = 5;
         securityGroup.add(haloMesh);
         securityHaloMeshes.set(modId, haloMesh);
+      });
+    }
+    function buildDiffGhosts(dark) {
+      clearGroup(diffGhostGroup, false);
+      diffGhostPickables.length = 0;
+      diffGhostObjects.clear();
+      if (!revisionDiff || !(revisionDiff.removedModuleModels || []).length) return;
+      const ghostCol = dark ? "#ff4d6d" : "#c4183c";
+      const positions = revisionDiff.removedModulePositions || {};
+      (revisionDiff.removedModuleModels || []).forEach(function(mod, idxRem) {
+        const modDiff = revisionDiffIdx.byModuleId.get(mod.id) || {
+          moduleId: mod.id,
+          name: mod.name,
+          modulePath: mod.modulePath,
+          status: "removed",
+          locBefore: mod.loc || 0,
+          locAfter: 0,
+          locDelta: -(mod.loc || 0),
+          filesBefore: mod.fileCount || 0,
+          filesAfter: 0,
+          functionsBefore: 0,
+          functionsAfter: 0,
+          addedFiles: [],
+          removedFiles: [],
+          modifiedFiles: []
+        };
+        const placement = positions[mod.id];
+        const pos = placement && placement.position ? { x: Number(placement.position.x) || 0, y: Number(placement.position.y) || 0, z: Number(placement.position.z) || 0 } : { x: -12 + idxRem % 4 * 8, y: -8 - Math.floor(idxRem / 4) * 6, z: 6 };
+        const radius = Math.max(1.4, placement && Number(placement.radius) || M.organRadius(mod.loc || 80));
+        const shellGeom = new THREE.IcosahedronGeometry(1, 1);
+        const shellMat = new THREE.MeshBasicMaterial({
+          color: ghostCol,
+          wireframe: true,
+          transparent: true,
+          opacity: 0.62,
+          depthWrite: false
+        });
+        const shellMesh = new THREE.Mesh(shellGeom, shellMat);
+        shellMesh.position.set(pos.x, pos.y, pos.z);
+        shellMesh.scale.setScalar(radius);
+        shellMesh.renderOrder = 5;
+        shellMesh.userData = { hitKind: "removedModule", id: mod.id, item: modDiff };
+        diffGhostGroup.add(shellMesh);
+        diffGhostPickables.push(shellMesh);
+        const coreGeom = new THREE.IcosahedronGeometry(1, 1);
+        const coreMat = new THREE.MeshBasicMaterial({
+          color: ghostCol,
+          transparent: true,
+          opacity: 0.16,
+          side: THREE.DoubleSide,
+          depthWrite: false
+        });
+        const coreMesh = new THREE.Mesh(coreGeom, coreMat);
+        coreMesh.position.set(pos.x, pos.y, pos.z);
+        coreMesh.scale.setScalar(radius * 0.92);
+        coreMesh.renderOrder = 4;
+        coreMesh.userData = { hitKind: "removedModule", id: mod.id, item: modDiff };
+        diffGhostGroup.add(coreMesh);
+        diffGhostPickables.push(coreMesh);
+        diffGhostObjects.set(mod.id, {
+          mod,
+          diff: modDiff,
+          pos,
+          radius,
+          shellMesh,
+          coreMesh
+        });
       });
     }
     function getSelectedModuleId() {
@@ -17745,13 +17891,19 @@ window.MVPanels = {
         const targetHover = hoveredHitKey === "module:" + modId ? 1 : 0;
         u.uSelected.value += (targetSel - u.uSelected.value) * lerpRate;
         u.uHovered.value += (targetHover - u.uHovered.value) * lerpRate;
+        const mDiff = revisionDiff ? revisionDiffIdx.byModuleId.get(modId) : null;
+        const diffStatus = mDiff ? mDiff.status : null;
         const emph = layerVisibility.moduleEmphasis[modId] !== void 0 ? layerVisibility.moduleEmphasis[modId] : 1;
-        const targetGhost = isSoloOutline || selModId === modId || isChannelEnd || isBackboneMember ? 0 : emph < 0.2 ? 0.88 : emph < 0.8 ? 0.32 : 0;
+        const targetGhost = isSoloOutline || selModId === modId || isChannelEnd || isBackboneMember ? 0 : revisionDiff && diffStatus === "unchanged" ? 0.86 : emph < 0.2 ? 0.88 : emph < 0.8 ? 0.32 : 0;
         u.uGhost.value += (targetGhost - u.uGhost.value) * lerpRate;
         let excite = 0;
         let wait = 0;
         let exciteCol = dark ? "#56fff0" : "#0b9b8a";
-        if (comparisonState) {
+        if (revisionDiff && (diffStatus === "added" || diffStatus === "modified")) {
+          excite = diffStatus === "added" ? 0.86 : 0.72;
+          const dm = M.DIFF_STATUS_META[diffStatus];
+          exciteCol = dark ? dm.colorDark : dm.colorLight;
+        } else if (comparisonState) {
           const hA = comparisonState.runA.targetHighlights["module:" + modId];
           const hB = comparisonState.runB.targetHighlights["module:" + modId];
           const exA = hA ? hA.excite : 0;
@@ -17775,7 +17927,7 @@ window.MVPanels = {
         u.uWait.value += (wait - u.uWait.value) * Math.min(1, dtSec * 10);
         u.uExciteColor.value.set(exciteCol);
         const outsideFlow = singleFlowActive && vital && vital.involvedModuleIds && !vital.involvedModuleIds.has(modId);
-        const shouldDim = !isSoloOutline && !isChannelEnd && !isBackboneMember && (Boolean(selVesselForDim) || isSelBackbone || selModId && selModId !== modId || hasPlayback && excite < 0.05 && wait < 0.05 || outsideFlow && !selModId);
+        const shouldDim = !isSoloOutline && !isChannelEnd && !isBackboneMember && (Boolean(selVesselForDim) || isSelBackbone || revisionDiff && diffStatus === "unchanged" && selModId !== modId || selModId && selModId !== modId || hasPlayback && excite < 0.05 && wait < 0.05 || outsideFlow && !selModId);
         const targetDim = shouldDim ? 0.54 : 0;
         u.uDim.value += (targetDim - u.uDim.value) * lerpRate;
       });
@@ -17830,7 +17982,8 @@ window.MVPanels = {
     }
     function updateProjectedLabels() {
       const hasSecurityBadges = Boolean(securityGroup.visible && securityGateObjects.size);
-      if (!labelsVisible && !activeChannelFloatingLabels.length && !hasSecurityBadges || !model || !(model.modules || []).length) {
+      const hasDiffBadges = Boolean(revisionDiff);
+      if (!labelsVisible && !activeChannelFloatingLabels.length && !hasSecurityBadges && !hasDiffBadges || !model || !(model.modules || []).length) {
         labelLayer.hidden = true;
         return;
       }
@@ -17910,12 +18063,21 @@ window.MVPanels = {
         const mods = (model.modules || []).slice(0, 48);
         mods.forEach(function(mod) {
           const entry = organMeshes.get(mod.id);
-          if (!entry) return;
+          if (!entry || !entry.mesh.visible) return;
+          const mDiff = revisionDiff ? revisionDiffIdx.byModuleId.get(mod.id) : null;
+          if (revisionDiff && mDiff && mDiff.status === "unchanged" && selModId !== mod.id) return;
           const emph = layerVisibility.moduleEmphasis[mod.id] !== void 0 ? layerVisibility.moduleEmphasis[mod.id] : 1;
           if (layerVisibility.isFiltered && emph < 0.25 && selModId !== mod.id) return;
           const p = { x: entry.tf.position.x, y: entry.tf.position.y + entry.tf.radius * 1.12, z: entry.tf.position.z };
-          const sysBorder = entry.basePal ? entry.basePal.membrane : "";
-          placeLabel(mod.name, p, selModId === mod.id ? "is-selected" : "", selModId === mod.id ? "" : sysBorder);
+          if (mDiff && (mDiff.status === "added" || mDiff.status === "modified")) {
+            const dm = M.DIFF_STATUS_META[mDiff.status];
+            const col = dark ? dm.colorDark : dm.colorLight;
+            const deltaTxt = mDiff.status === "added" ? "+ " + mod.name : "~ " + mod.name + (mDiff.locDelta ? " (" + (mDiff.locDelta > 0 ? "+" : "") + mDiff.locDelta + "L)" : "");
+            placeLabel(deltaTxt, p, "is-diff-" + mDiff.status + (selModId === mod.id ? " is-selected" : ""), col);
+          } else {
+            const sysBorder = entry.basePal ? entry.basePal.membrane : "";
+            placeLabel(mod.name, p, selModId === mod.id ? "is-selected" : "", selModId === mod.id ? "" : sysBorder);
+          }
         });
         if (selModId) {
           const maxFileLabels = shellMode === "peel" ? 24 : 16;
@@ -17956,6 +18118,19 @@ window.MVPanels = {
           );
         });
       }
+      if (diffGhostGroup.visible && diffGhostObjects.size) {
+        const remMeta = M.DIFF_STATUS_META.removed;
+        const remCol = dark ? remMeta.colorDark : remMeta.colorLight;
+        const selRemId = selection && selection.kind === "removedModule" ? selection.id : null;
+        diffGhostObjects.forEach(function(entry, modId) {
+          placeLabel(
+            "\u2212 " + entry.mod.name + " (removed)",
+            { x: entry.pos.x, y: entry.pos.y + entry.radius * 1.12, z: entry.pos.z },
+            "is-diff-removed" + (selRemId === modId ? " is-selected" : ""),
+            remCol
+          );
+        });
+      }
       for (let i = used; i < labelPool.length; i++) {
         labelPool[i].hidden = true;
       }
@@ -17988,6 +18163,13 @@ window.MVPanels = {
         if (secHits.length) {
           const su = secHits[0].object.userData;
           return { kind: "securityBoundary", id: su.id, item: su.item };
+        }
+      }
+      if (diffGhostGroup.visible && diffGhostPickables.length) {
+        const dgHits = raycaster.intersectObjects(diffGhostPickables, false);
+        if (dgHits.length) {
+          const dgu = dgHits[0].object.userData;
+          return { kind: "removedModule", id: dgu.id, item: dgu.item };
         }
       }
       if (externalGroup.visible && externalPickables.length) {
@@ -18285,6 +18467,11 @@ window.MVPanels = {
       }
       focusExternalExchange(exchangeId);
     }
+    function focusRemovedModule(moduleId) {
+      if (!moduleId) return;
+      const entry = diffGhostObjects.get(moduleId);
+      if (entry) easeFocusTo(entry.pos, entry.radius);
+    }
     function focusFile(fileId) {
       if (!fileId || !model || !idx) return;
       const file = idx.filesById.get(fileId);
@@ -18430,6 +18617,16 @@ window.MVPanels = {
       focusInsideModule,
       focusExternalExchange,
       focusSecurityBoundary,
+      focusRemovedModule,
+      setRevisionDiff: function(diff, changedOnly) {
+        revisionDiff = diff || null;
+        revisionDiffIdx = M.indexRevisionDiff(revisionDiff);
+        diffChangedOnly = Boolean(changedOnly);
+        buildDiffGhosts(isDarkTheme());
+        applyLayerEmphasisToStaticMeshes();
+        updateLOD(true);
+        updateProjectedLabels();
+      },
       focusFile,
       focusVessel,
       setCamera,
@@ -18459,6 +18656,7 @@ window.MVPanels = {
         clearGroup(bodyGroup, false);
         clearGroup(organGroup, false);
         clearGroup(securityGroup, false);
+        clearGroup(diffGhostGroup, false);
         clearGroup(vesselGroup, false);
         clearGroup(externalGroup, false);
         clearGroup(fileVesselGroup, false);
@@ -18539,37 +18737,55 @@ window.MVPanels = {
   const liveGroup = mkEl("div", "organism-group organism-live-group");
   const sourcePill = mkEl("span", "organism-source-pill is-live");
   const sourceDot = mkEl("i", "organism-live-dot");
-  const sourceText = mkEl("span", "", "Live Local Code");
-  sourcePill.append(sourceDot, sourceText);
-  const refreshBtn = mkButton("\u21BB Refresh", function() {
+  const revisionSelect = (
+    /** @type {HTMLSelectElement} */
+    mkEl("select", "organism-select organism-rev-select")
+  );
+  revisionSelect.id = "organism-revision-select";
+  revisionSelect.setAttribute("aria-label", "Source version: Live Local Code, Git branch, or commit");
+  revisionSelect.dataset.organismControl = "revision-select";
+  sourcePill.append(sourceDot, revisionSelect);
+  const compareRevSelect = (
+    /** @type {HTMLSelectElement} */
+    mkEl("select", "organism-select organism-cmp-select")
+  );
+  compareRevSelect.id = "organism-compare-rev-select";
+  compareRevSelect.setAttribute("aria-label", "Compare current architecture against another branch, PR, or commit");
+  compareRevSelect.dataset.organismControl = "compare-revision-select";
+  function rebuildActiveSource(nextIncludeTestsAndDocs) {
     const st = currentState() || {};
     const isLive = isCurrentlyLive(st);
-    const req = { includeTestsAndDocs };
+    if (st.revisionDiff) {
+      const baseRef = selectedCompareBaseRef || st.revisionDiff.baseLabel || st.revisionDiff.baseRevision;
+      const targetRef = isLive ? "live" : st.activeGitRef || st.model && st.model.gitRevision || "live";
+      A.post("organismCompareRevisions", {
+        baseRevision: baseRef,
+        targetRevision: targetRef,
+        includeTestsAndDocs: nextIncludeTestsAndDocs
+      });
+      return;
+    }
+    const req = { includeTestsAndDocs: nextIncludeTestsAndDocs };
     if (isLive) {
       req.mode = "live";
-    } else if (st.model && st.model.gitRevision) {
+    } else {
       req.mode = "commit";
-      req.gitRevision = st.model.gitRevision;
+      const rev = st.activeGitRef || st.model && st.model.gitRevision;
+      if (rev) req.gitRevision = rev;
     }
     A.post("organismBuild", req);
-  }, "arch-btn", "Refresh organism from current source");
+  }
+  const refreshBtn = mkButton("\u21BB", function() {
+    rebuildActiveSource(includeTestsAndDocs);
+  }, "arch-btn organism-icon-btn", "Refresh organism from current source or comparison");
   const testsDocsBtn = mkButton("Tests / Docs", function() {
     includeTestsAndDocs = !includeTestsAndDocs;
     testsDocsBtn.setAttribute("aria-pressed", String(includeTestsAndDocs));
     testsDocsBtn.classList.toggle("on", includeTestsAndDocs);
-    const st = currentState() || {};
-    const isLive = isCurrentlyLive(st);
-    const req = { includeTestsAndDocs };
-    if (isLive) {
-      req.mode = "live";
-    } else if (st.model && st.model.gitRevision) {
-      req.mode = "commit";
-      req.gitRevision = st.model.gitRevision;
-    }
-    A.post("organismBuild", req);
+    rebuildActiveSource(includeTestsAndDocs);
   }, "arch-btn organism-chip-btn", "Include or exclude test suites, docs, and fixtures (excluded by default)");
   testsDocsBtn.setAttribute("aria-pressed", "false");
-  liveGroup.append(sourcePill, refreshBtn, testsDocsBtn);
+  liveGroup.append(sourcePill, compareRevSelect, refreshBtn, testsDocsBtn);
   const atlasStrip = mkEl("div", "organism-atlas-strip");
   atlasStrip.setAttribute("role", "group");
   atlasStrip.setAttribute("aria-label", "Architecture layers");
@@ -18786,6 +19002,40 @@ window.MVPanels = {
   exitInsideBtn.dataset.organismControl = "exit-inside";
   insideActions.append(soloShellToggleBtn, insideRefocusBtn, exitInsideBtn);
   insideBanner.append(insideInfo, insideActions);
+  const diffBanner = mkEl("div", "organism-diff-banner");
+  diffBanner.setAttribute("role", "region");
+  diffBanner.setAttribute("aria-label", "Revision comparison summary");
+  diffBanner.hidden = true;
+  const diffInfo = mkEl("div", "organism-inside-info");
+  const diffTitle = mkEl("span", "organism-diff-title", "\u21C4 Diff");
+  const diffStats = mkEl("div", "organism-diff-pills");
+  diffInfo.append(diffTitle, diffStats);
+  const diffActions = mkEl("div", "organism-inside-actions");
+  const diffChangedOnlyBtn = mkButton("Changed Only", function() {
+    diffChangedOnly = !diffChangedOnly;
+    diffChangedOnlyBtn.classList.toggle("on", diffChangedOnly);
+    diffChangedOnlyBtn.setAttribute("aria-pressed", String(diffChangedOnly));
+    const st = currentState();
+    if (sceneApi && typeof sceneApi.setRevisionDiff === "function") {
+      sceneApi.setRevisionDiff(st && st.revisionDiff || null, diffChangedOnly);
+    }
+  }, "organism-nav-btn", "Hide unchanged modules and channels so only architectural differences remain visible");
+  diffChangedOnlyBtn.setAttribute("aria-pressed", "false");
+  diffChangedOnlyBtn.dataset.organismControl = "diff-changed-only";
+  const exitDiffBtn = mkButton("\u2715 Exit Compare", function() {
+    selectedCompareBaseRef = "";
+    diffChangedOnly = false;
+    diffChangedOnlyBtn.classList.remove("on");
+    diffChangedOnlyBtn.setAttribute("aria-pressed", "false");
+    if (selection && selection.kind === "removedModule") {
+      selection = null;
+      if (sceneApi) sceneApi.setSelection(null);
+    }
+    A.post("organismCompareRevisions", { includeTestsAndDocs });
+  }, "organism-nav-btn organism-inside-exit", "Exit revision comparison and return to normal single-version view");
+  exitDiffBtn.dataset.organismControl = "exit-diff";
+  diffActions.append(diffChangedOnlyBtn, exitDiffBtn);
+  diffBanner.append(diffInfo, diffActions);
   const navHud = mkEl("div", "organism-nav-hud");
   navHud.setAttribute("role", "toolbar");
   navHud.setAttribute("aria-label", "Shell visibility, camera pan, orbit, and zoom controls");
@@ -18855,7 +19105,7 @@ window.MVPanels = {
   emptyOverlay.hidden = true;
   const legendBar = mkEl("div", "organism-legend");
   legendBar.setAttribute("aria-label", "Architecture layers and protocols legend");
-  stageWrap.append(canvasHost, identityCard, insideBanner, navHud, emptyOverlay, legendBar);
+  stageWrap.append(canvasHost, identityCard, insideBanner, diffBanner, navHud, emptyOverlay, legendBar);
   const resizer = mkEl("div", "mv-resizer organism-resizer");
   const inspector = mkEl("aside", "organism-inspector");
   inspector.setAttribute("aria-label", "System inspector");
@@ -18988,6 +19238,9 @@ window.MVPanels = {
   let showSoloShell = false;
   let showStaticImports = true;
   let showBackbone = true;
+  let diffChangedOnly = false;
+  let selectedCompareBaseRef = "";
+  let renderedDiffKey = "";
   let neighborFocus = null;
   let searchQuery = "";
   let moduleFileFilter = "";
@@ -19379,6 +19632,7 @@ window.MVPanels = {
     if (sceneApi.setInteractionMode) sceneApi.setInteractionMode(interactionMode);
     sceneApi.setVitalFlow(activeFlowId, stimulatedTargetId, vitalFlowPlaying);
     renderedModelKey = "";
+    renderedDiffKey = "";
     syncSceneData();
     applyTimelineInstant(playbackMs);
     if (!active) sceneApi.pause();
@@ -19458,6 +19712,26 @@ window.MVPanels = {
         } else {
           sceneApi.fitCamera();
         }
+      }
+    }
+    const revDiff = st && st.revisionDiff || null;
+    const diffKey = revDiff ? [
+      revDiff.baseRevision || "",
+      revDiff.targetRevision || "",
+      revDiff.addedModuleCount || 0,
+      revDiff.modifiedModuleCount || 0,
+      revDiff.removedModuleCount || 0,
+      revDiff.locDelta || 0,
+      diffChangedOnly ? "1" : "0"
+    ].join("|") : "none";
+    if (diffKey !== renderedDiffKey) {
+      renderedDiffKey = diffKey;
+      if (!revDiff && selection && selection.kind === "removedModule") {
+        selection = null;
+        sceneApi.setSelection(null);
+      }
+      if (typeof sceneApi.setRevisionDiff === "function") {
+        sceneApi.setRevisionDiff(revDiff, diffChangedOnly);
       }
     }
   }
@@ -19622,21 +19896,166 @@ window.MVPanels = {
     }
     testsDocsBtn.setAttribute("aria-pressed", String(includeTestsAndDocs));
     testsDocsBtn.classList.toggle("on", includeTestsAndDocs);
-    if (live) {
+    const branches = st.branches || [];
+    const commits = st.recentCommits || [];
+    const revDiff = st.revisionDiff || null;
+    if (revDiff && !selectedCompareBaseRef) {
+      selectedCompareBaseRef = revDiff.baseLabel || revDiff.baseRevision || "";
+    } else if (!revDiff) {
+      selectedCompareBaseRef = "";
+    }
+    if (revDiff) {
+      sourcePill.className = "organism-source-pill is-diff";
+      sourcePill.title = "Comparing " + revDiff.baseLabel + " \u2192 " + revDiff.targetLabel;
+    } else if (live) {
       sourcePill.className = "organism-source-pill is-live";
-      sourceText.textContent = "Live Local Code";
       sourcePill.title = "Analyzing live local working-tree production files directly without snapshot overhead";
     } else if (st.model && st.model.sourceKind === "localEdits") {
       sourcePill.className = "organism-source-pill is-local-snap";
-      sourceText.textContent = "Captured Local Snapshot";
       sourcePill.title = "Viewing immutable captured working-tree snapshot";
     } else {
       sourcePill.className = "organism-source-pill is-commit";
-      const rev = st.model && st.model.gitRevision ? st.model.gitRevision.slice(0, 7) : "Snapshot";
-      sourceText.textContent = "Commit " + rev;
-      sourcePill.title = "Viewing historical Git commit snapshot";
+      sourcePill.title = "Viewing Git branch or commit architecture with full anatomy & production filtering";
     }
-    returnLiveBtn.hidden = live && !st.activeRecording && !st.comparison;
+    const activeRefValue = live ? "live" : "ref:" + (st.activeGitRef || st.model && st.model.gitRevision || "");
+    revisionSelect.textContent = "";
+    const liveOpt = (
+      /** @type {HTMLOptionElement} */
+      document.createElement("option")
+    );
+    liveOpt.value = "live";
+    liveOpt.textContent = "Live Local Code";
+    if (live) liveOpt.selected = true;
+    revisionSelect.append(liveOpt);
+    let matchedActiveRef = live;
+    if (branches.length) {
+      const ogBr = document.createElement("optgroup");
+      ogBr.label = "Git Branches";
+      branches.forEach(function(b) {
+        const opt = (
+          /** @type {HTMLOptionElement} */
+          document.createElement("option")
+        );
+        opt.value = "ref:" + b.name;
+        opt.textContent = "\u2387 " + b.name + (b.isCurrent ? " \u2605" : "") + " (" + b.shortSha + ")";
+        if (!matchedActiveRef && (activeRefValue === opt.value || st.model && st.model.gitRevision === b.sha && st.activeGitRef === b.name)) {
+          opt.selected = true;
+          matchedActiveRef = true;
+        }
+        ogBr.append(opt);
+      });
+      revisionSelect.append(ogBr);
+    }
+    if (commits.length) {
+      const ogCm = document.createElement("optgroup");
+      ogCm.label = "Recent Commits";
+      commits.forEach(function(c) {
+        const opt = (
+          /** @type {HTMLOptionElement} */
+          document.createElement("option")
+        );
+        opt.value = "ref:" + c.sha;
+        const subj = (c.subject || "").slice(0, 34);
+        opt.textContent = (c.shortSha || c.sha.slice(0, 7)) + " \u2014 " + subj;
+        if (!matchedActiveRef && (activeRefValue === opt.value || st.model && st.model.gitRevision === c.sha)) {
+          opt.selected = true;
+          matchedActiveRef = true;
+        }
+        ogCm.append(opt);
+      });
+      revisionSelect.append(ogCm);
+    }
+    if (!matchedActiveRef && !live) {
+      const curOpt = (
+        /** @type {HTMLOptionElement} */
+        document.createElement("option")
+      );
+      curOpt.value = activeRefValue;
+      const lbl = st.activeGitRef || (st.model && st.model.gitRevision ? st.model.gitRevision.slice(0, 8) : "Snapshot");
+      curOpt.textContent = st.model && st.model.sourceKind === "localEdits" ? "Snapshot \xB7 " + lbl : "Commit " + lbl;
+      curOpt.selected = true;
+      revisionSelect.append(curOpt);
+    }
+    compareRevSelect.textContent = "";
+    const noCmpOpt = (
+      /** @type {HTMLOptionElement} */
+      document.createElement("option")
+    );
+    noCmpOpt.value = "";
+    noCmpOpt.textContent = revDiff ? "\u2715 Clear Compare" : "\u21C4 Compare vs\u2026";
+    if (!revDiff) noCmpOpt.selected = true;
+    compareRevSelect.append(noCmpOpt);
+    let matchedCmpRef = !revDiff;
+    if (branches.length) {
+      const ogCmpBr = document.createElement("optgroup");
+      ogCmpBr.label = "Compare vs Branch / PR";
+      branches.forEach(function(b) {
+        const opt = (
+          /** @type {HTMLOptionElement} */
+          document.createElement("option")
+        );
+        opt.value = b.name;
+        opt.textContent = "vs \u2387 " + b.name + " (" + b.shortSha + ")";
+        if (!matchedCmpRef && (selectedCompareBaseRef === b.name || revDiff && revDiff.baseLabel === b.name)) {
+          opt.selected = true;
+          matchedCmpRef = true;
+        }
+        ogCmpBr.append(opt);
+      });
+      compareRevSelect.append(ogCmpBr);
+    }
+    if (commits.length) {
+      const ogCmpCm = document.createElement("optgroup");
+      ogCmpCm.label = "Compare vs Commit";
+      commits.forEach(function(c) {
+        const opt = (
+          /** @type {HTMLOptionElement} */
+          document.createElement("option")
+        );
+        opt.value = c.sha;
+        const subj = (c.subject || "").slice(0, 32);
+        opt.textContent = "vs " + (c.shortSha || c.sha.slice(0, 7)) + " \u2014 " + subj;
+        if (!matchedCmpRef && (selectedCompareBaseRef === c.sha || revDiff && revDiff.baseRevision === c.sha)) {
+          opt.selected = true;
+          matchedCmpRef = true;
+        }
+        ogCmpCm.append(opt);
+      });
+      compareRevSelect.append(ogCmpCm);
+    }
+    if (!matchedCmpRef && revDiff) {
+      const customCmp = (
+        /** @type {HTMLOptionElement} */
+        document.createElement("option")
+      );
+      customCmp.value = revDiff.baseRevision || revDiff.baseLabel;
+      customCmp.textContent = "vs " + revDiff.baseLabel;
+      customCmp.selected = true;
+      compareRevSelect.append(customCmp);
+    }
+    compareRevSelect.classList.toggle("is-active", Boolean(revDiff));
+    compareRevSelect.disabled = busy || !branches.length && !commits.length;
+    revisionSelect.disabled = busy;
+    if (revDiff && shellMode !== "inside") {
+      diffBanner.hidden = false;
+      diffTitle.textContent = "\u21C4 " + revDiff.baseLabel + " \u2192 " + revDiff.targetLabel;
+      diffStats.textContent = "";
+      if (revDiff.addedModuleCount) diffStats.append(mkEl("span", "organism-diff-pill is-added", "+" + revDiff.addedModuleCount + " new"));
+      if (revDiff.modifiedModuleCount) diffStats.append(mkEl("span", "organism-diff-pill is-modified", "~" + revDiff.modifiedModuleCount + " mod"));
+      if (revDiff.removedModuleCount) diffStats.append(mkEl("span", "organism-diff-pill is-removed", "\u2212" + revDiff.removedModuleCount + " rem"));
+      if (!revDiff.addedModuleCount && !revDiff.modifiedModuleCount && !revDiff.removedModuleCount) {
+        diffStats.append(mkEl("span", "organism-diff-pill is-neutral", "No differences"));
+      }
+      if (revDiff.locDelta) {
+        const sign = revDiff.locDelta > 0 ? "+" : "";
+        diffStats.append(mkEl("span", "organism-diff-pill " + (revDiff.locDelta > 0 ? "is-added" : "is-removed"), sign + revDiff.locDelta + " LOC"));
+      }
+      diffChangedOnlyBtn.classList.toggle("on", diffChangedOnly);
+      diffChangedOnlyBtn.setAttribute("aria-pressed", String(diffChangedOnly));
+    } else {
+      diffBanner.hidden = true;
+    }
+    returnLiveBtn.hidden = live && !st.activeRecording && !st.comparison && !revDiff;
     refreshBtn.disabled = busy;
     testsDocsBtn.disabled = busy;
     (M.ATLAS_LAYERS || []).forEach(function(layerDef) {
@@ -19678,7 +20097,7 @@ window.MVPanels = {
     clearStimBtn.hidden = !stimulatedTargetId;
     snapSelect.textContent = "";
     const snapshots = st.snapshots || [];
-    const commits = st.recentCommits || [];
+    let matchedSnapOpt = false;
     if (snapshots.length) {
       const ogSnap = document.createElement("optgroup");
       ogSnap.label = "Saved Snapshots";
@@ -19691,7 +20110,10 @@ window.MVPanels = {
         const kindBadge = s.sourceKind === "localEdits" ? "[Local edits] " : "";
         const rev = s.gitRevision ? s.gitRevision.slice(0, 7) : "snapshot";
         opt.textContent = kindBadge + rev + " \xB7 " + (s.moduleCount || 0) + " modules, " + (s.fileCount || 0) + " files";
-        if (s.snapshotId === snapId) opt.selected = true;
+        if (!live && s.snapshotId === snapId) {
+          opt.selected = true;
+          matchedSnapOpt = true;
+        }
         ogSnap.append(opt);
       });
       snapSelect.append(ogSnap);
@@ -19707,6 +20129,10 @@ window.MVPanels = {
         opt.value = "commit:" + c.sha;
         const subj = (c.subject || "").slice(0, 42);
         opt.textContent = (c.shortSha || c.sha.slice(0, 7)) + " \u2014 " + subj;
+        if (!live && !matchedSnapOpt && st.model && st.model.gitRevision === c.sha) {
+          opt.selected = true;
+          matchedSnapOpt = true;
+        }
         ogCommit.append(opt);
       });
       snapSelect.append(ogCommit);
@@ -19828,6 +20254,14 @@ window.MVPanels = {
       if (color) icon.style.color = color;
       item.append(icon, document.createTextNode(text));
       legendBar.append(item);
+    }
+    const stLegend = currentState();
+    if (stLegend && stLegend.revisionDiff) {
+      addItem("", "+", "Added", dark ? M.DIFF_STATUS_META.added.colorDark : M.DIFF_STATUS_META.added.colorLight);
+      addItem("", "~", "Modified", dark ? M.DIFF_STATUS_META.modified.colorDark : M.DIFF_STATUS_META.modified.colorLight);
+      addItem("", "\u2212", "Removed", dark ? M.DIFF_STATUS_META.removed.colorDark : M.DIFF_STATUS_META.removed.colorLight);
+      addItem("", "\u25CB", "Unchanged (dimmed)", dark ? M.DIFF_STATUS_META.unchanged.colorDark : M.DIFF_STATUS_META.unchanged.colorLight);
+      return;
     }
     if (isComparison) {
       addItem("is-run-a", "\u25CF\u2501", "Run A (sphere / solid)");
@@ -20254,6 +20688,8 @@ window.MVPanels = {
     const snapId = currentSnapshotId();
     if (selection.kind === "module") {
       renderModuleInspector(selection.item, snapId);
+    } else if (selection.kind === "removedModule") {
+      renderRemovedModuleInspector(selection.item, currentState() && currentState().revisionDiff);
     } else if (selection.kind === "backbone") {
       renderBackboneInspector();
     } else if (selection.kind === "securityBoundary") {
@@ -20288,6 +20724,10 @@ window.MVPanels = {
     const anatomy = visibleModel.anatomy || null;
     if (activeLayer === "security" && anatomy && anatomy.security) {
       renderSecurityOverviewInspector(anatomy.security, currentSnapshotId());
+      return;
+    }
+    if (st && st.revisionDiff) {
+      renderRevisionDiffInspector(st.revisionDiff, currentSnapshotId());
       return;
     }
     const profile = anatomy && anatomy.profile || null;
@@ -20720,6 +21160,53 @@ window.MVPanels = {
       }, "arch-btn", "Open main entry or largest file in editor"));
     }
     inspectorBody.append(actionRow);
+    const stForDiff = currentState();
+    const activeDiff = stForDiff && stForDiff.revisionDiff;
+    if (activeDiff) {
+      const diffIdx = M.indexRevisionDiff(activeDiff);
+      const mDiff = diffIdx.byModuleId.get(mod.id);
+      if (mDiff) {
+        const dm = M.DIFF_STATUS_META[mDiff.status] || M.DIFF_STATUS_META.unchanged;
+        const dCol = dark ? dm.colorDark : dm.colorLight;
+        const dCard = mkEl("div", "organism-diff-card");
+        dCard.style.borderLeftColor = dCol;
+        const dHead = mkEl("div", "organism-hit-top");
+        dHead.append(mkEl("span", "organism-hit-title", "\u21C4 vs " + activeDiff.baseLabel));
+        const dBadge = mkEl("span", "organism-mini-badge", dm.icon + " " + dm.label + (mDiff.locDelta ? " \xB7 " + (mDiff.locDelta > 0 ? "+" : "") + mDiff.locDelta + " LOC" : ""));
+        dBadge.style.borderColor = dCol;
+        dBadge.style.color = dCol;
+        dHead.append(dBadge);
+        dCard.append(dHead);
+        const addF = mDiff.addedFiles || [];
+        const modF = mDiff.modifiedFiles || [];
+        const remF = mDiff.removedFiles || [];
+        if (addF.length || modF.length || remF.length) {
+          const fList = mkEl("div", "organism-diff-file-list");
+          addF.forEach(function(fp) {
+            const row = mkButton("+ " + (fp.split("/").pop() || fp), function() {
+              openSource(fp, 1, void 0, snapId);
+            }, "arch-link organism-diff-file-btn is-added", "Open added file " + fp);
+            fList.append(row);
+          });
+          modF.forEach(function(fp) {
+            const row = mkButton("~ " + (fp.split("/").pop() || fp), function() {
+              openSource(fp, 1, void 0, snapId);
+            }, "arch-link organism-diff-file-btn is-modified", "Open modified file " + fp);
+            fList.append(row);
+          });
+          remF.forEach(function(fp) {
+            const row = mkButton("\u2212 " + (fp.split("/").pop() || fp) + " (base)", function() {
+              openSource(fp, 1, void 0, "commit:" + activeDiff.baseRevision);
+            }, "arch-link organism-diff-file-btn is-removed", "Open removed file from " + activeDiff.baseLabel);
+            fList.append(row);
+          });
+          dCard.append(fList);
+        } else {
+          dCard.append(mkEl("div", "organism-hit-sub", "No file changes in this module compared to " + activeDiff.baseLabel + "."));
+        }
+        inspectorBody.append(dCard);
+      }
+    }
     inspectorBody.append(kpiGrid([
       { label: "Files", value: String(metrics.fileCount), sub: metrics.languageMix.length + " lang", color: sysPal.membrane },
       { label: "Functions", value: M.formatCompactNumber(metrics.functionCount), sub: metrics.entryPoints.length + " entries", color: dark ? "#38d9ff" : "#0c8ab8" },
@@ -21944,6 +22431,202 @@ window.MVPanels = {
     });
     inspectorBody.append(svcForm);
   }
+  function renderRevisionDiffInspector(diff, snapId) {
+    if (!diff) return;
+    const dark = isDark();
+    const diffIdx = M.indexRevisionDiff(diff);
+    const colAdd = dark ? M.DIFF_STATUS_META.added.colorDark : M.DIFF_STATUS_META.added.colorLight;
+    const colMod = dark ? M.DIFF_STATUS_META.modified.colorDark : M.DIFF_STATUS_META.modified.colorLight;
+    const colRem = dark ? M.DIFF_STATUS_META.removed.colorDark : M.DIFF_STATUS_META.removed.colorLight;
+    const hero = mkEl("div", "organism-hero-card");
+    hero.style.borderLeftColor = colMod;
+    const head = mkEl("div", "organism-sel-head");
+    const pill = mkEl("span", "organism-kind-pill", "\u21C4 Revision Comparison");
+    pill.style.borderColor = colMod;
+    pill.style.color = colMod;
+    head.append(pill, mkEl("span", "organism-mini-badge", diff.includeTestsAndDocs ? "All files" : "Production"));
+    hero.append(head);
+    hero.append(mkEl("h4", "", diff.baseLabel + " \u2192 " + diff.targetLabel));
+    hero.append(mkEl("p", "organism-hero-summary", diff.summary || "Comparing architectural changes between revisions."));
+    const actRow = mkEl("div", "organism-action-row");
+    actRow.append(mkButton(diffChangedOnly ? "\u25C9 Changed Only" : "\u25EF Changed Only", function() {
+      diffChangedOnlyBtn.click();
+      renderInspector();
+    }, "arch-btn" + (diffChangedOnly ? " on" : ""), "Toggle hiding unchanged modules in 3D"));
+    actRow.append(mkButton("\u2715 Exit Compare", function() {
+      exitDiffBtn.click();
+    }, "arch-btn", "Return to single-version view"));
+    hero.append(actRow);
+    inspectorBody.append(hero);
+    const locTxt = diff.locDelta > 0 ? "+" + M.formatCompactNumber(diff.locDelta) : M.formatCompactNumber(diff.locDelta || 0);
+    inspectorBody.append(kpiGrid([
+      { label: "Added", value: "+" + (diff.addedModuleCount || 0), sub: (diff.addedFileCount || 0) + " files", color: colAdd },
+      { label: "Modified", value: "~" + (diff.modifiedModuleCount || 0), sub: (diff.modifiedFileCount || 0) + " files", color: colMod },
+      { label: "Removed", value: "\u2212" + (diff.removedModuleCount || 0), sub: (diff.removedFileCount || 0) + " files", color: colRem },
+      { label: "Net LOC", value: locTxt, sub: (diff.unchangedModuleCount || 0) + " unchanged", color: diff.locDelta >= 0 ? colAdd : colRem }
+    ]));
+    const secDiff = diff.security;
+    if (secDiff && ((secDiff.addedControlTitles || []).length || (secDiff.removedControlTitles || []).length || (secDiff.newlyExposedBoundaries || []).length || (secDiff.newlyProtectedBoundaries || []).length)) {
+      const sSec = mkSection("\u{1F6E1} Security Changes", secDiff.summary, true);
+      const sList = mkEl("div", "organism-card-list");
+      (secDiff.newlyExposedBoundaries || []).forEach(function(name) {
+        const row = mkEl("div", "organism-diff-card");
+        row.style.borderLeftColor = colRem;
+        row.append(mkEl("div", "organism-hit-title", "\u26A0 Newly Exposed Boundary: " + name));
+        sList.append(row);
+      });
+      (secDiff.newlyProtectedBoundaries || []).forEach(function(name) {
+        const row = mkEl("div", "organism-diff-card");
+        row.style.borderLeftColor = colAdd;
+        row.append(mkEl("div", "organism-hit-title", "\u{1F6E1} Newly Protected: " + name));
+        sList.append(row);
+      });
+      (secDiff.addedControlTitles || []).forEach(function(t) {
+        const row = mkEl("div", "organism-diff-card");
+        row.style.borderLeftColor = colAdd;
+        row.append(mkEl("div", "organism-hit-title", "+ Guard Added: " + t));
+        sList.append(row);
+      });
+      (secDiff.removedControlTitles || []).forEach(function(t) {
+        const row = mkEl("div", "organism-diff-card");
+        row.style.borderLeftColor = colRem;
+        row.append(mkEl("div", "organism-hit-title", "\u2212 Guard Removed: " + t));
+        sList.append(row);
+      });
+      sSec.body.append(sList);
+      inspectorBody.append(sSec.details);
+    }
+    function appendModuleDiffSection(title, items, kind) {
+      if (!items.length) return;
+      const dm = M.DIFF_STATUS_META[kind];
+      const col = dark ? dm.colorDark : dm.colorLight;
+      const sec = mkSection(title, items.length, true);
+      const list = mkEl("div", "organism-card-list");
+      items.forEach(function(m) {
+        const btn = mkButton("", function() {
+          if (kind === "removed") {
+            selectAndInspect({ kind: "removedModule", id: m.moduleId, item: m }, { focusCamera: false });
+            if (sceneApi && typeof sceneApi.focusRemovedModule === "function") {
+              sceneApi.focusRemovedModule(m.moduleId);
+            }
+          } else if (visibleIdx && visibleIdx.modulesById.has(m.moduleId)) {
+            const modObj = visibleIdx.modulesById.get(m.moduleId);
+            selectAndInspect({ kind: "module", id: modObj.id, item: modObj }, { focusCamera: true });
+          }
+        }, "organism-hotspot-row");
+        btn.style.borderLeftColor = col;
+        const top = mkEl("div", "organism-hit-top");
+        top.append(mkEl("span", "organism-hit-title", dm.icon + " " + m.name));
+        const dTxt = m.locDelta > 0 ? "+" + m.locDelta + "L" : m.locDelta + "L";
+        const badge = mkEl("span", "organism-mini-badge", dTxt);
+        badge.style.borderColor = col;
+        badge.style.color = col;
+        top.append(badge);
+        const subParts = [m.modulePath];
+        if ((m.addedFiles || []).length) subParts.push("+" + m.addedFiles.length + "f");
+        if ((m.modifiedFiles || []).length) subParts.push("~" + m.modifiedFiles.length + "f");
+        if ((m.removedFiles || []).length) subParts.push("\u2212" + m.removedFiles.length + "f");
+        btn.append(top, mkEl("div", "organism-hit-sub", subParts.join(" \xB7 ")));
+        list.append(btn);
+      });
+      sec.body.append(list);
+      inspectorBody.append(sec.details);
+    }
+    appendModuleDiffSection("Added Modules", diffIdx.addedModules, "added");
+    appendModuleDiffSection("Modified Modules", diffIdx.modifiedModules, "modified");
+    appendModuleDiffSection("Removed Modules", diffIdx.removedModules, "removed");
+    const chDiffs = diffIdx.changedChannels || [];
+    if (chDiffs.length) {
+      const cSec = mkSection("Channel Changes", chDiffs.length, chDiffs.length <= 12);
+      const cList = mkEl("div", "organism-card-list");
+      chDiffs.slice(0, 30).forEach(function(ch) {
+        const dm = M.DIFF_STATUS_META[ch.status] || M.DIFF_STATUS_META.modified;
+        const col = dark ? dm.colorDark : dm.colorLight;
+        const row = mkButton("", function() {
+          const vessel = (visibleModel && visibleModel.moduleVessels || []).find(function(v) {
+            return v.id === ch.vesselId;
+          });
+          if (vessel) selectAndInspect({ kind: "vessel", id: vessel.id, item: vessel }, { focusCamera: true });
+        }, "organism-hotspot-row");
+        row.style.borderLeftColor = col;
+        const top = mkEl("div", "organism-hit-top");
+        top.append(mkEl("span", "organism-hit-title", dm.icon + " " + ch.sourceName + " \u2192 " + ch.targetName));
+        const b = mkEl("span", "organism-mini-badge", dm.label);
+        b.style.borderColor = col;
+        b.style.color = col;
+        top.append(b);
+        const protoAfter = ch.protocolAfter ? M.protocolStyle(ch.protocolAfter, dark).label : "";
+        const protoBefore = ch.protocolBefore ? M.protocolStyle(ch.protocolBefore, dark).label : "";
+        const protoTxt = ch.status === "modified" && protoBefore && protoAfter && protoBefore !== protoAfter ? protoBefore + " \u2192 " + protoAfter : protoAfter || protoBefore || "channel";
+        row.append(top, mkEl("div", "organism-hit-sub", protoTxt));
+        cList.append(row);
+      });
+      cSec.body.append(cList);
+      inspectorBody.append(cSec.details);
+    }
+    const exDiffs = diffIdx.changedExchanges || [];
+    if (exDiffs.length) {
+      const eSec = mkSection("External I/O Changes", exDiffs.length, true);
+      const eList = mkEl("div", "organism-card-list");
+      exDiffs.forEach(function(ex) {
+        const dm = M.DIFF_STATUS_META[ex.status] || M.DIFF_STATUS_META.modified;
+        const col = dark ? dm.colorDark : dm.colorLight;
+        const row = mkEl("div", "organism-diff-card");
+        row.style.borderLeftColor = col;
+        const top = mkEl("div", "organism-hit-top");
+        top.append(mkEl("span", "organism-hit-title", dm.icon + " " + ex.peerName));
+        top.append(mkEl("span", "organism-mini-badge", dm.label));
+        row.append(top, mkEl("div", "organism-hit-sub", (ex.direction || "") + (ex.dataFormat ? " \xB7 " + ex.dataFormat : "")));
+        eList.append(row);
+      });
+      eSec.body.append(eList);
+      inspectorBody.append(eSec.details);
+    }
+    if (!diffIdx.addedModules.length && !diffIdx.modifiedModules.length && !diffIdx.removedModules.length && !chDiffs.length) {
+      inspectorBody.append(mkEl(
+        "p",
+        "arch-muted organism-tip",
+        "No production architectural differences between " + diff.baseLabel + " and " + diff.targetLabel + (diff.includeTestsAndDocs ? "." : ". Toggle Tests / Docs in the toolbar if you also want to compare test or documentation changes.")
+      ));
+    }
+    void snapId;
+  }
+  function renderRemovedModuleInspector(modDiff, diff) {
+    if (!modDiff) return;
+    const dark = isDark();
+    const colRem = dark ? M.DIFF_STATUS_META.removed.colorDark : M.DIFF_STATUS_META.removed.colorLight;
+    const baseSnapId = diff && diff.baseRevision ? "commit:" + diff.baseRevision : "";
+    const hero = mkEl("div", "organism-hero-card");
+    hero.style.borderLeftColor = colRem;
+    const head = mkEl("div", "organism-sel-head");
+    const pill = mkEl("span", "organism-kind-pill", "\u2212 Removed Module");
+    pill.style.borderColor = colRem;
+    pill.style.color = colRem;
+    head.append(pill);
+    if (diff && diff.baseLabel) head.append(mkEl("span", "organism-mini-badge", "Only in " + diff.baseLabel));
+    hero.append(head);
+    hero.append(mkEl("h4", "", modDiff.name || modDiff.moduleId));
+    hero.append(mkEl("div", "arch-path", modDiff.modulePath || ""));
+    inspectorBody.append(hero);
+    inspectorBody.append(kpiGrid([
+      { label: "Removed Files", value: String(modDiff.filesBefore || (modDiff.removedFiles || []).length), color: colRem },
+      { label: "Removed LOC", value: "\u2212" + M.formatCompactNumber(modDiff.locBefore || 0), color: colRem }
+    ]));
+    const remFiles = modDiff.removedFiles || [];
+    if (remFiles.length) {
+      const sec = mkSection("Files Removed Since " + (diff && diff.baseLabel || "Base"), remFiles.length, true);
+      const list = mkEl("div", "organism-card-list");
+      remFiles.forEach(function(fp) {
+        const row = mkButton("\u2212 " + fp, function() {
+          openSource(fp, 1, void 0, baseSnapId);
+        }, "organism-hotspot-row", "Open historical source from " + (diff && diff.baseLabel || "base commit"));
+        row.style.borderLeftColor = colRem;
+        list.append(row);
+      });
+      sec.body.append(list);
+      inspectorBody.append(sec.details);
+    }
+  }
   function mkInput(labelText, placeholder) {
     const wrap = mkEl("label", "organism-form-field");
     wrap.append(mkEl("span", "", labelText));
@@ -22028,6 +22711,44 @@ window.MVPanels = {
     }
     renderInspector();
   });
+  revisionSelect.addEventListener("change", function() {
+    const val = revisionSelect.value;
+    if (!val) return;
+    const st = currentState() || {};
+    const targetRef = val === "live" ? "live" : val.indexOf("ref:") === 0 ? val.slice(4) : val;
+    if (st.revisionDiff && selectedCompareBaseRef) {
+      A.post("organismCompareRevisions", {
+        baseRevision: selectedCompareBaseRef,
+        targetRevision: targetRef,
+        includeTestsAndDocs
+      });
+    } else if (targetRef === "live") {
+      A.post("organismBuild", { mode: "live", includeTestsAndDocs });
+    } else {
+      A.post("organismBuild", { mode: "commit", gitRevision: targetRef, includeTestsAndDocs });
+    }
+  });
+  compareRevSelect.addEventListener("change", function() {
+    const baseRef = compareRevSelect.value;
+    selectedCompareBaseRef = baseRef || "";
+    if (!baseRef) {
+      diffChangedOnly = false;
+      diffChangedOnlyBtn.classList.remove("on");
+      diffChangedOnlyBtn.setAttribute("aria-pressed", "false");
+      A.post("organismCompareRevisions", { includeTestsAndDocs });
+      return;
+    }
+    const st = currentState() || {};
+    const targetRef = isCurrentlyLive(st) ? "live" : st.activeGitRef || st.model && st.model.gitRevision || "live";
+    if (inspectorCollapsed) setInspectorCollapsed(false);
+    selection = null;
+    if (sceneApi) sceneApi.setSelection(null);
+    A.post("organismCompareRevisions", {
+      baseRevision: baseRef,
+      targetRevision: targetRef,
+      includeTestsAndDocs
+    });
+  });
   snapSelect.addEventListener("change", function() {
     const val = snapSelect.value;
     if (!val) return;
@@ -22076,6 +22797,10 @@ window.MVPanels = {
     activeFlowId = "all";
     lastVitalStep = null;
     renderedModelKey = "";
+    renderedDiffKey = "";
+    diffChangedOnly = false;
+    selectedCompareBaseRef = "";
+    diffBanner.hidden = true;
     restoredCameraSnapshotId = "";
     renderedTimelineKey = "";
     evaluatedPlayback = null;
@@ -22091,6 +22816,7 @@ window.MVPanels = {
       sceneApi.setSelection(null);
       if (sceneApi.setNeighborFocus) sceneApi.setNeighborFocus(null);
       if (sceneApi.setShellMode) sceneApi.setShellMode("shell", null, false);
+      if (sceneApi.setRevisionDiff) sceneApi.setRevisionDiff(null, false);
       sceneApi.setPlaybackState(null, null);
       sceneApi.setVitalFlow("all", null, vitalFlowPlaying);
     }

@@ -188,6 +188,8 @@ public struct OrganismBodyProfile: Codable, Equatable, Hashable, Sendable {
     public var protocolBreakdown: [OrganismProtocolShare]
     public var excludedFilesCount: Int
     public var excludedSummary: String
+    /// Records whether test/doc/config files were included when this snapshot was built (`nil` on legacy snapshots, DEC-020).
+    public var includesTestsAndDocs: Bool?
 
     public init(
         archetype: OrganismApplicationArchetype,
@@ -198,7 +200,8 @@ public struct OrganismBodyProfile: Codable, Equatable, Hashable, Sendable {
         systemBreakdown: [OrganismSystemShare],
         protocolBreakdown: [OrganismProtocolShare],
         excludedFilesCount: Int,
-        excludedSummary: String
+        excludedSummary: String,
+        includesTestsAndDocs: Bool? = nil
     ) {
         self.archetype = archetype
         self.archetypeLabel = archetypeLabel
@@ -209,6 +212,7 @@ public struct OrganismBodyProfile: Codable, Equatable, Hashable, Sendable {
         self.protocolBreakdown = protocolBreakdown
         self.excludedFilesCount = excludedFilesCount
         self.excludedSummary = excludedSummary
+        self.includesTestsAndDocs = includesTestsAndDocs
     }
 }
 

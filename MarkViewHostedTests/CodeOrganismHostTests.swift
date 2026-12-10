@@ -251,6 +251,15 @@ extension EditorHostTests {
             .organismCompare(recordingIdA: "a", recordingIdB: "b")
         )
         XCTAssertNil(XRayCommand.parse("organismCompare", payload: ["recordingIdA": "a"]))
+        XCTAssertEqual(
+            XRayCommand.parse("organismCompareRevisions", payload: ["baseRevision": "main", "targetRevision": "live", "includeTestsAndDocs": false]),
+            .organismCompareRevisions(baseRevision: "main", targetRevision: "live", includeTestsAndDocs: false)
+        )
+        XCTAssertEqual(
+            XRayCommand.parse("organismCompareRevisions", payload: [:]),
+            .organismCompareRevisions(baseRevision: nil, targetRevision: nil, includeTestsAndDocs: false)
+        )
+        XCTAssertNil(XRayCommand.parse("organismCompareRevisions", payload: ["baseRevision": "--evil"]))
 
         XCTAssertEqual(
             XRayCommand.parse("organismDeleteRecording", payload: ["recordingId": "rec-1"]),
@@ -326,8 +335,17 @@ extension EditorHostTests {
             ProjectPaths.canonical(repo.appendingPathComponent("internal/payment/handler.go")).path
         )
 
-        // 1. Explicit commit mode builds & persists committed snapshot at commit1
-        await store.build(mode: "commit", gitRevision: commit1, root: repo)?.value
+        // 1a. Commit mode defaults to production filtering (excludes tests/docs like notes/spec.custom) & runs full anatomy + branches (DEC-020)
+        await store.build(mode: "commit", gitRevision: commit1, includeTestsAndDocs: false, root: repo)?.value
+        XCTAssertNil(store.state.error)
+        XCTAssertFalse(store.state.liveMode)
+        let prodCommit1 = try XCTUnwrap(store.state.model)
+        XCTAssertFalse(prodCommit1.files.contains { $0.filePath == "notes/spec.custom" }, "Commit mode must exclude doc/notes files when includeTestsAndDocs is false")
+        XCTAssertNotNil(prodCommit1.anatomy?.security, "Commit mode must enrich full anatomy & security from real commit blobs")
+        XCTAssertFalse(store.state.branches.isEmpty, "Store must populate Git branches for revision & diff selectors")
+
+        // 1b. Explicit commit mode with includeTestsAndDocs: true includes unparsed fallback files and persists snapshot at commit1
+        await store.build(mode: "commit", gitRevision: commit1, includeTestsAndDocs: true, root: repo)?.value
 
         XCTAssertNil(store.state.error)
         XCTAssertFalse(store.state.liveMode)
@@ -355,7 +373,7 @@ extension EditorHostTests {
         let folderURL = repo.appendingPathComponent("internal", isDirectory: true)
         let folderHost = OrganismTestHost(project: folderURL, projectRoot: repo)
         let folderStore = CodeOrganismStore(host: folderHost)
-        await folderStore.build(mode: "commit", gitRevision: commit1, root: folderURL)?.value
+        await folderStore.build(mode: "commit", gitRevision: commit1, includeTestsAndDocs: true, root: folderURL)?.value
         let scopedModel = try XCTUnwrap(folderStore.state.model)
         let scopedLayout = try XCTUnwrap(folderStore.state.layout)
         XCTAssertEqual(folderStore.state.folderScope, "internal")
@@ -388,6 +406,18 @@ extension EditorHostTests {
         let historicalText = try String(contentsOf: historicalURL, encoding: .utf8)
         XCTAssertFalse(historicalText.contains("commit 2 version"), "Must open exact commit1 blob even after HEAD advanced")
         XCTAssertEqual(store.relativePath(for: historicalURL), "internal/adapter/gateway.go")
+
+        // 3b. Architectural revision diff: compare commit1 vs Live Local (DEC-020)
+        await store.compareRevisions(baseRevision: commit1, targetRevision: "live", includeTestsAndDocs: false, root: repo)?.value
+        XCTAssertNil(store.state.error)
+        let revDiff = try XCTUnwrap(store.state.revisionDiff)
+        XCTAssertEqual(revDiff.baseRevision, commit1)
+        XCTAssertEqual(revDiff.targetLabel, "Live Local")
+        XCTAssertEqual(revDiff.modifiedModuleCount, 1)
+        XCTAssertTrue(revDiff.modules.contains { $0.moduleId == "mod:internal/adapter" && $0.status == .modified })
+        // Clear revision comparison cleanly
+        await store.compareRevisions(baseRevision: nil, targetRevision: nil, includeTestsAndDocs: false, root: repo)?.value
+        XCTAssertNil(store.state.revisionDiff)
 
         // 4. Local-edits snapshot with an UNTRACKED file, two traces imported & compared, then working tree mutated/deleted (DEC-007, REQ-006)
         let untrackedPath = "internal/adapter/retry_helper.go"
@@ -693,6 +723,8 @@ extension EditorHostTests {
         if (backboneBtn) backboneBtn.click();
         const backboneAfterToggle = backboneBtn ? backboneBtn.getAttribute('aria-pressed') : null;
         const hasNavHud = !!(section && section.querySelector('.organism-nav-hud'));
+        const hasRevisionSelect = !!(section && section.querySelector('select[data-organism-control="revision-select"]'));
+        const hasCompareSelect = !!(section && section.querySelector('select[data-organism-control="compare-revision-select"]'));
         const hasSearchInput = !!(section && section.querySelector('.organism-search-input'));
         const inspectorHeading = (section && section.querySelector('.organism-inspector-head h4') || {}).textContent || '';
         const kpiTiles = section ? section.querySelectorAll('.organism-kpi-tile').length : 0;
@@ -726,6 +758,8 @@ extension EditorHostTests {
             atlasLabels,
             securityHeading,
             hasNavHud,
+            hasRevisionSelect,
+            hasCompareSelect,
             panAfterToggle,
             peelAfterToggle,
             insideAfterToggle,
@@ -771,6 +805,8 @@ extension EditorHostTests {
         XCTAssertEqual(report["securityHeading"] as? String, "Security & Trust Boundaries", "Security layer renders Security Inspector overview: \(jsonText)")
         XCTAssertFalse(atlasLabels.contains("Circulatory") || atlasLabels.contains("Lymphatic") || atlasLabels.contains("Nutrient") || atlasLabels.contains("Skeleton"), "Biological layer jargon removed: \(atlasLabels)")
         XCTAssertEqual(report["hasNavHud"] as? Bool, true, "Pan/orbit/zoom navigation HUD rendered: \(jsonText)")
+        XCTAssertEqual(report["hasRevisionSelect"] as? Bool, true, "Revision/branch selector rendered in primary toolbar: \(jsonText)")
+        XCTAssertEqual(report["hasCompareSelect"] as? Bool, true, "Compare vs branch/commit selector rendered in primary toolbar: \(jsonText)")
         XCTAssertEqual(report["panAfterToggle"] as? String, "true", "Move/Pan mode toggle updated aria-pressed: \(jsonText)")
         XCTAssertEqual(report["peelAfterToggle"] as? String, "true", "Peel shell mode toggle updated aria-pressed: \(jsonText)")
         XCTAssertEqual(report["insideAfterToggle"] as? String, "true", "Inside Only mode toggle updated aria-pressed: \(jsonText)")
