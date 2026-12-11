@@ -192,7 +192,7 @@ public enum OrganismSecurityAnalyzer {
 
             for file in sortedFiles {
                 guard let text = files[file.filePath], !text.isEmpty,
-                      rule.patterns.contains(where: { text.contains($0) }) else { continue }
+                      OrganismTextScan.containsAny(text, rule.patterns) else { continue }
                 let lines = RevisionFileContent.normalizedLines(text)
                 var fileMatched = false
                 for (idx, rawLine) in lines.enumerated() {
@@ -201,8 +201,8 @@ public enum OrganismSecurityAnalyzer {
                         || trimmed.hasPrefix("/*") || trimmed.hasPrefix("*") {
                         continue
                     }
-                    if rule.exclude.contains(where: { trimmed.contains($0) }) { continue }
-                    guard rule.patterns.contains(where: { trimmed.contains($0) }) else { continue }
+                    if OrganismTextScan.containsAny(trimmed, rule.exclude) { continue }
+                    guard OrganismTextScan.containsAny(trimmed, rule.patterns) else { continue }
                     fileMatched = true
                     let lineKey = "\(file.filePath):\(idx + 1)"
                     if evidence.count < 6 && seenLines.insert(lineKey).inserted {

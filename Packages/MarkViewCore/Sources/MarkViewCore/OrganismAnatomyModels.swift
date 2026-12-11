@@ -1,6 +1,7 @@
 // MARK: - Living Biological Anatomy Models (DEC-013, DEC-014)
 
-/// Physiological organ system classifying a production module's role in the living organism.
+/// Physiological system a module belongs to: what the module is for. A system cuts across organs
+/// (`OrganismOrganGroup`): one organ usually holds modules of several systems.
 public enum OrganismPhysiologicalSystem: String, Codable, Equatable, Hashable, Sendable, CaseIterable {
     case sensory
     case nervous
@@ -8,6 +9,12 @@ public enum OrganismPhysiologicalSystem: String, Codable, Equatable, Hashable, S
     case digestive
     case skeletal
     case muscular
+    /// Security: authentication, authorization, secrets, guards.
+    case immune
+    /// Types and contracts: shared types, schemas, generated protocol code.
+    case connective
+    /// Adapters and external I/O: clients of systems outside the repository.
+    case respiratory
 
     /// Human-readable software-architecture display label for this layer (DEC-016).
     public var displayName: String {
@@ -18,6 +25,9 @@ public enum OrganismPhysiologicalSystem: String, Codable, Equatable, Hashable, S
         case .digestive: return "Data"
         case .skeletal: return "Foundation"
         case .muscular: return "Runtime"
+        case .immune: return "Security"
+        case .connective: return "Types & Contracts"
+        case .respiratory: return "Adapters & External I/O"
         }
     }
 
@@ -30,6 +40,9 @@ public enum OrganismPhysiologicalSystem: String, Codable, Equatable, Hashable, S
         case .digestive: return "visceral"
         case .skeletal: return "cartilage"
         case .muscular: return "striated"
+        case .immune: return "cartilage"
+        case .connective: return "cartilage"
+        case .respiratory: return "dermal"
         }
     }
 }
@@ -42,6 +55,8 @@ public enum OrganismTransportProtocol: String, Codable, Equatable, Hashable, Sen
     case grpc
     case ipcQueue
     case storage
+    /// Publish/subscribe over a message bus (NATS, Kafka, RabbitMQ, ...).
+    case messageBus
 
     /// Human-readable display label for the transport protocol.
     public var displayName: String {
@@ -52,6 +67,7 @@ public enum OrganismTransportProtocol: String, Codable, Equatable, Hashable, Sen
         case .grpc: return "gRPC"
         case .ipcQueue: return "IPC/Queue"
         case .storage: return "Storage"
+        case .messageBus: return "Events"
         }
     }
 }
@@ -228,6 +244,8 @@ public struct OrganismOrganAnatomy: Codable, Equatable, Hashable, Sendable {
     public var cellMembraneStyle: String
     public var complexityWeight: Double
     public var pulseRateHz: Double
+    /// The organ (`OrganismOrganGroup.id`) this module is a part of.
+    public var groupId: String?
 
     public init(
         moduleId: String,
@@ -237,7 +255,8 @@ public struct OrganismOrganAnatomy: Codable, Equatable, Hashable, Sendable {
         dominantProtocols: [OrganismTransportProtocol],
         cellMembraneStyle: String,
         complexityWeight: Double,
-        pulseRateHz: Double
+        pulseRateHz: Double,
+        groupId: String? = nil
     ) {
         self.moduleId = moduleId
         self.system = system
@@ -247,6 +266,38 @@ public struct OrganismOrganAnatomy: Codable, Equatable, Hashable, Sendable {
         self.cellMembraneStyle = cellMembraneStyle
         self.complexityWeight = complexityWeight
         self.pulseRateHz = pulseRateHz
+        self.groupId = groupId
+    }
+}
+
+/// An organ: the modules of one component (a service, an application, a package family). Its parts stay
+/// together in space whatever system each of them belongs to.
+public struct OrganismOrganGroup: Codable, Equatable, Hashable, Sendable {
+    public var id: String
+    public var name: String
+    /// Repository folder the organ covers; several folders when layers of one feature were joined.
+    public var paths: [String]
+    public var moduleIds: [String]
+    public var loc: Int
+    public var center: OrganismVec3
+    public var radius: Double
+
+    public init(
+        id: String,
+        name: String,
+        paths: [String],
+        moduleIds: [String],
+        loc: Int,
+        center: OrganismVec3 = .zero,
+        radius: Double = 0
+    ) {
+        self.id = id
+        self.name = name
+        self.paths = paths
+        self.moduleIds = moduleIds
+        self.loc = loc
+        self.center = center
+        self.radius = radius
     }
 }
 
@@ -565,6 +616,8 @@ public struct OrganismAnatomy: Codable, Equatable, Sendable {
     public var bodyBounds: OrganismBodyEnvelope
     public var externalExchanges: [OrganismExternalExchange]
     public var security: OrganismSecurityPosture?
+    public var organGroups: [OrganismOrganGroup]?
+    public var messageBuses: [OrganismMessageBus]?
 
     public init(
         profile: OrganismBodyProfile,
@@ -574,7 +627,9 @@ public struct OrganismAnatomy: Codable, Equatable, Sendable {
         spineAxis: [OrganismVec3],
         bodyBounds: OrganismBodyEnvelope,
         externalExchanges: [OrganismExternalExchange] = [],
-        security: OrganismSecurityPosture? = nil
+        security: OrganismSecurityPosture? = nil,
+        organGroups: [OrganismOrganGroup]? = nil,
+        messageBuses: [OrganismMessageBus]? = nil
     ) {
         self.profile = profile
         self.organs = organs
@@ -584,5 +639,7 @@ public struct OrganismAnatomy: Codable, Equatable, Sendable {
         self.bodyBounds = bodyBounds
         self.externalExchanges = externalExchanges
         self.security = security
+        self.organGroups = organGroups
+        self.messageBuses = messageBuses
     }
 }

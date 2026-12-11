@@ -1,0 +1,183 @@
+import Foundation
+
+/// Groups modules into organs: the folders of one component (a service, an application, a package family).
+/// An organ keeps its modules together in space whatever system each of them belongs to.
+public enum OrganismOrganGrouping {
+
+    /// Folders whose every sub-folder is a component of its own: one service, one application, one command.
+    private static let componentContainers: Set<String> = [
+        "services", "service", "apps", "applications", "cmd", "plugins", "crates", "microservices", "lambdas",
+        "functions", "projects",
+    ]
+
+    private struct Draft {
+        var prefix: [String]
+        var modules: [OrganismModule]
+    }
+
+    private struct Organ {
+        /// The folders of the organ: one, or one per layer when a feature lives in several layer folders.
+        var prefixes: [[String]]
+        var modules: [OrganismModule]
+    }
+
+    /// Returns the organs of `modules`, ordered by id. Every module belongs to exactly one organ.
+    ///
+    /// A folder is one organ while it is small. A larger folder is divided along its sub-folders: a sub-folder with
+    /// several modules becomes an organ (and is divided again when it is large), and the single modules left over
+    /// stay together as the organ of the folder itself. Under a folder of components every sub-folder is an organ.
+    /// When sub-folders are layers that repeat the same feature names (`Models/X` and `Views/X`), the feature is
+    /// the organ.
+    public static func group(modules: [OrganismModule]) -> [OrganismOrganGroup] {
+        guard !modules.isEmpty else { return [] }
+        let maxSize = max(6, Int((Double(modules.count) * 0.12).rounded(.up)))
+
+        func segments(_ module: OrganismModule) -> [String] {
+            module.modulePath == "." || module.modulePath.isEmpty
+                ? []
+                : module.modulePath.split(separator: "/").map(String.init)
+        }
+
+        var organs: [Organ] = []
+        var pending: [Draft] = [Draft(prefix: [], modules: modules)]
+
+        while let draft = pending.popLast() {
+            let depth = draft.prefix.count
+            var direct: [OrganismModule] = []
+            var children: [String: [OrganismModule]] = [:]
+            for module in draft.modules {
+                let segs = segments(module)
+                if segs.count > depth { children[segs[depth], default: []].append(module) } else { direct.append(module) }
+            }
+            // A folder with a single sub-folder and nothing of its own is a path, not an organ: follow it.
+            if direct.isEmpty, children.count == 1, let only = children.first, depth < 12 {
+                pending.append(Draft(prefix: draft.prefix + [only.key], modules: only.value))
+                continue
+            }
+            let holdsComponents = componentContainers.contains((draft.prefix.last ?? "").lowercased())
+            let mustDivide = !children.isEmpty && depth < 12
+                && (draft.prefix.isEmpty || holdsComponents || draft.modules.count > maxSize)
+            guard mustDivide else {
+                organs.append(Organ(prefixes: [draft.prefix], modules: draft.modules))
+                continue
+            }
+
+            var rest = direct
+            var remaining = children
+
+            // Layer folders that repeat each other's sub-folder names: one organ per repeated name.
+            let layers = mirroredLayers(children: children, depth: depth, segments: segments)
+            if layers.count >= 2 {
+                var byFeature: [String: [(layer: String, module: OrganismModule)]] = [:]
+                for layer in layers {
+                    for module in children[layer] ?? [] {
+                        let segs = segments(module)
+                        if segs.count > depth + 1 {
+                            byFeature[segs[depth + 1], default: []].append((layer, module))
+                        } else {
+                            rest.append(module)
+                        }
+                    }
+                    remaining[layer] = nil
+                }
+                for feature in byFeature.keys.sorted() {
+                    let members = byFeature[feature] ?? []
+                    guard members.count >= 2 else {
+                        rest.append(contentsOf: members.map(\.module))
+                        continue
+                    }
+                    let usedLayers = Set(members.map(\.layer)).sorted()
+                    organs.append(Organ(
+                        prefixes: usedLayers.map { draft.prefix + [$0, feature] },
+                        modules: members.map(\.module)
+                    ))
+                }
+            }
+
+            for key in remaining.keys.sorted() {
+                let members = remaining[key] ?? []
+                if holdsComponents || members.count >= 2 {
+                    pending.append(Draft(prefix: draft.prefix + [key], modules: members))
+                } else {
+                    rest.append(contentsOf: members)
+                }
+            }
+            if !rest.isEmpty { organs.append(Organ(prefixes: [draft.prefix], modules: rest)) }
+        }
+
+        // Name each organ by its folder; add the parent folder when two organs share a name.
+        func leafName(_ organ: Organ) -> String { organ.prefixes.first?.last ?? "root" }
+        var nameCount: [String: Int] = [:]
+        for organ in organs { nameCount[leafName(organ).lowercased(), default: 0] += 1 }
+
+        var groups: [OrganismOrganGroup] = []
+        for organ in organs {
+            let prefix = organ.prefixes.first ?? []
+            var name = leafName(organ)
+            if (nameCount[name.lowercased()] ?? 0) > 1, prefix.count >= 2 {
+                name = "\(prefix[prefix.count - 2])/\(name)"
+            }
+            let paths = organ.prefixes.map { $0.isEmpty ? "." : $0.joined(separator: "/") }
+            groups.append(OrganismOrganGroup(
+                id: "organ:\(paths.joined(separator: "+"))",
+                name: name,
+                paths: paths,
+                moduleIds: organ.modules.map(\.id).sorted(),
+                loc: organ.modules.reduce(0) { $0 + $1.loc }
+            ))
+        }
+        return groups.sorted { $0.id < $1.id }
+    }
+
+    /// The sub-folders of one folder that are layers of the same features: each shares at least three sub-folder
+    /// names, and at least half of its own, with another.
+    private static func mirroredLayers(
+        children: [String: [OrganismModule]],
+        depth: Int,
+        segments: (OrganismModule) -> [String]
+    ) -> [String] {
+        var names: [String: Set<String>] = [:]
+        for (key, members) in children {
+            for module in members {
+                let segs = segments(module)
+                if segs.count > depth + 1 { names[key, default: []].insert(segs[depth + 1]) }
+            }
+        }
+        let keys = names.keys.sorted()
+        var layers = Set<String>()
+        for (i, a) in keys.enumerated() {
+            for b in keys[(i + 1)...] {
+                guard let left = names[a], let right = names[b] else { continue }
+                let common = left.intersection(right).count
+                if common >= 3 && Double(common) >= Double(min(left.count, right.count)) * 0.5 {
+                    layers.insert(a)
+                    layers.insert(b)
+                }
+            }
+        }
+        return layers.sorted()
+    }
+
+    /// Sets each organ's `center` and `radius` to the sphere that holds its modules at `modulePositions`.
+    public static func measure(
+        _ groups: [OrganismOrganGroup],
+        modulePositions: [String: OrganismNodePlacement]
+    ) -> [OrganismOrganGroup] {
+        groups.map { group in
+            var measured = group
+            let placements = group.moduleIds.compactMap { modulePositions[$0] }
+            guard !placements.isEmpty else { return measured }
+            var sum = OrganismVec3.zero
+            var weight = 0.0
+            for placement in placements {
+                let w = max(0.1, placement.radius * placement.radius * placement.radius)
+                sum = sum + placement.position * w
+                weight += w
+            }
+            let center = sum * (1.0 / weight)
+            measured.center = center
+            measured.radius = placements.map { $0.position.distance(to: center) + $0.radius }.max() ?? 0
+            return measured
+        }
+    }
+}

@@ -689,6 +689,7 @@
         let disposed = false;
         /** @type {Array<{ x: number, y: number, r: number, hit: any }>} */ let hitTargets = [];
         /** @type {{ kind: string, id: string }|null} */ let neighborFocus = null;
+        /** @type {any} */ let focusSet = null;
         let panX = 0;
         let panY = 0;
         let zoom = 1;
@@ -737,7 +738,8 @@
                 };
             };
 
-            const baseVis = M.evaluateLayerVisibility(model, activeLayer);
+            const layerOnly = M.evaluateLayerVisibility(model, activeLayer);
+            const baseVis = focusSet ? M.evaluateFocusVisibility(model, layerOnly, focusSet) : layerOnly;
             const isoVis = M.evaluateNeighborIsolation(model, neighborFocus);
             const layerVis = M.combineVisibility(baseVis, isoVis);
             const anatomy = model.anatomy || null;
@@ -1016,6 +1018,11 @@
             setLabelsVisible: function (vis) { labelsVisible = Boolean(vis); draw(); },
             setAtlasLayer: function (layer) { activeLayer = layer || 'all'; draw(); },
             setNeighborFocus: function (focusSpec) { neighborFocus = focusSpec || null; draw(); },
+            setFocus: function (/** @type {any} */ focus) { focusSet = focus || null; draw(); },
+            setLit: function () {},
+            setActiveMarks: function () {},
+            setRegionsVisible: function () {},
+            focusMessageBus: function () {},
             setShellMode: function () { draw(); },
             setShowStaticImports: function () { draw(); },
             setShowBackbone: function () { draw(); },
@@ -1163,10 +1170,12 @@
         const insideShellGroup = new THREE.Group();
         const packetGroup = new THREE.Group();
         const overlayGroup = new THREE.Group();
+        const busGroup = new THREE.Group();
+        const regionGroup = new THREE.Group();
         securityGroup.visible = false;
         diffGhostGroup.visible = false;
         insideShellGroup.visible = false;
-        worldGroup.add(bodyGroup, vesselGroup, externalGroup, fileVesselGroup, organGroup, securityGroup, diffGhostGroup, insideShellGroup, packetGroup, overlayGroup);
+        worldGroup.add(bodyGroup, regionGroup, vesselGroup, externalGroup, busGroup, fileVesselGroup, organGroup, securityGroup, diffGhostGroup, insideShellGroup, packetGroup, overlayGroup);
         scene.add(worldGroup);
 
         // Shared organic & protocol templates for instanced layers (zero per-frame geometry allocation!)
@@ -1360,10 +1369,25 @@
         let showBackbone = true;
         /** @type {Array<{ text: string, pos: { x: number, y: number, z: number }, color: string, isMidpoint?: boolean }>} */
         let activeChannelFloatingLabels = [];
+        /** The focus set: when present, everything outside it is hidden (Active only, search, signal). */
+        /** @type {any} */ let focusSet = null;
+        let focusVersion = 0;
+        /** What the signal reached in its newest step: drawn lit. */
+        /** @type {{ moduleIds: Set<string>, fileIds: Set<string>, functionIds: Set<string>, vesselIds: Set<string>, busSpokes: Set<string> }|null} */
+        let litState = null;
+        /** Keys (`kind` + U+0001 + `id`) of the elements a person marked Active. */
+        /** @type {Set<string>} */ let activeMarks = new Set();
+        /** @type {Map<string, { bus: any, pos: { x: number, y: number, z: number }, radius: number, hub: any, ring: any, spokes: Map<string, any> }>} */
+        const busObjects = new Map();
+        /** @type {any[]} */ const busPickables = [];
+        /** Faint hulls that hold the modules of one organ (or one cluster of another arrangement) together. */
+        /** @type {Array<{ region: any, mesh: any }>} */ const regionHulls = [];
+        let regionsVisible = true;
         /** @type {any} */ let baseLayerVisibility = M.evaluateLayerVisibility(null, 'all');
         /** @type {any} */ let layerVisibility = baseLayerVisibility;
         function recomputeVisibility() {
-            baseLayerVisibility = M.evaluateLayerVisibility(model, activeLayer);
+            const layerOnly = M.evaluateLayerVisibility(model, activeLayer);
+            baseLayerVisibility = focusSet ? M.evaluateFocusVisibility(model, layerOnly, focusSet) : layerOnly;
             const isoVis = M.evaluateNeighborIsolation(model, neighborFocus);
             layerVisibility = M.combineVisibility(baseLayerVisibility, isoVis);
         }
@@ -1474,6 +1498,7 @@
         function applyTheme() {
             const dark = isDarkTheme();
             scene.fog = new THREE.FogExp2(dark ? 0x050e17 : 0xe9f2f5, dark ? 0.0032 : 0.0022);
+            applyFogForBody();
             hemiLight.color.setHex(dark ? 0xc2f6f0 : 0xffffff);
             hemiLight.groundColor.setHex(dark ? 0x0c2233 : 0xb5d1db);
             hemiLight.intensity = dark ? 1.18 : 1.38;
@@ -1592,7 +1617,8 @@
                 dermisMat.uniforms.uOpacity.value = layerVisibility.dermisEmphasis;
             }
             const spineAllowedByFilter = !layerFiltered || (baseLayerVisibility.spineEmphasis > 0.05);
-            const spineVis = showBackbone && spineAllowedByFilter;
+            const hasBody = !(model && model.anatomy && model.anatomy.noBody);
+            const spineVis = showBackbone && spineAllowedByFilter && hasBody;
             const spineOp = isSelBackbone ? 1.0 : layerVisibility.spineEmphasis;
             if (spineMat) {
                 spineMat.uniforms.uOpacity.value = spineOp;
@@ -1648,6 +1674,7 @@
                 } else if (touchesSel && fileVesselObjects.size > 0) {
                     baseOp = entry.isStaticImport ? 0.16 : 0.24;
                 }
+                if (litState && litState.vesselIds.has(entry.vessel.id)) baseOp = 0.98;
                 const finalOp = Math.max(0.06, baseOp * emph);
                 entry.obj.material.opacity = finalOp;
                 entry.extraObjs.forEach(function (exObj) {
@@ -1695,6 +1722,7 @@
                 });
             });
 
+            syncMessageBusVisibility();
             syncFilteredInstancedDecorations();
             valveMaterial.opacity = 0.72;
             ciliaMaterial.opacity = 0.78;
@@ -1789,10 +1817,13 @@
 
             bodyGroup.visible = !activeInside;
             if (dermisMesh) {
-                dermisMesh.visible = !activeInside && !isPeel && !layerFiltered && !(revisionDiff && diffChangedOnly);
+                dermisMesh.visible = !activeInside && !isPeel && !layerFiltered && !(revisionDiff && diffChangedOnly) &&
+                    !(model && model.anatomy && model.anatomy.noBody);
             }
             vesselGroup.visible = !activeInside;
             externalGroup.visible = !activeInside;
+            busGroup.visible = !activeInside;
+            regionGroup.visible = !activeInside;
             packetGroup.visible = !activeInside;
             ciliaInstanced.visible = !activeInside && !(revisionDiff && diffChangedOnly);
             valveInstanced.visible = !activeInside && !(revisionDiff && diffChangedOnly);
@@ -1820,6 +1851,8 @@
                     entry.mesh.scale.setScalar(entry.tf.radius);
                 }
             });
+
+            syncRegionHullVisibility();
 
             // DEC-020: Show translucent crimson ghost silhouettes for removed modules at System level during revision comparison
             diffGhostGroup.visible = !activeInside && Boolean(revisionDiff && diffGhostObjects.size);
@@ -2164,6 +2197,152 @@
             });
         }
 
+        let bodyExtent = 60;
+        function applyFogForBody() {
+            if (!scene.fog) return;
+            const dark = isDarkTheme();
+            scene.fog.density = (dark ? 0.0032 : 0.0022) * Math.min(1, 90 / Math.max(1, bodyExtent));
+        }
+
+        /**
+         * A message bus is one hub with a spoke to every module that publishes to it or subscribes from it.
+         * @param {boolean} dark
+         */
+        function buildMessageBuses(dark) {
+            clearGroup(busGroup, false);
+            busObjects.clear();
+            busPickables.length = 0;
+            const buses = (model && model.anatomy && model.anatomy.messageBuses) || [];
+            if (!buses.length) return;
+            const ps = M.protocolStyle('messageBus', dark);
+            buses.forEach(function (/** @type {any} */ bus) {
+                const pos = {
+                    x: Number(bus.position && bus.position.x) || 0,
+                    y: Number(bus.position && bus.position.y) || 0,
+                    z: Number(bus.position && bus.position.z) || 0
+                };
+                const radius = M.busRadius((bus.subjects || []).length);
+                const hub = new THREE.Mesh(
+                    new THREE.IcosahedronGeometry(radius * 0.62, 1),
+                    new THREE.MeshPhongMaterial({ color: ps.color, emissive: ps.emissive, shininess: 90, transparent: true, opacity: 0.92, flatShading: true })
+                );
+                hub.position.set(pos.x, pos.y, pos.z);
+                hub.renderOrder = 4;
+                hub.userData = { hitKind: 'messageBus', id: bus.id, item: bus };
+                busGroup.add(hub);
+                busPickables.push(hub);
+
+                const ring = new THREE.Mesh(
+                    new THREE.TorusGeometry(radius, 0.11, 8, 40),
+                    new THREE.MeshBasicMaterial({ color: ps.color, transparent: true, opacity: 0.7 })
+                );
+                ring.position.set(pos.x, pos.y, pos.z);
+                ring.renderOrder = 4;
+                ring.userData = hub.userData;
+                busGroup.add(ring);
+                busPickables.push(ring);
+
+                /** @type {Map<string, any>} */ const spokes = new Map();
+                M.busMembers(bus).forEach(function (/** @type {any} */ member) {
+                    const organ = organMeshes.get(member.moduleId);
+                    if (!organ) return;
+                    const target = organ.tf.position;
+                    const from = new THREE.Vector3(pos.x, pos.y, pos.z);
+                    const to = new THREE.Vector3(target.x, target.y, target.z);
+                    const dir = to.clone().sub(from);
+                    const len = dir.length();
+                    if (len < 1e-3) return;
+                    dir.multiplyScalar(1 / len);
+                    const start = from.clone().addScaledVector(dir, Math.min(radius * 0.62, len * 0.4));
+                    const end = to.clone().addScaledVector(dir, -Math.min(organ.tf.radius, len * 0.4));
+                    const curve = new THREE.LineCurve3(start, end);
+                    const spoke = new THREE.Mesh(
+                        new THREE.TubeGeometry(curve, 1, 0.07 + Math.min(0.09, (member.publishes + member.subscribes) * 0.008), 6, false),
+                        new THREE.MeshBasicMaterial({ color: ps.color, transparent: true, opacity: 0.42, depthWrite: false })
+                    );
+                    spoke.renderOrder = 2;
+                    busGroup.add(spoke);
+                    spokes.set(member.moduleId, spoke);
+                });
+                busObjects.set(bus.id, { bus: bus, pos: pos, radius: radius, hub: hub, ring: ring, spokes: spokes });
+            });
+        }
+
+        /** @param {boolean} dark */
+        function buildRegionHulls(dark) {
+            clearGroup(regionGroup, false);
+            regionHulls.length = 0;
+            const regions = (model && model.anatomy && model.anatomy.regions) || [];
+            regions.forEach(function (/** @type {any} */ region) {
+                if (region.isRing || region.kind === 'linked' || (region.moduleIds || []).length < 2) return;
+                const radius = Number(region.radius) || 0;
+                if (radius <= 0) return;
+                const mesh = new THREE.Mesh(
+                    new THREE.SphereGeometry(1, 28, 18),
+                    new THREE.MeshBasicMaterial({
+                        color: dark ? region.colorDark : region.colorLight,
+                        transparent: true,
+                        opacity: region.kind === 'system' ? 0.07 : 0.045,
+                        depthWrite: false,
+                        side: THREE.BackSide
+                    })
+                );
+                const c = region.center || { x: 0, y: 0, z: 0 };
+                mesh.position.set(c.x, c.y, c.z);
+                mesh.scale.setScalar(radius + 1.6);
+                mesh.renderOrder = 0;
+                regionGroup.add(mesh);
+                regionHulls.push({ region: region, mesh: mesh });
+            });
+        }
+
+        /** A hull stays while at least two of its modules are visible. */
+        function syncRegionHullVisibility() {
+            regionHulls.forEach(function (hull) {
+                let visibleMembers = 0;
+                const ids = hull.region.moduleIds || [];
+                for (let i = 0; i < ids.length && visibleMembers < 2; i++) {
+                    const entry = organMeshes.get(ids[i]);
+                    if (entry && entry.mesh.visible) visibleMembers += 1;
+                }
+                hull.mesh.visible = regionsVisible && visibleMembers >= 2;
+            });
+        }
+
+        /** Show each bus and its spokes for what is visible now; a lit spoke carries the newest signal step. */
+        function syncMessageBusVisibility() {
+            if (!busObjects.size) return;
+            const layerFiltered = Boolean(baseLayerVisibility && baseLayerVisibility.layerFiltered);
+            const transportOn = !baseLayerVisibility || !baseLayerVisibility.enabledLayers ||
+                baseLayerVisibility.enabledLayers.indexOf('transport') >= 0;
+            const selBusId = selection && selection.kind === 'messageBus' ? selection.id
+                : (selection && selection.kind === 'messageSubject' && selection.item ? selection.item.busId : null);
+            /** @type {Set<string>|null} */ let subjectModules = null;
+            if (selection && selection.kind === 'messageSubject' && selection.item && selection.item.subject) {
+                subjectModules = new Set();
+                (selection.item.subject.publishers || []).concat(selection.item.subject.subscribers || []).forEach(function (/** @type {any} */ ep) {
+                    /** @type {Set<string>} */ (subjectModules).add(ep.moduleId);
+                });
+            }
+            busObjects.forEach(function (entry, busId) {
+                const isSel = selBusId === busId;
+                const vis = isSel || (focusSet ? focusSet.busIds.has(busId) : transportOn);
+                entry.hub.visible = vis;
+                entry.ring.visible = vis;
+                entry.hub.material.opacity = isSel ? 1.0 : 0.92;
+                entry.spokes.forEach(function (spoke, modId) {
+                    const modOn = !layerFiltered || Boolean(baseLayerVisibility.moduleActive[modId]);
+                    const allowed = !focusSet || !focusSet.busSpokes || focusSet.busSpokes.has(busId + '|' + modId);
+                    spoke.visible = vis && modOn && allowed;
+                    const lit = Boolean(litState && litState.busSpokes.has(busId + '|' + modId));
+                    let op = isSel ? 0.78 : 0.42;
+                    if (subjectModules) op = subjectModules.has(modId) ? 0.96 : 0.06;
+                    if (lit) op = 1.0;
+                    spoke.material.opacity = op;
+                });
+            });
+        }
+
         function rebuildOrganismMeshes() {
             clearGroup(bodyGroup, false);
             clearGroup(organGroup, false);
@@ -2426,6 +2605,13 @@
 
             // 4. External Environment World Nodes (outside the body dermis!)
             buildExternalExchanges(dark, bodyBounds, portEntries);
+            buildMessageBuses(dark);
+            buildRegionHulls(dark);
+
+            // A larger body needs a longer reach and thinner fog, or its far side fades out.
+            bodyExtent = Math.max(bodyBounds.radii.x, bodyBounds.radii.y, bodyBounds.radii.z);
+            controls.maxDistance = Math.max(680, bodyExtent * 5.5);
+            applyFogForBody();
 
             // 5. Security Boundary Shields & Guarded Module Halos (DEC-019)
             buildSecurityShields(dark);
@@ -3030,7 +3216,7 @@
 
             const sig = shellMode + '|' + drillLevel + '|' + (insideModuleId || '') + '|' + (insideFileId || '') + '|' + (insideFunctionId || '') + '|' +
                 (showSoloShell ? '1' : '0') + '|' + (diffChangedOnly ? '1' : '0') + '|' + Boolean(revisionDiff) + '|' +
-                selModId + '|' + String(baseLayerVisibility && baseLayerVisibility.activeLayer || 'all') + '|' +
+                selModId + '|' + String(baseLayerVisibility && baseLayerVisibility.activeLayer || 'all') + '|' + focusVersion + '|' +
                 lod.showFileIds.size + '|' + lod.showFunctionIds.size + '|' + lod.showFileDepIds.size + '|' +
                 Array.from(lod.showFileIds).slice(0, 8).join(',');
             if (!force && sig === lastLodSignature) return;
@@ -3051,6 +3237,7 @@
                 const modFiles = idx.filesByModule.get(insideModuleId) || [];
                 for (let fi = 0; fi < modFiles.length && nextFiles.length < MAX_FILES; fi++) {
                     const f = modFiles[fi];
+                    if (focusSet && !M.focusAllowsFile(focusSet, f)) continue;
                     if (revisionDiff && diffChangedOnly) {
                         const fd = revisionDiffIdx.byFileId.get(f.id) || revisionDiffIdx.byFilePath.get(f.filePath);
                         if (!fd || fd.status === 'unchanged') continue;
@@ -3076,7 +3263,10 @@
                 }
                 (model.files || []).forEach(function (file) {
                     const forcedByPeel = peelModuleIds.has(file.moduleId);
-                    if ((lod.showFileIds.has(file.id) || forcedByPeel) && nextFiles.length < MAX_FILES) {
+                    // A file the focus set names is shown inside its shell at any distance.
+                    const forcedByFocus = Boolean(focusSet && focusSet.fileIds.has(file.id));
+                    if ((lod.showFileIds.has(file.id) || forcedByPeel || forcedByFocus) && nextFiles.length < MAX_FILES) {
+                        if (focusSet && !M.focusAllowsFile(focusSet, file)) return;
                         if (revisionDiff && diffChangedOnly) {
                             const fd = revisionDiffIdx.byFileId.get(file.id) || revisionDiffIdx.byFilePath.get(file.filePath);
                             if (!fd || fd.status === 'unchanged') return;
@@ -3154,6 +3344,7 @@
                 const fileFns = idx.functionsByFile.get(insideFileId) || [];
                 for (let fni = 0; fni < fileFns.length && nextFns.length < MAX_FUNCTIONS; fni++) {
                     const fn = fileFns[fni];
+                    if (focusSet && fn.id !== insideFunctionId && !M.focusAllowsFunction(focusSet, fn)) continue;
                     if (revisionDiff && diffChangedOnly) {
                         const fnDiff = revisionDiffIdx.byFunctionId.get(fn.id);
                         if (fnDiff && fnDiff.status === 'unchanged' && fn.id !== insideFunctionId) continue;
@@ -3168,6 +3359,7 @@
                 for (let fni = 0; fni < modFns.length && nextFns.length < MAX_FUNCTIONS; fni++) {
                     const fn = modFns[fni];
                     if (!visibleFileIds.has(fn.fileId)) continue;
+                    if (focusSet && !M.focusAllowsFunction(focusSet, fn)) continue;
                     if (revisionDiff && diffChangedOnly) {
                         const fnDiff = revisionDiffIdx.byFunctionId.get(fn.id);
                         if (fnDiff && fnDiff.status === 'unchanged') continue;
@@ -3177,7 +3369,9 @@
             } else {
                 (model.functions || []).forEach(function (fn) {
                     const forcedByPeel = isPeel && selModId && fn.moduleId === selModId;
-                    if ((lod.showFunctionIds.has(fn.id) || forcedByPeel) && nextFns.length < MAX_FUNCTIONS) {
+                    const forcedByFocus = Boolean(focusSet && focusSet.functionIds.has(fn.id));
+                    if ((lod.showFunctionIds.has(fn.id) || forcedByPeel || forcedByFocus) && nextFns.length < MAX_FUNCTIONS) {
+                        if (focusSet && !M.focusAllowsFunction(focusSet, fn)) return;
                         if (revisionDiff && diffChangedOnly) {
                             const fnDiff = revisionDiffIdx.byFunctionId.get(fn.id);
                             if (fnDiff && fnDiff.status === 'unchanged') return;
@@ -3832,12 +4026,16 @@
                     excite = vital.activeOrganExcitation[modId] || 0;
                     exciteCol = entry.basePal ? entry.basePal.rim : (dark ? '#56fff0' : '#0b9b8a');
                 }
+                if (litState && litState.moduleIds.has(modId)) {
+                    excite = Math.max(excite, reduced ? 0.8 : 0.62 + 0.3 * Math.sin(elapsedSec * 5.2));
+                    exciteCol = dark ? '#fff3a3' : '#b45309';
+                }
                 u.uExcite.value += (excite - u.uExcite.value) * Math.min(1, dtSec * 12);
                 u.uWait.value += (wait - u.uWait.value) * Math.min(1, dtSec * 10);
                 u.uExciteColor.value.set(exciteCol);
 
                 const outsideFlow = singleFlowActive && vital && vital.involvedModuleIds && !vital.involvedModuleIds.has(modId);
-                const shouldDim = !isSoloOutline && !isChannelEnd && !isBackboneMember && (
+                const shouldDim = !litState && !isSoloOutline && !isChannelEnd && !isBackboneMember && (
                     Boolean(selVesselForDim) ||
                     isSelBackbone ||
                     (revisionDiff && diffStatus === 'unchanged' && selModId !== modId) ||
@@ -3860,6 +4058,8 @@
                     const hB = comparisonState && comparisonState.runB.targetHighlights['file:' + file.id];
                     if (isSelFile) {
                         tmpColor.set('#ffffff');
+                    } else if (litState && litState.fileIds.has(file.id)) {
+                        tmpColor.set(dark ? '#fff3a3' : '#b45309');
                     } else if (isHovFile) {
                         tmpColor.set(dark ? '#d6fff8' : '#065f5b');
                     } else if (revisionDiff) {
@@ -3896,6 +4096,8 @@
                     const hB = comparisonState && comparisonState.runB.targetHighlights['function:' + fn.id];
                     if (isSelFn || (activeInside && drillLevel === 'function' && fn.id === insideFunctionId)) {
                         tmpColor.set('#ffffff');
+                    } else if (litState && litState.functionIds.has(fn.id)) {
+                        tmpColor.set(dark ? '#fff3a3' : '#b45309');
                     } else if (isHovFn) {
                         tmpColor.set(dark ? '#d6fff8' : '#065f5b');
                     } else if (revisionDiff) {
@@ -3941,19 +4143,37 @@
             const dark = isDarkTheme();
             let used = 0;
 
+            /** Screen rectangles of the labels placed so far, so a label that would cover another is left out. */
+            /** @type {Array<{ l: number, r: number, t: number, b: number }>} */
+            const takenRects = [];
+
             /**
              * @param {string} text
              * @param {{ x: number, y: number, z: number }} pos
              * @param {string} extraClass
              * @param {string=} borderColor
+             * @param {{ declutter?: boolean, sub?: string, tall?: boolean }=} opts
+             * @returns {boolean} whether the label was placed
              */
-            function placeLabel(text, pos, extraClass, borderColor) {
+            function placeLabel(text, pos, extraClass, borderColor, opts) {
                 tmpVec.set(pos.x, pos.y, pos.z);
                 tmpVec.project(camera);
-                if (tmpVec.z < -1 || tmpVec.z > 1) return;
+                if (tmpVec.z < -1 || tmpVec.z > 1) return false;
                 const sx = (tmpVec.x * 0.5 + 0.5) * w;
                 const sy = (-tmpVec.y * 0.5 + 0.5) * h;
-                if (sx < -80 || sx > w + 80 || sy < -30 || sy > h + 30) return;
+                if (sx < -80 || sx > w + 80 || sy < -30 || sy > h + 30) return false;
+
+                const sub = (opts && opts.sub) || '';
+                const halfW = Math.min(150, Math.max(text.length, sub.length) * (opts && opts.tall ? 4.4 : 3.3) + 11);
+                const height = (opts && opts.tall ? 24 : 19) + (sub ? 11 : 0);
+                const rect = { l: sx - halfW, r: sx + halfW, t: sy - height, b: sy };
+                if (opts && opts.declutter) {
+                    for (let ri = 0; ri < takenRects.length; ri++) {
+                        const o = takenRects[ri];
+                        if (rect.l < o.r && rect.r > o.l && rect.t < o.b && rect.b > o.t) return false;
+                    }
+                }
+                takenRects.push(rect);
 
                 let chip = labelPool[used];
                 if (!chip) {
@@ -3963,10 +4183,20 @@
                 }
                 chip.className = 'organism-label' + (extraClass ? ' ' + extraClass : '');
                 chip.textContent = text;
+                if (sub) chip.dataset.sub = sub; else delete chip.dataset.sub;
                 chip.style.borderColor = borderColor || '';
                 chip.style.transform = 'translate3d(' + Math.round(sx) + 'px,' + Math.round(sy) + 'px,0) translate(-50%,-100%)';
                 chip.hidden = false;
                 used += 1;
+                return true;
+            }
+
+            /** How many pixels one world unit covers at a point, to judge what is large enough to name. */
+            const pxScale = (h * 0.5) / Math.tan((camera.fov * Math.PI) / 360);
+            /** @param {{ x: number, y: number, z: number }} pos */
+            function pxPerUnitAt(pos) {
+                const dx = pos.x - camera.position.x, dy = pos.y - camera.position.y, dz = pos.z - camera.position.z;
+                return pxScale / Math.max(0.001, Math.sqrt(dx * dx + dy * dy + dz * dz));
             }
 
             // In Inside mode, project inner files/functions, red removed ghosts, AND Shell Outline Interface Port badges (DEC-021)!
@@ -4096,31 +4326,124 @@
                     placeLabel(dirGlyph + ex.peerName + fmtPart, { x: entry.pos.x, y: entry.pos.y + 1.9, z: entry.pos.z }, cls, ps.color);
                 });
 
-                // 2. Organ labels (filter visible modules BEFORE slicing so filtered layers never drop labels!)
-                const visibleMods = (model.modules || []).filter(function (mod) {
-                    const entry = organMeshes.get(mod.id);
-                    return Boolean(entry && entry.mesh.visible);
-                }).slice(0, 48);
-                visibleMods.forEach(function (mod) {
+                // 1b. Message bus hubs
+                const selBusId = selection && selection.kind === 'messageBus' ? selection.id : null;
+                busObjects.forEach(function (entry, busId) {
+                    if (!entry.hub.visible) return;
+                    const count = (entry.bus.subjects || []).length;
+                    placeLabel(
+                        '◌ ' + entry.bus.displayName + ' · ' + count + (count === 1 ? ' subject' : ' subjects'),
+                        { x: entry.pos.x, y: entry.pos.y + entry.radius * 1.15, z: entry.pos.z },
+                        'is-bus' + (selBusId === busId ? ' is-selected' : ''),
+                        M.protocolStyle('messageBus', dark).color
+                    );
+                });
+
+                // 2. Module labels. The largest on screen come first, and a label that would cover another is left
+                //    out, so names never pile up; what is selected, lit or marked Active is always named.
+                const organsMap = (model.anatomy && model.anatomy.organs) || {};
+                /** @type {Map<string, string>} */ const organNameOf = new Map();
+                const regions = (model.anatomy && model.anatomy.regions) || [];
+                regions.forEach(function (/** @type {any} */ region) {
+                    if (region.kind !== 'organ' || (region.moduleIds || []).length < 2) return;
+                    region.moduleIds.forEach(function (/** @type {string} */ id) { organNameOf.set(id, region.name); });
+                });
+                /** @type {Array<{ mod: any, entry: any, px: number, must: boolean, rank: number }>} */
+                const candidates = [];
+                (model.modules || []).forEach(function (mod) {
                     const entry = organMeshes.get(mod.id);
                     if (!entry || !entry.mesh.visible) return;
                     const mDiff = revisionDiff ? revisionDiffIdx.byModuleId.get(mod.id) : null;
                     if (revisionDiff && mDiff && mDiff.status === 'unchanged' && selModId !== mod.id) return;
                     const emph = layerVisibility.moduleEmphasis[mod.id] !== undefined ? layerVisibility.moduleEmphasis[mod.id] : 1;
                     if (layerVisibility.isFiltered && emph < 0.25 && selModId !== mod.id) return;
+                    const px = entry.tf.radius * pxPerUnitAt(entry.tf.position);
+                    const isLit = Boolean(litState && litState.moduleIds.has(mod.id));
+                    const isMarked = activeMarks.has(M.activeKey('module', mod.id));
+                    const must = selModId === mod.id || isLit;
+                    candidates.push({
+                        mod: mod, entry: entry, px: px, must: must,
+                        rank: (selModId === mod.id ? 4e6 : 0) + (isLit ? 2e6 : 0) + (isMarked ? 1e6 : 0) + px
+                    });
+                });
+                candidates.sort(function (a, b) { return b.rank - a.rank; });
+                const fewVisible = candidates.length <= 40;
+
+                // 2a. Organ and cluster names: shown while the whole cluster is in view, above its modules.
+                if (!isInsideModeActive()) {
+                    regions.forEach(function (/** @type {any} */ region) {
+                        const members = (region.moduleIds || []).filter(function (/** @type {string} */ id) {
+                            const e = organMeshes.get(id);
+                            return Boolean(e && e.mesh.visible);
+                        });
+                        if (members.length < 2 && region.kind === 'organ') return;
+                        if (!members.length) return;
+                        const c = region.center || { x: 0, y: 0, z: 0 };
+                        const r = Number(region.radius) || 0;
+                        const px = r * pxPerUnitAt(c);
+                        if (px < 22 || px > Math.min(w, h) * 0.75) return;
+                        placeLabel(
+                            region.name + ' · ' + members.length,
+                            { x: c.x, y: c.y + r * (region.isRing ? 1.6 : 1.02), z: c.z },
+                            'is-region is-region-' + region.kind,
+                            dark ? region.colorDark : region.colorLight,
+                            { declutter: true, tall: true }
+                        );
+                    });
+                }
+
+                let namedModules = 0;
+                for (let ci = 0; ci < candidates.length && namedModules < 120; ci++) {
+                    const cand = candidates[ci];
+                    const mod = cand.mod;
+                    const entry = cand.entry;
+                    if (!cand.must && !fewVisible && cand.px < 9) continue;
+                    const mDiff = revisionDiff ? revisionDiffIdx.byModuleId.get(mod.id) : null;
+                    const star = activeMarks.has(M.activeKey('module', mod.id)) ? '★ ' : '';
                     const p = { x: entry.tf.position.x, y: entry.tf.position.y + entry.tf.radius * 1.12, z: entry.tf.position.z };
+                    const organName = organNameOf.get(mod.id) || '';
+                    const sysLabel = organsMap[mod.id] ? M.systemPalette(organsMap[mod.id].system, dark).label : '';
+                    const sub = (cand.must || cand.px >= 34) ? [organName !== mod.name ? organName : '', sysLabel].filter(Boolean).join(' · ') : '';
+                    let placed;
                     if (mDiff && (mDiff.status === 'added' || mDiff.status === 'modified')) {
                         const dm = M.DIFF_STATUS_META[mDiff.status];
                         const col = dark ? dm.colorDark : dm.colorLight;
                         const deltaTxt = mDiff.status === 'added'
                             ? ('+ ' + mod.name)
                             : ('~ ' + mod.name + (mDiff.locDelta ? (' (' + (mDiff.locDelta > 0 ? '+' : '') + mDiff.locDelta + 'L)') : ''));
-                        placeLabel(deltaTxt, p, 'is-diff-' + mDiff.status + (selModId === mod.id ? ' is-selected' : ''), col);
+                        placed = placeLabel(deltaTxt, p, 'is-diff-' + mDiff.status + (selModId === mod.id ? ' is-selected' : ''), col, { declutter: !cand.must });
                     } else {
                         const sysBorder = entry.basePal ? entry.basePal.membrane : '';
-                        placeLabel(mod.name, p, selModId === mod.id ? 'is-selected' : '', selModId === mod.id ? '' : sysBorder);
+                        const cls = (selModId === mod.id ? 'is-selected' : '') + (litState && litState.moduleIds.has(mod.id) ? ' is-lit' : '');
+                        placed = placeLabel(star + mod.name, p, cls, selModId === mod.id ? '' : sysBorder, { declutter: !cand.must, sub: sub });
                     }
-                });
+                    if (placed) namedModules += 1;
+                }
+
+                // 2b. The cells a focus set names (search matches, Active files, reached code): named inside their shells.
+                if (focusSet && !isInsideModeActive()) {
+                    let namedCells = 0;
+                    for (let fi = 0; fi < activeFileList.length && namedCells < 60; fi++) {
+                        const file = activeFileList[fi];
+                        if (!focusSet.fileIds.has(file.id) || file.moduleId === selModId) continue;
+                        const tf = M.resolveNodeTransform(file, 'file', model, layout, idx);
+                        const isLitFile = Boolean(litState && litState.fileIds.has(file.id));
+                        if (!isLitFile && tf.radius * pxPerUnitAt(tf.position) < 3.2) continue;
+                        const starF = activeMarks.has(M.activeKey('file', file.id)) ? '★ ' : '';
+                        if (placeLabel(starF + file.name, { x: tf.position.x, y: tf.position.y + tf.radius * 1.15, z: tf.position.z },
+                            'is-cell' + (isLitFile ? ' is-lit' : ''), '', { declutter: !isLitFile })) namedCells += 1;
+                    }
+                    let namedFns = 0;
+                    for (let fj = 0; fj < activeFnList.length && namedFns < 40; fj++) {
+                        const fn = activeFnList[fj];
+                        if (!focusSet.functionIds.has(fn.id)) continue;
+                        const tfFn = M.resolveNodeTransform(fn, 'function', model, layout, idx);
+                        const isLitFn = Boolean(litState && litState.functionIds.has(fn.id));
+                        if (!isLitFn && tfFn.radius * pxPerUnitAt(tfFn.position) < 2.2) continue;
+                        if (placeLabel('ƒ ' + fn.name, { x: tfFn.position.x, y: tfFn.position.y + tfFn.radius * 1.35, z: tfFn.position.z },
+                            'is-fn' + (isLitFn ? ' is-lit' : ''), '', { declutter: !isLitFn })) namedFns += 1;
+                    }
+                }
 
                 // 3. Selected organ's file cells (only if that organ itself is currently visible)
                 const selModEntry = selModId ? organMeshes.get(selModId) : null;
@@ -4266,6 +4589,17 @@
                     if (exHits.length) {
                         const exU = exHits[0].object.userData;
                         return { kind: 'externalExchange', id: exU.id, item: exU.item };
+                    }
+                }
+            }
+            // 2b. Message bus hubs
+            if (busGroup.visible && busPickables.length) {
+                const visBus = busPickables.filter(function (c) { return c.visible; });
+                if (visBus.length) {
+                    const busHits = raycaster.intersectObjects(visBus, false);
+                    if (busHits.length) {
+                        const busU = busHits[0].object.userData;
+                        return { kind: 'messageBus', id: busU.id, item: busU.item };
                     }
                 }
             }
@@ -4494,6 +4828,12 @@
             if (diffGhostGroup.visible) {
                 diffGhostObjects.forEach(function (entry) {
                     includeBox(entry.pos.x, entry.pos.y, entry.pos.z, entry.radius + 1.4, entry.radius + 1.4, entry.radius + 1.4);
+                });
+            }
+            if (layerFiltered) {
+                busObjects.forEach(function (entry) {
+                    if (!entry.hub.visible) return;
+                    includeBox(entry.pos.x, entry.pos.y, entry.pos.z, entry.radius + 1, entry.radius + 1, entry.radius + 1);
                 });
             }
             if (found === 0 && securityGroup.visible) {
@@ -4843,6 +5183,45 @@
                     focusVisibleRegion(true);
                 }
             },
+            /**
+             * Hide everything outside a focus set (null shows everything again).
+             * @param {any} focus
+             * @param {{ autoZoom?: boolean }=} opts
+             */
+            setFocus: function (focus, opts) {
+                focusSet = focus || null;
+                focusVersion += 1;
+                recomputeVisibility();
+                applyLayerEmphasisToStaticMeshes();
+                applyShellModeVisibility();
+                updateLOD(true);
+                updateProjectedLabels();
+                if (opts && opts.autoZoom && !isInsideModeActive()) focusVisibleRegion(true);
+            },
+            /** @param {any} lit */
+            setLit: function (lit) {
+                litState = lit ? {
+                    moduleIds: lit.moduleIds || new Set(),
+                    fileIds: lit.fileIds || new Set(),
+                    functionIds: lit.functionIds || new Set(),
+                    vesselIds: lit.vesselIds || new Set(),
+                    busSpokes: lit.busSpokes || new Set()
+                } : null;
+                applyLayerEmphasisToStaticMeshes();
+            },
+            setRegionsVisible: function (/** @type {boolean} */ vis) {
+                regionsVisible = Boolean(vis);
+                syncRegionHullVisibility();
+            },
+            /** @param {Set<string>} marks */
+            setActiveMarks: function (marks) {
+                activeMarks = marks || new Set();
+                updateProjectedLabels();
+            },
+            focusMessageBus: function (/** @type {string} */ busId) {
+                const entry = busObjects.get(busId);
+                if (entry) easeFocusTo(entry.pos, entry.radius + 6);
+            },
             setNeighborFocus: function (focusSpec) {
                 neighborFocus = focusSpec || null;
                 recomputeVisibility();
@@ -4927,7 +5306,7 @@
                     webglAvailable: true,
                     drawCalls: renderer.info && renderer.info.render ? renderer.info.render.calls : 0,
                     fps: Math.round(fpsSmooth),
-                    visibleModules: organMeshes.size,
+                    visibleModules: Array.from(organMeshes.values()).filter(function (entry) { return entry.mesh.visible; }).length,
                     visibleFiles: fileInstanced.count,
                     visibleFunctions: fnInstanced.count,
                     visibleExternalExchanges: exchangeObjects.size

@@ -4,8 +4,14 @@ import Foundation
 /// live carry-forward layout, and anatomy-preserving folder scope filtering (DEC-013, DEC-014).
 public enum OrganismAnatomyLayout {
     private static let goldenAngle = 2.39996322972865332 // 2 * pi * (1 - 1 / phi)
-    private static let organClearance = 2.8
-    private static let hardClearance = 1.6
+    /// Free space between two modules of one organ.
+    private static let moduleClearance = 4.4
+    /// Free space between two organs: wide enough to read each organ as one body.
+    private static let organClearance = 12.0
+    /// Free space no two modules ever lose, whatever organ they belong to.
+    private static let hardClearance = 3.0
+    /// Cells are packed with this much room around them (1 = touching).
+    private static let cellGap = 1.45
 
     // MARK: - Anatomical Body Layout
 
@@ -20,7 +26,8 @@ public enum OrganismAnatomyLayout {
             modules: sortedModules,
             organs: anatomy.organs,
             vessels: model.moduleVessels,
-            channels: anatomy.channels
+            groups: anatomy.organGroups ?? [],
+            buses: anatomy.messageBuses ?? []
         )
 
         var filesByModule: [String: [OrganismFile]] = [:]
@@ -78,14 +85,83 @@ public enum OrganismAnatomyLayout {
     ) -> (anatomy: OrganismAnatomy, layout: OrganismLayoutSnapshot) {
         let computed = computeLayout(model: model, anatomy: anatomy)
         var updated = anatomy
-        updated.spineAxis = computed.spineAxis
-        updated.bodyBounds = computed.bodyBounds
-        updated.externalExchanges = placeExternalExchanges(
-            anatomy.externalExchanges,
-            modulePositions: computed.layout.modulePositions,
-            bodyBounds: computed.bodyBounds
-        )
+        settle(&updated, layout: computed.layout, spineAxis: computed.spineAxis, bodyBounds: computed.bodyBounds)
         return (anatomy: updated, layout: computed.layout)
+    }
+
+    /// Writes into `anatomy` everything that follows from module positions: the spine, the body envelope, the places
+    /// of external exchanges, the measured organs and the places of message buses.
+    public static func settle(
+        _ anatomy: inout OrganismAnatomy,
+        layout: OrganismLayoutSnapshot,
+        spineAxis: [OrganismVec3],
+        bodyBounds: OrganismBodyEnvelope
+    ) {
+        anatomy.spineAxis = spineAxis
+        anatomy.bodyBounds = bodyBounds
+        anatomy.externalExchanges = placeExternalExchanges(
+            anatomy.externalExchanges,
+            modulePositions: layout.modulePositions,
+            bodyBounds: bodyBounds
+        )
+        if let groups = anatomy.organGroups {
+            anatomy.organGroups = OrganismOrganGrouping.measure(groups, modulePositions: layout.modulePositions)
+        }
+        if let buses = anatomy.messageBuses {
+            anatomy.messageBuses = placeMessageBuses(buses, modulePositions: layout.modulePositions)
+        }
+    }
+
+    /// Radius of the hub drawn for a message bus.
+    public static func busRadius(subjectCount: Int) -> Double {
+        min(7.5, 3.2 + log2(1.0 + Double(subjectCount)) * 0.55)
+    }
+
+    /// Places each bus in the free space nearest to the middle of the modules that talk through it.
+    static func placeMessageBuses(
+        _ buses: [OrganismMessageBus],
+        modulePositions: [String: OrganismNodePlacement]
+    ) -> [OrganismMessageBus] {
+        var occupied = modulePositions.keys.sorted().compactMap { modulePositions[$0] }
+        return buses.map { bus in
+            var placed = bus
+            let members = bus.moduleIds.compactMap { modulePositions[$0] }
+            let anchor = members.isEmpty ? centroid(of: occupied.map(\.position)) : centroid(of: members.map(\.position))
+            let radius = busRadius(subjectCount: bus.subjects.count)
+            let position = nearestFreePoint(to: anchor, radius: radius, occupied: occupied, clearance: hardClearance, seed: bus.id)
+            placed.position = position
+            occupied.append(OrganismNodePlacement(position: position, radius: radius))
+            return placed
+        }
+    }
+
+    private static func nearestFreePoint(
+        to anchor: OrganismVec3,
+        radius: Double,
+        occupied: [OrganismNodePlacement],
+        clearance: Double,
+        seed: String
+    ) -> OrganismVec3 {
+        func isFree(_ pos: OrganismVec3) -> Bool {
+            for other in occupied where pos.distance(to: other.position) < radius + other.radius + clearance { return false }
+            return true
+        }
+        if isFree(anchor) { return anchor }
+        let step = max(1.2, radius * 0.45)
+        let seedPhase = deterministicUnitFloat(for: seed) * 2.0 * .pi
+        var shell = step
+        for _ in 0..<120 {
+            for k in 0..<32 {
+                let u = (Double(k) + 0.5) / 32.0
+                let y = 1.0 - 2.0 * u
+                let rXY = sqrt(max(0.0, 1.0 - y * y))
+                let theta = Double(k) * goldenAngle + seedPhase
+                let cand = anchor + OrganismVec3(x: shell * rXY * cos(theta), y: shell * y, z: shell * rXY * sin(theta))
+                if isFree(cand) { return cand }
+            }
+            shell += step
+        }
+        return anchor + deterministicDirection(seed: seed) * shell
     }
 
     /// Places each external boundary exchange strictly outside `bodyBounds` in its natural
@@ -245,7 +321,8 @@ public enum OrganismAnatomyLayout {
                     modules: newModel.modules.sorted { $0.id < $1.id },
                     organs: newAnatomy.organs,
                     vessels: newModel.moduleVessels,
-                    channels: newAnatomy.channels
+                    groups: newAnatomy.organGroups ?? [],
+                    buses: newAnatomy.messageBuses ?? []
                 )
                 for (id, placement) in fresh { modulePositions[id] = placement }
             } else {
@@ -253,15 +330,31 @@ public enum OrganismAnatomyLayout {
                     modulePositions: modulePositions,
                     spineAxis: computeSpineAxis(modulePositions: modulePositions, organs: newAnatomy.organs)
                 )
+                var membersByGroup: [String: [String]] = [:]
+                for group in newAnatomy.organGroups ?? [] { membersByGroup[group.id] = group.moduleIds }
                 for mod in newModules {
-                    let system = newAnatomy.organs[mod.id]?.system ?? .nervous
-                    let placement = placeNewOrganInAnatomicalZone(
-                        mod,
-                        system: system,
-                        referenceBounds: referenceBounds,
-                        placedModules: modulePositions
-                    )
-                    modulePositions[mod.id] = placement
+                    // A new module joins its organ: next to the organ's modules that are already placed.
+                    let siblings = (newAnatomy.organs[mod.id]?.groupId).flatMap { membersByGroup[$0] } ?? []
+                    let placedSiblings = siblings.compactMap { modulePositions[$0] }
+                    let radius = OrganismLayoutEngine.moduleRadius(loc: mod.loc)
+                    let anchor: OrganismVec3
+                    let clearance: Double
+                    if placedSiblings.isEmpty {
+                        // A new organ starts outside the body, where there is room for it to grow.
+                        let direction = deterministicDirection(seed: mod.id)
+                        anchor = referenceBounds.center + OrganismVec3(
+                            x: direction.x * (referenceBounds.radii.x + radius + organClearance),
+                            y: direction.y * (referenceBounds.radii.y + radius + organClearance),
+                            z: direction.z * (referenceBounds.radii.z + radius + organClearance)
+                        )
+                        clearance = organClearance
+                    } else {
+                        anchor = centroid(of: placedSiblings.map(\.position))
+                        clearance = moduleClearance
+                    }
+                    let occupied = modulePositions.keys.sorted().compactMap { modulePositions[$0] }
+                    let position = nearestFreePoint(to: anchor, radius: radius, occupied: occupied, clearance: clearance, seed: mod.id)
+                    modulePositions[mod.id] = OrganismNodePlacement(position: position, radius: radius)
                 }
             }
         }
@@ -532,387 +625,276 @@ public enum OrganismAnatomyLayout {
         return scoped
     }
 
-    // MARK: - Anatomical Zone Organ Placement
+    // MARK: - Organ Placement
 
-    private struct ZoneConstraints {
-        let anchor: OrganismVec3
-        let minX: Double?
-        let maxX: Double?
-        let minY: Double?
-        let maxY: Double?
-        let minZ: Double?
-        let maxZ: Double?
+    /// Where a module of `system` sits inside its organ, as a direction from the organ's middle: interface on top,
+    /// data below, shared ground behind, transport in front, runtime and adapters on the flanks. Every organ
+    /// repeats this plan, so a system is found in the same place of each organ.
+    static func systemDirection(_ system: OrganismPhysiologicalSystem) -> OrganismVec3 {
+        switch system {
+        case .sensory: return OrganismVec3(x: 0, y: 1, z: 0.35)
+        case .nervous: return .zero
+        case .circulatory: return OrganismVec3(x: 0, y: 0.15, z: 1)
+        case .digestive: return OrganismVec3(x: 0, y: -1, z: 0.2)
+        case .skeletal: return OrganismVec3(x: 0, y: -0.25, z: -1)
+        case .connective: return OrganismVec3(x: 0, y: 0.35, z: -1)
+        case .muscular: return OrganismVec3(x: 1, y: -0.2, z: 0)
+        case .respiratory: return OrganismVec3(x: -1, y: -0.2, z: 0)
+        case .immune: return OrganismVec3(x: 0, y: 0.7, z: 0.8)
+        }
     }
 
+    /// Places modules organ by organ: the modules of an organ form one cluster with room between them, and the
+    /// organs are spread apart, pulled together only by the links between them.
     private static func placeAnatomicalOrgans(
         modules: [OrganismModule],
         organs: [String: OrganismOrganAnatomy],
         vessels: [OrganismModuleVessel],
-        channels: [OrganismProtocolChannel]
+        groups: [OrganismOrganGroup],
+        buses: [OrganismMessageBus]
     ) -> [String: OrganismNodePlacement] {
-        let count = modules.count
-        guard count > 0 else { return [:] }
-        if count == 1 {
-            let mod = modules[0]
-            let r = OrganismLayoutEngine.moduleRadius(loc: mod.loc)
-            let sys = organs[mod.id]?.system ?? .nervous
-            let pos: OrganismVec3
-            switch sys {
-            case .sensory: pos = OrganismVec3(x: 0, y: 8, z: 3)
-            case .digestive: pos = OrganismVec3(x: 0, y: -8, z: 2)
-            case .skeletal: pos = OrganismVec3(x: 0, y: 0, z: -6)
-            case .circulatory: pos = OrganismVec3(x: 0, y: 2, z: 6)
-            case .muscular: pos = OrganismVec3(x: 8, y: 0, z: 0)
-            case .nervous: pos = .zero
-            }
-            return [mod.id: OrganismNodePlacement(position: pos, radius: r)]
+        guard !modules.isEmpty else { return [:] }
+        let moduleById = Dictionary(uniqueKeysWithValues: modules.map { ($0.id, $0) })
+
+        // Every module in exactly one cluster; modules without an organ are clusters of their own.
+        var clusters: [(id: String, moduleIds: [String])] = []
+        var clustered = Set<String>()
+        for group in groups.sorted(by: { $0.id < $1.id }) {
+            let ids = group.moduleIds.filter { moduleById[$0] != nil && !clustered.contains($0) }.sorted()
+            guard !ids.isEmpty else { continue }
+            ids.forEach { clustered.insert($0) }
+            clusters.append((group.id, ids))
+        }
+        for mod in modules where !clustered.contains(mod.id) { clusters.append(("organ:\(mod.id)", [mod.id])) }
+
+        var clusterOfModule: [String: Int] = [:]
+        for (idx, cluster) in clusters.enumerated() {
+            for id in cluster.moduleIds { clusterOfModule[id] = idx }
         }
 
-        let radii = modules.map { OrganismLayoutEngine.moduleRadius(loc: $0.loc) }
-        let avgR = radii.reduce(0.0, +) / Double(count)
-        var indexById: [String: Int] = [:]
-        for (i, mod) in modules.enumerated() { indexById[mod.id] = i }
-
-        // Group organ indices by physiological system.
-        var indicesBySystem: [OrganismPhysiologicalSystem: [Int]] = [:]
-        for (i, mod) in modules.enumerated() {
-            let sys = organs[mod.id]?.system ?? .nervous
-            indicesBySystem[sys, default: []].append(i)
+        // Link weights: imports and calls between modules, plus deliveries over a bus.
+        var linkWeight: [String: Double] = [:]
+        func addLink(_ a: String, _ b: String, _ weight: Double) {
+            guard a != b else { return }
+            let key = a < b ? "\(a)|\(b)" : "\(b)|\(a)"
+            linkWeight[key, default: 0] += weight
+        }
+        for vessel in vessels { addLink(vessel.sourceModuleId, vessel.targetModuleId, 1.0) }
+        for bus in buses {
+            for delivery in bus.deliveries { addLink(delivery.sourceModuleId, delivery.targetModuleId, 0.5) }
         }
 
-        // Dynamic body scale sized to the largest zone so dense systems never crush each other.
-        let largestZoneCount = indicesBySystem.values.map(\.count).max() ?? 1
-        let bodyHeight = max(28.0, avgR * 5.2 + pow(Double(count), 0.44) * avgR * 2.5 + sqrt(Double(largestZoneCount)) * avgR * 1.1)
-        let bodyWidth = bodyHeight * 0.78
-        let bodyDepth = bodyHeight * 0.52
+        // 1. Inside each organ.
+        var locals: [[OrganismVec3]] = []
+        var clusterRadii: [Double] = []
+        for cluster in clusters {
+            let radii = cluster.moduleIds.map { OrganismLayoutEngine.moduleRadius(loc: moduleById[$0]?.loc ?? 1) }
+            let systems = cluster.moduleIds.map { organs[$0]?.system ?? .nervous }
+            let placed = placeModulesInsideOrgan(ids: cluster.moduleIds, radii: radii, systems: systems, linkWeight: linkWeight)
+            locals.append(placed)
+            var reach = 0.0
+            for (i, local) in placed.enumerated() { reach = max(reach, local.length + radii[i]) }
+            clusterRadii.append(reach)
+        }
 
-        // Inner anatomical separation boundaries (invariant walls that preserve body silhouette).
-        let sensoryFloorY = max(avgR * 1.8, bodyHeight * 0.24)
-        let digestiveCeilingY = -max(avgR * 1.8, bodyHeight * 0.16)
-        let spineCeilingZ = -max(avgR * 1.4, bodyDepth * 0.22)
-        let heartFloorZ = max(avgR * 1.1, bodyDepth * 0.16)
-        let limbFloorX = max(avgR * 2.2, bodyWidth * 0.34)
-
-        var positions = Array(repeating: OrganismVec3.zero, count: count)
-        var constraints: [ZoneConstraints] = Array(
-            repeating: ZoneConstraints(anchor: .zero, minX: nil, maxX: nil, minY: nil, maxY: nil, minZ: nil, maxZ: nil),
-            count: count
+        // 2. The organs among themselves.
+        let centers = placeOrganCenters(
+            clusters: clusters, clusterRadii: clusterRadii, clusterOfModule: clusterOfModule, linkWeight: linkWeight
         )
 
-        // 1. Sensory: Cranial arched crown (upper anterior dome, bilaterally symmetric).
-        if let sens = indicesBySystem[.sensory] {
-            let n = sens.count
-            for (k, idx) in sens.enumerated() {
-                let layer = k / 7
-                let posInLayer = k % 7
-                let countInLayer = min(7, n - layer * 7)
-                let t = countInLayer == 1 ? 0.0 : (Double(posInLayer) / Double(countInLayer - 1) - 0.5) * 2.0
-                let xSpan = bodyWidth * (0.38 + Double(layer) * 0.12)
-                let x = t * xSpan
-                let y = sensoryFloorY + avgR * 0.8 + (1.0 - abs(t) * 0.42) * bodyHeight * 0.18 + Double(layer) * avgR * 2.1
-                let z = bodyDepth * 0.18 + (1.0 - t * t * 0.5) * bodyDepth * 0.22
-                let anchor = OrganismVec3(x: x, y: y, z: z)
-                positions[idx] = anchor
-                constraints[idx] = ZoneConstraints(
-                    anchor: anchor, minX: nil, maxX: nil,
-                    minY: sensoryFloorY, maxY: nil,
-                    minZ: -bodyDepth * 0.05, maxZ: nil
+        var result: [String: OrganismNodePlacement] = [:]
+        result.reserveCapacity(modules.count)
+        for (c, cluster) in clusters.enumerated() {
+            for (i, id) in cluster.moduleIds.enumerated() {
+                result[id] = OrganismNodePlacement(
+                    position: centers[c] + locals[c][i],
+                    radius: OrganismLayoutEngine.moduleRadius(loc: moduleById[id]?.loc ?? 1)
                 )
             }
         }
+        return result
+    }
 
-        // 2. Nervous: Central upper-mid brain / neural lobes beneath sensory crown.
-        if let nerv = indicesBySystem[.nervous] {
-            let n = nerv.count
-            for (k, idx) in nerv.enumerated() {
-                let u = (Double(k) + 0.5) / Double(max(1, n))
-                let side: Double = (k % 2 == 0) ? 1.0 : -1.0
-                let ring = floor(Double(k) / 4.0)
-                let theta = Double(k) * goldenAngle
-                let radial = (0.14 + 0.22 * pow(u, 0.5)) * bodyWidth * 0.65 + ring * avgR * 0.9
-                let x = side * max(avgR * 0.5, abs(cos(theta)) * radial)
-                let y = bodyHeight * (0.16 - u * 0.22)
-                let z = bodyDepth * 0.04 + sin(theta) * bodyDepth * 0.12
-                let anchor = OrganismVec3(x: x, y: y, z: z)
-                positions[idx] = anchor
-                constraints[idx] = ZoneConstraints(
-                    anchor: anchor, minX: nil, maxX: nil,
-                    minY: digestiveCeilingY + avgR * 0.4, maxY: sensoryFloorY - avgR * 0.3,
-                    minZ: spineCeilingZ + avgR * 0.5, maxZ: nil
-                )
+    private static func placeModulesInsideOrgan(
+        ids: [String],
+        radii: [Double],
+        systems: [OrganismPhysiologicalSystem],
+        linkWeight: [String: Double]
+    ) -> [OrganismVec3] {
+        let n = ids.count
+        if n == 1 { return [.zero] }
+
+        // The cluster is as wide as its modules need with their clearance.
+        var volume = 0.0
+        for r in radii { volume += pow(r + moduleClearance * 0.5, 3) }
+        let spread = pow(volume, 1.0 / 3.0) * 1.15
+
+        var targets: [OrganismVec3] = []
+        var positions: [OrganismVec3] = []
+        for i in 0..<n {
+            let direction = systemDirection(systems[i])
+            let target = direction.lengthSquared > 1e-9 ? direction.normalized * (spread * 0.62) : .zero
+            targets.append(target)
+            // Start near the target, on a deterministic spiral so equal targets do not coincide.
+            let u = (Double(i) + 0.5) / Double(n)
+            let y = 1.0 - 2.0 * u
+            let rXY = sqrt(max(0.0, 1.0 - y * y))
+            let theta = Double(i) * goldenAngle
+            let jitter = OrganismVec3(x: rXY * cos(theta), y: y, z: rXY * sin(theta)) * (spread * 0.45)
+            positions.append(target + jitter)
+        }
+
+        var springs: [(a: Int, b: Int, strength: Double)] = []
+        for i in 0..<n {
+            for j in (i + 1)..<n {
+                let key = ids[i] < ids[j] ? "\(ids[i])|\(ids[j])" : "\(ids[j])|\(ids[i])"
+                if let weight = linkWeight[key] { springs.append((i, j, min(1.0, 0.35 + log2(1.0 + weight) * 0.2))) }
             }
         }
 
-        // 3. Circulatory: Thoracic anterior heart & vascular bridge hub.
-        if let circ = indicesBySystem[.circulatory] {
-            let n = circ.count
-            for (k, idx) in circ.enumerated() {
-                let t = n == 1 ? 0.0 : (Double(k) / Double(n - 1) - 0.5) * 2.0
-                let x = t * bodyWidth * 0.26
-                let y = bodyHeight * 0.06 + (k % 2 == 0 ? 1.0 : -1.0) * avgR * 0.45
-                let z = heartFloorZ + avgR * 1.1 + (1.0 - abs(t) * 0.35) * bodyDepth * 0.20
-                let anchor = OrganismVec3(x: x, y: y, z: z)
-                positions[idx] = anchor
-                constraints[idx] = ZoneConstraints(
-                    anchor: anchor, minX: nil, maxX: nil,
-                    minY: digestiveCeilingY + avgR * 0.2, maxY: sensoryFloorY - avgR * 0.2,
-                    minZ: heartFloorZ, maxZ: nil
-                )
-            }
-        }
-
-        // 4. Skeletal: Dorsal axial vertebral spine (strictly z < 0, midline x ≈ 0).
-        if let skel = indicesBySystem[.skeletal] {
-            // Order largest / highest complexity core near upper-mid thoracic spine.
-            let orderedSkel = skel.sorted { lhs, rhs in
-                let lw = organs[modules[lhs].id]?.complexityWeight ?? 0.5
-                let rw = organs[modules[rhs].id]?.complexityWeight ?? 0.5
-                return lw != rw ? lw > rw : modules[lhs].id < modules[rhs].id
-            }
-            let n = orderedSkel.count
-            let topY = bodyHeight * 0.24
-            let botY = -bodyHeight * 0.30
-            for (k, idx) in orderedSkel.enumerated() {
-                let frac = n == 1 ? 0.45 : Double(k) / Double(n - 1)
-                let y = topY + (botY - topY) * frac
-                let sCurveZ = spineCeilingZ - avgR * 0.9 - sin(frac * .pi) * bodyDepth * 0.10
-                let xJitter = n == 1 ? 0.0 : ((k % 2 == 0) ? 1.0 : -1.0) * min(avgR * 0.3, 1.0)
-                let anchor = OrganismVec3(x: xJitter, y: y, z: sCurveZ)
-                positions[idx] = anchor
-                constraints[idx] = ZoneConstraints(
-                    anchor: anchor,
-                    minX: -bodyWidth * 0.22, maxX: bodyWidth * 0.22,
-                    minY: nil, maxY: nil,
-                    minZ: nil, maxZ: spineCeilingZ
-                )
-            }
-        }
-
-        // 5. Digestive: Lower visceral abdominal chamber (strictly y < 0).
-        if let dig = indicesBySystem[.digestive] {
-            let n = dig.count
-            for (k, idx) in dig.enumerated() {
-                let t = n == 1 ? 0.0 : (Double(k) / Double(n - 1) - 0.5) * 2.0
-                let layer = k / 5
-                let x = t * bodyWidth * 0.32
-                let y = digestiveCeilingY - avgR * 1.1 - Double(layer) * avgR * 2.0 - (1.0 - abs(t) * 0.3) * bodyHeight * 0.10
-                let z = bodyDepth * 0.14 + (1.0 - abs(t) * 0.4) * bodyDepth * 0.12
-                let anchor = OrganismVec3(x: x, y: y, z: z)
-                positions[idx] = anchor
-                constraints[idx] = ZoneConstraints(
-                    anchor: anchor, minX: nil, maxX: nil,
-                    minY: nil, maxY: digestiveCeilingY,
-                    minZ: spineCeilingZ + avgR * 0.6, maxZ: nil
-                )
-            }
-        }
-
-        // 6. Muscular: Bilateral lateral effector limbs (strictly left -X or right +X flanks).
-        if let musc = indicesBySystem[.muscular] {
-            let n = musc.count
-            for (k, idx) in musc.enumerated() {
-                let isRight = (k % 2 == 0)
-                let side: Double = isRight ? 1.0 : -1.0
-                let sideSlot = k / 2
-                let sideTotal = max(1, (n + (isRight ? 1 : 0)) / 2)
-                let frac = sideTotal == 1 ? 0.5 : Double(sideSlot) / Double(sideTotal - 1)
-                let x = side * (limbFloorX + avgR * 1.2 + sin(frac * .pi) * bodyWidth * 0.12)
-                let y = bodyHeight * (0.14 - frac * 0.48)
-                let z = bodyDepth * 0.04 + (sideSlot % 2 == 0 ? 1.0 : -1.0) * bodyDepth * 0.08
-                let anchor = OrganismVec3(x: x, y: y, z: z)
-                positions[idx] = anchor
-                constraints[idx] = ZoneConstraints(
-                    anchor: anchor,
-                    minX: isRight ? limbFloorX : nil,
-                    maxX: isRight ? nil : -limbFloorX,
-                    minY: nil, maxY: sensoryFloorY - avgR * 0.2,
-                    minZ: spineCeilingZ + avgR * 0.5, maxZ: nil
-                )
-            }
-        }
-
-        // Build deterministic spring list from vessels/channels for gentle topological clustering inside zones.
-        struct Spring { let a: Int; let b: Int; let strength: Double; let ideal: Double }
-        var springs: [Spring] = []
-        var seenPairs = Set<String>()
-        for vessel in vessels {
-            guard let i = indexById[vessel.sourceModuleId],
-                  let j = indexById[vessel.targetModuleId], i != j else { continue }
-            let lo = min(i, j)
-            let hi = max(i, j)
-            guard seenPairs.insert("\(lo):\(hi)").inserted else { continue }
-            let ideal = radii[lo] + radii[hi] + organClearance * 1.6
-            springs.append(Spring(a: lo, b: hi, strength: 0.25, ideal: ideal))
-        }
-        for ch in channels {
-            guard let i = indexById[ch.sourceModuleId],
-                  let j = indexById[ch.targetModuleId], i != j else { continue }
-            let lo = min(i, j)
-            let hi = max(i, j)
-            guard seenPairs.insert("\(lo):\(hi)").inserted else { continue }
-            let ideal = radii[lo] + radii[hi] + organClearance * 1.6
-            springs.append(Spring(a: lo, b: hi, strength: 0.30, ideal: ideal))
-        }
-
-        // Zone-bounded relaxation iterations.
-        let iterations = 80
+        let iterations = 70
         for iter in 0..<iterations {
-            let cooling = 1.0 - (Double(iter) / Double(iterations)) * 0.80
-            let stepLimit = (avgR * 1.1) * cooling
-            var forces = Array(repeating: OrganismVec3.zero, count: count)
-
-            // Pairwise repulsion & overlap push.
-            for i in 0..<count {
-                for j in (i + 1)..<count {
-                    let delta = positions[j] - positions[i]
-                    let distSq = delta.lengthSquared
-                    let dist = sqrt(max(distSq, 1e-12))
-                    let dir = dist > 1e-6 ? delta * (1.0 / dist) : deterministicDirection(seed: "anat-\(i)-\(j)")
-                    let minDist = radii[i] + radii[j] + organClearance
-
-                    var repel = (minDist * minDist) / max(distSq, 1.0) * 0.16
-                    if dist < minDist {
-                        repel += (minDist - dist) * 1.65
-                    }
-                    let f = dir * repel
-                    forces[i] = forces[i] - f
-                    forces[j] = forces[j] + f
-                }
-            }
-
-            // Gentle spring pull along channels (aligns connected organs horizontally/depth-wise within zones).
-            for s in springs {
-                let delta = positions[s.b] - positions[s.a]
-                let dist = delta.length
-                guard dist > s.ideal, dist > 1e-6 else { continue }
-                let pull = delta * (((dist - s.ideal) / dist) * 0.06 * s.strength)
-                forces[s.a] = forces[s.a] + pull
-                forces[s.b] = forces[s.b] - pull
-            }
-
-            // Soft elastic anchor spring keeping each organ gracefully shaped in its zone.
-            for i in 0..<count {
-                forces[i] = forces[i] + (constraints[i].anchor - positions[i]) * 0.14
-            }
-
-            for i in 0..<count {
-                let len = forces[i].length
-                let step = len > stepLimit ? forces[i] * (stepLimit / len) : forces[i]
-                positions[i] = clampToZone(positions[i] + step, constraints[i])
-            }
-        }
-
-        // Strict non-overlap guarantee pass respecting every anatomical separation wall.
-        for _ in 0..<48 {
-            var moved = false
-            for i in 0..<count {
-                for j in (i + 1)..<count {
+            let cooling = 1.0 - Double(iter) / Double(iterations) * 0.8
+            var forces = Array(repeating: OrganismVec3.zero, count: n)
+            for i in 0..<n {
+                for j in (i + 1)..<n {
                     let delta = positions[j] - positions[i]
                     let dist = delta.length
-                    let minDist = radii[i] + radii[j] + hardClearance
-                    if dist < minDist {
-                        let dir = dist > 1e-6 ? delta * (1.0 / dist) : deterministicDirection(seed: "hard-\(i)-\(j)")
-                        let push = dir * ((minDist - dist) * 0.54)
-                        positions[i] = clampToZone(positions[i] - push, constraints[i])
-                        positions[j] = clampToZone(positions[j] + push, constraints[j])
+                    let minDist = radii[i] + radii[j] + moduleClearance
+                    guard dist < minDist * 1.25 else { continue }
+                    let dir = dist > 1e-6 ? delta * (1.0 / dist) : deterministicDirection(seed: "in-\(ids[i])-\(ids[j])")
+                    let push = dir * ((minDist * 1.25 - dist) * (dist < minDist ? 0.9 : 0.25))
+                    forces[i] = forces[i] - push
+                    forces[j] = forces[j] + push
+                }
+            }
+            for spring in springs {
+                let delta = positions[spring.b] - positions[spring.a]
+                let dist = delta.length
+                let ideal = radii[spring.a] + radii[spring.b] + moduleClearance * 1.3
+                guard dist > ideal, dist > 1e-6 else { continue }
+                let pull = delta * (((dist - ideal) / dist) * 0.08 * spring.strength)
+                forces[spring.a] = forces[spring.a] + pull
+                forces[spring.b] = forces[spring.b] - pull
+            }
+            for i in 0..<n { forces[i] = forces[i] + (targets[i] - positions[i]) * 0.10 }
+            let stepLimit = max(1.0, spread * 0.22) * cooling
+            for i in 0..<n {
+                let len = forces[i].length
+                positions[i] = positions[i] + (len > stepLimit ? forces[i] * (stepLimit / len) : forces[i])
+            }
+        }
+        separate(&positions, radii: radii, clearance: moduleClearance, seed: "organ")
+
+        let middle = centroid(of: positions)
+        return positions.map { $0 - middle }
+    }
+
+    private static func placeOrganCenters(
+        clusters: [(id: String, moduleIds: [String])],
+        clusterRadii: [Double],
+        clusterOfModule: [String: Int],
+        linkWeight: [String: Double]
+    ) -> [OrganismVec3] {
+        let n = clusters.count
+        if n == 1 { return [.zero] }
+
+        var clusterLinks: [String: Double] = [:]
+        var degree = Array(repeating: 0.0, count: n)
+        for (key, weight) in linkWeight {
+            let parts = key.split(separator: "|", maxSplits: 1).map(String.init)
+            guard parts.count == 2, let a = clusterOfModule[parts[0]], let b = clusterOfModule[parts[1]], a != b else { continue }
+            clusterLinks[a < b ? "\(a)|\(b)" : "\(b)|\(a)", default: 0] += weight
+            degree[a] += weight
+            degree[b] += weight
+        }
+
+        var volume = 0.0
+        for r in clusterRadii { volume += pow(r + organClearance * 0.5, 3) }
+        let bodyRadius = pow(volume, 1.0 / 3.0) * 1.2
+
+        // The most connected organs start in the middle, the loosely connected ones on the outside.
+        let order = (0..<n).sorted { lhs, rhs in
+            degree[lhs] != degree[rhs] ? degree[lhs] > degree[rhs] : clusters[lhs].id < clusters[rhs].id
+        }
+        var positions = Array(repeating: OrganismVec3.zero, count: n)
+        for (rank, idx) in order.enumerated() {
+            let u = (Double(rank) + 0.5) / Double(n)
+            let radial = bodyRadius * pow(u, 1.0 / 3.0)
+            let y = 1.0 - 2.0 * ((Double(rank) * 0.618033988749895).truncatingRemainder(dividingBy: 1.0))
+            let rXY = sqrt(max(0.0, 1.0 - y * y))
+            let theta = Double(rank) * goldenAngle
+            positions[idx] = OrganismVec3(x: radial * rXY * cos(theta), y: radial * y * 1.1, z: radial * rXY * sin(theta) * 0.7)
+        }
+
+        let springs: [(a: Int, b: Int, strength: Double)] = clusterLinks.keys.sorted().compactMap { key in
+            let parts = key.split(separator: "|").compactMap { Int($0) }
+            guard parts.count == 2, let weight = clusterLinks[key] else { return nil }
+            return (parts[0], parts[1], min(1.0, 0.25 + log2(1.0 + weight) * 0.15))
+        }
+
+        let iterations = 110
+        for iter in 0..<iterations {
+            let cooling = 1.0 - Double(iter) / Double(iterations) * 0.85
+            var forces = Array(repeating: OrganismVec3.zero, count: n)
+            for i in 0..<n {
+                for j in (i + 1)..<n {
+                    let delta = positions[j] - positions[i]
+                    let dist = delta.length
+                    let minDist = clusterRadii[i] + clusterRadii[j] + organClearance
+                    guard dist < minDist * 1.3 else { continue }
+                    let dir = dist > 1e-6 ? delta * (1.0 / dist) : deterministicDirection(seed: "org-\(clusters[i].id)-\(clusters[j].id)")
+                    let push = dir * ((minDist * 1.3 - dist) * (dist < minDist ? 0.8 : 0.2))
+                    forces[i] = forces[i] - push
+                    forces[j] = forces[j] + push
+                }
+            }
+            for spring in springs {
+                let delta = positions[spring.b] - positions[spring.a]
+                let dist = delta.length
+                let ideal = clusterRadii[spring.a] + clusterRadii[spring.b] + organClearance * 1.4
+                guard dist > ideal, dist > 1e-6 else { continue }
+                let pull = delta * (((dist - ideal) / dist) * 0.05 * spring.strength)
+                forces[spring.a] = forces[spring.a] + pull
+                forces[spring.b] = forces[spring.b] - pull
+            }
+            // A gentle pull to the middle keeps the body compact; depth is pulled harder, so the body reads from the front.
+            for i in 0..<n {
+                forces[i] = forces[i] - OrganismVec3(x: positions[i].x * 0.012, y: positions[i].y * 0.010, z: positions[i].z * 0.030)
+            }
+            let stepLimit = max(2.0, bodyRadius * 0.12) * cooling
+            for i in 0..<n {
+                let len = forces[i].length
+                positions[i] = positions[i] + (len > stepLimit ? forces[i] * (stepLimit / len) : forces[i])
+            }
+        }
+        separate(&positions, radii: clusterRadii, clearance: organClearance, seed: "body")
+
+        let middle = centroid(of: positions)
+        return positions.map { $0 - middle }
+    }
+
+    /// Pushes spheres apart until no two are closer than their radii plus `clearance`.
+    private static func separate(_ positions: inout [OrganismVec3], radii: [Double], clearance: Double, seed: String) {
+        let n = positions.count
+        for _ in 0..<80 {
+            var moved = false
+            for i in 0..<n {
+                for j in (i + 1)..<n {
+                    let delta = positions[j] - positions[i]
+                    let dist = delta.length
+                    let minDist = radii[i] + radii[j] + clearance
+                    if dist < minDist - 1e-6 {
+                        let dir = dist > 1e-6 ? delta * (1.0 / dist) : deterministicDirection(seed: "\(seed)-\(i)-\(j)")
+                        let push = dir * ((minDist - dist) * 0.52)
+                        positions[i] = positions[i] - push
+                        positions[j] = positions[j] + push
                         moved = true
                     }
                 }
             }
             if !moved { break }
         }
-
-        var result: [String: OrganismNodePlacement] = [:]
-        result.reserveCapacity(count)
-        for i in 0..<count {
-            result[modules[i].id] = OrganismNodePlacement(position: positions[i], radius: radii[i])
-        }
-        return result
-    }
-
-    private static func clampToZone(_ p: OrganismVec3, _ c: ZoneConstraints) -> OrganismVec3 {
-        var x = p.x
-        var y = p.y
-        var z = p.z
-        if let lo = c.minX, x < lo { x = lo }
-        if let hi = c.maxX, x > hi { x = hi }
-        if let lo = c.minY, y < lo { y = lo }
-        if let hi = c.maxY, y > hi { y = hi }
-        if let lo = c.minZ, z < lo { z = lo }
-        if let hi = c.maxZ, z > hi { z = hi }
-        return OrganismVec3(x: x, y: y, z: z)
-    }
-
-    private static func placeNewOrganInAnatomicalZone(
-        _ module: OrganismModule,
-        system: OrganismPhysiologicalSystem,
-        referenceBounds: OrganismBodyEnvelope,
-        placedModules: [String: OrganismNodePlacement]
-    ) -> OrganismNodePlacement {
-        let newRadius = OrganismLayoutEngine.moduleRadius(loc: module.loc)
-        let c = referenceBounds.center
-        let rx = max(8.0, referenceBounds.radii.x)
-        let ry = max(10.0, referenceBounds.radii.y)
-        let rz = max(6.0, referenceBounds.radii.z)
-
-        let side: Double = deterministicUnitFloat(for: module.id) >= 0.5 ? 1.0 : -1.0
-        let zoneAnchor: OrganismVec3
-        switch system {
-        case .sensory: zoneAnchor = OrganismVec3(x: c.x, y: c.y + ry * 0.65, z: c.z + rz * 0.35)
-        case .nervous: zoneAnchor = OrganismVec3(x: c.x, y: c.y + ry * 0.15, z: c.z + rz * 0.05)
-        case .circulatory: zoneAnchor = OrganismVec3(x: c.x, y: c.y + ry * 0.10, z: c.z + rz * 0.50)
-        case .skeletal: zoneAnchor = OrganismVec3(x: c.x, y: c.y, z: min(-4.0, c.z - rz * 0.55))
-        case .digestive: zoneAnchor = OrganismVec3(x: c.x, y: min(-4.0, c.y - ry * 0.55), z: c.z + rz * 0.25)
-        case .muscular: zoneAnchor = OrganismVec3(x: c.x + side * rx * 0.72, y: c.y - ry * 0.10, z: c.z)
-        }
-
-        let existing = placedModules.keys.sorted().compactMap { placedModules[$0] }
-        func isFree(_ pos: OrganismVec3) -> Bool {
-            if system == .skeletal && pos.z >= -1.0 { return false }
-            if system == .sensory && pos.y <= 1.0 { return false }
-            if system == .digestive && pos.y >= -1.0 { return false }
-            for other in existing {
-                if pos.distance(to: other.position) < newRadius + other.radius + hardClearance {
-                    return false
-                }
-            }
-            return true
-        }
-
-        if isFree(zoneAnchor) {
-            return OrganismNodePlacement(position: zoneAnchor, radius: newRadius)
-        }
-
-        let step = max(1.2, newRadius * 0.45)
-        let seedPhase = deterministicUnitFloat(for: module.id) * 2.0 * .pi
-        var shell = step
-        for _ in 0..<80 {
-            var best: (pos: OrganismVec3, dist: Double)?
-            for k in 0..<32 {
-                let u = (Double(k) + 0.5) / 32.0
-                let y = 1.0 - 2.0 * u
-                let rXY = sqrt(max(0.0, 1.0 - y * y))
-                let theta = Double(k) * goldenAngle + seedPhase
-                let cand = zoneAnchor + OrganismVec3(
-                    x: shell * rXY * cos(theta),
-                    y: shell * y,
-                    z: shell * rXY * sin(theta)
-                )
-                if isFree(cand) {
-                    let d = cand.distance(to: zoneAnchor)
-                    if best == nil || d < best!.dist { best = (cand, d) }
-                }
-            }
-            if let hit = best {
-                return OrganismNodePlacement(position: hit.pos, radius: newRadius)
-            }
-            shell += step
-        }
-
-        return OrganismNodePlacement(
-            position: zoneAnchor + deterministicDirection(seed: module.id) * shell,
-            radius: newRadius
-        )
     }
 
     // MARK: - Spine Axis & Body Envelope Computation
@@ -1060,8 +1042,9 @@ public enum OrganismAnatomyLayout {
 
         let weights = files.map { 0.55 + 0.45 * log2(1.0 + Double(max($0.loc, 1)) / 20.0) }
         let cubeSum = weights.reduce(0.0) { $0 + $1 * $1 * $1 }
-        let scale = pow((0.30 * pow(innerRadius, 3)) / max(cubeSum, 1e-6), 1.0 / 3.0)
-        let radii = weights.map { min(innerRadius * 0.46, max(0.18, $0 * scale)) }
+        // Cells fill a small part of the organ, so there is room to see between them.
+        let scale = pow((0.13 * pow(innerRadius, 3)) / max(cubeSum, 1e-6), 1.0 / 3.0)
+        let radii = weights.map { min(innerRadius * 0.40, max(0.18, $0 * scale)) }
 
         var locals: [OrganismVec3] = []
         locals.reserveCapacity(count)
@@ -1075,7 +1058,7 @@ public enum OrganismAnatomyLayout {
             locals.append(OrganismVec3(x: radial * rXY * cos(theta), y: radial * y, z: radial * rXY * sin(theta)))
         }
 
-        relaxInsideSphere(locals: &locals, radii: radii, containerRadius: innerRadius, iterations: 24, anchors: nil)
+        relaxInsideSphere(locals: &locals, radii: radii, containerRadius: innerRadius, iterations: 30, anchors: nil, gap: cellGap)
 
         var result: [String: OrganismNodePlacement] = [:]
         result.reserveCapacity(count)
@@ -1115,7 +1098,7 @@ public enum OrganismAnatomyLayout {
 
         let weights = ordered.map { 0.60 + 0.40 * log2(1.0 + Double(max($0.loc, 1)) / 10.0) }
         let cubeSum = weights.reduce(0.0) { $0 + $1 * $1 * $1 }
-        let scale = pow((0.28 * pow(innerRadius, 3)) / max(cubeSum, 1e-6), 1.0 / 3.0)
+        let scale = pow((0.14 * pow(innerRadius, 3)) / max(cubeSum, 1e-6), 1.0 / 3.0)
         let radii = weights.map { min(innerRadius * 0.42, max(0.04, $0 * scale)) }
 
         let groupCount = sortedGroupKeys.count
@@ -1156,7 +1139,7 @@ public enum OrganismAnatomyLayout {
             locals.append(clampInsideSphere(raw, maxDistance: max(0.0, innerRadius - radii[i])))
         }
 
-        relaxInsideSphere(locals: &locals, radii: radii, containerRadius: innerRadius, iterations: 22, anchors: anchors)
+        relaxInsideSphere(locals: &locals, radii: radii, containerRadius: innerRadius, iterations: 26, anchors: anchors, gap: cellGap)
 
         var result: [String: OrganismNodePlacement] = [:]
         result.reserveCapacity(count)
@@ -1174,7 +1157,8 @@ public enum OrganismAnatomyLayout {
         radii: [Double],
         containerRadius: Double,
         iterations: Int,
-        anchors: [OrganismVec3]?
+        anchors: [OrganismVec3]?,
+        gap: Double
     ) {
         let n = locals.count
         guard n > 1 else { return }
@@ -1183,7 +1167,7 @@ public enum OrganismAnatomyLayout {
                 for j in (i + 1)..<n {
                     let delta = locals[j] - locals[i]
                     let dist = delta.length
-                    let minDist = radii[i] + radii[j]
+                    let minDist = (radii[i] + radii[j]) * gap
                     if dist < minDist {
                         let dir = dist > 1e-6 ? delta * (1.0 / dist) : deterministicDirection(seed: "pack-\(i)-\(j)")
                         let push = dir * ((minDist - dist) * 0.50)

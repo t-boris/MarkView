@@ -295,6 +295,96 @@
     statusPill.setAttribute('aria-live', 'polite');
     metaBar.append(folderBanner, precisionStrip, statusPill);
 
+    // 3b. Focus bar: how the organism is arranged, the Active set, and signal tracing.
+    const focusBar = mkEl('div', 'organism-focusbar');
+    focusBar.setAttribute('role', 'toolbar');
+    focusBar.setAttribute('aria-label', 'Arrangement, Active elements and signal tracing');
+
+    const arrangeGroup = mkEl('div', 'organism-focus-group');
+    arrangeGroup.append(mkEl('span', 'organism-focus-label', 'Arrange by'));
+    const arrangeSelect = /** @type {HTMLSelectElement} */ (mkEl('select', 'organism-select organism-arrange-select'));
+    arrangeSelect.setAttribute('aria-label', 'Arrange modules by');
+    arrangeSelect.dataset.organismControl = 'arrange-mode';
+    (M.ARRANGE_MODES || []).forEach(function (/** @type {any} */ mode) {
+        const opt = /** @type {HTMLOptionElement} */ (document.createElement('option'));
+        opt.value = mode.id;
+        opt.textContent = mode.label;
+        opt.title = mode.title;
+        arrangeSelect.append(opt);
+    });
+    const regionsBtn = mkButton('Group outlines', function () {
+        regionsVisible = !regionsVisible;
+        if (sceneApi) sceneApi.setRegionsVisible(regionsVisible);
+        syncFocusBar();
+    }, 'arch-btn on', 'Show or hide the outline and name of each group of modules (organs, systems or clusters)');
+    regionsBtn.dataset.organismControl = 'region-outlines';
+    arrangeGroup.append(arrangeSelect, regionsBtn);
+
+    const activeGroup = mkEl('div', 'organism-focus-group');
+    activeGroup.append(mkEl('span', 'organism-focus-label', 'Active'));
+    const markActiveBtn = mkButton('☆ Mark', function () {
+        const entry = selectionEntry();
+        if (entry) toggleActive(entry);
+    }, 'arch-btn', 'Mark the selected element Active, or unmark it (Shortcut: A)');
+    markActiveBtn.dataset.organismControl = 'active-mark';
+    const addLinkedBtn = mkButton('+ Linked', function () {
+        const entry = selectionEntry();
+        if (entry) addLinkedToActive(entry);
+    }, 'arch-btn', 'Mark the selected element and everything directly linked to it Active');
+    addLinkedBtn.dataset.organismControl = 'active-add-linked';
+    const activeOnlyBtn = mkButton('Show Active only', function () {
+        setActiveOnly(!activeOnly);
+    }, 'arch-btn', 'Hide everything that is not marked Active');
+    activeOnlyBtn.dataset.organismControl = 'active-only';
+    const clearActiveBtn = mkButton('Clear', function () {
+        clearActive();
+    }, 'arch-btn', 'Unmark every Active element');
+    clearActiveBtn.dataset.organismControl = 'active-clear';
+    activeGroup.append(markActiveBtn, addLinkedBtn, activeOnlyBtn, clearActiveBtn);
+
+    const signalGroup = mkEl('div', 'organism-focus-group organism-signal-group');
+    signalGroup.append(mkEl('span', 'organism-focus-label', 'Signal'));
+    const signalStartBtn = mkButton('⚡ Trace from selection', function () {
+        if (signal) {
+            stopSignal();
+            return;
+        }
+        const entry = selectionEntry();
+        if (entry) startSignal(entry);
+    }, 'arch-btn', 'Hide everything and light up, step by step, what the selected element reaches');
+    signalStartBtn.dataset.organismControl = 'signal-start';
+    const signalDirSelect = /** @type {HTMLSelectElement} */ (mkEl('select', 'organism-select organism-signal-dir'));
+    signalDirSelect.setAttribute('aria-label', 'Signal direction');
+    signalDirSelect.dataset.organismControl = 'signal-direction';
+    [['downstream', 'What it reaches'], ['upstream', 'What reaches it']].forEach(function (pair) {
+        const opt = /** @type {HTMLOptionElement} */ (document.createElement('option'));
+        opt.value = pair[0];
+        opt.textContent = pair[1];
+        signalDirSelect.append(opt);
+    });
+    const signalKindsWrap = mkEl('div', 'organism-signal-kinds');
+    signalKindsWrap.setAttribute('role', 'group');
+    signalKindsWrap.setAttribute('aria-label', 'Kinds of links the signal travels');
+    const signalPrevBtn = mkButton('◀', function () {
+        if (signal) setSignalStep(signal.step - 1);
+    }, 'arch-btn organism-icon-btn', 'Previous step (Shortcut: [)');
+    signalPrevBtn.setAttribute('aria-label', 'Previous signal step');
+    signalPrevBtn.dataset.organismControl = 'signal-prev';
+    const signalStepLabel = mkEl('span', 'organism-signal-step', '');
+    signalStepLabel.setAttribute('aria-live', 'polite');
+    const signalNextBtn = mkButton('▶', function () {
+        if (signal) setSignalStep(signal.step + 1);
+    }, 'arch-btn organism-icon-btn', 'Next step (Shortcut: ])');
+    signalNextBtn.setAttribute('aria-label', 'Next signal step');
+    signalNextBtn.dataset.organismControl = 'signal-next';
+    const signalPlayBtn = mkButton('Play', function () {
+        toggleSignalPlay();
+    }, 'arch-btn', 'Advance one step at a time by itself');
+    signalPlayBtn.dataset.organismControl = 'signal-play';
+    signalGroup.append(signalStartBtn, signalDirSelect, signalKindsWrap, signalPrevBtn, signalStepLabel, signalNextBtn, signalPlayBtn);
+
+    focusBar.append(arrangeGroup, activeGroup, signalGroup);
+
     // 4. Main Split Workspace: 3D Living Biological Stage + Resizable Inspector Drawer
     const workspace = mkEl('div', 'organism-workspace');
     const stageWrap = mkEl('div', 'organism-stage-wrap');
@@ -496,7 +586,18 @@
     emptyOverlay.hidden = true;
     const legendBar = mkEl('div', 'organism-legend');
     legendBar.setAttribute('aria-label', 'Architecture layers and protocols legend');
-    stageWrap.append(canvasHost, identityCard, insideBanner, diffBanner, navHud, emptyOverlay, legendBar);
+    // Says what limits the view (signal, search, a pinned group or Active only) and clears it.
+    const focusBanner = mkEl('div', 'organism-focus-banner');
+    focusBanner.setAttribute('role', 'status');
+    focusBanner.setAttribute('aria-live', 'polite');
+    focusBanner.hidden = true;
+    const focusBannerText = mkEl('span', 'organism-focus-banner-text', '');
+    const focusBannerClearBtn = mkButton('✕ Show everything', function () {
+        clearCurrentFocusLayer();
+    }, 'organism-nav-btn', 'Stop hiding the rest of the organism');
+    focusBannerClearBtn.dataset.organismControl = 'focus-clear';
+    focusBanner.append(focusBannerText, focusBannerClearBtn);
+    stageWrap.append(canvasHost, identityCard, insideBanner, diffBanner, focusBanner, navHud, emptyOverlay, legendBar);
 
     const resizer = mkEl('div', 'mv-resizer organism-resizer');
     const inspector = mkEl('aside', 'organism-inspector');
@@ -523,13 +624,10 @@
     const searchInput = /** @type {HTMLInputElement} */ (document.createElement('input'));
     searchInput.type = 'search';
     searchInput.className = 'organism-search-input';
-    searchInput.placeholder = 'Search modules, files, functions, I/O…';
-    searchInput.setAttribute('aria-label', 'Search modules, files, functions, and external interfaces');
+    searchInput.placeholder = 'Search names and inside files…';
+    searchInput.setAttribute('aria-label', 'Search modules, files, functions, subjects, external interfaces and the text of files');
     const searchClearBtn = mkButton('✕', function () {
-        searchQuery = '';
-        searchInput.value = '';
-        searchClearBtn.hidden = true;
-        renderInspector();
+        clearSearch();
     }, 'arch-btn organism-btn-xs organism-search-clear', 'Clear search');
     searchClearBtn.hidden = true;
     searchBar.append(searchInput, searchClearBtn);
@@ -610,7 +708,7 @@
 
     timelineWrap.append(tlControls, tlTracksWrap);
 
-    root.append(topBar, secondaryBar, metaBar, workspace, timelineWrap);
+    root.append(topBar, secondaryBar, metaBar, focusBar, workspace, timelineWrap);
 
     // ------------------------------------------------------------------ View state
 
@@ -630,7 +728,7 @@
     let includeTestsAndDocs = false;
     /** @type {string[]} */
     const ALL_FILTER_LAYER_IDS = (M.FILTERABLE_LAYER_IDS && M.FILTERABLE_LAYER_IDS.slice()) ||
-        ['interface', 'core', 'transport', 'data', 'runtime', 'foundation', 'external', 'security'];
+        ['interface', 'core', 'transport', 'data', 'runtime', 'foundation', 'types', 'external', 'security'];
     /** @type {Set<string>} */
     let activeLayers = new Set(ALL_FILTER_LAYER_IDS);
     let activeFlowId = 'all';
@@ -648,6 +746,26 @@
     let renderedDiffKey = '';
     /** @type {{ kind: string, id: string }|null} */ let neighborFocus = null;
     let searchQuery = '';
+    /** True while the inspector lists the search results; a selection made from them keeps the search. */
+    let searchListOpen = false;
+    /** @type {any} */ let searchState = null;
+    /** @type {{ query: string, hits: any[], truncated: boolean, error: string|null }|null} */ let contentSearch = null;
+    let contentSearchPending = '';
+    let contentSearchTimer = 0;
+    /** @type {string} */ let arrangeMode = 'organs';
+    let arrangeCacheKey = '';
+    /** @type {any} */ let arrangeCache = null;
+    let regionsVisible = true;
+    /** @type {Map<string, { kind: string, id: string }>} */ const activeEntries = new Map();
+    let activeOnly = false;
+    let loadedActiveKey = '';
+    /** @type {{ label: string, focus: any }|null} */ let pinnedFocus = null;
+    /** @type {{ origin: { kind: string, id: string }, propagation: any, step: number, timer: number }|null} */ let signal = null;
+    /** @type {'downstream'|'upstream'} */ let signalDirection = 'downstream';
+    /** @type {Set<string>} */ let signalKinds = new Set(['calls', 'events', 'grpc', 'http', 'bridge', 'ipc', 'storage']);
+    /** @type {any} */ let signalGraphModel = null;
+    /** @type {any} */ let signalGraphCache = null;
+    /** @type {any} */ let signalFrameCache = null;
     let moduleFileFilter = '';
     /** @type {'loc'|'functions'|'name'} */ let moduleFileSort = 'loc';
     /** @type {'loc'|'connections'|'name'} */ let overviewModSort = 'loc';
@@ -1234,11 +1352,8 @@
     function selectAndInspect(hit, opts) {
         selection = hit;
         moduleFileFilter = '';
-        if (searchQuery) {
-            searchQuery = '';
-            searchInput.value = '';
-            searchClearBtn.hidden = true;
-        }
+        // The search stays: what it isolated remains on screen while one of its results is inspected.
+        searchListOpen = false;
         if (inspectorMode === 'mappings') inspectorMode = 'inspect';
         if (inspectorCollapsed) setInspectorCollapsed(false);
 
@@ -1300,6 +1415,8 @@
                     sceneApi.focusInsideModule(hit.id);
                 } else if (hit.kind === 'module') sceneApi.focusModule(hit.id);
                 else if (hit.kind === 'externalExchange') sceneApi.focusExternalExchange(hit.id);
+                else if (hit.kind === 'messageBus') sceneApi.focusMessageBus(hit.id);
+                else if (hit.kind === 'messageSubject' && hit.item) sceneApi.focusMessageBus(hit.item.busId);
                 else if (hit.kind === 'securityBoundary' && sceneApi.focusSecurityBoundary) sceneApi.focusSecurityBoundary(hit.id);
                 else if (hit.kind === 'file' && sceneApi.focusFile) sceneApi.focusFile(hit.id);
                 else if (hit.kind === 'function' && hit.item && hit.item.fileId && sceneApi.focusFile) sceneApi.focusFile(hit.item.fileId);
@@ -1311,6 +1428,7 @@
         }
         syncShellModeUI();
         syncInspectorHeader();
+        syncFocusBar();
         renderInspector();
     }
 
@@ -1395,6 +1513,7 @@
         sceneApi = S.createScene(canvasHost, {
             onSelect: function (hit) {
                 selection = hit;
+                if (hit) searchListOpen = false;
                 if (inspectorMode === 'mappings' && hit) inspectorMode = 'inspect';
                 if (hit && inspectorCollapsed) setInspectorCollapsed(false);
                 // Clicking an external exchange world node automatically stimulates across the membrane!
@@ -1413,6 +1532,7 @@
                 if (sceneApi) sceneApi.setSelection(selection);
                 syncShellModeUI();
                 syncInspectorHeader();
+                syncFocusBar();
                 renderInspector();
             },
             onEnterInside: function (moduleId) {
@@ -1447,6 +1567,8 @@
         if (sceneApi.setShowBackbone) sceneApi.setShowBackbone(showBackbone);
         if (sceneApi.setInteractionMode) sceneApi.setInteractionMode(interactionMode);
         sceneApi.setVitalFlow(activeFlowId, stimulatedTargetId, vitalFlowPlaying);
+        sceneApi.setRegionsVisible(regionsVisible);
+        sceneApi.setActiveMarks(new Set(activeEntries.keys()));
         renderedModelKey = '';
         renderedDiffKey = '';
         syncSceneData();
@@ -1460,8 +1582,17 @@
         const rawLayout = st && st.layout;
         const folderScope = (st && st.folderScope) || null;
         const filtered = M.filterModelByFolder(rawModel, rawLayout, folderScope);
-        visibleModel = filtered.model;
-        visibleLayout = filtered.layout;
+        // Arranging is a layout of its own: do it once per model and mode, not on every state push.
+        const arrangeKey = rawModel
+            ? [rawModel.snapshotId || '', rawModel.createdAt || '', (rawModel.modules || []).length, (rawModel.files || []).length,
+                (rawModel.moduleVessels || []).length, rawLayout ? (rawLayout.updatedAt || '') : '', filtered.folderPath || '', arrangeMode].join('|')
+            : '';
+        if (!arrangeCache || arrangeCacheKey !== arrangeKey) {
+            arrangeCache = M.arrangeLayout(filtered.model, filtered.layout, arrangeMode);
+            arrangeCacheKey = arrangeKey;
+        }
+        visibleModel = arrangeCache.model;
+        visibleLayout = arrangeCache.layout;
         visibleIdx = M.indexModel(visibleModel);
         isFolderFiltered = filtered.filtered;
         activeFolderScope = filtered.folderPath;
@@ -1505,6 +1636,7 @@
                 visibleModel.createdAt || '',
                 visibleModel.sourceKind || '',
                 activeFolderScope || '',
+                arrangeMode,
                 (visibleModel.modules || []).length,
                 (visibleModel.files || []).length,
                 (visibleModel.functions || []).length,
@@ -1530,11 +1662,16 @@
             if (sceneApi.setShellMode) sceneApi.setShellMode(shellMode, insideModuleId, showSoloShell, currentDrillTarget());
             sceneApi.setVitalFlow(activeFlowId, stimulatedTargetId, vitalFlowPlaying);
             syncShellModeUI();
+            refreshFocusForModel();
             const snapId = (visibleModel && visibleModel.snapshotId) || '';
-            if (snapId && snapId !== restoredCameraSnapshotId) {
-                restoredCameraSnapshotId = snapId;
-                if (visibleLayout && visibleLayout.camera && !isFolderFiltered) {
+            const cameraKey = snapId + '|' + arrangeMode;
+            if (snapId && cameraKey !== restoredCameraSnapshotId) {
+                restoredCameraSnapshotId = cameraKey;
+                // The saved camera belongs to the app's own arrangement; any other is framed whole.
+                if (visibleLayout && visibleLayout.camera && !isFolderFiltered && arrangeMode === 'organs' && !currentFocusLayer()) {
                     sceneApi.setCamera(visibleLayout.camera);
+                } else if (currentFocusLayer()) {
+                    applyFocus({ autoZoom: true });
                 } else {
                     sceneApi.fitCamera();
                 }
@@ -2118,12 +2255,12 @@
         }
 
         // Living Biological Anatomy Legend: 6 physiological systems + 6 transport protocols + boundary
-        ['sensory', 'nervous', 'circulatory', 'digestive', 'skeletal', 'muscular'].forEach(function (sysId) {
+        ['sensory', 'nervous', 'circulatory', 'digestive', 'skeletal', 'muscular', 'immune', 'connective', 'respiratory'].forEach(function (sysId) {
             const pal = M.systemPalette(sysId, dark);
             addItem('', pal.icon, pal.label, pal.membrane);
         });
         legendBar.append(mkEl('span', 'organism-legend-sep', '|'));
-        ['inProcess', 'bridge', 'httpRpc', 'grpc', 'ipcQueue', 'storage', 'staticImport'].forEach(function (protoId) {
+        ['inProcess', 'messageBus', 'bridge', 'httpRpc', 'grpc', 'ipcQueue', 'storage', 'staticImport'].forEach(function (protoId) {
             const ps = M.protocolStyle(protoId, dark);
             addItem('', ps.symbol, ps.label, ps.color);
         });
@@ -2461,6 +2598,791 @@
         }
     }
 
+    // ------------------------------------------------------------------ Focus: arrangement, Active set, search, signal
+
+    /** The kinds of elements that can be marked Active. */
+    const ACTIVE_KINDS = ['module', 'file', 'function', 'externalExchange', 'messageBus'];
+    /** The kinds a signal can start from. */
+    const SIGNAL_ORIGIN_KINDS = ['module', 'file', 'function'];
+
+    /** The selected element as an Active entry, when its kind can be one. */
+    function selectionEntry() {
+        if (!selection || !selection.id || ACTIVE_KINDS.indexOf(selection.kind) < 0) return null;
+        return { kind: String(selection.kind), id: String(selection.id) };
+    }
+
+    /** @param {{ kind: string, id: string }} entry */
+    function entryName(entry) {
+        if (!entry || !visibleModel || !visibleIdx) return entry ? entry.id : '';
+        if (entry.kind === 'module') {
+            const mod = visibleIdx.modulesById.get(entry.id);
+            return mod ? mod.name : entry.id;
+        }
+        if (entry.kind === 'file') {
+            const file = visibleIdx.filesById.get(entry.id);
+            return file ? file.name : entry.id;
+        }
+        if (entry.kind === 'function') {
+            const fn = visibleIdx.functionsById.get(entry.id);
+            return fn ? (fn.qualifiedName || fn.name) : entry.id;
+        }
+        const anatomy = visibleModel.anatomy || {};
+        if (entry.kind === 'externalExchange') {
+            const ex = (anatomy.externalExchanges || []).find(function (/** @type {any} */ e) { return e.id === entry.id; });
+            return ex ? (ex.peerName || ex.id) : entry.id;
+        }
+        if (entry.kind === 'messageBus') {
+            const bus = (anatomy.messageBuses || []).find(function (/** @type {any} */ b) { return b.id === entry.id; });
+            return bus ? bus.displayName : entry.id;
+        }
+        return entry.id;
+    }
+
+    /** @param {{ kind: string, id: string }} entry */
+    function entryItem(entry) {
+        if (!entry || !visibleModel || !visibleIdx) return null;
+        if (entry.kind === 'module') return visibleIdx.modulesById.get(entry.id) || null;
+        if (entry.kind === 'file') return visibleIdx.filesById.get(entry.id) || null;
+        if (entry.kind === 'function') return visibleIdx.functionsById.get(entry.id) || null;
+        const anatomy = visibleModel.anatomy || {};
+        const list = entry.kind === 'externalExchange' ? (anatomy.externalExchanges || []) : (anatomy.messageBuses || []);
+        return list.find(function (/** @type {any} */ e) { return e.id === entry.id; }) || null;
+    }
+
+    // ---- Active set (kept per project)
+
+    function activeStorageKey() {
+        return 'markview-organism-active:' + normRoot(payload && payload.root);
+    }
+
+    function loadActiveEntries() {
+        const key = activeStorageKey();
+        if (key === loadedActiveKey) return;
+        loadedActiveKey = key;
+        activeEntries.clear();
+        activeOnly = false;
+        try {
+            const raw = JSON.parse(localStorage.getItem(key) || '[]');
+            if (Array.isArray(raw)) {
+                raw.forEach(function (/** @type {any} */ e) {
+                    if (e && typeof e.kind === 'string' && typeof e.id === 'string' && ACTIVE_KINDS.indexOf(e.kind) >= 0) {
+                        activeEntries.set(M.activeKey(e.kind, e.id), { kind: e.kind, id: e.id });
+                    }
+                });
+            }
+        } catch (_e) { /* a damaged list starts empty */ }
+        if (sceneApi) sceneApi.setActiveMarks(new Set(activeEntries.keys()));
+    }
+
+    function saveActiveEntries() {
+        try {
+            localStorage.setItem(activeStorageKey(), JSON.stringify(Array.from(activeEntries.values())));
+        } catch (_e) { /* storage may be unavailable */ }
+    }
+
+    /** @param {{ kind: string, id: string }|null} entry */
+    function isEntryActive(entry) {
+        return Boolean(entry && activeEntries.has(M.activeKey(entry.kind, entry.id)));
+    }
+
+    function activeChanged() {
+        saveActiveEntries();
+        if (!activeEntries.size) activeOnly = false;
+        if (sceneApi) sceneApi.setActiveMarks(new Set(activeEntries.keys()));
+        applyFocus({ autoZoom: activeOnly });
+        syncFocusBar();
+        renderInspector();
+    }
+
+    /** @param {{ kind: string, id: string }} entry */
+    function toggleActive(entry) {
+        const key = M.activeKey(entry.kind, entry.id);
+        if (activeEntries.has(key)) activeEntries.delete(key);
+        else activeEntries.set(key, { kind: entry.kind, id: entry.id });
+        activeChanged();
+    }
+
+    /** Mark an element and everything directly linked to it. @param {{ kind: string, id: string }} entry */
+    function addLinkedToActive(entry) {
+        if (!visibleModel) return;
+        activeEntries.set(M.activeKey(entry.kind, entry.id), { kind: entry.kind, id: entry.id });
+        M.linkedEntries(visibleModel, visibleIdx, entry).forEach(function (/** @type {{ kind: string, id: string }} */ linked) {
+            activeEntries.set(M.activeKey(linked.kind, linked.id), linked);
+        });
+        activeChanged();
+    }
+
+    function clearActive() {
+        activeEntries.clear();
+        activeChanged();
+    }
+
+    /** @param {boolean} on */
+    function setActiveOnly(on) {
+        activeOnly = Boolean(on) && activeEntries.size > 0;
+        applyFocus({ autoZoom: true });
+        syncFocusBar();
+        renderInspector();
+    }
+
+    // ---- Arrangement
+
+    /** @param {string} mode */
+    function setArrangeMode(mode) {
+        if (mode === arrangeMode) return;
+        arrangeMode = mode;
+        arrangeCache = null;
+        syncSceneData();
+        syncFocusBar();
+        renderInspector();
+    }
+
+    // ---- Pinned focus: one organ, one bus or one subject
+
+    /** @param {string} label @param {any} focus */
+    function pinFocus(label, focus) {
+        pinnedFocus = { label: label, focus: focus };
+        applyFocus({ autoZoom: true });
+        syncFocusBar();
+        renderInspector();
+    }
+
+    function clearPinnedFocus() {
+        pinnedFocus = null;
+        applyFocus({ autoZoom: true });
+        syncFocusBar();
+        renderInspector();
+    }
+
+    // ---- Search: names in the page, file contents in the app
+
+    function searchChanged() {
+        const q = searchQuery.trim();
+        if (contentSearchTimer) {
+            window.clearTimeout(contentSearchTimer);
+            contentSearchTimer = 0;
+        }
+        if (q.length < 2) {
+            contentSearchPending = '';
+            if (contentSearch) {
+                contentSearch = null;
+                A.post('organismSearchContent', { query: '' });
+            }
+        } else if (!contentSearch || contentSearch.query.toLowerCase() !== q.toLowerCase()) {
+            contentSearchPending = q;
+            contentSearchTimer = window.setTimeout(function () {
+                contentSearchTimer = 0;
+                A.post('organismSearchContent', { query: q });
+            }, 280);
+        }
+        recomputeSearch(true);
+    }
+
+    /** @param {boolean} zoom */
+    function recomputeSearch(zoom) {
+        const q = searchQuery.trim();
+        if (!q || !visibleModel) {
+            searchState = null;
+        } else {
+            const hits = contentSearch && contentSearch.query.toLowerCase() === q.toLowerCase() ? contentSearch.hits : [];
+            searchState = M.searchFocus(visibleModel, visibleIdx, q, hits);
+        }
+        applyFocus({ autoZoom: zoom && Boolean(!searchState || searchState.total) });
+        syncFocusBar();
+        renderInspector();
+    }
+
+    function clearSearch() {
+        searchQuery = '';
+        searchInput.value = '';
+        searchClearBtn.hidden = true;
+        searchListOpen = false;
+        searchChanged();
+    }
+
+    /**
+     * Swift → JS: the files whose text holds the query (`window.setOrganismContentSearch(rootPath, result)`).
+     * @param {string} rootPath
+     * @param {any} result
+     */
+    function setContentSearch(rootPath, result) {
+        if (normRoot(rootPath) !== normRoot(payload && payload.root)) return;
+        contentSearch = result
+            ? {
+                query: String(result.query || ''),
+                hits: Array.isArray(result.hits) ? result.hits : [],
+                truncated: Boolean(result.truncated),
+                error: result.error ? String(result.error) : null
+            }
+            : null;
+        if (contentSearch && contentSearchPending.toLowerCase() === contentSearch.query.toLowerCase()) contentSearchPending = '';
+        if (searchQuery.trim()) recomputeSearch(true);
+    }
+
+    // ---- Signal: what an element reaches, one step after another
+
+    function signalGraph() {
+        if (signalGraphModel !== visibleModel) {
+            signalGraphModel = visibleModel;
+            signalGraphCache = M.buildSignalGraph(visibleModel);
+        }
+        return signalGraphCache;
+    }
+
+    function stopSignalTimer() {
+        if (signal && signal.timer) {
+            window.clearInterval(signal.timer);
+            signal.timer = 0;
+        }
+    }
+
+    /** @param {{ kind: string, id: string }} entry */
+    function startSignal(entry) {
+        if (!entry || !visibleModel || SIGNAL_ORIGIN_KINDS.indexOf(entry.kind) < 0) return;
+        stopSignalTimer();
+        signal = { origin: { kind: entry.kind, id: entry.id }, propagation: null, step: 0, timer: 0 };
+        recomputeSignal(false);
+    }
+
+    /** @param {boolean} keepStep */
+    function recomputeSignal(keepStep) {
+        if (!signal) return;
+        signal.propagation = M.propagateSignal(signalGraph(), visibleIdx, signal.origin, {
+            kinds: signalKinds, direction: signalDirection, maxSteps: 24
+        });
+        const count = signal.propagation.steps.length;
+        // A new trace opens on its first hop: the origin alone shows nothing of where the signal goes.
+        signal.step = keepStep ? Math.max(0, Math.min(signal.step, count - 1)) : Math.min(1, Math.max(0, count - 1));
+        applyFocus({ autoZoom: true });
+        syncFocusBar();
+        renderInspector();
+    }
+
+    /** @param {number} step */
+    function setSignalStep(step) {
+        if (!signal || !signal.propagation) return;
+        const count = signal.propagation.steps.length;
+        const next = Math.max(0, Math.min(count - 1, step));
+        if (next === signal.step) return;
+        signal.step = next;
+        applyFocus({ autoZoom: true });
+        syncFocusBar();
+        renderInspector();
+    }
+
+    function toggleSignalPlay() {
+        if (!signal || !signal.propagation) return;
+        if (signal.timer) {
+            stopSignalTimer();
+            syncFocusBar();
+            return;
+        }
+        const count = signal.propagation.steps.length;
+        if (signal.step >= count - 1) setSignalStep(0);
+        signal.timer = window.setInterval(function () {
+            if (!signal || !signal.propagation) return;
+            if (signal.step >= signal.propagation.steps.length - 1) {
+                stopSignalTimer();
+                syncFocusBar();
+                return;
+            }
+            setSignalStep(signal.step + 1);
+        }, 1500);
+        syncFocusBar();
+    }
+
+    function stopSignal() {
+        stopSignalTimer();
+        signal = null;
+        signalFrameCache = null;
+        applyFocus({ autoZoom: true });
+        syncFocusBar();
+        renderInspector();
+    }
+
+    // ---- One focus at a time
+
+    /** What limits the view now: a signal, then a search, then a pinned group, then Active only. */
+    function currentFocusLayer() {
+        if (signal && signal.propagation) return 'signal';
+        if (searchState && searchQuery.trim().length >= 2) return 'search';
+        if (pinnedFocus) return 'pinned';
+        if (activeOnly && activeEntries.size) return 'active';
+        return null;
+    }
+
+    /** @param {{ autoZoom?: boolean }=} opts */
+    function applyFocus(opts) {
+        const layer = currentFocusLayer();
+        /** @type {any} */ let focus = null;
+        /** @type {any} */ let lit = null;
+        signalFrameCache = null;
+        if (layer === 'signal' && signal) {
+            const frame = M.signalFrame(signal.propagation, signal.step, visibleIdx);
+            signalFrameCache = frame;
+            focus = frame.focus;
+            lit = {
+                moduleIds: frame.litModuleIds, fileIds: frame.litFileIds, functionIds: frame.litFunctionIds,
+                vesselIds: frame.litVesselIds, busSpokes: frame.litBusSpokes
+            };
+        } else if (layer === 'search') {
+            // A search with no result hides nothing: an empty organism would say nothing about why.
+            focus = searchState.total ? searchState.focus : null;
+        } else if (layer === 'pinned' && pinnedFocus) {
+            focus = pinnedFocus.focus;
+        } else if (layer === 'active') {
+            focus = M.focusFromEntries(visibleModel, visibleIdx, Array.from(activeEntries.values()));
+        }
+        if (sceneApi) {
+            sceneApi.setLit(lit);
+            sceneApi.setFocus(focus, { autoZoom: Boolean(opts && opts.autoZoom) });
+        }
+        syncFocusBanner();
+    }
+
+    function clearCurrentFocusLayer() {
+        const layer = currentFocusLayer();
+        if (layer === 'signal') stopSignal();
+        else if (layer === 'search') clearSearch();
+        else if (layer === 'pinned') clearPinnedFocus();
+        else if (layer === 'active') setActiveOnly(false);
+    }
+
+    /** After the scene got a new model: what was marked, traced or searched is applied to it again. */
+    function refreshFocusForModel() {
+        if (!sceneApi) return;
+        sceneApi.setRegionsVisible(regionsVisible);
+        sceneApi.setActiveMarks(new Set(activeEntries.keys()));
+        if (signal) {
+            if (entryItem(signal.origin)) {
+                signal.propagation = M.propagateSignal(signalGraph(), visibleIdx, signal.origin, {
+                    kinds: signalKinds, direction: signalDirection, maxSteps: 24
+                });
+                signal.step = Math.max(0, Math.min(signal.step, signal.propagation.steps.length - 1));
+            } else {
+                stopSignalTimer();
+                signal = null;
+            }
+        }
+        if (pinnedFocus && pinnedFocus.focus && pinnedFocus.focus.moduleIds) {
+            const alive = Array.from(pinnedFocus.focus.moduleIds).some(function (id) { return visibleIdx && visibleIdx.modulesById.has(id); });
+            if (!alive) pinnedFocus = null;
+        }
+        if (searchQuery.trim() && visibleModel) {
+            const q = searchQuery.trim();
+            const hits = contentSearch && contentSearch.query.toLowerCase() === q.toLowerCase() ? contentSearch.hits : [];
+            searchState = M.searchFocus(visibleModel, visibleIdx, q, hits);
+        } else {
+            searchState = null;
+        }
+        applyFocus({ autoZoom: false });
+        syncFocusBar();
+    }
+
+    /** @param {number} n @param {string} one @param {string} many */
+    function countLabel(n, one, many) {
+        return n + ' ' + (n === 1 ? one : many);
+    }
+
+    function syncFocusBanner() {
+        const layer = currentFocusLayer();
+        focusBanner.hidden = !layer;
+        focusBanner.dataset.layer = layer || '';
+        if (!layer) return;
+        let text = '';
+        if (layer === 'signal' && signal && signalFrameCache) {
+            const frame = signalFrameCache;
+            const name = entryName(signal.origin);
+            const lead = signalDirection === 'upstream' ? '⚡ What reaches ' : '⚡ Signal from ';
+            if (frame.stepCount <= 1) {
+                text = lead + name + ': nothing over the chosen kinds of links';
+            } else if (frame.stepIndex === 0) {
+                text = lead + name + ' · start';
+            } else {
+                const parts = [];
+                if (frame.litModuleIds.size) parts.push(countLabel(frame.litModuleIds.size, 'module', 'modules'));
+                if (frame.litFileIds.size) parts.push(countLabel(frame.litFileIds.size, 'file', 'files'));
+                if (frame.litFunctionIds.size) parts.push(countLabel(frame.litFunctionIds.size, 'function', 'functions'));
+                text = lead + name + ' · step ' + frame.stepIndex + ' of ' + (frame.stepCount - 1) + ' · lit: ' + (parts.join(', ') || 'nothing new');
+            }
+        } else if (layer === 'search' && searchState) {
+            const c = searchState.counts;
+            const parts = [];
+            if (c.modules) parts.push(countLabel(c.modules, 'module', 'modules'));
+            if (c.files) parts.push(countLabel(c.files, 'file name', 'file names'));
+            if (c.functions) parts.push(countLabel(c.functions, 'function', 'functions'));
+            if (c.subjects) parts.push(countLabel(c.subjects, 'subject', 'subjects'));
+            if (c.peers) parts.push(countLabel(c.peers, 'outside peer', 'outside peers'));
+            if (c.contentFiles) parts.push(countLabel(c.contentFiles, 'file by its text', 'files by their text'));
+            text = 'Search "' + searchQuery.trim() + '": ' + (parts.length ? parts.join(' · ') : 'no matches, nothing is hidden');
+            if (contentSearchPending) text += ' · searching inside files…';
+        } else if (layer === 'pinned' && pinnedFocus) {
+            text = pinnedFocus.label;
+        } else if (layer === 'active') {
+            text = 'Active only: ' + countLabel(activeEntries.size, 'element', 'elements');
+        }
+        focusBannerText.textContent = text;
+    }
+
+    function syncFocusBar() {
+        arrangeSelect.value = arrangeMode;
+        regionsBtn.classList.toggle('on', regionsVisible);
+        regionsBtn.setAttribute('aria-pressed', String(regionsVisible));
+
+        const entry = selectionEntry();
+        const marked = isEntryActive(entry);
+        markActiveBtn.disabled = !entry;
+        markActiveBtn.textContent = marked ? '★ Active' : '☆ Mark';
+        markActiveBtn.classList.toggle('on', marked);
+        markActiveBtn.setAttribute('aria-pressed', String(marked));
+        addLinkedBtn.disabled = !entry;
+        activeOnlyBtn.disabled = !activeEntries.size;
+        activeOnlyBtn.textContent = activeEntries.size ? 'Show Active only (' + activeEntries.size + ')' : 'Show Active only';
+        activeOnlyBtn.classList.toggle('on', activeOnly);
+        activeOnlyBtn.setAttribute('aria-pressed', String(activeOnly));
+        clearActiveBtn.disabled = !activeEntries.size;
+
+        const canTrace = Boolean(entry && SIGNAL_ORIGIN_KINDS.indexOf(entry.kind) >= 0);
+        signalStartBtn.disabled = !signal && !canTrace;
+        signalStartBtn.textContent = signal ? '✕ Stop trace' : '⚡ Trace from selection';
+        signalStartBtn.classList.toggle('on', Boolean(signal));
+        signalGroup.classList.toggle('is-tracing', Boolean(signal));
+        signalDirSelect.value = signalDirection;
+        const count = signal && signal.propagation ? signal.propagation.steps.length : 0;
+        signalPrevBtn.disabled = !signal || signal.step <= 0;
+        signalNextBtn.disabled = !signal || signal.step >= count - 1;
+        signalPlayBtn.disabled = !signal || count <= 1;
+        signalPlayBtn.textContent = signal && signal.timer ? 'Pause' : 'Play';
+        signalStepLabel.textContent = signal ? (count > 1 ? 'Step ' + signal.step + ' / ' + (count - 1) : 'No links') : '';
+
+        const kindCounts = (visibleModel && signalGraph().kindCounts) || {};
+        signalKindsWrap.textContent = '';
+        (M.SIGNAL_KINDS || []).forEach(function (/** @type {any} */ kind) {
+            const n = Number(kindCounts[kind.id]) || 0;
+            const on = signalKinds.has(kind.id);
+            const chip = mkButton(kind.label, function () {
+                if (signalKinds.has(kind.id)) signalKinds.delete(kind.id);
+                else signalKinds.add(kind.id);
+                if (signal) recomputeSignal(false);
+                else syncFocusBar();
+            }, 'organism-signal-chip' + (on ? ' on' : ''), kind.title + ' (' + n + ' in this model)');
+            chip.setAttribute('aria-pressed', String(on));
+            chip.dataset.signalKind = kind.id;
+            chip.disabled = n === 0;
+            signalKindsWrap.append(chip);
+        });
+        syncFocusBanner();
+    }
+
+    /**
+     * A row of an inspector list: a title, a small badge and a line under them.
+     * @param {string} title @param {string} badge @param {string} sub @param {string} color @param {() => void} onClick
+     */
+    function hitRow(title, badge, sub, color, onClick) {
+        const btn = mkButton('', onClick, 'organism-search-hit');
+        if (color) btn.style.borderLeftColor = color;
+        const top = mkEl('div', 'organism-hit-top');
+        top.append(mkEl('span', 'organism-hit-title', title));
+        if (badge) {
+            const b = mkEl('span', 'organism-mini-badge', badge);
+            if (color) {
+                b.style.borderColor = color;
+                b.style.color = color;
+            }
+            top.append(b);
+        }
+        btn.append(top);
+        if (sub) btn.append(mkEl('div', 'organism-hit-sub', sub));
+        return btn;
+    }
+
+    /** The organ (group of modules of one component) a module belongs to. @param {string} moduleId */
+    function organOfModule(moduleId) {
+        const anatomy = visibleModel && visibleModel.anatomy;
+        const organ = anatomy && anatomy.organs && anatomy.organs[moduleId];
+        if (!organ || !organ.groupId) return null;
+        return (anatomy.organGroups || []).find(function (/** @type {any} */ g) { return g.id === organ.groupId; }) || null;
+    }
+
+    /** @param {any} group */
+    function pinOrgan(group) {
+        const focus = M.emptyFocus();
+        (group.moduleIds || []).forEach(function (/** @type {string} */ id) { M.addToFocus(focus, visibleIdx, 'module', id); });
+        pinFocus('Organ ' + group.name + ': ' + countLabel((group.moduleIds || []).length, 'module', 'modules'), focus);
+    }
+
+    /**
+     * The actions every element that can be Active shares: mark it, add what it links to, trace a signal from it.
+     * @param {{ kind: string, id: string }} entry
+     */
+    function focusActionRow(entry) {
+        const row = mkEl('div', 'organism-action-row organism-focus-actions');
+        const marked = isEntryActive(entry);
+        const markBtn = mkButton(marked ? '★ Active' : '☆ Mark Active', function () {
+            toggleActive(entry);
+        }, 'arch-btn' + (marked ? ' on' : ''), 'Mark this element Active, or unmark it (Shortcut: A)');
+        markBtn.dataset.organismControl = 'inspector-active-mark';
+        row.append(markBtn);
+        const linked = visibleModel ? M.linkedEntries(visibleModel, visibleIdx, entry) : [];
+        const linkedBtn = mkButton('+ Linked (' + linked.length + ')', function () {
+            addLinkedToActive(entry);
+        }, 'arch-btn', 'Mark this element and the ' + linked.length + ' elements directly linked to it Active');
+        linkedBtn.disabled = !linked.length;
+        linkedBtn.dataset.organismControl = 'inspector-active-linked';
+        row.append(linkedBtn);
+        if (SIGNAL_ORIGIN_KINDS.indexOf(entry.kind) >= 0) {
+            const tracing = Boolean(signal && signal.origin.kind === entry.kind && signal.origin.id === entry.id);
+            const traceBtn = mkButton(tracing ? '✕ Stop trace' : '⚡ Trace signal', function () {
+                if (tracing) stopSignal();
+                else startSignal(entry);
+            }, 'arch-btn' + (tracing ? ' on' : ''), 'Hide everything and light up, step by step, what this element reaches');
+            traceBtn.dataset.organismControl = 'inspector-signal';
+            row.append(traceBtn);
+        }
+        if (entry.kind === 'module') {
+            const group = organOfModule(entry.id);
+            if (group && (group.moduleIds || []).length > 1) {
+                row.append(mkButton('Organ: ' + group.name, function () {
+                    pinOrgan(group);
+                }, 'arch-btn', 'Show only the ' + group.moduleIds.length + ' modules of this organ, whatever system each belongs to'));
+            }
+        }
+        return row;
+    }
+
+    /** The steps of the running signal, in the inspector. */
+    function signalStepsSection() {
+        if (!signal || !signal.propagation || !signalFrameCache) return null;
+        const steps = signal.propagation.steps || [];
+        const sec = mkSection('Signal steps', Math.max(0, steps.length - 1), true);
+        if (steps.length <= 1) {
+            sec.body.append(mkEl('p', 'arch-muted organism-tip', 'Nothing is reached over the chosen kinds of links. Turn on more kinds in the Signal bar, or trace what reaches this element instead.'));
+            return sec.details;
+        }
+        const list = mkEl('div', 'organism-card-list');
+        steps.forEach(function (/** @type {any} */ step, /** @type {number} */ i) {
+            const names = [];
+            (step.moduleIds || []).slice(0, 4).forEach(function (/** @type {string} */ id) { names.push(entryName({ kind: 'module', id: id })); });
+            if (!names.length) (step.fileIds || []).slice(0, 4).forEach(function (/** @type {string} */ id) { names.push(entryName({ kind: 'file', id: id })); });
+            const total = (step.moduleIds || []).length || (step.fileIds || []).length;
+            const more = total > names.length ? ' +' + (total - names.length) : '';
+            const kinds = Array.from(new Set((step.edges || []).map(function (/** @type {any} */ e) { return e.kind; }))).join(', ');
+            const btn = hitRow(
+                i === 0 ? 'Start' : 'Step ' + i,
+                i === 0 ? '' : countLabel((step.moduleIds || []).length, 'module', 'modules'),
+                names.join(', ') + more + (kinds ? ' · over ' + kinds : ''),
+                i === signal.step ? '#f59e0b' : '',
+                function () { setSignalStep(i); }
+            );
+            if (i === signal.step) btn.classList.add('is-current');
+            list.append(btn);
+        });
+        sec.body.append(list);
+        return sec.details;
+    }
+
+    /** @param {any} bus */
+    function renderMessageBusInspector(bus) {
+        if (!bus || !visibleIdx) return;
+        const dark = isDark();
+        const ps = M.protocolStyle('messageBus', dark);
+        const hero = mkEl('div', 'organism-hero-card');
+        hero.style.borderLeftColor = ps.color;
+        const head = mkEl('div', 'organism-sel-head');
+        const pill = mkEl('span', 'organism-kind-pill', 'Message bus');
+        pill.style.borderColor = ps.color;
+        pill.style.color = ps.color;
+        head.append(pill);
+        hero.append(head);
+        hero.append(mkEl('h4', '', bus.displayName || bus.id));
+        hero.append(mkEl('p', 'organism-hero-summary',
+            'Publishers and subscribers share only a subject name, so no import shows these links. Each spoke joins a module that publishes or subscribes here.'));
+        inspectorBody.append(hero);
+
+        const subjects = bus.subjects || [];
+        const members = M.busMembers(bus).filter(function (/** @type {any} */ m) { return visibleIdx.modulesById.has(m.moduleId); });
+        inspectorBody.append(kpiGrid([
+            { label: 'Subjects', value: String(subjects.length), color: ps.color },
+            { label: 'Modules', value: String(members.length), color: ps.color },
+            { label: 'Deliveries', value: M.formatCompactNumber((bus.deliveries || []).length), sub: 'publisher → subscriber', color: ps.color }
+        ]));
+
+        const actions = mkEl('div', 'organism-action-row');
+        actions.append(mkButton('Show only what talks here', function () {
+            const focus = M.emptyFocus();
+            M.addToFocus(focus, visibleIdx, 'messageBus', bus.id);
+            members.forEach(function (/** @type {any} */ m) { focus.moduleIds.add(m.moduleId); });
+            pinFocus((bus.displayName || 'Bus') + ': ' + countLabel(members.length, 'module', 'modules'), focus);
+        }, 'arch-btn organism-primary-btn', 'Hide every module that neither publishes nor subscribes on this bus'));
+        inspectorBody.append(actions);
+
+        const modSec = mkSection('Modules on this bus', members.length, true);
+        const modList = mkEl('div', 'organism-card-list');
+        members.sort(function (/** @type {any} */ a, /** @type {any} */ b) { return (b.publishes + b.subscribes) - (a.publishes + a.subscribes); })
+            .forEach(function (/** @type {any} */ m) {
+                const mod = visibleIdx.modulesById.get(m.moduleId);
+                const organ = visibleModel.anatomy && visibleModel.anatomy.organs && visibleModel.anatomy.organs[m.moduleId];
+                const pal = organ ? M.systemPalette(organ.system, dark) : null;
+                modList.append(hitRow(mod.name, '↑' + m.publishes + ' ↓' + m.subscribes, mod.modulePath || '', pal ? pal.membrane : ps.color, function () {
+                    selectAndInspect({ kind: 'module', id: mod.id, item: mod }, { focusCamera: true });
+                }));
+            });
+        modSec.body.append(modList);
+        inspectorBody.append(modSec.details);
+
+        const subSec = mkSection('Subjects', subjects.length, true);
+        const filter = /** @type {HTMLInputElement} */ (document.createElement('input'));
+        filter.type = 'search';
+        filter.className = 'organism-search-input organism-subject-filter';
+        filter.placeholder = 'Filter subjects…';
+        filter.setAttribute('aria-label', 'Filter subjects');
+        const subList = mkEl('div', 'organism-card-list');
+        function fill() {
+            const q = filter.value.trim().toLowerCase();
+            subList.textContent = '';
+            const shown = subjects.filter(function (/** @type {any} */ sub) {
+                return !q || String(sub.subject).toLowerCase().indexOf(q) >= 0 || String(sub.symbol || '').toLowerCase().indexOf(q) >= 0;
+            });
+            shown.slice(0, 150).forEach(function (/** @type {any} */ sub) {
+                subList.append(hitRow(
+                    sub.subject,
+                    '↑' + (sub.publishers || []).length + ' ↓' + (sub.subscribers || []).length,
+                    sub.symbol || '',
+                    ps.color,
+                    function () {
+                        selectAndInspect({ kind: 'messageSubject', id: sub.id, item: Object.assign({}, sub, { busId: bus.id, busName: bus.displayName }) }, { focusCamera: false });
+                    }
+                ));
+            });
+            if (shown.length > 150) subList.append(mkEl('p', 'arch-muted organism-tip', (shown.length - 150) + ' more: narrow the filter to see them.'));
+            if (!shown.length) subList.append(mkEl('p', 'arch-muted organism-tip', 'No subject matches.'));
+        }
+        filter.addEventListener('input', fill);
+        fill();
+        subSec.body.append(filter, subList);
+        inspectorBody.append(subSec.details);
+    }
+
+    /** @param {any} subject a bus subject with `busId` @param {string|null} snapId */
+    function renderMessageSubjectInspector(subject, snapId) {
+        if (!subject || !visibleIdx) return;
+        const dark = isDark();
+        const ps = M.protocolStyle('messageBus', dark);
+        const hero = mkEl('div', 'organism-hero-card');
+        hero.style.borderLeftColor = ps.color;
+        const head = mkEl('div', 'organism-sel-head');
+        const pill = mkEl('span', 'organism-kind-pill', 'Subject' + (subject.busName ? ' · ' + subject.busName : ''));
+        pill.style.borderColor = ps.color;
+        pill.style.color = ps.color;
+        head.append(pill);
+        hero.append(head);
+        hero.append(mkEl('h4', '', subject.subject));
+        if (subject.symbol) hero.append(mkEl('div', 'arch-path', subject.symbol));
+        inspectorBody.append(hero);
+
+        const publishers = subject.publishers || [];
+        const subscribers = subject.subscribers || [];
+        const actions = mkEl('div', 'organism-action-row');
+        actions.append(mkButton('Show only its code', function () {
+            const focus = M.emptyFocus();
+            focus.busIds.add(subject.busId);
+            publishers.concat(subscribers).forEach(function (/** @type {any} */ ep) {
+                if (ep.functionId && visibleIdx.functionsById.has(ep.functionId)) M.addToFocus(focus, visibleIdx, 'function', ep.functionId);
+                else if (visibleIdx.filesById.has(ep.fileId)) M.addToFocus(focus, visibleIdx, 'file', ep.fileId);
+            });
+            pinFocus('Subject ' + subject.subject + ': ' + countLabel(publishers.length, 'publisher', 'publishers') + ', ' + countLabel(subscribers.length, 'subscriber', 'subscribers'), focus);
+        }, 'arch-btn organism-primary-btn', 'Hide everything except the code that publishes or subscribes to this subject, with the files and modules that hold it'));
+        const busItem = entryItem({ kind: 'messageBus', id: subject.busId });
+        if (busItem) {
+            actions.append(mkButton('← ' + (subject.busName || 'Bus'), function () {
+                selectAndInspect({ kind: 'messageBus', id: subject.busId, item: busItem }, { focusCamera: true });
+            }, 'arch-btn', 'Back to the bus'));
+        }
+        inspectorBody.append(actions);
+
+        /** @param {string} title @param {any[]} endpoints */
+        function endpointSection(title, endpoints) {
+            const sec = mkSection(title, endpoints.length, true);
+            if (!endpoints.length) {
+                sec.body.append(mkEl('p', 'arch-muted organism-tip', 'None found in this repository: the other side may live outside it.'));
+            }
+            const list = mkEl('div', 'organism-card-list');
+            endpoints.forEach(function (/** @type {any} */ ep) {
+                const mod = visibleIdx.modulesById.get(ep.moduleId);
+                const fn = ep.functionId ? visibleIdx.functionsById.get(ep.functionId) : null;
+                const wrap = mkEl('div', 'organism-content-hit');
+                wrap.append(hitRow(
+                    fn ? (fn.qualifiedName || fn.name) : String(ep.filePath || '').split('/').pop() || '',
+                    mod ? mod.name : '',
+                    (ep.filePath || '') + ':' + (ep.line || 1) + (ep.snippet ? '  ' + ep.snippet : ''),
+                    ps.color,
+                    function () {
+                        if (fn) selectAndInspect({ kind: 'function', id: fn.id, item: fn }, { focusCamera: true });
+                        else {
+                            const file = visibleIdx.filesById.get(ep.fileId);
+                            if (file) selectAndInspect({ kind: 'file', id: file.id, item: file }, { focusCamera: true });
+                        }
+                    }
+                ));
+                wrap.append(mkButton('↗', function () {
+                    openSource(ep.filePath, ep.line || 1, undefined, snapId);
+                }, 'arch-btn organism-btn-xs', 'Open this line in the editor'));
+                list.append(wrap);
+            });
+            sec.body.append(list);
+            return sec.details;
+        }
+        inspectorBody.append(endpointSection('Publishers', publishers));
+        inspectorBody.append(endpointSection('Subscribers', subscribers));
+    }
+
+    /** Buses and organs of the model, at the top of the overview. */
+    function renderGroupsOverview() {
+        const anatomy = visibleModel && visibleModel.anatomy;
+        if (!anatomy || !visibleIdx) return;
+        const dark = isDark();
+        const buses = anatomy.messageBuses || [];
+        if (buses.length) {
+            const ps = M.protocolStyle('messageBus', dark);
+            const sec = mkSection('Message buses', buses.length, true);
+            const list = mkEl('div', 'organism-card-list');
+            buses.forEach(function (/** @type {any} */ bus) {
+                list.append(hitRow(
+                    bus.displayName || bus.id,
+                    countLabel((bus.subjects || []).length, 'subject', 'subjects'),
+                    countLabel((bus.moduleIds || []).length, 'module', 'modules') + ' · ' + countLabel((bus.deliveries || []).length, 'delivery', 'deliveries'),
+                    ps.color,
+                    function () { selectAndInspect({ kind: 'messageBus', id: bus.id, item: bus }, { focusCamera: true }); }
+                ));
+            });
+            sec.body.append(list);
+            inspectorBody.append(sec.details);
+        }
+        const groups = (anatomy.organGroups || []).filter(function (/** @type {any} */ g) { return (g.moduleIds || []).length > 1; });
+        if (groups.length) {
+            const sec = mkSection('Organs', groups.length, false);
+            sec.body.append(mkEl('p', 'arch-muted organism-tip', 'An organ is the modules of one component. They stay together, whatever system each belongs to.'));
+            const list = mkEl('div', 'organism-card-list');
+            groups.slice().sort(function (/** @type {any} */ a, /** @type {any} */ b) { return (b.moduleIds || []).length - (a.moduleIds || []).length; })
+                .forEach(function (/** @type {any} */ g) {
+                    const systems = new Set();
+                    (g.moduleIds || []).forEach(function (/** @type {string} */ id) {
+                        const organ = anatomy.organs && anatomy.organs[id];
+                        if (organ) systems.add(M.systemPalette(organ.system, dark).label);
+                    });
+                    list.append(hitRow(
+                        g.name,
+                        countLabel((g.moduleIds || []).length, 'module', 'modules'),
+                        (g.paths || []).join(', ') + ' · ' + Array.from(systems).join(', '),
+                        '',
+                        function () { pinOrgan(g); }
+                    ));
+                });
+            sec.body.append(list);
+            inspectorBody.append(sec.details);
+        }
+    }
+
     // ------------------------------------------------------------------ Inspector & Mapping Editor
 
     function syncInspectorHeader() {
@@ -2545,37 +3467,96 @@
      */
     function renderSearchResults() {
         const dark = isDark();
+        const q = searchQuery.trim();
         const hits = M.searchOrganism(visibleModel, searchQuery, 32);
+        const contentHits = contentSearch && contentSearch.query.toLowerCase() === q.toLowerCase() ? contentSearch.hits : [];
         const header = mkEl('div', 'organism-search-meta');
-        header.append(mkEl('span', '', hits.length + (hits.length === 1 ? ' match' : ' matches') + ' for "' + searchQuery + '"'));
+        header.append(mkEl('span', '', hits.length + (hits.length === 1 ? ' name' : ' names') + ' and ' +
+            countLabel(contentHits.length, 'file', 'files') + ' by text for "' + q + '"'));
         inspectorBody.append(header);
+        if (q.length >= 2) {
+            inspectorBody.append(mkEl('p', 'arch-muted organism-tip',
+                'The organism shows only what matches, with the files and modules that hold it. Clear the search to see everything again.'));
+        }
 
-        if (!hits.length) {
-            inspectorBody.append(mkEl('p', 'arch-muted organism-tip', 'No modules, files, functions, or external interfaces matched. Try a partial name, file extension, or protocol (e.g. HTTP, SQL, Bridge).'));
+        const anatomy = (visibleModel && visibleModel.anatomy) || {};
+        /** @type {any[]} */ const subjectHits = [];
+        (anatomy.messageBuses || []).forEach(function (/** @type {any} */ bus) {
+            (bus.subjects || []).forEach(function (/** @type {any} */ sub) {
+                const lower = q.toLowerCase();
+                if (String(sub.subject).toLowerCase().indexOf(lower) >= 0 || String(sub.symbol || '').toLowerCase().indexOf(lower) >= 0) {
+                    subjectHits.push({ bus: bus, subject: sub });
+                }
+            });
+        });
+
+        if (!hits.length && !contentHits.length && !subjectHits.length) {
+            inspectorBody.append(mkEl('p', 'arch-muted organism-tip', contentSearchPending
+                ? 'No name matched. Searching inside files…'
+                : 'Nothing matched: no module, file, function, subject or outside peer by name, and no file by its text.'));
             return;
         }
 
-        const list = mkEl('div', 'organism-card-list');
-        hits.forEach(function (hit) {
-            const btn = mkButton('', function () {
-                selectAndInspect({ kind: hit.kind, id: hit.id, item: hit.item }, {
-                    focusCamera: true,
-                    stimulate: hit.kind === 'externalExchange'
-                });
-            }, 'organism-search-hit');
-            const color = dark ? hit.colorDark : hit.colorLight;
-            btn.style.borderLeftColor = color;
-            const top = mkEl('div', 'organism-hit-top');
-            top.append(mkEl('span', 'organism-hit-title', hit.title));
-            const b = mkEl('span', 'organism-mini-badge', hit.badge);
-            b.style.borderColor = color;
-            b.style.color = color;
-            top.append(b);
-            btn.append(top);
-            if (hit.subtitle) btn.append(mkEl('div', 'organism-hit-sub', hit.subtitle));
-            list.append(btn);
-        });
-        inspectorBody.append(list);
+        if (hits.length) {
+            const list = mkEl('div', 'organism-card-list');
+            hits.forEach(function (/** @type {any} */ hit) {
+                list.append(hitRow(hit.title, hit.badge, hit.subtitle || '', dark ? hit.colorDark : hit.colorLight, function () {
+                    selectAndInspect({ kind: hit.kind, id: hit.id, item: hit.item }, {
+                        focusCamera: true,
+                        stimulate: hit.kind === 'externalExchange'
+                    });
+                }));
+            });
+            inspectorBody.append(list);
+        }
+
+        if (subjectHits.length) {
+            const ps = M.protocolStyle('messageBus', dark);
+            const sec = mkSection('Subjects', subjectHits.length, true);
+            const list = mkEl('div', 'organism-card-list');
+            subjectHits.slice(0, 40).forEach(function (entry) {
+                const sub = entry.subject;
+                list.append(hitRow(sub.subject, '↑' + (sub.publishers || []).length + ' ↓' + (sub.subscribers || []).length,
+                    entry.bus.displayName || '', ps.color, function () {
+                        selectAndInspect({
+                            kind: 'messageSubject', id: sub.id,
+                            item: Object.assign({}, sub, { busId: entry.bus.id, busName: entry.bus.displayName })
+                        }, { focusCamera: false });
+                    }));
+            });
+            sec.body.append(list);
+            inspectorBody.append(sec.details);
+        }
+
+        if (contentSearchPending) {
+            inspectorBody.append(mkEl('p', 'arch-muted organism-tip', 'Searching inside files…'));
+        } else if (contentSearch && contentSearch.error) {
+            inspectorBody.append(mkEl('p', 'organism-error-text', contentSearch.error));
+        }
+        if (contentHits.length) {
+            const snapId = currentSnapshotId();
+            const sec = mkSection('Inside files', contentHits.length + (contentSearch && contentSearch.truncated ? '+' : ''), true);
+            const list = mkEl('div', 'organism-card-list');
+            /** @type {Map<string, any>} */ const filesByPath = new Map();
+            (visibleModel.files || []).forEach(function (/** @type {any} */ f) { filesByPath.set(f.filePath, f); });
+            contentHits.slice(0, 80).forEach(function (/** @type {any} */ hit) {
+                const file = filesByPath.get(hit.filePath);
+                if (!file) return;
+                const wrap = mkEl('div', 'organism-content-hit');
+                wrap.append(hitRow(file.name, hit.count + '×', hit.filePath + ':' + hit.line + '  ' + (hit.snippet || ''), '', function () {
+                    selectAndInspect({ kind: 'file', id: file.id, item: file }, { focusCamera: true });
+                }));
+                wrap.append(mkButton('↗', function () {
+                    openSource(hit.filePath, hit.line || 1, undefined, snapId);
+                }, 'arch-btn organism-btn-xs', 'Open the first matching line in the editor'));
+                list.append(wrap);
+            });
+            sec.body.append(list);
+            if (contentHits.length > 80 || (contentSearch && contentSearch.truncated)) {
+                sec.body.append(mkEl('p', 'arch-muted organism-tip', 'More files match; all of them are shown in the organism. Narrow the query to list them here.'));
+            }
+            inspectorBody.append(sec.details);
+        }
     }
 
     function renderInspector() {
@@ -2584,13 +3565,19 @@
             renderMappingsEditor();
             return;
         }
-        if (searchQuery.trim() && visibleModel) {
+        if (searchQuery.trim() && visibleModel && (searchListOpen || !selection)) {
             renderSearchResults();
             return;
         }
         if (!selection) {
             renderOverviewInspector();
             return;
+        }
+        if (searchQuery.trim() && visibleModel) {
+            inspectorBody.append(mkButton('← Search results for "' + searchQuery.trim() + '"', function () {
+                searchListOpen = true;
+                renderInspector();
+            }, 'arch-btn organism-btn-xs organism-back-to-search', 'Return to the list of search results'));
         }
 
         const snapId = currentSnapshotId();
@@ -2609,8 +3596,14 @@
                 inspectorBody.append(crumbBar);
             }
         }
+        const focusEntry = selectionEntry();
+        if (focusEntry) inspectorBody.append(focusActionRow(focusEntry));
         if (selection.kind === 'module') {
             renderModuleInspector(selection.item, snapId);
+        } else if (selection.kind === 'messageBus') {
+            renderMessageBusInspector(selection.item);
+        } else if (selection.kind === 'messageSubject') {
+            renderMessageSubjectInspector(selection.item, snapId);
         } else if (selection.kind === 'shellInterface') {
             renderShellInterfaceInspector(selection.item, snapId);
         } else if (selection.kind === 'removedModule') {
@@ -2694,6 +3687,10 @@
             { label: 'Functions', value: M.formatCompactNumber(fns.length), sub: exchanges.length + ' ext I/O', color: dark ? '#2ee89a' : '#0f995f' },
             { label: 'Lines', value: M.formatCompactNumber(totalLoc), sub: 'production', color: dark ? '#f5a623' : '#c27a08' }
         ]));
+
+        const signalSteps = signalStepsSection();
+        if (signalSteps) inspectorBody.append(signalSteps);
+        renderGroupsOverview();
 
         // Interactive Architecture Layers Breakdown (toggle or solo directly!)
         const breakdown = (profile && profile.systemBreakdown) || [];
@@ -3118,7 +4115,6 @@
 
         // Quick Action Bar: Enter Inside + Peel Shell + Center + Isolate Neighbors + Trace Signal + Open Source
         const actionRow = mkEl('div', 'organism-action-row');
-        const isStim = stimulatedTargetId === mod.id;
         const isIso = Boolean(neighborFocus && neighborFocus.kind === 'module' && neighborFocus.id === mod.id);
         const isInsideHere = shellMode === 'inside' && drillLevel === 'module' && insideModuleId === mod.id;
         const isPeelHere = shellMode === 'peel';
@@ -3156,11 +4152,6 @@
         actionRow.append(mkButton(isIso ? '◎ Show All' : '◎ Isolate', function () {
             setNeighborFocus(isIso ? null : { kind: 'module', id: mod.id });
         }, 'arch-btn' + (isIso ? ' on' : ''), 'Isolate this module and its direct incoming/outgoing neighbors'));
-        actionRow.append(mkButton(isStim ? '⚡ Stop' : '⚡ Trace', function () {
-            if (isStim) clearStimulation();
-            else stimulateTarget(mod.id);
-        }, 'arch-btn', 'Trace live signal propagation downstream from this module'));
-
         const primaryEp = (mod.entryPoints || [])[0];
         const primaryFile = metrics.largestFiles[0];
         if (primaryEp || primaryFile) {
@@ -4383,7 +5374,7 @@
                 /** @type {Record<string, string>} */
                 const kindBadges = {
                     call: 'CALL', http: 'HTTP', grpc: 'gRPC', bridge: 'BRIDGE',
-                    ipc: 'IPC', sql: 'SQL', typeRef: 'TYPE', import: 'IMPORT'
+                    ipc: 'IPC', sql: 'SQL', event: 'EVENT', typeRef: 'TYPE', import: 'IMPORT'
                 };
                 chInfo.elements.forEach(function (el) {
                     const card = mkEl('div', 'organism-flow-elem-card');
@@ -5178,16 +6169,27 @@
     searchInput.addEventListener('input', function () {
         searchQuery = searchInput.value;
         searchClearBtn.hidden = !searchQuery;
-        renderInspector();
+        searchListOpen = true;
+        searchChanged();
     });
     searchInput.addEventListener('keydown', function (ev) {
         if (ev.key === 'Escape' && searchQuery) {
-            searchQuery = '';
-            searchInput.value = '';
-            searchClearBtn.hidden = true;
-            renderInspector();
+            clearSearch();
             ev.stopPropagation();
         }
+    });
+    searchInput.addEventListener('focus', function () {
+        if (searchQuery.trim() && !searchListOpen) {
+            searchListOpen = true;
+            renderInspector();
+        }
+    });
+    arrangeSelect.addEventListener('change', function () {
+        setArrangeMode(arrangeSelect.value || 'organs');
+    });
+    signalDirSelect.addEventListener('change', function () {
+        signalDirection = signalDirSelect.value === 'upstream' ? 'upstream' : 'downstream';
+        if (signal) recomputeSignal(false);
     });
 
     // Keyboard shortcuts for smooth pan, mode toggle (H), shell peel (P), inside-only (I), fit (F), and Esc.
@@ -5228,6 +6230,13 @@
             }
         } else if (ev.key === 'f' || ev.key === 'F') {
             sceneApi.fitCamera();
+        } else if (ev.key === 'a' || ev.key === 'A') {
+            const entry = selectionEntry();
+            if (entry) toggleActive(entry);
+        } else if (ev.key === ']' && signal) {
+            setSignalStep(signal.step + 1);
+        } else if (ev.key === '[' && signal) {
+            setSignalStep(signal.step - 1);
         } else if (ev.key === 'Backspace') {
             if (shellMode === 'inside') {
                 ev.preventDefault();
@@ -5241,6 +6250,7 @@
         } else if (ev.key === 'Escape') {
             if (shellMode === 'inside') stepDrillUp();
             else if (shellMode === 'peel') setShellMode('shell');
+            else if (signal) stopSignal();
             else if (neighborFocus) setNeighborFocus(null);
             else if (selection) {
                 selection = null;
@@ -5366,6 +6376,22 @@
         searchQuery = '';
         searchInput.value = '';
         searchClearBtn.hidden = true;
+        searchListOpen = false;
+        searchState = null;
+        contentSearch = null;
+        contentSearchPending = '';
+        if (contentSearchTimer) {
+            window.clearTimeout(contentSearchTimer);
+            contentSearchTimer = 0;
+        }
+        stopSignalTimer();
+        signal = null;
+        signalFrameCache = null;
+        signalGraphModel = null;
+        signalGraphCache = null;
+        pinnedFocus = null;
+        activeOnly = false;
+        arrangeCache = null;
         moduleFileFilter = '';
         stimulatedTargetId = null;
         activeLayers = new Set(ALL_FILTER_LAYER_IDS);
@@ -5396,8 +6422,11 @@
             if (sceneApi.setRevisionDiff) sceneApi.setRevisionDiff(null, false);
             sceneApi.setPlaybackState(null, null);
             sceneApi.setVitalFlow('all', null, vitalFlowPlaying);
+            sceneApi.setLit(null);
+            sceneApi.setFocus(null);
         }
         syncShellModeUI();
+        syncFocusBar();
     }
 
     /** @param {string|null|undefined} p */
@@ -5412,6 +6441,7 @@
             payload.organismState = pendingStates.get(rootKey);
         }
 
+        loadActiveEntries();
         active = true;
         root.hidden = false;
         main.classList.add('organism-mode');
@@ -5433,12 +6463,14 @@
         renderControls();
         syncTimelineStructure();
         syncInspectorHeader();
+        syncFocusBar();
         renderInspector();
     }
 
     function hide() {
         active = false;
         pausePlayback();
+        stopSignalTimer();
         if (sceneApi) sceneApi.pause();
         root.hidden = true;
         main.classList.remove('organism-mode');
@@ -5471,6 +6503,7 @@
     }
 
     window['setOrganismState'] = setState;
+    window['setOrganismContentSearch'] = setContentSearch;
 
     Object.assign(A, {
         organism: {

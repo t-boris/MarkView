@@ -260,8 +260,9 @@ final class OrganismAnatomyTests: XCTestCase {
         XCTAssertEqual(anatomy.organs["mod:pkg/billing"]?.system, .nervous)
         XCTAssertEqual(anatomy.organs["mod:pkg/fraudgrpc"]?.system, .circulatory)
         XCTAssertEqual(anatomy.organs["mod:pkg/store"]?.system, .digestive)
-        XCTAssertEqual(anatomy.organs["mod:pkg/types"]?.system, .skeletal)
-        XCTAssertEqual(anatomy.organs["mod:pkg/stripeadapter"]?.system, .muscular)
+        // Shared types are contracts, and a client of an outside API is an adapter: neither is foundation or runtime.
+        XCTAssertEqual(anatomy.organs["mod:pkg/types"]?.system, .connective)
+        XCTAssertEqual(anatomy.organs["mod:pkg/stripeadapter"]?.system, .respiratory)
 
         // Protocols detected across inter-organ channels.
         let primaryProtocols = Set(anatomy.channels.map(\.primaryProtocol))
@@ -641,8 +642,20 @@ final class OrganismAnatomyTests: XCTestCase {
         XCTAssertEqual(carried.layout.camera, layout1.camera)
         XCTAssertEqual(carried.layout.modulePositions["mod:Views/Main"], layout1.modulePositions["mod:Views/Main"])
         XCTAssertEqual(carried.layout.modulePositions["mod:Services/Order"], layout1.modulePositions["mod:Services/Order"])
+        // A new module joins the organ it belongs to: it lands beside the other Services modules, not across the body.
         let newCachePos = try XCTUnwrap(carried.layout.modulePositions["mod:Services/Cache"]?.position)
-        XCTAssertLessThan(newCachePos.y, 0.0, "Newly added digestive cache organ should land in lower visceral zone")
+        func distance(_ a: OrganismVec3, _ b: OrganismVec3) -> Double {
+            let dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z
+            return (dx * dx + dy * dy + dz * dz).squareRoot()
+        }
+        let orderPos = try XCTUnwrap(carried.layout.modulePositions["mod:Services/Order"]?.position)
+        let storagePos = try XCTUnwrap(carried.layout.modulePositions["mod:Services/Storage"]?.position)
+        let viewsPos = try XCTUnwrap(carried.layout.modulePositions["mod:Views/Main"]?.position)
+        XCTAssertLessThan(
+            min(distance(newCachePos, orderPos), distance(newCachePos, storagePos)),
+            distance(newCachePos, viewsPos),
+            "A new Services module should land nearer to its organ than to another organ"
+        )
         assertNoOrganOverlaps(carried.layout)
 
         // 3. Codable roundtrip with anatomy + backward compatibility without anatomy key.
@@ -727,7 +740,10 @@ final class OrganismAnatomyTests: XCTestCase {
             XCTAssertGreaterThan(ellipsoidNorm(ex.position, envelope: anatomy.bodyBounds), 1.05)
         }
         // DEC-016: software-architecture display names & roles contain no biological jargon.
-        let expectedDisplayNames = ["Interface", "Core Logic", "Transport", "Data", "Foundation", "Runtime"]
+        let expectedDisplayNames = [
+            "Interface", "Core Logic", "Transport", "Data", "Foundation", "Runtime",
+            "Security", "Types & Contracts", "Adapters & External I/O",
+        ]
         XCTAssertEqual(OrganismPhysiologicalSystem.allCases.map(\.displayName), expectedDisplayNames)
         let forbiddenRoleFragments = ["Cortex", "Vascular", "Lymphatic", "Visceral", "Metabolic", "Skeletal", "Muscular", "Dermal", "Neural"]
         for organ in anatomy.organs.values {

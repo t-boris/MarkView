@@ -275,6 +275,14 @@ extension EditorHostTests {
         XCTAssertNil(XRayCommand.parse("organismOpenSource", payload: ["snapshotId": "commit:abc", "path": "/etc/passwd"]))
 
         XCTAssertEqual(
+            XRayCommand.parse("organismSearchContent", payload: ["query": "  orders.created "]),
+            .organismSearchContent(query: "orders.created")
+        )
+        XCTAssertEqual(XRayCommand.parse("organismSearchContent", payload: ["query": ""]), .organismSearchContent(query: ""))
+        XCTAssertNil(XRayCommand.parse("organismSearchContent", payload: [:]))
+        XCTAssertNil(XRayCommand.parse("organismSearchContent", payload: ["query": String(repeating: "x", count: 201)]))
+
+        XCTAssertEqual(
             XRayCommand.parse("organismSaveMapping", payload: [
                 "kind": "serviceOperation",
                 "service": "payment-svc",
@@ -782,7 +790,75 @@ extension EditorHostTests {
         const hasThree = !!(window.MVThree && window.MVThree.Scene && window.MVThree.OrbitControls);
         const visible = !!(section && !section.hidden);
 
+        // Focus bar: search isolates its results, Active only, a signal stepped from the selection, and arrangements.
+        const control = name => section && section.querySelector('[data-organism-control="' + name + '"]');
+        const shown = () => { const stats = window.MVArchitecture.organism.getStats(); return stats ? stats.visibleModules : -1; };
+        const pause = ms => new Promise(r => setTimeout(r, ms));
+        const banner = section && section.querySelector('.organism-focus-banner');
+        const bannerText = () => (banner && !banner.hidden) ? (banner.querySelector('.organism-focus-banner-text') || {}).textContent || '' : '';
+        const focus = { errors: [], totalModules: orgState.model.modules.length };
+        const onPageError = e => focus.errors.push(String(e && e.message || e));
+        window.addEventListener('error', onPageError);
+        try {
+            focus.shownAtStart = shown();
+            focus.bannerHiddenAtStart = !!(banner && banner.hidden);
+            const searchInput = section.querySelector('.organism-search-input');
+            searchInput.value = 'Charge';
+            searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+            await pause(450);
+            focus.searchBanner = bannerText();
+            focus.shownWhileSearching = shown();
+            focus.searchHits = section.querySelectorAll('.organism-search-hit').length;
+            const handlerFile = orgState.model.files.find(f => f.filePath === 'internal/adapter/gateway.go');
+            window.setOrganismContentSearch(rootPath, {
+                snapshotId: orgState.currentSnapshotId, query: 'Charge', truncated: false, error: null,
+                hits: [{ filePath: handlerFile.filePath, line: 6, count: 1, snippet: 'return payment.Handler{}.Charge()' }]
+            });
+            focus.contentHits = section.querySelectorAll('.organism-content-hit').length;
+            focus.contentBanner = bannerText();
+            focus.shownWithContentHit = shown();
+            const firstHit = section.querySelector('.organism-search-hit');
+            if (firstHit) firstHit.click();
+            focus.bannerAfterOpeningHit = bannerText();
+            focus.backToResults = !!Array.from(section.querySelectorAll('button')).find(b => (b.textContent || '').includes('Search results'));
+            control('active-mark').click();
+            control('focus-clear').click();
+            focus.searchValueAfterClear = searchInput.value;
+            focus.shownAfterClear = shown();
+            control('active-only').click();
+            focus.activeOnlyPressed = control('active-only').getAttribute('aria-pressed');
+            focus.activeBanner = bannerText();
+            focus.shownActiveOnly = shown();
+            control('active-add-linked').click();
+            focus.shownActiveWithLinked = shown();
+            control('active-only').click();
+            focus.shownAfterActiveOff = shown();
+            control('signal-start').click();
+            focus.signalBanner = bannerText();
+            focus.shownSignalStart = shown();
+            control('signal-next').click();
+            focus.signalBannerNext = bannerText();
+            control('focus-clear').click();
+            focus.bannerHiddenAfterSignal = !!(banner && banner.hidden);
+            const arrange = control('arrange-mode');
+            focus.arrangeModes = Array.from(arrange.options).map(o => o.value);
+            for (const mode of focus.arrangeModes) {
+                arrange.value = mode;
+                arrange.dispatchEvent(new Event('change', { bubbles: true }));
+                await pause(60);
+                focus['shownArranged_' + mode] = shown();
+            }
+            arrange.value = 'organs';
+            arrange.dispatchEvent(new Event('change', { bubbles: true }));
+            control('active-clear').click();
+            focus.activeOnlyLabelAfterClear = (control('active-only').textContent || '').trim();
+        } catch (e) {
+            focus.errors.push('threw: ' + String(e && e.stack || e));
+        }
+        window.removeEventListener('error', onPageError);
+
         return JSON.stringify({
+            focus,
             visible,
             hasCanvas,
             hasThree,
@@ -842,6 +918,44 @@ extension EditorHostTests {
         XCTAssertEqual(report["hasCanvas"] as? Bool, true, "Organism mounted rendering canvas: \(jsonText)")
         XCTAssertGreaterThanOrEqual(report["langPills"] as? Int ?? 0, 2, "Language precision pills rendered: \(jsonText)")
         XCTAssertGreaterThanOrEqual(report["atlasLayers"] as? Int ?? 0, 7, "Engineering layer buttons rendered: \(jsonText)")
+
+        // Focus bar, driven in the page as a person would.
+        let focus = try XCTUnwrap(report["focus"] as? [String: Any], "focus report: \(jsonText)")
+        let focusText = String(describing: focus)
+        func shown(_ key: String) -> Int { focus[key] as? Int ?? -1 }
+        let total = shown("totalModules")
+        XCTAssertEqual(focus["errors"] as? [String], [], "The focus bar runs without a page error")
+        XCTAssertGreaterThan(total, 2, focusText)
+        XCTAssertEqual(shown("shownAtStart"), total, "Everything is shown before any focus: \(focusText)")
+        XCTAssertEqual(focus["bannerHiddenAtStart"] as? Bool, true, focusText)
+        XCTAssertTrue((focus["searchBanner"] as? String ?? "").contains("Search \"Charge\""), "The search says what it isolated: \(focusText)")
+        XCTAssertEqual(shown("shownWhileSearching"), 1, "Only the module that holds the Charge function stays: \(focusText)")
+        XCTAssertGreaterThanOrEqual(shown("searchHits"), 1, focusText)
+        XCTAssertEqual(shown("contentHits"), 1, "A file found by its text is listed: \(focusText)")
+        XCTAssertTrue((focus["contentBanner"] as? String ?? "").contains("by its text"), focusText)
+        XCTAssertEqual(shown("shownWithContentHit"), 2, "The module of the file found by its text joins the result: \(focusText)")
+        XCTAssertTrue((focus["bannerAfterOpeningHit"] as? String ?? "").contains("Search"), "Opening a result keeps the search: \(focusText)")
+        XCTAssertEqual(focus["backToResults"] as? Bool, true, focusText)
+        XCTAssertEqual(focus["searchValueAfterClear"] as? String, "", "Show everything empties the search field: \(focusText)")
+        XCTAssertEqual(shown("shownAfterClear"), total, focusText)
+        XCTAssertEqual(focus["activeOnlyPressed"] as? String, "true", focusText)
+        XCTAssertTrue((focus["activeBanner"] as? String ?? "").contains("Active"), focusText)
+        XCTAssertEqual(shown("shownActiveOnly"), 1, "Active only shows the one marked element with its module: \(focusText)")
+        XCTAssertGreaterThan(shown("shownActiveWithLinked"), 1, "Its linked elements join the Active set: \(focusText)")
+        XCTAssertEqual(shown("shownAfterActiveOff"), total, focusText)
+        XCTAssertTrue((focus["signalBanner"] as? String ?? "").contains("Signal from"), focusText)
+        XCTAssertEqual(shown("shownSignalStart"), 1, "Nothing is reached from the Charge function, so a signal from it leaves only its module: \(focusText)")
+        XCTAssertEqual(focus["bannerHiddenAfterSignal"] as? Bool, true, focusText)
+        XCTAssertEqual(focus["arrangeModes"] as? [String], ["organs", "systems", "static", "runtime", "events"], focusText)
+        for mode in ["organs", "systems", "static", "runtime", "events"] {
+            XCTAssertEqual(shown("shownArranged_" + mode), total, "Arranged by \(mode), every module is drawn: \(focusText)")
+        }
+        let searchQueries = bridge.messages
+            .compactMap { ($0["type"] as? String) == "arch" ? $0["payload"] as? [String: Any] : nil }
+            .filter { ($0["action"] as? String) == "organismSearchContent" }
+            .compactMap { $0["query"] as? String }
+        XCTAssertTrue(searchQueries.contains("Charge"), "The page asked the app to search inside the files: \(bridge.messages)")
+        XCTAssertEqual(searchQueries.last, "", "Clearing the search clears the text search too: \(searchQueries)")
         let atlasLabels = (report["atlasLabels"] as? [String]) ?? []
         XCTAssertTrue(atlasLabels.contains("Interface") && atlasLabels.contains("Transport") && atlasLabels.contains("Data") && atlasLabels.contains("Security"), "Engineering & Security layer labels present: \(atlasLabels)")
         XCTAssertEqual(report["atlasAllPressedInitially"] as? Bool, true, "All top-bar layer filters start enabled alongside All (DEC-022): \(jsonText)")

@@ -12188,6 +12188,54 @@ window.MVPanels = {
       accentDark: "#fb923c",
       accentLight: "#c2410c",
       icon: "\u26A1"
+    },
+    immune: {
+      id: "immune",
+      layerId: "security",
+      label: "Security",
+      organLabel: "Authentication, Authorization & Secrets",
+      membraneStyle: "cartilage",
+      membraneDark: "#22c55e",
+      coreDark: "#0b3d1f",
+      rimDark: "#86efac",
+      membraneLight: "#16a34a",
+      coreLight: "#dcfce7",
+      rimLight: "#166534",
+      accentDark: "#4ade80",
+      accentLight: "#15803d",
+      icon: "\u26E8"
+    },
+    connective: {
+      id: "connective",
+      layerId: "types",
+      label: "Types & Contracts",
+      organLabel: "Shared Types, Schemas & Generated Contracts",
+      membraneStyle: "cartilage",
+      membraneDark: "#d9a066",
+      coreDark: "#4a3015",
+      rimDark: "#f2d3ad",
+      membraneLight: "#a8703a",
+      coreLight: "#f6e7d5",
+      rimLight: "#754a22",
+      accentDark: "#e6b887",
+      accentLight: "#8a5a2b",
+      icon: "\u25C7"
+    },
+    respiratory: {
+      id: "respiratory",
+      layerId: "external",
+      label: "Adapters & External I/O",
+      organLabel: "Clients, Providers & Gateways to the Outside",
+      membraneStyle: "dermal",
+      membraneDark: "#00e5ff",
+      coreDark: "#053e47",
+      rimDark: "#a5f3fc",
+      membraneLight: "#0891b2",
+      coreLight: "#cffafe",
+      rimLight: "#155e75",
+      accentDark: "#22d3ee",
+      accentLight: "#0e7490",
+      icon: "\u21C4"
     }
   };
   const PROTOCOL_STYLES = {
@@ -12302,6 +12350,22 @@ window.MVPanels = {
       isBraided: false,
       isUndulating: false,
       symbol: "\u2501\u25C6"
+    },
+    messageBus: {
+      id: "messageBus",
+      label: "Events",
+      anatomyName: "Message bus (publish / subscribe)",
+      colorDark: "#f472d0",
+      colorLight: "#be1f93",
+      emissiveDark: "#5c1049",
+      emissiveLight: "#4a0c3a",
+      shape: "vesicle",
+      speed: 1.25,
+      radiusScale: 0.92,
+      hasValves: false,
+      isBraided: false,
+      isUndulating: true,
+      symbol: "\u25CC\u21E2"
     }
   };
   const PEER_KIND_META = {
@@ -12323,11 +12387,12 @@ window.MVPanels = {
     { id: "data", label: "Data", colorDark: "#facc15", colorLight: "#ca8a04" },
     { id: "runtime", label: "Runtime", colorDark: "#ff6b2b", colorLight: "#ea580c" },
     { id: "foundation", label: "Foundation", colorDark: "#94a3b8", colorLight: "#64748b" },
-    { id: "external", label: "External I/O", colorDark: "#00e5ff", colorLight: "#0891b2" },
+    { id: "types", label: "Types", colorDark: "#d9a066", colorLight: "#a8703a" },
+    { id: "external", label: "Adapters & I/O", colorDark: "#00e5ff", colorLight: "#0891b2" },
     { id: "security", label: "Security", colorDark: "#22c55e", colorLight: "#16a34a" }
   ];
-  const FILTERABLE_LAYER_IDS = ["interface", "core", "transport", "data", "runtime", "foundation", "external", "security"];
-  const MODULE_LAYER_IDS = ["interface", "core", "transport", "data", "runtime", "foundation"];
+  const FILTERABLE_LAYER_IDS = ["interface", "core", "transport", "data", "runtime", "foundation", "types", "external", "security"];
+  const MODULE_LAYER_IDS = ["interface", "core", "transport", "data", "runtime", "foundation", "types"];
   function normalizeLayerId(raw) {
     const s = String(raw || "").toLowerCase().trim();
     switch (s) {
@@ -12353,9 +12418,15 @@ window.MVPanels = {
       case "foundation":
       case "skeletal":
         return "foundation";
+      case "types":
+      case "connective":
+        return "types";
       case "external":
+      case "adapters":
+      case "respiratory":
         return "external";
       case "security":
+      case "immune":
         return "security";
       default:
         return "";
@@ -12779,11 +12850,46 @@ window.MVPanels = {
           })
         });
       });
+      const keptGroups = (rawAnatomy.organGroups || []).map(function(group) {
+        return Object.assign({}, group, {
+          moduleIds: (group.moduleIds || []).filter(function(id) {
+            return keptModuleIds.has(id);
+          })
+        });
+      }).filter(function(group) {
+        return group.moduleIds.length > 0;
+      });
+      const keptBuses = (rawAnatomy.messageBuses || []).map(function(bus) {
+        function kept(ep) {
+          return keptModuleIds.has(ep.moduleId);
+        }
+        const subjects = (bus.subjects || []).map(function(subject) {
+          return Object.assign({}, subject, {
+            publishers: (subject.publishers || []).filter(kept),
+            subscribers: (subject.subscribers || []).filter(kept)
+          });
+        }).filter(function(subject) {
+          return subject.publishers.length + subject.subscribers.length > 0;
+        });
+        return Object.assign({}, bus, {
+          subjects,
+          deliveries: (bus.deliveries || []).filter(function(d) {
+            return keptModuleIds.has(d.sourceModuleId) && keptModuleIds.has(d.targetModuleId);
+          }),
+          moduleIds: (bus.moduleIds || []).filter(function(id) {
+            return keptModuleIds.has(id);
+          })
+        });
+      }).filter(function(bus) {
+        return bus.moduleIds.length > 0;
+      });
       filteredAnatomy = Object.assign({}, rawAnatomy, {
         organs: keptOrgans,
         channels: keptChannels,
         vitalFlows: keptFlows,
-        externalExchanges: keptExchanges
+        externalExchanges: keptExchanges,
+        organGroups: keptGroups,
+        messageBuses: keptBuses
       });
     }
     const filteredModel = Object.assign({}, model, {
@@ -13729,7 +13835,7 @@ window.MVPanels = {
         const callMatch = !isImp ? snip.match(/\b([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*){0,2})\s*\(/) : null;
         let kind = isImp ? "import" : callMatch ? "call" : "typeRef";
         if (primary !== "inProcess" && !isImp) {
-          kind = primary === "httpRpc" ? "http" : primary === "storage" ? "sql" : primary === "ipcQueue" ? "ipc" : primary;
+          kind = primary === "httpRpc" ? "http" : primary === "storage" ? "sql" : primary === "ipcQueue" ? "ipc" : primary === "messageBus" ? "event" : primary;
         }
         const name = isImp ? snip.length <= 44 ? snip : "import " + String(ev.targetFilePath || "").split("/").pop() : callMatch ? callMatch[1] + "()" : (snip.match(/\b([A-Z][A-Za-z0-9_]{2,})\b/) || [])[1] || String(ev.targetFilePath || "").split("/").pop() || "ref";
         const key = kind + "|" + name + "|" + (ev.sourceFilePath || "");
@@ -13887,15 +13993,14 @@ window.MVPanels = {
     const securityEnabled = enabledSet.has("security");
     const foundationEnabled = enabledSet.has("foundation");
     const activeModSet = /* @__PURE__ */ new Set();
-    if (hasAnyModuleLayer) {
-      modules.forEach(function(m) {
-        const oa = organs[m.id];
-        const layerId = systemToLayerId(oa && oa.system);
-        if (enabledSet.has(layerId)) {
-          activeModSet.add(m.id);
-        }
-      });
-    } else if (securityEnabled) {
+    modules.forEach(function(m) {
+      const oa = organs[m.id];
+      const layerId = systemToLayerId(oa && oa.system);
+      if (enabledSet.has(layerId)) {
+        activeModSet.add(m.id);
+      }
+    });
+    if (!hasAnyModuleLayer && securityEnabled) {
       const sec = anatomy && anatomy.security;
       (sec && sec.guardedModuleIds || []).forEach(function(id) {
         activeModSet.add(id);
@@ -15359,7 +15464,7 @@ window.MVPanels = {
     const hasPartial = allAssessments.some(function(a) {
       return a.status === "partial";
     });
-    const crossesTrust = proto === "bridge" || proto === "httpRpc" || proto === "grpc" || proto === "ipcQueue" || proto === "storage";
+    const crossesTrust = proto === "bridge" || proto === "httpRpc" || proto === "grpc" || proto === "ipcQueue" || proto === "messageBus" || proto === "storage";
     let securityStatus = "internal";
     let securityLabel = "Internal Trust Boundary";
     let securitySummary = "Direct in-process call inside the local process boundary.";
@@ -15518,6 +15623,1031 @@ window.MVPanels = {
     el: domElement
   });
 })(window["MVOrganism"] = {});
+;
+(function() {
+  "use strict";
+  const O = window["MVOrganism"];
+  if (!O) return;
+  function emptyFocus() {
+    return {
+      moduleIds: /* @__PURE__ */ new Set(),
+      fullModuleIds: /* @__PURE__ */ new Set(),
+      fileIds: /* @__PURE__ */ new Set(),
+      fullFileIds: /* @__PURE__ */ new Set(),
+      functionIds: /* @__PURE__ */ new Set(),
+      exchangeIds: /* @__PURE__ */ new Set(),
+      busIds: /* @__PURE__ */ new Set(),
+      /** @type {Set<string>|null} */
+      vesselIds: null,
+      /** `busId|moduleId` of the bus spokes to show; null shows every spoke of a visible bus. */
+      /** @type {Set<string>|null} */
+      busSpokes: null
+    };
+  }
+  function focusIsEmpty(focus) {
+    return !focus || focus.moduleIds.size === 0 && focus.exchangeIds.size === 0 && focus.busIds.size === 0;
+  }
+  function addToFocus(focus, idx, kind, id) {
+    if (!focus || !id) return focus;
+    if (kind === "module") {
+      if (idx && !idx.modulesById.has(id)) return focus;
+      focus.moduleIds.add(id);
+      focus.fullModuleIds.add(id);
+    } else if (kind === "file") {
+      const file = idx && idx.filesById.get(id);
+      if (!file) return focus;
+      focus.moduleIds.add(file.moduleId);
+      focus.fileIds.add(id);
+      focus.fullFileIds.add(id);
+    } else if (kind === "function") {
+      const fn = idx && idx.functionsById && idx.functionsById.get(id);
+      if (!fn) return focus;
+      focus.moduleIds.add(fn.moduleId);
+      focus.fileIds.add(fn.fileId);
+      focus.functionIds.add(id);
+    } else if (kind === "externalExchange") {
+      focus.exchangeIds.add(id);
+    } else if (kind === "messageBus") {
+      focus.busIds.add(id);
+    }
+    return focus;
+  }
+  function focusAllowsFile(focus, file) {
+    if (!focus) return true;
+    if (!focus.moduleIds.has(file.moduleId)) return false;
+    return focus.fullModuleIds.has(file.moduleId) || focus.fileIds.has(file.id);
+  }
+  function focusAllowsFunction(focus, fn) {
+    if (!focus) return true;
+    if (!focus.moduleIds.has(fn.moduleId)) return false;
+    return focus.fullModuleIds.has(fn.moduleId) || focus.fullFileIds.has(fn.fileId) || focus.functionIds.has(fn.id);
+  }
+  function evaluateFocusVisibility(model, layerVis, focus) {
+    if (!focus || !model) return layerVis;
+    const modules = model.modules || [];
+    const vessels = model.moduleVessels || [];
+    const anatomy = model.anatomy || {};
+    const exchanges = anatomy.externalExchanges || [];
+    const moduleEmphasis = {};
+    const moduleActive = {};
+    const vesselEmphasis = {};
+    const vesselActive = {};
+    const vesselDangling = {};
+    const exchangeEmphasis = {};
+    const exchangeActive = {};
+    modules.forEach(function(m) {
+      const on = Boolean(layerVis.moduleActive[m.id]) && focus.moduleIds.has(m.id);
+      moduleActive[m.id] = on;
+      moduleEmphasis[m.id] = on ? 1 : 0;
+    });
+    vessels.forEach(function(v) {
+      const on = Boolean(moduleActive[v.sourceModuleId] && moduleActive[v.targetModuleId]) && (!focus.vesselIds || focus.vesselIds.has(v.id));
+      vesselActive[v.id] = on;
+      vesselDangling[v.id] = false;
+      vesselEmphasis[v.id] = on ? 1 : 0;
+    });
+    exchanges.forEach(function(ex) {
+      const on = focus.exchangeIds.has(ex.id);
+      exchangeActive[ex.id] = on;
+      exchangeEmphasis[ex.id] = on ? 1 : 0;
+    });
+    return {
+      activeLayer: layerVis.activeLayer + "|focus",
+      enabledLayers: layerVis.enabledLayers,
+      isFiltered: true,
+      layerFiltered: true,
+      showSecurityOverlay: Boolean(layerVis.showSecurityOverlay),
+      moduleEmphasis,
+      moduleActive,
+      vesselEmphasis,
+      vesselActive,
+      vesselDangling,
+      exchangeEmphasis,
+      exchangeActive,
+      exchangeStreamActive: exchangeActive,
+      spineEmphasis: 0,
+      dermisEmphasis: 0,
+      focus
+    };
+  }
+  function activeKey(kind, id) {
+    return kind + "" + id;
+  }
+  function focusFromEntries(model, idx, entries) {
+    const focus = emptyFocus();
+    (entries || []).forEach(function(entry) {
+      addToFocus(focus, idx, entry.kind, entry.id);
+    });
+    return focus;
+  }
+  function linkedEntries(model, idx, entry) {
+    const found = /* @__PURE__ */ new Map();
+    function add(kind, id) {
+      if (!id || kind === entry.kind && id === entry.id) return;
+      found.set(activeKey(kind, id), { kind, id });
+    }
+    if (!model || !entry) return [];
+    const anatomy = model.anatomy || {};
+    const buses = anatomy.messageBuses || [];
+    const exchanges = anatomy.externalExchanges || [];
+    if (entry.kind === "module") {
+      (model.moduleVessels || []).forEach(function(v) {
+        if (v.sourceModuleId === entry.id) add("module", v.targetModuleId);
+        else if (v.targetModuleId === entry.id) add("module", v.sourceModuleId);
+      });
+      buses.forEach(function(bus) {
+        let touches = false;
+        (bus.deliveries || []).forEach(function(d) {
+          if (d.sourceModuleId === entry.id) {
+            add("module", d.targetModuleId);
+            touches = true;
+          } else if (d.targetModuleId === entry.id) {
+            add("module", d.sourceModuleId);
+            touches = true;
+          }
+        });
+        if (touches || (bus.moduleIds || []).indexOf(entry.id) >= 0) add("messageBus", bus.id);
+      });
+      exchanges.forEach(function(ex) {
+        if ((ex.connectedModuleIds || []).indexOf(entry.id) >= 0) add("externalExchange", ex.id);
+      });
+    } else if (entry.kind === "file") {
+      (model.fileDependencies || []).forEach(function(dep) {
+        if (dep.sourceFileId === entry.id) add("file", dep.targetFileId);
+        else if (dep.targetFileId === entry.id) add("file", dep.sourceFileId);
+      });
+      buses.forEach(function(bus) {
+        (bus.deliveries || []).forEach(function(d) {
+          if (d.sourceFileId === entry.id) add(d.targetFunctionId ? "function" : "file", d.targetFunctionId || d.targetFileId);
+          else if (d.targetFileId === entry.id) add(d.sourceFunctionId ? "function" : "file", d.sourceFunctionId || d.sourceFileId);
+        });
+      });
+    } else if (entry.kind === "function") {
+      const fn = idx && idx.functionsById && idx.functionsById.get(entry.id);
+      let viaBus = false;
+      buses.forEach(function(bus) {
+        (bus.deliveries || []).forEach(function(d) {
+          if (d.sourceFunctionId === entry.id) {
+            add(d.targetFunctionId ? "function" : "file", d.targetFunctionId || d.targetFileId);
+            viaBus = true;
+          } else if (d.targetFunctionId === entry.id) {
+            add(d.sourceFunctionId ? "function" : "file", d.sourceFunctionId || d.sourceFileId);
+            viaBus = true;
+          }
+        });
+      });
+      if (!viaBus && fn) {
+        (model.fileDependencies || []).forEach(function(dep) {
+          if (dep.sourceFileId === fn.fileId) add("file", dep.targetFileId);
+          else if (dep.targetFileId === fn.fileId) add("file", dep.sourceFileId);
+        });
+      }
+    } else if (entry.kind === "externalExchange") {
+      const ex = exchanges.find(function(e) {
+        return e.id === entry.id;
+      });
+      (ex && ex.connectedModuleIds || []).forEach(function(id) {
+        add("module", id);
+      });
+    } else if (entry.kind === "messageBus") {
+      const bus = buses.find(function(b) {
+        return b.id === entry.id;
+      });
+      (bus && bus.moduleIds || []).forEach(function(id) {
+        add("module", id);
+      });
+    }
+    return Array.from(found.values());
+  }
+  function searchFocus(model, idx, query, contentHits) {
+    const q = String(query || "").trim().toLowerCase();
+    const focus = emptyFocus();
+    const counts = { modules: 0, files: 0, functions: 0, contentFiles: 0, subjects: 0, peers: 0 };
+    const contentByFile = /* @__PURE__ */ new Map();
+    if (!model || !q) return { focus, counts, contentByFile, total: 0 };
+    function has(text) {
+      return String(text || "").toLowerCase().indexOf(q) >= 0;
+    }
+    const anatomy = model.anatomy || {};
+    const organs = anatomy.organs || {};
+    (model.modules || []).forEach(function(mod) {
+      const organ = organs[mod.id];
+      if (has(mod.name) || has(mod.modulePath) || has(organ && organ.organRole)) {
+        addToFocus(focus, idx, "module", mod.id);
+        counts.modules += 1;
+      }
+    });
+    (model.files || []).forEach(function(file) {
+      if (has(file.name) || has(file.filePath)) {
+        addToFocus(focus, idx, "file", file.id);
+        counts.files += 1;
+      }
+    });
+    (model.functions || []).forEach(function(fn) {
+      if (has(fn.name) || has(fn.qualifiedName) || has(fn.enclosingType)) {
+        addToFocus(focus, idx, "function", fn.id);
+        counts.functions += 1;
+      }
+    });
+    (anatomy.externalExchanges || []).forEach(function(ex) {
+      if (has(ex.peerName) || has(ex.dataFormat)) {
+        focus.exchangeIds.add(ex.id);
+        (ex.connectedModuleIds || []).forEach(function(id) {
+          focus.moduleIds.add(id);
+        });
+        counts.peers += 1;
+      }
+    });
+    (anatomy.messageBuses || []).forEach(function(bus) {
+      let busMatches = has(bus.displayName) || has(bus.technology);
+      (bus.subjects || []).forEach(function(subject) {
+        if (!has(subject.subject) && !has(subject.symbol)) return;
+        busMatches = true;
+        counts.subjects += 1;
+        (subject.publishers || []).concat(subject.subscribers || []).forEach(function(ep) {
+          if (ep.functionId) addToFocus(focus, idx, "function", ep.functionId);
+          else addToFocus(focus, idx, "file", ep.fileId);
+        });
+      });
+      if (busMatches) focus.busIds.add(bus.id);
+    });
+    const filesByPath = /* @__PURE__ */ new Map();
+    (model.files || []).forEach(function(file) {
+      filesByPath.set(file.filePath, file);
+    });
+    (contentHits || []).forEach(function(hit) {
+      const file = hit.fileId && idx && idx.filesById.get(hit.fileId) || filesByPath.get(hit.filePath || "");
+      if (!file) return;
+      if (!focus.fileIds.has(file.id)) counts.contentFiles += 1;
+      addToFocus(focus, idx, "file", file.id);
+      contentByFile.set(file.id, { line: Number(hit.line) || 1, count: Number(hit.count) || 1 });
+    });
+    const total = counts.modules + counts.files + counts.functions + counts.contentFiles + counts.subjects + counts.peers;
+    return { focus, counts, contentByFile, total };
+  }
+  const SIGNAL_KINDS = [
+    { id: "calls", label: "Calls", protocol: "inProcess", title: "Direct calls inside one process" },
+    { id: "events", label: "Events", protocol: "messageBus", title: "Messages published to a bus and delivered to subscribers" },
+    { id: "grpc", label: "gRPC", protocol: "grpc", title: "gRPC calls between services" },
+    { id: "http", label: "HTTP", protocol: "httpRpc", title: "HTTP and REST requests" },
+    { id: "bridge", label: "Bridge", protocol: "bridge", title: "Calls across a runtime bridge" },
+    { id: "ipc", label: "IPC", protocol: "ipcQueue", title: "Pipes, sockets and other process-to-process channels" },
+    { id: "storage", label: "Storage", protocol: "storage", title: "Reads and writes of a database or files" },
+    { id: "imports", label: "Imports", protocol: "staticImport", title: "Compile-time imports and type references" }
+  ];
+  function signalKindOfProtocol(protocol, isStaticImport) {
+    if (isStaticImport) return "imports";
+    switch (protocol) {
+      case "grpc":
+        return "grpc";
+      case "httpRpc":
+        return "http";
+      case "bridge":
+        return "bridge";
+      case "ipcQueue":
+        return "ipc";
+      case "messageBus":
+        return "events";
+      case "storage":
+        return "storage";
+      default:
+        return "calls";
+    }
+  }
+  function buildSignalGraph(model) {
+    const edges = [];
+    if (!model) return { edges, kindCounts: {} };
+    const channelMap = O.anatomyChannelMap(model);
+    const vesselByPair = /* @__PURE__ */ new Map();
+    const kindByVessel = /* @__PURE__ */ new Map();
+    (model.moduleVessels || []).forEach(function(v) {
+      vesselByPair.set(v.sourceModuleId + ">" + v.targetModuleId, v);
+      const info = O.classifyChannelInfo(v, O.resolveVesselChannel(v, model, channelMap), true);
+      kindByVessel.set(v.id, signalKindOfProtocol(info.protocol, info.isStaticImport));
+    });
+    const vesselsWithFileEdges = /* @__PURE__ */ new Set();
+    (model.fileDependencies || []).forEach(function(dep) {
+      const vessel = vesselByPair.get(dep.sourceModuleId + ">" + dep.targetModuleId);
+      const evidence = dep.evidence || [];
+      const onlyImports = evidence.length > 0 && evidence.every(function(ev) {
+        return O.isPureImportSnippet(String(ev.snippet || ""));
+      });
+      let kind = vessel ? kindByVessel.get(vessel.id) || "calls" : "calls";
+      if (onlyImports || kind === "events") kind = onlyImports ? "imports" : "calls";
+      if (vessel) vesselsWithFileEdges.add(vessel.id);
+      edges.push({
+        id: dep.id,
+        kind,
+        sourceModuleId: dep.sourceModuleId,
+        targetModuleId: dep.targetModuleId,
+        sourceFileId: dep.sourceFileId,
+        targetFileId: dep.targetFileId,
+        vesselId: vessel ? vessel.id : null,
+        line: evidence[0] && Number(evidence[0].line) || 1
+      });
+    });
+    (model.moduleVessels || []).forEach(function(v) {
+      if (vesselsWithFileEdges.has(v.id)) return;
+      const kind = kindByVessel.get(v.id) || "calls";
+      if (kind === "events") return;
+      edges.push({ id: v.id, kind, sourceModuleId: v.sourceModuleId, targetModuleId: v.targetModuleId, vesselId: v.id });
+    });
+    (model.anatomy && model.anatomy.messageBuses || []).forEach(function(bus) {
+      (bus.deliveries || []).forEach(function(d, i) {
+        edges.push({
+          id: bus.id + "#" + i,
+          kind: "events",
+          sourceModuleId: d.sourceModuleId,
+          targetModuleId: d.targetModuleId,
+          sourceFileId: d.sourceFileId,
+          targetFileId: d.targetFileId,
+          sourceFunctionId: d.sourceFunctionId || null,
+          targetFunctionId: d.targetFunctionId || null,
+          busId: bus.id,
+          subjectId: d.subjectId,
+          subject: d.subject,
+          line: Number(d.sourceLine) || 1,
+          targetLine: Number(d.targetLine) || 1
+        });
+      });
+    });
+    const kindCounts = {};
+    edges.forEach(function(e) {
+      kindCounts[e.kind] = (kindCounts[e.kind] || 0) + 1;
+    });
+    return { edges, kindCounts };
+  }
+  function propagateSignal(graph, idx, origin, options) {
+    const opts = options || {};
+    const kinds = opts.kinds instanceof Set ? opts.kinds : new Set(opts.kinds || SIGNAL_KINDS.map(function(k) {
+      return k.id;
+    }));
+    const upstream = opts.direction === "upstream";
+    const maxSteps = Math.max(1, Number(opts.maxSteps) || 12);
+    const steps = [];
+    if (!graph || !origin || !idx) return { steps, origin, direction: upstream ? "upstream" : "downstream" };
+    const reachedModules = /* @__PURE__ */ new Set();
+    const reachedFiles = /* @__PURE__ */ new Set();
+    const reachedFunctions = /* @__PURE__ */ new Set();
+    const wholeModules = /* @__PURE__ */ new Set();
+    const wholeFiles = /* @__PURE__ */ new Set();
+    const byModule = /* @__PURE__ */ new Map();
+    graph.edges.forEach(function(e) {
+      if (!kinds.has(e.kind)) return;
+      const from = upstream ? e.targetModuleId : e.sourceModuleId;
+      const list = byModule.get(from);
+      if (list) list.push(e);
+      else byModule.set(from, [e]);
+    });
+    function ends(e) {
+      return upstream ? { fromFile: e.targetFileId, fromFn: e.targetFunctionId, fromMod: e.targetModuleId, toFile: e.sourceFileId, toFn: e.sourceFunctionId, toMod: e.sourceModuleId } : { fromFile: e.sourceFileId, fromFn: e.sourceFunctionId, fromMod: e.sourceModuleId, toFile: e.targetFileId, toFn: e.targetFunctionId, toMod: e.targetModuleId };
+    }
+    const first = { moduleIds: [], fileIds: [], functionIds: [], edges: [] };
+    const start = first;
+    if (origin.kind === "module") {
+      if (!idx.modulesById.has(origin.id)) return { steps, origin, direction: upstream ? "upstream" : "downstream" };
+      reachedModules.add(origin.id);
+      wholeModules.add(origin.id);
+      start.moduleIds.push(origin.id);
+    } else if (origin.kind === "file") {
+      const file = idx.filesById.get(origin.id);
+      if (!file) return { steps, origin, direction: upstream ? "upstream" : "downstream" };
+      reachedModules.add(file.moduleId);
+      reachedFiles.add(file.id);
+      wholeFiles.add(file.id);
+      start.moduleIds.push(file.moduleId);
+      start.fileIds.push(file.id);
+    } else if (origin.kind === "function") {
+      const fn = idx.functionsById && idx.functionsById.get(origin.id);
+      if (!fn) return { steps, origin, direction: upstream ? "upstream" : "downstream" };
+      reachedModules.add(fn.moduleId);
+      reachedFiles.add(fn.fileId);
+      reachedFunctions.add(fn.id);
+      start.moduleIds.push(fn.moduleId);
+      start.fileIds.push(fn.fileId);
+      start.functionIds.push(fn.id);
+    } else {
+      return { steps, origin, direction: upstream ? "upstream" : "downstream" };
+    }
+    steps.push(first);
+    const usedEdges = /* @__PURE__ */ new Set();
+    let frontierModules = start.moduleIds.slice();
+    let frontierFiles = new Set(start.fileIds);
+    let frontierFunctions = new Set(start.functionIds);
+    let frontierWholeModules = new Set(origin.kind === "module" ? [origin.id] : []);
+    for (let stepIndex = 1; stepIndex <= maxSteps; stepIndex++) {
+      const step = { moduleIds: [], fileIds: [], functionIds: [], edges: [] };
+      const nextModules = /* @__PURE__ */ new Set();
+      const nextFiles = /* @__PURE__ */ new Set();
+      const nextFunctions = /* @__PURE__ */ new Set();
+      const nextWholeModules = /* @__PURE__ */ new Set();
+      frontierModules.forEach(function(modId) {
+        (byModule.get(modId) || []).forEach(function(e) {
+          if (usedEdges.has(e.id)) return;
+          const end = ends(e);
+          let leaves;
+          if (frontierWholeModules.has(modId)) {
+            leaves = true;
+          } else if (end.fromFn && frontierFunctions.size && !frontierFiles.has(end.fromFile || "")) {
+            leaves = frontierFunctions.has(end.fromFn);
+          } else if (end.fromFile) {
+            leaves = frontierFiles.has(end.fromFile) && (!end.fromFn || !frontierFunctions.size || frontierFunctions.has(end.fromFn) || wholeFiles.has(end.fromFile));
+          } else {
+            leaves = false;
+          }
+          if (!leaves) return;
+          let isNew = false;
+          if (end.toFn) {
+            if (!reachedFunctions.has(end.toFn) && !wholeFiles.has(end.toFile) && !wholeModules.has(end.toMod)) {
+              reachedFunctions.add(end.toFn);
+              nextFunctions.add(end.toFn);
+              isNew = true;
+            }
+            if (!reachedFiles.has(end.toFile)) {
+              reachedFiles.add(end.toFile);
+              isNew = true;
+            }
+            nextFiles.add(end.toFile);
+          } else if (end.toFile) {
+            if (!wholeFiles.has(end.toFile) && !wholeModules.has(end.toMod)) {
+              wholeFiles.add(end.toFile);
+              reachedFiles.add(end.toFile);
+              nextFiles.add(end.toFile);
+              isNew = true;
+            }
+          } else if (!wholeModules.has(end.toMod)) {
+            wholeModules.add(end.toMod);
+            nextWholeModules.add(end.toMod);
+            isNew = true;
+          }
+          if (!isNew) return;
+          usedEdges.add(e.id);
+          reachedModules.add(end.toMod);
+          nextModules.add(end.toMod);
+          step.edges.push(e);
+        });
+      });
+      if (!step.edges.length) break;
+      step.moduleIds = Array.from(nextModules);
+      step.fileIds = Array.from(nextFiles);
+      step.functionIds = Array.from(nextFunctions);
+      step.wholeModuleIds = Array.from(nextWholeModules);
+      steps.push(step);
+      frontierModules = step.moduleIds;
+      frontierFiles = nextFiles;
+      frontierFunctions = nextFunctions;
+      frontierWholeModules = nextWholeModules;
+    }
+    if (origin.kind === "module") first.wholeModuleIds = [origin.id];
+    return { steps, origin, direction: upstream ? "upstream" : "downstream" };
+  }
+  function signalFrame(propagation, stepIndex, idx) {
+    const focus = emptyFocus();
+    const vesselIds = /* @__PURE__ */ new Set();
+    const busSpokes = /* @__PURE__ */ new Set();
+    focus.vesselIds = vesselIds;
+    focus.busSpokes = busSpokes;
+    const steps = propagation && propagation.steps || [];
+    const last = Math.max(0, Math.min(steps.length - 1, Number(stepIndex) || 0));
+    const edges = [];
+    for (let i = 0; i <= last; i++) {
+      const step = steps[i];
+      if (!step) continue;
+      (step.wholeModuleIds || []).forEach(function(id) {
+        addToFocus(focus, idx, "module", id);
+      });
+      step.moduleIds.forEach(function(id) {
+        focus.moduleIds.add(id);
+      });
+      step.fileIds.forEach(function(id) {
+        focus.fileIds.add(id);
+        const file = idx && idx.filesById.get(id);
+        if (file) focus.moduleIds.add(file.moduleId);
+      });
+      step.functionIds.forEach(function(id) {
+        focus.functionIds.add(id);
+      });
+      step.edges.forEach(function(e) {
+        edges.push(e);
+        if (e.vesselId) vesselIds.add(e.vesselId);
+        if (e.busId) {
+          focus.busIds.add(e.busId);
+          busSpokes.add(e.busId + "|" + e.sourceModuleId);
+          busSpokes.add(e.busId + "|" + e.targetModuleId);
+        }
+      });
+    }
+    focus.fileIds.forEach(function(id) {
+      const fns = idx && idx.functionsByFile.get(id) || [];
+      const named = fns.some(function(fn) {
+        return focus.functionIds.has(fn.id);
+      });
+      if (!named) focus.fullFileIds.add(id);
+    });
+    const current = steps[last] || { moduleIds: [], fileIds: [], functionIds: [], edges: [] };
+    const litVesselIds = /* @__PURE__ */ new Set();
+    const litBusSpokes = /* @__PURE__ */ new Set();
+    current.edges.forEach(function(e) {
+      if (e.vesselId) litVesselIds.add(e.vesselId);
+      if (e.busId) {
+        litBusSpokes.add(e.busId + "|" + e.sourceModuleId);
+        litBusSpokes.add(e.busId + "|" + e.targetModuleId);
+      }
+    });
+    return {
+      focus,
+      stepIndex: last,
+      stepCount: steps.length,
+      litModuleIds: new Set(current.moduleIds),
+      litFileIds: new Set(current.fileIds),
+      litFunctionIds: new Set(current.functionIds),
+      litVesselIds,
+      litBusSpokes,
+      litEdges: current.edges,
+      edges
+    };
+  }
+  const ARRANGE_MODES = [
+    { id: "organs", label: "Organs", title: "Modules of one component stay together, whatever system each belongs to" },
+    { id: "systems", label: "Systems", title: "One cluster per system: transport, logic, data, security and so on" },
+    { id: "static", label: "Static links", title: "Modules that import each other sit close; the rest moves to the outside" },
+    { id: "runtime", label: "Runtime calls", title: "Modules that call each other at run time (calls, gRPC, HTTP, IPC, storage) sit close" },
+    { id: "events", label: "Events", title: "Modules that exchange messages over a bus sit close; the rest moves to the outside" }
+  ];
+  const SYSTEM_ORDER = ["sensory", "nervous", "circulatory", "digestive", "muscular", "respiratory", "immune", "connective", "skeletal"];
+  const GOLDEN_ANGLE = 2.399963229728653;
+  function centroid(points) {
+    if (!points.length) return { x: 0, y: 0, z: 0 };
+    let x = 0, y = 0, z = 0;
+    points.forEach(function(p) {
+      x += p.x;
+      y += p.y;
+      z += p.z;
+    });
+    return { x: x / points.length, y: y / points.length, z: z / points.length };
+  }
+  function separateSpheres(positions, radii, clearance) {
+    const n = positions.length;
+    for (let pass = 0; pass < 80; pass++) {
+      let moved = false;
+      for (let i = 0; i < n; i++) {
+        for (let j = i + 1; j < n; j++) {
+          let dx = positions[j].x - positions[i].x;
+          let dy = positions[j].y - positions[i].y;
+          let dz = positions[j].z - positions[i].z;
+          let dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+          const minDist = radii[i] + radii[j] + clearance;
+          if (dist >= minDist - 1e-6) continue;
+          if (dist < 1e-6) {
+            const a = (i * 7 + j * 13) * GOLDEN_ANGLE;
+            dx = Math.cos(a);
+            dy = Math.sin(a * 0.7);
+            dz = Math.sin(a);
+            dist = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
+          }
+          const push = (minDist - dist) * 0.52 / dist;
+          positions[i].x -= dx * push;
+          positions[i].y -= dy * push;
+          positions[i].z -= dz * push;
+          positions[j].x += dx * push;
+          positions[j].y += dy * push;
+          positions[j].z += dz * push;
+          moved = true;
+        }
+      }
+      if (!moved) break;
+    }
+  }
+  function packCluster(radii, clearance) {
+    const n = radii.length;
+    let volume = 0;
+    radii.forEach(function(r) {
+      volume += Math.pow(r + clearance * 0.5, 3);
+    });
+    const spread = Math.cbrt(volume) * 1.25;
+    const positions = [];
+    for (let i = 0; i < n; i++) {
+      const u = (i + 0.5) / n;
+      const radial = spread * Math.cbrt(u);
+      const y = 1 - 2 * (i * 0.618033988749895 % 1);
+      const rXY = Math.sqrt(Math.max(0, 1 - y * y));
+      const theta = i * GOLDEN_ANGLE;
+      positions.push({ x: radial * rXY * Math.cos(theta), y: radial * y, z: radial * rXY * Math.sin(theta) * 0.75 });
+    }
+    separateSpheres(positions, radii, clearance);
+    const mid = centroid(positions);
+    let reach = 0;
+    positions.forEach(function(p, i) {
+      p.x -= mid.x;
+      p.y -= mid.y;
+      p.z -= mid.z;
+      reach = Math.max(reach, Math.sqrt(p.x * p.x + p.y * p.y + p.z * p.z) + radii[i]);
+    });
+    return { positions, radius: reach };
+  }
+  function arrangeModules(model, layout, mode) {
+    const modules = (model.modules || []).slice();
+    const organs = model.anatomy && model.anatomy.organs || {};
+    const radiusOf = /* @__PURE__ */ new Map();
+    const original = /* @__PURE__ */ new Map();
+    modules.forEach(function(m) {
+      const tf = O.resolveNodeTransform(m, "module", model, layout, null);
+      radiusOf.set(m.id, tf.radius);
+      original.set(m.id, tf.position);
+    });
+    const positions = /* @__PURE__ */ new Map();
+    const regions = [];
+    const moduleClearance = 4.4;
+    const clusterClearance = 14;
+    function byOrganThenSize(a, b) {
+      const ga = organs[a.id] && organs[a.id].groupId || "";
+      const gb = organs[b.id] && organs[b.id].groupId || "";
+      if (ga !== gb) return ga < gb ? -1 : 1;
+      return (b.loc || 0) - (a.loc || 0) || (a.id < b.id ? -1 : 1);
+    }
+    if (mode === "systems") {
+      const clusters = [];
+      SYSTEM_ORDER.forEach(function(system) {
+        const members = modules.filter(function(m) {
+          return (organs[m.id] && organs[m.id].system || "nervous") === system;
+        }).sort(byOrganThenSize);
+        if (!members.length) return;
+        const packed = packCluster(members.map(function(m) {
+          return radiusOf.get(m.id) || 1;
+        }), moduleClearance);
+        clusters.push({ system, modules: members, packed });
+      });
+      let circumference = 0;
+      clusters.forEach(function(c) {
+        circumference += c.packed.radius * 2 + clusterClearance;
+      });
+      const ring = clusters.length > 1 ? Math.max(circumference / (2 * Math.PI), 1) : 0;
+      const centers = clusters.map(function(c, i) {
+        const angle = Math.PI / 2 - i / clusters.length * Math.PI * 2;
+        return { x: Math.cos(angle) * ring, y: Math.sin(angle) * ring, z: 0 };
+      });
+      separateSpheres(centers, clusters.map(function(c) {
+        return c.packed.radius;
+      }), clusterClearance);
+      clusters.forEach(function(c, i) {
+        c.modules.forEach(function(m, k) {
+          const p = c.packed.positions[k];
+          positions.set(m.id, { x: centers[i].x + p.x, y: centers[i].y + p.y, z: centers[i].z + p.z });
+        });
+        const pal = O.systemPalette(c.system, true);
+        const palLight = O.systemPalette(c.system, false);
+        regions.push({
+          id: "system:" + c.system,
+          kind: "system",
+          name: pal.label,
+          moduleIds: c.modules.map(function(m) {
+            return m.id;
+          }),
+          center: centers[i],
+          radius: c.packed.radius,
+          colorDark: pal.membrane,
+          colorLight: palLight.membrane
+        });
+      });
+      return { positions, regions };
+    }
+    const wanted = mode === "static" ? /* @__PURE__ */ new Set(["imports"]) : mode === "events" ? /* @__PURE__ */ new Set(["events"]) : /* @__PURE__ */ new Set(["calls", "grpc", "http", "bridge", "ipc", "storage"]);
+    const weight = /* @__PURE__ */ new Map();
+    const linked = /* @__PURE__ */ new Set();
+    buildSignalGraph(model).edges.forEach(function(e) {
+      if (!wanted.has(e.kind) || e.sourceModuleId === e.targetModuleId) return;
+      if (!radiusOf.has(e.sourceModuleId) || !radiusOf.has(e.targetModuleId)) return;
+      const key = e.sourceModuleId < e.targetModuleId ? e.sourceModuleId + "|" + e.targetModuleId : e.targetModuleId + "|" + e.sourceModuleId;
+      weight.set(key, (weight.get(key) || 0) + 1);
+      linked.add(e.sourceModuleId);
+      linked.add(e.targetModuleId);
+    });
+    const inside = modules.filter(function(m) {
+      return linked.has(m.id);
+    }).sort(byOrganThenSize);
+    const outside = modules.filter(function(m) {
+      return !linked.has(m.id);
+    }).sort(byOrganThenSize);
+    const n = inside.length;
+    const radii = inside.map(function(m) {
+      return radiusOf.get(m.id) || 1;
+    });
+    const indexOf = /* @__PURE__ */ new Map();
+    inside.forEach(function(m, i) {
+      indexOf.set(m.id, i);
+    });
+    const startMid = centroid(inside.map(function(m) {
+      return original.get(m.id) || { x: 0, y: 0, z: 0 };
+    }));
+    const pos = inside.map(function(m, i) {
+      const p = original.get(m.id) || { x: 0, y: 0, z: 0 };
+      const jitter = i * GOLDEN_ANGLE;
+      return { x: (p.x - startMid.x) * 0.45 + Math.cos(jitter) * 0.2, y: (p.y - startMid.y) * 0.45 + Math.sin(jitter) * 0.2, z: (p.z - startMid.z) * 0.3 };
+    });
+    const springs = [];
+    weight.forEach(function(w, key) {
+      const parts = key.split("|");
+      const a = indexOf.get(parts[0]);
+      const b = indexOf.get(parts[1]);
+      if (a === void 0 || b === void 0) return;
+      springs.push({ a, b, strength: Math.min(1, 0.3 + Math.log2(1 + w) * 0.18) });
+    });
+    const iterations = 140;
+    for (let iter = 0; iter < iterations; iter++) {
+      const cooling = 1 - iter / iterations * 0.85;
+      const force = pos.map(function() {
+        return { x: 0, y: 0, z: 0 };
+      });
+      for (let i = 0; i < n; i++) {
+        for (let j = i + 1; j < n; j++) {
+          const dx = pos[j].x - pos[i].x, dy = pos[j].y - pos[i].y, dz = pos[j].z - pos[i].z;
+          const dist = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1e-3;
+          const minDist = (radii[i] + radii[j] + moduleClearance) * 1.5;
+          if (dist >= minDist) continue;
+          const push = (minDist - dist) * 0.5 / dist;
+          force[i].x -= dx * push;
+          force[i].y -= dy * push;
+          force[i].z -= dz * push;
+          force[j].x += dx * push;
+          force[j].y += dy * push;
+          force[j].z += dz * push;
+        }
+      }
+      springs.forEach(function(s) {
+        const dx = pos[s.b].x - pos[s.a].x, dy = pos[s.b].y - pos[s.a].y, dz = pos[s.b].z - pos[s.a].z;
+        const dist = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1e-3;
+        const ideal = radii[s.a] + radii[s.b] + moduleClearance * 1.6;
+        if (dist <= ideal) return;
+        const pull = (dist - ideal) / dist * 0.07 * s.strength;
+        force[s.a].x += dx * pull;
+        force[s.a].y += dy * pull;
+        force[s.a].z += dz * pull;
+        force[s.b].x -= dx * pull;
+        force[s.b].y -= dy * pull;
+        force[s.b].z -= dz * pull;
+      });
+      for (let i = 0; i < n; i++) {
+        force[i].x -= pos[i].x * 0.012;
+        force[i].y -= pos[i].y * 0.012;
+        force[i].z -= pos[i].z * 0.03;
+        const len = Math.sqrt(force[i].x * force[i].x + force[i].y * force[i].y + force[i].z * force[i].z);
+        const limit = 6 * cooling;
+        const scale = len > limit ? limit / len : 1;
+        pos[i].x += force[i].x * scale;
+        pos[i].y += force[i].y * scale;
+        pos[i].z += force[i].z * scale;
+      }
+    }
+    separateSpheres(pos, radii, moduleClearance);
+    const mid = centroid(pos);
+    let innerRadius = 0;
+    pos.forEach(function(p, i) {
+      p.x -= mid.x;
+      p.y -= mid.y;
+      p.z -= mid.z;
+      innerRadius = Math.max(innerRadius, Math.sqrt(p.x * p.x + p.y * p.y + p.z * p.z) + radii[i]);
+      positions.set(inside[i].id, p);
+    });
+    const modeLabel = (ARRANGE_MODES.find(function(m) {
+      return m.id === mode;
+    }) || ARRANGE_MODES[0]).label;
+    if (n) {
+      regions.push({
+        id: "linked:" + mode,
+        kind: "linked",
+        name: "Linked by " + modeLabel.toLowerCase(),
+        moduleIds: inside.map(function(m) {
+          return m.id;
+        }),
+        center: { x: 0, y: 0, z: 0 },
+        radius: innerRadius,
+        colorDark: "#e8f1fb",
+        colorLight: "#1e293b"
+      });
+    }
+    if (outside.length) {
+      let circumference = 0;
+      const outRadii = outside.map(function(m) {
+        return radiusOf.get(m.id) || 1;
+      });
+      let largest = 0;
+      outRadii.forEach(function(r) {
+        circumference += r * 2 + moduleClearance;
+        largest = Math.max(largest, r);
+      });
+      const base = innerRadius + clusterClearance + largest;
+      let placed = 0;
+      let ringIndex = 0;
+      while (placed < outside.length) {
+        const ringRadius = base + ringIndex * (largest * 2 + moduleClearance + 2);
+        const capacity = 2 * Math.PI * ringRadius;
+        let used = 0;
+        const startAt = placed;
+        while (placed < outside.length && (used + outRadii[placed] * 2 + moduleClearance <= capacity || placed === startAt)) {
+          used += outRadii[placed] * 2 + moduleClearance;
+          placed++;
+        }
+        let cursor = 0;
+        for (let k = startAt; k < placed; k++) {
+          const span = outRadii[k] * 2 + moduleClearance;
+          const angle = Math.PI / 2 - (cursor + span * 0.5) / Math.max(used, 1e-6) * Math.PI * 2;
+          positions.set(outside[k].id, { x: Math.cos(angle) * ringRadius, y: Math.sin(angle) * ringRadius, z: 0 });
+          cursor += span;
+        }
+        ringIndex++;
+      }
+      regions.push({
+        id: "unlinked:" + mode,
+        kind: "unlinked",
+        name: "No " + modeLabel.toLowerCase(),
+        moduleIds: outside.map(function(m) {
+          return m.id;
+        }),
+        center: { x: 0, y: base + (ringIndex - 1) * (largest * 2 + moduleClearance + 2), z: 0 },
+        radius: largest,
+        colorDark: "#94a3b8",
+        colorLight: "#64748b",
+        isRing: true
+      });
+    }
+    return { positions, regions };
+  }
+  function arrangeLayout(model, layout, mode) {
+    if (!model || !layout) return { model, layout, mode: "organs" };
+    const anatomy = model.anatomy || null;
+    if (mode === "organs" || !anatomy || !ARRANGE_MODES.some(function(m) {
+      return m.id === mode;
+    })) {
+      const organRegions = (anatomy && anatomy.organGroups || []).map(function(g) {
+        return {
+          id: g.id,
+          kind: "organ",
+          name: g.name,
+          moduleIds: g.moduleIds || [],
+          center: g.center || { x: 0, y: 0, z: 0 },
+          radius: Number(g.radius) || 0,
+          colorDark: "#e8f1fb",
+          colorLight: "#1e293b"
+        };
+      });
+      const organModel = anatomy ? Object.assign({}, model, { anatomy: Object.assign({}, anatomy, { regions: organRegions }) }) : model;
+      return { model: organModel, layout, mode: "organs" };
+    }
+    const arranged = arrangeModules(model, layout, mode);
+    const modulePositions = {};
+    const delta = /* @__PURE__ */ new Map();
+    const occupied = [];
+    (model.modules || []).forEach(function(m) {
+      const tf = O.resolveNodeTransform(m, "module", model, layout, null);
+      const next = arranged.positions.get(m.id) || tf.position;
+      modulePositions[m.id] = { position: next, radius: tf.radius };
+      delta.set(m.id, { x: next.x - tf.position.x, y: next.y - tf.position.y, z: next.z - tf.position.z });
+      occupied.push({ position: next, radius: tf.radius });
+    });
+    function moved(saved, items) {
+      const out = {};
+      if (!saved) return out;
+      items.forEach(function(item) {
+        const place = saved[item.id];
+        const d = delta.get(item.moduleId);
+        if (!place || !place.position) return;
+        out[item.id] = d ? { position: { x: place.position.x + d.x, y: place.position.y + d.y, z: place.position.z + d.z }, radius: place.radius } : place;
+      });
+      return out;
+    }
+    const nextLayout = Object.assign({}, layout, {
+      modulePositions,
+      filePositions: moved(layout.filePositions, model.files || []),
+      functionPositions: moved(layout.functionPositions, model.functions || [])
+    });
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    occupied.forEach(function(o) {
+      minX = Math.min(minX, o.position.x - o.radius);
+      maxX = Math.max(maxX, o.position.x + o.radius);
+      minY = Math.min(minY, o.position.y - o.radius);
+      maxY = Math.max(maxY, o.position.y + o.radius);
+      minZ = Math.min(minZ, o.position.z - o.radius);
+      maxZ = Math.max(maxZ, o.position.z + o.radius);
+    });
+    const bodyCenter = occupied.length ? { x: (minX + maxX) / 2, y: (minY + maxY) / 2, z: (minZ + maxZ) / 2 } : { x: 0, y: 0, z: 0 };
+    const bodyBounds = {
+      center: bodyCenter,
+      radii: occupied.length ? { x: Math.max(8, (maxX - minX) / 2 + 3), y: Math.max(10, (maxY - minY) / 2 + 3), z: Math.max(8, (maxZ - minZ) / 2 + 3) } : { x: 8, y: 10, z: 8 }
+    };
+    function freePoint(wanted, radius) {
+      let dx = wanted.x - bodyCenter.x, dy = wanted.y - bodyCenter.y, dz = wanted.z - bodyCenter.z;
+      let len = Math.sqrt(dx * dx + dy * dy + dz * dz);
+      if (len < 1e-6) {
+        dx = 0;
+        dy = 0;
+        dz = 1;
+        len = 1;
+      }
+      dx /= len;
+      dy /= len;
+      dz /= len;
+      const p = { x: wanted.x, y: wanted.y, z: wanted.z };
+      for (let tries = 0; tries < 200; tries++) {
+        const blocked = occupied.some(function(o) {
+          const ex = p.x - o.position.x, ey = p.y - o.position.y, ez = p.z - o.position.z;
+          return Math.sqrt(ex * ex + ey * ey + ez * ez) < radius + o.radius + 3;
+        });
+        if (!blocked) break;
+        p.x += dx * 2;
+        p.y += dy * 2;
+        p.z += dz * 2;
+      }
+      occupied.push({ position: p, radius });
+      return p;
+    }
+    function middleOf(ids) {
+      return centroid(ids.map(function(id) {
+        return modulePositions[id] && modulePositions[id].position;
+      }).filter(Boolean));
+    }
+    const buses = (anatomy.messageBuses || []).map(function(bus) {
+      const members = (bus.moduleIds || []).filter(function(id) {
+        return modulePositions[id];
+      });
+      const wanted = members.length ? middleOf(members) : bodyCenter;
+      return Object.assign({}, bus, { position: freePoint(wanted, busRadius((bus.subjects || []).length)) });
+    });
+    const exchanges = (anatomy.externalExchanges || []).map(function(ex) {
+      const members = (ex.connectedModuleIds || []).filter(function(id) {
+        return modulePositions[id];
+      });
+      if (!members.length || !ex.position) return ex;
+      const mid = middleOf(members);
+      let dx = mid.x - bodyCenter.x, dy = mid.y - bodyCenter.y, dz = mid.z - bodyCenter.z;
+      let len = Math.sqrt(dx * dx + dy * dy + dz * dz);
+      if (len < 1e-6) {
+        dx = 0;
+        dy = 1;
+        dz = 0;
+        len = 1;
+      }
+      const reach = Math.max(bodyBounds.radii.x, bodyBounds.radii.y) + 10;
+      const wanted = { x: bodyCenter.x + dx / len * reach, y: bodyCenter.y + dy / len * reach, z: bodyCenter.z + dz / len * reach * 0.4 };
+      return Object.assign({}, ex, { position: freePoint(wanted, 2.4) });
+    });
+    const nextAnatomy = Object.assign({}, anatomy, {
+      externalExchanges: exchanges,
+      messageBuses: buses,
+      bodyBounds,
+      spineAxis: [],
+      noBody: true,
+      regions: arranged.regions
+    });
+    return { model: Object.assign({}, model, { anatomy: nextAnatomy }), layout: nextLayout, mode };
+  }
+  function busRadius(subjectCount) {
+    return Math.min(7.5, 3.2 + Math.log2(1 + Math.max(0, subjectCount)) * 0.55);
+  }
+  function busMembers(bus) {
+    const members = /* @__PURE__ */ new Map();
+    function entry(id) {
+      let m = members.get(id);
+      if (!m) {
+        m = { moduleId: id, publishes: 0, subscribes: 0 };
+        members.set(id, m);
+      }
+      return m;
+    }
+    (bus && bus.moduleIds || []).forEach(function(id) {
+      entry(id);
+    });
+    (bus && bus.subjects || []).forEach(function(subject) {
+      (subject.publishers || []).forEach(function(ep) {
+        entry(ep.moduleId).publishes += 1;
+      });
+      (subject.subscribers || []).forEach(function(ep) {
+        entry(ep.moduleId).subscribes += 1;
+      });
+    });
+    return Array.from(members.values());
+  }
+  Object.assign(O, {
+    emptyFocus,
+    focusIsEmpty,
+    addToFocus,
+    focusAllowsFile,
+    focusAllowsFunction,
+    evaluateFocusVisibility,
+    activeKey,
+    focusFromEntries,
+    linkedEntries,
+    searchFocus,
+    SIGNAL_KINDS,
+    signalKindOfProtocol,
+    buildSignalGraph,
+    propagateSignal,
+    signalFrame,
+    ARRANGE_MODES,
+    arrangeLayout,
+    busRadius,
+    busMembers
+  });
+})();
 ;
 (function(S, M) {
   "use strict";
@@ -16059,6 +17189,7 @@ window.MVPanels = {
     let disposed = false;
     let hitTargets = [];
     let neighborFocus = null;
+    let focusSet = null;
     let panX = 0;
     let panY = 0;
     let zoom = 1;
@@ -16103,7 +17234,8 @@ window.MVPanels = {
           y: h / 2 + panY - (p.y - bodyBounds.center.y) * scale
         };
       };
-      const baseVis = M.evaluateLayerVisibility(model, activeLayer);
+      const layerOnly = M.evaluateLayerVisibility(model, activeLayer);
+      const baseVis = focusSet ? M.evaluateFocusVisibility(model, layerOnly, focusSet) : layerOnly;
       const isoVis = M.evaluateNeighborIsolation(model, neighborFocus);
       const layerVis = M.combineVisibility(baseVis, isoVis);
       const anatomy = model.anatomy || null;
@@ -16385,6 +17517,18 @@ window.MVPanels = {
         neighborFocus = focusSpec || null;
         draw();
       },
+      setFocus: function(focus) {
+        focusSet = focus || null;
+        draw();
+      },
+      setLit: function() {
+      },
+      setActiveMarks: function() {
+      },
+      setRegionsVisible: function() {
+      },
+      focusMessageBus: function() {
+      },
       setShellMode: function() {
         draw();
       },
@@ -16542,10 +17686,12 @@ window.MVPanels = {
     const insideShellGroup = new THREE.Group();
     const packetGroup = new THREE.Group();
     const overlayGroup = new THREE.Group();
+    const busGroup = new THREE.Group();
+    const regionGroup = new THREE.Group();
     securityGroup.visible = false;
     diffGhostGroup.visible = false;
     insideShellGroup.visible = false;
-    worldGroup.add(bodyGroup, vesselGroup, externalGroup, fileVesselGroup, organGroup, securityGroup, diffGhostGroup, insideShellGroup, packetGroup, overlayGroup);
+    worldGroup.add(bodyGroup, regionGroup, vesselGroup, externalGroup, busGroup, fileVesselGroup, organGroup, securityGroup, diffGhostGroup, insideShellGroup, packetGroup, overlayGroup);
     scene.add(worldGroup);
     const sharedCellGeom = createOrganicGeometry(THREE, 17, 2, 0.1, 1.22);
     const sharedCellMembraneGeom = createOrganicGeometry(THREE, 23, 2, 0.07, 1.2);
@@ -16714,10 +17860,19 @@ window.MVPanels = {
     let showStaticImports = true;
     let showBackbone = true;
     let activeChannelFloatingLabels = [];
+    let focusSet = null;
+    let focusVersion = 0;
+    let litState = null;
+    let activeMarks = /* @__PURE__ */ new Set();
+    const busObjects = /* @__PURE__ */ new Map();
+    const busPickables = [];
+    const regionHulls = [];
+    let regionsVisible = true;
     let baseLayerVisibility = M.evaluateLayerVisibility(null, "all");
     let layerVisibility = baseLayerVisibility;
     function recomputeVisibility() {
-      baseLayerVisibility = M.evaluateLayerVisibility(model, activeLayer);
+      const layerOnly = M.evaluateLayerVisibility(model, activeLayer);
+      baseLayerVisibility = focusSet ? M.evaluateFocusVisibility(model, layerOnly, focusSet) : layerOnly;
       const isoVis = M.evaluateNeighborIsolation(model, neighborFocus);
       layerVisibility = M.combineVisibility(baseLayerVisibility, isoVis);
     }
@@ -16814,6 +17969,7 @@ window.MVPanels = {
     function applyTheme2() {
       const dark = isDarkTheme();
       scene.fog = new THREE.FogExp2(dark ? 331287 : 15332085, dark ? 32e-4 : 22e-4);
+      applyFogForBody();
       hemiLight.color.setHex(dark ? 12777200 : 16777215);
       hemiLight.groundColor.setHex(dark ? 795187 : 11915739);
       hemiLight.intensity = dark ? 1.18 : 1.38;
@@ -16920,7 +18076,8 @@ window.MVPanels = {
         dermisMat.uniforms.uOpacity.value = layerVisibility.dermisEmphasis;
       }
       const spineAllowedByFilter = !layerFiltered || baseLayerVisibility.spineEmphasis > 0.05;
-      const spineVis = showBackbone && spineAllowedByFilter;
+      const hasBody = !(model && model.anatomy && model.anatomy.noBody);
+      const spineVis = showBackbone && spineAllowedByFilter && hasBody;
       const spineOp = isSelBackbone ? 1 : layerVisibility.spineEmphasis;
       if (spineMat) {
         spineMat.uniforms.uOpacity.value = spineOp;
@@ -16970,6 +18127,7 @@ window.MVPanels = {
         } else if (touchesSel && fileVesselObjects.size > 0) {
           baseOp = entry.isStaticImport ? 0.16 : 0.24;
         }
+        if (litState && litState.vesselIds.has(entry.vessel.id)) baseOp = 0.98;
         const finalOp = Math.max(0.06, baseOp * emph);
         entry.obj.material.opacity = finalOp;
         entry.extraObjs.forEach(function(exObj) {
@@ -17015,6 +18173,7 @@ window.MVPanels = {
           if (sObj.material) sObj.material.opacity = Math.max(0.08, (nodeVisByLayer ? 0.44 : 0.56) * boost);
         });
       });
+      syncMessageBusVisibility();
       syncFilteredInstancedDecorations();
       valveMaterial.opacity = 0.72;
       ciliaMaterial.opacity = 0.78;
@@ -17096,10 +18255,12 @@ window.MVPanels = {
       const layerFiltered = Boolean(baseLayerVisibility && baseLayerVisibility.layerFiltered);
       bodyGroup.visible = !activeInside;
       if (dermisMesh) {
-        dermisMesh.visible = !activeInside && !isPeel && !layerFiltered && !(revisionDiff && diffChangedOnly);
+        dermisMesh.visible = !activeInside && !isPeel && !layerFiltered && !(revisionDiff && diffChangedOnly) && !(model && model.anatomy && model.anatomy.noBody);
       }
       vesselGroup.visible = !activeInside;
       externalGroup.visible = !activeInside;
+      busGroup.visible = !activeInside;
+      regionGroup.visible = !activeInside;
       packetGroup.visible = !activeInside;
       ciliaInstanced.visible = !activeInside && !(revisionDiff && diffChangedOnly);
       valveInstanced.visible = !activeInside && !(revisionDiff && diffChangedOnly);
@@ -17124,6 +18285,7 @@ window.MVPanels = {
           entry.mesh.scale.setScalar(entry.tf.radius);
         }
       });
+      syncRegionHullVisibility();
       diffGhostGroup.visible = !activeInside && Boolean(revisionDiff && diffGhostObjects.size);
       insideShellGroup.visible = activeInside;
       const selSecBoundary = selection && selection.kind === "securityBoundary" ? selection.id : null;
@@ -17406,6 +18568,136 @@ window.MVPanels = {
         });
       });
     }
+    let bodyExtent = 60;
+    function applyFogForBody() {
+      if (!scene.fog) return;
+      const dark = isDarkTheme();
+      scene.fog.density = (dark ? 32e-4 : 22e-4) * Math.min(1, 90 / Math.max(1, bodyExtent));
+    }
+    function buildMessageBuses(dark) {
+      clearGroup(busGroup, false);
+      busObjects.clear();
+      busPickables.length = 0;
+      const buses = model && model.anatomy && model.anatomy.messageBuses || [];
+      if (!buses.length) return;
+      const ps = M.protocolStyle("messageBus", dark);
+      buses.forEach(function(bus) {
+        const pos = {
+          x: Number(bus.position && bus.position.x) || 0,
+          y: Number(bus.position && bus.position.y) || 0,
+          z: Number(bus.position && bus.position.z) || 0
+        };
+        const radius = M.busRadius((bus.subjects || []).length);
+        const hub = new THREE.Mesh(
+          new THREE.IcosahedronGeometry(radius * 0.62, 1),
+          new THREE.MeshPhongMaterial({ color: ps.color, emissive: ps.emissive, shininess: 90, transparent: true, opacity: 0.92, flatShading: true })
+        );
+        hub.position.set(pos.x, pos.y, pos.z);
+        hub.renderOrder = 4;
+        hub.userData = { hitKind: "messageBus", id: bus.id, item: bus };
+        busGroup.add(hub);
+        busPickables.push(hub);
+        const ring = new THREE.Mesh(
+          new THREE.TorusGeometry(radius, 0.11, 8, 40),
+          new THREE.MeshBasicMaterial({ color: ps.color, transparent: true, opacity: 0.7 })
+        );
+        ring.position.set(pos.x, pos.y, pos.z);
+        ring.renderOrder = 4;
+        ring.userData = hub.userData;
+        busGroup.add(ring);
+        busPickables.push(ring);
+        const spokes = /* @__PURE__ */ new Map();
+        M.busMembers(bus).forEach(function(member) {
+          const organ = organMeshes.get(member.moduleId);
+          if (!organ) return;
+          const target = organ.tf.position;
+          const from = new THREE.Vector3(pos.x, pos.y, pos.z);
+          const to = new THREE.Vector3(target.x, target.y, target.z);
+          const dir = to.clone().sub(from);
+          const len = dir.length();
+          if (len < 1e-3) return;
+          dir.multiplyScalar(1 / len);
+          const start = from.clone().addScaledVector(dir, Math.min(radius * 0.62, len * 0.4));
+          const end = to.clone().addScaledVector(dir, -Math.min(organ.tf.radius, len * 0.4));
+          const curve = new THREE.LineCurve3(start, end);
+          const spoke = new THREE.Mesh(
+            new THREE.TubeGeometry(curve, 1, 0.07 + Math.min(0.09, (member.publishes + member.subscribes) * 8e-3), 6, false),
+            new THREE.MeshBasicMaterial({ color: ps.color, transparent: true, opacity: 0.42, depthWrite: false })
+          );
+          spoke.renderOrder = 2;
+          busGroup.add(spoke);
+          spokes.set(member.moduleId, spoke);
+        });
+        busObjects.set(bus.id, { bus, pos, radius, hub, ring, spokes });
+      });
+    }
+    function buildRegionHulls(dark) {
+      clearGroup(regionGroup, false);
+      regionHulls.length = 0;
+      const regions = model && model.anatomy && model.anatomy.regions || [];
+      regions.forEach(function(region) {
+        if (region.isRing || region.kind === "linked" || (region.moduleIds || []).length < 2) return;
+        const radius = Number(region.radius) || 0;
+        if (radius <= 0) return;
+        const mesh = new THREE.Mesh(
+          new THREE.SphereGeometry(1, 28, 18),
+          new THREE.MeshBasicMaterial({
+            color: dark ? region.colorDark : region.colorLight,
+            transparent: true,
+            opacity: region.kind === "system" ? 0.07 : 0.045,
+            depthWrite: false,
+            side: THREE.BackSide
+          })
+        );
+        const c = region.center || { x: 0, y: 0, z: 0 };
+        mesh.position.set(c.x, c.y, c.z);
+        mesh.scale.setScalar(radius + 1.6);
+        mesh.renderOrder = 0;
+        regionGroup.add(mesh);
+        regionHulls.push({ region, mesh });
+      });
+    }
+    function syncRegionHullVisibility() {
+      regionHulls.forEach(function(hull) {
+        let visibleMembers = 0;
+        const ids = hull.region.moduleIds || [];
+        for (let i = 0; i < ids.length && visibleMembers < 2; i++) {
+          const entry = organMeshes.get(ids[i]);
+          if (entry && entry.mesh.visible) visibleMembers += 1;
+        }
+        hull.mesh.visible = regionsVisible && visibleMembers >= 2;
+      });
+    }
+    function syncMessageBusVisibility() {
+      if (!busObjects.size) return;
+      const layerFiltered = Boolean(baseLayerVisibility && baseLayerVisibility.layerFiltered);
+      const transportOn = !baseLayerVisibility || !baseLayerVisibility.enabledLayers || baseLayerVisibility.enabledLayers.indexOf("transport") >= 0;
+      const selBusId = selection && selection.kind === "messageBus" ? selection.id : selection && selection.kind === "messageSubject" && selection.item ? selection.item.busId : null;
+      let subjectModules = null;
+      if (selection && selection.kind === "messageSubject" && selection.item && selection.item.subject) {
+        subjectModules = /* @__PURE__ */ new Set();
+        (selection.item.subject.publishers || []).concat(selection.item.subject.subscribers || []).forEach(function(ep) {
+          subjectModules.add(ep.moduleId);
+        });
+      }
+      busObjects.forEach(function(entry, busId) {
+        const isSel = selBusId === busId;
+        const vis = isSel || (focusSet ? focusSet.busIds.has(busId) : transportOn);
+        entry.hub.visible = vis;
+        entry.ring.visible = vis;
+        entry.hub.material.opacity = isSel ? 1 : 0.92;
+        entry.spokes.forEach(function(spoke, modId) {
+          const modOn = !layerFiltered || Boolean(baseLayerVisibility.moduleActive[modId]);
+          const allowed = !focusSet || !focusSet.busSpokes || focusSet.busSpokes.has(busId + "|" + modId);
+          spoke.visible = vis && modOn && allowed;
+          const lit = Boolean(litState && litState.busSpokes.has(busId + "|" + modId));
+          let op = isSel ? 0.78 : 0.42;
+          if (subjectModules) op = subjectModules.has(modId) ? 0.96 : 0.06;
+          if (lit) op = 1;
+          spoke.material.opacity = op;
+        });
+      });
+    }
     function rebuildOrganismMeshes() {
       clearGroup(bodyGroup, false);
       clearGroup(organGroup, false);
@@ -17645,6 +18937,11 @@ window.MVPanels = {
         }
       });
       buildExternalExchanges(dark, bodyBounds, portEntries);
+      buildMessageBuses(dark);
+      buildRegionHulls(dark);
+      bodyExtent = Math.max(bodyBounds.radii.x, bodyBounds.radii.y, bodyBounds.radii.z);
+      controls.maxDistance = Math.max(680, bodyExtent * 5.5);
+      applyFogForBody();
       buildSecurityShields(dark);
       buildDiffGhosts(dark);
       applyDiffTintToOrgans();
@@ -18149,7 +19446,7 @@ window.MVPanels = {
         selModId,
         { maxFileCells: MAX_FILES, maxFunctionCells: MAX_FUNCTIONS, maxFileVessels: 320, activeModuleIds: activeMods }
       );
-      const sig = shellMode + "|" + drillLevel + "|" + (insideModuleId || "") + "|" + (insideFileId || "") + "|" + (insideFunctionId || "") + "|" + (showSoloShell ? "1" : "0") + "|" + (diffChangedOnly ? "1" : "0") + "|" + Boolean(revisionDiff) + "|" + selModId + "|" + String(baseLayerVisibility && baseLayerVisibility.activeLayer || "all") + "|" + lod.showFileIds.size + "|" + lod.showFunctionIds.size + "|" + lod.showFileDepIds.size + "|" + Array.from(lod.showFileIds).slice(0, 8).join(",");
+      const sig = shellMode + "|" + drillLevel + "|" + (insideModuleId || "") + "|" + (insideFileId || "") + "|" + (insideFunctionId || "") + "|" + (showSoloShell ? "1" : "0") + "|" + (diffChangedOnly ? "1" : "0") + "|" + Boolean(revisionDiff) + "|" + selModId + "|" + String(baseLayerVisibility && baseLayerVisibility.activeLayer || "all") + "|" + focusVersion + "|" + lod.showFileIds.size + "|" + lod.showFunctionIds.size + "|" + lod.showFileDepIds.size + "|" + Array.from(lod.showFileIds).slice(0, 8).join(",");
       if (!force && sig === lastLodSignature) return;
       lastLodSignature = sig;
       const dark = isDarkTheme();
@@ -18163,6 +19460,7 @@ window.MVPanels = {
         const modFiles = idx.filesByModule.get(insideModuleId) || [];
         for (let fi = 0; fi < modFiles.length && nextFiles.length < MAX_FILES; fi++) {
           const f = modFiles[fi];
+          if (focusSet && !M.focusAllowsFile(focusSet, f)) continue;
           if (revisionDiff && diffChangedOnly) {
             const fd = revisionDiffIdx.byFileId.get(f.id) || revisionDiffIdx.byFilePath.get(f.filePath);
             if (!fd || fd.status === "unchanged") continue;
@@ -18186,7 +19484,9 @@ window.MVPanels = {
         }
         (model.files || []).forEach(function(file) {
           const forcedByPeel = peelModuleIds.has(file.moduleId);
-          if ((lod.showFileIds.has(file.id) || forcedByPeel) && nextFiles.length < MAX_FILES) {
+          const forcedByFocus = Boolean(focusSet && focusSet.fileIds.has(file.id));
+          if ((lod.showFileIds.has(file.id) || forcedByPeel || forcedByFocus) && nextFiles.length < MAX_FILES) {
+            if (focusSet && !M.focusAllowsFile(focusSet, file)) return;
             if (revisionDiff && diffChangedOnly) {
               const fd = revisionDiffIdx.byFileId.get(file.id) || revisionDiffIdx.byFilePath.get(file.filePath);
               if (!fd || fd.status === "unchanged") return;
@@ -18253,6 +19553,7 @@ window.MVPanels = {
         const fileFns = idx.functionsByFile.get(insideFileId) || [];
         for (let fni = 0; fni < fileFns.length && nextFns.length < MAX_FUNCTIONS; fni++) {
           const fn = fileFns[fni];
+          if (focusSet && fn.id !== insideFunctionId && !M.focusAllowsFunction(focusSet, fn)) continue;
           if (revisionDiff && diffChangedOnly) {
             const fnDiff = revisionDiffIdx.byFunctionId.get(fn.id);
             if (fnDiff && fnDiff.status === "unchanged" && fn.id !== insideFunctionId) continue;
@@ -18267,6 +19568,7 @@ window.MVPanels = {
         for (let fni = 0; fni < modFns.length && nextFns.length < MAX_FUNCTIONS; fni++) {
           const fn = modFns[fni];
           if (!visibleFileIds.has(fn.fileId)) continue;
+          if (focusSet && !M.focusAllowsFunction(focusSet, fn)) continue;
           if (revisionDiff && diffChangedOnly) {
             const fnDiff = revisionDiffIdx.byFunctionId.get(fn.id);
             if (fnDiff && fnDiff.status === "unchanged") continue;
@@ -18276,7 +19578,9 @@ window.MVPanels = {
       } else {
         (model.functions || []).forEach(function(fn) {
           const forcedByPeel = isPeel && selModId && fn.moduleId === selModId;
-          if ((lod.showFunctionIds.has(fn.id) || forcedByPeel) && nextFns.length < MAX_FUNCTIONS) {
+          const forcedByFocus = Boolean(focusSet && focusSet.functionIds.has(fn.id));
+          if ((lod.showFunctionIds.has(fn.id) || forcedByPeel || forcedByFocus) && nextFns.length < MAX_FUNCTIONS) {
+            if (focusSet && !M.focusAllowsFunction(focusSet, fn)) return;
             if (revisionDiff && diffChangedOnly) {
               const fnDiff = revisionDiffIdx.byFunctionId.get(fn.id);
               if (fnDiff && fnDiff.status === "unchanged") return;
@@ -18829,11 +20133,15 @@ window.MVPanels = {
           excite = vital.activeOrganExcitation[modId] || 0;
           exciteCol = entry.basePal ? entry.basePal.rim : dark ? "#56fff0" : "#0b9b8a";
         }
+        if (litState && litState.moduleIds.has(modId)) {
+          excite = Math.max(excite, reduced ? 0.8 : 0.62 + 0.3 * Math.sin(elapsedSec * 5.2));
+          exciteCol = dark ? "#fff3a3" : "#b45309";
+        }
         u.uExcite.value += (excite - u.uExcite.value) * Math.min(1, dtSec * 12);
         u.uWait.value += (wait - u.uWait.value) * Math.min(1, dtSec * 10);
         u.uExciteColor.value.set(exciteCol);
         const outsideFlow = singleFlowActive && vital && vital.involvedModuleIds && !vital.involvedModuleIds.has(modId);
-        const shouldDim = !isSoloOutline && !isChannelEnd && !isBackboneMember && (Boolean(selVesselForDim) || isSelBackbone || revisionDiff && diffStatus === "unchanged" && selModId !== modId || selModId && selModId !== modId || hasPlayback && excite < 0.05 && wait < 0.05 || outsideFlow && !selModId);
+        const shouldDim = !litState && !isSoloOutline && !isChannelEnd && !isBackboneMember && (Boolean(selVesselForDim) || isSelBackbone || revisionDiff && diffStatus === "unchanged" && selModId !== modId || selModId && selModId !== modId || hasPlayback && excite < 0.05 && wait < 0.05 || outsideFlow && !selModId);
         const targetDim = shouldDim ? 0.54 : 0;
         u.uDim.value += (targetDim - u.uDim.value) * lerpRate;
       });
@@ -18847,6 +20155,8 @@ window.MVPanels = {
           const hB = comparisonState && comparisonState.runB.targetHighlights["file:" + file.id];
           if (isSelFile) {
             tmpColor.set("#ffffff");
+          } else if (litState && litState.fileIds.has(file.id)) {
+            tmpColor.set(dark ? "#fff3a3" : "#b45309");
           } else if (isHovFile) {
             tmpColor.set(dark ? "#d6fff8" : "#065f5b");
           } else if (revisionDiff) {
@@ -18882,6 +20192,8 @@ window.MVPanels = {
           const hB = comparisonState && comparisonState.runB.targetHighlights["function:" + fn.id];
           if (isSelFn || activeInside && drillLevel === "function" && fn.id === insideFunctionId) {
             tmpColor.set("#ffffff");
+          } else if (litState && litState.functionIds.has(fn.id)) {
+            tmpColor.set(dark ? "#fff3a3" : "#b45309");
           } else if (isHovFn) {
             tmpColor.set(dark ? "#d6fff8" : "#065f5b");
           } else if (revisionDiff) {
@@ -18922,13 +20234,25 @@ window.MVPanels = {
       const selExId = selection && selection.kind === "externalExchange" ? selection.id : null;
       const dark = isDarkTheme();
       let used = 0;
-      function placeLabel(text, pos, extraClass, borderColor) {
+      const takenRects = [];
+      function placeLabel(text, pos, extraClass, borderColor, opts) {
         tmpVec.set(pos.x, pos.y, pos.z);
         tmpVec.project(camera);
-        if (tmpVec.z < -1 || tmpVec.z > 1) return;
+        if (tmpVec.z < -1 || tmpVec.z > 1) return false;
         const sx = (tmpVec.x * 0.5 + 0.5) * w;
         const sy = (-tmpVec.y * 0.5 + 0.5) * h;
-        if (sx < -80 || sx > w + 80 || sy < -30 || sy > h + 30) return;
+        if (sx < -80 || sx > w + 80 || sy < -30 || sy > h + 30) return false;
+        const sub = opts && opts.sub || "";
+        const halfW = Math.min(150, Math.max(text.length, sub.length) * (opts && opts.tall ? 4.4 : 3.3) + 11);
+        const height = (opts && opts.tall ? 24 : 19) + (sub ? 11 : 0);
+        const rect = { l: sx - halfW, r: sx + halfW, t: sy - height, b: sy };
+        if (opts && opts.declutter) {
+          for (let ri = 0; ri < takenRects.length; ri++) {
+            const o = takenRects[ri];
+            if (rect.l < o.r && rect.r > o.l && rect.t < o.b && rect.b > o.t) return false;
+          }
+        }
+        takenRects.push(rect);
         let chip = labelPool[used];
         if (!chip) {
           chip = document.createElement("span");
@@ -18937,10 +20261,18 @@ window.MVPanels = {
         }
         chip.className = "organism-label" + (extraClass ? " " + extraClass : "");
         chip.textContent = text;
+        if (sub) chip.dataset.sub = sub;
+        else delete chip.dataset.sub;
         chip.style.borderColor = borderColor || "";
         chip.style.transform = "translate3d(" + Math.round(sx) + "px," + Math.round(sy) + "px,0) translate(-50%,-100%)";
         chip.hidden = false;
         used += 1;
+        return true;
+      }
+      const pxScale = h * 0.5 / Math.tan(camera.fov * Math.PI / 360);
+      function pxPerUnitAt(pos) {
+        const dx = pos.x - camera.position.x, dy = pos.y - camera.position.y, dz = pos.z - camera.position.z;
+        return pxScale / Math.max(1e-3, Math.sqrt(dx * dx + dy * dy + dz * dz));
       }
       if (isInsideModeActive()) {
         const selIfId = selection && selection.kind === "shellInterface" ? selection.id : null;
@@ -19062,28 +20394,129 @@ window.MVPanels = {
           const cls = "is-external is-" + (ex.direction || "inbound") + (selExId === exId ? " is-selected" : "");
           placeLabel(dirGlyph + ex.peerName + fmtPart, { x: entry.pos.x, y: entry.pos.y + 1.9, z: entry.pos.z }, cls, ps.color);
         });
-        const visibleMods = (model.modules || []).filter(function(mod) {
-          const entry = organMeshes.get(mod.id);
-          return Boolean(entry && entry.mesh.visible);
-        }).slice(0, 48);
-        visibleMods.forEach(function(mod) {
+        const selBusId = selection && selection.kind === "messageBus" ? selection.id : null;
+        busObjects.forEach(function(entry, busId) {
+          if (!entry.hub.visible) return;
+          const count = (entry.bus.subjects || []).length;
+          placeLabel(
+            "\u25CC " + entry.bus.displayName + " \xB7 " + count + (count === 1 ? " subject" : " subjects"),
+            { x: entry.pos.x, y: entry.pos.y + entry.radius * 1.15, z: entry.pos.z },
+            "is-bus" + (selBusId === busId ? " is-selected" : ""),
+            M.protocolStyle("messageBus", dark).color
+          );
+        });
+        const organsMap = model.anatomy && model.anatomy.organs || {};
+        const organNameOf = /* @__PURE__ */ new Map();
+        const regions = model.anatomy && model.anatomy.regions || [];
+        regions.forEach(function(region) {
+          if (region.kind !== "organ" || (region.moduleIds || []).length < 2) return;
+          region.moduleIds.forEach(function(id) {
+            organNameOf.set(id, region.name);
+          });
+        });
+        const candidates = [];
+        (model.modules || []).forEach(function(mod) {
           const entry = organMeshes.get(mod.id);
           if (!entry || !entry.mesh.visible) return;
           const mDiff = revisionDiff ? revisionDiffIdx.byModuleId.get(mod.id) : null;
           if (revisionDiff && mDiff && mDiff.status === "unchanged" && selModId !== mod.id) return;
           const emph = layerVisibility.moduleEmphasis[mod.id] !== void 0 ? layerVisibility.moduleEmphasis[mod.id] : 1;
           if (layerVisibility.isFiltered && emph < 0.25 && selModId !== mod.id) return;
+          const px = entry.tf.radius * pxPerUnitAt(entry.tf.position);
+          const isLit = Boolean(litState && litState.moduleIds.has(mod.id));
+          const isMarked = activeMarks.has(M.activeKey("module", mod.id));
+          const must = selModId === mod.id || isLit;
+          candidates.push({
+            mod,
+            entry,
+            px,
+            must,
+            rank: (selModId === mod.id ? 4e6 : 0) + (isLit ? 2e6 : 0) + (isMarked ? 1e6 : 0) + px
+          });
+        });
+        candidates.sort(function(a, b) {
+          return b.rank - a.rank;
+        });
+        const fewVisible = candidates.length <= 40;
+        if (!isInsideModeActive()) {
+          regions.forEach(function(region) {
+            const members = (region.moduleIds || []).filter(function(id) {
+              const e = organMeshes.get(id);
+              return Boolean(e && e.mesh.visible);
+            });
+            if (members.length < 2 && region.kind === "organ") return;
+            if (!members.length) return;
+            const c = region.center || { x: 0, y: 0, z: 0 };
+            const r = Number(region.radius) || 0;
+            const px = r * pxPerUnitAt(c);
+            if (px < 22 || px > Math.min(w, h) * 0.75) return;
+            placeLabel(
+              region.name + " \xB7 " + members.length,
+              { x: c.x, y: c.y + r * (region.isRing ? 1.6 : 1.02), z: c.z },
+              "is-region is-region-" + region.kind,
+              dark ? region.colorDark : region.colorLight,
+              { declutter: true, tall: true }
+            );
+          });
+        }
+        let namedModules = 0;
+        for (let ci = 0; ci < candidates.length && namedModules < 120; ci++) {
+          const cand = candidates[ci];
+          const mod = cand.mod;
+          const entry = cand.entry;
+          if (!cand.must && !fewVisible && cand.px < 9) continue;
+          const mDiff = revisionDiff ? revisionDiffIdx.byModuleId.get(mod.id) : null;
+          const star = activeMarks.has(M.activeKey("module", mod.id)) ? "\u2605 " : "";
           const p = { x: entry.tf.position.x, y: entry.tf.position.y + entry.tf.radius * 1.12, z: entry.tf.position.z };
+          const organName = organNameOf.get(mod.id) || "";
+          const sysLabel = organsMap[mod.id] ? M.systemPalette(organsMap[mod.id].system, dark).label : "";
+          const sub = cand.must || cand.px >= 34 ? [organName !== mod.name ? organName : "", sysLabel].filter(Boolean).join(" \xB7 ") : "";
+          let placed;
           if (mDiff && (mDiff.status === "added" || mDiff.status === "modified")) {
             const dm = M.DIFF_STATUS_META[mDiff.status];
             const col = dark ? dm.colorDark : dm.colorLight;
             const deltaTxt = mDiff.status === "added" ? "+ " + mod.name : "~ " + mod.name + (mDiff.locDelta ? " (" + (mDiff.locDelta > 0 ? "+" : "") + mDiff.locDelta + "L)" : "");
-            placeLabel(deltaTxt, p, "is-diff-" + mDiff.status + (selModId === mod.id ? " is-selected" : ""), col);
+            placed = placeLabel(deltaTxt, p, "is-diff-" + mDiff.status + (selModId === mod.id ? " is-selected" : ""), col, { declutter: !cand.must });
           } else {
             const sysBorder = entry.basePal ? entry.basePal.membrane : "";
-            placeLabel(mod.name, p, selModId === mod.id ? "is-selected" : "", selModId === mod.id ? "" : sysBorder);
+            const cls = (selModId === mod.id ? "is-selected" : "") + (litState && litState.moduleIds.has(mod.id) ? " is-lit" : "");
+            placed = placeLabel(star + mod.name, p, cls, selModId === mod.id ? "" : sysBorder, { declutter: !cand.must, sub });
           }
-        });
+          if (placed) namedModules += 1;
+        }
+        if (focusSet && !isInsideModeActive()) {
+          let namedCells = 0;
+          for (let fi = 0; fi < activeFileList.length && namedCells < 60; fi++) {
+            const file = activeFileList[fi];
+            if (!focusSet.fileIds.has(file.id) || file.moduleId === selModId) continue;
+            const tf = M.resolveNodeTransform(file, "file", model, layout, idx);
+            const isLitFile = Boolean(litState && litState.fileIds.has(file.id));
+            if (!isLitFile && tf.radius * pxPerUnitAt(tf.position) < 3.2) continue;
+            const starF = activeMarks.has(M.activeKey("file", file.id)) ? "\u2605 " : "";
+            if (placeLabel(
+              starF + file.name,
+              { x: tf.position.x, y: tf.position.y + tf.radius * 1.15, z: tf.position.z },
+              "is-cell" + (isLitFile ? " is-lit" : ""),
+              "",
+              { declutter: !isLitFile }
+            )) namedCells += 1;
+          }
+          let namedFns = 0;
+          for (let fj = 0; fj < activeFnList.length && namedFns < 40; fj++) {
+            const fn = activeFnList[fj];
+            if (!focusSet.functionIds.has(fn.id)) continue;
+            const tfFn = M.resolveNodeTransform(fn, "function", model, layout, idx);
+            const isLitFn = Boolean(litState && litState.functionIds.has(fn.id));
+            if (!isLitFn && tfFn.radius * pxPerUnitAt(tfFn.position) < 2.2) continue;
+            if (placeLabel(
+              "\u0192 " + fn.name,
+              { x: tfFn.position.x, y: tfFn.position.y + tfFn.radius * 1.35, z: tfFn.position.z },
+              "is-fn" + (isLitFn ? " is-lit" : ""),
+              "",
+              { declutter: !isLitFn }
+            )) namedFns += 1;
+          }
+        }
         const selModEntry = selModId ? organMeshes.get(selModId) : null;
         if (selModId && (!selModEntry || selModEntry.mesh.visible || shellMode === "peel")) {
           if (!baseLayerVisibility || !baseLayerVisibility.layerFiltered || baseLayerVisibility.moduleActive[selModId]) {
@@ -19209,6 +20642,18 @@ window.MVPanels = {
           if (exHits.length) {
             const exU = exHits[0].object.userData;
             return { kind: "externalExchange", id: exU.id, item: exU.item };
+          }
+        }
+      }
+      if (busGroup.visible && busPickables.length) {
+        const visBus = busPickables.filter(function(c) {
+          return c.visible;
+        });
+        if (visBus.length) {
+          const busHits = raycaster.intersectObjects(visBus, false);
+          if (busHits.length) {
+            const busU = busHits[0].object.userData;
+            return { kind: "messageBus", id: busU.id, item: busU.item };
           }
         }
       }
@@ -19414,6 +20859,12 @@ window.MVPanels = {
       if (diffGhostGroup.visible) {
         diffGhostObjects.forEach(function(entry) {
           includeBox(entry.pos.x, entry.pos.y, entry.pos.z, entry.radius + 1.4, entry.radius + 1.4, entry.radius + 1.4);
+        });
+      }
+      if (layerFiltered) {
+        busObjects.forEach(function(entry) {
+          if (!entry.hub.visible) return;
+          includeBox(entry.pos.x, entry.pos.y, entry.pos.z, entry.radius + 1, entry.radius + 1, entry.radius + 1);
         });
       }
       if (found === 0 && securityGroup.visible) {
@@ -19702,6 +21153,45 @@ window.MVPanels = {
           focusVisibleRegion(true);
         }
       },
+      /**
+       * Hide everything outside a focus set (null shows everything again).
+       * @param {any} focus
+       * @param {{ autoZoom?: boolean }=} opts
+       */
+      setFocus: function(focus, opts) {
+        focusSet = focus || null;
+        focusVersion += 1;
+        recomputeVisibility();
+        applyLayerEmphasisToStaticMeshes();
+        applyShellModeVisibility();
+        updateLOD(true);
+        updateProjectedLabels();
+        if (opts && opts.autoZoom && !isInsideModeActive()) focusVisibleRegion(true);
+      },
+      /** @param {any} lit */
+      setLit: function(lit) {
+        litState = lit ? {
+          moduleIds: lit.moduleIds || /* @__PURE__ */ new Set(),
+          fileIds: lit.fileIds || /* @__PURE__ */ new Set(),
+          functionIds: lit.functionIds || /* @__PURE__ */ new Set(),
+          vesselIds: lit.vesselIds || /* @__PURE__ */ new Set(),
+          busSpokes: lit.busSpokes || /* @__PURE__ */ new Set()
+        } : null;
+        applyLayerEmphasisToStaticMeshes();
+      },
+      setRegionsVisible: function(vis) {
+        regionsVisible = Boolean(vis);
+        syncRegionHullVisibility();
+      },
+      /** @param {Set<string>} marks */
+      setActiveMarks: function(marks) {
+        activeMarks = marks || /* @__PURE__ */ new Set();
+        updateProjectedLabels();
+      },
+      focusMessageBus: function(busId) {
+        const entry = busObjects.get(busId);
+        if (entry) easeFocusTo(entry.pos, entry.radius + 6);
+      },
       setNeighborFocus: function(focusSpec) {
         neighborFocus = focusSpec || null;
         recomputeVisibility();
@@ -19786,7 +21276,9 @@ window.MVPanels = {
           webglAvailable: true,
           drawCalls: renderer.info && renderer.info.render ? renderer.info.render.calls : 0,
           fps: Math.round(fpsSmooth),
-          visibleModules: organMeshes.size,
+          visibleModules: Array.from(organMeshes.values()).filter(function(entry) {
+            return entry.mesh.visible;
+          }).length,
           visibleFiles: fileInstanced.count,
           visibleFunctions: fnInstanced.count,
           visibleExternalExchanges: exchangeObjects.size
@@ -20115,6 +21607,102 @@ window.MVPanels = {
   statusPill.setAttribute("role", "status");
   statusPill.setAttribute("aria-live", "polite");
   metaBar.append(folderBanner, precisionStrip, statusPill);
+  const focusBar = mkEl("div", "organism-focusbar");
+  focusBar.setAttribute("role", "toolbar");
+  focusBar.setAttribute("aria-label", "Arrangement, Active elements and signal tracing");
+  const arrangeGroup = mkEl("div", "organism-focus-group");
+  arrangeGroup.append(mkEl("span", "organism-focus-label", "Arrange by"));
+  const arrangeSelect = (
+    /** @type {HTMLSelectElement} */
+    mkEl("select", "organism-select organism-arrange-select")
+  );
+  arrangeSelect.setAttribute("aria-label", "Arrange modules by");
+  arrangeSelect.dataset.organismControl = "arrange-mode";
+  (M.ARRANGE_MODES || []).forEach(function(mode) {
+    const opt = (
+      /** @type {HTMLOptionElement} */
+      document.createElement("option")
+    );
+    opt.value = mode.id;
+    opt.textContent = mode.label;
+    opt.title = mode.title;
+    arrangeSelect.append(opt);
+  });
+  const regionsBtn = mkButton("Group outlines", function() {
+    regionsVisible = !regionsVisible;
+    if (sceneApi) sceneApi.setRegionsVisible(regionsVisible);
+    syncFocusBar();
+  }, "arch-btn on", "Show or hide the outline and name of each group of modules (organs, systems or clusters)");
+  regionsBtn.dataset.organismControl = "region-outlines";
+  arrangeGroup.append(arrangeSelect, regionsBtn);
+  const activeGroup = mkEl("div", "organism-focus-group");
+  activeGroup.append(mkEl("span", "organism-focus-label", "Active"));
+  const markActiveBtn = mkButton("\u2606 Mark", function() {
+    const entry = selectionEntry();
+    if (entry) toggleActive(entry);
+  }, "arch-btn", "Mark the selected element Active, or unmark it (Shortcut: A)");
+  markActiveBtn.dataset.organismControl = "active-mark";
+  const addLinkedBtn = mkButton("+ Linked", function() {
+    const entry = selectionEntry();
+    if (entry) addLinkedToActive(entry);
+  }, "arch-btn", "Mark the selected element and everything directly linked to it Active");
+  addLinkedBtn.dataset.organismControl = "active-add-linked";
+  const activeOnlyBtn = mkButton("Show Active only", function() {
+    setActiveOnly(!activeOnly);
+  }, "arch-btn", "Hide everything that is not marked Active");
+  activeOnlyBtn.dataset.organismControl = "active-only";
+  const clearActiveBtn = mkButton("Clear", function() {
+    clearActive();
+  }, "arch-btn", "Unmark every Active element");
+  clearActiveBtn.dataset.organismControl = "active-clear";
+  activeGroup.append(markActiveBtn, addLinkedBtn, activeOnlyBtn, clearActiveBtn);
+  const signalGroup = mkEl("div", "organism-focus-group organism-signal-group");
+  signalGroup.append(mkEl("span", "organism-focus-label", "Signal"));
+  const signalStartBtn = mkButton("\u26A1 Trace from selection", function() {
+    if (signal) {
+      stopSignal();
+      return;
+    }
+    const entry = selectionEntry();
+    if (entry) startSignal(entry);
+  }, "arch-btn", "Hide everything and light up, step by step, what the selected element reaches");
+  signalStartBtn.dataset.organismControl = "signal-start";
+  const signalDirSelect = (
+    /** @type {HTMLSelectElement} */
+    mkEl("select", "organism-select organism-signal-dir")
+  );
+  signalDirSelect.setAttribute("aria-label", "Signal direction");
+  signalDirSelect.dataset.organismControl = "signal-direction";
+  [["downstream", "What it reaches"], ["upstream", "What reaches it"]].forEach(function(pair) {
+    const opt = (
+      /** @type {HTMLOptionElement} */
+      document.createElement("option")
+    );
+    opt.value = pair[0];
+    opt.textContent = pair[1];
+    signalDirSelect.append(opt);
+  });
+  const signalKindsWrap = mkEl("div", "organism-signal-kinds");
+  signalKindsWrap.setAttribute("role", "group");
+  signalKindsWrap.setAttribute("aria-label", "Kinds of links the signal travels");
+  const signalPrevBtn = mkButton("\u25C0", function() {
+    if (signal) setSignalStep(signal.step - 1);
+  }, "arch-btn organism-icon-btn", "Previous step (Shortcut: [)");
+  signalPrevBtn.setAttribute("aria-label", "Previous signal step");
+  signalPrevBtn.dataset.organismControl = "signal-prev";
+  const signalStepLabel = mkEl("span", "organism-signal-step", "");
+  signalStepLabel.setAttribute("aria-live", "polite");
+  const signalNextBtn = mkButton("\u25B6", function() {
+    if (signal) setSignalStep(signal.step + 1);
+  }, "arch-btn organism-icon-btn", "Next step (Shortcut: ])");
+  signalNextBtn.setAttribute("aria-label", "Next signal step");
+  signalNextBtn.dataset.organismControl = "signal-next";
+  const signalPlayBtn = mkButton("Play", function() {
+    toggleSignalPlay();
+  }, "arch-btn", "Advance one step at a time by itself");
+  signalPlayBtn.dataset.organismControl = "signal-play";
+  signalGroup.append(signalStartBtn, signalDirSelect, signalKindsWrap, signalPrevBtn, signalStepLabel, signalNextBtn, signalPlayBtn);
+  focusBar.append(arrangeGroup, activeGroup, signalGroup);
   const workspace = mkEl("div", "organism-workspace");
   const stageWrap = mkEl("div", "organism-stage-wrap");
   const canvasHost = mkEl("div", "organism-canvas-host");
@@ -20306,7 +21894,17 @@ window.MVPanels = {
   emptyOverlay.hidden = true;
   const legendBar = mkEl("div", "organism-legend");
   legendBar.setAttribute("aria-label", "Architecture layers and protocols legend");
-  stageWrap.append(canvasHost, identityCard, insideBanner, diffBanner, navHud, emptyOverlay, legendBar);
+  const focusBanner = mkEl("div", "organism-focus-banner");
+  focusBanner.setAttribute("role", "status");
+  focusBanner.setAttribute("aria-live", "polite");
+  focusBanner.hidden = true;
+  const focusBannerText = mkEl("span", "organism-focus-banner-text", "");
+  const focusBannerClearBtn = mkButton("\u2715 Show everything", function() {
+    clearCurrentFocusLayer();
+  }, "organism-nav-btn", "Stop hiding the rest of the organism");
+  focusBannerClearBtn.dataset.organismControl = "focus-clear";
+  focusBanner.append(focusBannerText, focusBannerClearBtn);
+  stageWrap.append(canvasHost, identityCard, insideBanner, diffBanner, focusBanner, navHud, emptyOverlay, legendBar);
   const resizer = mkEl("div", "mv-resizer organism-resizer");
   const inspector = mkEl("aside", "organism-inspector");
   inspector.setAttribute("aria-label", "System inspector");
@@ -20334,13 +21932,10 @@ window.MVPanels = {
   );
   searchInput.type = "search";
   searchInput.className = "organism-search-input";
-  searchInput.placeholder = "Search modules, files, functions, I/O\u2026";
-  searchInput.setAttribute("aria-label", "Search modules, files, functions, and external interfaces");
+  searchInput.placeholder = "Search names and inside files\u2026";
+  searchInput.setAttribute("aria-label", "Search modules, files, functions, subjects, external interfaces and the text of files");
   const searchClearBtn = mkButton("\u2715", function() {
-    searchQuery = "";
-    searchInput.value = "";
-    searchClearBtn.hidden = true;
-    renderInspector();
+    clearSearch();
   }, "arch-btn organism-btn-xs organism-search-clear", "Clear search");
   searchClearBtn.hidden = true;
   searchBar.append(searchInput, searchClearBtn);
@@ -20418,7 +22013,7 @@ window.MVPanels = {
   const tlTracks = mkEl("div", "organism-tl-tracks");
   tlTracksWrap.append(tlTracks, tlPlayhead);
   timelineWrap.append(tlControls, tlTracksWrap);
-  root.append(topBar, secondaryBar, metaBar, workspace, timelineWrap);
+  root.append(topBar, secondaryBar, metaBar, focusBar, workspace, timelineWrap);
   let payload = {};
   const pendingStates = /* @__PURE__ */ new Map();
   const autoBuildRequestedRoots = /* @__PURE__ */ new Set();
@@ -20431,7 +22026,7 @@ window.MVPanels = {
   let inspectorMode = "inspect";
   let selection = null;
   let includeTestsAndDocs = false;
-  const ALL_FILTER_LAYER_IDS = M.FILTERABLE_LAYER_IDS && M.FILTERABLE_LAYER_IDS.slice() || ["interface", "core", "transport", "data", "runtime", "foundation", "external", "security"];
+  const ALL_FILTER_LAYER_IDS = M.FILTERABLE_LAYER_IDS && M.FILTERABLE_LAYER_IDS.slice() || ["interface", "core", "transport", "data", "runtime", "foundation", "types", "external", "security"];
   let activeLayers = new Set(ALL_FILTER_LAYER_IDS);
   let activeFlowId = "all";
   let interactionMode = "orbit";
@@ -20448,6 +22043,25 @@ window.MVPanels = {
   let renderedDiffKey = "";
   let neighborFocus = null;
   let searchQuery = "";
+  let searchListOpen = false;
+  let searchState = null;
+  let contentSearch = null;
+  let contentSearchPending = "";
+  let contentSearchTimer = 0;
+  let arrangeMode = "organs";
+  let arrangeCacheKey = "";
+  let arrangeCache = null;
+  let regionsVisible = true;
+  const activeEntries = /* @__PURE__ */ new Map();
+  let activeOnly = false;
+  let loadedActiveKey = "";
+  let pinnedFocus = null;
+  let signal = null;
+  let signalDirection = "downstream";
+  let signalKinds = /* @__PURE__ */ new Set(["calls", "events", "grpc", "http", "bridge", "ipc", "storage"]);
+  let signalGraphModel = null;
+  let signalGraphCache = null;
+  let signalFrameCache = null;
   let moduleFileFilter = "";
   let moduleFileSort = "loc";
   let overviewModSort = "loc";
@@ -20918,11 +22532,7 @@ window.MVPanels = {
   function selectAndInspect(hit, opts) {
     selection = hit;
     moduleFileFilter = "";
-    if (searchQuery) {
-      searchQuery = "";
-      searchInput.value = "";
-      searchClearBtn.hidden = true;
-    }
+    searchListOpen = false;
     if (inspectorMode === "mappings") inspectorMode = "inspect";
     if (inspectorCollapsed) setInspectorCollapsed(false);
     if (hit && hit.kind === "module" && hit.id) {
@@ -20979,6 +22589,8 @@ window.MVPanels = {
           sceneApi.focusInsideModule(hit.id);
         } else if (hit.kind === "module") sceneApi.focusModule(hit.id);
         else if (hit.kind === "externalExchange") sceneApi.focusExternalExchange(hit.id);
+        else if (hit.kind === "messageBus") sceneApi.focusMessageBus(hit.id);
+        else if (hit.kind === "messageSubject" && hit.item) sceneApi.focusMessageBus(hit.item.busId);
         else if (hit.kind === "securityBoundary" && sceneApi.focusSecurityBoundary) sceneApi.focusSecurityBoundary(hit.id);
         else if (hit.kind === "file" && sceneApi.focusFile) sceneApi.focusFile(hit.id);
         else if (hit.kind === "function" && hit.item && hit.item.fileId && sceneApi.focusFile) sceneApi.focusFile(hit.item.fileId);
@@ -20990,6 +22602,7 @@ window.MVPanels = {
     }
     syncShellModeUI();
     syncInspectorHeader();
+    syncFocusBar();
     renderInspector();
   }
   function stimulateTarget(targetId) {
@@ -21057,6 +22670,7 @@ window.MVPanels = {
     sceneApi = S.createScene(canvasHost, {
       onSelect: function(hit) {
         selection = hit;
+        if (hit) searchListOpen = false;
         if (inspectorMode === "mappings" && hit) inspectorMode = "inspect";
         if (hit && inspectorCollapsed) setInspectorCollapsed(false);
         if (hit && hit.kind === "externalExchange" && hit.id) {
@@ -21074,6 +22688,7 @@ window.MVPanels = {
         if (sceneApi) sceneApi.setSelection(selection);
         syncShellModeUI();
         syncInspectorHeader();
+        syncFocusBar();
         renderInspector();
       },
       onEnterInside: function(moduleId) {
@@ -21108,6 +22723,8 @@ window.MVPanels = {
     if (sceneApi.setShowBackbone) sceneApi.setShowBackbone(showBackbone);
     if (sceneApi.setInteractionMode) sceneApi.setInteractionMode(interactionMode);
     sceneApi.setVitalFlow(activeFlowId, stimulatedTargetId, vitalFlowPlaying);
+    sceneApi.setRegionsVisible(regionsVisible);
+    sceneApi.setActiveMarks(new Set(activeEntries.keys()));
     renderedModelKey = "";
     renderedDiffKey = "";
     syncSceneData();
@@ -21120,8 +22737,22 @@ window.MVPanels = {
     const rawLayout = st && st.layout;
     const folderScope = st && st.folderScope || null;
     const filtered = M.filterModelByFolder(rawModel, rawLayout, folderScope);
-    visibleModel = filtered.model;
-    visibleLayout = filtered.layout;
+    const arrangeKey = rawModel ? [
+      rawModel.snapshotId || "",
+      rawModel.createdAt || "",
+      (rawModel.modules || []).length,
+      (rawModel.files || []).length,
+      (rawModel.moduleVessels || []).length,
+      rawLayout ? rawLayout.updatedAt || "" : "",
+      filtered.folderPath || "",
+      arrangeMode
+    ].join("|") : "";
+    if (!arrangeCache || arrangeCacheKey !== arrangeKey) {
+      arrangeCache = M.arrangeLayout(filtered.model, filtered.layout, arrangeMode);
+      arrangeCacheKey = arrangeKey;
+    }
+    visibleModel = arrangeCache.model;
+    visibleLayout = arrangeCache.layout;
     visibleIdx = M.indexModel(visibleModel);
     isFolderFiltered = filtered.filtered;
     activeFolderScope = filtered.folderPath;
@@ -21161,6 +22792,7 @@ window.MVPanels = {
       visibleModel.createdAt || "",
       visibleModel.sourceKind || "",
       activeFolderScope || "",
+      arrangeMode,
       (visibleModel.modules || []).length,
       (visibleModel.files || []).length,
       (visibleModel.functions || []).length,
@@ -21184,11 +22816,15 @@ window.MVPanels = {
       if (sceneApi.setShellMode) sceneApi.setShellMode(shellMode, insideModuleId, showSoloShell, currentDrillTarget());
       sceneApi.setVitalFlow(activeFlowId, stimulatedTargetId, vitalFlowPlaying);
       syncShellModeUI();
+      refreshFocusForModel();
       const snapId = visibleModel && visibleModel.snapshotId || "";
-      if (snapId && snapId !== restoredCameraSnapshotId) {
-        restoredCameraSnapshotId = snapId;
-        if (visibleLayout && visibleLayout.camera && !isFolderFiltered) {
+      const cameraKey = snapId + "|" + arrangeMode;
+      if (snapId && cameraKey !== restoredCameraSnapshotId) {
+        restoredCameraSnapshotId = cameraKey;
+        if (visibleLayout && visibleLayout.camera && !isFolderFiltered && arrangeMode === "organs" && !currentFocusLayer()) {
           sceneApi.setCamera(visibleLayout.camera);
+        } else if (currentFocusLayer()) {
+          applyFocus({ autoZoom: true });
         } else {
           sceneApi.fitCamera();
         }
@@ -21755,12 +23391,12 @@ window.MVPanels = {
       addItem("is-inferred", "\u254C", "Inferred capillary");
       return;
     }
-    ["sensory", "nervous", "circulatory", "digestive", "skeletal", "muscular"].forEach(function(sysId) {
+    ["sensory", "nervous", "circulatory", "digestive", "skeletal", "muscular", "immune", "connective", "respiratory"].forEach(function(sysId) {
       const pal = M.systemPalette(sysId, dark);
       addItem("", pal.icon, pal.label, pal.membrane);
     });
     legendBar.append(mkEl("span", "organism-legend-sep", "|"));
-    ["inProcess", "bridge", "httpRpc", "grpc", "ipcQueue", "storage", "staticImport"].forEach(function(protoId) {
+    ["inProcess", "messageBus", "bridge", "httpRpc", "grpc", "ipcQueue", "storage", "staticImport"].forEach(function(protoId) {
       const ps = M.protocolStyle(protoId, dark);
       addItem("", ps.symbol, ps.label, ps.color);
     });
@@ -22059,6 +23695,730 @@ window.MVPanels = {
       playRafId = 0;
     }
   }
+  const ACTIVE_KINDS = ["module", "file", "function", "externalExchange", "messageBus"];
+  const SIGNAL_ORIGIN_KINDS = ["module", "file", "function"];
+  function selectionEntry() {
+    if (!selection || !selection.id || ACTIVE_KINDS.indexOf(selection.kind) < 0) return null;
+    return { kind: String(selection.kind), id: String(selection.id) };
+  }
+  function entryName(entry) {
+    if (!entry || !visibleModel || !visibleIdx) return entry ? entry.id : "";
+    if (entry.kind === "module") {
+      const mod = visibleIdx.modulesById.get(entry.id);
+      return mod ? mod.name : entry.id;
+    }
+    if (entry.kind === "file") {
+      const file = visibleIdx.filesById.get(entry.id);
+      return file ? file.name : entry.id;
+    }
+    if (entry.kind === "function") {
+      const fn = visibleIdx.functionsById.get(entry.id);
+      return fn ? fn.qualifiedName || fn.name : entry.id;
+    }
+    const anatomy = visibleModel.anatomy || {};
+    if (entry.kind === "externalExchange") {
+      const ex = (anatomy.externalExchanges || []).find(function(e) {
+        return e.id === entry.id;
+      });
+      return ex ? ex.peerName || ex.id : entry.id;
+    }
+    if (entry.kind === "messageBus") {
+      const bus = (anatomy.messageBuses || []).find(function(b) {
+        return b.id === entry.id;
+      });
+      return bus ? bus.displayName : entry.id;
+    }
+    return entry.id;
+  }
+  function entryItem(entry) {
+    if (!entry || !visibleModel || !visibleIdx) return null;
+    if (entry.kind === "module") return visibleIdx.modulesById.get(entry.id) || null;
+    if (entry.kind === "file") return visibleIdx.filesById.get(entry.id) || null;
+    if (entry.kind === "function") return visibleIdx.functionsById.get(entry.id) || null;
+    const anatomy = visibleModel.anatomy || {};
+    const list = entry.kind === "externalExchange" ? anatomy.externalExchanges || [] : anatomy.messageBuses || [];
+    return list.find(function(e) {
+      return e.id === entry.id;
+    }) || null;
+  }
+  function activeStorageKey() {
+    return "markview-organism-active:" + normRoot(payload && payload.root);
+  }
+  function loadActiveEntries() {
+    const key = activeStorageKey();
+    if (key === loadedActiveKey) return;
+    loadedActiveKey = key;
+    activeEntries.clear();
+    activeOnly = false;
+    try {
+      const raw = JSON.parse(localStorage.getItem(key) || "[]");
+      if (Array.isArray(raw)) {
+        raw.forEach(function(e) {
+          if (e && typeof e.kind === "string" && typeof e.id === "string" && ACTIVE_KINDS.indexOf(e.kind) >= 0) {
+            activeEntries.set(M.activeKey(e.kind, e.id), { kind: e.kind, id: e.id });
+          }
+        });
+      }
+    } catch (_e) {
+    }
+    if (sceneApi) sceneApi.setActiveMarks(new Set(activeEntries.keys()));
+  }
+  function saveActiveEntries() {
+    try {
+      localStorage.setItem(activeStorageKey(), JSON.stringify(Array.from(activeEntries.values())));
+    } catch (_e) {
+    }
+  }
+  function isEntryActive(entry) {
+    return Boolean(entry && activeEntries.has(M.activeKey(entry.kind, entry.id)));
+  }
+  function activeChanged() {
+    saveActiveEntries();
+    if (!activeEntries.size) activeOnly = false;
+    if (sceneApi) sceneApi.setActiveMarks(new Set(activeEntries.keys()));
+    applyFocus({ autoZoom: activeOnly });
+    syncFocusBar();
+    renderInspector();
+  }
+  function toggleActive(entry) {
+    const key = M.activeKey(entry.kind, entry.id);
+    if (activeEntries.has(key)) activeEntries.delete(key);
+    else activeEntries.set(key, { kind: entry.kind, id: entry.id });
+    activeChanged();
+  }
+  function addLinkedToActive(entry) {
+    if (!visibleModel) return;
+    activeEntries.set(M.activeKey(entry.kind, entry.id), { kind: entry.kind, id: entry.id });
+    M.linkedEntries(visibleModel, visibleIdx, entry).forEach(function(linked) {
+      activeEntries.set(M.activeKey(linked.kind, linked.id), linked);
+    });
+    activeChanged();
+  }
+  function clearActive() {
+    activeEntries.clear();
+    activeChanged();
+  }
+  function setActiveOnly(on) {
+    activeOnly = Boolean(on) && activeEntries.size > 0;
+    applyFocus({ autoZoom: true });
+    syncFocusBar();
+    renderInspector();
+  }
+  function setArrangeMode(mode) {
+    if (mode === arrangeMode) return;
+    arrangeMode = mode;
+    arrangeCache = null;
+    syncSceneData();
+    syncFocusBar();
+    renderInspector();
+  }
+  function pinFocus(label, focus) {
+    pinnedFocus = { label, focus };
+    applyFocus({ autoZoom: true });
+    syncFocusBar();
+    renderInspector();
+  }
+  function clearPinnedFocus() {
+    pinnedFocus = null;
+    applyFocus({ autoZoom: true });
+    syncFocusBar();
+    renderInspector();
+  }
+  function searchChanged() {
+    const q = searchQuery.trim();
+    if (contentSearchTimer) {
+      window.clearTimeout(contentSearchTimer);
+      contentSearchTimer = 0;
+    }
+    if (q.length < 2) {
+      contentSearchPending = "";
+      if (contentSearch) {
+        contentSearch = null;
+        A.post("organismSearchContent", { query: "" });
+      }
+    } else if (!contentSearch || contentSearch.query.toLowerCase() !== q.toLowerCase()) {
+      contentSearchPending = q;
+      contentSearchTimer = window.setTimeout(function() {
+        contentSearchTimer = 0;
+        A.post("organismSearchContent", { query: q });
+      }, 280);
+    }
+    recomputeSearch(true);
+  }
+  function recomputeSearch(zoom) {
+    const q = searchQuery.trim();
+    if (!q || !visibleModel) {
+      searchState = null;
+    } else {
+      const hits = contentSearch && contentSearch.query.toLowerCase() === q.toLowerCase() ? contentSearch.hits : [];
+      searchState = M.searchFocus(visibleModel, visibleIdx, q, hits);
+    }
+    applyFocus({ autoZoom: zoom && Boolean(!searchState || searchState.total) });
+    syncFocusBar();
+    renderInspector();
+  }
+  function clearSearch() {
+    searchQuery = "";
+    searchInput.value = "";
+    searchClearBtn.hidden = true;
+    searchListOpen = false;
+    searchChanged();
+  }
+  function setContentSearch(rootPath, result) {
+    if (normRoot(rootPath) !== normRoot(payload && payload.root)) return;
+    contentSearch = result ? {
+      query: String(result.query || ""),
+      hits: Array.isArray(result.hits) ? result.hits : [],
+      truncated: Boolean(result.truncated),
+      error: result.error ? String(result.error) : null
+    } : null;
+    if (contentSearch && contentSearchPending.toLowerCase() === contentSearch.query.toLowerCase()) contentSearchPending = "";
+    if (searchQuery.trim()) recomputeSearch(true);
+  }
+  function signalGraph() {
+    if (signalGraphModel !== visibleModel) {
+      signalGraphModel = visibleModel;
+      signalGraphCache = M.buildSignalGraph(visibleModel);
+    }
+    return signalGraphCache;
+  }
+  function stopSignalTimer() {
+    if (signal && signal.timer) {
+      window.clearInterval(signal.timer);
+      signal.timer = 0;
+    }
+  }
+  function startSignal(entry) {
+    if (!entry || !visibleModel || SIGNAL_ORIGIN_KINDS.indexOf(entry.kind) < 0) return;
+    stopSignalTimer();
+    signal = { origin: { kind: entry.kind, id: entry.id }, propagation: null, step: 0, timer: 0 };
+    recomputeSignal(false);
+  }
+  function recomputeSignal(keepStep) {
+    if (!signal) return;
+    signal.propagation = M.propagateSignal(signalGraph(), visibleIdx, signal.origin, {
+      kinds: signalKinds,
+      direction: signalDirection,
+      maxSteps: 24
+    });
+    const count = signal.propagation.steps.length;
+    signal.step = keepStep ? Math.max(0, Math.min(signal.step, count - 1)) : Math.min(1, Math.max(0, count - 1));
+    applyFocus({ autoZoom: true });
+    syncFocusBar();
+    renderInspector();
+  }
+  function setSignalStep(step) {
+    if (!signal || !signal.propagation) return;
+    const count = signal.propagation.steps.length;
+    const next = Math.max(0, Math.min(count - 1, step));
+    if (next === signal.step) return;
+    signal.step = next;
+    applyFocus({ autoZoom: true });
+    syncFocusBar();
+    renderInspector();
+  }
+  function toggleSignalPlay() {
+    if (!signal || !signal.propagation) return;
+    if (signal.timer) {
+      stopSignalTimer();
+      syncFocusBar();
+      return;
+    }
+    const count = signal.propagation.steps.length;
+    if (signal.step >= count - 1) setSignalStep(0);
+    signal.timer = window.setInterval(function() {
+      if (!signal || !signal.propagation) return;
+      if (signal.step >= signal.propagation.steps.length - 1) {
+        stopSignalTimer();
+        syncFocusBar();
+        return;
+      }
+      setSignalStep(signal.step + 1);
+    }, 1500);
+    syncFocusBar();
+  }
+  function stopSignal() {
+    stopSignalTimer();
+    signal = null;
+    signalFrameCache = null;
+    applyFocus({ autoZoom: true });
+    syncFocusBar();
+    renderInspector();
+  }
+  function currentFocusLayer() {
+    if (signal && signal.propagation) return "signal";
+    if (searchState && searchQuery.trim().length >= 2) return "search";
+    if (pinnedFocus) return "pinned";
+    if (activeOnly && activeEntries.size) return "active";
+    return null;
+  }
+  function applyFocus(opts) {
+    const layer = currentFocusLayer();
+    let focus = null;
+    let lit = null;
+    signalFrameCache = null;
+    if (layer === "signal" && signal) {
+      const frame = M.signalFrame(signal.propagation, signal.step, visibleIdx);
+      signalFrameCache = frame;
+      focus = frame.focus;
+      lit = {
+        moduleIds: frame.litModuleIds,
+        fileIds: frame.litFileIds,
+        functionIds: frame.litFunctionIds,
+        vesselIds: frame.litVesselIds,
+        busSpokes: frame.litBusSpokes
+      };
+    } else if (layer === "search") {
+      focus = searchState.total ? searchState.focus : null;
+    } else if (layer === "pinned" && pinnedFocus) {
+      focus = pinnedFocus.focus;
+    } else if (layer === "active") {
+      focus = M.focusFromEntries(visibleModel, visibleIdx, Array.from(activeEntries.values()));
+    }
+    if (sceneApi) {
+      sceneApi.setLit(lit);
+      sceneApi.setFocus(focus, { autoZoom: Boolean(opts && opts.autoZoom) });
+    }
+    syncFocusBanner();
+  }
+  function clearCurrentFocusLayer() {
+    const layer = currentFocusLayer();
+    if (layer === "signal") stopSignal();
+    else if (layer === "search") clearSearch();
+    else if (layer === "pinned") clearPinnedFocus();
+    else if (layer === "active") setActiveOnly(false);
+  }
+  function refreshFocusForModel() {
+    if (!sceneApi) return;
+    sceneApi.setRegionsVisible(regionsVisible);
+    sceneApi.setActiveMarks(new Set(activeEntries.keys()));
+    if (signal) {
+      if (entryItem(signal.origin)) {
+        signal.propagation = M.propagateSignal(signalGraph(), visibleIdx, signal.origin, {
+          kinds: signalKinds,
+          direction: signalDirection,
+          maxSteps: 24
+        });
+        signal.step = Math.max(0, Math.min(signal.step, signal.propagation.steps.length - 1));
+      } else {
+        stopSignalTimer();
+        signal = null;
+      }
+    }
+    if (pinnedFocus && pinnedFocus.focus && pinnedFocus.focus.moduleIds) {
+      const alive = Array.from(pinnedFocus.focus.moduleIds).some(function(id) {
+        return visibleIdx && visibleIdx.modulesById.has(id);
+      });
+      if (!alive) pinnedFocus = null;
+    }
+    if (searchQuery.trim() && visibleModel) {
+      const q = searchQuery.trim();
+      const hits = contentSearch && contentSearch.query.toLowerCase() === q.toLowerCase() ? contentSearch.hits : [];
+      searchState = M.searchFocus(visibleModel, visibleIdx, q, hits);
+    } else {
+      searchState = null;
+    }
+    applyFocus({ autoZoom: false });
+    syncFocusBar();
+  }
+  function countLabel(n, one, many) {
+    return n + " " + (n === 1 ? one : many);
+  }
+  function syncFocusBanner() {
+    const layer = currentFocusLayer();
+    focusBanner.hidden = !layer;
+    focusBanner.dataset.layer = layer || "";
+    if (!layer) return;
+    let text = "";
+    if (layer === "signal" && signal && signalFrameCache) {
+      const frame = signalFrameCache;
+      const name = entryName(signal.origin);
+      const lead = signalDirection === "upstream" ? "\u26A1 What reaches " : "\u26A1 Signal from ";
+      if (frame.stepCount <= 1) {
+        text = lead + name + ": nothing over the chosen kinds of links";
+      } else if (frame.stepIndex === 0) {
+        text = lead + name + " \xB7 start";
+      } else {
+        const parts = [];
+        if (frame.litModuleIds.size) parts.push(countLabel(frame.litModuleIds.size, "module", "modules"));
+        if (frame.litFileIds.size) parts.push(countLabel(frame.litFileIds.size, "file", "files"));
+        if (frame.litFunctionIds.size) parts.push(countLabel(frame.litFunctionIds.size, "function", "functions"));
+        text = lead + name + " \xB7 step " + frame.stepIndex + " of " + (frame.stepCount - 1) + " \xB7 lit: " + (parts.join(", ") || "nothing new");
+      }
+    } else if (layer === "search" && searchState) {
+      const c = searchState.counts;
+      const parts = [];
+      if (c.modules) parts.push(countLabel(c.modules, "module", "modules"));
+      if (c.files) parts.push(countLabel(c.files, "file name", "file names"));
+      if (c.functions) parts.push(countLabel(c.functions, "function", "functions"));
+      if (c.subjects) parts.push(countLabel(c.subjects, "subject", "subjects"));
+      if (c.peers) parts.push(countLabel(c.peers, "outside peer", "outside peers"));
+      if (c.contentFiles) parts.push(countLabel(c.contentFiles, "file by its text", "files by their text"));
+      text = 'Search "' + searchQuery.trim() + '": ' + (parts.length ? parts.join(" \xB7 ") : "no matches, nothing is hidden");
+      if (contentSearchPending) text += " \xB7 searching inside files\u2026";
+    } else if (layer === "pinned" && pinnedFocus) {
+      text = pinnedFocus.label;
+    } else if (layer === "active") {
+      text = "Active only: " + countLabel(activeEntries.size, "element", "elements");
+    }
+    focusBannerText.textContent = text;
+  }
+  function syncFocusBar() {
+    arrangeSelect.value = arrangeMode;
+    regionsBtn.classList.toggle("on", regionsVisible);
+    regionsBtn.setAttribute("aria-pressed", String(regionsVisible));
+    const entry = selectionEntry();
+    const marked = isEntryActive(entry);
+    markActiveBtn.disabled = !entry;
+    markActiveBtn.textContent = marked ? "\u2605 Active" : "\u2606 Mark";
+    markActiveBtn.classList.toggle("on", marked);
+    markActiveBtn.setAttribute("aria-pressed", String(marked));
+    addLinkedBtn.disabled = !entry;
+    activeOnlyBtn.disabled = !activeEntries.size;
+    activeOnlyBtn.textContent = activeEntries.size ? "Show Active only (" + activeEntries.size + ")" : "Show Active only";
+    activeOnlyBtn.classList.toggle("on", activeOnly);
+    activeOnlyBtn.setAttribute("aria-pressed", String(activeOnly));
+    clearActiveBtn.disabled = !activeEntries.size;
+    const canTrace = Boolean(entry && SIGNAL_ORIGIN_KINDS.indexOf(entry.kind) >= 0);
+    signalStartBtn.disabled = !signal && !canTrace;
+    signalStartBtn.textContent = signal ? "\u2715 Stop trace" : "\u26A1 Trace from selection";
+    signalStartBtn.classList.toggle("on", Boolean(signal));
+    signalGroup.classList.toggle("is-tracing", Boolean(signal));
+    signalDirSelect.value = signalDirection;
+    const count = signal && signal.propagation ? signal.propagation.steps.length : 0;
+    signalPrevBtn.disabled = !signal || signal.step <= 0;
+    signalNextBtn.disabled = !signal || signal.step >= count - 1;
+    signalPlayBtn.disabled = !signal || count <= 1;
+    signalPlayBtn.textContent = signal && signal.timer ? "Pause" : "Play";
+    signalStepLabel.textContent = signal ? count > 1 ? "Step " + signal.step + " / " + (count - 1) : "No links" : "";
+    const kindCounts = visibleModel && signalGraph().kindCounts || {};
+    signalKindsWrap.textContent = "";
+    (M.SIGNAL_KINDS || []).forEach(function(kind) {
+      const n = Number(kindCounts[kind.id]) || 0;
+      const on = signalKinds.has(kind.id);
+      const chip = mkButton(kind.label, function() {
+        if (signalKinds.has(kind.id)) signalKinds.delete(kind.id);
+        else signalKinds.add(kind.id);
+        if (signal) recomputeSignal(false);
+        else syncFocusBar();
+      }, "organism-signal-chip" + (on ? " on" : ""), kind.title + " (" + n + " in this model)");
+      chip.setAttribute("aria-pressed", String(on));
+      chip.dataset.signalKind = kind.id;
+      chip.disabled = n === 0;
+      signalKindsWrap.append(chip);
+    });
+    syncFocusBanner();
+  }
+  function hitRow(title, badge, sub, color, onClick) {
+    const btn = mkButton("", onClick, "organism-search-hit");
+    if (color) btn.style.borderLeftColor = color;
+    const top = mkEl("div", "organism-hit-top");
+    top.append(mkEl("span", "organism-hit-title", title));
+    if (badge) {
+      const b = mkEl("span", "organism-mini-badge", badge);
+      if (color) {
+        b.style.borderColor = color;
+        b.style.color = color;
+      }
+      top.append(b);
+    }
+    btn.append(top);
+    if (sub) btn.append(mkEl("div", "organism-hit-sub", sub));
+    return btn;
+  }
+  function organOfModule(moduleId) {
+    const anatomy = visibleModel && visibleModel.anatomy;
+    const organ = anatomy && anatomy.organs && anatomy.organs[moduleId];
+    if (!organ || !organ.groupId) return null;
+    return (anatomy.organGroups || []).find(function(g) {
+      return g.id === organ.groupId;
+    }) || null;
+  }
+  function pinOrgan(group) {
+    const focus = M.emptyFocus();
+    (group.moduleIds || []).forEach(function(id) {
+      M.addToFocus(focus, visibleIdx, "module", id);
+    });
+    pinFocus("Organ " + group.name + ": " + countLabel((group.moduleIds || []).length, "module", "modules"), focus);
+  }
+  function focusActionRow(entry) {
+    const row = mkEl("div", "organism-action-row organism-focus-actions");
+    const marked = isEntryActive(entry);
+    const markBtn = mkButton(marked ? "\u2605 Active" : "\u2606 Mark Active", function() {
+      toggleActive(entry);
+    }, "arch-btn" + (marked ? " on" : ""), "Mark this element Active, or unmark it (Shortcut: A)");
+    markBtn.dataset.organismControl = "inspector-active-mark";
+    row.append(markBtn);
+    const linked = visibleModel ? M.linkedEntries(visibleModel, visibleIdx, entry) : [];
+    const linkedBtn = mkButton("+ Linked (" + linked.length + ")", function() {
+      addLinkedToActive(entry);
+    }, "arch-btn", "Mark this element and the " + linked.length + " elements directly linked to it Active");
+    linkedBtn.disabled = !linked.length;
+    linkedBtn.dataset.organismControl = "inspector-active-linked";
+    row.append(linkedBtn);
+    if (SIGNAL_ORIGIN_KINDS.indexOf(entry.kind) >= 0) {
+      const tracing = Boolean(signal && signal.origin.kind === entry.kind && signal.origin.id === entry.id);
+      const traceBtn = mkButton(tracing ? "\u2715 Stop trace" : "\u26A1 Trace signal", function() {
+        if (tracing) stopSignal();
+        else startSignal(entry);
+      }, "arch-btn" + (tracing ? " on" : ""), "Hide everything and light up, step by step, what this element reaches");
+      traceBtn.dataset.organismControl = "inspector-signal";
+      row.append(traceBtn);
+    }
+    if (entry.kind === "module") {
+      const group = organOfModule(entry.id);
+      if (group && (group.moduleIds || []).length > 1) {
+        row.append(mkButton("Organ: " + group.name, function() {
+          pinOrgan(group);
+        }, "arch-btn", "Show only the " + group.moduleIds.length + " modules of this organ, whatever system each belongs to"));
+      }
+    }
+    return row;
+  }
+  function signalStepsSection() {
+    if (!signal || !signal.propagation || !signalFrameCache) return null;
+    const steps = signal.propagation.steps || [];
+    const sec = mkSection("Signal steps", Math.max(0, steps.length - 1), true);
+    if (steps.length <= 1) {
+      sec.body.append(mkEl("p", "arch-muted organism-tip", "Nothing is reached over the chosen kinds of links. Turn on more kinds in the Signal bar, or trace what reaches this element instead."));
+      return sec.details;
+    }
+    const list = mkEl("div", "organism-card-list");
+    steps.forEach(function(step, i) {
+      const names = [];
+      (step.moduleIds || []).slice(0, 4).forEach(function(id) {
+        names.push(entryName({ kind: "module", id }));
+      });
+      if (!names.length) (step.fileIds || []).slice(0, 4).forEach(function(id) {
+        names.push(entryName({ kind: "file", id }));
+      });
+      const total = (step.moduleIds || []).length || (step.fileIds || []).length;
+      const more = total > names.length ? " +" + (total - names.length) : "";
+      const kinds = Array.from(new Set((step.edges || []).map(function(e) {
+        return e.kind;
+      }))).join(", ");
+      const btn = hitRow(
+        i === 0 ? "Start" : "Step " + i,
+        i === 0 ? "" : countLabel((step.moduleIds || []).length, "module", "modules"),
+        names.join(", ") + more + (kinds ? " \xB7 over " + kinds : ""),
+        i === signal.step ? "#f59e0b" : "",
+        function() {
+          setSignalStep(i);
+        }
+      );
+      if (i === signal.step) btn.classList.add("is-current");
+      list.append(btn);
+    });
+    sec.body.append(list);
+    return sec.details;
+  }
+  function renderMessageBusInspector(bus) {
+    if (!bus || !visibleIdx) return;
+    const dark = isDark();
+    const ps = M.protocolStyle("messageBus", dark);
+    const hero = mkEl("div", "organism-hero-card");
+    hero.style.borderLeftColor = ps.color;
+    const head = mkEl("div", "organism-sel-head");
+    const pill = mkEl("span", "organism-kind-pill", "Message bus");
+    pill.style.borderColor = ps.color;
+    pill.style.color = ps.color;
+    head.append(pill);
+    hero.append(head);
+    hero.append(mkEl("h4", "", bus.displayName || bus.id));
+    hero.append(mkEl(
+      "p",
+      "organism-hero-summary",
+      "Publishers and subscribers share only a subject name, so no import shows these links. Each spoke joins a module that publishes or subscribes here."
+    ));
+    inspectorBody.append(hero);
+    const subjects = bus.subjects || [];
+    const members = M.busMembers(bus).filter(function(m) {
+      return visibleIdx.modulesById.has(m.moduleId);
+    });
+    inspectorBody.append(kpiGrid([
+      { label: "Subjects", value: String(subjects.length), color: ps.color },
+      { label: "Modules", value: String(members.length), color: ps.color },
+      { label: "Deliveries", value: M.formatCompactNumber((bus.deliveries || []).length), sub: "publisher \u2192 subscriber", color: ps.color }
+    ]));
+    const actions = mkEl("div", "organism-action-row");
+    actions.append(mkButton("Show only what talks here", function() {
+      const focus = M.emptyFocus();
+      M.addToFocus(focus, visibleIdx, "messageBus", bus.id);
+      members.forEach(function(m) {
+        focus.moduleIds.add(m.moduleId);
+      });
+      pinFocus((bus.displayName || "Bus") + ": " + countLabel(members.length, "module", "modules"), focus);
+    }, "arch-btn organism-primary-btn", "Hide every module that neither publishes nor subscribes on this bus"));
+    inspectorBody.append(actions);
+    const modSec = mkSection("Modules on this bus", members.length, true);
+    const modList = mkEl("div", "organism-card-list");
+    members.sort(function(a, b) {
+      return b.publishes + b.subscribes - (a.publishes + a.subscribes);
+    }).forEach(function(m) {
+      const mod = visibleIdx.modulesById.get(m.moduleId);
+      const organ = visibleModel.anatomy && visibleModel.anatomy.organs && visibleModel.anatomy.organs[m.moduleId];
+      const pal = organ ? M.systemPalette(organ.system, dark) : null;
+      modList.append(hitRow(mod.name, "\u2191" + m.publishes + " \u2193" + m.subscribes, mod.modulePath || "", pal ? pal.membrane : ps.color, function() {
+        selectAndInspect({ kind: "module", id: mod.id, item: mod }, { focusCamera: true });
+      }));
+    });
+    modSec.body.append(modList);
+    inspectorBody.append(modSec.details);
+    const subSec = mkSection("Subjects", subjects.length, true);
+    const filter = (
+      /** @type {HTMLInputElement} */
+      document.createElement("input")
+    );
+    filter.type = "search";
+    filter.className = "organism-search-input organism-subject-filter";
+    filter.placeholder = "Filter subjects\u2026";
+    filter.setAttribute("aria-label", "Filter subjects");
+    const subList = mkEl("div", "organism-card-list");
+    function fill() {
+      const q = filter.value.trim().toLowerCase();
+      subList.textContent = "";
+      const shown = subjects.filter(function(sub) {
+        return !q || String(sub.subject).toLowerCase().indexOf(q) >= 0 || String(sub.symbol || "").toLowerCase().indexOf(q) >= 0;
+      });
+      shown.slice(0, 150).forEach(function(sub) {
+        subList.append(hitRow(
+          sub.subject,
+          "\u2191" + (sub.publishers || []).length + " \u2193" + (sub.subscribers || []).length,
+          sub.symbol || "",
+          ps.color,
+          function() {
+            selectAndInspect({ kind: "messageSubject", id: sub.id, item: Object.assign({}, sub, { busId: bus.id, busName: bus.displayName }) }, { focusCamera: false });
+          }
+        ));
+      });
+      if (shown.length > 150) subList.append(mkEl("p", "arch-muted organism-tip", shown.length - 150 + " more: narrow the filter to see them."));
+      if (!shown.length) subList.append(mkEl("p", "arch-muted organism-tip", "No subject matches."));
+    }
+    filter.addEventListener("input", fill);
+    fill();
+    subSec.body.append(filter, subList);
+    inspectorBody.append(subSec.details);
+  }
+  function renderMessageSubjectInspector(subject, snapId) {
+    if (!subject || !visibleIdx) return;
+    const dark = isDark();
+    const ps = M.protocolStyle("messageBus", dark);
+    const hero = mkEl("div", "organism-hero-card");
+    hero.style.borderLeftColor = ps.color;
+    const head = mkEl("div", "organism-sel-head");
+    const pill = mkEl("span", "organism-kind-pill", "Subject" + (subject.busName ? " \xB7 " + subject.busName : ""));
+    pill.style.borderColor = ps.color;
+    pill.style.color = ps.color;
+    head.append(pill);
+    hero.append(head);
+    hero.append(mkEl("h4", "", subject.subject));
+    if (subject.symbol) hero.append(mkEl("div", "arch-path", subject.symbol));
+    inspectorBody.append(hero);
+    const publishers = subject.publishers || [];
+    const subscribers = subject.subscribers || [];
+    const actions = mkEl("div", "organism-action-row");
+    actions.append(mkButton("Show only its code", function() {
+      const focus = M.emptyFocus();
+      focus.busIds.add(subject.busId);
+      publishers.concat(subscribers).forEach(function(ep) {
+        if (ep.functionId && visibleIdx.functionsById.has(ep.functionId)) M.addToFocus(focus, visibleIdx, "function", ep.functionId);
+        else if (visibleIdx.filesById.has(ep.fileId)) M.addToFocus(focus, visibleIdx, "file", ep.fileId);
+      });
+      pinFocus("Subject " + subject.subject + ": " + countLabel(publishers.length, "publisher", "publishers") + ", " + countLabel(subscribers.length, "subscriber", "subscribers"), focus);
+    }, "arch-btn organism-primary-btn", "Hide everything except the code that publishes or subscribes to this subject, with the files and modules that hold it"));
+    const busItem = entryItem({ kind: "messageBus", id: subject.busId });
+    if (busItem) {
+      actions.append(mkButton("\u2190 " + (subject.busName || "Bus"), function() {
+        selectAndInspect({ kind: "messageBus", id: subject.busId, item: busItem }, { focusCamera: true });
+      }, "arch-btn", "Back to the bus"));
+    }
+    inspectorBody.append(actions);
+    function endpointSection(title, endpoints) {
+      const sec = mkSection(title, endpoints.length, true);
+      if (!endpoints.length) {
+        sec.body.append(mkEl("p", "arch-muted organism-tip", "None found in this repository: the other side may live outside it."));
+      }
+      const list = mkEl("div", "organism-card-list");
+      endpoints.forEach(function(ep) {
+        const mod = visibleIdx.modulesById.get(ep.moduleId);
+        const fn = ep.functionId ? visibleIdx.functionsById.get(ep.functionId) : null;
+        const wrap = mkEl("div", "organism-content-hit");
+        wrap.append(hitRow(
+          fn ? fn.qualifiedName || fn.name : String(ep.filePath || "").split("/").pop() || "",
+          mod ? mod.name : "",
+          (ep.filePath || "") + ":" + (ep.line || 1) + (ep.snippet ? "  " + ep.snippet : ""),
+          ps.color,
+          function() {
+            if (fn) selectAndInspect({ kind: "function", id: fn.id, item: fn }, { focusCamera: true });
+            else {
+              const file = visibleIdx.filesById.get(ep.fileId);
+              if (file) selectAndInspect({ kind: "file", id: file.id, item: file }, { focusCamera: true });
+            }
+          }
+        ));
+        wrap.append(mkButton("\u2197", function() {
+          openSource(ep.filePath, ep.line || 1, void 0, snapId);
+        }, "arch-btn organism-btn-xs", "Open this line in the editor"));
+        list.append(wrap);
+      });
+      sec.body.append(list);
+      return sec.details;
+    }
+    inspectorBody.append(endpointSection("Publishers", publishers));
+    inspectorBody.append(endpointSection("Subscribers", subscribers));
+  }
+  function renderGroupsOverview() {
+    const anatomy = visibleModel && visibleModel.anatomy;
+    if (!anatomy || !visibleIdx) return;
+    const dark = isDark();
+    const buses = anatomy.messageBuses || [];
+    if (buses.length) {
+      const ps = M.protocolStyle("messageBus", dark);
+      const sec = mkSection("Message buses", buses.length, true);
+      const list = mkEl("div", "organism-card-list");
+      buses.forEach(function(bus) {
+        list.append(hitRow(
+          bus.displayName || bus.id,
+          countLabel((bus.subjects || []).length, "subject", "subjects"),
+          countLabel((bus.moduleIds || []).length, "module", "modules") + " \xB7 " + countLabel((bus.deliveries || []).length, "delivery", "deliveries"),
+          ps.color,
+          function() {
+            selectAndInspect({ kind: "messageBus", id: bus.id, item: bus }, { focusCamera: true });
+          }
+        ));
+      });
+      sec.body.append(list);
+      inspectorBody.append(sec.details);
+    }
+    const groups = (anatomy.organGroups || []).filter(function(g) {
+      return (g.moduleIds || []).length > 1;
+    });
+    if (groups.length) {
+      const sec = mkSection("Organs", groups.length, false);
+      sec.body.append(mkEl("p", "arch-muted organism-tip", "An organ is the modules of one component. They stay together, whatever system each belongs to."));
+      const list = mkEl("div", "organism-card-list");
+      groups.slice().sort(function(a, b) {
+        return (b.moduleIds || []).length - (a.moduleIds || []).length;
+      }).forEach(function(g) {
+        const systems = /* @__PURE__ */ new Set();
+        (g.moduleIds || []).forEach(function(id) {
+          const organ = anatomy.organs && anatomy.organs[id];
+          if (organ) systems.add(M.systemPalette(organ.system, dark).label);
+        });
+        list.append(hitRow(
+          g.name,
+          countLabel((g.moduleIds || []).length, "module", "modules"),
+          (g.paths || []).join(", ") + " \xB7 " + Array.from(systems).join(", "),
+          "",
+          function() {
+            pinOrgan(g);
+          }
+        ));
+      });
+      sec.body.append(list);
+      inspectorBody.append(sec.details);
+    }
+  }
   function syncInspectorHeader() {
     mappingsBtn.setAttribute("aria-pressed", String(inspectorMode === "mappings"));
     mappingsBtn.classList.toggle("on", inspectorMode === "mappings");
@@ -22115,35 +24475,99 @@ window.MVPanels = {
   }
   function renderSearchResults() {
     const dark = isDark();
+    const q = searchQuery.trim();
     const hits = M.searchOrganism(visibleModel, searchQuery, 32);
+    const contentHits = contentSearch && contentSearch.query.toLowerCase() === q.toLowerCase() ? contentSearch.hits : [];
     const header = mkEl("div", "organism-search-meta");
-    header.append(mkEl("span", "", hits.length + (hits.length === 1 ? " match" : " matches") + ' for "' + searchQuery + '"'));
+    header.append(mkEl("span", "", hits.length + (hits.length === 1 ? " name" : " names") + " and " + countLabel(contentHits.length, "file", "files") + ' by text for "' + q + '"'));
     inspectorBody.append(header);
-    if (!hits.length) {
-      inspectorBody.append(mkEl("p", "arch-muted organism-tip", "No modules, files, functions, or external interfaces matched. Try a partial name, file extension, or protocol (e.g. HTTP, SQL, Bridge)."));
+    if (q.length >= 2) {
+      inspectorBody.append(mkEl(
+        "p",
+        "arch-muted organism-tip",
+        "The organism shows only what matches, with the files and modules that hold it. Clear the search to see everything again."
+      ));
+    }
+    const anatomy = visibleModel && visibleModel.anatomy || {};
+    const subjectHits = [];
+    (anatomy.messageBuses || []).forEach(function(bus) {
+      (bus.subjects || []).forEach(function(sub) {
+        const lower = q.toLowerCase();
+        if (String(sub.subject).toLowerCase().indexOf(lower) >= 0 || String(sub.symbol || "").toLowerCase().indexOf(lower) >= 0) {
+          subjectHits.push({ bus, subject: sub });
+        }
+      });
+    });
+    if (!hits.length && !contentHits.length && !subjectHits.length) {
+      inspectorBody.append(mkEl("p", "arch-muted organism-tip", contentSearchPending ? "No name matched. Searching inside files\u2026" : "Nothing matched: no module, file, function, subject or outside peer by name, and no file by its text."));
       return;
     }
-    const list = mkEl("div", "organism-card-list");
-    hits.forEach(function(hit) {
-      const btn = mkButton("", function() {
-        selectAndInspect({ kind: hit.kind, id: hit.id, item: hit.item }, {
-          focusCamera: true,
-          stimulate: hit.kind === "externalExchange"
-        });
-      }, "organism-search-hit");
-      const color = dark ? hit.colorDark : hit.colorLight;
-      btn.style.borderLeftColor = color;
-      const top = mkEl("div", "organism-hit-top");
-      top.append(mkEl("span", "organism-hit-title", hit.title));
-      const b = mkEl("span", "organism-mini-badge", hit.badge);
-      b.style.borderColor = color;
-      b.style.color = color;
-      top.append(b);
-      btn.append(top);
-      if (hit.subtitle) btn.append(mkEl("div", "organism-hit-sub", hit.subtitle));
-      list.append(btn);
-    });
-    inspectorBody.append(list);
+    if (hits.length) {
+      const list = mkEl("div", "organism-card-list");
+      hits.forEach(function(hit) {
+        list.append(hitRow(hit.title, hit.badge, hit.subtitle || "", dark ? hit.colorDark : hit.colorLight, function() {
+          selectAndInspect({ kind: hit.kind, id: hit.id, item: hit.item }, {
+            focusCamera: true,
+            stimulate: hit.kind === "externalExchange"
+          });
+        }));
+      });
+      inspectorBody.append(list);
+    }
+    if (subjectHits.length) {
+      const ps = M.protocolStyle("messageBus", dark);
+      const sec = mkSection("Subjects", subjectHits.length, true);
+      const list = mkEl("div", "organism-card-list");
+      subjectHits.slice(0, 40).forEach(function(entry) {
+        const sub = entry.subject;
+        list.append(hitRow(
+          sub.subject,
+          "\u2191" + (sub.publishers || []).length + " \u2193" + (sub.subscribers || []).length,
+          entry.bus.displayName || "",
+          ps.color,
+          function() {
+            selectAndInspect({
+              kind: "messageSubject",
+              id: sub.id,
+              item: Object.assign({}, sub, { busId: entry.bus.id, busName: entry.bus.displayName })
+            }, { focusCamera: false });
+          }
+        ));
+      });
+      sec.body.append(list);
+      inspectorBody.append(sec.details);
+    }
+    if (contentSearchPending) {
+      inspectorBody.append(mkEl("p", "arch-muted organism-tip", "Searching inside files\u2026"));
+    } else if (contentSearch && contentSearch.error) {
+      inspectorBody.append(mkEl("p", "organism-error-text", contentSearch.error));
+    }
+    if (contentHits.length) {
+      const snapId = currentSnapshotId();
+      const sec = mkSection("Inside files", contentHits.length + (contentSearch && contentSearch.truncated ? "+" : ""), true);
+      const list = mkEl("div", "organism-card-list");
+      const filesByPath = /* @__PURE__ */ new Map();
+      (visibleModel.files || []).forEach(function(f) {
+        filesByPath.set(f.filePath, f);
+      });
+      contentHits.slice(0, 80).forEach(function(hit) {
+        const file = filesByPath.get(hit.filePath);
+        if (!file) return;
+        const wrap = mkEl("div", "organism-content-hit");
+        wrap.append(hitRow(file.name, hit.count + "\xD7", hit.filePath + ":" + hit.line + "  " + (hit.snippet || ""), "", function() {
+          selectAndInspect({ kind: "file", id: file.id, item: file }, { focusCamera: true });
+        }));
+        wrap.append(mkButton("\u2197", function() {
+          openSource(hit.filePath, hit.line || 1, void 0, snapId);
+        }, "arch-btn organism-btn-xs", "Open the first matching line in the editor"));
+        list.append(wrap);
+      });
+      sec.body.append(list);
+      if (contentHits.length > 80 || contentSearch && contentSearch.truncated) {
+        sec.body.append(mkEl("p", "arch-muted organism-tip", "More files match; all of them are shown in the organism. Narrow the query to list them here."));
+      }
+      inspectorBody.append(sec.details);
+    }
   }
   function renderInspector() {
     inspectorBody.textContent = "";
@@ -22151,13 +24575,19 @@ window.MVPanels = {
       renderMappingsEditor();
       return;
     }
-    if (searchQuery.trim() && visibleModel) {
+    if (searchQuery.trim() && visibleModel && (searchListOpen || !selection)) {
       renderSearchResults();
       return;
     }
     if (!selection) {
       renderOverviewInspector();
       return;
+    }
+    if (searchQuery.trim() && visibleModel) {
+      inspectorBody.append(mkButton('\u2190 Search results for "' + searchQuery.trim() + '"', function() {
+        searchListOpen = true;
+        renderInspector();
+      }, "arch-btn organism-btn-xs organism-back-to-search", "Return to the list of search results"));
     }
     const snapId = currentSnapshotId();
     if (shellMode === "inside" || selection.kind === "module" || selection.kind === "file" || selection.kind === "function" || selection.kind === "shellInterface") {
@@ -22174,8 +24604,14 @@ window.MVPanels = {
         inspectorBody.append(crumbBar);
       }
     }
+    const focusEntry = selectionEntry();
+    if (focusEntry) inspectorBody.append(focusActionRow(focusEntry));
     if (selection.kind === "module") {
       renderModuleInspector(selection.item, snapId);
+    } else if (selection.kind === "messageBus") {
+      renderMessageBusInspector(selection.item);
+    } else if (selection.kind === "messageSubject") {
+      renderMessageSubjectInspector(selection.item, snapId);
     } else if (selection.kind === "shellInterface") {
       renderShellInterfaceInspector(selection.item, snapId);
     } else if (selection.kind === "removedModule") {
@@ -22254,6 +24690,9 @@ window.MVPanels = {
       { label: "Functions", value: M.formatCompactNumber(fns.length), sub: exchanges.length + " ext I/O", color: dark ? "#2ee89a" : "#0f995f" },
       { label: "Lines", value: M.formatCompactNumber(totalLoc), sub: "production", color: dark ? "#f5a623" : "#c27a08" }
     ]));
+    const signalSteps = signalStepsSection();
+    if (signalSteps) inspectorBody.append(signalSteps);
+    renderGroupsOverview();
     const breakdown = profile && profile.systemBreakdown || [];
     if (breakdown.length) {
       const sec = mkSection("Architecture Layers", breakdown.length, true);
@@ -22631,7 +25070,6 @@ window.MVPanels = {
     }
     inspectorBody.append(hero);
     const actionRow = mkEl("div", "organism-action-row");
-    const isStim = stimulatedTargetId === mod.id;
     const isIso = Boolean(neighborFocus && neighborFocus.kind === "module" && neighborFocus.id === mod.id);
     const isInsideHere = shellMode === "inside" && drillLevel === "module" && insideModuleId === mod.id;
     const isPeelHere = shellMode === "peel";
@@ -22670,10 +25108,6 @@ window.MVPanels = {
     actionRow.append(mkButton(isIso ? "\u25CE Show All" : "\u25CE Isolate", function() {
       setNeighborFocus(isIso ? null : { kind: "module", id: mod.id });
     }, "arch-btn" + (isIso ? " on" : ""), "Isolate this module and its direct incoming/outgoing neighbors"));
-    actionRow.append(mkButton(isStim ? "\u26A1 Stop" : "\u26A1 Trace", function() {
-      if (isStim) clearStimulation();
-      else stimulateTarget(mod.id);
-    }, "arch-btn", "Trace live signal propagation downstream from this module"));
     const primaryEp = (mod.entryPoints || [])[0];
     const primaryFile = metrics.largestFiles[0];
     if (primaryEp || primaryFile) {
@@ -23817,6 +26251,7 @@ window.MVPanels = {
           bridge: "BRIDGE",
           ipc: "IPC",
           sql: "SQL",
+          event: "EVENT",
           typeRef: "TYPE",
           import: "IMPORT"
         };
@@ -24526,16 +26961,27 @@ window.MVPanels = {
   searchInput.addEventListener("input", function() {
     searchQuery = searchInput.value;
     searchClearBtn.hidden = !searchQuery;
-    renderInspector();
+    searchListOpen = true;
+    searchChanged();
   });
   searchInput.addEventListener("keydown", function(ev) {
     if (ev.key === "Escape" && searchQuery) {
-      searchQuery = "";
-      searchInput.value = "";
-      searchClearBtn.hidden = true;
-      renderInspector();
+      clearSearch();
       ev.stopPropagation();
     }
+  });
+  searchInput.addEventListener("focus", function() {
+    if (searchQuery.trim() && !searchListOpen) {
+      searchListOpen = true;
+      renderInspector();
+    }
+  });
+  arrangeSelect.addEventListener("change", function() {
+    setArrangeMode(arrangeSelect.value || "organs");
+  });
+  signalDirSelect.addEventListener("change", function() {
+    signalDirection = signalDirSelect.value === "upstream" ? "upstream" : "downstream";
+    if (signal) recomputeSignal(false);
   });
   window.addEventListener("keydown", function(ev) {
     if (!active || !sceneApi) return;
@@ -24577,6 +27023,13 @@ window.MVPanels = {
       }
     } else if (ev.key === "f" || ev.key === "F") {
       sceneApi.fitCamera();
+    } else if (ev.key === "a" || ev.key === "A") {
+      const entry = selectionEntry();
+      if (entry) toggleActive(entry);
+    } else if (ev.key === "]" && signal) {
+      setSignalStep(signal.step + 1);
+    } else if (ev.key === "[" && signal) {
+      setSignalStep(signal.step - 1);
     } else if (ev.key === "Backspace") {
       if (shellMode === "inside") {
         ev.preventDefault();
@@ -24590,6 +27043,7 @@ window.MVPanels = {
     } else if (ev.key === "Escape") {
       if (shellMode === "inside") stepDrillUp();
       else if (shellMode === "peel") setShellMode("shell");
+      else if (signal) stopSignal();
       else if (neighborFocus) setNeighborFocus(null);
       else if (selection) {
         selection = null;
@@ -24702,6 +27156,22 @@ window.MVPanels = {
     searchQuery = "";
     searchInput.value = "";
     searchClearBtn.hidden = true;
+    searchListOpen = false;
+    searchState = null;
+    contentSearch = null;
+    contentSearchPending = "";
+    if (contentSearchTimer) {
+      window.clearTimeout(contentSearchTimer);
+      contentSearchTimer = 0;
+    }
+    stopSignalTimer();
+    signal = null;
+    signalFrameCache = null;
+    signalGraphModel = null;
+    signalGraphCache = null;
+    pinnedFocus = null;
+    activeOnly = false;
+    arrangeCache = null;
     moduleFileFilter = "";
     stimulatedTargetId = null;
     activeLayers = new Set(ALL_FILTER_LAYER_IDS);
@@ -24732,8 +27202,11 @@ window.MVPanels = {
       if (sceneApi.setRevisionDiff) sceneApi.setRevisionDiff(null, false);
       sceneApi.setPlaybackState(null, null);
       sceneApi.setVitalFlow("all", null, vitalFlowPlaying);
+      sceneApi.setLit(null);
+      sceneApi.setFocus(null);
     }
     syncShellModeUI();
+    syncFocusBar();
   }
   function normRoot(p) {
     return String(p || "").replace(/\/+$/, "");
@@ -24744,6 +27217,7 @@ window.MVPanels = {
     if (!payload.organismState && pendingStates.has(rootKey)) {
       payload.organismState = pendingStates.get(rootKey);
     }
+    loadActiveEntries();
     active = true;
     root.hidden = false;
     main.classList.add("organism-mode");
@@ -24761,11 +27235,13 @@ window.MVPanels = {
     renderControls();
     syncTimelineStructure();
     syncInspectorHeader();
+    syncFocusBar();
     renderInspector();
   }
   function hide() {
     active = false;
     pausePlayback();
+    stopSignalTimer();
     if (sceneApi) sceneApi.pause();
     root.hidden = true;
     main.classList.remove("organism-mode");
@@ -24789,6 +27265,7 @@ window.MVPanels = {
     }
   }
   window["setOrganismState"] = setState;
+  window["setOrganismContentSearch"] = setContentSearch;
   Object.assign(A, {
     organism: {
       beginSnapshot,

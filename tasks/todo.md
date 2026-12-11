@@ -1,3 +1,80 @@
+# Code Organism: systems, organs, message bus, Active set, signal propagation (2026-12-10)
+
+Goal from Boris (2026-12-10, `/goal`): a serious rework of the Organism view in X-Ray. Branch `feat/code-organism-systems-signals`.
+
+What he asked for, in his order, with the later additions of the same day:
+
+1. Mark elements as Active (one, then the ones linked to it), then "Show Active only".
+2. Too many elements, names merge: arrange them by static proximity, gRPC, process communication or events.
+3. Transport is wrong: modules that only use a transport, and type modules, are shown as Transport. NATS carries almost all
+   communication in `broker-fabric` and is not visible at all.
+4. See calls one after another: select an element and a channel kind, hide everything, light up only what it reaches next, step by step.
+5. Draw separate systems: transport, base types, logic, security, data, runtime, adapters, foundation, external I/O.
+6. Search hides everything that is not a result; it searches files everywhere and leaves the matches with their shells.
+7. More room between elements, between organs and inside them.
+8. An organ is a group of elements that stay together although its parts belong to different systems.
+
+Evidence before the change (`OrganismAnatomyAnalyzer.buildLiveWorkspace` on `broker-fabric`, 188 modules, 1542 files): the services
+`execgw`, `marketdata`, `recorder`, `orderrouter`, `strategy`, `portfolio`, `projections`, `signal` are classified Transport because
+they import NATS and gRPC; `packages/go/natsutil` and `packages/go/subjects` (the real bus plumbing) are Foundation; the protocol
+breakdown has no message bus, NATS traffic is counted as "IPC/Queue" on import edges.
+
+## Plan
+
+Core (Swift, `Packages/MarkViewCore`):
+
+- [x] `OrganismMessagingAnalyzer`: subjects (constants, helper functions, literals), the lines that publish, request and subscribe,
+      wildcard matching, deliveries file to file. `anatomy.messageBuses`; protocol `messageBus`; bus channels between modules.
+- [x] Systems: a module is Transport when communication is its purpose, not when it uses a protocol. New systems Security, Types &
+      Contracts, Adapters & External I/O beside Interface, Logic, Transport, Data, Foundation, Runtime.
+- [x] Organs: `anatomy.organGroups` groups modules of one component (a service, an app, a package family); the layout keeps a group
+      together whatever the systems of its parts, with more clearance between organs, modules and cells.
+- [x] Content search over the snapshot's files (bridge message `organismSearchContent`, result in the organism state).
+
+Page (`markview-organism-model.js`, `-scene.js`, `-view.js`, `organism.css`):
+
+- [x] One focus mechanism: a focus set (modules, files, functions) hides everything else and keeps the shells of what is left.
+      Active set, search and signal propagation all produce a focus set.
+- [x] Active: mark and unmark from the inspector and the keyboard, add linked elements, "Active only", clear; kept per window and root.
+- [x] Search: names and file contents; the organism keeps only the matches with their shells while a query is set.
+- [x] Signal: from the selected element, by channel kinds (calls, events, gRPC, HTTP, storage, imports), one hop per step, forward
+      and back, play; only the lit elements stay visible.
+- [x] Message bus drawn as a hub with its subjects; publishers and subscribers linked through it; inspector for a bus and a subject.
+- [x] Arrange by: organs (default), systems, static links, runtime calls, events. Labels: organ names first, module names decluttered.
+- [x] New systems and the bus protocol in palettes, filters and legend.
+
+Checks:
+
+- [x] Package tests for the analyzer (bus fixture, systems, organ groups, spacing), `code-organism-web-tests` for the page model,
+      hosted test of the page in a real web view, the analyzer on `broker-fabric` before and after, app probe screenshots.
+
+## Review (2026-12-10)
+
+What changed, on `broker-fabric` (188 modules, 1542 files) before and after:
+
+- Transport: the eight services that only use NATS/gRPC are Core Logic again; Transport is 9 modules that carry messages (`natsutil`,
+  `subjects`, `ipc`, `mcp`, the event buses). New systems: Security 1, Types & Contracts 6, Adapters & External I/O 7.
+- NATS: one bus hub, 132 subjects, 364 deliveries between 22 modules; a subject and the bus have inspectors; "Events" is a channel kind.
+- Organs: 37 named groups instead of 111 loose modules; the smallest gap between two modules is 4.4 units.
+- Analysis time 171 s to 11.7 s. A `sample` of the whole run showed `String.contains` on Swift strings in the hint, exchange, security
+  and messaging scans; they now compare bytes (`OrganismTextScan`, `memmem`). The first guess (per-channel regex rescans) changed nothing.
+- Page: one focus set with one banner ("Show everything"); Active set (kept per root in the window's page storage), search over names,
+  subjects and file text, signal steps downstream and upstream over chosen kinds, five arrangements, region outlines.
+
+Checks run: `swift test` (all suites, 0 failures, with `OrganismSystemsTests`), `code-organism-web-tests` (110 checks, 26 new for the
+focus module), `./tools/tests/run.sh --tier pure` (11 passed), hosted `EditorHostTests` organism tests in a real WebKit host (search
+isolates 1 of the fixture's modules, the text hit adds a second, Active only, linked, signal, five arrangements, the bridge message),
+`architecture-lint.sh` (0), SwiftLint ratchet (49 = baseline), editor type ratchet (602, unchanged), Debug build.
+Seen with my eyes: pictures of the real page with the `broker-fabric` state (organs, systems, search "JetStream", signal from
+`orderrouter` steps 1 and 2) taken in an invisible hosted window on a clone of the repository.
+
+Not done, and known:
+
+- Not driven by hand in the installed app: mouse picking of a bus hub, the keyboard keys (A, `[`, `]`, Esc), Play.
+- The search list counts every file hit; the banner counts the files it could place in the shown model (199 against 197 for "JetStream").
+- Labels of files still overlap around a dense module during a signal step.
+- An outside peer "NATS Server" is drawn beside the NATS hub: the hub is the traffic inside the repository, the peer is the server process.
+
 # Six PDF-based MarkView themes (2026-12-09)
 
 Feature `six-pdf-based-markview-themes` (GitHub #506), branch `feat/six-pdf-based-markview-themes`. Records checked: REQ-001..003,
