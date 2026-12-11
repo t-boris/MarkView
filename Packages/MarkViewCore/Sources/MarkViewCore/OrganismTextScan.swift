@@ -1,4 +1,4 @@
-import Foundation
+import func Darwin.memmem
 
 /// Plain substring tests over source text, for the analyzers that ask hundreds of questions of every file.
 /// `String.contains` compares characters one by one and took most of the time of an analysis; these compare bytes.

@@ -1,5 +1,3 @@
-import Foundation
-
 /// Groups modules into organs: the folders of one component (a service, an application, a package family).
 /// An organ keeps its modules together in space whatever system each of them belongs to.
 public enum OrganismOrganGrouping {
