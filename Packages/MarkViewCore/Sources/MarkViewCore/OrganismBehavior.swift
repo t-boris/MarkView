@@ -227,8 +227,9 @@ extension OrganismBehavior {
         mutating func read(_ doc: Document, _ index: Int, line: String, fn: OrganismFunction,
                            bindings: Set<String>, transaction: inout Transaction?) {
             let source = doc.address(index)
-            if line.contains(#/^\w+\.(?:exec|query|Exec|Query|QueryRow)\(/#),
-               let call = doc.lines[index].wholeMatch(of: #/\s*(\w+)\.(?:exec|query|Exec|Query|QueryRow)\(\s*["'`]([^"'`;]+);?["'`]\s*\);?\s*/#) {
+            if line.contains(#/\b\w+\.(?:exec|query|Exec|Query|QueryRow)\(/#),
+               let call = doc.lines[index].wholeMatch(of:
+                #/\s*(?:(?:(?:const|let|var)\s+\w+\s*=|\w+\s*:=)\s*(?:await\s+)?)?(\w+)\.(?:exec|query|Exec|Query|QueryRow)\(\s*["'`]([^"'`;]+);?["'`]\s*\);?\s*/#) {
                 sql(String(call.2), client: String(call.1), source: source, fn: fn, doc: doc, transaction: &transaction)
                 return
             }

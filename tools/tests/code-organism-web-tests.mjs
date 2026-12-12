@@ -37,6 +37,11 @@ vm.runInThisContext(
     { filename: 'markview-organism-scenario.js' }
 );
 
+vm.runInThisContext(
+    readFileSync(new URL('MarkView/Resources/Editor/js/markview-organism-simulation.js', root), 'utf8'),
+    { filename: 'markview-organism-simulation.js' }
+);
+
 const O = windowObj.MVOrganism;
 assert.ok(O, 'window.MVOrganism must be exported');
 
@@ -1721,5 +1726,121 @@ check(O.previewValue({ representation: '' }) === '""' && O.previewValue({ repres
     O.previewValue({ status: 'empty' }) === 'Empty result' && O.previewValue({}) === 'Unavailable' &&
     O.previewValue({ status: 'error' }) === 'Error' && O.previewValue({ redacted: true, representation: 'hidden' }) === 'Redacted' &&
     O.previewValue({ representation: 'a'.repeat(400) }).length < 220, 'Value previews preserve distinct unavailable, redacted, empty and error states');
+
+// Use the same syntax and site indexes as the shipping timeline. These tests
+// run without DOM or a native bridge and reject any attempt to contact a peer.
+function simulated(body, args = [], sites = {}, anatomy = {}, other = {}) {
+    const model = { ...scenarioModel, modules: [scenarioModule], functions: [scenarioFn, workerFn],
+        anatomy: { ...anatomy, sites: { ...sites, scenario: {
+            bodies: { [scenarioFn.id]: body, [workerFn.id]: other.body || [] },
+            arguments: { [scenarioFn.id]: args, [workerFn.id]: other.args || [] }
+        } } } };
+    const idx = O.indexModel(model);
+    return O.simulationPlan(model, idx, O.systemIndex(model, idx), { label: 'Run', fnId: scenarioFn.id });
+}
+function configure(path, n, mode, raw = 'null') {
+    return { ...path.fixture, choices: new Map(path.fixture.choices).set(path.controls[n].id, { mode, raw }) };
+}
+const tokenAt = (line, expression, kind = 'Operation', binding = undefined) => ({ kind, source: spot(line), expression, binding });
+const guarded = simulated(scenarioModel.anatomy.sites.scenario.bodies[scenarioFn.id], [{ name: 'ready', type: 'boolean' }]);
+const denied = guarded.run(guarded.defaults);
+check(denied.rows.at(-1).after[0].representation === '0' && !denied.controls.length &&
+    denied.rows[1].origin.startsWith('Derived'), 'A known input selects the supported branch without an assumption');
+const paused = guarded.run({ ...guarded.defaults, input: '{"ready":true}' });
+check(paused.rows.at(-1).kind === 'Gap' && paused.rows.filter(r => r.kind === 'Call').length === 2, 'Pause at unsupported dispatch');
+const suppliedResult = guarded.run(configure(paused, 0, 'Modeled result', 'false'));
+check(suppliedResult.rows.at(-1).after[0].representation === 'false' &&
+    suppliedResult.rows.at(-2).origin.includes('assumption'), 'Modeled dispatch result continues to the return');
+const opaquePlan = simulated([tokenAt(2, 'arg.private', 'Return')], [{ name: 'arg', type: 'Unknown' }]);
+check(opaquePlan.run(opaquePlan.defaults).errors.has('input') &&
+    opaquePlan.run({ ...opaquePlan.defaults, opaque: true, input: '{"arg":{"private":9}}' }).rows.at(-1).kind === 'Gap',
+    'Explicit opaque input cannot supply a field to the evaluator');
+const mixed = simulated([tokenAt(2, 'known', 'Transform', 'amount'), tokenAt(3, 'opaque.secret', 'Return')],
+    [{ name: 'known', type: 'int' }, { name: 'opaque', type: 'Context' }]);
+const mixedArgs = { ...mixed.defaults, input: '{"known":7,"opaque":{"secret":1}}' };
+const mixedPath = mixed.run({ ...mixedArgs, opaque: true });
+check(mixed.run(mixedArgs).errors.has('input') && mixedPath.rows[1].after[0].representation === '7' &&
+    mixedPath.rows.at(-1).kind === 'Gap', 'Explicit opacity is scoped to unknown parameters beside a typed argument');
+check(mixed.run({ ...mixedArgs, opaque: true, input: '{"known":false}' }).errors.get('input').includes('known'),
+    'Opting into an opaque context never bypasses known field validation');
+const arithmetic = simulated([tokenAt(2, 'units * 2', 'Transform', 'fee'), tokenAt(3, 'fee + 1', 'Return')],
+    [{ name: 'units', type: 'uint8' }]);
+check(arithmetic.run({ ...arithmetic.defaults, input: '{"units":4}' }).rows.at(-1).after[0].representation === '9' &&
+    arithmetic.run({ ...arithmetic.defaults, input: '{"units":-1}' }).errors.get('input').includes('units'),
+    'Typed scalar arguments propagate through supported assignments and arithmetic');
+
+const previousFetch = globalThis.fetch;
+let externalRequests = 0;
+globalThis.fetch = () => { externalRequests++; throw new Error('Unexpected network operation'); };
+try {
+    const get = (line, binding) => ({ source: spot(line), mechanism: 'HTTP', direction: 'outbound',
+        operation: 'GET', destination: 'https://example.invalid', binding });
+    const retryPlan = simulated([tokenAt(2, 'await fetch()', 'Operation', 'first'), tokenAt(3, '(!first.ok)', 'Decision'),
+        tokenAt(4, 'await fetch()', 'Operation', 'second'), tokenAt(5, 'second.status', 'Return'),
+        tokenAt(6, '', 'End'), tokenAt(7, 'first.status', 'Return')], [], { ports: [get(2, 'first'), get(4, 'second')] });
+    const ok = retryPlan.run(retryPlan.defaults);
+    const retry = retryPlan.run(configure(ok, 0, 'HTTP 500', '{}'));
+    check(ok.controls.length === 1 && retry.controls.length === 2 && retry.rows.at(-1).after[0].representation === '200',
+        'Only a source retry on the failing response reaches the second call');
+    const fail = retryPlan.run(configure(retry, 1, 'Timeout'));
+    check(fail.rows.at(-1).kind === 'Error' && fail.rows.at(-1).label.includes('Timeout') &&
+        fail.rows.filter(r => r.kind === 'Send').length === 2, 'The second attempt has independent choices');
+    check(retryPlan.run(configure(fail, 0, 'HTTP 200', '{}')).rows.length === ok.rows.length &&
+        retryPlan.run(configure(fail, 0, 'Network error')).rows.filter(r => r.kind === 'Send').length === 1 && !externalRequests,
+        'Replacing an earlier result removes the retry. Network failures end this path without any fetch');
+} finally { globalThis.fetch = previousFetch; }
+
+const database = { kind: 'Database', name: 'orders', client: 'shop', declarations: [], accesses: [2, 3, 4].map(line => ({
+    role: line === 4 ? 'Write' : 'Read', operation: line === 4 ? 'UPDATE' : 'SELECT', source: spot(line),
+    functionId: scenarioFn.id, key: line === 2 ? 'id=17' : 'id=42'
+})) };
+const lookup = simulated([tokenAt(2, 'await shop.query()', 'Operation', 'row'), tokenAt(3, '(row === null)', 'Decision'),
+    tokenAt(4, '0', 'Return'), tokenAt(5, '', 'End'), tokenAt(6, 'row.total', 'Return')], [],
+    { behavior: { resources: [{ ...database, accesses: database.accesses.slice(0, 1) }] } });
+const missingRow = lookup.run(configure(lookup.run(lookup.defaults), 0, 'Empty result'));
+const foundRow = lookup.run(configure(missingRow, 0, 'Row', '{"total":17}'));
+check(missingRow.rows.at(-1).after[0].representation === '0' && foundRow.rows.at(-1).after[0].representation === '17' &&
+    foundRow.controls.length === 1, 'An assigned row or empty SQL result selects its own continuation');
+const localPlan = simulated([tokenAt(2, 'shop.query()'), tokenAt(3, 'shop.query()'), tokenAt(4, 'shop.exec()'),
+    tokenAt(5, 'fs.writeFileSync()'), tokenAt(6, 'child_process.spawn()')], [], {
+    behavior: { resources: [database] },
+    ports: [{ mechanism: 'File', source: spot(5), operation: 'fs.writeFileSync', direction: 'outbound', destination: 'File' },
+        { mechanism: 'Process', source: spot(6), operation: 'spawn', direction: 'outbound', destination: 'fixture' }]
+});
+const emptyRead = localPlan.run(configure(localPlan.run(localPlan.defaults), 0, 'Empty result'));
+const rowRead = localPlan.run(configure(emptyRead, 1, 'Row', '{"total":0}'));
+check(rowRead.rows[1].after[0].status === 'empty' && rowRead.rows[2].after[0].representation === '{"total":0}' &&
+    rowRead.controls.length === 5, 'SQL reads of 17 and 42 have independent empty and zero-valued results');
+check(rowRead.rows.slice(3, 6).map(r => r.mechanism).join() === 'Database,File,Process' &&
+    rowRead.rows.slice(3, 6).every(r => r.origin.includes('assumption')), 'SQL updates, files and processes are modeled outcomes');
+check(localPlan.run(configure(rowRead, 3, 'Error')).rows.at(-1).mechanism === 'File', 'A failed file operation stops before launch');
+
+const simulationPublisher = { ...spot(2), role: 'publish', fileId: scenarioFile.id, functionId: scenarioFn.id,
+    code: { payload: '[]byte(order.ID)', projection: { type: 'types.Order', parameter: 'order', sentField: 'ID',
+        fields: [{ name: 'ID', type: 'string' }, { name: 'Cents', type: 'int64' }] } } };
+const registrations = [14, 15, 16].map((line, i) => ({ ...spot(line), fileId: scenarioFile.id, role: 'subscribe',
+    code: { handlerId: workerFn.id, callback: 'worker', queueGroup: i ? 'jobs' : undefined } }));
+const busFixture = { id: 'events', displayName: 'Events', subjects: [{ id: 'order', subject: 'order.created',
+    publishers: [simulationPublisher], subscribers: registrations }], deliveries: registrations.map(r => ({ subjectId: 'order',
+    sourceFileId: scenarioFile.id, sourceLine: 2, targetFileId: r.fileId, targetLine: r.line })) };
+const memoryResource = { kind: 'Memory', name: 'exposure', declarations: [spot(10)], accesses: [
+    { role: 'Write', source: spot(12), operation: 'exposure[id]++', key: 'id', functionId: workerFn.id }] };
+const deliveries = simulated([tokenAt(2, 'nc.Publish()')], [], { behavior: { resources: [memoryResource] } },
+    { messageBuses: [busFixture] }, { args: [{ name: 'msg', type: 'Msg' }], body: [
+        tokenAt(11, 'string(msg.Data)', 'Transform', 'id'), tokenAt(12, 'exposure[id]++')] });
+const noDelivery = deliveries.run(deliveries.defaults);
+const ordered = deliveries.run(configure(noDelivery, 0, 'Delivery order', '[3,1]'));
+const writes = ordered.rows.filter(r => r.kind === 'Write');
+check(!noDelivery.rows.some(r => r.kind === 'Receive') && ordered.rows.filter(r => r.kind === 'Receive')
+    .map(r => r.source.line).join() === '16,14', 'Order is explicit across an independent listener and one competing receiver');
+check(ordered.rows[1].after[0].representation === '0x34 0x32 · 2 bytes' && writes[0].before[0].representation === 'Missing' &&
+    writes[0].frame.exposure['42'] === 1 && writes[1].frame.exposure['42'] === 2 && !ordered.rows[0].frame.exposure,
+    'Wire bytes come from the ID and each write preserves all earlier frames');
+assert.deepStrictEqual(deliveries.run(ordered.fixture).rows, ordered.rows);
+check(deliveries.run(configure(ordered, 0, 'Delivery order', '[2,3]')).errors.size === 1 &&
+    deliveries.run(configure(ordered, 0, 'Delivery order', '[1,1]')).errors.size === 1,
+    'Do not duplicate a receiver or deliver to two members of one queue group');
+check(deliveries.run({ ...ordered.fixture, input: '{"order":{"ID":"42","Cents":"1500"}}' }).errors.get('input').includes('order.Cents'),
+    'A typed order identifies its invalid field');
 
 console.log(checks + ' code-organism web checks passed (100k LOC LOD: ' + lodMs.toFixed(2) + ' ms)');

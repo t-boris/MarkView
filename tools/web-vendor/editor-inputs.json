@@ -31,6 +31,7 @@
   "js/markview-organism-execution.js",
   "js/markview-organism-exchange.js",
   "js/markview-organism-scenario.js",
+  "js/markview-organism-simulation.js",
   "js/markview-organism-atlas.js",
   "js/markview-organism-scene.js",
   "js/markview-organism-view.js",

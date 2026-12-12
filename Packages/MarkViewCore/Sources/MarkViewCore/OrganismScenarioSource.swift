@@ -3,22 +3,31 @@ import Foundation
 /// A bounded index of control syntax. Sites with richer call, transport or state
 /// evidence are resolved by the same indexes used to draw the selected snapshot.
 public struct OrganismScenarioSource: Codable, Equatable, Sendable {
+    public struct Parameter: Codable, Equatable, Sendable {
+        public let name: String
+        public let type: String
+    }
+
     public struct Step: Codable, Equatable, Sendable {
         public let kind: String
         public let source: OrganismSourceLocation
         public var expression: String?
+        public var binding: String?
         public var target: String?
         public var candidates: [String]?
         public var dynamic: Bool?
         public var supportedExpression: Bool?
     }
 
+    // Keep positional argument order. Older snapshots can still be explored
+    // without claiming to know parameter types or assignment destinations.
+    public var arguments: [String: [Parameter]]?
     public var bodies: [String: [Step]] = [:]
     public var inline: [String: [Int: [Step]]] = [:]
 
     static func scan(_ documents: [OrganismSystemSites.Document], ports: [OrganismSystemSites.Port],
                      calls: OrganismMessageCodeIndex) -> Self {
-        var result = Self()
+        var result = Self(arguments: [:])
         let inline = Dictionary(grouping: ports.filter { $0.inlineHandler == true }, by: { $0.source.filePath })
         let supported = documents.filter { ["go", "javascript", "typescript", "swift"].contains($0.file.language) }
         let packages = Dictionary(grouping: supported.filter { $0.file.language == "go" }, by: { $0.file.moduleId })
@@ -30,13 +39,14 @@ public struct OrganismScenarioSource: Codable, Equatable, Sendable {
                 let start = fn.sourceLocation.line - 1
                 guard doc.code.indices.contains(start) else { continue }
                 let params = parameters(doc.code[start], language: doc.file.language)
+                result.arguments?[fn.id] = params
                 let body = read(doc, header: start, end: end) { expression, bindings in
                     let name = expression.split(separator: ".")
                     guard let base = name.first else { return ([], false) }
                     if name.count == 1 && bindings.contains(String(base)) { return ([], true) }
                     if doc.file.language == "go" {
                         if name.count == 2, bindings.contains(String(base)) {
-                            return (implementations(of: String(name[1]), named: params[String(base)], in: siblings), true)
+                            return (implementations(of: String(name[1]), named: params.first { $0.name == base }?.type, in: siblings), true)
                         }
                         let matches = calls.candidates(expression, fileId: fn.fileId, home: fn.moduleId)
                         return (matches, matches.count != 1 && name.count > 1)
@@ -58,14 +68,16 @@ public struct OrganismScenarioSource: Codable, Equatable, Sendable {
         return result
     }
 
-    private static func parameters(_ header: String, language: String) -> [String: String] {
+    private static func parameters(_ header: String, language: String) -> [Parameter] {
         // The Go method receiver, when present, precedes the actual parameter list.
         let parts = header.matches(of: #/\(([^()]*)\)/#)
-        guard let params = parts.dropFirst(header.contains(#/^\s*func\s*\(/#) ? 1 : 0).first else { return [:] }
-        var result: [String: String] = [:]
+        guard let params = parts.dropFirst(header.contains(#/^\s*func\s*\(/#) ? 1 : 0).first else { return [] }
+        var result: [Parameter] = []
         for part in params.1.split(separator: ",") {
             let pattern = language == "go" ? #/^\s*(\w+)\s+\*?([\w.]+)/# : #/^\s*(\w+)\s*:?\s*([\w.]*)/#
-            if let param = part.firstMatch(of: pattern) { result[String(param.1)] = String(param.2) }
+            if let param = part.firstMatch(of: pattern) {
+                result.append(Parameter(name: String(param.1), type: String(param.2)))
+            }
         }
         return result
     }
@@ -103,7 +115,7 @@ public struct OrganismScenarioSource: Codable, Equatable, Sendable {
         guard doc.code.indices.contains(header), end <= doc.code.count, header < end,
               let brace = doc.code[header].lastIndex(of: "{"),
               doc.code[header][doc.code[header].index(after: brace)...].allSatisfy(\.isWhitespace) else { return nil }
-        var bindings = Set(parameters(doc.code[header], language: doc.file.language).keys)
+        var bindings = Set(parameters(doc.code[header], language: doc.file.language).map(\.name))
         var steps: [Step] = []
         var unsupportedDepth = 0
         for index in (header + 1)..<end {
@@ -169,6 +181,7 @@ public struct OrganismScenarioSource: Codable, Equatable, Sendable {
         else if simple && isLocalValue || conversion || concrete { kind = "Transform" }
         else { kind = "Operation" }
         return Step(kind: kind, source: source, expression: String((rhs.isEmpty ? line : rhs).prefix(240)),
+                    binding: lhs?.trimmingCharacters(in: .whitespaces),
                     target: matches.count == 1 && !dynamic ? matches[0].id : nil,
                     candidates: matches.isEmpty || (!dynamic && matches.count == 1) ? nil : matches.map(\.id),
                     dynamic: dynamic ? true : nil, supportedExpression: returns ? simple || conversion : nil)

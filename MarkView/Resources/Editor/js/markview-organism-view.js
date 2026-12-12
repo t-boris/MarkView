@@ -2433,8 +2433,11 @@
                 seed.source = file?.sourceLocation;
                 seed.precision = file ? 'file' : seed.moduleId ? 'module' : 'none';
             }
-            scenario = M.sourceScenario(visibleModel, visibleIdx, index, seed,
-                visibleModel.snapshotId === snapshot ? example : null);
+            const plan = M.simulationPlan(visibleModel, visibleIdx, index, seed);
+            const fixture = visibleModel.snapshotId === snapshot && (scenarioRequest.fixture || example && plan?.defaults);
+            const simulation = plan && fixture && plan.run(fixture);
+            scenario = simulation && !simulation.errors.size ? simulation : M.sourceScenario(visibleModel, visibleIdx, index, seed);
+            scenario.plan = plan;
             const matching = !force && before && scenario.rows.filter(row =>
                 row.kind === before.kind && row.label === before.label && row.fnId === before.fnId &&
                 row.source?.filePath === before.source?.filePath);
@@ -2456,6 +2459,115 @@
     function scenarioNeighbor(delta) {
         const rows = scenarioRows(), index = rows.findIndex(row => row.id === scenarioStep);
         return rows[index + delta];
+    }
+
+    function editSimulation(plan) {
+        pauseScenario();
+        const active = scenario;
+        const saved = scenario.fixture || plan.defaults;
+        const choices = new Map(saved.choices);
+        const dialog = document.createElement('dialog');
+        dialog.className = 'organism-simulation';
+        dialog.setAttribute('aria-label', 'Simulate ' + plan.fn.name);
+        const panel = mkEl('div', 'organism-simulation-panel');
+        const outcomes = mkEl('div', 'organism-simulation-choices');
+        const summary = mkEl('span', 'arch-muted');
+        summary.setAttribute('role', 'status');
+        function field(title, name, text, rows) {
+            const label = document.createElement('label');
+            const area = document.createElement('textarea');
+            area.dataset.simulationField = name;
+            area.spellcheck = false;
+            area.rows = rows;
+            area.maxLength = 16384;
+            area.value = text;
+            label.append(mkEl('strong', '', title), area);
+            return { label, area };
+        }
+        const types = plan.inputs.map(arg => arg.name + ' · ' + arg.type).join(', ');
+        const input = field('Arguments' + (types ? ' · ' + types : ''), 'input', saved.input, 2);
+        const memory = field('Initial memory · named maps', 'memory', saved.memory, 1);
+        const opaque = document.createElement('input');
+        opaque.type = 'checkbox';
+        opaque.checked = saved.opaque;
+        opaque.dataset.simulationField = 'opaque';
+        const toggle = document.createElement('label');
+        toggle.className = 'organism-simulation-toggle';
+        const untyped = plan.unresolved.map(arg => arg.name).join(', ');
+        toggle.append(opaque, 'Opaque input' + (untyped ? ' for ' + untyped : '') + ' · do not propagate these fields');
+        const run = mkButton('Run simulation', () => {
+            const preview = refresh();
+            if (preview.errors.size || scenario !== active) return;
+            dialog.close();
+            scenarioRequest.fixture = preview.fixture;
+            scenarioRequest.snapshot = visibleModel.snapshotId;
+            scenarioRequest.example = null;
+            scenario = preview;
+            scenario.plan = plan;
+            collapsedCalls.clear();
+            scenarioStep = preview.initial;
+            renderScenario();
+            chooseScenarioRow(scenarioStep);
+        }, 'arch-btn organism-primary-btn');
+        run.dataset.simulationRun = '';
+        function refresh(editing = null) {
+            const fixture = { input: input.area.value, memory: memory.area.value, opaque: opaque.checked, choices };
+            const preview = plan.run(fixture);
+            input.area.setAttribute('aria-invalid', String(preview.errors.has('input')));
+            memory.area.setAttribute('aria-invalid', String(preview.errors.has('memory')));
+            // Keep the active text area and selection while updating dependent choices.
+            const keep = editing ? preview.controls.findIndex(item => item.id === editing.id) + 1 : 0;
+            while (outcomes.childElementCount > keep) outcomes.lastElementChild.remove();
+            if (keep) editing.area.setAttribute('aria-invalid', String(preview.errors.has(editing.id)));
+            for (const item of preview.controls.slice(keep)) {
+                const group = mkEl('div', 'organism-simulation-choice');
+                const title = document.createElement('label');
+                const select = document.createElement('select');
+                select.dataset.simulationChoice = item.label;
+                for (const mode of item.options) select.add(new Option(mode, mode, false, item.mode === mode));
+                title.append(mkEl('strong', '', item.label), select);
+                group.append(title, mkEl('span', 'arch-muted', M.siteKey(item.source)));
+                const response = field(item.hint || 'Result · JSON', 'response', item.raw, 1);
+                if (['Row', 'HTTP 200', 'HTTP 500', 'Success', 'Read value', 'Delivery order', 'Modeled result'].includes(item.mode)) {
+                    group.append(response.label);
+                    response.area.setAttribute('aria-invalid', String(preview.errors.has(item.id)));
+                }
+                const change = () => choices.set(item.id, { mode: select.value, raw: response.area.value });
+                select.addEventListener('change', () => {
+                    change();
+                    refresh();
+                    const next = outcomes.querySelectorAll('select')[preview.controls.indexOf(item)];
+                    next?.focus({ preventScroll: true });
+                });
+                response.area.addEventListener('input', () => {
+                    change();
+                    refresh({ id: item.id, area: response.area });
+                });
+                outcomes.append(group);
+            }
+            const last = preview.rows.at(-1);
+            summary.textContent = preview.errors.values().next().value ||
+                (preview.rows.length + ' steps · ' + (last?.outcome || last?.label));
+            summary.classList.toggle('organism-simulation-warning', !!preview.errors.size);
+            run.disabled = !!preview.errors.size;
+            return preview;
+        }
+        for (const element of [input.area, memory.area, opaque]) element.addEventListener('input', () => refresh());
+        const actions = mkEl('div', 'organism-action-row');
+        actions.append(mkButton('Cancel', () => dialog.close()), run);
+        panel.append(mkEl('h3', '', 'Simulate · ' + plan.fn.name),
+            mkEl('p', 'arch-muted', 'All entries are assumptions. JSON values stay in this view. No external operations run.'),
+            input.label);
+        if (plan.opaqueOnly || untyped) panel.append(toggle);
+        if (plan.memory.length) panel.append(memory.label, mkEl('span', 'arch-muted', plan.memory.join(', ')));
+        panel.append(mkEl('h4', '', 'Boundary and branch assumptions'), outcomes);
+        const footer = mkEl('div', 'organism-simulation-footer');
+        footer.append(summary, actions);
+        dialog.append(panel, footer);
+        dialog.addEventListener('close', () => dialog.remove(), { once: true });
+        scenarioPane.append(dialog);
+        refresh();
+        dialog.showModal();
     }
 
     function renderScenario() {
@@ -2485,13 +2597,17 @@
             scenarioPlay.textContent = 'Pause';
         });
         header.append(title, prev, scenarioPlay, next);
+        if (scenario.plan) header.append(control(scenario.fixture ? 'Edit simulation' : 'Simulate', 'simulate',
+            () => editSimulation(scenario.plan)));
+        if (scenario.fixture) header.append(control('Explore from source', 'explore', () => openScenario(scenarioRequest.start)));
         if (!scenarioRecord) header.append(control('Close', 'close', () => {
             scenarioRequest = null;
             resetScenario();
             renderInspector();
         }));
         const hint = mkEl('div', 'organism-scenario-hint',
-            'Rows follow display order. Branches show possible or observed causal links.');
+            scenario.fixture ? 'Simulation only · supplied assumptions and derived values. No external effects.' :
+                'Rows follow display order. Branches show possible or observed causal links.');
         const sheet = mkEl('div', 'organism-scenario-lanes');
         const columns = new Map();
         for (const row of scenarioRows()) {
@@ -2598,6 +2714,15 @@
             factRow('Mechanism', row.mechanism || row.kind));
         if (row.outcome) card.append(factRow('Outcome', row.outcome));
         if (row.state) card.append(factRow('State', row.state));
+        if (row.frame) {
+            const memory = mkEl('div', 'organism-simulation-memory');
+            memory.dataset.simulationMemory = '';
+            memory.append(factRow('Memory after step', M.previewValue({ representation: JSON.stringify(row.frame) })));
+            const next = scenario.rows[scenario.rows.indexOf(row) + 1];
+            if (next?.state && next.before?.length) memory.append(factRow('Before next write',
+                next.before[0].expression + ' · ' + M.previewValue(next.before[0])));
+            card.append(memory);
+        }
         if (row.gap) card.append(factRow('Observed interval', M.formatMs(row.gap.startOffsetMs) + ' → ' + M.formatMs(row.gap.endOffsetMs)));
         if (row.source) card.append(factButton(M.fact('Open source', row.source, row.precision || 'line',
             row.observed ? 'Observation' : 'Source code'), scenario.snapshot));

@@ -1399,6 +1399,20 @@ extension EditorHostTests {
             };
             const open = (kind, label) => Array.from(body.querySelectorAll('[data-system-site][data-mechanism="' + kind + '"]'))
                 .find(el => el.textContent.includes(label)).click();
+            const model = JSON.parse(commit).model;
+            const engine = window.MVOrganism;
+            const idx = engine.indexModel(model);
+            const index = engine.systemIndex(model, idx);
+            const simulate = name => {
+                const fnId = model.functions.find(fn => fn.name === name).id;
+                const plan = engine.simulationPlan(model, idx, index, {fnId, label: name});
+                return plan.run(plan.defaults).rows;
+            };
+            const effects = name => simulate(name).map(r => r.mechanism).filter(Boolean).join();
+            require(effects('refresh') === 'Database,Database,Cache,File', 'Two independent reads and modeled local writes');
+            require(effects('store') === 'Database,Database,Database', 'Modeled BEGIN, INSERT and COMMIT');
+            require(effects('refreshQuote') === 'CLI,Process,Stream', 'Modeled arguments, launch and stream');
+            require(effects('reload') === 'File', 'Modeled file read');
             for (const theme of ['light', 'dark']) {
                 document.documentElement.dataset.theme = theme;
                 window.MVArchitecture.organism.setTheme();
@@ -1443,6 +1457,47 @@ extension EditorHostTests {
                 require(active()?.textContent.includes('validatePayload') && !at('.organism-scenario-title').textContent.includes('Live local code'),
                     'Selected route rebound to commit');
                 selected().querySelector('[data-atlas-source$=":10"]').click();
+                control('close').click();
+
+                choose('exchange');
+                open('HTTP', 'In · POST /price');
+                body.querySelector('[data-explore-source]').click();
+                control('simulate').click();
+                const dialog = () => at('.organism-simulation[open]');
+                const args = () => dialog().querySelector('[data-simulation-field="input"]');
+                const edit = (el, value, action = 'input') => {
+                    el.value = value;
+                    el.dispatchEvent(new Event(action));
+                };
+                const outcome = label => dialog().querySelector('[data-simulation-choice*="' + label + '"]');
+                const run = () => dialog().querySelector('[data-simulation-run]');
+                edit(args(), '{"input":{"sku":1}}');
+                require(run().disabled && dialog().textContent.includes('input.sku'), 'Field-specific error');
+                edit(args(), '{"input":{"sku":"A"}}');
+                for (const test of ['validatePayload', 'authenticate', 'authorize']) edit(outcome(test), 'False', 'change');
+                const payloadField = () => outcome('quotes.example').closest('.organism-simulation-choice').querySelector('textarea');
+                const quoteField = payloadField();
+                edit(quoteField, '{"price":false}');
+                require(run().disabled && dialog().textContent.includes('Quote.price'), 'Invalid response field');
+                edit(quoteField, '{"price":19}');
+                require(payloadField() === quoteField && !run().disabled, 'Editing a response keeps the active field');
+                run().click();
+                require(!dialog() && row('Receive', 'HTTP 200') && !rows('Error').length, 'Modeled quote');
+                row('Boundary exit', 'Encode JSON').click();
+                require(selected().textContent.includes('"price":19'), 'Quote sent to caller');
+                control('simulate').click();
+                require(args().value.includes('"A"') && payloadField().value.includes('19'), 'Edit preserves earlier inputs');
+                edit(outcome('quotes.example'), 'Timeout', 'change');
+                run().click();
+                require(row('Error', 'Timeout') && rows('Send').length === 1 && !rows('Boundary exit').length &&
+                    !rows('Receive').length, 'Timeout drops the old continuation without a retry');
+                control('simulate').click();
+                edit(outcome('validatePayload'), 'True', 'change');
+                run().click();
+                row('Boundary exit', 'Send status').click();
+                require(!rows('Send').length && selected().textContent.includes('400'), 'Rejected input does not call pricing');
+                control('explore').click();
+                require(rows('Alternative').length && !rows('Error').length, 'Source exploration has no fixture outcomes');
                 control('close').click();
 
                 choose('protection');
@@ -1759,6 +1814,34 @@ extension EditorHostTests {
             require(body.textContent.includes('Derived receiver string'), 'Return to the same example');
             control('example').click();
             require(!body.textContent.includes('0x34'), 'Clear example');
+            control('example').click();
+            const step = name => timeline.querySelector('[data-scenario-control="' + name + '"]');
+            const write = () => timeline.querySelector('[data-operation="Write"]');
+            const frameText = () => body.querySelector('[data-simulation-memory]').textContent;
+            require(write() && write().textContent.includes('exposure'), 'Modeled ledger write');
+            write().click();
+            require(frameText().includes('"42":1') && body.textContent.includes('Missing → 1'), 'Default update');
+            step('previous').click();
+            require(frameText().includes('Missing') && !frameText().includes('"42":1'), 'Rewind restores missing counter');
+            step('next').click();
+            require(frameText().includes('"42":1'), 'Forward navigation has no duplicate effect');
+            step('simulate').click();
+            const field = name => view.querySelector('dialog[open] [data-simulation-field="' + name + '"]');
+            const run = () => view.querySelector('dialog[open] [data-simulation-run]');
+            field('memory').value = '{"exposure":{"42":5}}';
+            run().click();
+            write().click();
+            require(frameText().includes('"42":6'), 'Supplied memory');
+            step('simulate').click();
+            const delivery = view.querySelector('dialog[open] [data-simulation-choice*="orders.created"]');
+            delivery.value = 'No delivery';
+            delivery.dispatchEvent(new Event('change'));
+            run().click();
+            require(!write() && !timeline.querySelector('[data-operation="Receive"]'), 'Delivery disabled');
+            step('close').click();
+            overview();
+            outline().click();
+            route('orders.created').click();
             route('risk.approved').click();
             require(body.textContent.includes('No known subscriber') && body.textContent.includes('risk.approved'), 'Terminal route');
             overview();

@@ -17346,8 +17346,8 @@ window.MVPanels = {
       entry.listener?.subject
     ]);
   }
-  function sourceScenario(model, idx, index, start, example) {
-    const path = graph(example ? "Simulation" : "Explore from source", start.label, model);
+  function sourceScenario(model, idx, index, start) {
+    const path = graph("Explore from source", start.label, model);
     const sites = model.anatomy?.sites || {}, syntax = sites.scenario || {};
     const files = new Map(model.files.map((file) => [file.filePath, file]));
     const fnAt = (loc2) => (idx.functionsByFile.get(files.get(loc2?.filePath)?.id) || []).filter((fn) => fn.sourceLocation.line <= loc2.line && (fn.sourceLocation.endLine || fn.sourceLocation.line) >= loc2.line).sort((a, b) => b.sourceLocation.line - a.sourceLocation.line)[0];
@@ -17438,20 +17438,18 @@ window.MVPanels = {
           continue;
         }
         const fn = idx.functionsById.get(entry2.site?.code?.handlerId || entry2.receiverId);
-        const modeled = !!example && !!entry2.bus && routes.length === 1 && !!send.after?.some((item) => item.representation !== void 0);
         const receipt = append({
           kind: "Receive",
-          label: modeled ? "Modeled receive \xB7 " + entry2.label : "Possible receive \xB7 " + entry2.label,
+          label: "Possible receive \xB7 " + entry2.label,
           mechanism: entry2.mechanism,
           source: receiver,
           entryId: entry2.id,
           from: owner(source) || entry2.bus?.displayName,
           to: owner(receiver),
-          origin: modeled ? "Simulation input \xB7 assumed delivery" : sourceOrigin,
-          before: modeled ? [value("Derived from supplied ID", { type: "[]byte", representation: example.wire })] : [sourceValue({ expression: entry2.sender?.code?.payload || entry2.receive?.request })],
-          outcome: modeled ? "Delivery assumed by the example" : "Candidate route \xB7 " + (entry2.bus ? O.matchReason(entry2.subject, entry2.listener) : "matching mechanism and operation")
+          before: [sourceValue({ expression: entry2.sender?.code?.payload || entry2.receive?.request })],
+          outcome: "Candidate route \xB7 " + (entry2.bus ? O.matchReason(entry2.subject, entry2.listener) : "matching mechanism and operation")
         }, [send.id], next);
-        if (fn) enter(fn, [receipt.id], { ...next, modeledMessage: modeled, groups: [...ctx2.groups, receipt.id] });
+        if (fn) enter(fn, [receipt.id], { ...next, groups: [...ctx2.groups, receipt.id] });
         else if (entry2.receive?.inlineHandler && syntax.inline?.[receiver.filePath]?.[receiver.line]) {
           const tail = walk(syntax.inline[receiver.filePath][receiver.line], { index: 0 }, [receipt.id], next);
           if (tail.length) append({
@@ -17468,19 +17466,8 @@ window.MVPanels = {
       const projection = sender?.code?.projection;
       const destination = port?.destination || entry2.subject?.subject || "Unknown destination";
       const expression = port?.argument || sender?.code?.payload || port?.request;
-      const modeled = example && projection && O.supportsOrderExample(projection);
-      const forwarded = example && ctx2.modeledMessage && sender?.code?.sendsParameterData;
-      const before = modeled ? [value("Supplied input", {
-        expression: projection.parameter,
-        type: projection.type,
-        representation: example.input,
-        destination,
-        note: "Only ID contributes to the outgoing bytes. Cents is omitted."
-      })] : [sourceValue({ expression, type: projection?.type || port?.inputType, destination })];
-      const after = projection || forwarded ? [value(
-        modeled || forwarded ? "Derived from supplied ID" : sourceOrigin,
-        { expression, type: "[]byte", representation: modeled || forwarded ? example.wire : void 0, destination }
-      )] : [];
+      const before = [sourceValue({ expression, type: projection?.type || port?.inputType, destination })];
+      const after = projection ? [sourceValue({ expression, type: "[]byte", destination })] : [];
       const send = append({
         kind: entry2.mechanism === "Queue" ? "Enqueue" : "Send",
         label: entry2.label,
@@ -17490,7 +17477,7 @@ window.MVPanels = {
         to: destination,
         before,
         after,
-        outcome: modeled || forwarded ? "Modeled send" : "Possible send"
+        outcome: "Possible send"
       }, parents, ctx2);
       deliveries(source, routes, send, ctx2);
       return [send.id];
@@ -17569,27 +17556,7 @@ window.MVPanels = {
       const direct = ctx2.fn?.directCalls?.find((call) => key(call.source) === key(source) && call.functionId);
       const target = idx.functionsById.get(direct?.functionId || token.target);
       if (target) {
-        if (example && ctx2.modeledMessage && direct?.use === "stringFromData") {
-          const transform = append({
-            kind: "Transform",
-            label: "Message bytes \u2192 string",
-            source,
-            before: [value("Modeled receipt", { type: "[]byte", representation: example.wire })],
-            after: [value("Derived from received bytes", {
-              type: "string",
-              representation: example.decoded,
-              destination: fnName(target)
-            })]
-          }, parents, ctx2);
-          parents = [transform.id];
-        }
-        const tail = invoke(
-          direct?.expression || token.expression,
-          token,
-          parents,
-          { ...ctx2, modeledMessage: ctx2.modeledMessage && direct?.use === "forwardMessage" },
-          target
-        );
+        const tail = invoke(direct?.expression || token.expression, token, parents, ctx2, target);
         return token.kind === "Return" && tail.length ? finish(token, tail, ctx2) : tail;
       }
       if (token.dynamic || token.candidates?.length) {
@@ -17842,7 +17809,659 @@ window.MVPanels = {
     const text = raw === "" ? '""' : String(raw);
     return text.length > 180 ? text.slice(0, 180) + "\u2026 \xB7 " + text.length + " characters" : text;
   }
-  Object.assign(O, { entrySignature, sourceScenario, recordedScenario, previewValue });
+  Object.assign(O, { scenarioGraph: graph, addOccurrence: add, entrySignature, sourceScenario, recordedScenario, previewValue });
+})(window["MVOrganism"]);
+;
+(function(O) {
+  "use strict";
+  const supplied = "Simulation input \xB7 assumption";
+  const derived = "Derived from source and simulation inputs";
+  const unknown = /* @__PURE__ */ Symbol("unknown");
+  const key = (source) => O.siteKey(source);
+  const own = (obj, name) => obj != null && Object.prototype.hasOwnProperty.call(obj, name);
+  const object = (x) => x !== null && typeof x === "object" && !Array.isArray(x);
+  const show = (raw) => raw === unknown || raw === void 0 ? void 0 : JSON.stringify(raw);
+  function value(expression, raw, origin = derived, type = "", destination = "") {
+    return { expression, representation: show(raw), origin, type, destination };
+  }
+  function bytes(expression, data, destination) {
+    const preview = Array.from(data.slice(0, 32), (b) => "0x" + b.toString(16).padStart(2, "0")).join(" ");
+    const size = data.length + (data.length === 1 ? " byte" : " bytes");
+    return {
+      expression,
+      type: "[]byte \xB7 UTF-8",
+      origin: derived,
+      destination,
+      representation: (preview || "[]") + (data.length > 32 ? " \u2026" : "") + " \xB7 " + size
+    };
+  }
+  const scalar = /^(?:string|bool|boolean|number|u?int(?:8|16|32|64)?|float(?:32|64)|Int|String|Bool|Double)$/;
+  function schemaFor(type, source, sites) {
+    if (scalar.test(type)) return { type };
+    const matches = (sites.declarations || []).filter((d) => d.name === type?.split(".").pop() && (d.source.filePath === source.filePath || d.uses?.some((use) => key(use.source) === key(source))));
+    if (matches.length !== 1 || !matches[0].members.length) return null;
+    const fields = [];
+    for (const member of matches[0].members) {
+      const pair = member.role.match(/^(?:let |var |readonly )?(\w+)(?:\s*:\s*|\s+)(\w+)\s*[,;]?$/);
+      if (!pair || !scalar.test(pair[2])) return null;
+      fields.push({ name: pair[1], type: pair[2] });
+    }
+    return { type, fields };
+  }
+  function seed(schema) {
+    if (schema.fields) return Object.fromEntries(schema.fields.map((field) => [field.name, seed(field)]));
+    return /^string$/i.test(schema.type) ? "" : /^bool/i.test(schema.type) ? false : 0;
+  }
+  function validate(raw, schema, path) {
+    const type = schema.type;
+    if (schema.fields) {
+      if (!object(raw)) return path + " expects " + type;
+      for (const field of schema.fields) {
+        const error = validate(own(raw, field.name) ? raw[field.name] : void 0, field, path + "." + field.name);
+        if (error) return error;
+      }
+      const extra = Object.keys(raw).find((k) => !schema.fields.some((f) => f.name === k));
+      if (extra !== void 0) return path + "." + extra + " is not a field of " + type;
+      return "";
+    }
+    const integer = type.match(/^(u?)int(\d+)?$/i);
+    const bits = integer ? Number(integer[2] || 64) : 0;
+    const ok = integer ? Number.isSafeInteger(raw) && (integer[1] ? raw >= 0 && raw < 2 ** bits : raw >= -(2 ** (bits - 1)) && raw < 2 ** (bits - 1)) : /^string$/i.test(type) ? typeof raw === "string" : /^bool/i.test(type) ? typeof raw === "boolean" : Number.isFinite(raw);
+    return ok ? "" : path + " expects " + type + (integer ? " (safe integer)" : "");
+  }
+  function evaluate(text, env, depth = 0) {
+    if (!text || depth > 12) return unknown;
+    const expr = text.trim().replace(/;$/, "");
+    const inner = (part) => evaluate(part, env, depth + 1);
+    if (/^\([^()]*\)$/.test(expr)) return inner(expr.slice(1, -1));
+    const binary = expr.match(/^([\w.]+)\s*(===?|!==?|>=?|<=?|\+|-|\*)\s*(-?[\w.]+)$/);
+    if (binary) {
+      const a = inner(binary[1]), b = inner(binary[3]), op = binary[2];
+      if (a === unknown || b === unknown) return unknown;
+      if (op.startsWith("=") || op.startsWith("!")) {
+        if (a !== null && b !== null && (typeof a === "object" || typeof b === "object")) return unknown;
+        if (op.length === 2 && typeof a !== typeof b) return unknown;
+        return op.startsWith("!") ? a !== b : a === b;
+      }
+      if (!Number.isFinite(a) || !Number.isFinite(b)) return unknown;
+      if (op === ">") return a > b;
+      if (op === "<") return a < b;
+      if (op === ">=") return a >= b;
+      if (op === "<=") return a <= b;
+      const result = op === "+" ? a + b : op === "-" ? a - b : a * b;
+      return Number.isFinite(result) && Math.abs(result) <= Number.MAX_SAFE_INTEGER ? result : unknown;
+    }
+    if (expr.startsWith("!")) {
+      const raw2 = inner(expr.slice(1));
+      return typeof raw2 === "boolean" ? !raw2 : unknown;
+    }
+    if (/^-?\d+(?:\.\d+)?$/.test(expr) && Math.abs(Number(expr)) <= Number.MAX_SAFE_INTEGER) return Number(expr);
+    if (expr === "true" || expr === "false") return expr === "true";
+    if (expr === "null" || expr === "nil") return null;
+    const conversion = expr.match(/^string\(([\w.]+)\)$/);
+    if (conversion) {
+      const data = inner(conversion[1]);
+      return data instanceof Uint8Array ? new TextDecoder().decode(data) : unknown;
+    }
+    if (!/^\w+(?:\.\w+)*$/.test(expr)) return unknown;
+    const [name, ...parts] = expr.split(".");
+    let raw = env.has(name) ? env.get(name) : unknown;
+    for (const field of parts) raw = own(raw, field) ? raw[field] : unknown;
+    return raw;
+  }
+  function simulationPlan(model, idx, index, start) {
+    const sites = model.anatomy?.sites || {}, syntax = sites.scenario || {};
+    const entry = index.byId.get(start.entryId) || index.signatures.get(start.signature)?.length === 1 && index.signatures.get(start.signature)[0];
+    const loc = entry?.points?.[0]?.source || start.source;
+    const file = model.files.find((f) => f.filePath === loc?.filePath);
+    const enclosing = (idx.functionsByFile.get(file?.id) || []).filter((fn2) => fn2.sourceLocation.line <= loc?.line && (fn2.sourceLocation.endLine || fn2.sourceLocation.line) >= loc.line).sort((a, b) => b.sourceLocation.line - a.sourceLocation.line)[0];
+    const inline = (entry?.receive?.inlineHandler || entry?.boundary?.inline) && syntax.inline?.[loc.filePath]?.[loc.line];
+    const fn = entry?.fn || entry?.caller || entry?.boundary?.participant || idx.functionsById.get(entry?.sender?.functionId || entry?.handlerId || entry?.receiverId || entry?.access?.functionId || start.fnId) || enclosing || inline && { name: start.label, id: key(loc), sourceLocation: loc };
+    if (!fn) return null;
+    const ports = new Map((sites.ports || []).map((p) => [key(p.source), p]));
+    const modules = new Map(model.files.map((f) => [f.filePath, f.moduleId]));
+    const at = (source) => (index.bySite.get(key(source)) || []).map((p) => p.entry);
+    const tokens = inline || syntax.bodies?.[fn.id];
+    const args = syntax.arguments?.[fn.id] || [];
+    const inputs = [];
+    for (const arg of args) {
+      const schema = schemaFor(arg.type, fn.sourceLocation, sites);
+      if (schema) inputs.push({ ...schema, name: arg.name });
+    }
+    const input = Object.fromEntries(inputs.map((field) => [field.name, seed(field)]));
+    for (const token of tokens || []) {
+      const projection = at(token.source).find((e) => e.sender?.code?.projection)?.sender.code.projection;
+      if (!projection || !O.supportsOrderExample(projection)) continue;
+      const name = projection.parameter;
+      if (!own(input, name)) inputs.push({ name, type: projection.type, fields: projection.fields });
+      input[name] = { ...input[name], ID: "42", Cents: 1500 };
+    }
+    const unresolved = args.filter((arg) => !own(input, arg.name));
+    const opaqueOnly = !inputs.length && (args.length > 0 || !syntax.arguments?.[fn.id]);
+    const defaults = { input: JSON.stringify(input), memory: "{}", opaque: false, choices: /* @__PURE__ */ new Map() };
+    const memory = (sites.behavior?.resources || []).filter((r) => (r.kind === "Memory" || r.kind === "Cache") && r.declarations.length === 1);
+    const counts = /* @__PURE__ */ new Map();
+    for (const r of memory) counts.set(r.name, (counts.get(r.name) || 0) + 1);
+    const names = new Map(memory.map((r) => [key(r.declarations[0]), counts.get(r.name) > 1 ? r.name + " @ " + key(r.declarations[0]) : r.name]));
+    const memoryNames = new Set(names.values());
+    return { fn, defaults, inputs, unresolved, opaqueOnly, memory: [...names.values()], run };
+    function run(config) {
+      const path = O.scenarioGraph("Simulation", start.label, model);
+      path.fixture = config;
+      path.controls = [];
+      path.errors = /* @__PURE__ */ new Map();
+      const stop = /* @__PURE__ */ Symbol("stop");
+      function invalid(field, reason) {
+        path.errors.set(field, reason);
+        throw stop;
+      }
+      function parse(raw, field, label) {
+        if (raw.length > 16384) invalid(field, label + " exceeds 16,384 characters");
+        try {
+          const parsed = JSON.parse(raw);
+          const pending = [[parsed, 0]];
+          while (pending.length) {
+            const [node, depth] = pending.pop();
+            if (depth > 32 || typeof node === "number" && !Number.isFinite(node)) throw new RangeError();
+            if (node && typeof node === "object") for (const child of Object.values(node)) pending.push([child, depth + 1]);
+          }
+          return parsed;
+        } catch {
+          invalid(field, label + " expects JSON (finite numbers, up to 32 levels)");
+        }
+      }
+      let frame = {};
+      function emit(ctx, source, data, parents = ctx.parents) {
+        if (path.rows.length >= 400) throw stop;
+        const moduleId = modules.get(source.filePath);
+        const row = O.addOccurrence(path, {
+          source,
+          frame,
+          fnId: ctx.fn.id,
+          moduleId,
+          from: (index.homes.get(moduleId) || idx.modulesById.get(moduleId))?.name,
+          origin: derived,
+          ...data
+        }, parents, ctx);
+        ctx.parents = [row.id];
+        if (path.rows.length === 400) {
+          row.kind = "Gap";
+          row.outcome = row.label = "Simulation limit reached \xB7 output unknown";
+          throw stop;
+        }
+        return row;
+      }
+      function halt(ctx, token, label, kind = "Gap", extra = {}) {
+        emit(ctx, token.source, { kind, label, outcome: label, ...extra });
+        throw stop;
+      }
+      function choice(ctx, token, label, options, initial = "", hint = "") {
+        const id = JSON.stringify([...ctx.address, key(token.source), token.kind]);
+        const current = config.choices.get(id) || { mode: options[0], raw: initial };
+        path.controls.push({ id, label, options, hint, source: token.source, ...current });
+        if (!options.includes(current.mode)) invalid(id, "Choose a supported outcome");
+        return { ...current, id, read: () => parse(current.raw, id, label) };
+      }
+      function modeled(ctx, token, label) {
+        const answer = choice(ctx, token, label, ["Output unknown", "Modeled result"], "null");
+        if (answer.mode === "Output unknown") halt(ctx, token, label + " \xB7 output unknown");
+        const result = answer.read();
+        emit(ctx, token.source, {
+          kind: "Model",
+          label,
+          origin: supplied,
+          after: [value(token.binding || token.expression, result, supplied)],
+          outcome: "Unsupported operation \xB7 modeled result"
+        });
+        return result;
+      }
+      function publish(ctx, token, routes) {
+        const route = routes[0], sender = route.sender?.code;
+        const projection = sender?.projection, destination = route.subject?.subject || route.send?.destination;
+        const before = [], after = [];
+        let data = unknown;
+        if (projection) {
+          const input2 = ctx.env.get(projection.parameter), field = projection.sentField;
+          if (own(input2, field) && typeof input2[field] === "string") {
+            data = new TextEncoder().encode(input2[field]);
+            const ignored = projection.fields.filter((f) => f.name !== field).map((f) => f.name);
+            before.push({
+              ...value(projection.parameter, input2, ctx.inputOrigin, projection.type, destination),
+              note: "Only " + field + " contributes." + (ignored.length ? " Omitted \xB7 " + ignored.join(", ") : "")
+            });
+          }
+        } else if (sender?.sendsParameterData) {
+          data = evaluate(sender.payload, ctx.env);
+        }
+        if (!projection && typeof sender?.payload === "string") {
+          const field = sender.payload.match(/^\[\]byte\((\w+)\)$/)?.[1];
+          const raw = evaluate(field, ctx.env);
+          if (typeof raw === "string") data = new TextEncoder().encode(raw);
+        }
+        if (data instanceof Uint8Array) after.push(bytes(sender.payload, data, destination));
+        else after.push(value(sender?.payload || token.expression, unknown, derived, "", destination));
+        const candidates = routes.filter((r) => r.site || r.receive);
+        const label = route.label;
+        let order = [];
+        if (candidates.length) {
+          const hint = candidates.map((r, i) => i + 1 + " \xB7 " + (r.site?.code?.callback || r.receive?.handler || key(r.site || r.receive.source)) + (r.site?.code?.queueGroup ? " \xB7 group " + r.site.code.queueGroup : "")).join("\n");
+          const answer = choice(
+            ctx,
+            token,
+            "Deliver " + label,
+            ["Delivery order", "No delivery"],
+            candidates.length === 1 ? "[1]" : "[]",
+            hint + "\nEnter receiver numbers in order, e.g. [2,1]. At most one per competing group."
+          );
+          order = answer.mode === "No delivery" ? [] : answer.read();
+          const seen = /* @__PURE__ */ new Set();
+          if (!Array.isArray(order) || order.length > candidates.length) invalid(answer.id, "Expected an array of receiver numbers");
+          for (const n of order) {
+            const r = candidates[n - 1];
+            if (!Number.isInteger(n) || !r) invalid(answer.id, "Unknown receiver number");
+            const group = r.site?.code?.queueGroup || n;
+            if (seen.has(group)) invalid(answer.id, "Duplicate receiver or competing group");
+            seen.add(group);
+          }
+        }
+        const send = emit(ctx, token.source, {
+          kind: "Send",
+          label,
+          entryId: route.id,
+          mechanism: route.mechanism,
+          to: destination,
+          before,
+          after,
+          origin: supplied,
+          outcome: !candidates.length ? "Modeled publish \xB7 no known subscriber" : order.length ? "Modeled delivery order " + JSON.stringify(order) : "Assumed no delivery"
+        });
+        for (const [i, n] of order.entries()) {
+          const r = candidates[n - 1], site = r.site || r.receive.source;
+          const target = idx.functionsById.get(r.site?.code?.handlerId || r.receiverId);
+          const lane = send.id + "/" + n;
+          path.lanes.set(lane, "Delivery " + (i + 1) + " \xB7 " + (target?.name || r.label));
+          const branch = { ...ctx, parents: [send.id], lane, address: [...ctx.address, key(token.source), key(site)] };
+          const received = emit(branch, site, {
+            kind: "Receive",
+            label: "Modeled receive \xB7 " + r.label,
+            mechanism: route.mechanism,
+            entryId: r.id,
+            origin: supplied,
+            before: after,
+            outcome: "Assumed delivery " + (i + 1) + " of " + order.length
+          });
+          if (!target) {
+            emit(branch, site, { kind: "Gap", label: "Receiver body unresolved", outcome: "Output unknown" });
+            continue;
+          }
+          enter(target, branch, [r.site ? { Data: data } : data], received.id);
+        }
+        return unknown;
+      }
+      function request(ctx, token, port, transport) {
+        const label = port.operation + " " + (port.destination || "HTTP");
+        const reader = transport?.reply?.find((p) => p.operation === "Read response");
+        const responseType = reader?.response?.match(/:\s*(\w+)$/)?.[1];
+        const schema = responseType && schemaFor(responseType, reader.source, sites);
+        const answer = choice(
+          ctx,
+          token,
+          label,
+          ["HTTP 200", "Timeout", "Network error", "HTTP 500"],
+          JSON.stringify(schema ? seed(schema) : {}),
+          responseType || "Response body \xB7 JSON"
+        );
+        const raw = evaluate(port.argument, ctx.env);
+        const send = emit(ctx, token.source, {
+          kind: "Send",
+          label,
+          entryId: transport?.id,
+          mechanism: "HTTP",
+          to: port.destination,
+          outcome: "Modeled request",
+          before: [value(port.argument, raw, ctx.inputOrigin, port.inputType, port.destination)],
+          after: [value(
+            port.request,
+            port.request?.startsWith("JSON.stringify(") ? show(raw) : raw,
+            derived,
+            port.request ? "JSON" : "",
+            port.destination
+          )]
+        });
+        if (!answer.mode.startsWith("HTTP ")) {
+          const reason = answer.mode + " \xB7 request failed";
+          halt(ctx, token, reason, "Error", {
+            origin: supplied,
+            entryId: send.entryId,
+            mechanism: "HTTP",
+            after: [{ status: "error", representation: answer.mode, origin: supplied }]
+          });
+        }
+        const body = answer.read(), status = Number(answer.mode.slice(5));
+        if (schema && status === 200) {
+          const error = validate(body, schema, responseType);
+          if (error) invalid(answer.id, error);
+        }
+        const reply = { status, ok: status === 200, body };
+        emit(ctx, token.source, {
+          kind: "Receive",
+          label: answer.mode,
+          entryId: send.entryId,
+          mechanism: "HTTP",
+          origin: supplied,
+          outcome: "Modeled response from " + port.destination,
+          after: [value("Body", body, supplied, responseType || "JSON", token.binding)]
+        });
+        return reply;
+      }
+      function boundary(ctx, token, port, state2, transport) {
+        const source = token.source, mechanism = state2?.mechanism || port.mechanism;
+        const access = state2?.access;
+        const operation2 = access?.operation || port.operation;
+        const peer = state2?.label || port.destination;
+        const label = [operation2, peer, access?.key].filter(Boolean).join(" \xB7 ");
+        const read = access ? access.role === "Read" : port.direction === "inbound";
+        const database = mechanism === "Database";
+        const options = database && read ? ["Row", "Empty result", "Error"] : read ? ["Read value", "Error"] : ["Success", "Error"];
+        const answer = choice(ctx, token, label, options, database ? "{}" : read ? '""' : "null");
+        const meta = { mechanism, entryId: state2?.id || transport?.id, origin: supplied };
+        if (answer.mode === "Error") halt(
+          ctx,
+          token,
+          label + " \xB7 error",
+          "Error",
+          { ...meta, after: [{ status: "error", origin: supplied }] }
+        );
+        const empty = answer.mode === "Empty result";
+        const raw = empty ? null : answer.read();
+        if (database && read && !empty && !object(raw)) invalid(answer.id, "Row expects a JSON object");
+        const item = value(token.binding || operation2, raw, supplied, answer.mode);
+        emit(ctx, source, {
+          ...meta,
+          kind: read ? "Read" : mechanism === "Process" ? "Launch" : "Write",
+          label,
+          to: peer,
+          before: [value(token.expression, unknown)],
+          after: [empty ? { ...item, status: "empty" } : item],
+          outcome: "Modeled " + answer.mode.toLowerCase() + " \xB7 isolated fixture"
+        });
+        return raw;
+      }
+      function storage(ctx, token, entry2) {
+        const { resource, access } = entry2;
+        const name = resource.declarations.length === 1 ? names.get(key(resource.declarations[0])) : void 0;
+        const index2 = evaluate(access.key, ctx.env);
+        const op = access.operation;
+        if (name === void 0 || !["string", "number"].includes(typeof index2)) return modeled(ctx, token, op);
+        const map = own(frame, name) ? frame[name] : {};
+        const exists = own(map, index2);
+        const previous = exists ? map[index2] : void 0;
+        const address = name + "[" + show(index2) + "]";
+        const before = { ...value(address, previous), representation: exists ? show(previous) : "Missing" };
+        const meta = { label: op, mechanism: entry2.mechanism, entryId: entry2.id, before: [before] };
+        if (access.role === "Read") {
+          const result = op.endsWith(".has") ? exists : exists ? previous : unknown;
+          emit(ctx, token.source, { ...meta, kind: "Read", after: [value(address, result)], outcome: "Fixture state" });
+          return result;
+        }
+        let next = unknown;
+        if (entry2.mechanism === "Memory" && /\]\s*(?:\+\+|--)$/.test(op)) {
+          const initial = exists ? previous : 0;
+          if (Number.isSafeInteger(initial)) next = initial + (op.endsWith("++") ? 1 : -1);
+          if (!Number.isSafeInteger(next)) invalid("memory", address + " requires a safe integer counter");
+        } else if (op.endsWith(".set")) {
+          const arg = token.expression.match(/\.set\(\s*\w+\s*,\s*([\w.]+)\s*\)/)?.[1];
+          next = evaluate(arg, ctx.env);
+        }
+        if (next === unknown) return modeled(ctx, token, op);
+        frame = { ...frame, [name]: { ...map, [index2]: next } };
+        emit(ctx, token.source, {
+          ...meta,
+          kind: "Write",
+          after: [value(address, next)],
+          state: address + " \xB7 " + before.representation + " \u2192 " + show(next),
+          outcome: "Updated simulation memory"
+        });
+        return next;
+      }
+      function invoke(ctx, token, target, expression, mechanism = "Direct call") {
+        const call = expression.match(/^(?:await\s+)?[\w.]+\((.*)\)\s*;?$/);
+        const values = call?.[1] ? call[1].split(",").map((arg) => evaluate(arg, ctx.env)) : [];
+        const data = call?.[1]?.match(/^string\(([\w.]+)\)$/)?.[1];
+        const wire = data && evaluate(data, ctx.env);
+        if (wire instanceof Uint8Array) {
+          emit(ctx, token.source, {
+            kind: "Transform",
+            label: "Message bytes \u2192 string",
+            before: [bytes(data, wire, target.name)],
+            after: [value(call[1], values[0], derived, "string", target.name)]
+          });
+        }
+        const name = target.qualifiedName || target.name;
+        const row = emit(ctx, token.source, {
+          kind: "Call",
+          label: expression,
+          to: name,
+          mechanism,
+          before: values.map((raw, i) => value(syntax.arguments?.[target.id]?.[i]?.name, raw))
+        });
+        const result = enter(target, { ...ctx, address: [...ctx.address, key(token.source), target.id] }, values, row.id);
+        emit(
+          ctx,
+          token.source,
+          { kind: "Resume", label: "Return from " + name, after: [value(token.binding, result.output)] },
+          result.parents
+        );
+        return result.output;
+      }
+      function operation(ctx, token) {
+        const { source, expression } = token;
+        const entries = at(source);
+        const routes = entries.filter((e) => e.layer === "transport" && (e.sender && key(e.sender) === key(source) || e.mechanism === "Queue" && e.send && key(e.send.source) === key(source)));
+        if (routes.length) return publish(ctx, token, routes);
+        const port = ports.get(key(source));
+        const transport = entries.find((e) => e.layer === "transport" && e.send === port && port);
+        const state2 = entries.find((e) => e.access && key(e.access.source) === key(source) && e.mechanism !== "Cache") || entries.find((e) => e.access && key(e.access.source) === key(source));
+        if (state2 && ["Memory", "Cache"].includes(state2.mechanism) && !port) return storage(ctx, token, state2);
+        if (state2?.mechanism === "Database" || ["File", "CLI", "Stream", "Process"].includes(port?.mechanism)) {
+          return boundary(ctx, token, port, state2?.mechanism === "Cache" ? null : state2, transport);
+        }
+        if (port?.mechanism === "HTTP") {
+          if (port.direction === "outbound") return request(ctx, token, port, transport);
+          if (port.operation === "Read response") {
+            const response = ctx.env.get(port.binding);
+            if (!own(response, "body")) return modeled(ctx, token, "Read unbound HTTP response");
+            emit(ctx, source, {
+              kind: "Transform",
+              label: port.operation,
+              mechanism: "HTTP",
+              before: [value(port.binding, response.body, supplied, port.format)],
+              after: [value(token.binding, response.body, derived, port.response)]
+            });
+            return response.body;
+          }
+          if (port.direction === "response") {
+            const arg = expression?.match(/(?:json|send|sendStatus)\(([\w.]+)\)/)?.[1];
+            const raw = evaluate(arg, ctx.env);
+            emit(ctx, source, {
+              kind: "Boundary exit",
+              label: port.operation,
+              mechanism: "HTTP",
+              outcome: port.response,
+              after: [value(arg, raw, derived, port.response, "Request origin")]
+            });
+            ctx.finished = true;
+            return raw;
+          }
+        }
+        const tx = transactions.get(key(source));
+        if (tx) return boundary(ctx, token, tx, null, null);
+        const actions = index.paths.get(ctx.fn.id)?.actions?.filter((a) => key(a.source) === key(source)) || [];
+        const tasks = actions.filter((a) => a.kind === "Task");
+        if (tasks.length && tasks.every((task) => idx.functionsById.has(task.target))) {
+          const fork = emit(ctx, source, { kind: "Fork", label: "Promise.all" });
+          const done = [];
+          for (const [i, task] of tasks.entries()) {
+            const lane = fork.id + ":" + i;
+            path.lanes.set(lane, task.label);
+            const child = { ...ctx, lane, address: [...ctx.address, i] };
+            invoke(child, token, idx.functionsById.get(task.target), task.label + "()", "Deferred work");
+            done.push(...child.parents);
+          }
+          const wait = emit(ctx, source, { kind: "Wait", label: "await Promise.all" });
+          emit(ctx, source, { kind: "Join", label: "All tasks fulfilled" }, [wait.id, ...done]);
+          return unknown;
+        }
+        const enqueue = actions.find((a) => a.kind === "Enqueue" && idx.functionsById.has(a.target));
+        if (enqueue) {
+          const row = emit(ctx, source, { kind: "Enqueue", label: enqueue.label, mechanism: enqueue.basis });
+          const pending = { ...ctx, lane: row.id };
+          path.lanes.set(row.id, enqueue.label);
+          deferred.push(() => invoke(pending, token, idx.functionsById.get(enqueue.target), enqueue.label + "()", enqueue.basis));
+          return unknown;
+        }
+        const call = ctx.fn.directCalls?.find((c) => key(c.source) === key(source) && c.functionId);
+        const target = idx.functionsById.get(call?.functionId || token.target);
+        if (target) return invoke(ctx, token, target, call?.expression || expression);
+        if (expression === "return") return unknown;
+        const result = evaluate(expression, ctx.env);
+        if (result === unknown) return modeled(ctx, token, "Unsupported \xB7 " + (expression || "operation"));
+        if (token.kind !== "Return") emit(ctx, source, {
+          kind: "Transform",
+          label: expression,
+          after: [value(token.binding || expression, result)]
+        });
+        return result;
+      }
+      function walk(ctx, body) {
+        const stack = [];
+        let active = true;
+        for (const token of body) {
+          const { kind, source: source2, expression } = token;
+          if (kind === "End") {
+            active = stack.pop() ?? false;
+            continue;
+          }
+          if (kind === "Else") {
+            active = stack.at(-1) && !active;
+            continue;
+          }
+          if (kind === "Decision") {
+            stack.push(active);
+            if (!active) continue;
+            const raw = evaluate(expression, ctx.env);
+            const known = typeof raw === "boolean";
+            if (known) active = raw;
+            else {
+              const answer = choice(ctx, token, expression, ["Output unknown", "False", "True"]);
+              if (answer.mode === "Output unknown") halt(ctx, token, "Choose predicate \xB7 " + expression + " \xB7 output unknown");
+              active = answer.mode === "True";
+            }
+            const origin = known ? derived : supplied;
+            const gate = at(source2).find((e) => e.check);
+            emit(ctx, source2, {
+              kind: "Decision",
+              label: (active ? "True" : "False") + " \xB7 " + expression,
+              origin,
+              entryId: gate?.id,
+              mechanism: gate?.mechanism,
+              after: [value(expression, active, origin, "boolean")],
+              outcome: active ? "True branch" : "False branch"
+            });
+            continue;
+          }
+          if (!active) continue;
+          if (kind === "Limit") halt(ctx, token, "Analysis limit \xB7 output unknown");
+          if (kind === "Error") halt(ctx, token, "Throw \xB7 error exit", "Error");
+          const result = operation(ctx, token);
+          if (token.binding && !token.binding.includes(",")) ctx.env.set(token.binding, result);
+          if (ctx.finished) return result;
+          if (kind === "Return") {
+            emit(ctx, source2, {
+              kind,
+              label: "Return",
+              outcome: "Return to caller",
+              after: [value(expression, result)]
+            });
+            return result;
+          }
+        }
+        const source = ctx.fn.sourceLocation;
+        emit(ctx, { ...source, line: source.endLine || source.line }, {
+          kind: "Return",
+          label: "End of body",
+          outcome: ctx.groups.length ? "Return to caller" : "End of entry function"
+        });
+        return unknown;
+      }
+      function enter(target, parent, args2, group) {
+        const source = target.sourceLocation, env = /* @__PURE__ */ new Map();
+        const ctx = { ...parent, fn: target, groups: [...parent.groups, group], env, inputOrigin: derived };
+        if (ctx.groups.length > 8) halt(ctx, { source }, "Call depth limit \xB7 output unknown");
+        for (const [i, arg] of (syntax.arguments?.[target.id] || []).entries()) env.set(arg.name, i < args2.length ? args2[i] : unknown);
+        emit(ctx, source, { kind: "Entry", label: target.name, precision: "function" });
+        const body = syntax.bodies?.[target.id];
+        const output = body ? walk(ctx, body) : modeled(ctx, { source, kind: "Entry" }, "Unsupported body \xB7 " + target.name);
+        return { parents: ctx.parents, output };
+      }
+      const transactions = /* @__PURE__ */ new Map(), deferred = [];
+      for (const resource of sites.behavior?.resources || []) for (const access of resource.accesses) {
+        for (const tx of access.transaction || []) transactions.set(key(tx.source), {
+          operation: tx.role,
+          mechanism: "Database",
+          destination: resource.client,
+          direction: "outbound"
+        });
+      }
+      try {
+        if (opaqueOnly && !config.opaque) invalid("input", "Unknown parameter types. Choose opaque input to continue.");
+        const raw = opaqueOnly ? config.input : parse(config.input, "input", "Arguments");
+        const env = /* @__PURE__ */ new Map(), before = [];
+        if (opaqueOnly) {
+          before.push(value("Opaque input \xB7 no field propagation", raw, supplied));
+        } else {
+          if (!object(raw)) invalid("input", "Arguments expects a JSON object");
+          for (const field of inputs) {
+            const input2 = own(raw, field.name) ? raw[field.name] : void 0;
+            const error = validate(input2, field, "Arguments." + field.name);
+            if (error) invalid("input", error);
+            env.set(field.name, input2);
+            before.push(value(field.name, input2, supplied, field.type));
+          }
+          for (const name of Object.keys(raw)) {
+            if (env.has(name)) continue;
+            const arg = unresolved.find((arg2) => arg2.name === name);
+            if (!arg) invalid("input", "Unknown argument \xB7 " + name);
+            if (!config.opaque) invalid("input", name + " has an unknown type. Choose opaque input to include it.");
+            before.push(value(name + " \xB7 opaque, no field propagation", raw[name], supplied, arg.type));
+          }
+        }
+        frame = parse(config.memory, "memory", "Initial memory");
+        if (!object(frame)) invalid("memory", "Initial memory expects an object of named maps");
+        for (const [name, contents] of Object.entries(frame)) {
+          if (!memoryNames.has(name) || !object(contents)) invalid("memory", "Expected a known memory map \xB7 " + name);
+        }
+        const ctx = { fn, parents: [], address: [fn.id], env, inputOrigin: supplied, groups: [], lane: "main" };
+        before.push(value("Initial memory", frame, supplied));
+        emit(ctx, fn.sourceLocation, {
+          kind: "Entry",
+          label: fn.name,
+          origin: supplied,
+          precision: "function",
+          before,
+          outcome: opaqueOnly ? "Opaque \xB7 fields unavailable" : "Supplied arguments and initial memory"
+        });
+        if (tokens) walk(ctx, tokens);
+        else modeled(ctx, { source: fn.sourceLocation, kind: "Entry" }, "Unsupported body \xB7 " + fn.name);
+        while (deferred.length) deferred.shift()();
+      } catch (error) {
+        if (error !== stop) throw error;
+      }
+      path.initial = path.rows[0]?.id;
+      return path;
+    }
+  }
+  O.simulationPlan = simulationPlan;
 })(window["MVOrganism"]);
 ;
 (function(O) {
@@ -26076,13 +26695,11 @@ window.MVPanels = {
         seed.source = file?.sourceLocation;
         seed.precision = file ? "file" : seed.moduleId ? "module" : "none";
       }
-      scenario = M.sourceScenario(
-        visibleModel,
-        visibleIdx,
-        index,
-        seed,
-        visibleModel.snapshotId === snapshot ? example : null
-      );
+      const plan = M.simulationPlan(visibleModel, visibleIdx, index, seed);
+      const fixture = visibleModel.snapshotId === snapshot && (scenarioRequest.fixture || example && plan?.defaults);
+      const simulation = plan && fixture && plan.run(fixture);
+      scenario = simulation && !simulation.errors.size ? simulation : M.sourceScenario(visibleModel, visibleIdx, index, seed);
+      scenario.plan = plan;
       const matching = !force && before && scenario.rows.filter((row) => row.kind === before.kind && row.label === before.label && row.fnId === before.fnId && row.source?.filePath === before.source?.filePath);
       scenarioStep = matching?.length === 1 ? matching[0].id : scenario.initial;
     }
@@ -26099,6 +26716,114 @@ window.MVPanels = {
   function scenarioNeighbor(delta) {
     const rows = scenarioRows(), index = rows.findIndex((row) => row.id === scenarioStep);
     return rows[index + delta];
+  }
+  function editSimulation(plan) {
+    pauseScenario();
+    const active2 = scenario;
+    const saved = scenario.fixture || plan.defaults;
+    const choices = new Map(saved.choices);
+    const dialog = document.createElement("dialog");
+    dialog.className = "organism-simulation";
+    dialog.setAttribute("aria-label", "Simulate " + plan.fn.name);
+    const panel = mkEl("div", "organism-simulation-panel");
+    const outcomes = mkEl("div", "organism-simulation-choices");
+    const summary = mkEl("span", "arch-muted");
+    summary.setAttribute("role", "status");
+    function field(title, name, text, rows) {
+      const label = document.createElement("label");
+      const area = document.createElement("textarea");
+      area.dataset.simulationField = name;
+      area.spellcheck = false;
+      area.rows = rows;
+      area.maxLength = 16384;
+      area.value = text;
+      label.append(mkEl("strong", "", title), area);
+      return { label, area };
+    }
+    const types = plan.inputs.map((arg) => arg.name + " \xB7 " + arg.type).join(", ");
+    const input = field("Arguments" + (types ? " \xB7 " + types : ""), "input", saved.input, 2);
+    const memory = field("Initial memory \xB7 named maps", "memory", saved.memory, 1);
+    const opaque = document.createElement("input");
+    opaque.type = "checkbox";
+    opaque.checked = saved.opaque;
+    opaque.dataset.simulationField = "opaque";
+    const toggle = document.createElement("label");
+    toggle.className = "organism-simulation-toggle";
+    const untyped = plan.unresolved.map((arg) => arg.name).join(", ");
+    toggle.append(opaque, "Opaque input" + (untyped ? " for " + untyped : "") + " \xB7 do not propagate these fields");
+    const run = mkButton("Run simulation", () => {
+      const preview = refresh();
+      if (preview.errors.size || scenario !== active2) return;
+      dialog.close();
+      scenarioRequest.fixture = preview.fixture;
+      scenarioRequest.snapshot = visibleModel.snapshotId;
+      scenarioRequest.example = null;
+      scenario = preview;
+      scenario.plan = plan;
+      collapsedCalls.clear();
+      scenarioStep = preview.initial;
+      renderScenario();
+      chooseScenarioRow(scenarioStep);
+    }, "arch-btn organism-primary-btn");
+    run.dataset.simulationRun = "";
+    function refresh(editing = null) {
+      const fixture = { input: input.area.value, memory: memory.area.value, opaque: opaque.checked, choices };
+      const preview = plan.run(fixture);
+      input.area.setAttribute("aria-invalid", String(preview.errors.has("input")));
+      memory.area.setAttribute("aria-invalid", String(preview.errors.has("memory")));
+      const keep = editing ? preview.controls.findIndex((item) => item.id === editing.id) + 1 : 0;
+      while (outcomes.childElementCount > keep) outcomes.lastElementChild.remove();
+      if (keep) editing.area.setAttribute("aria-invalid", String(preview.errors.has(editing.id)));
+      for (const item of preview.controls.slice(keep)) {
+        const group = mkEl("div", "organism-simulation-choice");
+        const title = document.createElement("label");
+        const select = document.createElement("select");
+        select.dataset.simulationChoice = item.label;
+        for (const mode of item.options) select.add(new Option(mode, mode, false, item.mode === mode));
+        title.append(mkEl("strong", "", item.label), select);
+        group.append(title, mkEl("span", "arch-muted", M.siteKey(item.source)));
+        const response = field(item.hint || "Result \xB7 JSON", "response", item.raw, 1);
+        if (["Row", "HTTP 200", "HTTP 500", "Success", "Read value", "Delivery order", "Modeled result"].includes(item.mode)) {
+          group.append(response.label);
+          response.area.setAttribute("aria-invalid", String(preview.errors.has(item.id)));
+        }
+        const change = () => choices.set(item.id, { mode: select.value, raw: response.area.value });
+        select.addEventListener("change", () => {
+          change();
+          refresh();
+          const next = outcomes.querySelectorAll("select")[preview.controls.indexOf(item)];
+          next?.focus({ preventScroll: true });
+        });
+        response.area.addEventListener("input", () => {
+          change();
+          refresh({ id: item.id, area: response.area });
+        });
+        outcomes.append(group);
+      }
+      const last = preview.rows.at(-1);
+      summary.textContent = preview.errors.values().next().value || preview.rows.length + " steps \xB7 " + (last?.outcome || last?.label);
+      summary.classList.toggle("organism-simulation-warning", !!preview.errors.size);
+      run.disabled = !!preview.errors.size;
+      return preview;
+    }
+    for (const element of [input.area, memory.area, opaque]) element.addEventListener("input", () => refresh());
+    const actions = mkEl("div", "organism-action-row");
+    actions.append(mkButton("Cancel", () => dialog.close()), run);
+    panel.append(
+      mkEl("h3", "", "Simulate \xB7 " + plan.fn.name),
+      mkEl("p", "arch-muted", "All entries are assumptions. JSON values stay in this view. No external operations run."),
+      input.label
+    );
+    if (plan.opaqueOnly || untyped) panel.append(toggle);
+    if (plan.memory.length) panel.append(memory.label, mkEl("span", "arch-muted", plan.memory.join(", ")));
+    panel.append(mkEl("h4", "", "Boundary and branch assumptions"), outcomes);
+    const footer = mkEl("div", "organism-simulation-footer");
+    footer.append(summary, actions);
+    dialog.append(panel, footer);
+    dialog.addEventListener("close", () => dialog.remove(), { once: true });
+    scenarioPane.append(dialog);
+    refresh();
+    dialog.showModal();
   }
   function renderScenario() {
     scenarioPane.replaceChildren();
@@ -26135,6 +26860,12 @@ window.MVPanels = {
       scenarioPlay.textContent = "Pause";
     });
     header.append(title, prev, scenarioPlay, next);
+    if (scenario.plan) header.append(control(
+      scenario.fixture ? "Edit simulation" : "Simulate",
+      "simulate",
+      () => editSimulation(scenario.plan)
+    ));
+    if (scenario.fixture) header.append(control("Explore from source", "explore", () => openScenario(scenarioRequest.start)));
     if (!scenarioRecord) header.append(control("Close", "close", () => {
       scenarioRequest = null;
       resetScenario();
@@ -26143,7 +26874,7 @@ window.MVPanels = {
     const hint = mkEl(
       "div",
       "organism-scenario-hint",
-      "Rows follow display order. Branches show possible or observed causal links."
+      scenario.fixture ? "Simulation only \xB7 supplied assumptions and derived values. No external effects." : "Rows follow display order. Branches show possible or observed causal links."
     );
     const sheet = mkEl("div", "organism-scenario-lanes");
     const columns = /* @__PURE__ */ new Map();
@@ -26241,6 +26972,17 @@ window.MVPanels = {
     );
     if (row.outcome) card.append(factRow("Outcome", row.outcome));
     if (row.state) card.append(factRow("State", row.state));
+    if (row.frame) {
+      const memory = mkEl("div", "organism-simulation-memory");
+      memory.dataset.simulationMemory = "";
+      memory.append(factRow("Memory after step", M.previewValue({ representation: JSON.stringify(row.frame) })));
+      const next = scenario.rows[scenario.rows.indexOf(row) + 1];
+      if (next?.state && next.before?.length) memory.append(factRow(
+        "Before next write",
+        next.before[0].expression + " \xB7 " + M.previewValue(next.before[0])
+      ));
+      card.append(memory);
+    }
     if (row.gap) card.append(factRow("Observed interval", M.formatMs(row.gap.startOffsetMs) + " \u2192 " + M.formatMs(row.gap.endOffsetMs)));
     if (row.source) card.append(factButton(M.fact(
       "Open source",

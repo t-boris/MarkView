@@ -40,8 +40,8 @@
             entry.points?.[0]?.source?.filePath, entry.site?.code?.callback, entry.listener?.subject]);
     }
 
-    function sourceScenario(model, idx, index, start, example) {
-        const path = graph(example ? 'Simulation' : 'Explore from source', start.label, model);
+    function sourceScenario(model, idx, index, start) {
+        const path = graph('Explore from source', start.label, model);
         const sites = model.anatomy?.sites || {}, syntax = sites.scenario || {};
         const files = new Map(model.files.map(file => [file.filePath, file]));
         const fnAt = loc => (idx.functionsByFile.get(files.get(loc?.filePath)?.id) || [])
@@ -119,16 +119,12 @@
                     continue;
                 }
                 const fn = idx.functionsById.get(entry.site?.code?.handlerId || entry.receiverId);
-                const modeled = !!example && !!entry.bus && routes.length === 1 &&
-                    !!send.after?.some(item => item.representation !== undefined);
-                const receipt = append({ kind: 'Receive', label: modeled ? 'Modeled receive · ' + entry.label : 'Possible receive · ' + entry.label,
+                const receipt = append({ kind: 'Receive', label: 'Possible receive · ' + entry.label,
                     mechanism: entry.mechanism, source: receiver, entryId: entry.id, from: owner(source) || entry.bus?.displayName, to: owner(receiver),
-                    origin: modeled ? 'Simulation input · assumed delivery' : sourceOrigin,
-                    before: modeled ? [value('Derived from supplied ID', { type: '[]byte', representation: example.wire })] :
-                        [sourceValue({ expression: entry.sender?.code?.payload || entry.receive?.request })],
-                    outcome: modeled ? 'Delivery assumed by the example' : 'Candidate route · ' +
+                    before: [sourceValue({ expression: entry.sender?.code?.payload || entry.receive?.request })],
+                    outcome: 'Candidate route · ' +
                         (entry.bus ? O.matchReason(entry.subject, entry.listener) : 'matching mechanism and operation') }, [send.id], next);
-                if (fn) enter(fn, [receipt.id], { ...next, modeledMessage: modeled, groups: [...ctx.groups, receipt.id] });
+                if (fn) enter(fn, [receipt.id], { ...next, groups: [...ctx.groups, receipt.id] });
                 else if (entry.receive?.inlineHandler && syntax.inline?.[receiver.filePath]?.[receiver.line]) {
                     const tail = walk(syntax.inline[receiver.filePath][receiver.line], { index: 0 }, [receipt.id], next);
                     if (tail.length) append({ kind: 'Return', label: 'End of inline handler', source: receiver,
@@ -142,16 +138,11 @@
             const projection = sender?.code?.projection;
             const destination = port?.destination || entry.subject?.subject || 'Unknown destination';
             const expression = port?.argument || sender?.code?.payload || port?.request;
-            const modeled = example && projection && O.supportsOrderExample(projection);
-            const forwarded = example && ctx.modeledMessage && sender?.code?.sendsParameterData;
-            const before = modeled ? [value('Supplied input', { expression: projection.parameter, type: projection.type,
-                representation: example.input, destination, note: 'Only ID contributes to the outgoing bytes. Cents is omitted.' })] :
-                [sourceValue({ expression, type: projection?.type || port?.inputType, destination })];
-            const after = projection || forwarded ? [value(modeled || forwarded ? 'Derived from supplied ID' : sourceOrigin,
-                { expression, type: '[]byte', representation: modeled || forwarded ? example.wire : undefined, destination })] : [];
+            const before = [sourceValue({ expression, type: projection?.type || port?.inputType, destination })];
+            const after = projection ? [sourceValue({ expression, type: '[]byte', destination })] : [];
             const send = append({ kind: entry.mechanism === 'Queue' ? 'Enqueue' : 'Send', label: entry.label, source,
                 entryId: entry.id, mechanism: entry.mechanism, to: destination, before, after,
-                outcome: modeled || forwarded ? 'Modeled send' : 'Possible send' }, parents, ctx);
+                outcome: 'Possible send' }, parents, ctx);
             deliveries(source, routes, send, ctx);
             return [send.id];
         }
@@ -211,15 +202,7 @@
             const direct = ctx.fn?.directCalls?.find(call => key(call.source) === key(source) && call.functionId);
             const target = idx.functionsById.get(direct?.functionId || token.target);
             if (target) {
-                if (example && ctx.modeledMessage && direct?.use === 'stringFromData') {
-                    const transform = append({ kind: 'Transform', label: 'Message bytes → string', source,
-                        before: [value('Modeled receipt', { type: '[]byte', representation: example.wire })],
-                        after: [value('Derived from received bytes', { type: 'string', representation: example.decoded,
-                            destination: fnName(target) })] }, parents, ctx);
-                    parents = [transform.id];
-                }
-                const tail = invoke(direct?.expression || token.expression, token, parents,
-                    { ...ctx, modeledMessage: ctx.modeledMessage && direct?.use === 'forwardMessage' }, target);
+                const tail = invoke(direct?.expression || token.expression, token, parents, ctx, target);
                 return token.kind === 'Return' && tail.length ? finish(token, tail, ctx) : tail;
             }
             if (token.dynamic || token.candidates?.length) {
@@ -421,5 +404,5 @@
         return text.length > 180 ? text.slice(0, 180) + '… · ' + text.length + ' characters' : text;
     }
 
-    Object.assign(O, { entrySignature, sourceScenario, recordedScenario, previewValue });
+    Object.assign(O, { scenarioGraph: graph, addOccurrence: add, entrySignature, sourceScenario, recordedScenario, previewValue });
 })(window["MVOrganism"]);

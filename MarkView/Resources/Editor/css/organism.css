@@ -2659,3 +2659,59 @@ button.organism-evidence-action:is(:hover, :focus-visible) {
     border: 1px solid var(--border-color);
     border-radius: 6px;
 }
+
+.organism-simulation {
+    width: min(520px, 88vw);
+    max-height: 84vh;
+    padding: 0;
+    color: var(--text-primary);
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: 10px;
+    font-size: 13px;
+}
+.organism-simulation[open] {
+    display: flex;
+    flex-direction: column;
+}
+.organism-simulation::backdrop { background: rgb(0 0 0 / 35%); }
+.organism-simulation-panel, .organism-simulation-footer,
+.organism-simulation-choices, .organism-simulation-choice,
+.organism-simulation label {
+    display: grid;
+    gap: 8px;
+    overflow-wrap: anywhere;
+    min-width: 0;
+}
+.organism-simulation-panel, .organism-simulation-footer { padding: 16px; }
+.organism-simulation-panel { overflow: auto; }
+.organism-simulation-panel :is(h3, h4, p) { margin: 0; }
+.organism-simulation h4 { margin-top: 8px; }
+.organism-simulation-footer, .organism-simulation-choice {
+    border-top: 1px solid var(--border-color);
+    padding-top: 10px;
+}
+.organism-simulation-footer .organism-action-row { justify-content: flex-end; }
+.organism-simulation label strong { white-space: pre-line; }
+.organism-simulation-choice > label:first-child, .organism-simulation .organism-simulation-toggle {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+}
+.organism-simulation :is(textarea, select) {
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    border: 1px solid var(--border-color);
+    border-radius: 5px;
+    padding: 6px;
+}
+.organism-simulation textarea {
+    box-sizing: border-box;
+    width: 100%;
+    resize: vertical;
+    font: 12px/1.5 ui-monospace, monospace;
+}
+.organism-simulation [aria-invalid="true"] { border-color: var(--error-color, #ce5949); }
+.organism-simulation-warning { color: var(--text-primary); font-weight: 600; }
+.organism-simulation-memory { overflow-wrap: anywhere; }

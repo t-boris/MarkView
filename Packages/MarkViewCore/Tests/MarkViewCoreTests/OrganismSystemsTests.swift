@@ -38,6 +38,22 @@ final class OrganismSystemsTests: XCTestCase {
         return try build().model
     }
 
+    func testSimulationBindingsRetainParameterOrderAndResponseDestinations() throws {
+        let orders = try build().model
+        let submit = try XCTUnwrap(orders.functions.first { $0.name == "submit" })
+        let params = try XCTUnwrap(orders.anatomy?.sites?.scenario?.arguments?[submit.id])
+        XCTAssertEqual(params.map(\.name), ["nc", "order"])
+        XCTAssertEqual(params.map(\.type), ["Publisher", "types.Order"])
+        let model = try execution()
+        let source = try XCTUnwrap(model.anatomy?.sites?.scenario)
+        let price = try XCTUnwrap(model.functions.first { $0.name == "price" })
+        XCTAssertEqual(source.arguments?[price.id]?.first?.type, "QuoteRequest")
+        let steps = try XCTUnwrap(source.bodies[price.id])
+        XCTAssertEqual(steps.compactMap(\.binding), ["response", "quote"])
+        XCTAssertFalse(steps.contains { $0.expression?.contains("quotes.example") == true })
+        XCTAssertEqual(try JSONDecoder().decode(OrganismScenarioSource.self, from: JSONEncoder().encode(source)), source)
+    }
+
     func testScenarioSourcePreservesBranchRangesAndConservativeDispatchCandidates() throws {
         let model = try execution()
         let source = try XCTUnwrap(model.anatomy?.sites?.scenario)
@@ -188,6 +204,26 @@ final class OrganismSystemsTests: XCTestCase {
         XCTAssertEqual(path.first { $0.kind == "Resume" }?.source.line, 5)
         XCTAssertEqual(path.first { $0.label == "reject" }?.condition, "Otherwise")
         XCTAssertEqual(path.first { $0.kind == "Enqueue" }?.target, model.functions.first { $0.name == "notify" }?.id)
+    }
+
+    func testSimulationRetainsTheBindingOfAnAssignedQuery() throws {
+        files = ["lookup.ts": """
+            async function lookup() {
+                const row = await shop.query("SELECT total FROM sales.orders WHERE order_id = 42")
+                if (row === null) {
+                    return 0
+                }
+                return row.total
+            }
+            """]
+        let model = try build().model
+        let fn = try XCTUnwrap(model.functions.first { $0.name == "lookup" })
+        let sites = try XCTUnwrap(model.anatomy?.sites)
+        let query = try XCTUnwrap(sites.behavior?.resources.first?.accesses.first)
+        XCTAssertEqual(query.key, "order_id=42")
+        let read = try XCTUnwrap(sites.scenario?.bodies[fn.id]?.first)
+        XCTAssertEqual(read.source, query.source)
+        XCTAssertEqual(read.binding, "row")
     }
 
     func testSharedTableAndLocalBindings() throws {
