@@ -1,3 +1,36 @@
+# Code Organism Atlas · controlled simulation (2026-12-12)
+
+99920a31 (7.50.0) on `feat/code-organism-atlas` implements REQ-019 and
+the remaining rewind criterion of REQ-017. Both records are implemented.
+DEC-004 stays accepted. The recording decisions and resolved findings
+are unchanged. No open Atlas issue or linked REQ-019 issue was found.
+
+- [x] Carry ordered parameters, assignments and assigned SQL reads in the snapshot.
+- [x] Model boundaries and ordered deliveries without invoking project code.
+- [x] Retain a state frame for every occurrence and verify the packaged timeline.
+
+Both WKWebView themes identified invalid `input.sku` and `Quote.price`.
+The HTTP 200 fixture returned price 19. Changing the response to timeout
+removed the response read and client reply, kept the SKU and produced no
+retry. Choosing the first rejection reached HTTP 400 before the request.
+For order 42 the write changed a missing key to 1. Back and forward
+restored the original frames. Initial 5 became 6. Disabling delivery
+removed the write. Two SELECTs, a transaction, cache and file operations,
+process arguments, launch and streams used local fixtures. Web tests
+compared every occurrence of a repeated two-listener delivery and rejected
+two members of the same competing group.
+
+The evaluator handles selected source forms, safe numeric inputs and
+simple record fields. Unsupported code can take a modeled result or end
+with unknown output. The evaluation limit is 400 occurrences.
+
+Debug and HostedTests resources matched the branch. All five hosted tests
+passed (`build/atlas/simulation/host4.log`), as did 258 Core tests, 11 pure
+suites, three changed suites including 222 web checks, architecture lint
+and the SwiftLint and editor type ratchets. The import check found no
+unused imports in the three changed production Swift files. Atlas stays
+in progress. PR, merge and release belong to the feature delivery step.
+
 # Code Organism Atlas · causal timeline and source exploration (2026-12-12)
 
 The scenario timeline and source exploration are in 1ae3273d (7.49.0) on

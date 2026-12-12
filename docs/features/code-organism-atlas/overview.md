@@ -119,6 +119,10 @@ For example, supply order ID 42 and amount 1500 to submit. The NATS publish site
 
 The analyzer and editor tests share the [SRC-003 fixture](../../../Tests/Fixtures/OrganismOrders). To try it, open a standalone copy of the fixture in X-Ray → Organism. In Orders, choose **Follow a message** and select `submit → orders.created`. Transport and Contracts open the same publish line. Follow the registration to `onOrderCreated`, `ledger.Record`, `approve` and `risk.approved`. The Risk source file and handler cell also list both directions. A topic match identifies a possible delivery. **Simulate example** supplies ID “42” and Cents 1500 and assumes receipt. The inspector derives the two bytes from ID, marks Cents as omitted and shows the receiver string. This stage handles direct Go conversions and calls. General scenario simulation and recorded payload evidence remain in later stages.
 
+### Simulate a call in 7.50.0
+
+The editable simulation is now available on the source timeline. Choose **Simulate** for a function or external input. Supply JSON arguments, initial memory and boundary outcomes. Use **Opaque input** for unknown types. In the Orders example, **Previous** from the write restores the missing key. In **POST /price**, set all three negated checks to **False** and supply an HTTP 200 quote. **Edit simulation** lets you change it to **Timeout**. The error ends this path without a retry. All effects stay inside the scenario. See [REQ-019](requirements/REQ-019.md).
+
 ### Delivery sequence and full acceptance
 
 1. Start with selectable organ shells and one complete Orders → NATS → Risk path. Overlay Transport and Contracts and show the payload narrowing at the boundary.
