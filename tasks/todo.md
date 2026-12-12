@@ -1,3 +1,45 @@
+# Code Organism Atlas · exchange and protection (2026-12-12)
+
+REQ-008, REQ-014 and REQ-015 are implemented in d99ba88c (7.48.0) on
+`feat/code-organism-atlas`. The Atlas feature remains in progress.
+DEC-002 keeps both layers on the ordinary map. DEC-004 separates code and
+observations. The six decisions remain accepted and both findings resolved.
+No linked GitHub issue was found. The earlier Code Organism issue #509 is closed.
+
+- [x] Bind receptors, exits and replies to source sites and local participants.
+- [x] Distinguish project routing from an external broker and stop at opaque peers.
+- [x] Show check sites and exits within the correct handler, plus coverage gaps.
+- [x] Check the packaged editor with a partial recording in both themes.
+- [x] Run the build and regression suites.
+
+The [pricing fixture](../Tests/Fixtures/OrganismExecution/services/pricing/quote.ts)
+opens the handler on line 9. The membrane and the cell show shape, identity and
+access checks on lines 10, 13 and 16. Rejection leads to HTTP 400, 401 or 403.
+Accepting all three leads to the local call on line 19. The external service
+ends the route. Its reply is read on line 20. The server replies on line 21.
+The client call leads back to the original port. The preview handler has no
+recognized check despite its neighbor. The imported recording has one explicit
+check span ending in 0006 for authenticate. The two other markers retain their
+source labels. A span alone cannot prove the predicate result.
+
+Both themes opened lines 9, 14, 19, 1, 20, 4, 21 and 13 on the bound commit,
+including both local contract declarations. UI, process, file, Swift bridge,
+gRPC and NATS cards were exercised. The Orders subscription opens the Risk
+handler. The project hub leads to the broker connection sites. Static analysis
+covers the supported expressions and early exits. No external services ran.
+
+Initial tests caught two missed member calls and a duplicate publication role.
+The parser now recognizes the status and process name. The cell reuses the
+existing message role. The final editor package was regenerated after adding
+the optional declaration to the port model.
+
+All five hosted tests passed in `build/atlas/ports/host-final.log`. The two
+app bundles match the editor JS, CSS and bridge contract. Clean Debug, 255
+Core tests, 11 pure suites, three changed suites including 196 web checks,
+architecture lint and diff checks passed. SwiftLint and editor diagnostics
+match their baselines. There are no unused imports in the three changed
+production Swift files. Logs are under `build/atlas/ports/`.
+
 # Code Organism Atlas · control and state (2026-12-12)
 
 REQ-011 and REQ-013 are implemented on `feat/code-organism-atlas`.

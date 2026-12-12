@@ -70,7 +70,7 @@ Open a copy of the [shop fixture](../../../Tests/Fixtures/OrganismSystems) and s
 
 Open the bundle of four NATS routes. The `stock.*` registration can receive both `stock.new` and `stock.old`. For `stock.new`, the `jobs.fast` group can also deliver to one of `reserve` and `backfill`. The independent subscription has its own branch. The dynamic topic stays unresolved. Each candidate opens the source of its publication, registration and known handler. Observed receipt requires evidence in a recording.
 
-The index recognizes direct Go calls and selected source forms for HTTP, Swift and JavaScript bridge messages, protobuf services, IPC, queues and subscriptions. It marks unresolved peers, handlers, response paths and routing rules. REQ-007, REQ-009, REQ-010 and REQ-012 are implemented. REQ-008 still needs protection markers at the guard sites specified in REQ-015.
+The index recognizes direct Go calls and selected source forms for HTTP, Swift and JavaScript bridge messages, protobuf services, IPC, queues and subscriptions. It marks unresolved peers, handlers, response paths and routing rules. REQ-007 through REQ-010 and REQ-012 are implemented. Protection markers use individual check sites (REQ-015).
 
 The developer selects a system from the atlas and sees its route through organs in their familiar positions. A second selection can superimpose another system, for example the wire contract over its transport. A module can have one primary architectural role while its receptors, calls, data and checks participate in several systems. The system inspector explains the role of each participant and points to the supporting code. [Participation across organs](requirements/REQ-007.md) · [Overlays and selection](requirements/REQ-008.md)
 
@@ -82,6 +82,16 @@ The developer selects a system from the atlas and sees its route through organs 
 | State and data · storage and exchange | Named resources identify memory, files, caches and tables. Directional read and write markers meet at the resource. | Who owns this value, who changes it and what connects a later read to a particular write? [State and causality](requirements/REQ-013.md) |
 | External exchange · respiratory system | Surface ports connect a local organ to a named external participant. | What enters or leaves this repository, in which direction and format, and where does local knowledge end? [External exchange](requirements/REQ-014.md) |
 | Protection · immune system | Guards appear at the specific receptor, operation or crossing they protect. | Where is the input validated, the caller identified or access decided? [Protective checks](requirements/REQ-015.md) |
+
+### Inspect boundary operations
+
+In 7.48.0, open **Systems** → **External exchange** in the [execution fixture](../../../Tests/Fixtures/OrganismExecution). Select the inbound **POST /price**. The port opens the first local handler and lists three early exits. Follow **Accept** through the checks to the outbound request, then open the response read. The quotes service is opaque. The expression, declared input and returned data come from the local client. **GET /preview** has no recognized check. A nearby authentication helper supplies no evidence for that handler.
+
+**Protection** uses predicates and exit sites in a supported straight-line prefix of a handler. The predicate name suggests the category. A check is marked as reached only for a matching instrumented span in the bound snapshot. Other checks remain code context. The [recording profile](../../architecture/code-organism-profile.md#47-optional-check-evidence-for-protection) describes the required predicate name and source location. In the pricing test only `authenticate` has a matching span. The three possible rejections open HTTP 400, 401 and 403 respectively.
+
+Choose **Explore from source** on the price port to enter `price`. The outbound call opens `QuoteRequest` and the JSON expression. The response read opens `Quote` and the response sent to the original client has its own site. The client call also leads back to the inbound port. In the [Orders fixture](../../../Tests/Fixtures/OrganismOrders), open the subscription for `orders.created` in **External exchange**. The receiving function is `onOrderCreated`. **Project bus** groups candidate routes by subject. **External broker connections** lists connection sites and any known addresses. Sharing a protocol does not establish which connection delivered a message.
+
+The index supports selected named and inline handlers, direct UI and command-line events, process and stream calls, file operations, SQL and messaging. Unknown hosts, missing return sites, indirect checks and middleware can leave gaps. A module hint cannot supply a port check. REQ-014 and REQ-015 are implemented. The source and recording tests use local fixtures without calling the remote service.
 
 ### Inspect execution and state
 
