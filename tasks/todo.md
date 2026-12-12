@@ -1,3 +1,33 @@
+# Code Organism Atlas · behavioral cells and counts (2026-12-12)
+
+Stage 2, REQ-001 and REQ-004 through REQ-006. DEC-001 separates home, role and source.
+DEC-004 distinguishes static evidence, simulation inputs and observations.
+
+- [x] Preserve direct calls, ambiguous candidates, public interfaces and supported state effects.
+- [x] Explain inferred boundaries and open multi-file cells, individual roles and cooperating operations.
+- [x] Disclose unique participants, coverage and filtered totals in repository and organ summaries.
+- [x] Exercise the Risk cutaway, evidence and return from source in the shipping editor and run repository checks.
+
+Evidence for 120083e3 (7.44.0) on `feat/code-organism-atlas`
+
+- In both themes WKWebView selected registration at Risk line 11, handler at 14, publication at
+  20 and the write at ledger line 6. The cell lists both files. Returning from source restored
+  the selected role or operation group and cutaway. All 18 source requests used the selected snapshot.
+- The Risk consumer disclosure linked to both ends. Folder scope showed 2 of 10 files and
+  retained all ten contributions. The model counted ten direct calls as one dependency on
+  that neighbor and kept all sites. Ten sends to one handler produced one event consumer.
+- The first hosted run used a stale generated bundle. Rebuilding it from the editor inputs
+  fixed the missing inspector. Final Debug and HostedTests bundles and styles matched the
+  checkout. All 3 focused hosted tests, 238 package tests, 11 pure suites and 142 changed
+  web checks passed. SwiftLint and editor type diagnostics stayed at baseline. The 9 Swift
+  source files had zero unused imports.
+- REQ-001, REQ-004, REQ-005 and REQ-006 are implemented. DEC-001 through DEC-006 remain
+  accepted and F-001 and F-002 remain resolved. Atlas stays in progress. The display-name
+  check changes the model name without changing the source. Saved project edits belong
+  to REQ-002. The state check covers direct Go map mutations and makes no claim of execution.
+
+No linked issues. GitHub search found only the closed predecessor for Code Organism.
+
 # Code Organism Atlas · NATS route (2026-12-12)
 
 Stage 1, SRC-003. DEC-002 keeps both overlays on the same organ layout. DEC-003 separates
