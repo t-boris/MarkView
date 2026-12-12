@@ -1,3 +1,42 @@
+# Code Organism Atlas · system participation (2026-12-12)
+
+Stage 2, REQ-007 through REQ-010 and REQ-012. DEC-002 keeps the organ layout stable.
+DEC-003 distinguishes structural support, contracts and cell-local types. DEC-004
+separates candidate routes from observations. No linked Atlas issues were found.
+
+- [x] Index operation sites and structural uses in the analyzed snapshot.
+- [x] Explain individual subscriptions, patterns, consumer groups and unresolved routes.
+- [x] Overlay systems in place and open crossings and joints independently.
+- [x] Check typed bridge handlers, RPC direction and ambiguous response evidence.
+- [x] Exercise the shipping editor, fixture and repository checks.
+
+Evidence for 7b49a7fe (7.46.0) on `feat/code-organism-atlas`
+
+- Open **Systems** in the [shop fixture](../Tests/Fixtures/OrganismSystems) for the six views.
+  The nine primary roles and the original Systems arrangement remain available. **Full anatomy**
+  clears focus and overlays. The legend returns to an active view. In the checkout cutaway the
+  send cell participates in Transport and owns uses of the local Preview type.
+- The POST /inventory crossing and OrderRequest joint have separate hit targets on the same
+  segment. Switching layers keeps the projected crossing in place. The bridge resolves the
+  Swift payload by messageType. IPC and the queue name their handlers. The gRPC client consumes
+  Result. Only the service signature is available. A read in a function with two HTTP requests
+  stays unassigned. The Foundation Backbone links Normalize to its two callers.
+- The four NATS routes comprise three candidates for stock.new and one for stock.old.
+  The independent wildcard receives its own branch. The exact jobs.fast group admits one
+  eligible member. Dynamic expressions stay unresolved. In the playback test only the linked
+  receipt has a message link. The other event shares its destination without a causal link.
+- REQ-007, REQ-009, REQ-010 and REQ-012 are implemented. REQ-008 criteria 1 and 3 through 5
+  are covered. Criterion 2 also needs the remaining state and protection work. DEC-002 through
+  DEC-004 remain accepted, F-001 and F-002 remain resolved and Atlas is in progress. GitHub
+  searches for Atlas and Organism found only the predecessor #509, already closed.
+- The packaged WKWebView test exercised light and dark themes and checked 16 source requests
+  against eight exact paths and lines in one snapshot. All five selected app tests passed
+  (`build/atlas/systems/host8.log`). Both app bundles matched the editor JS, CSS and bridge contract.
+  Clean Debug, 245 Core tests, 11 pure suites and 3 changed suites passed, including 165 web checks.
+  The analyzer exceeded the file limit by two lines before the call index moved to the channel
+  cache. Architecture lint then passed with 1,985 lines in the analyzer. SwiftLint and editor
+  diagnostics stayed at baseline. Seven changed Swift sources had zero unused imports.
+
 # Code Organism Atlas · boundary editor (2026-12-12)
 
 Stage 2, REQ-002. DEC-001 separates membership from source identity. DEC-005 and
