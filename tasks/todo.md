@@ -1,3 +1,47 @@
+# Code Organism Atlas · control and state (2026-12-12)
+
+REQ-011 and REQ-013 are implemented on `feat/code-organism-atlas`.
+DEC-002 keeps overlays on the organ layout. DEC-004 separates possible transfers,
+modeled outcomes and observations. No new decision or unresolved finding.
+GitHub has no linked Atlas issue. The earlier Code Organism issue #509 is closed.
+
+- [x] Bind saved process edges to matching sources. Show trigger, handler, calls,
+  decisions, deferred work, independent lanes, supported joins and returns.
+- [x] Index resource owners, access sites and timer triggers. Follow Record to exposure.
+- [x] Separate shared-table topology from evidence about a committed row version.
+- [x] Check source navigation and both themes in the packaged editor, then run repository checks.
+
+Evidence for 66f7fde0 (7.47.0) on `feat/code-organism-atlas`
+
+- [Execution fixture](../Tests/Fixtures/OrganismExecution) in the packaged editor,
+  light and dark. In **Control and execution**, select the saved graph or the
+  registration for `/check`. The two tasks have separate lanes. The successful
+  join names the required fulfillments. The decision, return, timer, insert and
+  first read opened lines 3, 12, 3, 6 and 9 of their own files in the same commit.
+  The nested operation stayed highlighted on the map after navigation.
+- In [Orders](../Tests/Fixtures/OrganismOrders), the callback led to
+  `onOrderCreated`, `ledger.Record` and the selected **Write → exposure** marker.
+  The mutation opened `services/risk/ledger/book.go:6`. Going back restored the handler.
+- In **State and data**, the timer and reader remain separate from both writers.
+  In the model and in the imported five-span OTLP fixture, version v2 of row 42
+  selected the update. In the recording this was span 0002 → 0004 (suffixes).
+  The read of 17 and the final read without a version have no continuation.
+  Giving both writes v2 made the simulated version ambiguous. Selecting the
+  second read of 42 displayed its own span ending in 0005.
+- The initial navigation test exposed a lost marker when the inspector retained
+  a return path. Map selection now uses the operation ID. The occurrence ID was
+  hidden in collapsed evidence and is now visible directly on the span card.
+  All five hosted tests passed in `build/atlas/execution/host4.log`.
+- Clean Debug and final incremental build, 250 Core tests, 11 pure suites,
+  3 changed suites including 183 web checks, architecture lint and diff checks
+  passed. SwiftLint and editor diagnostics matched their baselines. No unused
+  imports in six changed sources. Both builds matched the bundled JS, CSS and
+  bridge contract. Logs are under `build/atlas/execution/`.
+- Coverage is source-based for supported Go and JS/TS forms. The SQL example
+  uses literal statements and matching client and table names. The test uses
+  local input and a synthetic recording. It does not execute a database or bus.
+  REQ-008 still includes protection markers outside this step.
+
 # Code Organism Atlas · system participation (2026-12-12)
 
 Stage 2, REQ-007 through REQ-010 and REQ-012. DEC-002 keeps the organ layout stable.
