@@ -38,6 +38,121 @@ final class OrganismSystemsTests: XCTestCase {
         return try build().model
     }
 
+    func testExchangeGuardsBelongToOneHandlerAndNameBothSuccessors() throws {
+        let model = try execution()
+        let sites = try XCTUnwrap(model.anatomy?.sites)
+        let price = try XCTUnwrap(model.functions.first { $0.name == "price" })
+        let checks = try XCTUnwrap(sites.checks)
+        XCTAssertEqual(checks.map(\.kind), ["Shape validation", "Authentication", "Authorization"])
+        XCTAssertEqual(Set(checks.compactMap(\.functionId)), [price.id])
+        XCTAssertEqual(checks.map(\.source.line), [10, 13, 16])
+        XCTAssertEqual(checks.map(\.rejection.source.line), [11, 14, 17])
+        XCTAssertEqual(checks.map(\.rejection.role), ["HTTP 400", "HTTP 401", "HTTP 403"])
+        XCTAssertEqual(checks.compactMap(\.continuation?.source.line), [13, 16, 19])
+        let quote = sites.ports.filter { $0.source.filePath.hasSuffix("/quote.ts") }
+        XCTAssertEqual(quote.compactMap(\.handler), ["price", "preview"])
+        XCTAssertEqual(quote.first?.inputType, "QuoteRequest")
+        let send = try XCTUnwrap(quote.first { $0.destination == "https://quotes.example/price" })
+        XCTAssertEqual(send.inputType, "QuoteRequest")
+        XCTAssertEqual(send.request, "JSON.stringify(input)")
+        XCTAssertEqual(send.binding, "response")
+        XCTAssertEqual(quote.first { $0.source.line == 20 }?.response, "JSON · quote: Quote")
+        XCTAssertEqual(quote.first { $0.source.line == 21 }?.response, "JSON · quote")
+        XCTAssertEqual(try JSONDecoder().decode(OrganismSystemSites.self, from: JSONEncoder().encode(sites)), sites)
+    }
+
+    func testBoundaryOperationsUseCodeAndOmitPrivateArguments() throws {
+        var sites = try XCTUnwrap(execution().anatomy?.sites)
+        let input = sites.ports.filter { $0.source.filePath.hasSuffix("/input.ts") }
+        XCTAssertEqual(input.map(\.direction), ["inbound", "inbound", "outbound", "outbound"])
+        XCTAssertEqual(input.map(\.mechanism), ["UI", "CLI", "Process", "Stream"])
+        XCTAssertEqual(input.first?.handler, "refreshQuote")
+        XCTAssertEqual(input[2].destination, "quote")
+        XCTAssertEqual(sites.ports.first { $0.operation == "fs.watch" }?.handler, "reload")
+        files = ["client.ts": """
+            function launch() {
+                // fetch("https://bad.invalid")
+                const pretend = "if (!authenticate(input)) { return false }"
+                const response = await fetch("https://quotes.example/get?private=value", {headers: {Authorization: "private"}})
+            }
+            """]
+        sites = try XCTUnwrap(build().anatomy.sites)
+        XCTAssertEqual(sites.ports.map(\.destination), ["https://quotes.example/get"])
+        XCTAssertEqual(sites.checks, [])
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(sites), as: UTF8.self).contains("private"))
+    }
+
+    func testOnlyDirectTerminatingPredicatesProvideGuardEvidence() throws {
+        files = ["handlers.go": """
+            package service
+            func Handle(req Request) {
+                if !auth.VerifyToken(req) { return }
+                accept(req)
+            }
+            func Preview(req Request) {
+                authenticate(req)
+                accept(req)
+            }
+            func Fallthrough(req Request) {
+                if !authorize(req) { logFailure() }
+                accept(req)
+            }
+            func Conditional(req Request) {
+                if req.Debug {
+                    if !authorize(req) { return }
+                }
+                accept(req)
+            }
+            """, "Bridge.swift": """
+            func register() {
+                messages.on(Message.self) { item in
+                    guard validatePayload(item) else { return }
+                    accept(item)
+                }
+            }
+            """]
+        let checks = try XCTUnwrap(build().anatomy.sites?.checks)
+        XCTAssertEqual(Set(checks.map(\.rule)), ["validatePayload", "auth.VerifyToken"])
+        XCTAssertEqual(checks.count, 2)
+        XCTAssertEqual(checks.first { $0.functionId == nil }?.entry.line, 2)
+        XCTAssertEqual(checks.first { $0.functionId != nil }?.continuation?.role, "accept")
+    }
+
+    func testInlineHandlerKeepsItsOwnExitAndResponseRange() throws {
+        files = ["app.ts": """
+            app.post("/quote", async (input, res) => {
+                if (!validatePayload(input)) { return res.status(400).json(error) }
+                const reply = await fetch("https://quotes.example/quote")
+                const value = await reply.json()
+                return res.json(value)
+            })
+            app.get("/preview", (input, res) => {
+                return res.json(input)
+            })
+            """]
+        let sites = try XCTUnwrap(build().anatomy.sites)
+        XCTAssertEqual(sites.ports.compactMap(\.handlerEndLine), [6, 9])
+        XCTAssertEqual(sites.ports.compactMap(\.binding), ["reply", "reply"])
+        XCTAssertEqual(sites.ports.compactMap(\.response), ["HTTP 400 · JSON", "JSON · value", "JSON · value", "JSON · input"])
+        XCTAssertEqual(sites.checks?.map(\.entry.line), [1])
+        XCTAssertEqual(sites.checks?.first?.continuation?.source.line, 3)
+    }
+
+    func testBrokerConnectionKeepsOnlyTheEndpoint() throws {
+        let sites = try XCTUnwrap(build().anatomy.sites)
+        let providers = sites.ports.filter { $0.mechanism == "NATS" && $0.direction == "provider" }
+        XCTAssertEqual(providers.compactMap(\.destination), ["localhost:4222", "localhost:4222"])
+        XCTAssertEqual(providers.first { $0.source.filePath == "services/risk/main.go" }?.source.line, 10)
+        files = ["client.go": """
+            package main
+            func main() {
+                nc, _ := nats.Connect("nats://user:pass@broker:4222")
+            }
+            """]
+        let privateSite = try XCTUnwrap(build().anatomy.sites?.ports.first)
+        XCTAssertNil(privateSite.destination)
+    }
+
     func testIndependentWorkAndFulfillmentJoin() throws {
         let model = try execution()
         let behavior = try XCTUnwrap(model.anatomy?.sites?.behavior)

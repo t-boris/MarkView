@@ -1155,7 +1155,7 @@ extension EditorHostTests {
         let trace = "0123456789abcdef0123456789abcdef"
         let operations = [("INSERT", 6, "42", "v1"), ("UPDATE", 10, "42", "v2"),
                           ("SELECT", 9, "17", "v2"), ("SELECT", 10, "42", "v2"), ("SELECT", 10, "42", "")]
-        let spans = operations.enumerated().map { i, op in
+        var spans = operations.enumerated().map { i, op in
             let start = base + Int64(i) * 10_000_000
             let path = i < 2 ? "services/orders/write.ts" : "services/worker/read.ts"
             return OrganismHostFixture.makeSpan(traceId: trace, spanId: "aaaa00000000000\(i + 1)",
@@ -1170,6 +1170,12 @@ extension EditorHostTests {
                     OrganismHostFixture.boolAttr("markview.state.committed", i < 2)
                 ])
         }
+        spans.append(OrganismHostFixture.makeSpan(traceId: trace, spanId: "aaaa000000000006",
+            name: "Identity check", startNs: base + 60_000_000, endNs: base + 65_000_000, attributes: [
+                OrganismHostFixture.strAttr("code.file.path", "services/pricing/quote.ts"),
+                OrganismHostFixture.intAttr("code.line.number", 13),
+                OrganismHostFixture.strAttr("markview.guard.rule", "authenticate")
+            ]))
         let bundle = try OrganismHostFixture.writeBundle(in: repo, name: "run", manifest: [
             "schemaVersion": 1, "gitCommit": sha, "recordingId": "rows", "name": "Row history"
         ], spans: ["resourceSpans": [["resource": ["attributes": [OrganismHostFixture.strAttr("service.name", "fixture")]],
@@ -1240,6 +1246,70 @@ extension EditorHostTests {
                 choose('state');
                 open('File', 'last-order.txt');
                 require(get('[data-access="Subscribe"]') && get('[data-access="Write"]') && get('[data-access="Read"]'), 'File directions');
+                choose('exchange');
+                open('UI', 'click');
+                require(body.textContent.includes('refreshQuote') && body.textContent.includes('DOM event'), 'UI receptor');
+                choose('exchange');
+                open('Process', 'spawn');
+                require(body.textContent.includes('quote') && body.textContent.includes('Launch arguments'), 'Process exit');
+                choose('exchange');
+                open('File', 'fs.watch');
+                require(body.textContent.includes('reload') &&
+                    get('[data-exchange-direction="inbound"]').textContent.includes('last-order.txt'), 'File event');
+                choose('exchange');
+                open('HTTP', 'In · GET /preview');
+                require(get('[data-port-checks="0"]')?.textContent.includes('No check located') &&
+                    !get('[data-guard-rule]'), 'Unrelated helper does not protect preview');
+                choose('exchange');
+                open('HTTP', 'In · POST /price');
+                const guardRows = () => all('[data-guard-rule]');
+                require(get('[data-exchange-direction="inbound"]')?.textContent.includes('pricing · price') &&
+                    guardRows().map(el => el.dataset.guardRule).join() === 'validatePayload,authenticate,authorize', 'Price guards');
+                require(['HTTP 400','HTTP 401','HTTP 403'].every((status, i) => guardRows()[i].textContent.includes(status)), 'Denials');
+                get('[data-system-point="Handler"]').click();
+                get('[data-rejection="authenticate"]').click();
+                get('[data-follow-operation="price"]').click();
+                require(get('[data-control-action="Send"]'), 'Explore handler');
+                get('.organism-path-back').click();
+                get('[data-follow-operation^="validatePayload"]').click();
+                get('[data-follow-operation^="authenticate"]').click();
+                get('[data-follow-operation^="authorize"]').click();
+                require(get('[data-guard-rule="authorize"]') && body.textContent.includes('Protected operations'), 'Accepted path');
+                get('[data-follow-operation*="quotes.example"]').click();
+                const exit = get('[data-exchange-direction="outbound"]');
+                require(exit && ['quotes.example','JSON.stringify(input)','QuoteRequest','opaque','pricing'].every(v =>
+                    exit.textContent.includes(v)), 'Opaque HTTP endpoint');
+                get('[data-system-point="outbound"]').click();
+                get('[data-exchange-type="QuoteRequest"]').click();
+                get('[data-follow-operation^="In · Response"]').click();
+                require(get('[data-exchange-direction="inbound"]')?.textContent.includes('JSON · quote: Quote'), 'Returned quote');
+                get('[data-system-point="inbound"]').click();
+                get('[data-exchange-type="Quote"]').click();
+                get('.organism-path-back').click();
+                get('[data-follow-operation="In · POST /price"]').click();
+                require(get('[data-port-checks="3"]'), 'Trace exit back to entry');
+                const replies = all('[data-follow-operation="Out · Response · POST /price"]');
+                require(replies.length === 4 && replies[3].textContent.includes('quote'), 'Three exits and the successful reply');
+                replies[3].click();
+                require(get('[data-exchange-direction="outbound"]')?.textContent.includes('HTTP client'), 'Server reply to initiator');
+                get('[data-system-point="outbound"]').click();
+                choose('protection');
+                const pricing = all('.organism-search-hit').find(item =>
+                    item.textContent.includes('pricing') && item.textContent.includes('Organ'));
+                pricing.click();
+                get('[data-organism-control="open-cutaway"]').click();
+                const port = Array.from(view.querySelectorAll('[data-pick-kind="organPort"]'))
+                    .find(el => el.textContent.includes('HTTP · POST /price'));
+                require(port, 'Pricing membrane');
+                port.click();
+                require(get('[data-port-id]') && get('[data-port-checks="3"]'), 'Membrane port checks');
+                const cell = Array.from(view.querySelectorAll('[data-cell-systems]')).find(el =>
+                    el.textContent === 'price' && el.dataset.participating?.includes('Protection'));
+                require(cell, 'Pricing cell with protection');
+                cell.click();
+                open('Authentication', 'authenticate');
+                get('[data-system-point="Check"]').click();
+                get('[data-full-anatomy]').click();
                 window.setOrganismState(root, JSON.parse(recorded));
                 choose('state');
                 open('Database', 'sales.orders');
@@ -1249,9 +1319,22 @@ extension EditorHostTests {
                     all('[data-row-key="order_id=42"]').length === 2 && body.textContent.includes('Version unknown'), 'Observed provenance');
                 choose('control');
                 const occurrences = all('[data-occurrence]');
-                require(new Set(occurrences.map(el => el.dataset.occurrence)).size === 5, 'Repeated calls stay distinct');
+                require(new Set(occurrences.map(el => el.dataset.occurrence)).size === 6, 'Repeated calls stay distinct');
                 occurrences[4].click();
                 require(body.textContent.includes('SELECT') && body.textContent.includes('0005'), 'Selected occurrence');
+                choose('protection');
+                require(body.textContent.includes('1 of 3 sites'), 'Reached count');
+                const hits = Array.from(view.querySelectorAll('[data-reached="true"]'));
+                require(hits.length === 1 && hits[0].textContent.includes('Authentication') &&
+                    view.querySelectorAll('[data-reached="false"]').length === 2, 'Recorded and source markers');
+                hits[0].click();
+                require(get('[data-guard-origin="recorded"]') && get('[data-guard-span]'), 'Reached marker opens evidence');
+                get('[data-guard-span]').click();
+                require(body.textContent.includes('0006') && get('[data-system-site="protection"]'), 'Span to guard');
+                choose('exchange');
+                open('HTTP', 'In · POST /price');
+                require(all('[data-guard-origin="code"]').length === 2 && all('[data-guard-origin="recorded"]').length === 1 &&
+                    get('[data-guard-origin="recorded"]').dataset.guardRule === 'authenticate', 'Code guards remain visible as context');
                 choose('control');
                 get('[data-full-anatomy]').click();
             }
@@ -1266,7 +1349,10 @@ extension EditorHostTests {
         XCTAssertEqual(result, "passed")
         let opens = bridge.messages.dropFirst(before).compactMap { $0["payload"] as? [String: Any] }
             .filter { ($0["action"] as? String) == "organismOpenSource" }
-        let expected = [("worker/tasks.ts", 3), ("worker/tasks.ts", 12), ("orders/write.ts", 6), ("worker/read.ts", 9), ("worker/read.ts", 3)]
+        let expected = [("worker/tasks.ts", 3), ("worker/tasks.ts", 12), ("orders/write.ts", 6), ("worker/read.ts", 9), ("worker/read.ts", 3),
+                        ("pricing/quote.ts", 9), ("pricing/quote.ts", 14), ("pricing/quote.ts", 19), ("pricing/quote.ts", 1),
+                        ("pricing/quote.ts", 20), ("pricing/quote.ts", 4),
+                        ("pricing/quote.ts", 21), ("pricing/quote.ts", 13)]
         XCTAssertEqual(opens.count, 2 * expected.count)
         for (index, message) in opens.enumerated() {
             let site = expected[index % expected.count]
@@ -1344,6 +1430,17 @@ extension EditorHostTests {
                 row('Queue', 'jobs').click();
                 require(get('[data-system-point="Handler"]').textContent.includes('work') &&
                     body.textContent.includes('Routing rule unknown'), 'Queue endpoint');
+                transport();
+                index();
+                get('[data-system-view="exchange"]').click();
+                row('gRPC', 'Out · shop.Stock/Reserve').click();
+                require(['opaque','SKU','Protobuf','Result'].every(s => body.textContent.includes(s)), 'External signature');
+                get('[data-follow-operation^="In · Response"]').click();
+                require(get('[data-exchange-direction="inbound"]').textContent.includes('Result'), 'RPC reply');
+                index();
+                get('[data-system-view="exchange"]').click();
+                row('Bridge', 'addOrder').click();
+                require(body.textContent.includes('Inline handler') && body.textContent.includes('AddOrder'), 'Bridge entry');
                 transport();
                 row('gRPC', 'Stock/Reserve').click();
                 require(['SKU', 'Result', 'Unary', 'Implementation unknown'].every(s => body.textContent.includes(s)), 'RPC signature and gap');
@@ -1617,6 +1714,14 @@ extension EditorHostTests {
             body.querySelector('.organism-path-back').click();
             body.querySelector('.organism-path-back').click();
             require(body.querySelector('[data-follow-operation="Record"]'), 'Back to handler');
+            view.querySelector('[data-organism-control="system-index"]').click();
+            body.querySelector('[data-system-view="exchange"]').click();
+            Array.from(body.querySelectorAll('[data-system-site="exchange"]')).find(el =>
+                el.textContent.includes('subscribe · orders.created')).click();
+            require(body.textContent.includes('onOrderCreated') && body.textContent.includes('External broker') &&
+                body.textContent.includes('localhost:4222'), 'Risk broker entry');
+            body.querySelector('[data-project-bus]').click();
+            require(body.textContent.includes('Project bus') && body.textContent.includes('External broker connections'), 'Logical hub');
             body.querySelector('[data-full-anatomy]').click();
         }
         window.setOrganismState(root, { ...state, folderScope: 'services/risk' });

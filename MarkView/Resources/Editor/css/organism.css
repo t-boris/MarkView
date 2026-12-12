@@ -2591,3 +2591,13 @@ button.organism-evidence-action:is(:hover, :focus-visible) {
     border: 1px solid var(--border-color);
     border-radius: 4px;
 }
+
+.organism-system-map [data-reached="false"] { border-style: dashed; }
+.organism-system-map [data-reached="true"],
+.organism-flow-lane[data-guard-origin="recorded"] {
+    border-style: solid;
+    border-width: 2px;
+    font-weight: 600;
+}
+.organism-flow-lane[data-guard-origin="recorded"] { padding: 6px; }
+.organism-flow-lane[data-guard-origin="code"] { border-inline-start-style: dashed; }

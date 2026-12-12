@@ -694,8 +694,11 @@
                 const continuation = hidden ? (bundle.from ? ' · to ' : ' · from ') + hidden :
                     (!bundle.from || !bundle.to) && !['protection', 'state'].includes(bundle.layer) ?
                     ' · ' + (!bundle.from ? start : end) : '';
-                label.textContent = icons[row.layer] + ' ' + name + continuation;
-                label.title = start + direction + end + ' · ' + name + continuation;
+                const origin = bundle.observed === undefined ? '' : bundle.observed ? 'Reached · ' : 'Code · ';
+                if (bundle.observed !== undefined) label.dataset.reached = String(bundle.observed);
+                label.textContent = icons[row.layer] + ' ' + origin + (row.check ? row.mechanism + ' · ' : '') + name + continuation;
+                label.title = row.check ? origin + row.mechanism + ' · ' + name + ' · ' + M.siteKey(row.check.source) :
+                    start + direction + end + ' · ' + name + continuation;
                 label.setAttribute('aria-label', label.title);
                 label.addEventListener('click', () => callbacks.onSystemMarker(bundle));
                 layer.append(line, label);

@@ -23,6 +23,11 @@ vm.runInThisContext(
 );
 
 vm.runInThisContext(
+    readFileSync(new URL('MarkView/Resources/Editor/js/markview-organism-exchange.js', root), 'utf8'),
+    { filename: 'markview-organism-exchange.js' }
+);
+
+vm.runInThisContext(
     readFileSync(new URL('MarkView/Resources/Editor/js/markview-organism-atlas.js', root), 'utf8'),
     { filename: 'markview-organism-atlas.js' }
 );
@@ -1567,5 +1572,86 @@ runRows.spans[1].attributes['markview.state.key'] = 'order_id=17';
 runRows.spans[2].codeLineNumber = 4242;
 check(!O.versionLinks(O.observedAccesses(relation, runRows, 's')).some(link => link.writer),
     'Conflicting keys and unsupported lines do not supply version evidence');
+
+// Physical ports, local checks and evidence from one instrumented occurrence.
+const ingress = structuredClone(shop);
+const riskAt = line => ({ filePath: mainPath, line });
+const guardSite = { kind: 'Authentication', rule: 'authenticate', condition: 'authenticate(request)',
+    entry: listener.sourceLocation, source: riskAt(11), functionId: listener.id,
+    rejection: { role: 'HTTP 401', source: riskAt(12) }, continuation: { role: 'fetch', source: riskAt(13) } };
+ingress.anatomy.sites.checks = [guardSite];
+ingress.anatomy.sites.ports.push(
+    { mechanism: 'HTTP', direction: 'outbound', operation: 'GET', source: riskAt(13), destination: 'https://quotes.example', binding: 'response' },
+    { mechanism: 'HTTP', direction: 'response', operation: 'Read response', source: riskAt(14), response: 'JSON · quote', binding: 'response' },
+    { mechanism: 'HTTP', direction: 'outbound', operation: 'GET', source: riskAt(15), destination: 'https://other.example', binding: 'other' },
+    { mechanism: 'HTTP', direction: 'response', operation: 'Encode JSON response', source: riskAt(16), response: 'JSON' }
+);
+ingress.anatomy.security = { controls: [{ title:'requireAuth', evidence:[riskAt(3)] }] };
+const portIndex = O.systemIndex(ingress);
+const exchanges = portIndex.exchange.entries;
+const pricePort = exchanges.find(e => e.label === 'In · POST /stock');
+const quoteExit = exchanges.find(e => e.peer === 'https://quotes.example');
+const otherExit = exchanges.find(e => e.peer === 'https://other.example');
+const [predicate] = pricePort.gates;
+check(pricePort.boundary.participant.id === listener.id && pricePort.boundary.replies.length === 1 &&
+    pricePort.boundary.replies[0].points[0].source.line === 16, 'Server response pairs with its local registered handler');
+check(quoteExit.boundary.opaque && quoteExit.boundary.replies.length === 1 &&
+    quoteExit.boundary.replies[0].boundary.initiator === 'risk' && quoteExit.boundary.replies[0].boundary.request === quoteExit &&
+    quoteExit.boundary.replies[0].boundary.format === 'JSON · quote' && !otherExit.boundary.replies.length,
+    'Only the client binding named by a response gets the reply and its local origin');
+check(predicate.check.rejection.source.line === 12 && predicate.next === quoteExit && quoteExit.gates[0] === predicate &&
+    !otherExit.gates && !exchanges.find(e => e.label === 'In · GET /stock').gates?.length,
+    'Checks guard the precise handler and continuation, never a neighboring port');
+check(portIndex.rows.filter(e => e.layer === 'protection').length === 1 &&
+    portIndex.exchange.inputs.get(listener.id).includes(pricePort), 'No checks inferred from module hints, source entry retained');
+const physical = O.systemBundles(portIndex, new Set(['exchange']), quoteExit);
+check(physical.some(b => b.emphasis && b.from === listener.moduleId && !b.to && b.end === quoteExit.peer) &&
+    physical.some(b => !b.from && b.to === listener.moduleId && b.start === quoteExit.peer),
+    'Separate arrows to and from an opaque endpoint do not lead to local declarations');
+check(anatomyOf(ingress, riskGroup).ports.some(port => port.target.item === pricePort) &&
+    anatomyOf(ingress, riskGroup).cells.some(cell => cell.roles.some(r => r.name === 'Authentication · Check' && r.site.line === 11)),
+    'Cutaway exposes the operation and check at their two distinct sites');
+const guardSpan = { spanKey:'recording:1', attributes:{'markview.guard.rule':'authenticate'}, codeLineNumber:11,
+    resolution:{ ...riskAt(11), status:'mapped', functionId:listener.id } };
+const guardRun = {snapshotId:'snapshot', spans:[guardSpan, { ...guardSpan, spanKey:'recording:2' },
+    { ...guardSpan, attributes:{} }, { ...guardSpan, codeLineNumber:10 },
+    { ...guardSpan, resolution:{ ...guardSpan.resolution, functionId:'other' } },
+    { ...guardSpan, attributes:{'markview.guard.rule':'authorize'} }]};
+const reached = O.guardHits(portIndex, guardRun, 'snapshot');
+check(reached.size === 1 && reached.get(predicate.id).length === 2 &&
+    !O.guardHits(portIndex, guardRun, 'other').size, 'Only explicit matching predicate spans survive source and snapshot checks');
+check(O.systemBundles(portIndex, new Set(['protection']), predicate, null, reached).every(b =>
+    b.observed && b.emphasis && b.from === listener.moduleId && !b.to), 'The recorded marker belongs to the actual check');
+check(execution.exchange.entries.filter(e => e.mechanism === 'Database' && e.boundary.request).length === 2,
+    'SQL reads expose their return contracts independently of a particular database row');
+
+// Two top-level callbacks have no enclosing function ID. Their brace ranges
+// still give each reply and exit a unique parent.
+const inlinePorts = structuredClone(ingress);
+inlinePorts.anatomy.sites.ports = [
+    { mechanism:'HTTP', operation:'POST', direction:'inbound', destination:'/save', source:riskAt(1), inlineHandler:true, handlerEndLine:6 },
+    { mechanism:'HTTP', operation:'Send status', direction:'response', source:riskAt(3), response:'HTTP 401' },
+    { mechanism:'HTTP', operation:'Encode JSON response', direction:'response', source:riskAt(5), response:'JSON · saved' },
+    { mechanism:'HTTP', operation:'GET', direction:'inbound', destination:'/peek', source:riskAt(7), inlineHandler:true, handlerEndLine:9 },
+    { mechanism:'HTTP', operation:'Encode JSON response', direction:'response', source:riskAt(8), response:'JSON · preview' }
+];
+inlinePorts.anatomy.sites.checks = [{...guardSite, functionId:null, source:riskAt(2), entry:riskAt(1),
+    rejection:{role:'HTTP 401', source:riskAt(3)}, continuation:{role:'res.json', source:riskAt(5)}}];
+const inlineIndex = O.systemIndex(inlinePorts);
+const inboundPorts = inlineIndex.exchange.entries.filter(e => e.mechanism === 'HTTP' && e.boundary.direction === 'inbound');
+check(inboundPorts.length === 2 && inboundPorts[0].boundary.replies.length === 2 &&
+    inboundPorts[1].boundary.replies[0].boundary.format === 'JSON · preview' && !inboundPorts[1].gates.length,
+    'Top-level inline callbacks keep separate checks and responses');
+check(inboundPorts[0].boundary.path.actions[0].entry.next.points[0].source.line === 5 &&
+    inboundPorts[0].gates[0].protects.includes(inboundPorts[0].boundary.replies[1]),
+    'Exploring an inline receptor leads to its check and source-supported continuation');
+const aConnection = exchanges.find(e => e.boundary.operation === 'Open bus connection');
+const logicalHub = aConnection?.boundary.hub;
+check(aConnection?.peer.includes('External broker') && logicalHub?.id === ingress.anatomy.messageBuses[0].id &&
+    portIndex.exchange.brokers.get(logicalHub.id).includes(aConnection), 'External broker and project bus have separate identities and a connection site');
+const staticOnly = structuredClone(ingress);
+delete staticOnly.anatomy.sites.checks;
+check(!O.systemIndex(staticOnly).rows.some(e => e.layer === 'protection'),
+    'Earlier snapshots with generic module hints cannot acquire a guard marker');
 
 console.log(checks + ' code-organism web checks passed (100k LOC LOD: ' + lodMs.toFixed(2) + ' ms)');

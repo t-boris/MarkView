@@ -255,6 +255,21 @@ and the matching version. The static table view remains available without
 these attributes. Its timer, transaction statements and possible consumers
 are structural evidence.
 
+### 4.7 Optional check evidence for Protection
+
+Emit a span when a predicate executes. Set `markview.guard.rule` to the
+predicate name as written at the call site, including any qualifier.
+Include `code.file.path` and integer `code.line.number` for the condition
+on the bound snapshot. Omit arguments, credentials and private data.
+
+For example, the [pricing fixture](../../Tests/Fixtures/OrganismExecution/services/pricing/quote.ts)
+uses `authenticate` on line 13 of `services/pricing/quote.ts`. The resolved
+location must match exactly one check at that line and the same function
+when the check belongs to a named function. Each matching span is available
+from the check. This records that the predicate ran. Its result remains
+unknown. A request span, a check name alone or a span at another line leaves
+the predicate in source context.
+
 ---
 
 ## 5. Two-Trace Comparison Fields & Pairing Rules (`DEC-010`, `REQ-006`)

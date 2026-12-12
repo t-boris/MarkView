@@ -5,7 +5,7 @@ import Foundation
 
 /// Version constants for the Code Organism analyzer, visual rules, and snapshot storage schema.
 public enum OrganismConstants {
-    public static let analyzerVersion = "2.3.0"
+    public static let analyzerVersion = "2.4.0"
     public static let visualRulesVersion = "2.0.0"
     public static let snapshotSchemaVersion = 1
 }

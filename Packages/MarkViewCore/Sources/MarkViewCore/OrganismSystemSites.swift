@@ -27,18 +27,22 @@ public struct OrganismSystemSites: Codable, Equatable, Sendable {
         public var destination: String?
         public var handler: String?
         public var inlineHandler: Bool?
+        public var handlerEndLine: Int?
         public var contractSource: OrganismSourceLocation?
         public var request: String?
         public var response: String?
         public var pattern: String?
         public var argument: String?
         public var inputType: String?
+        public var format: String?
+        public var binding: String?
     }
 
     public var ports: [Port] = []
     public var declarations: [Declaration] = []
     public var returns: [String: [OrganismSourceLocation]] = [:]
 
+    public var checks: [Check]?
     public var behavior: OrganismBehavior?
     private var sourceDigests: [String: String]?
     public private(set) var processes: [ProcessGraph]?
@@ -73,6 +77,7 @@ public struct OrganismSystemSites: Codable, Equatable, Sendable {
         let functions = Dictionary(grouping: model.functions, by: \.fileId)
         let edges = Dictionary(grouping: model.fileDependencies, by: \.sourceFileId)
         var result = Self()
+        result.checks = []
         var documents: [Document] = []
         for file in model.files where ["go", "swift", "typescript", "javascript", "protobuf", "python"].contains(file.language) {
             guard let text = files[file.filePath] else { continue }
@@ -115,6 +120,7 @@ public struct OrganismSystemSites: Codable, Equatable, Sendable {
             let start = fn.sourceLocation.line - 1
             let stop = min(fn.sourceLocation.endLine ?? (start + 1), doc.code.count)
             guard start >= 0, start < stop else { continue }
+            checks?.append(contentsOf: Self.checks(in: doc, entry: fn.sourceLocation, end: stop, id: fn.id))
             for offset in start..<stop where doc.code[offset].contains("return") {
                 if doc.code[offset].contains(#/\breturn\b/#) {
                     returns[fn.id, default: []].append(doc.address(offset))
@@ -139,7 +145,19 @@ public struct OrganismSystemSites: Codable, Equatable, Sendable {
                                       response: String(rpc.5), pattern: pattern))
                 }
                 if code.hasPrefix("}") { service = nil }
-            } else if code.utf8.contains(40), var port = Self.port(code, raw: doc.lines[offset], at: site) {
+            } else if var port = Self.port(code, raw: doc.lines[offset], at: site) ??
+                        Self.localPort(code, raw: doc.lines[offset], at: site) {
+                if port.mechanism == "HTTP", let name = port.handler, doc.file.language == "typescript" {
+                    let matches = doc.functions.filter { $0.name == name && $0.enclosingType == nil }
+                    if matches.count == 1, let fn = matches.first, doc.code.indices.contains(fn.sourceLocation.line - 1),
+                       let param = doc.code[fn.sourceLocation.line - 1].firstMatch(of: #/\(\s*\w+\s*:\s*(\w+)/#) {
+                        port.inputType = String(param.1)
+                    }
+                }
+                if port.inlineHandler == true {
+                    port.handlerEndLine = Self.inlineEnd(doc, after: site.line)
+                    checks?.append(contentsOf: Self.checks(in: doc, entry: site, end: port.handlerEndLine ?? site.line, id: nil))
+                }
                 if let argument = port.argument, doc.file.language == "typescript",
                    let function = doc.functions.first(where: {
                        $0.sourceLocation.line <= site.line && site.line <= ($0.sourceLocation.endLine ?? $0.sourceLocation.line)
@@ -218,17 +236,22 @@ public struct OrganismSystemSites: Codable, Equatable, Sendable {
     // Use the stripped line to gate each operation. Read only the routing token and
     // simple argument names from the original. Never persist headers, query or body text.
     private static func port(_ code: String, raw: String, at site: OrganismSourceLocation) -> Port? {
-        guard OrganismTextScan.containsAny(code, [
+        guard code.utf8.contains(40), OrganismTextScan.containsAny(code, [
             "fetch(", "http.", "axios.", "app.", "router.", "mvBridge.", "messages.on", "messageHandlers.",
             "ipc.", "ipcMain.", "ipcRenderer.", "queue.", "sendToQueue(", ".consume(", "net.Dial(",
             "net.Listen(", "nats.Connect(", ".Invoke(", ".NewStream(", "grpc.", "res.json(", ".Encode(",
-            ".json(", ".text(", ".Decode("
+            ".json(", ".text(", ".Decode(", ".Connect(", "res.sendStatus(", "res.status("
         ]) else { return nil }
         func make(_ kind: String, _ op: String, _ direction: String, _ name: String? = nil) -> Port {
             Port(mechanism: kind, operation: op, direction: direction, source: site, destination: name)
         }
         let first = raw.firstMatch(of: #/(?:fetch|http\.(?:Get|Post|HandleFunc|Handle)|(?:axios|router|app)\.\w+|grpc\.Dial|mvBridge\.send|messages\.on|(?:ipcRenderer|ipcMain|ipc|queue|channel|ch)\.\w+)\(\s*["']([a-zA-Z0-9_./: -]+)(?:[?#][^"']*)?["']/#).map { String($0.1) }
-        if code.contains("nats.Connect(") { return make("NATS", "Open bus connection", "provider", "NATS") }
+        if code.contains(".Connect(") {
+            let broker = raw.firstMatch(of: #/\.Connect\(\s*"nats://([\w.-]+(?::\d+)?)"/#)
+            if code.contains("nats.Connect(") || broker != nil {
+                return make("NATS", "Open bus connection", "provider", broker.map { String($0.1) })
+            }
+        }
         if code.contains("mvBridge.send(") { return make("Bridge", "Send", "outbound", first) }
         if code.contains("messages.on(") {
             var result = make("Bridge", "Register handler", "inbound", first)
@@ -263,11 +286,25 @@ public struct OrganismSystemSites: Codable, Equatable, Sendable {
             return result
         }
         if code.contains("grpc.Dial(") { return make("gRPC", "Dial", "outbound", first) }
-        if code.contains("res.json(") || code.contains("json.NewEncoder(") && code.contains(".Encode(") {
-            return make("HTTP", "Encode JSON response", "response")
+        if let status = code.firstMatch(of: #/res\.(sendStatus|status)\(([1-5]\d\d)\)(?:\.(json|send|end)\()?/#),
+           status.1 == "sendStatus" || status.3 != nil {
+            var result = make("HTTP", "Send status", "response")
+            result.response = "HTTP " + status.2 + (status.3 == "json" ? " · JSON" : "")
+            return result
         }
-        if code.contains("response.json(") || code.contains("response.text(") || code.contains("res.Body).Decode(") {
-            return make("HTTP", "Read response", "response")
+        if code.contains("res.json(") && !code.contains("res.json()") || code.contains("json.NewEncoder(") && code.contains(".Encode(") {
+            var result = make("HTTP", "Encode JSON response", "response")
+            result.response = code.firstMatch(of: #/(?:res\.json|\.Encode)\(\s*([\w.]+)\s*\)/#).map { "JSON · " + $0.1 } ?? "JSON"
+            return result
+        }
+        let reader = code.firstMatch(of: #/(\w+)\.(?:json|text)\(\s*\)/#)
+        if reader != nil || code.contains("res.Body).Decode(") {
+            var result = make("HTTP", "Read response", "response")
+            result.binding = reader.map { String($0.1) } ?? "res"
+            let format = code.contains(".text(") ? "Text" : code.contains(".json(") ? "JSON" : "Decoded value"
+            let value = code.firstMatch(of: #/(?:const|let|var)\s+(\w+(?:\s*:\s*\w+)?)\s*=/#)
+            result.response = value.map { format + " · " + $0.1 } ?? format
+            return result
         }
         let handler = code.contains("http.HandleFunc(") || code.contains("http.Handle(")
         let fetch = code.contains("fetch(")
@@ -285,8 +322,13 @@ public struct OrganismSystemSites: Codable, Equatable, Sendable {
             route = String(parts[1])
         }
         var result = make("HTTP", verb, inbound ? "inbound" : "outbound", route)
-        if inbound {
-            result.handler = raw.firstMatch(of: #/["']\s*,\s*(\w+)\s*\)/#).map { String($0.1) }
+        if !inbound {
+            result.binding = code.firstMatch(of: #/(\w+)(?:\s*,\s*\w+)?\s*:?=\s*(?:await\s+)?(?:fetch|http\.\w+|axios\.\w+)\(/#).map { String($0.1) }
+        } else {
+            result.handler = code.firstMatch(of: #/\(\s*,\s*(\w+)\s*\)/#).map { String($0.1) }
+            if code.contains(#/\(\s*,\s*(?:async\s+)?(?:\([^)]*\)\s*=>|func\s*\([^)]*\))\s*\{\s*$/#) {
+                result.inlineHandler = true
+            }
         }
         if let arg = code.firstMatch(of: #/JSON\.stringify\(\s*(\w+)\s*\)/#) {
             result.argument = String(arg.1)

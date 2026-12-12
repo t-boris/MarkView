@@ -16999,6 +16999,302 @@ window.MVPanels = {
 ;
 (function(O) {
   "use strict";
+  function indexExchange(model, idx, files, rows, paths, add, point, enclosing) {
+    const anatomy = model.anatomy || {}, sites = anatomy.sites || {};
+    const entries = [], gates = /* @__PURE__ */ new Map(), inputs = /* @__PURE__ */ new Map(), callers = /* @__PURE__ */ new Map();
+    const at = (loc) => loc && files.has(loc.filePath);
+    function attach(map, key, item) {
+      if (!key) return;
+      if (!map.has(key)) map.set(key, []);
+      if (!map.get(key).includes(item)) map.get(key).push(item);
+    }
+    for (const path of paths.values()) {
+      for (const action of path.actions) if (action.kind === "Call") attach(callers, action.target, path);
+    }
+    for (const check of sites.checks || []) {
+      if (!at(check.source) || !at(check.entry)) continue;
+      const fn = idx.functionsById.get(check.functionId);
+      if (check.functionId && !fn) continue;
+      const name = fn?.name || "Inline handler";
+      const gate = add(
+        "protection",
+        check.kind,
+        check.rule + " \xB7 " + name,
+        [point("Check", check.source, check.condition)],
+        { check, handlerId: fn?.id, protects: [] }
+      );
+      attach(gates, O.siteKey(check.entry), gate);
+    }
+    const resources = /* @__PURE__ */ new Map(), types = /* @__PURE__ */ new Map();
+    for (const resource of sites.behavior?.resources || []) {
+      if (resource.kind !== "File") continue;
+      for (const access of resource.accesses) attach(resources, O.siteKey(access.source), resource.name);
+    }
+    for (const type of sites.declarations || []) {
+      attach(types, type.source.filePath + "|" + type.name, type);
+    }
+    const protocol = /* @__PURE__ */ new Set(["HTTP", "gRPC", "Bridge", "Queue", "IPC"]);
+    const brokers = /* @__PURE__ */ new Map();
+    const operations = /* @__PURE__ */ new Map();
+    function exchange(kind, operation, peer, direction, source, format, options = {}) {
+      if (!at(source)) return null;
+      const names = kind === "File" && resources.get(O.siteKey(source));
+      if (names?.length === 1) peer += " \xB7 " + names[0];
+      const actor = point(direction, source, operation);
+      const inbound = direction === "inbound";
+      const label = (inbound ? "In \xB7 " : "Out \xB7 ") + operation;
+      const key = JSON.stringify([kind, label, O.siteKey(source), peer]);
+      if (operations.has(key)) return operations.get(key);
+      const local = enclosing(source);
+      const handler = options.handler;
+      const participant = handler || !options.registration && local;
+      const points = [actor];
+      if (participant) points.push(point(inbound ? "Handler" : "Caller", participant.sourceLocation, participant.name));
+      if (options.inline) points.push(point("Handler", source, "Inline handler"));
+      const type = options.input || options.request && /: *(\w+)$/.exec(format || "")?.[1];
+      const declarations = type && types.get(source.filePath + "|" + type);
+      const boundary = {
+        direction,
+        operation,
+        format: format || "Format unknown",
+        participant,
+        declaration: declarations?.length === 1 ? declarations[0] : null,
+        initiator: inbound ? peer : actor.home?.name,
+        replies: [],
+        ...options
+      };
+      const entry = add("exchange", kind, label, points, {
+        peer,
+        boundary,
+        gap: options.gap || (options.registration && !participant && !options.inline ? "Handler unresolved" : "")
+      });
+      if (!entry) return null;
+      entries.push(entry);
+      operations.set(key, entry);
+      if (inbound && !options.request) {
+        attach(inputs, participant?.id, entry);
+        const start = options.inline ? source : handler?.sourceLocation;
+        if (start) entry.gates = (gates.get(O.siteKey(start)) || []).filter((g) => options.inline ? !g.check.functionId : g.check.functionId === handler.id);
+        for (const guard of entry.gates || []) guard.protects.push(entry);
+      }
+      if (options.request) options.request.boundary.replies.push(entry);
+      return entry;
+    }
+    const links = rows.filter((e) => e.layer === "transport");
+    for (const port of sites.ports || []) {
+      if (!at(port.source) || port.direction !== "provider") continue;
+      const bus = anatomy.messageBuses?.find((b) => b.technology === port.mechanism.toLowerCase());
+      const broker = exchange(
+        port.mechanism,
+        port.operation,
+        "External broker \xB7 " + (port.destination || "address unknown"),
+        "outbound",
+        port.source,
+        "Connection",
+        { hub: bus, gap: !port.destination ? "Broker address unknown" : "" }
+      );
+      if (broker && bus) attach(brokers, bus.id, broker);
+    }
+    function message(link, endpoint, subject, inbound) {
+      if (!endpoint) return;
+      const { bus } = link;
+      const handler = idx.functionsById.get(endpoint.code?.handlerId);
+      const operation = endpoint.role + " \xB7 " + subject.subject;
+      const format = endpoint.code?.payload || (bus.technology === "nats" ? "Message bytes" : "Message format unknown");
+      const entry = exchange(
+        bus.displayName,
+        operation,
+        "External broker \xB7 " + bus.displayName,
+        inbound ? "inbound" : "outbound",
+        endpoint,
+        format,
+        {
+          hub: bus,
+          handler,
+          registration: inbound,
+          gap: subject.unresolved ? "Dynamic subject" : "",
+          connections: brokers.get(bus.id) || []
+        }
+      );
+      if (entry) (link.exchanges ||= []).push(entry);
+    }
+    function replies(request, link, inward) {
+      if (!request) return;
+      const { mechanism, receive, send } = link;
+      const data = request.boundary;
+      function reply(source, format, operation) {
+        exchange(
+          mechanism,
+          "Response \xB7 " + data.operation,
+          request.peer,
+          inward ? "outbound" : "inbound",
+          source,
+          format,
+          {
+            request,
+            initiator: data.initiator,
+            responseOperation: operation,
+            signature: data.signature,
+            opaque: data.opaque
+          }
+        );
+      }
+      for (const item of link.reply || []) {
+        if (inward !== (item.operation === "Read response")) reply(item.source, item.response, item.operation);
+      }
+      if (mechanism === "gRPC" && receive?.response && send) {
+        reply(send.source, receive.response + " \xB7 Protobuf", "Declared response \xB7 " + receive.pattern);
+      }
+    }
+    for (const link of links) {
+      const { send, receive, mechanism, label } = link;
+      if (link.bus) {
+        message(link, link.sender, link.subject, false);
+        message(link, link.site, link.listener || link.subject, true);
+        continue;
+      }
+      if (!send && !receive) continue;
+      const signature = receive?.direction === "interface" ? receive : null;
+      const target = idx.functionsById.get(link.receiverId);
+      const physical = protocol.has(mechanism);
+      if (receive && !signature) {
+        const peer2 = !physical ? receive.destination : mechanism === "HTTP" ? "HTTP client" : mechanism === "Queue" ? "External broker \xB7 Queue" : mechanism + " sender";
+        const request2 = exchange(
+          mechanism,
+          physical ? label : receive.operation,
+          peer2,
+          "inbound",
+          receive.source,
+          receive.request || receive.format,
+          {
+            handler: target,
+            registration: !!(physical || receive.handler || receive.inlineHandler),
+            inline: receive.inlineHandler,
+            contract: receive.contractSource,
+            transport: link,
+            input: receive.inputType,
+            route: receive.destination,
+            requestKind: mechanism === "HTTP"
+          }
+        );
+        if (request2) (link.exchanges ||= []).push(request2);
+        replies(request2, link, true);
+      }
+      if (!send || receive && !signature && mechanism !== "Queue") continue;
+      const peer = mechanism === "Queue" ? "External broker \xB7 Queue" : send.destination || "Unknown peer";
+      const operation = physical ? label : send.operation;
+      const format = signature ? signature.request + " \xB7 Protobuf" : send.request || send.format;
+      const opaque = mechanism === "gRPC" || mechanism === "HTTP";
+      const request = exchange(mechanism, operation, peer, "outbound", send.source, format, {
+        signature,
+        transport: link,
+        opaque,
+        input: send.inputType,
+        requestKind: opaque,
+        gap: !send.destination ? "Destination unknown" : ""
+      });
+      if (request) (link.exchanges ||= []).push(request);
+      replies(request, link, false);
+    }
+    for (const resource of sites.behavior?.resources || []) {
+      if (resource.kind !== "Database") continue;
+      for (const access of resource.accesses) {
+        const peer = (resource.client || "Database") + " \xB7 " + resource.name;
+        const query = exchange(
+          "Database",
+          access.operation + " \xB7 " + resource.name,
+          peer,
+          "outbound",
+          access.source,
+          "SQL",
+          { opaque: true, requestKind: access.role === "Read", gap: "Hosting unknown" }
+        );
+        if (query && access.role === "Read") exchange(
+          "Database",
+          "Result \xB7 " + resource.name,
+          peer,
+          "inbound",
+          access.source,
+          "Rows \xB7 shape unknown",
+          {
+            request: query,
+            initiator: query.boundary.initiator,
+            responseOperation: "Query result",
+            opaque: true
+          }
+        );
+      }
+    }
+    const byOperation = /* @__PURE__ */ new Map();
+    for (const entry of entries) {
+      attach(byOperation, O.siteKey(entry.points[0].source), entry);
+      const { participant, transport, request } = entry.boundary;
+      if (transport?.joints) entry.joints = transport.joints;
+      if (request) continue;
+      if (!participant) {
+        if (entry.boundary.direction !== "inbound") continue;
+        const actions = (entry.gates || []).map((g) => ({ kind: "Check", label: g.check.rule, source: g.check.source, entry: g }));
+        entry.boundary.path = add(
+          "control",
+          "External input",
+          entry.label,
+          entry.points,
+          { actions, gap: actions.length ? "" : "No further supported operation" }
+        );
+        continue;
+      }
+      if (!paths.has(participant.id)) {
+        const label = participant.qualifiedName || participant.name;
+        const path2 = add(
+          "control",
+          "Function",
+          label,
+          [point("Entry", participant.sourceLocation, label)],
+          { fn: participant, actions: [], gap: "No further supported operation" }
+        );
+        if (path2) paths.set(participant.id, path2);
+      }
+      const path = paths.get(participant.id);
+      if (path) (path.exchanges ||= []).push(entry);
+    }
+    for (const chain of gates.values()) {
+      for (const [i, gate] of chain.entries()) {
+        const next = gate.check.continuation;
+        if (!next) continue;
+        const key = O.siteKey(next.source);
+        const following = chain[i + 1];
+        if (following && O.siteKey(following.check.source) === key) gate.next = following;
+        else {
+          const options = (byOperation.get(key) || []).filter((e) => e.boundary.direction === "outbound");
+          if (options.length === 1) {
+            gate.next = options[0];
+            gate.next.gates = chain;
+            for (const guard of chain) guard.protects.push(gate.next);
+          }
+        }
+      }
+    }
+    return { entries, brokers, inputs, callers };
+  }
+  function guardHits(index, recording, snapshot) {
+    const matches = /* @__PURE__ */ new Map();
+    if (!recording || recording.snapshotId !== snapshot) return matches;
+    for (const span of recording.spans || []) {
+      const rule = span.attributes?.["markview.guard.rule"], res = span.resolution;
+      if (!rule || !span.codeLineNumber || res?.status !== "mapped" || !res.filePath || res.line !== span.codeLineNumber) continue;
+      const candidates = (index.bySite.get(O.siteKey(res)) || []).filter(({ entry }) => entry.check?.rule === rule && (!entry.check.functionId || entry.check.functionId === res.functionId));
+      if (candidates.length !== 1) continue;
+      const id = candidates[0].entry.id;
+      if (!matches.has(id)) matches.set(id, []);
+      matches.get(id).push(span);
+    }
+    return matches;
+  }
+  Object.assign(O, { indexExchange, guardHits });
+})(window["MVOrganism"]);
+;
+(function(O) {
+  "use strict";
   function unique(items, key = (item) => item.id) {
     return Array.from(new Map(items.map((item) => [key(item), item])).values());
   }
@@ -17286,14 +17582,26 @@ window.MVPanels = {
       }
     }
     const systems = systemIndex(model, idx);
+    for (const entry of systems.exchange.entries) {
+      const head = entry.points[0];
+      if (!paths.has(head.source.filePath)) continue;
+      const { operation, direction } = entry.boundary;
+      detail.ports.push({
+        id: entry.id,
+        title: entry.mechanism + " \xB7 " + operation,
+        direction,
+        site: head.source,
+        target: { kind: "systemSite", id: entry.id, item: entry }
+      });
+    }
     for (const moduleId of group.moduleIds) {
       for (const { entry, point } of systems.byModule.get(moduleId) || []) {
-        if (entry.bus || entry.caller || entry.layer === "protection" || entry.fn || entry.layer === "state" && (!entry.access || entry.mechanism === "Memory" && point.role !== "Read")) continue;
+        if (entry.bus || entry.boundary?.hub || entry.caller || entry.fn || entry.layer === "state" && (!entry.access || entry.mechanism === "Memory" && point.role !== "Read")) continue;
         if (entry.access && point.role === "Resource") {
           role(at(point.source), "Owned state", entry.label, point.source, [fact(entry.mechanism, point.source)]);
           continue;
         }
-        const direction = point.role === "Sender" ? "outbound" : ["Registration", "Handler"].includes(point.role) ? "inbound" : "";
+        const direction = entry.boundary ? entry.points[0] === point ? entry.boundary.direction : "" : point.role === "Sender" ? "outbound" : ["Registration", "Handler"].includes(point.role) ? "inbound" : "";
         role(
           at(point.source),
           entry.mechanism + " \xB7 " + point.role,
@@ -17359,7 +17667,7 @@ window.MVPanels = {
       for (const id of ex.connectedModuleIds) interfaceRole(id, ex.peerName, ex.direction, ex.evidence || [], edgeFacts(ex, idx));
     }
     for (const control of model.anatomy.security?.controls || []) {
-      for (const ev of control.evidence || []) role(at(ev), "Protection", control.title, ev, edgeFacts(control, idx));
+      for (const ev of control.evidence || []) role(at(ev), "Security hint", control.title, ev, edgeFacts(control, idx));
     }
     for (const file of files) {
       const fallback = byFile.get(file.id);
@@ -17764,7 +18072,7 @@ window.MVPanels = {
     function add(layer, mechanism, label, points, options = {}) {
       const active = points.filter((p) => p?.moduleId && p.source?.filePath && files.has(p.source.filePath));
       if (!active.length) return null;
-      const id = JSON.stringify([layer, mechanism, label, options.access?.operation, ...active.slice(0, 2).map((p) => siteKey(p.source))]);
+      const id = JSON.stringify([layer, mechanism, label, options.access?.operation, options.boundary && options.peer, ...active.slice(0, 2).map((p) => siteKey(p.source))]);
       if (byId.has(id)) return byId.get(id);
       const entry = { id, layer, mechanism, label, points: active, ...options };
       rows.push(entry);
@@ -17821,15 +18129,22 @@ window.MVPanels = {
       }
     }
     const ports = (sites.ports || []).filter((p) => files.has(p.source.filePath));
+    const inline = /* @__PURE__ */ new Map();
     const handlers = /* @__PURE__ */ new Map(), endpoints = /* @__PURE__ */ new Map(), responses = /* @__PURE__ */ new Map(), matched = /* @__PURE__ */ new Set();
     const requests = /* @__PURE__ */ new Map();
     const portKey = (p) => JSON.stringify([p.mechanism, p.destination, p.mechanism === "HTTP" ? p.operation : ""]);
     const enclosing = (loc) => (idx.functionsByFile.get(files.get(loc.filePath)?.id) || []).find((f) => f.sourceLocation?.line <= loc.line && loc.line <= (f.sourceLocation.endLine || f.sourceLocation.line));
+    for (const p of ports) if (p.inlineHandler && p.handlerEndLine) push(inline, p.source.filePath, p);
+    const scope = (loc) => {
+      const fn = enclosing(loc);
+      const body = inline.get(loc.filePath)?.find((p) => p.source.line < loc.line && loc.line <= p.handlerEndLine && (!fn || p.source.line >= fn.sourceLocation.line));
+      return body ? siteKey(body.source) : fn?.id;
+    };
     const execution = O.indexBehavior(model, idx, sites, files, add, point, enclosing);
     for (const fn of model.functions) push(handlers, fn.moduleId + ":" + fn.name, fn);
     for (const port of ports) {
-      if (port.direction === "response") push(responses, enclosing(port.source)?.id, port);
-      else if (port.mechanism === "HTTP" && port.direction === "outbound") push(requests, enclosing(port.source)?.id, port);
+      if (port.direction === "response") push(responses, scope(port.source), port);
+      else if (port.mechanism === "HTTP" && port.direction === "outbound") push(requests, scope(port.source), port);
       else if (port.destination && ["inbound", "interface"].includes(port.direction)) push(endpoints, portKey(port), port);
     }
     const wires = /* @__PURE__ */ new Map();
@@ -17843,23 +18158,29 @@ window.MVPanels = {
         receive.source,
         receive.operation + " \xB7 " + title
       ));
-      const candidates = receive?.handler && handlers.get(moduleAt(receive.source) + ":" + receive.handler)?.filter((fn) => files.get(fn.filePath)?.language === files.get(receive.source.filePath)?.language);
+      const candidates = receive?.handler && handlers.get(moduleAt(receive.source) + ":" + receive.handler)?.filter((fn) => {
+        const lang = files.get(receive.source.filePath)?.language;
+        return files.get(fn.filePath)?.language === lang && (!["typescript", "javascript"].includes(lang) || fn.filePath === receive.source.filePath);
+      });
       const handler = candidates?.length === 1 && candidates[0];
       if (handler) points.push(point("Handler", handler.sourceLocation, handler.name));
       if (receive?.inlineHandler) points.push(point("Handler", receive.source, "Inline handler"));
       const sourceFn = send && enclosing(send.source);
       const reply = [];
       if (kind === "HTTP") {
-        if (handler) reply.push(...(responses.get(handler.id) || []).filter((p) => p.operation === "Encode JSON response"));
-        if (sourceFn && requests.get(sourceFn.id)?.length === 1) {
-          reply.push(...(responses.get(sourceFn.id) || []).filter((p) => p.operation === "Read response" && p.source.line > send.source.line));
+        const server = receive?.inlineHandler ? siteKey(receive.source) : handler?.id;
+        const client = send && scope(send.source);
+        if (server) reply.push(...(responses.get(server) || []).filter((p) => p.operation === "Encode JSON response" || p.operation === "Send status"));
+        if (client) {
+          const operations = requests.get(client) || [];
+          const unique2 = operations.filter((op) => op.binding === send.binding).length === 1;
+          reply.push(...(responses.get(client) || []).filter((p) => p.operation === "Read response" && p.source.line > send.source.line && (p.binding ? unique2 && p.binding === send.binding : operations.length === 1)));
         }
       }
       const gap = !send ? "Sender unknown or external" : !receive ? "Receiver unknown or external" : receive.direction === "interface" ? "Implementation unknown" : receive.handler && !handler ? "Handler unresolved" : "";
       const peer = (!receive || !send) && port.destination;
-      const entry = add("transport", kind, title, points, { send, receive, reply, gap, peer });
+      const entry = add("transport", kind, title, points, { send, receive, reply, gap, peer, receiverId: handler?.id });
       if (receive) matched.add(receive);
-      if (peer) add("exchange", kind, title, points, { send, receive, reply, gap, peer });
       if (receive?.handler || receive?.inlineHandler) add(
         "control",
         "Registration",
@@ -17985,12 +18306,7 @@ window.MVPanels = {
         locals.push({ decl, points: participants });
       }
     }
-    for (const ex of anatomy.externalExchanges || []) for (const ev of ex.evidence || []) {
-      add("exchange", ex.transport, ex.peerName, [point(ex.direction, ev, ex.peerName)], { peer: ex.peerName });
-    }
-    for (const guard of anatomy.security?.controls || []) for (const ev of guard.evidence || []) {
-      add("protection", "Guard", guard.title, [point("Check", ev, guard.title)]);
-    }
+    const exchange = O.indexExchange(model, idx, files, rows, execution.paths, add, point, enclosing);
     const views = systemViews.map((view) => {
       const entries = rows.filter((row) => view.layers.includes(row.layer));
       const points = unique(entries.flatMap((row) => row.points), (p) => p.role + "|" + siteKey(p.source));
@@ -18005,11 +18321,11 @@ window.MVPanels = {
         gaps: entries.filter((e) => e.gap)
       };
     });
-    const result = { rows, bySite, byModule, byId, views, locals, ...execution };
+    const result = { rows, bySite, byModule, byId, views, locals, exchange, ...execution };
     indexes.set(model, result);
     return result;
   }
-  function systemBundles(index, layers, selected, visible) {
+  function systemBundles(index, layers, selected, visible, reached = null) {
     const bundles = /* @__PURE__ */ new Map();
     const route = selected?.route || selected?.routes?.[0] || selected;
     const paired = new Set([route, route?.contract, ...route?.joints || []].map((item) => item?.id));
@@ -18020,7 +18336,7 @@ window.MVPanels = {
       const points = crossing?.points || row.points;
       const head = points[0];
       const inbound = !crossing && (row.access && points.length === 1 && row.access.role !== "Write" || row.receive && !row.send || row.site && !row.sender || head.role === "inbound");
-      const ends = row.actions ? [head] : joint && !crossing && points.length > 1 ? unique(points.slice(1), (p) => p.home?.id) : [inbound ? null : points[1]];
+      const ends = row.boundary ? [null] : row.actions ? [head] : joint && !crossing && points.length > 1 ? unique(points.slice(1), (p) => p.home?.id) : [inbound ? null : points[1]];
       for (const end of ends) {
         let a = head, b = end;
         if (inbound) [a, b] = [end, head];
@@ -18035,6 +18351,7 @@ window.MVPanels = {
           b?.home?.id,
           emphasis ? row.id : row.mechanism,
           hidden,
+          row.boundary && row.peer,
           row.access ? [row.access.role, row.label] : row.layer === "protection" || row.layer === "state" ? siteKey(head.source) : null
         ]);
         if (!bundles.has(key)) bundles.set(key, {
@@ -18044,6 +18361,7 @@ window.MVPanels = {
           layer: row.layer,
           emphasis,
           entries: [],
+          observed: row.check && reached ? reached.has(row.id) : void 0,
           start: a?.home?.name || row.peer || "Unknown",
           end: b?.home?.name || row.peer || "Unknown",
           hidden
@@ -18051,7 +18369,7 @@ window.MVPanels = {
         bundles.get(key).entries.push(row);
       }
     }
-    return Array.from(bundles.values()).sort((a, b) => Number(b.emphasis) - Number(a.emphasis) || b.entries.length - a.entries.length);
+    return Array.from(bundles.values()).sort((a, b) => Number(b.emphasis) - Number(a.emphasis) || Number(!!b.observed) - Number(!!a.observed) || b.entries.length - a.entries.length);
   }
   Object.assign(O, { siteKey, systemIndex, systemBundles, deliveryRule, matchReason, boundaryOrigin, boundaryImpact, recordedBoundaries, atlasCounts, observation, atlasAnatomy, routeFacts, edgeFacts, fact, symbol, messageFacts, messageEvidence });
 })(window["MVOrganism"]);
@@ -18608,8 +18926,10 @@ window.MVPanels = {
         const direction = ["contracts", "foundation"].includes(row.layer) ? " \u2014 " : " \u2192 ";
         const name = row.access ? (entries.length > 1 ? entries.length + " \xD7 " : "") + (row.access.role === "Write" ? "Write \u2192 " + row.label : row.label + " \u2192 " + row.access.role) : entries.length > 1 ? entries.length + " \xD7 " + row.mechanism : row.layer === "transport" ? row.mechanism + " \xB7 " + row.label : row.layer === "state" ? row.points[0].role + " \xB7 " + row.label : row.label;
         const continuation = hidden ? (bundle.from ? " \xB7 to " : " \xB7 from ") + hidden : (!bundle.from || !bundle.to) && !["protection", "state"].includes(bundle.layer) ? " \xB7 " + (!bundle.from ? start : end) : "";
-        label.textContent = icons[row.layer] + " " + name + continuation;
-        label.title = start + direction + end + " \xB7 " + name + continuation;
+        const origin = bundle.observed === void 0 ? "" : bundle.observed ? "Reached \xB7 " : "Code \xB7 ";
+        if (bundle.observed !== void 0) label.dataset.reached = String(bundle.observed);
+        label.textContent = icons[row.layer] + " " + origin + (row.check ? row.mechanism + " \xB7 " : "") + name + continuation;
+        label.title = row.check ? origin + row.mechanism + " \xB7 " + name + " \xB7 " + M.siteKey(row.check.source) : start + direction + end + " \xB7 " + name + continuation;
         label.setAttribute("aria-label", label.title);
         label.addEventListener("click", () => callbacks.onSystemMarker(bundle));
         layer.append(line, label);
@@ -25946,7 +26266,7 @@ window.MVPanels = {
     const hero = mkEl("div", "organism-hero-card");
     hero.style.borderLeftColor = ps.color;
     const head = mkEl("div", "organism-sel-head");
-    const pill = mkEl("span", "organism-kind-pill", "Message bus");
+    const pill = mkEl("span", "organism-kind-pill", "Project bus \xB7 logical routes");
     pill.style.borderColor = ps.color;
     pill.style.color = ps.color;
     head.append(pill);
@@ -25958,6 +26278,9 @@ window.MVPanels = {
       "Publishers and subscribers share only a subject name, so no import shows these links. Each spoke joins a module that publishes or subscribes here."
     ));
     inspectorBody.append(hero);
+    const brokers = participation().exchange.brokers.get(bus.id) || [];
+    if (brokers.length) systemRows("External broker connections", brokers);
+    else inspectorBody.append(mkEl("p", "arch-muted", "External broker address unknown. This hub groups project routes."));
     const subjects = bus.subjects || [];
     whyHere(subjects.flatMap((topic) => [...topic.publishers, ...topic.subscribers].flatMap((site) => M.messageFacts(site, topic, visibleIdx))));
     const members = M.busMembers(bus).filter(function(m) {
@@ -26124,7 +26447,7 @@ window.MVPanels = {
     renderLegend(!!state2?.comparison, !!state2?.activeRecording);
     const show = visibleModel && overlays.size && selection?.kind !== "messageRoute";
     const selected = selection?.kind === "systemSite" ? selection.item : null;
-    sceneApi.setSystems(show ? M.systemBundles(participation(), overlays, selected, systemVisibility()) : []);
+    sceneApi.setSystems(show ? M.systemBundles(participation(), overlays, selected, systemVisibility(), overlays.has("protection") ? reachedChecks() : null) : []);
   }
   function fullAnatomy() {
     overlays.clear();
@@ -26220,7 +26543,7 @@ window.MVPanels = {
   function siteRow(entry, focus = null) {
     const points = entry.points.slice(0, 2);
     const joins = ["contracts", "foundation"].includes(entry.layer) ? " \u2014 " : " \u2192 ";
-    const description = entry.actions ? points[0].home?.name + " \xB7 " + points[0].source.filePath : points.map((p) => p.role + " \xB7 " + p.home?.name + " \xB7 " + p.source.line).join(joins);
+    const description = entry.boundary ? entry.peer + " \xB7 " + points[0].home?.name + " \xB7 " + M.siteKey(points[0].source) : entry.actions ? points[0].home?.name + " \xB7 " + points[0].source.filePath : points.map((p) => p.role + " \xB7 " + p.home?.name + " \xB7 " + p.source.line).join(joins);
     const row = hitRow(
       entry.label,
       entry.mechanism,
@@ -26268,6 +26591,11 @@ window.MVPanels = {
       factRow("External endpoints", view.external.map((e) => e.peer).join(", ") || "None resolved"),
       factRow("Gaps", String(view.gaps.length) + " known \xB7 static coverage is partial")
     );
+    if (view.id === "protection") {
+      const reached = reachedChecks();
+      summary.append(mkEl("p", "arch-muted", "Checks require a recognized predicate and an explicit exit in the local body. Select a port for its coverage."));
+      if (reached) summary.append(factRow("Reached in this recording", reached.size + " of " + view.entries.length + " sites \xB7 other checks are code context"));
+    }
     if (view.id === "structure") {
       const spine = mkButton("Foundation Backbone", () => inspectMember(null, "backbone", { id: "backbone:spine" }), "arch-btn");
       spine.dataset.systemBackbone = "";
@@ -26325,7 +26653,7 @@ window.MVPanels = {
   }
   function followOperation(entry, title) {
     const button = mkButton(title, () => {
-      const previous = selection?.kind === "systemSite" ? selection.item : null;
+      const previous = selection?.kind === "systemSite" ? selection.item : selection?.kind === "organPort" ? selection.item.target.item : null;
       const back = [...previous?.back || [], previous?.id].filter(Boolean).slice(-24);
       showSite({ ...entry, back });
     });
@@ -26381,6 +26709,10 @@ window.MVPanels = {
     }
     if (entry.fn) {
       body.append(factButton(M.symbol(entry.fn), snapId));
+      upstream(body, entry.fn);
+      for (const item of entry.exchanges || []) if (item.boundary.direction === "outbound") {
+        body.append(followOperation(item, "Output \u2192 " + item.label));
+      }
       const group = organOfModule(entry.fn.moduleId);
       const cell = group && M.atlasAnatomy(visibleModel, visibleIdx, group).cells.find((c) => c.functions.some((f) => f.id === entry.fn.id));
       if (cell) body.append(
@@ -26419,7 +26751,10 @@ window.MVPanels = {
       else block.append(mkEl("strong", "", label + " \xB7 external"));
       for (const cite of action.evidence || []) block.append(factButton(M.fact("ProcessGraph \xB7 " + kind, cite), snapId));
       if (basis) block.append(mkEl("span", "arch-muted", basis));
-      if (action.entry) block.append(followOperation(action.entry, "\u25A3 " + action.entry.label + " \xB7 " + kind));
+      if (action.entry) {
+        const icon = action.entry.check ? "\u2B21 " : "\u25A3 ";
+        block.append(followOperation(action.entry, icon + action.entry.label + " \xB7 " + kind));
+      }
       const fn = visibleIdx.functionsById.get(target);
       if (fn) {
         const verb = fn.id === entry.fn?.id ? "\u21BB Repeat" : kind === "Call" ? "\u2192 Enter" : "\u21E2 Execute";
@@ -26552,6 +26887,113 @@ window.MVPanels = {
     });
     body.append(simulate, form);
   }
+  function reachedChecks() {
+    const recording = currentState()?.activeRecording;
+    return recording ? M.guardHits(participation(), recording, currentSnapshotId()) : null;
+  }
+  function checkEvidence(body, gate, snapId, observed) {
+    const { check } = gate;
+    const block = mkEl("div", "organism-flow-block organism-flow-lane");
+    block.dataset.guardRule = check.rule;
+    const spans = observed?.get(gate.id) || [];
+    const origin = spans.length ? "Reached \xB7 recorded" : observed ? "Code context \xB7 no matching span" : "Source code";
+    block.dataset.guardOrigin = spans.length ? "recorded" : "code";
+    block.append(
+      mkEl("strong", "", origin + " \xB7 " + check.kind),
+      factButton(M.fact("Predicate \xB7 " + check.condition, check.source), snapId),
+      mkEl("span", "arch-muted", "Category inferred from the predicate name. The rejection exits this body.")
+    );
+    for (const span of spans) {
+      const row = mkButton("Recorded check \xB7 " + span.spanKey, () => {
+        pausePlayback();
+        seekTo(span.startOffsetMs);
+        inspectMember(null, "span", { ...span, id: span.spanKey });
+      });
+      row.dataset.guardSpan = span.spanKey;
+      block.append(row);
+    }
+    const refusal = factButton(M.fact("Reject \u2192 " + check.rejection.role, check.rejection.source), snapId);
+    refusal.dataset.rejection = check.rule;
+    block.append(refusal);
+    if (gate.next) block.append(followOperation(gate.next, "Accept \u2192 " + gate.next.label));
+    else if (check.continuation) block.append(factButton(M.fact("Accept \u2192 " + check.continuation.role, check.continuation.source), snapId));
+    else block.append(mkEl("span", "arch-muted", "Further operations unknown."));
+    body.append(block);
+  }
+  function portChecks(entry, snapId) {
+    const gates = entry.gates || [];
+    const section = mkSection("Protection at this port", gates.length, true);
+    const observed = reachedChecks();
+    section.body.dataset.portChecks = String(gates.length);
+    const scope = !visibleModel.anatomy.sites?.checks ? "Check analysis unavailable in this snapshot." : entry.boundary.registration && !entry.boundary.participant && !entry.boundary.inline ? "The local handler could not be resolved." : "Scope limited to recognized early exits in the straight-line prefix of the local body. Middleware and indirect checks are unknown.";
+    section.body.append(mkEl("p", "arch-muted", (gates.length ? "Source order. " : "No check located for this operation. ") + scope));
+    for (const [i, gate] of gates.entries()) {
+      section.body.append(followOperation(gate, i + 1 + " \xB7 " + gate.mechanism + " \xB7 " + gate.check.rule));
+      checkEvidence(section.body, gate, snapId, observed);
+    }
+    inspectorBody.append(section.details);
+  }
+  function upstream(body, fn) {
+    const { callers, inputs } = participation().exchange;
+    for (const port of inputs.get(fn.id) || []) body.append(followOperation(port, "Entry \u2192 " + port.label));
+    for (const caller of callers.get(fn.id) || []) body.append(followOperation(caller, "Possible caller \xB7 " + caller.label));
+  }
+  function renderExchange(entry, snapId) {
+    const { peer, boundary, points } = entry;
+    const { direction, format, request, replies, participant, initiator, hub, signature } = boundary;
+    const head = points[0], inbound = direction === "inbound";
+    const local = head.home?.name || "Local endpoint";
+    const card = mkEl("div", "organism-hero-card organism-flow-block organism-system-card");
+    card.dataset.exchangeDirection = direction;
+    card.append(
+      mkEl("strong", "", inbound ? peer + " \u2192 " + local : local + " \u2192 " + peer),
+      factRow(request ? "Returned data" : "Format", format)
+    );
+    if (boundary.requestKind || request) card.append(factRow("Initiated by", initiator || "Unknown"));
+    if (boundary.input) card.append(factRow("Declared input", boundary.input));
+    if (boundary.declaration) {
+      const type = boundary.declaration;
+      const link = factButton(M.fact("Local declaration \xB7 " + type.name, type.source), snapId);
+      link.dataset.exchangeType = type.name;
+      card.append(link);
+      for (const member of type.members) card.append(factButton(M.fact(member.role, member.source), snapId));
+    }
+    if (signature) card.append(factButton(M.fact(signature.pattern + " \xB7 " + signature.request + " \u2192 " + signature.response, signature.source), snapId));
+    if (boundary.contract) card.append(factButton(M.fact("Contract \xB7 " + format, boundary.contract), snapId));
+    if (boundary.responseOperation) card.append(factRow("Response operation", boundary.responseOperation));
+    if (boundary.opaque) card.append(mkEl(
+      "p",
+      "arch-muted",
+      "Route ends at " + peer + ". The implementation is opaque. A response here describes the local contract."
+    ));
+    if (request) card.append(followOperation(request, "Request \u2192 " + request.label));
+    for (const reply of replies) card.append(followOperation(reply, "Response \u2192 " + reply.boundary.format));
+    if (boundary.requestKind && !replies.length) card.append(factRow("Response", "Return operation unknown"));
+    if (hub) {
+      card.append(mkEl("p", "arch-muted", "The project bus groups possible routes by subject. The external broker carries messages. A connection identifies a client endpoint. Delivery is unknown."));
+      const button = mkButton("Project bus \xB7 " + hub.displayName, () => inspectMember(null, "messageBus", hub));
+      button.dataset.projectBus = hub.id;
+      card.append(button);
+      for (const connection of boundary.connections || []) {
+        card.append(followOperation(connection, "Connection in project \xB7 " + connection.peer));
+      }
+    }
+    if (inbound && !request) {
+      const handler = points.find((p) => p.role === "Handler");
+      card.append(factRow("First local receiver", handler ? handler.home?.name + " \xB7 " + handler.label : local + " \xB7 handler unknown"));
+    }
+    if (participant) {
+      const path = participation().paths.get(participant.id);
+      if (path) card.append(followOperation(path, (inbound && !request ? "Explore from source \u2192 " : "Upstream \xB7 ") + participant.name));
+      else card.append(factButton(M.symbol(participant), snapId));
+      if (!inbound || request) upstream(card, participant);
+    } else if (inbound && !request) {
+      if (boundary.path) card.append(followOperation(boundary.path, "Explore from source \u2192 " + boundary.operation));
+      card.append(factButton(M.fact("First known site", head.source), snapId));
+    }
+    inspectorBody.append(card);
+    portChecks(entry, snapId);
+  }
   function renderSite(entry, snapId) {
     const { layer, label, points, mechanism, send, receive, bus, subject, sender, site } = entry;
     const structural = layer === "foundation" || layer === "contracts";
@@ -26573,7 +27015,7 @@ window.MVPanels = {
     if (entry.decl && !points.some((p) => p.role === "Consumes")) note("Consumer unknown.");
     if (send?.inputType) note("Declared input \xB7 " + send.inputType);
     if (layer === "transport" && !send && !receive && !bus && !entry.caller) note("No remote peer resolved at this site.");
-    if (entry.peer) note("External or unresolved peer \xB7 " + entry.peer);
+    if (entry.peer && !entry.boundary) note("External or unresolved peer \xB7 " + entry.peer);
     if (send || receive) {
       if (mechanism === "IPC") note("Process boundary \xB7 pipe, socket or process channel. Peer process identity unknown.");
       if (mechanism === "Queue") note("Queue boundary \xB7 producer \u2192 destination \u2192 eligible consumer. Routing rule unknown.");
@@ -26614,6 +27056,16 @@ window.MVPanels = {
       }
     }
     inspectorBody.append(card);
+    if (entry.boundary) renderExchange(entry, snapId);
+    if (entry.check) {
+      checkEvidence(inspectorBody, entry, snapId, reachedChecks());
+      if (entry.protects.length) systemRows("Protected operations", entry.protects);
+      else inspectorBody.append(factButton(M.fact("Local body \xB7 " + entry.label, entry.check.entry), snapId));
+    }
+    if (layer === "transport" && entry.exchanges?.length) {
+      systemRows("External ports", entry.exchanges);
+      for (const port of entry.exchanges) if (port.boundary.direction === "inbound") portChecks(port, snapId);
+    }
     if (layer === "control") renderControl(entry, snapId);
     if (entry.resource) renderStateResource(entry, snapId);
     if (entry.actions || entry.resource) {
@@ -27207,7 +27659,8 @@ window.MVPanels = {
     }
     inspectorBody.append(hero);
     const target = port.target;
-    if (target.kind === "entryPoint") renderEntryPointInspector(target.item, snapId);
+    if (target.kind === "systemSite") renderSite(target.item, snapId);
+    else if (target.kind === "entryPoint") renderEntryPointInspector(target.item, snapId);
     else if (target.kind === "externalExchange") renderExternalExchangeInspector(target.item, snapId);
     else if (target.kind === "function") renderFunctionInspector(target.item, snapId);
     else if (target.kind === "messageSubject") renderMessageSubjectInspector(target.item, snapId);
@@ -28177,6 +28630,10 @@ window.MVPanels = {
       else stimulateTarget(ex.id);
     }, "arch-btn organism-primary-btn"));
     inspectorBody.append(actions);
+    const sources = new Set((ex.evidence || []).map(M.siteKey));
+    const operations = participation().exchange.entries.filter((item) => sources.has(M.siteKey(item.points[0].source)));
+    if (operations.length) systemRows("Source ports and checks", operations);
+    else inspectorBody.append(mkEl("p", "arch-muted", "No operation resolved at these sites. Only module-level hints are available."));
     const secForEx = visibleModel && visibleModel.anatomy && visibleModel.anatomy.security;
     if (secForEx) {
       const assess = (secForEx.boundaryAssessments || []).find(function(a) {
@@ -28188,8 +28645,8 @@ window.MVPanels = {
         const secCard = mkEl("div", "organism-diff-card");
         secCard.style.borderLeftColor = sCol;
         const sTop = mkEl("div", "organism-hit-top");
-        sTop.append(mkEl("span", "organism-hit-title", "\u{1F6E1} Boundary Protection"));
-        const sB = mkEl("span", "organism-mini-badge", stMeta.icon + " " + stMeta.label);
+        sTop.append(mkEl("span", "organism-hit-title", "Security hints \xB7 module scope"));
+        const sB = mkEl("span", "organism-mini-badge", "Heuristic");
         sB.style.borderColor = sCol;
         sB.style.color = sCol;
         sTop.append(sB);
@@ -28197,7 +28654,7 @@ window.MVPanels = {
         if (assess.gapSummary) {
           secCard.append(mkEl("div", "organism-sec-gap-line", assess.gapSummary));
         } else {
-          secCard.append(mkEl("div", "organism-hit-sub", "Protected by " + (assess.controlIds || []).length + " verified security control(s)."));
+          secCard.append(mkEl("div", "organism-hit-sub", (assess.controlIds || []).length + " module hints. Inspect a source port for check evidence."));
         }
         secCard.append(mkButton("Inspect Boundary Shield", function() {
           selectAndInspect({ kind: "securityBoundary", id: assess.exchangeId, item: assess }, { focusCamera: true });
@@ -29148,7 +29605,7 @@ window.MVPanels = {
     if (assessment.gapSummary) {
       hero.append(mkEl("p", "organism-sec-gap-line", assessment.gapSummary));
     } else {
-      hero.append(mkEl("p", "organism-hero-summary", "This external boundary is guarded by concrete security controls verified in source code."));
+      hero.append(mkEl("p", "organism-hero-summary", "Module-level hints only. Check the specific port for evidence in its handler."));
     }
     inspectorBody.append(hero);
     const actions = mkEl("div", "organism-action-row");
@@ -29578,6 +30035,12 @@ window.MVPanels = {
     }
     const target = M.spanTargetInfo(span);
     const recording = st.comparison ? side === "B" ? st.comparison.recordingB : st.comparison.recordingA : st.activeRecording;
+    if (visibleModel?.anatomy && span.attributes?.["markview.guard.rule"]) {
+      const index = participation();
+      for (const [id, spans] of M.guardHits(index, recording, snapId)) {
+        if (spans.some((hit) => hit.spanKey === span.spanKey)) inspectorBody.append(siteRow(index.byId.get(id)));
+      }
+    }
     const boundary = M.recordedBoundaries(st.model, recording).get(span.spanKey);
     if (boundary) {
       callBoundary.hidden = false;
@@ -30093,7 +30556,7 @@ window.MVPanels = {
     const secCard = mkEl("div", "organism-diff-card");
     secCard.style.borderLeftColor = secCol;
     const sHead = mkEl("div", "organism-hit-top");
-    sHead.append(mkEl("span", "organism-hit-title", "\u{1F6E1} Security Protection"));
+    sHead.append(mkEl("span", "organism-hit-title", "Security hints \xB7 module scope"));
     const sBadge = mkEl("span", "organism-mini-badge", secMeta ? secMeta.icon + " " + secMeta.label : "Internal");
     sBadge.style.borderColor = secCol;
     sBadge.style.color = secCol;
@@ -30102,7 +30565,7 @@ window.MVPanels = {
     if (port.gapSummary) {
       secCard.append(mkEl("div", "organism-sec-gap-line", port.gapSummary));
     } else if ((port.securityControls || []).length) {
-      secCard.append(mkEl("div", "organism-hit-sub", "Guarded by " + port.securityControls.length + " verified security control(s)."));
+      secCard.append(mkEl("div", "organism-hit-sub", port.securityControls.length + " module hints. Inspect the operation for check evidence."));
     } else {
       secCard.append(mkEl("div", "organism-hit-sub", "Operates inside the local application trust boundary."));
     }

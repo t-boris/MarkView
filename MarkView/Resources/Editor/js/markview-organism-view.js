@@ -3277,7 +3277,7 @@
         const hero = mkEl('div', 'organism-hero-card');
         hero.style.borderLeftColor = ps.color;
         const head = mkEl('div', 'organism-sel-head');
-        const pill = mkEl('span', 'organism-kind-pill', 'Message bus');
+        const pill = mkEl('span', 'organism-kind-pill', 'Project bus · logical routes');
         pill.style.borderColor = ps.color;
         pill.style.color = ps.color;
         head.append(pill);
@@ -3287,6 +3287,9 @@
             'Publishers and subscribers share only a subject name, so no import shows these links. Each spoke joins a module that publishes or subscribes here.'));
         inspectorBody.append(hero);
 
+        const brokers = participation().exchange.brokers.get(bus.id) || [];
+        if (brokers.length) systemRows('External broker connections', brokers);
+        else inspectorBody.append(mkEl('p', 'arch-muted', 'External broker address unknown. This hub groups project routes.'));
         const subjects = bus.subjects || [];
         whyHere(subjects.flatMap(topic => [...topic.publishers, ...topic.subscribers]
             .flatMap(site => M.messageFacts(site, topic, visibleIdx))));
@@ -3447,7 +3450,7 @@
         renderLegend(!!state?.comparison, !!state?.activeRecording);
         const show = visibleModel && overlays.size && selection?.kind !== 'messageRoute';
         const selected = selection?.kind === 'systemSite' ? selection.item : null;
-        sceneApi.setSystems(show ? M.systemBundles(participation(), overlays, selected, systemVisibility()) : []);
+        sceneApi.setSystems(show ? M.systemBundles(participation(), overlays, selected, systemVisibility(), overlays.has('protection') ? reachedChecks() : null) : []);
     }
 
     function fullAnatomy() {
@@ -3540,7 +3543,8 @@
     function siteRow(entry, focus = null) {
         const points = entry.points.slice(0, 2);
         const joins = ['contracts', 'foundation'].includes(entry.layer) ? ' — ' : ' → ';
-        const description = entry.actions ? points[0].home?.name + ' · ' + points[0].source.filePath :
+        const description = entry.boundary ? entry.peer + ' · ' + points[0].home?.name + ' · ' + M.siteKey(points[0].source) :
+            entry.actions ? points[0].home?.name + ' · ' + points[0].source.filePath :
             points.map(p => p.role + ' · ' + p.home?.name + ' · ' + p.source.line).join(joins);
         const row = hitRow(entry.label, entry.mechanism,
             (focus ? layerNames[entry.layer] + ' · ' + focus.role + ' · ' : '') +
@@ -3576,6 +3580,12 @@
         for (const [role, points] of view.roles) summary.append(factRow(role, String(points.length)));
         summary.append(factRow('External endpoints', view.external.map(e => e.peer).join(', ') || 'None resolved'),
             factRow('Gaps', String(view.gaps.length) + ' known · static coverage is partial'));
+        if (view.id === 'protection') {
+            const reached = reachedChecks();
+            summary.append(mkEl('p', 'arch-muted', 'Checks require a recognized predicate and an explicit exit in the local body. Select a port for its coverage.'));
+            if (reached) summary.append(factRow('Reached in this recording', reached.size + ' of ' + view.entries.length +
+                ' sites · other checks are code context'));
+        }
         if (view.id === 'structure') {
             const spine = mkButton('Foundation Backbone', () => inspectMember(null, 'backbone', { id: 'backbone:spine' }), 'arch-btn');
             spine.dataset.systemBackbone = '';
@@ -3631,7 +3641,8 @@
 
     function followOperation(entry, title) {
         const button = mkButton(title, () => {
-            const previous = selection?.kind === 'systemSite' ? selection.item : null;
+            const previous = selection?.kind === 'systemSite' ? selection.item :
+                selection?.kind === 'organPort' ? selection.item.target.item : null;
             const back = [...previous?.back || [], previous?.id].filter(Boolean).slice(-24);
             showSite({ ...entry, back });
         });
@@ -3687,6 +3698,10 @@
         }
         if (entry.fn) {
             body.append(factButton(M.symbol(entry.fn), snapId));
+            upstream(body, entry.fn);
+            for (const item of entry.exchanges || []) if (item.boundary.direction === 'outbound') {
+                body.append(followOperation(item, 'Output → ' + item.label));
+            }
             const group = organOfModule(entry.fn.moduleId);
             const cell = group && M.atlasAnatomy(visibleModel, visibleIdx, group).cells
                 .find(c => c.functions.some(f => f.id === entry.fn.id));
@@ -3720,7 +3735,10 @@
             else block.append(mkEl('strong', '', label + ' · external'));
             for (const cite of action.evidence || []) block.append(factButton(M.fact('ProcessGraph · ' + kind, cite), snapId));
             if (basis) block.append(mkEl('span', 'arch-muted', basis));
-            if (action.entry) block.append(followOperation(action.entry, '▣ ' + action.entry.label + ' · ' + kind));
+            if (action.entry) {
+                const icon = action.entry.check ? '⬡ ' : '▣ ';
+                block.append(followOperation(action.entry, icon + action.entry.label + ' · ' + kind));
+            }
             const fn = visibleIdx.functionsById.get(target);
             if (fn) {
                 const verb = fn.id === entry.fn?.id ? '↻ Repeat' : kind === 'Call' ? '→ Enter' : '⇢ Execute';
@@ -3846,6 +3864,118 @@
         body.append(simulate, form);
     }
 
+    function reachedChecks() {
+        const recording = currentState()?.activeRecording;
+        return recording ? M.guardHits(participation(), recording, currentSnapshotId()) : null;
+    }
+
+    function checkEvidence(body, gate, snapId, observed) {
+        const { check } = gate;
+        const block = mkEl('div', 'organism-flow-block organism-flow-lane');
+        block.dataset.guardRule = check.rule;
+        const spans = observed?.get(gate.id) || [];
+        const origin = spans.length ? 'Reached · recorded' : observed ? 'Code context · no matching span' : 'Source code';
+        block.dataset.guardOrigin = spans.length ? 'recorded' : 'code';
+        block.append(mkEl('strong', '', origin + ' · ' + check.kind),
+            factButton(M.fact('Predicate · ' + check.condition, check.source), snapId),
+            mkEl('span', 'arch-muted', 'Category inferred from the predicate name. The rejection exits this body.'));
+        for (const span of spans) {
+            const row = mkButton('Recorded check · ' + span.spanKey, () => {
+                pausePlayback();
+                seekTo(span.startOffsetMs);
+                inspectMember(null, 'span', { ...span, id: span.spanKey });
+            });
+            row.dataset.guardSpan = span.spanKey;
+            block.append(row);
+        }
+        const refusal = factButton(M.fact('Reject → ' + check.rejection.role, check.rejection.source), snapId);
+        refusal.dataset.rejection = check.rule;
+        block.append(refusal);
+        if (gate.next) block.append(followOperation(gate.next, 'Accept → ' + gate.next.label));
+        else if (check.continuation) block.append(factButton(M.fact('Accept → ' +
+            check.continuation.role, check.continuation.source), snapId));
+        else block.append(mkEl('span', 'arch-muted', 'Further operations unknown.'));
+        body.append(block);
+    }
+
+    function portChecks(entry, snapId) {
+        const gates = entry.gates || [];
+        const section = mkSection('Protection at this port', gates.length, true);
+        const observed = reachedChecks();
+        section.body.dataset.portChecks = String(gates.length);
+        const scope = !visibleModel.anatomy.sites?.checks ? 'Check analysis unavailable in this snapshot.' :
+            entry.boundary.registration && !entry.boundary.participant && !entry.boundary.inline ?
+                'The local handler could not be resolved.' :
+                'Scope limited to recognized early exits in the straight-line prefix of the local body. Middleware and indirect checks are unknown.';
+        section.body.append(mkEl('p', 'arch-muted', (gates.length ? 'Source order. ' :
+            'No check located for this operation. ') + scope));
+        for (const [i, gate] of gates.entries()) {
+            section.body.append(followOperation(gate, (i + 1) + ' · ' + gate.mechanism + ' · ' + gate.check.rule));
+            checkEvidence(section.body, gate, snapId, observed);
+        }
+        inspectorBody.append(section.details);
+    }
+
+    function upstream(body, fn) {
+        const { callers, inputs } = participation().exchange;
+        for (const port of inputs.get(fn.id) || []) body.append(followOperation(port, 'Entry → ' + port.label));
+        for (const caller of callers.get(fn.id) || []) body.append(followOperation(caller, 'Possible caller · ' + caller.label));
+    }
+
+    function renderExchange(entry, snapId) {
+        const { peer, boundary, points } = entry;
+        const { direction, format, request, replies, participant, initiator, hub, signature } = boundary;
+        const head = points[0], inbound = direction === 'inbound';
+        const local = head.home?.name || 'Local endpoint';
+        const card = mkEl('div', 'organism-hero-card organism-flow-block organism-system-card');
+        card.dataset.exchangeDirection = direction;
+        card.append(mkEl('strong', '', inbound ? peer + ' → ' + local : local + ' → ' + peer),
+            factRow(request ? 'Returned data' : 'Format', format));
+        if (boundary.requestKind || request) card.append(factRow('Initiated by', initiator || 'Unknown'));
+        if (boundary.input) card.append(factRow('Declared input', boundary.input));
+        if (boundary.declaration) {
+            const type = boundary.declaration;
+            const link = factButton(M.fact('Local declaration · ' + type.name, type.source), snapId);
+            link.dataset.exchangeType = type.name;
+            card.append(link);
+            for (const member of type.members) card.append(factButton(M.fact(member.role, member.source), snapId));
+        }
+        if (signature) card.append(factButton(M.fact(signature.pattern + ' · ' + signature.request + ' → ' +
+            signature.response, signature.source), snapId));
+        if (boundary.contract) card.append(factButton(M.fact('Contract · ' + format, boundary.contract), snapId));
+        if (boundary.responseOperation) card.append(factRow('Response operation', boundary.responseOperation));
+        if (boundary.opaque) card.append(mkEl('p', 'arch-muted',
+            'Route ends at ' + peer + '. The implementation is opaque. A response here describes the local contract.'));
+        if (request) card.append(followOperation(request, 'Request → ' + request.label));
+        for (const reply of replies) card.append(followOperation(reply, 'Response → ' + reply.boundary.format));
+        if (boundary.requestKind && !replies.length) card.append(factRow('Response', 'Return operation unknown'));
+        if (hub) {
+            card.append(mkEl('p', 'arch-muted', 'The project bus groups possible routes by subject. The external broker carries messages. A connection identifies a client endpoint. Delivery is unknown.'));
+            const button = mkButton('Project bus · ' + hub.displayName, () => inspectMember(null, 'messageBus', hub));
+            button.dataset.projectBus = hub.id;
+            card.append(button);
+            for (const connection of boundary.connections || []) {
+                card.append(followOperation(connection, 'Connection in project · ' + connection.peer));
+            }
+        }
+        if (inbound && !request) {
+            const handler = points.find(p => p.role === 'Handler');
+            card.append(factRow('First local receiver', handler ? handler.home?.name + ' · ' + handler.label :
+                local + ' · handler unknown'));
+        }
+        if (participant) {
+            const path = participation().paths.get(participant.id);
+            if (path) card.append(followOperation(path, (inbound && !request ? 'Explore from source → ' : 'Upstream · ') + participant.name));
+            else card.append(factButton(M.symbol(participant), snapId));
+            if (!inbound || request) upstream(card, participant);
+        } else if (inbound && !request) {
+            if (boundary.path) card.append(followOperation(boundary.path, 'Explore from source → ' + boundary.operation));
+            card.append(factButton(M.fact('First known site', head.source), snapId));
+        }
+        inspectorBody.append(card);
+        portChecks(entry, snapId);
+    }
+
     function renderSite(entry, snapId) {
         const { layer, label, points, mechanism, send, receive, bus, subject, sender, site } = entry;
         const structural = layer === 'foundation' || layer === 'contracts';
@@ -3866,7 +3996,7 @@
         if (entry.decl && !points.some(p => p.role === 'Consumes')) note('Consumer unknown.');
         if (send?.inputType) note('Declared input · ' + send.inputType);
         if (layer === 'transport' && !send && !receive && !bus && !entry.caller) note('No remote peer resolved at this site.');
-        if (entry.peer) note('External or unresolved peer · ' + entry.peer);
+        if (entry.peer && !entry.boundary) note('External or unresolved peer · ' + entry.peer);
         if (send || receive) {
             if (mechanism === 'IPC') note('Process boundary · pipe, socket or process channel. Peer process identity unknown.');
             if (mechanism === 'Queue') note('Queue boundary · producer → destination → eligible consumer. Routing rule unknown.');
@@ -3904,6 +4034,16 @@
             }
         }
         inspectorBody.append(card);
+        if (entry.boundary) renderExchange(entry, snapId);
+        if (entry.check) {
+            checkEvidence(inspectorBody, entry, snapId, reachedChecks());
+            if (entry.protects.length) systemRows('Protected operations', entry.protects);
+            else inspectorBody.append(factButton(M.fact('Local body · ' + entry.label, entry.check.entry), snapId));
+        }
+        if (layer === 'transport' && entry.exchanges?.length) {
+            systemRows('External ports', entry.exchanges);
+            for (const port of entry.exchanges) if (port.boundary.direction === 'inbound') portChecks(port, snapId);
+        }
         if (layer === 'control') renderControl(entry, snapId);
         if (entry.resource) renderStateResource(entry, snapId);
         if (entry.actions || entry.resource) {
@@ -4496,7 +4636,8 @@
         }
         inspectorBody.append(hero);
         const target = port.target;
-        if (target.kind === 'entryPoint') renderEntryPointInspector(target.item, snapId);
+        if (target.kind === 'systemSite') renderSite(target.item, snapId);
+        else if (target.kind === 'entryPoint') renderEntryPointInspector(target.item, snapId);
         else if (target.kind === 'externalExchange') renderExternalExchangeInspector(target.item, snapId);
         else if (target.kind === 'function') renderFunctionInspector(target.item, snapId);
         else if (target.kind === 'messageSubject') renderMessageSubjectInspector(target.item, snapId);
@@ -5485,6 +5626,11 @@
         }, 'arch-btn organism-primary-btn'));
         inspectorBody.append(actions);
 
+        const sources = new Set((ex.evidence || []).map(M.siteKey));
+        const operations = participation().exchange.entries.filter(item => sources.has(M.siteKey(item.points[0].source)));
+        if (operations.length) systemRows('Source ports and checks', operations);
+        else inspectorBody.append(mkEl('p', 'arch-muted', 'No operation resolved at these sites. Only module-level hints are available.'));
+
         // Security Protection Card for External Boundary Interface (DEC-019, DEC-021)
         const secForEx = visibleModel && visibleModel.anatomy && visibleModel.anatomy.security;
         if (secForEx) {
@@ -5495,8 +5641,8 @@
                 const secCard = mkEl('div', 'organism-diff-card');
                 secCard.style.borderLeftColor = sCol;
                 const sTop = mkEl('div', 'organism-hit-top');
-                sTop.append(mkEl('span', 'organism-hit-title', '🛡 Boundary Protection'));
-                const sB = mkEl('span', 'organism-mini-badge', stMeta.icon + ' ' + stMeta.label);
+                sTop.append(mkEl('span', 'organism-hit-title', 'Security hints · module scope'));
+                const sB = mkEl('span', 'organism-mini-badge', 'Heuristic');
                 sB.style.borderColor = sCol;
                 sB.style.color = sCol;
                 sTop.append(sB);
@@ -5504,7 +5650,7 @@
                 if (assess.gapSummary) {
                     secCard.append(mkEl('div', 'organism-sec-gap-line', assess.gapSummary));
                 } else {
-                    secCard.append(mkEl('div', 'organism-hit-sub', 'Protected by ' + (assess.controlIds || []).length + ' verified security control(s).'));
+                    secCard.append(mkEl('div', 'organism-hit-sub', (assess.controlIds || []).length + ' module hints. Inspect a source port for check evidence.'));
                 }
                 secCard.append(mkButton('Inspect Boundary Shield', function () {
                     selectAndInspect({ kind: 'securityBoundary', id: assess.exchangeId, item: assess }, { focusCamera: true });
@@ -6541,7 +6687,7 @@
         if (assessment.gapSummary) {
             hero.append(mkEl('p', 'organism-sec-gap-line', assessment.gapSummary));
         } else {
-            hero.append(mkEl('p', 'organism-hero-summary', 'This external boundary is guarded by concrete security controls verified in source code.'));
+            hero.append(mkEl('p', 'organism-hero-summary', 'Module-level hints only. Check the specific port for evidence in its handler.'));
         }
         inspectorBody.append(hero);
 
@@ -6986,6 +7132,12 @@
 
         const target = M.spanTargetInfo(span);
         const recording = st.comparison ? (side === 'B' ? st.comparison.recordingB : st.comparison.recordingA) : st.activeRecording;
+        if (visibleModel?.anatomy && span.attributes?.['markview.guard.rule']) {
+            const index = participation();
+            for (const [id, spans] of M.guardHits(index, recording, snapId)) {
+                if (spans.some(hit => hit.spanKey === span.spanKey)) inspectorBody.append(siteRow(index.byId.get(id)));
+            }
+        }
         const boundary = M.recordedBoundaries(st.model, recording).get(span.spanKey);
         if (boundary) {
             callBoundary.hidden = false;
@@ -7560,7 +7712,7 @@
         const secCard = mkEl('div', 'organism-diff-card');
         secCard.style.borderLeftColor = secCol;
         const sHead = mkEl('div', 'organism-hit-top');
-        sHead.append(mkEl('span', 'organism-hit-title', '🛡 Security Protection'));
+        sHead.append(mkEl('span', 'organism-hit-title', 'Security hints · module scope'));
         const sBadge = mkEl('span', 'organism-mini-badge', secMeta ? (secMeta.icon + ' ' + secMeta.label) : 'Internal');
         sBadge.style.borderColor = secCol;
         sBadge.style.color = secCol;
@@ -7569,7 +7721,7 @@
         if (port.gapSummary) {
             secCard.append(mkEl('div', 'organism-sec-gap-line', port.gapSummary));
         } else if ((port.securityControls || []).length) {
-            secCard.append(mkEl('div', 'organism-hit-sub', 'Guarded by ' + port.securityControls.length + ' verified security control(s).'));
+            secCard.append(mkEl('div', 'organism-hit-sub', port.securityControls.length + ' module hints. Inspect the operation for check evidence.'));
         } else {
             secCard.append(mkEl('div', 'organism-hit-sub', 'Operates inside the local application trust boundary.'));
         }

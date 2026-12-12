@@ -242,15 +242,23 @@
             }
         }
         const systems = systemIndex(model, idx);
+        for (const entry of systems.exchange.entries) {
+            const head = entry.points[0];
+            if (!paths.has(head.source.filePath)) continue;
+            const { operation, direction } = entry.boundary;
+            detail.ports.push({ id: entry.id, title: entry.mechanism + ' · ' + operation, direction,
+                site: head.source, target: { kind: 'systemSite', id: entry.id, item: entry } });
+        }
         for (const moduleId of group.moduleIds) {
             for (const { entry, point } of systems.byModule.get(moduleId) || []) {
-                if (entry.bus || entry.caller || entry.layer === 'protection' || entry.fn ||
+                if (entry.bus || entry.boundary?.hub || entry.caller || entry.fn ||
                     entry.layer === 'state' && (!entry.access || entry.mechanism === 'Memory' && point.role !== 'Read')) continue;
                 if (entry.access && point.role === 'Resource') {
                     role(at(point.source), 'Owned state', entry.label, point.source, [fact(entry.mechanism, point.source)]);
                     continue;
                 }
-                const direction = point.role === 'Sender' ? 'outbound' :
+                const direction = entry.boundary ? (entry.points[0] === point ? entry.boundary.direction : '') :
+                    point.role === 'Sender' ? 'outbound' :
                     ['Registration', 'Handler'].includes(point.role) ? 'inbound' : '';
                 role(at(point.source), entry.mechanism + ' · ' + point.role, entry.label, point.source,
                     [fact(entry.points[0].label, entry.points[0].source)], direction);
@@ -298,7 +306,7 @@
             for (const id of ex.connectedModuleIds) interfaceRole(id, ex.peerName, ex.direction, ex.evidence || [], edgeFacts(ex, idx));
         }
         for (const control of model.anatomy.security?.controls || []) {
-            for (const ev of control.evidence || []) role(at(ev), 'Protection', control.title, ev, edgeFacts(control, idx));
+            for (const ev of control.evidence || []) role(at(ev), 'Security hint', control.title, ev, edgeFacts(control, idx));
         }
         for (const file of files) {
             const fallback = byFile.get(file.id);
@@ -692,7 +700,7 @@
         function add(layer, mechanism, label, points, options = {}) {
             const active = points.filter(p => p?.moduleId && p.source?.filePath && files.has(p.source.filePath));
             if (!active.length) return null;
-            const id = JSON.stringify([layer, mechanism, label, options.access?.operation, ...active.slice(0, 2).map(p => siteKey(p.source))]);
+            const id = JSON.stringify([layer, mechanism, label, options.access?.operation, options.boundary && options.peer, ...active.slice(0, 2).map(p => siteKey(p.source))]);
             if (byId.has(id)) return byId.get(id);
             const entry = { id, layer, mechanism, label, points: active, ...options };
             rows.push(entry);
@@ -741,16 +749,25 @@
         // Match only compatible ports. A service signature can establish the RPC shape,
         // never the address of a running server. Keep unmatched ports in both directions.
         const ports = (sites.ports || []).filter(p => files.has(p.source.filePath));
+        const inline = new Map();
         const handlers = new Map(), endpoints = new Map(), responses = new Map(), matched = new Set();
         const requests = new Map();
         const portKey = p => JSON.stringify([p.mechanism, p.destination, p.mechanism === 'HTTP' ? p.operation : '']);
         const enclosing = loc => (idx.functionsByFile.get(files.get(loc.filePath)?.id) || []).find(f =>
             f.sourceLocation?.line <= loc.line && loc.line <= (f.sourceLocation.endLine || f.sourceLocation.line));
+        for (const p of ports) if (p.inlineHandler && p.handlerEndLine) push(inline, p.source.filePath, p);
+        // Inline registrations need a scope of their own, including at top level.
+        const scope = loc => {
+            const fn = enclosing(loc);
+            const body = inline.get(loc.filePath)?.find(p => p.source.line < loc.line && loc.line <= p.handlerEndLine &&
+                (!fn || p.source.line >= fn.sourceLocation.line));
+            return body ? siteKey(body.source) : fn?.id;
+        };
         const execution = O.indexBehavior(model, idx, sites, files, add, point, enclosing);
         for (const fn of model.functions) push(handlers, fn.moduleId + ':' + fn.name, fn);
         for (const port of ports) {
-            if (port.direction === 'response') push(responses, enclosing(port.source)?.id, port);
-            else if (port.mechanism === 'HTTP' && port.direction === 'outbound') push(requests, enclosing(port.source)?.id, port);
+            if (port.direction === 'response') push(responses, scope(port.source), port);
+            else if (port.mechanism === 'HTTP' && port.direction === 'outbound') push(requests, scope(port.source), port);
             else if (port.destination && ['inbound', 'interface'].includes(port.direction)) push(endpoints, portKey(port), port);
         }
         const wires = new Map();
@@ -762,7 +779,11 @@
             if (receive) points.push(point(receive.direction === 'interface' ? 'Service signature' : 'Registration',
                 receive.source, receive.operation + ' · ' + title));
             const candidates = receive?.handler && handlers.get(moduleAt(receive.source) + ':' + receive.handler)
-                ?.filter(fn => files.get(fn.filePath)?.language === files.get(receive.source.filePath)?.language);
+                ?.filter(fn => {
+                    const lang = files.get(receive.source.filePath)?.language;
+                    return files.get(fn.filePath)?.language === lang &&
+                        (!['typescript', 'javascript'].includes(lang) || fn.filePath === receive.source.filePath);
+                });
             const handler = candidates?.length === 1 && candidates[0];
             if (handler) points.push(point('Handler', handler.sourceLocation, handler.name));
             if (receive?.inlineHandler) points.push(point('Handler', receive.source, 'Inline handler'));
@@ -771,18 +792,23 @@
             // several requests merely because they share an enclosing function.
             const reply = [];
             if (kind === 'HTTP') {
-                if (handler) reply.push(...(responses.get(handler.id) || []).filter(p => p.operation === 'Encode JSON response'));
-                if (sourceFn && requests.get(sourceFn.id)?.length === 1) {
-                    reply.push(...(responses.get(sourceFn.id) || []).filter(p =>
-                        p.operation === 'Read response' && p.source.line > send.source.line));
+                const server = receive?.inlineHandler ? siteKey(receive.source) : handler?.id;
+                const client = send && scope(send.source);
+                if (server) reply.push(...(responses.get(server) || []).filter(p =>
+                    p.operation === 'Encode JSON response' || p.operation === 'Send status'));
+                if (client) {
+                    const operations = requests.get(client) || [];
+                    const unique = operations.filter(op => op.binding === send.binding).length === 1;
+                    reply.push(...(responses.get(client) || []).filter(p =>
+                        p.operation === 'Read response' && p.source.line > send.source.line &&
+                        (p.binding ? unique && p.binding === send.binding : operations.length === 1)));
                 }
             }
             const gap = !send ? 'Sender unknown or external' : !receive ? 'Receiver unknown or external' :
                 receive.direction === 'interface' ? 'Implementation unknown' : receive.handler && !handler ? 'Handler unresolved' : '';
             const peer = (!receive || !send) && port.destination;
-            const entry = add('transport', kind, title, points, { send, receive, reply, gap, peer });
+            const entry = add('transport', kind, title, points, { send, receive, reply, gap, peer, receiverId: handler?.id });
             if (receive) matched.add(receive);
-            if (peer) add('exchange', kind, title, points, { send, receive, reply, gap, peer });
             if (receive?.handler || receive?.inlineHandler) add('control', 'Registration', receive.handler || title,
                 points.slice(send ? 1 : 0), { handlerId: handler?.id, trigger: title, gap: handler || receive.inlineHandler ? '' : 'Handler unresolved' });
             if (kind === 'Queue' && send) add('control', 'Enqueue', title, points,
@@ -888,12 +914,7 @@
                 locals.push({ decl, points: participants });
             }
         }
-        for (const ex of anatomy.externalExchanges || []) for (const ev of ex.evidence || []) {
-            add('exchange', ex.transport, ex.peerName, [point(ex.direction, ev, ex.peerName)], { peer: ex.peerName });
-        }
-        for (const guard of anatomy.security?.controls || []) for (const ev of guard.evidence || []) {
-            add('protection', 'Guard', guard.title, [point('Check', ev, guard.title)]);
-        }
+        const exchange = O.indexExchange(model, idx, files, rows, execution.paths, add, point, enclosing);
         const views = systemViews.map(view => {
             const entries = rows.filter(row => view.layers.includes(row.layer));
             const points = unique(entries.flatMap(row => row.points), p => p.role + '|' + siteKey(p.source));
@@ -902,12 +923,12 @@
             return { ...view, entries, roles, groups: unique(points.map(p => p.home).filter(Boolean)),
                 external: unique(entries.filter(e => e.peer), e => e.peer), gaps: entries.filter(e => e.gap) };
         });
-        const result = { rows, bySite, byModule, byId, views, locals, ...execution };
+        const result = { rows, bySite, byModule, byId, views, locals, exchange, ...execution };
         indexes.set(model, result);
         return result;
     }
 
-    function systemBundles(index, layers, selected, visible) {
+    function systemBundles(index, layers, selected, visible, reached = null) {
         const bundles = new Map();
         const route = selected?.route || selected?.routes?.[0] || selected;
         // A navigation breadcrumb may wrap the entry. Map emphasis follows the
@@ -921,7 +942,7 @@
             const points = crossing?.points || row.points;
             const head = points[0];
             const inbound = !crossing && (row.access && points.length === 1 && row.access.role !== 'Write' || row.receive && !row.send || row.site && !row.sender || head.role === 'inbound');
-            const ends = row.actions ? [head] : joint && !crossing && points.length > 1 ?
+            const ends = row.boundary ? [null] : row.actions ? [head] : joint && !crossing && points.length > 1 ?
                 unique(points.slice(1), p => p.home?.id) : [inbound ? null : points[1]];
             for (const end of ends) {
                 let a = head, b = end;
@@ -931,15 +952,16 @@
                 const from = shown(a) ? a.moduleId : null, to = shown(b) ? b.moduleId : null;
                 const hidden = !from ? a?.home?.name : !to ? b?.home?.name : '';
                 const emphasis = paired.has(row.id);
-                const key = JSON.stringify([row.layer, a?.home?.id, b?.home?.id, emphasis ? row.id : row.mechanism, hidden,
+                const key = JSON.stringify([row.layer, a?.home?.id, b?.home?.id, emphasis ? row.id : row.mechanism, hidden, row.boundary && row.peer,
                     row.access ? [row.access.role, row.label] : row.layer === 'protection' || row.layer === 'state' ? siteKey(head.source) : null]);
                 if (!bundles.has(key)) bundles.set(key, { id: key, from, to, layer: row.layer, emphasis, entries: [],
+                    observed: row.check && reached ? reached.has(row.id) : undefined,
                     start: a?.home?.name || row.peer || 'Unknown', end: b?.home?.name || row.peer || 'Unknown', hidden });
                 bundles.get(key).entries.push(row);
             }
         }
         return Array.from(bundles.values()).sort((a, b) =>
-            Number(b.emphasis) - Number(a.emphasis) || b.entries.length - a.entries.length);
+            Number(b.emphasis) - Number(a.emphasis) || Number(!!b.observed) - Number(!!a.observed) || b.entries.length - a.entries.length);
     }
 
     Object.assign(O, { siteKey, systemIndex, systemBundles, deliveryRule, matchReason, boundaryOrigin, boundaryImpact, recordedBoundaries, atlasCounts, observation, atlasAnatomy, routeFacts, edgeFacts, fact, symbol, messageFacts, messageEvidence });
