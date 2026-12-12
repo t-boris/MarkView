@@ -1,0 +1,78 @@
+---
+type: feature
+id: code-organism-atlas
+title: Code Organism Atlas
+status: backlog
+owner: Boris Tsekinovsky
+created: 2026-12-12
+provenance: Created by an AI agent through MarkView from Boris Tsekinovsky, product design discussion, 2026-12-12
+understanding:
+  Problem: known
+  Target Users: known
+  Primary Workflow: known
+  Permissions: known
+  Failure Scenarios: known
+  Data Model: known
+  Notifications: n/a
+  Security: known
+  Analytics: n/a
+  Dependencies: known
+  Acceptance Criteria: known
+schema: 1
+related: code-organism
+updated: 2026-12-12
+---
+
+# Code Organism Atlas
+
+## Idea
+
+Open X-Ray → Organism on an unfamiliar repository. A developer should be able to explain what the application does, what belongs together, how the parts cooperate, what crosses each boundary and what happened to a particular input. The atlas gives the developer three ways into the same code: select an organ for its responsibility, select a system for its participants throughout the body, or select a call for its causal history.
+
+The existing [Code Organism](../code-organism/overview.md) supplies the live source model, working-tree and revision views, protocol channels, message bus analysis and recording playback. Today a named group hull can enclose several modules but cannot explain itself when clicked. A primary system label describes a module's role. A signal hop describes reachability. The new feature makes the group selectable, locates each system at the code that participates in it, and reconstructs an individual call at the precision its evidence supports.
+
+### Read the body at three scales
+
+| Scale | What the developer sees | What selection opens |
+| --- | --- | --- |
+| Whole application | Solid, labeled organs with their principal boundaries and neighbors. A summary shows production code size, entry points, known external peers, communication mechanisms and analysis coverage. | Select the organ surface or label to see its purpose, members, grouping evidence, inbound and outbound ports, dependencies and state. |
+| Open organ | A cutaway with cells arranged inside. Interface sites remain on the perimeter. Related external routes remain identifiable at the edge of the focus. | Select a cell for its trigger, responsibility, internal operations and outputs. Select a port to see what crosses it, who can use it and its source. |
+| Inside a cell | Receptors, outgoing ports, private types, state and groups of functions that cooperate on a named job. | Pick a role or an individual expression and open the exact supported source. One file can contribute to several parts. Breadcrumbs lead back to the same context. |
+
+For a team-defined boundary, the developer can inspect an inferred split, merge or reassignment, see its effect on membership and then pin it to the project. Shared infrastructure retains an identity that many organs can depend on. Counts disclose their members so the developer can investigate why a small component has many consumers or why a large one has a narrow interface. [Automatic boundaries](requirements/REQ-001.md) · [Author curation](requirements/REQ-002.md) · [Organ selection and cutaway](requirements/REQ-003.md) · [Cells and internal parts](requirements/REQ-004.md) · [Size and coupling](requirements/REQ-005.md) · [Source evidence](requirements/REQ-006.md)
+
+### Look through the body one system at a time
+
+The developer selects a system from the atlas and sees its route through organs in their familiar positions. A second selection can superimpose another system, for example the wire contract over its transport. A module can have one primary architectural role while its receptors, calls, data and checks participate in several systems. The system inspector explains the role of each participant and points to the supporting code. [Participation across organs](requirements/REQ-007.md) · [Overlays and selection](requirements/REQ-008.md)
+
+| View in the atlas | How it reads | A question it answers |
+| --- | --- | --- |
+| Transport · circulation | Directed vessels meet at ports. A bus opens into subjects, senders and eligible subscriptions. HTTP, gRPC, bridge and IPC crossings identify both ends where known. | How does this operation reach the next organ, and who else could receive it? [Crossings](requirements/REQ-009.md) · [Event routing](requirements/REQ-010.md) |
+| Control and execution · nervous system | Call lines, switches and separate lanes reveal dispatch, branches, returns, asynchronous work and resumption. | Which operation decides what happens next? [Control paths](requirements/REQ-011.md) |
+| Foundation and contracts · skeleton and joints | The backbone shows structural support. A joint shows the contract linking specific organs. Opening a cell reveals its private types. | Who supplies this interface, who depends on it and which data actually fit through it? [Structure and contracts](requirements/REQ-012.md) |
+| State and data · storage and exchange | Named resources identify memory, files, caches and tables. Directional read and write markers meet at the resource. | Who owns this value, who changes it and what connects a later read to a particular write? [State and causality](requirements/REQ-013.md) |
+| External exchange · respiratory system | Surface ports connect a local organ to a named external participant. | What enters or leaves this repository, in which direction and format, and where does local knowledge end? [External exchange](requirements/REQ-014.md) |
+| Protection · immune system | Guards appear at the specific receptor, operation or crossing they protect. | Where is the input validated, the caller identified or access decided? [Protective checks](requirements/REQ-015.md) |
+
+### Follow one input
+
+Select an external event, function or port. A side-by-side sequence and map share one selection. Each step describes the cause, operation, participating organs, transport, data before and after the operation, outcome and source. The developer can advance, go back, pause, follow a branch and open the responsible line. Each mode names what establishes its steps.
+
+- **Explore from source** works immediately on local files. It exposes possible paths and conditions. Dynamic dispatch, opaque external implementations and unresolved targets have explicit stopping points. [Code exploration](requirements/REQ-018.md)
+- **Simulate** lets the developer supply function arguments and external outcomes. A successful response, absent row, timeout or chosen delivery can select a different modeled branch. The trace of the simulation identifies inputs, derived values, assumptions and unsupported operations. [Controlled simulation](requirements/REQ-019.md)
+- **Recorded run** shows the events captured by instrumentation, tied to the recorded source. Timing, failed operations, attempts, message sends and receives are available where captured. A gap and an observed operation with unknown source have different representations. Two compatible runs can be compared on the same body. [Recorded evidence](requirements/REQ-020.md) · [Run comparison](requirements/REQ-021.md)
+
+For example, supply order ID 42 and amount 1500 to submit. The NATS publish site sends the bytes of the ID. A Risk subscriber converts those bytes to a string, updates a process-local counter and publishes risk.approved. On the Contracts overlay the amount ends inside Orders. On the State overlay the counter appears inside Risk. A source match to the NATS subject identifies a possible receipt. A concrete observed receipt requires evidence from the run. [Value inspection](requirements/REQ-016.md) · [Causal timeline](requirements/REQ-017.md) · [Step-by-step fixture](references/SRC-003.md)
+
+### Delivery sequence and full acceptance
+
+1. Start with selectable organ shells and one complete Orders → NATS → Risk path. Overlay Transport and Contracts and show the payload narrowing at the boundary.
+2. Expand to editable grouping, cell interiors, size and complexity inspectors, and the complete six-view atlas. Cover cell-local roles, shared state, external peers and checks at real boundaries.
+3. Complete interactive code exploration and simulation across direct calls, messages, storage and external responses. Exercise success, rejection, timeout, fan-out and unresolved targets.
+4. Complete recorded playback and comparison on the same anatomy, and exercise navigation in dense and partially understood repositories. Acceptance includes returning from source to the same selection, inspecting overlapping systems and retaining evidence precision across revisions. [Navigation in complex repositories](requirements/REQ-022.md)
+
+The full feature is accepted against all four stages. The evidence suite includes the Orders fixture, an independent writer and reader on a shared table, paired HTTP outcomes, a recording with gaps and a compatible run with an extra retry. [Additional acceptance scenarios](references/SRC-004.md) · [Shipped building blocks](references/SRC-002.md) · [Product brief](references/SRC-001.md) [Implementation design and verification fixtures](references/SRC-005.md)
+
+## Problem
+
+## Scope
