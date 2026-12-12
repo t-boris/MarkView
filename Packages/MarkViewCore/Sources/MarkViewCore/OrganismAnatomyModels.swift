@@ -291,6 +291,8 @@ public struct OrganismOrganGroup: Codable, Equatable, Hashable, Sendable {
     public var radius: Double
     /// Absent on snapshots made before the Atlas.
     public var evidence: OrganismBoundaryEvidence?
+    public var projectDefined: Bool?
+    public var shared: Bool?
 
     public init(
         id: String,

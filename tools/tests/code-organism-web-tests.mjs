@@ -1374,4 +1374,49 @@ check(fileOnly.site.precision === 'file' && !fileOnly.site.line && fileOnly.site
 const fileObs = O.observation({ spanKey: 'r', resolution: { status: 'mapped', precision: 'file', fileId: 'f:types', line: 1 } }, tIdx);
 check(fileObs[1].precision === 'file' && !fileObs[1].line, 'An imprecise recording does not promote a file to a precise line');
 
+// The editor receives the resolver's preview without modifying the current model.
+const curated = structuredClone(atlas);
+const [, nextOrders, nextRisk] = curated.anatomy.organGroups;
+nextOrders.moduleIds.push('m:ledger');
+nextOrders.projectDefined = true;
+nextRisk.moduleIds = ['m:risk'];
+nextRisk.projectDefined = true;
+curated.anatomy.organs['m:ledger'].groupId = nextOrders.id;
+curated.boundaries = { assignedMembers: ['m:ledger'], document: { rules: [{ members: ['m:ledger'], target: nextOrders.id }] },
+    inferredHomes: { 'm:ledger': 'risk', 'm:risk': 'risk', 'm:orders': 'orders' }, reviews: [] };
+const changes = O.boundaryImpact(atlas, curated.anatomy.organGroups);
+check(changes.members.length === 2 && changes.connections.some(row =>
+    row.title.includes('RecordExposure') && row.before === 'Internal · risk' && row.after === 'risk → orders'),
+    'Moving a member previews both memberships and the named internal call becoming a crossing');
+check(riskGroup.moduleIds.length === 2 && O.boundaryOrigin(riskGroup) === 'Inferred', 'Preview preserves the current map');
+const updatedRisk = anatomyOf(curated, nextRisk), updatedOrders = anatomyOf(curated, nextOrders);
+check(!updatedRisk.files.some(f => f.filePath === ledgerPath) && updatedOrders.files.filter(f => f.filePath === ledgerPath).length === 1 &&
+    updatedOrders.evidence.some(site => site.moduleId === 'm:ledger' && site.origin === 'Project rule'),
+    'The file moves to exactly one list and discloses its rule');
+check(updatedRisk.ports.some(p => p.direction === 'outbound' && p.title.includes('orders')) &&
+    updatedOrders.ports.some(p => p.direction === 'inbound' && p.title.includes('risk')) &&
+    !updatedRisk.links.some(link => link.id === 'v:risk-ledger'), 'Former internal vessel is on the two updated membranes');
+check(metricMap(curated, nextOrders).Files.total === 3 && metricMap(curated, nextRisk).Files.total === 1 &&
+    metricMap(curated, nextRisk)['Outbound dependencies'].rows.some(row => row.id === nextOrders.id),
+    'Counts disclose the same files and new peer');
+const afterMap = O.arrangeLayout(curated, tradingLayout, 'organs').model.anatomy.regions;
+check(afterMap.find(r => r.id === nextOrders.id).moduleIds.includes('m:ledger') &&
+    afterMap.find(r => r.id === nextOrders.id).origin === 'Project-defined' &&
+    afterMap.find(r => r.id === 'organ:pkg').origin === 'Inferred', 'Map regions have new homes and per-organ provenance');
+const storedRun = { snapshotId: atlas.snapshotId, spans: [
+    { spanKey: 'a', spanId: '1', traceId: 't', resolution: { status: 'mapped', moduleId: 'm:risk' } },
+    { spanKey: 'b', spanId: '2', traceId: 't', parentSpanId: '1', resolution: { status: 'mapped', moduleId: 'm:ledger' } },
+    { spanKey: 'c', spanId: '3', traceId: 't', parentSpanId: '2', resolution: { status: 'unmapped' } }
+] };
+check(O.recordedBoundaries(atlas, storedRun).get('b') === 'Internal · risk (Inferred)' &&
+    O.recordedBoundaries(curated, storedRun).get('b') === 'Crossing · risk (Project-defined) → orders (Project-defined)',
+    'Recorded call classification comes only from the bound group identities');
+check(O.recordedBoundaries(atlas, storedRun).get('c').includes('Unresolved') &&
+    !O.recordedBoundaries(atlas, { ...storedRun, snapshotId: 'different' }).size,
+    'No classification for absent endpoints or a different snapshot');
+const fused = structuredClone(curated.anatomy.organGroups);
+fused[1].moduleIds.push(...fused.splice(2, 1)[0].moduleIds);
+check(O.boundaryImpact(curated, fused).connections.some(row =>
+    row.title.includes('orders.created') && row.after === 'Internal · orders'), 'A merge previews a matched message becoming internal');
+
 console.log(checks + ' code-organism web checks passed (100k LOC LOD: ' + lodMs.toFixed(2) + ' ms)');

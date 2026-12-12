@@ -12791,6 +12791,11 @@ window.MVPanels = {
       decoded: JSON.stringify(new TextDecoder().decode(bytes))
     };
   }
+  function organOwners(groups) {
+    const owner = /* @__PURE__ */ new Map();
+    for (const group of groups) for (const id of group.moduleIds) owner.set(id, group);
+    return owner;
+  }
   function organDetail(model, idx, group) {
     const anatomy = model.anatomy || {};
     const home = new Set(group.moduleIds);
@@ -12803,8 +12808,8 @@ window.MVPanels = {
     const peers = /* @__PURE__ */ new Set();
     const links = [], ports = [], state2 = [], dependencies = [];
     const groups = anatomy.organGroups || [];
-    const owner = /* @__PURE__ */ new Map();
-    groups.forEach((g) => g.moduleIds.forEach((id) => owner.set(id, g)));
+    const owner = organOwners(groups);
+    const vesselPairs = /* @__PURE__ */ new Set();
     function link(kind, item, from, to) {
       links.push({ kind, id: item.id, item, title: from + " \u2192 " + to });
     }
@@ -12836,9 +12841,25 @@ window.MVPanels = {
       if (info.isStaticImport) {
         dependencies.push({ kind: "vessel", id: v.id, item: v, title: from.modulePath + " \u2192 " + to.modulePath });
       } else {
+        vesselPairs.add(JSON.stringify([v.sourceModuleId, v.targetModuleId]));
         port(ch && ch.isBidirectional ? "bidirectional" : out ? "outbound" : "inbound", title, "vessel", v);
       }
     });
+    for (const source of idx.functionsById.values()) for (const call of source.directCalls || []) {
+      const target = idx.functionsById.get(call.functionId);
+      if (!target || home.has(source.moduleId) === home.has(target.moduleId)) continue;
+      const out = home.has(source.moduleId);
+      const peer = owner.get(out ? target.moduleId : source.moduleId);
+      if (peer) peers.add(peer);
+      if (vesselPairs.has(JSON.stringify([source.moduleId, target.moduleId]))) continue;
+      port(
+        out ? "outbound" : "inbound",
+        source.name + " \u2192 " + target.name + (peer ? " \xB7 " + peer.name : ""),
+        "function",
+        target,
+        call.source
+      );
+    }
     (anatomy.externalExchanges || []).forEach((ex) => {
       if (!(ex.connectedModuleIds || []).some((id) => home.has(id))) return;
       if (ex.peerKind === "database" || ex.peerKind === "filesystem") state2.push(ex);
@@ -15730,6 +15751,7 @@ window.MVPanels = {
     normalizePath,
     isPathInFolder,
     indexModel,
+    organOwners,
     organDetail,
     messageRoute,
     supportsOrderExample,
@@ -16613,6 +16635,7 @@ window.MVPanels = {
           id: g.id,
           kind: "organ",
           name: g.name,
+          origin: O.boundaryOrigin(g),
           moduleIds: g.moduleIds || [],
           center: g.center || { x: 0, y: 0, z: 0 },
           radius: Number(g.radius) || 0,
@@ -17157,7 +17180,16 @@ window.MVPanels = {
         facts: independent.flatMap((c) => c.facts)
       });
     }
-    const evidence = (group.paths || []).flatMap((path) => detail.modules.filter((m) => O.isPathInFolder(m.modulePath, path)).map((m) => fact(path + " \u2192 " + m.modulePath, { moduleId: m.id }, "module", "Heuristic")));
+    const assigned = new Set(model.boundaries?.assignedMembers || []);
+    const evidence = group.projectDefined ? [
+      fact("Project boundary \xB7 " + group.name, null, "organ", "Project rule"),
+      ...detail.modules.map((m) => fact(
+        m.modulePath + " \xB7 inferred in " + model.boundaries?.inferredHomes[m.id],
+        { moduleId: m.id },
+        "module",
+        assigned.has(m.id) ? "Project rule" : "Heuristic"
+      ))
+    ] : (group.paths || []).flatMap((path) => detail.modules.filter((m) => O.isPathInFolder(m.modulePath, path)).map((m) => fact(path + " \u2192 " + m.modulePath, { moduleId: m.id }, "module", "Heuristic")));
     for (const file of detail.manifests) evidence.push(fact("Manifest", file, "file"));
     for (const r of roles) if (r.direction || r.name === "Owned state") evidence.push(...r.facts);
     return { ...detail, files, cells: units, roles: units.flatMap((c) => c.roles), jobs, proposals, evidence };
@@ -17177,8 +17209,7 @@ window.MVPanels = {
   function atlasCounts(model, groupId, visibility, recording) {
     const idx = O.indexModel(model);
     const anatomy = model.anatomy || {}, groups = anatomy.organGroups || [];
-    const owner = /* @__PURE__ */ new Map();
-    for (const group of groups) for (const id of group.moduleIds) owner.set(id, group);
+    const owner = O.organOwners(groups);
     const inScope = (id) => !groupId || owner.get(id)?.id === groupId;
     const shown = (id) => !visibility || !!visibility.moduleActive[id];
     const fileShown = (file2) => shown(file2.moduleId) && O.focusAllowsFile(visibility?.focus, file2);
@@ -17244,9 +17275,19 @@ window.MVPanels = {
       const facts = g.moduleIds.map((id) => fact(idx.modulesById.get(id)?.modulePath || id, { moduleId: id }, "module"));
       const prod = g.moduleIds.filter((id) => production.has(id));
       if (prod.length) organ(g.id, g.name, prod.some(shown), facts);
-      if (!g.evidence?.entryPointIds?.length && !g.evidence?.manifestPaths?.length) {
+      if (!g.projectDefined && !g.evidence?.entryPointIds?.length && !g.evidence?.manifestPaths?.length) {
         unresolved(g.id, g.name + " \xB7 folder suggestion", g.moduleIds.some(shown), facts);
       }
+    }
+    for (const review of model.boundaries?.reviews || []) {
+      const rule = model.boundaries.document.rules.find((item) => item.id === review.ruleId);
+      if (groupId && rule?.target !== groupId) continue;
+      unresolved(
+        JSON.stringify([review.ruleId, review.reference]),
+        review.reference + " \xB7 needs review",
+        true,
+        [fact("Unresolved project reference", null, "unresolved", "Project rule")]
+      );
     }
     function dependency(a, b, visible, facts) {
       const from = owner.get(a), to = owner.get(b);
@@ -17366,7 +17407,98 @@ window.MVPanels = {
     }
     return metrics;
   }
-  Object.assign(O, { atlasCounts, observation, atlasAnatomy, routeFacts, edgeFacts, fact, symbol, messageFacts, messageEvidence });
+  function boundaryOrigin(group) {
+    return group.projectDefined ? "Project-defined" + (group.shared ? " \xB7 Shared" : "") : "Inferred";
+  }
+  function boundaryImpact(model, nextGroups) {
+    const idx = O.indexModel(model), anatomy = model.anatomy;
+    const before = O.organOwners(anatomy.organGroups), after = O.organOwners(nextGroups);
+    const members = [], connections = [], affected = /* @__PURE__ */ new Set();
+    const path = (id) => idx.modulesById.get(id)?.modulePath || id;
+    const label = (group) => group.name + (group.shared ? " (shared)" : "");
+    for (const mod of model.modules) {
+      const a = before.get(mod.id), b = after.get(mod.id);
+      if (a.id === b.id && label(a) === label(b) && a.projectDefined === b.projectDefined) continue;
+      affected.add(a.id);
+      affected.add(b.id);
+    }
+    for (const group of [...anatomy.organGroups, ...nextGroups]) {
+      if (!affected.has(group.id) || members.some((row) => row.id === group.id)) continue;
+      const describe = (groups) => {
+        const g = groups.find((item) => item.id === group.id);
+        if (!g) return "\u2014";
+        return label(g) + " \xB7 " + boundaryOrigin(g) + " \xB7 " + g.moduleIds.map(path).join(", ");
+      };
+      members.push({ id: group.id, before: describe(anatomy.organGroups), after: describe(nextGroups) });
+    }
+    const seen = /* @__PURE__ */ new Set();
+    function edge(a, b, title, peer = "", direction = "") {
+      if (!before.has(a) || !peer && !before.has(b)) return;
+      const describe = (owners) => {
+        const start = owners.get(a), end = owners.get(b);
+        if (peer) {
+          if (direction === "inbound" || direction === "subscribe") return peer + " \u2192 " + label(start);
+          if (direction === "outbound" || direction === "publish") return label(start) + " \u2192 " + peer;
+          return label(start) + " \u2194 " + peer;
+        }
+        return start.id === end.id ? "Internal \xB7 " + label(start) : label(start) + " \u2192 " + label(end);
+      };
+      const old = describe(before), next = describe(after);
+      if (old === next && before.get(a).id === after.get(a).id && (peer || before.get(b).id === after.get(b).id)) return;
+      const name = title + " \xB7 " + path(a) + (peer ? "" : " \u2192 " + path(b));
+      if (!seen.has(name)) connections.push({ title: name, before: old, after: next });
+      seen.add(name);
+    }
+    const channels = O.anatomyChannelMap(model);
+    for (const v of model.moduleVessels) {
+      const ch = O.resolveVesselChannel(v, model, channels);
+      edge(v.sourceModuleId, v.targetModuleId, O.classifyChannelInfo(v, ch).badgeLabel);
+    }
+    for (const fn of model.functions) for (const call of fn.directCalls || []) {
+      const to = idx.functionsById.get(call.functionId);
+      if (to) edge(fn.moduleId, to.moduleId, fn.name + " \u2192 " + to.name);
+    }
+    for (const bus of anatomy.messageBuses || []) {
+      const subjects = new Map(bus.subjects.map((t) => [t.id, t.subject]));
+      for (const route of bus.deliveries) edge(
+        route.sourceModuleId,
+        route.targetModuleId,
+        bus.displayName + " \xB7 " + subjects.get(route.subjectId)
+      );
+      for (const t of bus.subjects) for (const site of [...t.publishers, ...t.subscribers]) {
+        edge(site.moduleId, null, site.role + " \xB7 " + t.subject, bus.displayName, site.role);
+      }
+    }
+    for (const ex of anatomy.externalExchanges || []) {
+      for (const id of ex.connectedModuleIds) edge(id, null, ex.direction, ex.peerName, ex.direction);
+    }
+    for (const ep of idx.entryPointsById.values()) edge(ep.moduleId, null, "Entry point", ep.name, "inbound");
+    return { members, connections };
+  }
+  function recordedBoundaries(model, recording) {
+    const rows = /* @__PURE__ */ new Map();
+    if (!recording || model?.snapshotId !== recording.snapshotId) return rows;
+    const homes = O.organOwners(model.anatomy?.organGroups || []);
+    const spans = recording.spans || [];
+    const byId = new Map(spans.map((s) => [s.traceId + ":" + s.spanId, s]));
+    const home = (span) => {
+      const target = span && O.spanTargetInfo(span);
+      return target?.mapped && homes.get(target.moduleId);
+    };
+    const name = (group) => group.name + " (" + boundaryOrigin(group) + ")";
+    for (const span of spans) {
+      const parent = span.parentSpanId && byId.get(span.traceId + ":" + span.parentSpanId);
+      const from = home(parent), to = home(span);
+      let text = to ? name(to) : "Unknown boundary";
+      if (span.parentSpanId) {
+        if (!from || !to) text = "Unresolved \xB7 " + (from ? name(from) : "?") + " \u2192 " + text;
+        else text = from.id === to.id ? "Internal \xB7 " + text : "Crossing \xB7 " + name(from) + " \u2192 " + text;
+      }
+      rows.set(span.spanKey, text);
+    }
+    return rows;
+  }
+  Object.assign(O, { boundaryOrigin, boundaryImpact, recordedBoundaries, atlasCounts, observation, atlasAnatomy, routeFacts, edgeFacts, fact, symbol, messageFacts, messageEvidence });
 })(window["MVOrganism"]);
 ;
 (function(S, M) {
@@ -18189,7 +18321,7 @@ window.MVPanels = {
         const chip = document.createElement("span");
         chip.className = "organism-label is-region is-region-organ";
         chip.dataset.organId = region.id;
-        chip.textContent = region.name + " \xB7 " + region.moduleIds.length;
+        chip.textContent = region.name + " \xB7 " + region.moduleIds.length + " \xB7 " + region.origin;
         chip.style.transform = "translate(" + pt.x + "px," + (pt.y - r * 0.72) + "px) translate(-50%,-100%)";
         labelLayer.append(chip);
       });
@@ -21301,7 +21433,7 @@ window.MVPanels = {
             const selected = selection && selection.kind === "organ" && selection.id === region.id;
             if (!organ && (px < 22 || px > Math.min(w, h) * 0.75)) return;
             placeLabel(
-              region.name + " \xB7 " + members.length,
+              region.name + " \xB7 " + members.length + (organ ? " \xB7 " + region.origin : ""),
               { x: c.x, y: c.y + r * (organ ? 0.72 : region.isRing ? 1.6 : 1.02), z: c.z },
               "is-region is-region-" + region.kind + (selected ? " is-selected" : ""),
               dark ? region.colorDark : region.colorLight,
@@ -22567,6 +22699,8 @@ window.MVPanels = {
   focusBar.append(arrangeGroup, activeGroup, signalGroup);
   const workspace = mkEl("div", "organism-workspace");
   const stageWrap = mkEl("div", "organism-stage-wrap");
+  const callBoundary = mkEl("div", "organism-call-boundary");
+  callBoundary.hidden = true;
   const canvasHost = mkEl("div", "organism-canvas-host");
   const identityCard = mkEl("section", "organism-identity-card");
   identityCard.setAttribute("aria-label", "System profile");
@@ -22769,7 +22903,7 @@ window.MVPanels = {
   const cutaway = mkEl("section", "organism-cutaway");
   cutaway.hidden = true;
   cutaway.setAttribute("aria-label", "Organ cutaway");
-  stageWrap.append(canvasHost, identityCard, insideBanner, diffBanner, focusBanner, navHud, emptyOverlay, legendBar, cutaway);
+  stageWrap.append(canvasHost, identityCard, insideBanner, diffBanner, focusBanner, navHud, emptyOverlay, legendBar, cutaway, callBoundary);
   const resizer = mkEl("div", "mv-resizer organism-resizer");
   const inspector = mkEl("aside", "organism-inspector");
   inspector.setAttribute("aria-label", "System inspector");
@@ -23634,6 +23768,7 @@ window.MVPanels = {
     const filtered = M.filterModelByFolder(rawModel, rawLayout, folderScope);
     const arrangeKey = rawModel ? [
       rawModel.snapshotId || "",
+      rawModel.boundaries?.token || "",
       rawModel.createdAt || "",
       (rawModel.modules || []).length,
       (rawModel.files || []).length,
@@ -23684,6 +23819,7 @@ window.MVPanels = {
     const anatomy = visibleModel && visibleModel.anatomy;
     const modelKey = visibleModel ? [
       visibleModel.snapshotId || "",
+      visibleModel.boundaries?.token || "",
       visibleModel.createdAt || "",
       visibleModel.sourceKind || "",
       activeFolderScope || "",
@@ -24320,7 +24456,7 @@ window.MVPanels = {
     }
     timelineWrap.hidden = false;
     const nextDur = cmp ? Math.max(Number(cmp.totalDurationMs) || 0, Number(cmp.recordingA && cmp.recordingA.durationMs) || 0, Number(cmp.recordingB && cmp.recordingB.durationMs) || 0) : Math.max(0, Number(rec.durationMs) || 0);
-    const tlKey = cmp ? "cmp|" + (cmp.snapshotId || "") + "|" + cmp.recordingA.recordingId + "|" + cmp.recordingB.recordingId + "|" + nextDur : "rec|" + rec.recordingId + "|" + rec.importedAt + "|" + nextDur;
+    const tlKey = (st.model?.boundaries?.token || "") + (cmp ? "cmp|" + (cmp.snapshotId || "") + "|" + cmp.recordingA.recordingId + "|" + cmp.recordingB.recordingId + "|" + nextDur : "rec|" + rec.recordingId + "|" + rec.importedAt + "|" + nextDur);
     if (tlKey !== renderedTimelineKey) {
       pausePlayback();
       renderedTimelineKey = tlKey;
@@ -24352,6 +24488,7 @@ window.MVPanels = {
     }
     function populateSpanTrack(track, recording, laneKind, mappedOnly, unpairedKeys) {
       const spans = recording && recording.spans || [];
+      const boundaries = M.recordedBoundaries(currentState().model, recording);
       spans.forEach(function(span) {
         const target = M.spanTargetInfo(span);
         if (mappedOnly && !target.mapped) return;
@@ -24374,8 +24511,12 @@ window.MVPanels = {
         bar.dataset.endMs = String(span.endOffsetMs || 0);
         placeBar(bar, span.startOffsetMs || 0, span.endOffsetMs || 0);
         const prefix = span.isWaitingInterval ? "\u23F3 " : span.isRetryAttempt ? "\u21BB#" + (span.attemptNumber || 2) + " " : "";
-        bar.textContent = prefix + (span.name || span.spanKey);
-        bar.title = (span.serviceName ? span.serviceName + " \xB7 " : "") + (span.name || "") + " [" + M.formatMs(span.startOffsetMs) + " \u2192 " + M.formatMs(span.endOffsetMs) + ", " + M.formatMs(span.durationMs) + "]" + (span.isWaitingInterval ? " (wait: " + (span.waitKind || "recorded") + ")" : "") + (span.isRetryAttempt ? " (retry attempt #" + (span.attemptNumber || 2) + ")" : "") + (span.statusCode === "error" ? " \u2014 ERROR: " + (span.statusMessage || "") : "") + (!target.mapped ? " \u2014 Observed (unmapped)" : "");
+        const boundary = boundaries.get(span.spanKey) || "";
+        bar.dataset.boundaryLabel = boundary;
+        if (span.parentSpanId) bar.dataset.parentSpan = span.parentSpanId;
+        bar.textContent = prefix + (span.name || span.spanKey) + " \xB7 " + boundary;
+        bar.title = (span.serviceName ? span.serviceName + " \xB7 " : "") + (span.name || "") + " [" + M.formatMs(span.startOffsetMs) + " \u2192 " + M.formatMs(span.endOffsetMs) + ", " + M.formatMs(span.durationMs) + "]" + (span.isWaitingInterval ? " (wait: " + (span.waitKind || "recorded") + ")" : "") + (span.isRetryAttempt ? " (retry attempt #" + (span.attemptNumber || 2) + ")" : "") + (span.statusCode === "error" ? " \u2014 ERROR: " + (span.statusMessage || "") : "") + (!target.mapped ? " \u2014 Observed (unmapped)" : "") + " \xB7 " + boundary;
+        bar.setAttribute("aria-label", bar.title);
         bar.addEventListener("click", function() {
           pausePlayback();
           seekTo(span.startOffsetMs || 0);
@@ -24553,13 +24694,22 @@ window.MVPanels = {
         activeKeys.add(s.spanKey);
       });
     }
+    const activeBoundaries = /* @__PURE__ */ new Set();
     const bars = tlTracks.querySelectorAll(".organism-span-bar");
     for (let i = 0; i < bars.length; i++) {
       const bar = (
         /** @type {HTMLElement} */
         bars[i]
       );
-      bar.classList.toggle("is-active", activeKeys.has(bar.dataset.spanKey || ""));
+      const active2 = activeKeys.has(bar.dataset.spanKey || "");
+      bar.classList.toggle("is-active", active2);
+      if (active2 && bar.dataset.parentSpan && bar.dataset.boundaryLabel) activeBoundaries.add(bar.dataset.boundaryLabel);
+    }
+    if (isPlaying || !["span", "error"].includes(selection?.kind)) {
+      const calls = Array.from(activeBoundaries);
+      const title = calls.slice(0, 2).join("  /  ") + (calls.length > 2 ? " +" + (calls.length - 2) : "");
+      callBoundary.hidden = !title;
+      if (callBoundary.textContent !== title) callBoundary.textContent = title;
     }
     if (sceneApi) {
       sceneApi.setPlaybackState(evaluatedPlayback, evaluatedComparison);
@@ -25791,8 +25941,204 @@ window.MVPanels = {
     const target = port.target;
     if (target.kind === "entryPoint") renderEntryPointInspector(target.item, snapId);
     else if (target.kind === "externalExchange") renderExternalExchangeInspector(target.item, snapId);
+    else if (target.kind === "function") renderFunctionInspector(target.item, snapId);
     else if (target.kind === "messageSubject") renderMessageSubjectInspector(target.item, snapId);
     else renderVesselInspector(target.item, target.kind, snapId);
+  }
+  let boundaryEditor = null;
+  function editBoundaries(group) {
+    const st = currentState(), model = st.model, data = model.boundaries;
+    const groups = model.anatomy.organGroups, idx = M.indexModel(model);
+    const source = groups.find((g) => g.id === group.id);
+    const panel = mkEl("section", "organism-boundaries");
+    const editor = { panel, group: group.id, token: data.token, update };
+    boundaryEditor = editor;
+    const button = (label, key, action) => {
+      const b = mkButton(label, action);
+      b.dataset.boundary = key;
+      return b;
+    };
+    const line = (text) => mkEl("div", "organism-hit-sub", text);
+    const close = () => {
+      boundaryEditor = null;
+      renderInspector();
+      inspectorBody.scrollTop = 0;
+    };
+    const back = button("\u2190 " + group.name, "cancel", close);
+    panel.append(
+      back,
+      mkEl("h4", "", "Project boundaries"),
+      line(data.document.snapshotId),
+      line("A module moves with all its files and cells. References keep their source addresses.")
+    );
+    if (isFolderFiltered) panel.append(line("This preview includes the entire repository."));
+    const form = mkEl("div", "organism-boundary-form");
+    const result = mkEl("div", "organism-boundary-result");
+    result.setAttribute("aria-live", "polite");
+    const notice = mkEl("div", "organism-error-text");
+    notice.setAttribute("role", "alert");
+    const choices = (label, key, items) => {
+      const select = document.createElement("select");
+      select.className = "organism-select";
+      select.dataset.boundary = key;
+      select.setAttribute("aria-label", label);
+      for (const [id, title] of items) select.add(new Option(title, id));
+      return select;
+    };
+    const options = [
+      ["rename", "Rename"],
+      ["split", "Split into a new organ"],
+      ["merge", "Merge into another organ"],
+      ["move", "Move members"],
+      ["share", "Extract shared component"]
+    ];
+    const kind = choices("Change", "kind", options);
+    const fields = mkEl("div", "organism-boundary-form");
+    const others = groups.filter((g) => g.id !== group.id);
+    const describe = (g) => [g.id, g.name + " \xB7 " + g.paths.join(", ")];
+    const target = choices("Destination organ", "target", others.map(describe));
+    const name = document.createElement("input");
+    name.className = "organism-select";
+    name.maxLength = 100;
+    name.dataset.boundary = "name";
+    name.setAttribute("aria-label", "Organ name");
+    const selected = /* @__PURE__ */ new Set();
+    const assigned = new Set(data.assignedMembers);
+    const memberList = mkEl("div", "organism-boundary-form");
+    for (const id of source.moduleIds) {
+      const row = mkEl("label", "organism-boundary-member");
+      const check = document.createElement("input");
+      check.type = "checkbox";
+      check.value = id;
+      check.addEventListener("change", () => check.checked ? selected.add(id) : selected.delete(id));
+      const content = mkEl("div");
+      const origin = assigned.has(id) ? "Project-defined \xB7 inferred in " : "Inferred \xB7 ";
+      content.append(
+        mkEl("strong", "", idx.modulesById.get(id).modulePath),
+        line(origin + data.inferredHomes[id]),
+        line((idx.filesByModule.get(id) || []).map((f) => f.name).join(", "))
+      );
+      row.append(check, content);
+      memberList.append(row);
+    }
+    const refresh = () => {
+      fields.replaceChildren();
+      notice.textContent = "";
+      if (["rename", "split", "share"].includes(kind.value)) {
+        name.value = kind.value === "rename" ? group.name : "";
+        name.placeholder = kind.value === "share" ? "Shared component name" : "Organ name";
+        fields.append(name);
+      } else fields.append(line("Destination"), target);
+      if (["split", "share", "move"].includes(kind.value)) fields.append(line("Choose modules"), memberList);
+      else fields.append(line("Members \xB7 " + source.moduleIds.map((id) => idx.modulesById.get(id).modulePath).join(", ")));
+    };
+    kind.addEventListener("change", refresh);
+    refresh();
+    let requested = "", previous = "", waiting = false;
+    function preview(label, edit) {
+      if (waiting) return;
+      requested = label;
+      previous = currentState().boundaryPreview?.token;
+      waiting = true;
+      notice.textContent = "";
+      form.hidden = true;
+      result.replaceChildren(line("Calculating changes\u2026"));
+      inspectorBody.scrollTop = 0;
+      A.post("organismBoundaryPreview", { snapshotId: model.snapshotId, token: data.token, ...edit });
+    }
+    const submit = button("Preview changes", "preview", () => {
+      const action = kind.value;
+      if (["rename", "split", "share"].includes(action) && (!name.value.trim() || action === "rename" && name.value.trim() === source.name)) {
+        notice.textContent = "Enter a new name.";
+      } else if (["merge", "move"].includes(action) && !target.value) {
+        notice.textContent = "Choose another organ as the destination.";
+      } else if (["split", "share", "move"].includes(action) && !selected.size) {
+        notice.textContent = "Choose at least one module.";
+      } else if (action === "split" && selected.size === source.moduleIds.length) {
+        notice.textContent = "A split needs at least one module on each side.";
+      } else preview(kind.selectedOptions[0].text, {
+        kind: action,
+        source: source.id,
+        name: name.value.trim(),
+        target: target.value,
+        members: Array.from(selected)
+      });
+    });
+    submit.classList.add("organism-primary-btn");
+    form.append(kind, fields, submit);
+    const rules = data.document.rules;
+    if (rules.length) form.append(mkEl("h4", "", "Saved rules \xB7 " + rules.length));
+    const reviews = (id) => data.reviews.filter((item) => item.ruleId === id);
+    for (const rule of rules.slice().sort((a, b) => reviews(b.id).length - reviews(a.id).length)) {
+      const card = mkEl("div", "organism-boundary-rule");
+      const destination = groups.find((g) => g.id === rule.target)?.name || rule.name;
+      const title = options.find((o) => o[0] === rule.kind)?.[1] + " \xB7 " + destination;
+      card.append(mkEl("strong", "", title), line(rule.kind === "rename" ? rule.target : rule.members.map((id) => id.replace(/^mod:/, "")).join(", ")));
+      for (const issue of reviews(rule.id)) {
+        const items = issue.isTarget ? groups.map(describe) : model.modules.filter((m) => !assigned.has(m.id)).map((m) => [m.id, m.modulePath]);
+        const score = (item) => Number(issue.candidates.includes(item[0]));
+        items.sort((a, b) => score(b) - score(a));
+        const select = choices(
+          "Replacement for " + issue.reference,
+          "replacement",
+          [["", "Choose a replacement\u2026"], ...items.map((item) => [item[0], (score(item) ? "Candidate \xB7 " : "") + item[1]])]
+        );
+        const fix = button("Preview replacement", "repair", () => preview("Repair \xB7 " + issue.reference, {
+          kind: "repair",
+          ruleId: rule.id,
+          source: issue.reference,
+          target: select.value
+        }));
+        fix.disabled = true;
+        select.addEventListener("change", () => {
+          fix.disabled = !select.value;
+        });
+        card.append(line((issue.candidates.length > 1 ? "Ambiguous" : "Missing") + " \xB7 " + issue.reference), select, fix);
+      }
+      card.append(button("Remove rule\u2026", "remove", () => preview("Remove \xB7 " + title, { kind: "remove", ruleId: rule.id })));
+      form.append(card);
+    }
+    function update() {
+      const state2 = currentState(), change = state2.boundaryPreview;
+      if (state2.error) {
+        waiting = false;
+        form.hidden = false;
+        notice.textContent = state2.error;
+        result.replaceChildren();
+        return;
+      }
+      if (!waiting || !change || change.token === previous) return;
+      waiting = false;
+      result.replaceChildren(mkEl("h4", "", requested));
+      const diff = M.boundaryImpact(model, change.groups);
+      const section = (title, rows) => {
+        const box = mkSection(title, rows.length, true);
+        if (!rows.length) box.body.append(line("No changes"));
+        for (const row of rows) {
+          const card = mkEl("div", "organism-boundary-rule");
+          if (row.title) card.append(mkEl("strong", "", row.title));
+          card.append(line("Before \xB7 " + row.before), mkEl("div", "", "After \xB7 " + row.after));
+          box.body.append(card);
+        }
+        result.append(box.details);
+      };
+      section("Membership", diff.members);
+      section("Connections", diff.connections);
+      result.append(line("References needing review \xB7 " + data.reviews.length + " \u2192 " + change.reviews.length));
+      const apply = button("Apply", "apply", () => {
+        apply.disabled = true;
+        A.post("organismBoundaryApply", { snapshotId: model.snapshotId, token: change.token });
+      });
+      apply.classList.add("organism-primary-btn");
+      result.append(button("Edit again", "again", () => {
+        form.hidden = false;
+        result.replaceChildren();
+      }), apply);
+    }
+    panel.append(notice, form, result);
+    renderInspector();
+    inspectorBody.scrollTop = 0;
+    kind.focus();
   }
   function renderOrganInspector(group) {
     const detail = M.atlasAnatomy(visibleModel, visibleIdx, group);
@@ -25800,8 +26146,8 @@ window.MVPanels = {
     hero.dataset.organId = group.id;
     const paths = group.paths || [];
     const folderOnly = !detail.entries.length && !detail.manifests.length;
-    const basis = paths.length > 1 ? "Matching feature folders" : "Common folder";
-    hero.append(mkEl("span", "organism-kind-pill", "Organ \xB7 Inferred" + (folderOnly ? " \xB7 Folder-based suggestion" : "")));
+    const basis = group.projectDefined ? "Member paths" : paths.length > 1 ? "Matching feature folders" : "Common folder";
+    hero.append(mkEl("span", "organism-kind-pill", "Organ \xB7 " + M.boundaryOrigin(group) + (folderOnly && !group.projectDefined ? " \xB7 Folder-based suggestion" : "")));
     hero.append(mkEl("h4", "", group.name));
     const fallback = detail.entries.length ? "Provides entry points " + detail.entries.map((ep) => ep.name).join(", ") + "." : "Responsibility unresolved. No entry point identified.";
     hero.append(mkEl("p", "organism-hero-summary", group.evidence && group.evidence.responsibility || fallback));
@@ -25832,6 +26178,13 @@ window.MVPanels = {
       dismissCutaway();
       pinOrgan(group);
     }));
+    const st = currentState();
+    if (st.model.boundaries && !st.activeRecording && !st.comparison) {
+      const count = st.model.boundaries.reviews.length;
+      const edit = mkButton("Edit boundaries" + (count ? " \xB7 " + count + " to review" : ""), () => editBoundaries(group));
+      edit.dataset.boundary = "edit";
+      actions.append(edit);
+    }
     inspectorBody.append(actions);
     whyHere(detail.evidence);
     renderAtlasCounts(group.id);
@@ -25847,7 +26200,14 @@ window.MVPanels = {
     }
     renderMessageLinks((site) => group.moduleIds.includes(site.moduleId));
     section("Manifests", detail.manifests, (file) => member("file", file, file.name, "File", file.filePath));
-    section("Modules", detail.modules, (mod) => member("module", mod, mod.name, mod.primaryLanguage, mod.modulePath));
+    const assigned = new Set(st.model.boundaries?.assignedMembers || []);
+    section("Modules", detail.modules, (mod) => member(
+      "module",
+      mod,
+      mod.name,
+      mod.primaryLanguage,
+      mod.modulePath + (assigned.has(mod.id) ? " \xB7 Project-defined" : " \xB7 Inferred")
+    ));
     section("Cells", detail.cells, (cell) => member(
       "atlasCell",
       cell,
@@ -25940,7 +26300,7 @@ window.MVPanels = {
         const row = hitRow(
           g.name,
           countLabel((g.moduleIds || []).length, "module", "modules"),
-          (g.paths || []).join(", ") + " \xB7 " + Array.from(systems).join(", "),
+          M.boundaryOrigin(g) + " \xB7 " + (g.paths || []).join(", ") + " \xB7 " + Array.from(systems).join(", "),
           "",
           function() {
             selectOrgan(g.id);
@@ -26111,6 +26471,16 @@ window.MVPanels = {
       });
     }
     inspectorBody.textContent = "";
+    callBoundary.hidden = true;
+    if (boundaryEditor) {
+      const st = currentState();
+      if (selection?.kind === "organ" && selection.id === boundaryEditor.group && inspectorMode === "inspect" && !st?.activeRecording && !st?.comparison && boundaryEditor.token === st?.model?.boundaries?.token) {
+        inspectorBody.append(boundaryEditor.panel);
+        boundaryEditor.update();
+        return;
+      }
+      boundaryEditor = null;
+    }
     if (inspectorMode === "mappings") {
       renderMappingsEditor();
       return;
@@ -26234,6 +26604,16 @@ window.MVPanels = {
       hero.append(meterRow("System Complexity (" + (profile.complexityBand || "score") + ")", profile.complexityScore, dark ? "#38e8d8" : "#0b8f82"));
     }
     inspectorBody.append(hero);
+    const reviews = st.model?.boundaries?.reviews || [];
+    if (reviews.length && !st.activeRecording && !st.comparison && anatomy?.organGroups?.length) {
+      const review = mkButton("Review boundary references \xB7 " + reviews.length, () => {
+        const group = anatomy.organGroups[0];
+        selectOrgan(group.id);
+        editBoundaries(group);
+      });
+      review.dataset.boundary = "review";
+      inspectorBody.append(review);
+    }
     renderAtlasCounts();
     const signalSteps = signalStepsSection();
     if (signalSteps) inspectorBody.append(signalSteps);
@@ -27905,6 +28285,13 @@ window.MVPanels = {
       }
     }
     const target = M.spanTargetInfo(span);
+    const recording = st.comparison ? side === "B" ? st.comparison.recordingB : st.comparison.recordingA : st.activeRecording;
+    const boundary = M.recordedBoundaries(st.model, recording).get(span.spanKey);
+    if (boundary) {
+      callBoundary.hidden = false;
+      callBoundary.textContent = boundary;
+      inspectorBody.append(factRow("Boundary", boundary));
+    }
     const sideLabel = side === "A" ? "Run A \xB7 " : side === "B" ? "Run B \xB7 " : "";
     inspectorBody.append(mkEl(
       "span",

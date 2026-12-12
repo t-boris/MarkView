@@ -265,6 +265,96 @@ final class OrganismSystemsTests: XCTestCase {
         XCTAssertEqual(groups, OrganismOrganGrouping.group(modules: base.modules.reversed(), files: base.files.reversed()))
     }
 
+    private func withRules(_ rules: OrganismBoundaryRules? = nil) throws -> OrganismSnapshotArtifact {
+        let built = try build()
+        var model = built.model
+        model.anatomy = built.anatomy
+        let snapshot = OrganismSnapshotArtifact(model: model, layout: built.layout, capturedSourcesRelativePath: nil)
+        return try OrganismBoundaries.resolving(rules ?? .init(snapshotId: model.snapshotId), on: snapshot)
+    }
+
+    private func preview(
+        _ edit: OrganismBoundaryRules.Edit, on snapshot: OrganismSnapshotArtifact
+    ) throws -> OrganismSnapshotArtifact {
+        let base = try XCTUnwrap(snapshot.model.boundaries?.document)
+        let updated = try base.editing(edit, in: snapshot.model)
+        let saved = try JSONDecoder().decode(OrganismBoundaryRules.self, from: JSONEncoder().encode(updated))
+        let next = try OrganismBoundaries.resolving(saved, on: snapshot)
+        let groups = try XCTUnwrap(next.model.anatomy?.organGroups)
+        XCTAssertEqual(groups.flatMap(\.moduleIds).sorted(), snapshot.model.modules.map(\.id).sorted())
+        XCTAssertEqual(groups.flatMap { $0.evidence?.fileIds ?? [] }.sorted(), snapshot.model.files.map(\.id).sorted())
+        XCTAssertEqual(next.model.functions, snapshot.model.functions)
+        XCTAssertEqual(next.model.moduleVessels, snapshot.model.moduleVessels)
+        for group in groups {
+            XCTAssertFalse(group.moduleIds.isEmpty)
+            let modules = next.model.modules.filter { group.moduleIds.contains($0.id) }
+            XCTAssertEqual(group.loc, modules.reduce(0) { $0 + $1.loc })
+            for mod in modules {
+                XCTAssertEqual(next.model.anatomy?.organs[mod.id]?.groupId, group.id)
+                let placement = try XCTUnwrap(next.layout.modulePositions[mod.id])
+                XCTAssertGreaterThanOrEqual(group.radius + 0.0001, placement.position.distance(to: group.center) + placement.radius)
+            }
+        }
+        return next
+    }
+
+    func testBoundaryRulesRebuildMembershipAndRetainExactSourceIdentity() throws {
+        let risk = "organ:services/risk", orders = "organ:services/orders", ledger = "mod:services/risk/ledger"
+        let initial = try withRules()
+        let renamed = try preview(.init(kind: .rename, source: risk, name: "Exposure"), on: initial)
+        XCTAssertEqual(renamed.model.anatomy?.organGroups?.first { $0.id == risk }?.name, "Exposure")
+        XCTAssertEqual(renamed.layout, initial.layout)
+        XCTAssertThrowsError(try preview(.init(kind: .split, source: risk, name: "All",
+                                               members: [ledger, "mod:services/risk"]), on: initial))
+        XCTAssertThrowsError(try preview(.init(kind: .move, source: risk, target: orders, members: ["mod:fake"]), on: initial))
+        XCTAssertThrowsError(try withRules(.init(snapshotId: "commit:other")))
+        let split = try preview(.init(kind: .split, source: risk, name: "Book", members: [ledger]), on: renamed)
+        let book = try XCTUnwrap(split.model.anatomy?.organGroups?.first { $0.name == "Book" })
+        XCTAssertEqual(book.moduleIds, [ledger])
+        XCTAssertEqual(book.projectDefined, true)
+        XCTAssertEqual(book.shared, false)
+        let merged = try preview(.init(kind: .merge, source: book.id, target: orders), on: split)
+        XCTAssertEqual(merged.model.anatomy?.organs[ledger]?.groupId, orders)
+        XCTAssertFalse(try XCTUnwrap(merged.model.anatomy?.organGroups).contains { $0.id == book.id })
+        let shared = try preview(.init(kind: .share, source: orders, name: "Shared book", members: [ledger]), on: merged)
+        XCTAssertEqual(shared.model.anatomy?.organGroups?.first { $0.shared == true }?.moduleIds, [ledger])
+        let saved = try XCTUnwrap(shared.model.boundaries?.document)
+        XCTAssertEqual(saved.rules.count, 2, "New assignments supersede just the moved members")
+        let reopened = try withRules(saved)
+        XCTAssertEqual(reopened.model.anatomy?.organGroups, shared.model.anatomy?.organGroups)
+        let removed = try preview(.init(kind: .remove, ruleId: saved.rules[1].id), on: reopened)
+        XCTAssertEqual(removed.model.anatomy?.organGroups, renamed.model.anatomy?.organGroups)
+        let restored = try preview(.init(kind: .remove, ruleId: saved.rules[0].id), on: removed)
+        XCTAssertEqual(restored.model.anatomy?.organGroups, initial.model.anatomy?.organGroups)
+    }
+
+    func testMissingAndAmbiguousMemberRequireExplicitReplacement() throws {
+        let risk = "organ:services/risk", orders = "organ:services/orders", ledger = "mod:services/risk/ledger"
+        let moved = try preview(.init(kind: .move, source: risk, target: orders, members: [ledger]), on: withRules())
+        let rules = try XCTUnwrap(moved.model.boundaries?.document)
+        let text = files.removeValue(forKey: "services/risk/ledger/book.go")
+        let missing = try withRules(rules)
+        XCTAssertEqual(missing.model.boundaries?.reviews.first?.candidates, [])
+        files["services/alpha/ledger/book.go"] = text
+        files["services/beta/ledger/book.go"] = text
+        files["services/risk/audit/report.go"] = "package audit\nfunc Report() {}"
+        let ambiguous = try withRules(rules)
+        let review = try XCTUnwrap(ambiguous.model.boundaries?.reviews.first)
+        XCTAssertEqual(review.reference, ledger)
+        XCTAssertEqual(review.candidates, ["mod:services/alpha/ledger", "mod:services/beta/ledger"])
+        XCTAssertEqual(ambiguous.model.boundaries?.inferredHomes["mod:services/risk/audit"], "risk")
+        for candidate in review.candidates {
+            XCTAssertNotEqual(ambiguous.model.anatomy?.organs[candidate]?.groupId, orders)
+        }
+        let repaired = try preview(.init(kind: .repair, source: ledger, target: review.candidates[1],
+                                         ruleId: review.ruleId), on: ambiguous)
+        XCTAssertEqual(repaired.model.boundaries?.reviews.count, 0)
+        XCTAssertEqual(repaired.model.anatomy?.organs[review.candidates[1]]?.groupId, orders)
+        XCTAssertNotEqual(repaired.model.anatomy?.organs[review.candidates[0]]?.groupId, orders)
+        let removed = try preview(.init(kind: .remove, ruleId: review.ruleId), on: repaired)
+        XCTAssertEqual(removed.model.anatomy?.organGroups, try withRules().model.anatomy?.organGroups)
+    }
+
     func testModulesKeepClearSpaceBetweenThem() throws {
         let built = try build()
         let placed = built.model.modules.compactMap { module in built.layout.modulePositions[module.id].map { (module.id, $0) } }

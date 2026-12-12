@@ -53,7 +53,14 @@ final class CodeOrganismStore {
         }
     }
 
+    struct BoundaryPreview: Encodable, Sendable {
+        let token: String
+        let groups: [OrganismOrganGroup]
+        let reviews: [OrganismBoundaries.Review]
+    }
+
     struct State: Encodable, Sendable {
+        var boundaryPreview: BoundaryPreview?
         var loading = false
         var building = false
         var importing = false
@@ -97,6 +104,7 @@ final class CodeOrganismStore {
     /// Unfiltered repository-level artifact currently loaded; folder scope filters this without changing repository coordinates.
     private var activeArtifact: OrganismSnapshotArtifact?
     private var activeRepoRoot: URL?
+    private var pendingBoundary: OrganismSnapshotArtifact?
     @Published private(set) var revision = 0
     private(set) var state = State()
 
@@ -128,11 +136,75 @@ final class CodeOrganismStore {
         generation += 1
         tasks.cancelAll()
         activeArtifact = nil
+        pendingBoundary = nil
         activeRepoRoot = nil
         contentSearch = nil
         contentSearchTexts = nil
         state = State()
         revision += 1
+    }
+
+    /// Only the artifact previewed in this window can be committed. Never accept a
+    /// replacement model, group IDs for new organs, or a storage path from the page.
+    @discardableResult
+    func changeBoundary(
+        snapshotId: String, token: String, edit: OrganismBoundaryRules.Edit? = nil, root: URL
+    ) -> Task<Void, Never>? {
+        let repo = resolveContext(fallbackRoot: root).repoRoot
+        guard !state.building, !state.loading, !state.importing, state.activeRecording == nil, state.comparison == nil,
+              let current = activeArtifact, let base = current.model.boundaries, activeRepoRoot == repo,
+              current.model.snapshotId == snapshotId,
+              token == (edit == nil ? pendingBoundary?.model.boundaries?.token : base.token) else {
+            state.error = OrganismBoundaryRules.Problem.stale.localizedDescription
+            revision += 1
+            return nil
+        }
+        let pending = pendingBoundary
+        let ticket = generation
+        state.error = nil
+        let task = Task<Void, Never> { [weak self] in
+            do {
+                let next = try await Task.detached(priority: .userInitiated) {
+                    if let edit {
+                        let rules = try base.document.editing(edit, in: current.model)
+                        return try OrganismBoundaries.resolving(rules, on: current)
+                    }
+                    guard let pending, let rules = pending.model.boundaries?.document else {
+                        throw OrganismBoundaryRules.Problem.stale
+                    }
+                    try OrganismBoundaryStore.save(rules, replacing: base.document, in: repo)
+                    return pending
+                }.value
+                guard let self, !Task.isCancelled, self.generation == ticket,
+                      let result = next.model.boundaries else { return }
+                if edit != nil {
+                    self.pendingBoundary = next
+                    self.state.boundaryPreview = BoundaryPreview(token: result.token, groups: next.model.anatomy?.organGroups ?? [],
+                                                                reviews: result.reviews)
+                } else {
+                    var saved = next
+                    if let camera = self.activeArtifact?.layout.camera { saved.layout.camera = camera }
+                    self.pendingBoundary = nil
+                    self.state.boundaryPreview = nil
+                    self.activeArtifact = saved
+                    let scoped = OrganismAnatomyLayout.applyFolderScope(
+                        model: saved.model, layout: saved.layout, folderPath: self.state.folderScope
+                    )
+                    self.state.model = scoped.model
+                    self.state.layout = scoped.layout
+                    self.state.status = "Boundary rules saved for " + snapshotId
+                }
+                self.revision += 1
+            } catch {
+                guard let self, !Task.isCancelled, self.generation == ticket else { return }
+                self.pendingBoundary = nil
+                self.state.boundaryPreview = nil
+                self.state.error = error.localizedDescription
+                self.revision += 1
+            }
+        }
+        tasks.store(task, for: "organism-boundary")
+        return task
     }
 
     // MARK: - Search Inside Files
@@ -510,10 +582,12 @@ final class CodeOrganismStore {
     @discardableResult
     func selectRecording(recordingId: String?, root: URL) -> Task<Void, Never>? {
         guard let recordingId, !recordingId.isEmpty else {
+            let bound = state.activeRecording?.boundaryRules?.snapshotId
             state.activeRecording = nil
             state.comparison = nil
             state.error = nil
             revision += 1
+            if let bound { return selectSnapshot(snapshotId: bound, root: root) }
             return nil
         }
         let context = resolveContext(fallbackRoot: root)
@@ -646,7 +720,8 @@ final class CodeOrganismStore {
             case .success(let recordings):
                 self.state.recordings = recordings
                 if self.state.activeRecording?.recordingId == recordingId {
-                    self.state.activeRecording = nil
+                    await self.selectRecording(recordingId: nil, root: root)?.value
+                    return
                 }
                 if self.state.comparison?.recordingA.recordingId == recordingId
                     || self.state.comparison?.recordingB.recordingId == recordingId {
@@ -922,6 +997,8 @@ final class CodeOrganismStore {
         revisionDiff: OrganismRevisionDiff?,
         keepRecordingsIfSameSnapshot: Bool
     ) {
+        pendingBoundary = nil
+        state.boundaryPreview = nil
         activeArtifact = artifact
         activeRepoRoot = repoRoot
         let scoped = OrganismAnatomyLayout.applyFolderScope(
@@ -947,7 +1024,8 @@ final class CodeOrganismStore {
         state.revisionDiff = scopedDiff
         state.error = nil
         state.status = status
-        if !keepRecordingsIfSameSnapshot || state.activeRecording?.snapshotId != artifact.model.snapshotId {
+        if !keepRecordingsIfSameSnapshot || state.activeRecording?.snapshotId != artifact.model.snapshotId ||
+            (state.activeRecording?.boundaryRules != nil && state.activeRecording?.boundaryRules != artifact.model.boundaries?.document) {
             state.activeRecording = nil
             state.comparison = nil
         }
@@ -1022,7 +1100,7 @@ final class CodeOrganismStore {
             let archetype = built.model.anatomy?.profile.archetypeLabel ?? "Application"
             let status = "\(archetype) · \(built.model.modules.count) modules, \(built.model.files.count) files (live local)"
             return .success(LoadedPayload(
-                artifact: artifact,
+                artifact: try preparedSnapshot(artifact, in: repoRoot),
                 snapshots: snapshots,
                 branches: branches,
                 commits: commits,
@@ -1035,6 +1113,16 @@ final class CodeOrganismStore {
         } catch {
             return .failure(error)
         }
+    }
+
+    private nonisolated static func preparedSnapshot(
+        _ artifact: OrganismSnapshotArtifact, in repo: URL, recordedRules: OrganismBoundaryRules? = nil
+    ) throws -> OrganismSnapshotArtifact {
+        let texts = artifact.model.anatomy == nil
+            ? (try? OrganismContentSearch.loadTexts(for: artifact.model, repoRoot: repo)) ?? [:] : [:]
+        let analyzed = ensureAnatomy(on: artifact, files: texts)
+        let rules = try recordedRules ?? OrganismBoundaryStore.load(OrganismBoundaryRules.key(for: analyzed.model), in: repo)
+        return try OrganismBoundaries.resolving(rules, on: analyzed)
     }
 
     private nonisolated static func ensureAnatomy(
@@ -1155,7 +1243,7 @@ final class CodeOrganismStore {
             let recordings = OrganismTraceImporter.loadRecordings(in: repoRoot)
             let mappings = OrganismTraceImporter.loadMappings(in: repoRoot)
             return .success(LoadedPayload(
-                artifact: artifact,
+                artifact: try preparedSnapshot(artifact, in: repoRoot),
                 snapshots: snapshots,
                 branches: branches,
                 commits: commits,
@@ -1183,13 +1271,19 @@ final class CodeOrganismStore {
             guard let resolvedBase = resolveGitCommitOffMain(baseRevision, repoRoot: repoRoot) else {
                 throw OrganismError.invalidGitRevision(baseRevision)
             }
-            let baseBuilt = try OrganismAnatomyAnalyzer.buildGitRevisionWithFiles(
+            var baseBuilt = try OrganismAnatomyAnalyzer.buildGitRevisionWithFiles(
                 repoRoot: repoRoot,
                 gitRevision: resolvedBase,
                 includeTestsAndDocs: includeTestsAndDocs,
                 processEntryHints: processEntryHints
             )
 
+            let base = try preparedSnapshot(OrganismSnapshotArtifact(
+                schemaVersion: OrganismConstants.snapshotSchemaVersion, model: baseBuilt.model,
+                layout: baseBuilt.layout, capturedSourcesRelativePath: nil
+            ), in: repoRoot)
+            baseBuilt.model = base.model
+            baseBuilt.layout = base.layout
             var targetModel: OrganismProgramModel
             var targetLayout: OrganismLayoutSnapshot
             let targetFiles: [String: String]
@@ -1258,7 +1352,7 @@ final class CodeOrganismStore {
             let recordings = OrganismTraceImporter.loadRecordings(in: repoRoot)
             let mappings = OrganismTraceImporter.loadMappings(in: repoRoot)
             return .success(LoadedPayload(
-                artifact: artifact,
+                artifact: try preparedSnapshot(artifact, in: repoRoot),
                 snapshots: snapshots,
                 branches: branches,
                 commits: commits,
@@ -1282,13 +1376,14 @@ final class CodeOrganismStore {
 
     private nonisolated static func loadSnapshotOffMain(
         snapshotId: String,
-        repoRoot: URL
+        repoRoot: URL,
+        recordedRules: OrganismBoundaryRules? = nil
     ) -> Result<LoadedPayload, Error> {
         do {
             guard let rawArtifact = try OrganismStorage.loadSnapshot(snapshotId: snapshotId, in: repoRoot) else {
                 throw OrganismTraceImportError.snapshotNotFound(snapshotId)
             }
-            let artifact = Self.ensureAnatomy(on: rawArtifact)
+            let artifact = try preparedSnapshot(rawArtifact, in: repoRoot, recordedRules: recordedRules)
             let snapshots = OrganismStorage.listSnapshots(in: repoRoot)
             let branches = listBranchesOffMain(repoRoot: repoRoot)
             let commits = recentCommitsOffMain(repoRoot: repoRoot)
@@ -1304,7 +1399,7 @@ final class CodeOrganismStore {
                 commits: commits,
                 recordings: recordings,
                 mappings: mappings,
-                status: "Restored \(label) (\(artifact.model.modules.count) organs, \(artifact.model.files.count) files)",
+                status: "Restored \(label) (\(artifact.model.anatomy?.organGroups?.count ?? 0) organs, \(artifact.model.files.count) files)",
                 activeGitRef: artifact.model.sourceKind == .committed ? String(artifact.model.gitRevision.prefix(8)) : nil,
                 revisionDiff: nil
             ))
@@ -1366,6 +1461,7 @@ final class CodeOrganismStore {
                         in: repoRoot
                     )
                 )
+                try OrganismBoundaryStore.freezeLiveRules(for: captured.snapshotId, in: repoRoot)
                 _ = try OrganismStorage.saveSnapshot(built, in: repoRoot)
                 artifact = built
             }
@@ -1375,7 +1471,7 @@ final class CodeOrganismStore {
             let recordings = OrganismTraceImporter.loadRecordings(in: repoRoot)
             let mappings = OrganismTraceImporter.loadMappings(in: repoRoot)
             return .success(LoadedPayload(
-                artifact: artifact,
+                artifact: try preparedSnapshot(artifact, in: repoRoot),
                 snapshots: snapshots,
                 branches: branches,
                 commits: commits,
@@ -1449,6 +1545,7 @@ final class CodeOrganismStore {
             layout: layout,
             capturedSourcesRelativePath: OrganismStorage.capturedSourcesRelativePath(for: snapshotId, in: repoRoot)
         )
+        try OrganismBoundaryStore.freezeLiveRules(for: snapshotId, in: repoRoot)
         _ = try OrganismStorage.saveSnapshot(artifact, in: repoRoot)
         return artifact
     }
@@ -1467,12 +1564,13 @@ final class CodeOrganismStore {
             let recording = try OrganismTraceImporter.importRecording(
                 bundleURL: bundleURL,
                 repoRoot: repoRoot,
-                mappings: mappings
+                mappings: mappings,
+                boundaryRules: { try OrganismBoundaryStore.load($0, in: repoRoot) }
             )
             guard let rawArtifact = try OrganismStorage.loadSnapshot(snapshotId: recording.snapshotId, in: repoRoot) else {
                 throw OrganismTraceImportError.snapshotNotFound(recording.snapshotId)
             }
-            let artifact = Self.ensureAnatomy(on: rawArtifact)
+            let artifact = try preparedSnapshot(rawArtifact, in: repoRoot, recordedRules: recording.boundaryRules)
             let snapshots = OrganismStorage.listSnapshots(in: repoRoot)
             let branches = listBranchesOffMain(repoRoot: repoRoot)
             let commits = recentCommitsOffMain(repoRoot: repoRoot)
@@ -1508,10 +1606,13 @@ final class CodeOrganismStore {
             guard let recording = try OrganismTraceImporter.loadRecording(id: recordingId, in: repoRoot) else {
                 throw StoreError.recordingNotFound(recordingId)
             }
-            if currentArtifact?.model.snapshotId == recording.snapshotId {
+            if currentArtifact?.model.snapshotId == recording.snapshotId,
+               currentArtifact?.model.boundaries?.document == recording.boundaryRules {
                 return .success(SelectedRecordingResult(recording: recording, loaded: nil))
             }
-            let loaded = try loadSnapshotOffMain(snapshotId: recording.snapshotId, repoRoot: repoRoot).get()
+            let loaded = try loadSnapshotOffMain(
+                snapshotId: recording.snapshotId, repoRoot: repoRoot, recordedRules: recording.boundaryRules
+            ).get()
             return .success(SelectedRecordingResult(recording: recording, loaded: loaded))
         } catch {
             return .failure(error)
@@ -1539,10 +1640,13 @@ final class CodeOrganismStore {
             let comparison = try OrganismComparisonEngine.compare(recA, recB)
             let payload = ComparisonPayload(comparison: comparison, recordingA: recA, recordingB: recB)
             let loaded: LoadedPayload?
-            if currentArtifact?.model.snapshotId == comparison.snapshotId {
+            if currentArtifact?.model.snapshotId == comparison.snapshotId,
+               currentArtifact?.model.boundaries?.document == recA.boundaryRules {
                 loaded = nil
             } else {
-                loaded = try loadSnapshotOffMain(snapshotId: comparison.snapshotId, repoRoot: repoRoot).get()
+                loaded = try loadSnapshotOffMain(
+                    snapshotId: comparison.snapshotId, repoRoot: repoRoot, recordedRules: recA.boundaryRules
+                ).get()
             }
             return .success(ComparisonResult(comparison: payload, loaded: loaded))
         } catch {
@@ -1638,5 +1742,52 @@ final class CodeOrganismStore {
                 date: Date(timeIntervalSince1970: epoch)
             )
         }
+    }
+}
+
+/// Per-project sidecars leave source and cached analyzer artifacts intact. A second
+/// window must preview again if the saved rules have changed in the meantime.
+private enum OrganismBoundaryStore {
+    private static let lock = NSLock()
+
+    private static func file(_ key: String, in repo: URL) throws -> URL {
+        let root = ProjectPaths.canonical(repo)
+        let folder = ProjectPaths.organismBoundariesFolder(root)
+        let url = folder.appendingPathComponent(OrganismSnapshotIdentity.safeFilename(for: key) + ".json")
+        var path = url
+        while path.path != root.path {
+            guard path.path != "/", (try? FileManager.default.destinationOfSymbolicLink(atPath: path.path)) == nil else {
+                throw OrganismError.invalidRelativePath("organism/boundaries")
+            }
+            path.deleteLastPathComponent()
+        }
+        return url
+    }
+
+    static func load(_ key: String, in repo: URL) throws -> OrganismBoundaryRules {
+        let result = SchemaVersionedStore<OrganismBoundaryRules>().load(from: try file(key, in: repo))
+        if case .missing = result { return OrganismBoundaryRules(snapshotId: key) }
+        let stored = try result.get()
+        guard stored.snapshotId == key else { throw OrganismBoundaryRules.Problem.stale }
+        return stored
+    }
+
+    static func save(_ rules: OrganismBoundaryRules, replacing base: OrganismBoundaryRules, in repo: URL) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        guard try load(rules.snapshotId, in: repo) == base else { throw OrganismBoundaryRules.Problem.stale }
+        try SchemaVersionedStore<OrganismBoundaryRules>().save(rules, to: file(rules.snapshotId, in: repo))
+    }
+
+    static func freezeLiveRules(for snapshot: String, in repo: URL) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        let url = try file(snapshot, in: repo)
+        guard !FileManager.default.fileExists(atPath: url.path) else { return }
+        let live = try load(OrganismSnapshotIdentity.liveWorkspaceId(), in: repo)
+        guard !live.rules.isEmpty else { return }
+        try SchemaVersionedStore<OrganismBoundaryRules>().save(
+            OrganismBoundaryRules(snapshotId: snapshot, rules: live.rules), to: url
+        )
     }
 }

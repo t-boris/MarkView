@@ -970,6 +970,12 @@
         };
     }
 
+    function organOwners(groups) {
+        const owner = new Map();
+        for (const group of groups) for (const id of group.moduleIds) owner.set(id, group);
+        return owner;
+    }
+
     /**
      * Project the selected snapshot into both the inspector and the cutaway. Only member
      * modules contribute cells. A crossing references the peer without adopting its files.
@@ -987,8 +993,8 @@
         const peers = new Set();
         const links = [], ports = [], state = [], dependencies = [];
         const groups = anatomy.organGroups || [];
-        const owner = new Map();
-        groups.forEach(g => g.moduleIds.forEach(id => owner.set(id, g)));
+        const owner = organOwners(groups);
+        const vesselPairs = new Set();
 
         function link(kind, item, from, to) {
             links.push({ kind, id: item.id, item, title: from + ' → ' + to });
@@ -1021,9 +1027,21 @@
             if (info.isStaticImport) {
                 dependencies.push({ kind: 'vessel', id: v.id, item: v, title: from.modulePath + ' → ' + to.modulePath });
             } else {
+                vesselPairs.add(JSON.stringify([v.sourceModuleId, v.targetModuleId]));
                 port(ch && ch.isBidirectional ? 'bidirectional' : (out ? 'outbound' : 'inbound'), title, 'vessel', v);
             }
         });
+        // A resolved call may have only an import in the aggregate vessel scanner.
+        for (const source of idx.functionsById.values()) for (const call of source.directCalls || []) {
+            const target = idx.functionsById.get(call.functionId);
+            if (!target || home.has(source.moduleId) === home.has(target.moduleId)) continue;
+            const out = home.has(source.moduleId);
+            const peer = owner.get(out ? target.moduleId : source.moduleId);
+            if (peer) peers.add(peer);
+            if (vesselPairs.has(JSON.stringify([source.moduleId, target.moduleId]))) continue;
+            port(out ? 'outbound' : 'inbound', source.name + ' → ' + target.name + (peer ? ' · ' + peer.name : ''),
+                'function', target, call.source);
+        }
         (anatomy.externalExchanges || []).forEach(ex => {
             if (!(ex.connectedModuleIds || []).some(id => home.has(id))) return;
             if (ex.peerKind === 'database' || ex.peerKind === 'filesystem') state.push(ex);
@@ -4329,6 +4347,7 @@
         normalizePath: normalizePath,
         isPathInFolder: isPathInFolder,
         indexModel: indexModel,
+        organOwners: organOwners,
         organDetail: organDetail,
         messageRoute, supportsOrderExample, orderExample,
         filterModelByFolder: filterModelByFolder,

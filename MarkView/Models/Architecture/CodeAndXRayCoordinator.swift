@@ -661,6 +661,10 @@ final class CodeAndXRayCoordinator: ObservableObject {
             )
         case .organismSelectSnapshot(let snapshotId):
             architecture.organism.selectSnapshot(snapshotId: snapshotId, root: root)
+        case .organismBoundaryPreview(let snapshot, let token, let edit):
+            architecture.organism.changeBoundary(snapshotId: snapshot, token: token, edit: edit, root: root)
+        case .organismBoundaryApply(let snapshot, let token):
+            architecture.organism.changeBoundary(snapshotId: snapshot, token: token, root: root)
         case .organismCaptureLocal:
             architecture.organism.captureLocalSnapshot(root: root)
         case .organismCamera(let snapshotId, let camera):

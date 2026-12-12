@@ -675,6 +675,7 @@
         "Packages/MarkViewCore/Sources/MarkViewCore/OrganismAnatomyAnalyzer.swift",
         "Packages/MarkViewCore/Sources/MarkViewCore/OrganismMessagingAnalyzer.swift",
         "Packages/MarkViewCore/Sources/MarkViewCore/OrganismOrganGrouping.swift",
+        "Packages/MarkViewCore/Sources/MarkViewCore/OrganismBoundaries.swift",
         "Packages/MarkViewCore/Sources/MarkViewCore/OrganismContentSearch.swift",
         "Packages/MarkViewCore/Sources/MarkViewCore/OrganismTextScan.swift",
         "Packages/MarkViewCore/Sources/MarkViewCore/OrganismChannelScanCache.swift",

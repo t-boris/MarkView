@@ -2472,3 +2472,52 @@ button.organism-evidence-action:is(:hover, :focus-visible) {
     outline-offset: -2px;
 }
 .organism-behavior-list { max-height: 160px; overflow: auto; padding: 6px; margin-bottom: 16px; }
+
+.organism-boundaries,
+.organism-boundary-form,
+.organism-boundary-result,
+.organism-boundary-rule {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    flex: none;
+    overflow-wrap: anywhere;
+}
+.organism-boundaries [hidden], .organism-boundary-result:empty { display: none; }
+.organism-boundaries .organism-select {
+    width: 100%;
+    min-width: 0;
+    max-width: none;
+    box-sizing: border-box;
+}
+.organism-boundary-rule, .organism-boundary-member {
+    padding: 9px;
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: 7px;
+    font-size: calc(12px * var(--ui-scale, 1));
+}
+.organism-boundary-member {
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+    cursor: pointer;
+}
+.organism-boundary-member:has(input:checked) { border-color: var(--accent-primary); }
+.organism-boundaries .arch-btn { white-space: normal; }
+.organism-call-boundary {
+    position: absolute;
+    z-index: 5;
+    bottom: 48px;
+    left: 50%;
+    transform: translateX(-50%);
+    max-width: 92%;
+    border: 1px solid var(--border-color);
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    font-size: calc(12px * var(--ui-scale, 1));
+    border-radius: 9px;
+    padding: 7px 12px;
+    overflow-wrap: anywhere;
+    pointer-events: none;
+}

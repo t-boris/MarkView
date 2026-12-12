@@ -996,7 +996,7 @@
                 const chip = document.createElement('span');
                 chip.className = 'organism-label is-region is-region-organ';
                 chip.dataset.organId = region.id;
-                chip.textContent = region.name + ' · ' + region.moduleIds.length;
+                chip.textContent = region.name + ' · ' + region.moduleIds.length + ' · ' + region.origin;
                 chip.style.transform = 'translate(' + pt.x + 'px,' + (pt.y - r * 0.72) + 'px) translate(-50%,-100%)';
                 labelLayer.append(chip);
             });
@@ -4522,7 +4522,7 @@
                         const selected = selection && selection.kind === 'organ' && selection.id === region.id;
                         if (!organ && (px < 22 || px > Math.min(w, h) * 0.75)) return;
                         placeLabel(
-                            region.name + ' · ' + members.length,
+                            region.name + ' · ' + members.length + (organ ? ' · ' + region.origin : ''),
                             { x: c.x, y: c.y + r * (organ ? 0.72 : region.isRing ? 1.6 : 1.02), z: c.z },
                             'is-region is-region-' + region.kind + (selected ? ' is-selected' : ''),
                             dark ? region.colorDark : region.colorLight,

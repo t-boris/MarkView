@@ -916,7 +916,7 @@
         if (mode === 'organs' || !anatomy || !ARRANGE_MODES.some(function (m) { return m.id === mode; })) {
             const organRegions = ((anatomy && anatomy.organGroups) || []).map(function (/** @type {any} */ g) {
                 return {
-                    id: g.id, kind: 'organ', name: g.name, moduleIds: g.moduleIds || [],
+                    id: g.id, kind: 'organ', name: g.name, origin: O.boundaryOrigin(g), moduleIds: g.moduleIds || [],
                     center: g.center || { x: 0, y: 0, z: 0 }, radius: Number(g.radius) || 0,
                     colorDark: '#e8f1fb', colorLight: '#1e293b'
                 };

@@ -12,7 +12,8 @@ public enum OrganismTraceImporter {
     public static func importRecording(
         bundleURL: URL,
         repoRoot: URL,
-        mappings: OrganismMappingTable? = nil
+        mappings: OrganismMappingTable? = nil,
+        boundaryRules: ((String) throws -> OrganismBoundaryRules)? = nil
     ) throws -> OrganismImportedRecording {
         let manifestURL = bundleURL.appendingPathComponent("manifest.json")
         let spansURL = bundleURL.appendingPathComponent("spans.json")
@@ -60,7 +61,7 @@ public enum OrganismTraceImporter {
             for event in span.events where event.offsetMs > maxOffsetMs { maxOffsetMs = event.offsetMs }
         }
 
-        let recording = OrganismImportedRecording(
+        var recording = OrganismImportedRecording(
             schemaVersion: OrganismTraceConstants.recordingSchemaVersion,
             recordingId: manifest.recordingId,
             name: manifest.name,
@@ -75,6 +76,8 @@ public enum OrganismTraceImporter {
             observationGaps: observationGaps,
             appliedMappings: effectiveMappings
         )
+
+        recording.boundaryRules = try boundaryRules?(recording.snapshotId)
 
         // 7. Persist recording artifact separately from snapshot artifacts under `.dde/organism/recordings/`.
         try saveRecording(recording, in: repoRoot)

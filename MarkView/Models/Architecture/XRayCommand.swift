@@ -110,6 +110,8 @@ enum XRayCommand: Equatable {
     case organismBuild(mode: String?, gitRevision: String?, includeTestsAndDocs: Bool)
     case organismSelectSnapshot(snapshotId: String)
     case organismCaptureLocal
+    case organismBoundaryPreview(snapshotId: String, token: String, edit: OrganismBoundaryRules.Edit)
+    case organismBoundaryApply(snapshotId: String, token: String)
     case organismCamera(snapshotId: String, camera: OrganismCameraState)
     case organismImportTrace(path: String?)
     case organismSelectRecording(recordingId: String?)
@@ -301,6 +303,27 @@ enum XRayCommand: Equatable {
             let snapId = text("snapshotId").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !snapId.isEmpty, snapId.count <= 256 else { return nil }
             return .organismSelectSnapshot(snapshotId: snapId)
+        case "organismBoundaryPreview", "organismBoundaryApply":
+            let snapshot = text("snapshotId"), token = text("token")
+            guard !snapshot.isEmpty, snapshot.utf8.count <= 256, UUID(uuidString: token) != nil else { return nil }
+            if action == "organismBoundaryApply" { return .organismBoundaryApply(snapshotId: snapshot, token: token) }
+            guard let kind = OrganismBoundaryRules.Edit.Kind(rawValue: text("kind")),
+                  let ids = (p["members"] ?? [String]()) as? [String], ids.count <= 50_000,
+                  ids.allSatisfy({ !$0.isEmpty && $0.utf8.count <= 4096 }),
+                  ["source", "target", "name", "ruleId"].allSatisfy({ p[$0] == nil || (p[$0] is String && text($0).utf8.count <= 4096) })
+            else { return nil }
+            let edit = OrganismBoundaryRules.Edit(kind: kind, source: text("source"), target: text("target"),
+                                                   name: text("name"), members: ids, ruleId: text("ruleId"))
+            guard kind == .remove || !edit.source.isEmpty else { return nil }
+            switch kind {
+            case .rename: guard !edit.name.isEmpty else { return nil }
+            case .split, .share: guard !edit.name.isEmpty && !ids.isEmpty else { return nil }
+            case .move: guard !edit.target.isEmpty && !ids.isEmpty else { return nil }
+            case .merge: guard !edit.target.isEmpty else { return nil }
+            case .remove: guard UUID(uuidString: edit.ruleId) != nil else { return nil }
+            case .repair: guard UUID(uuidString: edit.ruleId) != nil && !edit.target.isEmpty else { return nil }
+            }
+            return .organismBoundaryPreview(snapshotId: snapshot, token: token, edit: edit)
         case "organismCaptureLocal":
             return .organismCaptureLocal
         case "organismCamera":

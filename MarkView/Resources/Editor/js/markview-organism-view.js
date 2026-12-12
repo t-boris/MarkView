@@ -388,6 +388,8 @@
     // 4. Main Split Workspace: 3D Living Biological Stage + Resizable Inspector Drawer
     const workspace = mkEl('div', 'organism-workspace');
     const stageWrap = mkEl('div', 'organism-stage-wrap');
+    const callBoundary = mkEl('div', 'organism-call-boundary');
+    callBoundary.hidden = true;
     const canvasHost = mkEl('div', 'organism-canvas-host');
 
     // Floating System Profile Card (top-left glass overlay, collapsible)
@@ -600,7 +602,7 @@
     const cutaway = mkEl('section', 'organism-cutaway');
     cutaway.hidden = true;
     cutaway.setAttribute('aria-label', 'Organ cutaway');
-    stageWrap.append(canvasHost, identityCard, insideBanner, diffBanner, focusBanner, navHud, emptyOverlay, legendBar, cutaway);
+    stageWrap.append(canvasHost, identityCard, insideBanner, diffBanner, focusBanner, navHud, emptyOverlay, legendBar, cutaway, callBoundary);
 
     const resizer = mkEl('div', 'mv-resizer organism-resizer');
     const inspector = mkEl('aside', 'organism-inspector');
@@ -1617,7 +1619,7 @@
         const filtered = M.filterModelByFolder(rawModel, rawLayout, folderScope);
         // Arranging is a layout of its own: do it once per model and mode, not on every state push.
         const arrangeKey = rawModel
-            ? [rawModel.snapshotId || '', rawModel.createdAt || '', (rawModel.modules || []).length, (rawModel.files || []).length,
+            ? [rawModel.snapshotId || '', rawModel.boundaries?.token || '', rawModel.createdAt || '', (rawModel.modules || []).length, (rawModel.files || []).length,
                 (rawModel.moduleVessels || []).length, rawLayout ? (rawLayout.updatedAt || '') : '', filtered.folderPath || '', arrangeMode].join('|')
             : '';
         if (!arrangeCache || arrangeCacheKey !== arrangeKey) {
@@ -1665,7 +1667,7 @@
         const anatomy = visibleModel && visibleModel.anatomy;
         const modelKey = visibleModel
             ? [
-                visibleModel.snapshotId || '',
+                visibleModel.snapshotId || '', visibleModel.boundaries?.token || '',
                 visibleModel.createdAt || '',
                 visibleModel.sourceKind || '',
                 activeFolderScope || '',
@@ -2331,9 +2333,9 @@
         const nextDur = cmp
             ? Math.max(Number(cmp.totalDurationMs) || 0, Number(cmp.recordingA && cmp.recordingA.durationMs) || 0, Number(cmp.recordingB && cmp.recordingB.durationMs) || 0)
             : Math.max(0, Number(rec.durationMs) || 0);
-        const tlKey = cmp
+        const tlKey = (st.model?.boundaries?.token || '') + (cmp
             ? ('cmp|' + (cmp.snapshotId || '') + '|' + cmp.recordingA.recordingId + '|' + cmp.recordingB.recordingId + '|' + nextDur)
-            : ('rec|' + rec.recordingId + '|' + rec.importedAt + '|' + nextDur);
+            : ('rec|' + rec.recordingId + '|' + rec.importedAt + '|' + nextDur));
 
         if (tlKey !== renderedTimelineKey) {
             pausePlayback();
@@ -2392,6 +2394,7 @@
          */
         function populateSpanTrack(track, recording, laneKind, mappedOnly, unpairedKeys) {
             const spans = (recording && recording.spans) || [];
+            const boundaries = M.recordedBoundaries(currentState().model, recording);
             spans.forEach(function (span) {
                 const target = M.spanTargetInfo(span);
                 if (mappedOnly && !target.mapped) return;
@@ -2413,13 +2416,17 @@
                 bar.dataset.endMs = String(span.endOffsetMs || 0);
                 placeBar(bar, span.startOffsetMs || 0, span.endOffsetMs || 0);
                 const prefix = span.isWaitingInterval ? '⏳ ' : (span.isRetryAttempt ? '↻#' + (span.attemptNumber || 2) + ' ' : '');
-                bar.textContent = prefix + (span.name || span.spanKey);
+                const boundary = boundaries.get(span.spanKey) || '';
+                bar.dataset.boundaryLabel = boundary;
+                if (span.parentSpanId) bar.dataset.parentSpan = span.parentSpanId;
+                bar.textContent = prefix + (span.name || span.spanKey) + ' · ' + boundary;
                 bar.title = (span.serviceName ? span.serviceName + ' · ' : '') + (span.name || '') +
                     ' [' + M.formatMs(span.startOffsetMs) + ' → ' + M.formatMs(span.endOffsetMs) + ', ' + M.formatMs(span.durationMs) + ']' +
                     (span.isWaitingInterval ? ' (wait: ' + (span.waitKind || 'recorded') + ')' : '') +
                     (span.isRetryAttempt ? ' (retry attempt #' + (span.attemptNumber || 2) + ')' : '') +
                     (span.statusCode === 'error' ? ' — ERROR: ' + (span.statusMessage || '') : '') +
-                    (!target.mapped ? ' — Observed (unmapped)' : '');
+                    (!target.mapped ? ' — Observed (unmapped)' : '') + ' · ' + boundary;
+                bar.setAttribute('aria-label', bar.title);
                 bar.addEventListener('click', function () {
                     pausePlayback();
                     seekTo(span.startOffsetMs || 0);
@@ -2593,12 +2600,21 @@
         } else if (evaluatedPlayback) {
             evaluatedPlayback.activeSpans.forEach(function (s) { activeKeys.add(s.spanKey); });
         }
+        const activeBoundaries = new Set();
         const bars = tlTracks.querySelectorAll('.organism-span-bar');
         for (let i = 0; i < bars.length; i++) {
             const bar = /** @type {HTMLElement} */ (bars[i]);
-            bar.classList.toggle('is-active', activeKeys.has(bar.dataset.spanKey || ''));
+            const active = activeKeys.has(bar.dataset.spanKey || '');
+            bar.classList.toggle('is-active', active);
+            if (active && bar.dataset.parentSpan && bar.dataset.boundaryLabel) activeBoundaries.add(bar.dataset.boundaryLabel);
         }
 
+        if (isPlaying || !['span', 'error'].includes(selection?.kind)) {
+            const calls = Array.from(activeBoundaries);
+            const title = calls.slice(0, 2).join('  /  ') + (calls.length > 2 ? ' +' + (calls.length - 2) : '');
+            callBoundary.hidden = !title;
+            if (callBoundary.textContent !== title) callBoundary.textContent = title;
+        }
         if (sceneApi) {
             sceneApi.setPlaybackState(evaluatedPlayback, evaluatedComparison);
         }
@@ -3900,8 +3916,186 @@
         const target = port.target;
         if (target.kind === 'entryPoint') renderEntryPointInspector(target.item, snapId);
         else if (target.kind === 'externalExchange') renderExternalExchangeInspector(target.item, snapId);
+        else if (target.kind === 'function') renderFunctionInspector(target.item, snapId);
         else if (target.kind === 'messageSubject') renderMessageSubjectInspector(target.item, snapId);
         else renderVesselInspector(target.item, target.kind, snapId);
+    }
+
+    // The native preview already contains the resolved groups. Keep the form local,
+    // and apply only the token of the exact result currently on screen.
+    /** @type {any} */ let boundaryEditor = null;
+
+    function editBoundaries(group) {
+        const st = currentState(), model = st.model, data = model.boundaries;
+        const groups = model.anatomy.organGroups, idx = M.indexModel(model);
+        const source = groups.find(g => g.id === group.id);
+        const panel = mkEl('section', 'organism-boundaries');
+        const editor = { panel, group: group.id, token: data.token, update };
+        boundaryEditor = editor;
+        const button = (label, key, action) => {
+            const b = mkButton(label, action);
+            b.dataset.boundary = key;
+            return b;
+        };
+        const line = text => mkEl('div', 'organism-hit-sub', text);
+        const close = () => {
+            boundaryEditor = null;
+            renderInspector();
+            inspectorBody.scrollTop = 0;
+        };
+        const back = button('← ' + group.name, 'cancel', close);
+        panel.append(back, mkEl('h4', '', 'Project boundaries'), line(data.document.snapshotId),
+            line('A module moves with all its files and cells. References keep their source addresses.'));
+        if (isFolderFiltered) panel.append(line('This preview includes the entire repository.'));
+        const form = mkEl('div', 'organism-boundary-form');
+        const result = mkEl('div', 'organism-boundary-result');
+        result.setAttribute('aria-live', 'polite');
+        const notice = mkEl('div', 'organism-error-text');
+        notice.setAttribute('role', 'alert');
+        const choices = (label, key, items) => {
+            const select = document.createElement('select');
+            select.className = 'organism-select';
+            select.dataset.boundary = key;
+            select.setAttribute('aria-label', label);
+            for (const [id, title] of items) select.add(new Option(title, id));
+            return select;
+        };
+        const options = [['rename', 'Rename'], ['split', 'Split into a new organ'],
+            ['merge', 'Merge into another organ'], ['move', 'Move members'], ['share', 'Extract shared component']];
+        const kind = choices('Change', 'kind', options);
+        const fields = mkEl('div', 'organism-boundary-form');
+        const others = groups.filter(g => g.id !== group.id);
+        const describe = g => [g.id, g.name + ' · ' + g.paths.join(', ')];
+        const target = choices('Destination organ', 'target', others.map(describe));
+        const name = document.createElement('input');
+        name.className = 'organism-select';
+        name.maxLength = 100;
+        name.dataset.boundary = 'name';
+        name.setAttribute('aria-label', 'Organ name');
+        const selected = new Set();
+        const assigned = new Set(data.assignedMembers);
+        const memberList = mkEl('div', 'organism-boundary-form');
+        for (const id of source.moduleIds) {
+            const row = mkEl('label', 'organism-boundary-member');
+            const check = document.createElement('input');
+            check.type = 'checkbox';
+            check.value = id;
+            check.addEventListener('change', () => check.checked ? selected.add(id) : selected.delete(id));
+            const content = mkEl('div');
+            const origin = assigned.has(id) ? 'Project-defined · inferred in ' : 'Inferred · ';
+            content.append(mkEl('strong', '', idx.modulesById.get(id).modulePath),
+                line(origin + data.inferredHomes[id]), line((idx.filesByModule.get(id) || []).map(f => f.name).join(', ')));
+            row.append(check, content);
+            memberList.append(row);
+        }
+        const refresh = () => {
+            fields.replaceChildren();
+            notice.textContent = '';
+            if (['rename', 'split', 'share'].includes(kind.value)) {
+                name.value = kind.value === 'rename' ? group.name : '';
+                name.placeholder = kind.value === 'share' ? 'Shared component name' : 'Organ name';
+                fields.append(name);
+            } else fields.append(line('Destination'), target);
+            if (['split', 'share', 'move'].includes(kind.value)) fields.append(line('Choose modules'), memberList);
+            else fields.append(line('Members · ' + source.moduleIds.map(id => idx.modulesById.get(id).modulePath).join(', ')));
+        };
+        kind.addEventListener('change', refresh);
+        refresh();
+        let requested = '', previous = '', waiting = false;
+        function preview(label, edit) {
+            if (waiting) return;
+            requested = label;
+            previous = currentState().boundaryPreview?.token;
+            waiting = true;
+            notice.textContent = '';
+            form.hidden = true;
+            result.replaceChildren(line('Calculating changes…'));
+            inspectorBody.scrollTop = 0;
+            A.post('organismBoundaryPreview', { snapshotId: model.snapshotId, token: data.token, ...edit });
+        }
+        const submit = button('Preview changes', 'preview', () => {
+            const action = kind.value;
+            if (['rename', 'split', 'share'].includes(action) && (!name.value.trim() ||
+                (action === 'rename' && name.value.trim() === source.name))) {
+                notice.textContent = 'Enter a new name.';
+            } else if (['merge', 'move'].includes(action) && !target.value) {
+                notice.textContent = 'Choose another organ as the destination.';
+            } else if (['split', 'share', 'move'].includes(action) && !selected.size) {
+                notice.textContent = 'Choose at least one module.';
+            } else if (action === 'split' && selected.size === source.moduleIds.length) {
+                notice.textContent = 'A split needs at least one module on each side.';
+            } else preview(kind.selectedOptions[0].text, { kind: action, source: source.id, name: name.value.trim(),
+                target: target.value, members: Array.from(selected) });
+        });
+        submit.classList.add('organism-primary-btn');
+        form.append(kind, fields, submit);
+        const rules = data.document.rules;
+        if (rules.length) form.append(mkEl('h4', '', 'Saved rules · ' + rules.length));
+        const reviews = id => data.reviews.filter(item => item.ruleId === id);
+        for (const rule of rules.slice().sort((a, b) => reviews(b.id).length - reviews(a.id).length)) {
+            const card = mkEl('div', 'organism-boundary-rule');
+            const destination = groups.find(g => g.id === rule.target)?.name || rule.name;
+            const title = options.find(o => o[0] === rule.kind)?.[1] + ' · ' + destination;
+            card.append(mkEl('strong', '', title), line(rule.kind === 'rename' ? rule.target :
+                rule.members.map(id => id.replace(/^mod:/, '')).join(', ')));
+            for (const issue of reviews(rule.id)) {
+                const items = issue.isTarget ? groups.map(describe) :
+                    model.modules.filter(m => !assigned.has(m.id)).map(m => [m.id, m.modulePath]);
+                const score = item => Number(issue.candidates.includes(item[0]));
+                items.sort((a, b) => score(b) - score(a));
+                const select = choices('Replacement for ' + issue.reference, 'replacement',
+                    [['', 'Choose a replacement…'], ...items.map(item => [item[0], (score(item) ? 'Candidate · ' : '') + item[1]])]);
+                const fix = button('Preview replacement', 'repair', () => preview('Repair · ' + issue.reference, {
+                    kind: 'repair', ruleId: rule.id, source: issue.reference, target: select.value
+                }));
+                fix.disabled = true;
+                select.addEventListener('change', () => { fix.disabled = !select.value; });
+                card.append(line((issue.candidates.length > 1 ? 'Ambiguous' : 'Missing') + ' · ' + issue.reference), select, fix);
+            }
+            card.append(button('Remove rule…', 'remove', () => preview('Remove · ' + title, { kind: 'remove', ruleId: rule.id })));
+            form.append(card);
+        }
+        function update() {
+            const state = currentState(), change = state.boundaryPreview;
+            if (state.error) {
+                waiting = false;
+                form.hidden = false;
+                notice.textContent = state.error;
+                result.replaceChildren();
+                return;
+            }
+            if (!waiting || !change || change.token === previous) return;
+            waiting = false;
+            result.replaceChildren(mkEl('h4', '', requested));
+            const diff = M.boundaryImpact(model, change.groups);
+            const section = (title, rows) => {
+                const box = mkSection(title, rows.length, true);
+                if (!rows.length) box.body.append(line('No changes'));
+                for (const row of rows) {
+                    const card = mkEl('div', 'organism-boundary-rule');
+                    if (row.title) card.append(mkEl('strong', '', row.title));
+                    card.append(line('Before · ' + row.before), mkEl('div', '', 'After · ' + row.after));
+                    box.body.append(card);
+                }
+                result.append(box.details);
+            };
+            section('Membership', diff.members);
+            section('Connections', diff.connections);
+            result.append(line('References needing review · ' + data.reviews.length + ' → ' + change.reviews.length));
+            const apply = button('Apply', 'apply', () => {
+                apply.disabled = true;
+                A.post('organismBoundaryApply', { snapshotId: model.snapshotId, token: change.token });
+            });
+            apply.classList.add('organism-primary-btn');
+            result.append(button('Edit again', 'again', () => {
+                form.hidden = false;
+                result.replaceChildren();
+            }), apply);
+        }
+        panel.append(notice, form, result);
+        renderInspector();
+        inspectorBody.scrollTop = 0;
+        kind.focus();
     }
 
     function renderOrganInspector(group) {
@@ -3910,8 +4104,9 @@
         hero.dataset.organId = group.id;
         const paths = group.paths || [];
         const folderOnly = !detail.entries.length && !detail.manifests.length;
-        const basis = paths.length > 1 ? 'Matching feature folders' : 'Common folder';
-        hero.append(mkEl('span', 'organism-kind-pill', 'Organ · Inferred' + (folderOnly ? ' · Folder-based suggestion' : '')));
+        const basis = group.projectDefined ? 'Member paths' : paths.length > 1 ? 'Matching feature folders' : 'Common folder';
+        hero.append(mkEl('span', 'organism-kind-pill', 'Organ · ' + M.boundaryOrigin(group) +
+            (folderOnly && !group.projectDefined ? ' · Folder-based suggestion' : '')));
         hero.append(mkEl('h4', '', group.name));
         const fallback = detail.entries.length ? 'Provides entry points ' + detail.entries.map(ep => ep.name).join(', ') + '.'
             : 'Responsibility unresolved. No entry point identified.';
@@ -3944,6 +4139,13 @@
             dismissCutaway();
             pinOrgan(group);
         }));
+        const st = currentState();
+        if (st.model.boundaries && !st.activeRecording && !st.comparison) {
+            const count = st.model.boundaries.reviews.length;
+            const edit = mkButton('Edit boundaries' + (count ? ' · ' + count + ' to review' : ''), () => editBoundaries(group));
+            edit.dataset.boundary = 'edit';
+            actions.append(edit);
+        }
         inspectorBody.append(actions);
         whyHere(detail.evidence);
         renderAtlasCounts(group.id);
@@ -3960,7 +4162,9 @@
         }
         renderMessageLinks(site => group.moduleIds.includes(site.moduleId));
         section('Manifests', detail.manifests, file => member('file', file, file.name, 'File', file.filePath));
-        section('Modules', detail.modules, mod => member('module', mod, mod.name, mod.primaryLanguage, mod.modulePath));
+        const assigned = new Set(st.model.boundaries?.assignedMembers || []);
+        section('Modules', detail.modules, mod => member('module', mod, mod.name, mod.primaryLanguage,
+            mod.modulePath + (assigned.has(mod.id) ? ' · Project-defined' : ' · Inferred')));
         section('Cells', detail.cells, cell => member('atlasCell', cell, cell.name,
             countLabel(cell.files.length, 'file', 'files'), cell.responsibility), 'No cells identified.');
         section('Source files', detail.files, file => member('file', file, file.name, 'File', file.filePath), '', false);
@@ -4029,7 +4233,7 @@
                     const row = hitRow(
                         g.name,
                         countLabel((g.moduleIds || []).length, 'module', 'modules'),
-                        (g.paths || []).join(', ') + ' · ' + Array.from(systems).join(', '),
+                        M.boundaryOrigin(g) + ' · ' + (g.paths || []).join(', ') + ' · ' + Array.from(systems).join(', '),
                         '',
                         function () { selectOrgan(g.id); }
                     );
@@ -4225,6 +4429,17 @@
             });
         }
         inspectorBody.textContent = '';
+        callBoundary.hidden = true;
+        if (boundaryEditor) {
+            const st = currentState();
+            if (selection?.kind === 'organ' && selection.id === boundaryEditor.group && inspectorMode === 'inspect' &&
+                !st?.activeRecording && !st?.comparison && boundaryEditor.token === st?.model?.boundaries?.token) {
+                inspectorBody.append(boundaryEditor.panel);
+                boundaryEditor.update();
+                return;
+            }
+            boundaryEditor = null;
+        }
         if (inspectorMode === 'mappings') {
             renderMappingsEditor();
             return;
@@ -4354,6 +4569,16 @@
             hero.append(meterRow('System Complexity (' + (profile.complexityBand || 'score') + ')', profile.complexityScore, dark ? '#38e8d8' : '#0b8f82'));
         }
         inspectorBody.append(hero);
+        const reviews = st.model?.boundaries?.reviews || [];
+        if (reviews.length && !st.activeRecording && !st.comparison && anatomy?.organGroups?.length) {
+            const review = mkButton('Review boundary references · ' + reviews.length, () => {
+                const group = anatomy.organGroups[0];
+                selectOrgan(group.id);
+                editBoundaries(group);
+            });
+            review.dataset.boundary = 'review';
+            inspectorBody.append(review);
+        }
 
         renderAtlasCounts();
 
@@ -6156,6 +6381,13 @@
         }
 
         const target = M.spanTargetInfo(span);
+        const recording = st.comparison ? (side === 'B' ? st.comparison.recordingB : st.comparison.recordingA) : st.activeRecording;
+        const boundary = M.recordedBoundaries(st.model, recording).get(span.spanKey);
+        if (boundary) {
+            callBoundary.hidden = false;
+            callBoundary.textContent = boundary;
+            inspectorBody.append(factRow('Boundary', boundary));
+        }
         const sideLabel = side === 'A' ? 'Run A · ' : (side === 'B' ? 'Run B · ' : '');
         inspectorBody.append(mkEl('span', 'organism-kind-pill' + (span.statusCode === 'error' ? ' is-error' : ''),
             sideLabel + (span.statusCode === 'error' ? 'Recorded Error Span' : span.isWaitingInterval ? 'Waiting Interval' : 'Recorded Span')));

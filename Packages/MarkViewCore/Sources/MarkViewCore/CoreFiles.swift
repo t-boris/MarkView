@@ -286,6 +286,7 @@ extension ProjectPaths {
     public static func organismSnapshotsFolder(_ root: URL) -> URL { organismFolder(root).appendingPathComponent("snapshots", isDirectory: true) }
     public static func organismSourcesFolder(_ root: URL) -> URL { organismFolder(root).appendingPathComponent("sources", isDirectory: true) }
     public static func organismRecordingsFolder(_ root: URL) -> URL { organismFolder(root).appendingPathComponent("recordings", isDirectory: true) }
+    public static func organismBoundariesFolder(_ root: URL) -> URL { organismFolder(root).appendingPathComponent("boundaries", isDirectory: true) }
     public static func organismMappingsFile(_ root: URL) -> URL { organismFolder(root).appendingPathComponent("trace-mappings.json") }
     public static func insightFolder(_ root: URL) -> URL { root.appendingPathComponent(insightFolderName, isDirectory: true) }
 

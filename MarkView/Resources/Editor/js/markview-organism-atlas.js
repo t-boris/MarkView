@@ -313,7 +313,11 @@
                 after: [...independent.map(describe), ...others.length ? ['Remaining · ' + others.map(describe).join(', ')] : []],
                 reason: 'Separate entry points, state owners and results.', facts: independent.flatMap(c => c.facts) });
         }
-        const evidence = (group.paths || []).flatMap(path => detail.modules.filter(m => O.isPathInFolder(m.modulePath, path))
+        const assigned = new Set(model.boundaries?.assignedMembers || []);
+        const evidence = group.projectDefined ? [fact('Project boundary · ' + group.name, null, 'organ', 'Project rule'),
+            ...detail.modules.map(m => fact(m.modulePath + ' · inferred in ' + model.boundaries?.inferredHomes[m.id],
+                { moduleId: m.id }, 'module', assigned.has(m.id) ?
+                    'Project rule' : 'Heuristic'))] : (group.paths || []).flatMap(path => detail.modules.filter(m => O.isPathInFolder(m.modulePath, path))
             .map(m => fact(path + ' → ' + m.modulePath, { moduleId: m.id }, 'module', 'Heuristic')));
         for (const file of detail.manifests) evidence.push(fact('Manifest', file, 'file'));
         for (const r of roles) if (r.direction || r.name === 'Owned state') evidence.push(...r.facts);
@@ -340,8 +344,7 @@
     function atlasCounts(model, groupId, visibility, recording) {
         const idx = O.indexModel(model);
         const anatomy = model.anatomy || {}, groups = anatomy.organGroups || [];
-        const owner = new Map();
-        for (const group of groups) for (const id of group.moduleIds) owner.set(id, group);
+        const owner = O.organOwners(groups);
         const inScope = id => !groupId || owner.get(id)?.id === groupId;
         const shown = id => !visibility || !!visibility.moduleActive[id];
         const fileShown = file => shown(file.moduleId) && O.focusAllowsFile(visibility?.focus, file);
@@ -403,9 +406,15 @@
             const facts = g.moduleIds.map(id => fact(idx.modulesById.get(id)?.modulePath || id, { moduleId: id }, 'module'));
             const prod = g.moduleIds.filter(id => production.has(id));
             if (prod.length) organ(g.id, g.name, prod.some(shown), facts);
-            if (!g.evidence?.entryPointIds?.length && !g.evidence?.manifestPaths?.length) {
+            if (!g.projectDefined && !g.evidence?.entryPointIds?.length && !g.evidence?.manifestPaths?.length) {
                 unresolved(g.id, g.name + ' · folder suggestion', g.moduleIds.some(shown), facts);
             }
+        }
+        for (const review of model.boundaries?.reviews || []) {
+            const rule = model.boundaries.document.rules.find(item => item.id === review.ruleId);
+            if (groupId && rule?.target !== groupId) continue;
+            unresolved(JSON.stringify([review.ruleId, review.reference]), review.reference + ' · needs review', true,
+                [fact('Unresolved project reference', null, 'unresolved', 'Project rule')]);
         }
         function dependency(a, b, visible, facts) {
             const from = owner.get(a), to = owner.get(b);
@@ -523,5 +532,97 @@
         return metrics;
     }
 
-    Object.assign(O, { atlasCounts, observation, atlasAnatomy, routeFacts, edgeFacts, fact, symbol, messageFacts, messageEvidence });
+    // Read the resolver's groups without replaying rules or matching source names in the page.
+    function boundaryOrigin(group) {
+        return group.projectDefined ? 'Project-defined' + (group.shared ? ' · Shared' : '') : 'Inferred';
+    }
+
+    function boundaryImpact(model, nextGroups) {
+        const idx = O.indexModel(model), anatomy = model.anatomy;
+        const before = O.organOwners(anatomy.organGroups), after = O.organOwners(nextGroups);
+        const members = [], connections = [], affected = new Set();
+        const path = id => idx.modulesById.get(id)?.modulePath || id;
+        const label = group => group.name + (group.shared ? ' (shared)' : '');
+        for (const mod of model.modules) {
+            const a = before.get(mod.id), b = after.get(mod.id);
+            if (a.id === b.id && label(a) === label(b) && a.projectDefined === b.projectDefined) continue;
+            affected.add(a.id);
+            affected.add(b.id);
+        }
+        for (const group of [...anatomy.organGroups, ...nextGroups]) {
+            if (!affected.has(group.id) || members.some(row => row.id === group.id)) continue;
+            const describe = groups => {
+                const g = groups.find(item => item.id === group.id);
+                if (!g) return '—';
+                return label(g) + ' · ' + boundaryOrigin(g) + ' · ' + g.moduleIds.map(path).join(', ');
+            };
+            members.push({ id: group.id, before: describe(anatomy.organGroups), after: describe(nextGroups) });
+        }
+        const seen = new Set();
+        function edge(a, b, title, peer = '', direction = '') {
+            if (!before.has(a) || (!peer && !before.has(b))) return;
+            const describe = owners => {
+                const start = owners.get(a), end = owners.get(b);
+                if (peer) {
+                    if (direction === 'inbound' || direction === 'subscribe') return peer + ' → ' + label(start);
+                    if (direction === 'outbound' || direction === 'publish') return label(start) + ' → ' + peer;
+                    return label(start) + ' ↔ ' + peer;
+                }
+                return start.id === end.id ? 'Internal · ' + label(start) : label(start) + ' → ' + label(end);
+            };
+            const old = describe(before), next = describe(after);
+            if (old === next && before.get(a).id === after.get(a).id && (peer || before.get(b).id === after.get(b).id)) return;
+            const name = title + ' · ' + path(a) + (peer ? '' : ' → ' + path(b));
+            if (!seen.has(name)) connections.push({ title: name, before: old, after: next });
+            seen.add(name);
+        }
+        const channels = O.anatomyChannelMap(model);
+        for (const v of model.moduleVessels) {
+            const ch = O.resolveVesselChannel(v, model, channels);
+            edge(v.sourceModuleId, v.targetModuleId, O.classifyChannelInfo(v, ch).badgeLabel);
+        }
+        for (const fn of model.functions) for (const call of fn.directCalls || []) {
+            const to = idx.functionsById.get(call.functionId);
+            if (to) edge(fn.moduleId, to.moduleId, fn.name + ' → ' + to.name);
+        }
+        for (const bus of anatomy.messageBuses || []) {
+            const subjects = new Map(bus.subjects.map(t => [t.id, t.subject]));
+            for (const route of bus.deliveries) edge(route.sourceModuleId, route.targetModuleId,
+                bus.displayName + ' · ' + subjects.get(route.subjectId));
+            for (const t of bus.subjects) for (const site of [...t.publishers, ...t.subscribers]) {
+                edge(site.moduleId, null, site.role + ' · ' + t.subject, bus.displayName, site.role);
+            }
+        }
+        for (const ex of anatomy.externalExchanges || []) {
+            for (const id of ex.connectedModuleIds) edge(id, null, ex.direction, ex.peerName, ex.direction);
+        }
+        for (const ep of idx.entryPointsById.values()) edge(ep.moduleId, null, 'Entry point', ep.name, 'inbound');
+        return { members, connections };
+    }
+
+    function recordedBoundaries(model, recording) {
+        const rows = new Map();
+        if (!recording || model?.snapshotId !== recording.snapshotId) return rows;
+        const homes = O.organOwners(model.anatomy?.organGroups || []);
+        const spans = recording.spans || [];
+        const byId = new Map(spans.map(s => [s.traceId + ':' + s.spanId, s]));
+        const home = span => {
+            const target = span && O.spanTargetInfo(span);
+            return target?.mapped && homes.get(target.moduleId);
+        };
+        const name = group => group.name + ' (' + boundaryOrigin(group) + ')';
+        for (const span of spans) {
+            const parent = span.parentSpanId && byId.get(span.traceId + ':' + span.parentSpanId);
+            const from = home(parent), to = home(span);
+            let text = to ? name(to) : 'Unknown boundary';
+            if (span.parentSpanId) {
+                if (!from || !to) text = 'Unresolved · ' + (from ? name(from) : '?') + ' → ' + text;
+                else text = from.id === to.id ? 'Internal · ' + text : 'Crossing · ' + name(from) + ' → ' + text;
+            }
+            rows.set(span.spanKey, text);
+        }
+        return rows;
+    }
+
+    Object.assign(O, { boundaryOrigin, boundaryImpact, recordedBoundaries, atlasCounts, observation, atlasAnatomy, routeFacts, edgeFacts, fact, symbol, messageFacts, messageEvidence });
 })(window["MVOrganism"]);

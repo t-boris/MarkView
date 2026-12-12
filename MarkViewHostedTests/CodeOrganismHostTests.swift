@@ -188,6 +188,11 @@ private enum OrganismHostFixture {
 
 extension EditorHostTests {
     func testOrganismCommandsParseAndRejectMalformedPayloads() {
+        let invalid: [String: Any] = ["snapshotId": "live:workspace", "token": UUID().uuidString,
+                                     "kind": "move", "source": "orders", "members": [3], "target": "risk"]
+        XCTAssertNil(XRayCommand.parse("organismBoundaryPreview", payload: invalid))
+        XCTAssertNil(XRayCommand.parse("organismBoundaryApply", payload: ["snapshotId": "a", "token": "../rules"]))
+
         XCTAssertEqual(
             XRayCommand.parse("organismBuild", payload: [:]),
             .organismBuild(mode: nil, gitRevision: nil, includeTestsAndDocs: false)
@@ -1313,5 +1318,272 @@ extension EditorHostTests {
             XCTAssertEqual(message["path"] as? String, site.0)
             XCTAssertEqual(message["line"] as? Int, site.1)
         }
+        try await checkProjectBoundaries(web: web, bridge: bridge, repo: repo, store: store)
+    }
+
+    @MainActor
+    private func checkProjectBoundaries(
+        web: WKWebView, bridge: ArchitectureBridgeRecorder, repo: URL, store: CodeOrganismStore
+    ) async throws {
+        let risk = "organ:services/risk", orders = "organ:services/orders", ledger = "mod:services/risk/ledger"
+        let files = try XCTUnwrap(store.state.model?.files)
+        func originals() throws -> [Data] { try files.map { try Data(contentsOf: repo.appendingPathComponent($0.filePath)) } }
+        let before = try originals()
+        let host = OrganismTestHost(project: repo)
+        func page(_ state: CodeOrganismStore.State, _ code: String, kind: String = "") async throws -> String {
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            let json = try XCTUnwrap(String(data: encoder.encode(state), encoding: .utf8))
+            let script = """
+            const st = JSON.parse(json);
+            window.setOrganismState(root, st);
+            const view = document.getElementById('arch-organism');
+            const body = view.querySelector('.organism-inspector-body');
+            const control = key => body.querySelector('[data-boundary="' + key + '"]');
+            const overview = () => view.querySelector('.organism-inspector-head-actions button:last-child').click();
+            const open = () => {
+                overview();
+                body.querySelector('[data-organ-id="' + risk + '"]').click();
+            };
+            const must = (value, label) => { if (!value) throw new Error(label); };
+            \(code)
+            """
+            return try await withCheckedThrowingContinuation { continuation in
+                web.callAsyncJavaScript(script, arguments: ["root": repo.path, "json": json, "kind": kind,
+                    "risk": risk, "orders": orders, "ledger": ledger], in: nil, in: .page) { result in
+                    continuation.resume(with: result.map { $0 as? String ?? "Missing result" })
+                }
+            }
+        }
+        func receive(_ action: String, since start: Int) async throws {
+            for _ in 0..<50 {
+                let payloads = bridge.messages.dropFirst(start).compactMap { $0["payload"] as? [String: Any] }
+                if let payload = payloads.last(where: { $0["action"] as? String == action }) {
+                    switch XRayCommand.parse(action, payload: payload) {
+                    case .organismBoundaryPreview(let snap, let token, let edit):
+                        await store.changeBoundary(snapshotId: snap, token: token, edit: edit, root: repo)?.value
+                    case .organismBoundaryApply(let snap, let token):
+                        await store.changeBoundary(snapshotId: snap, token: token, root: repo)?.value
+                    default: XCTFail("Invalid boundary request")
+                    }
+                    XCTAssertNil(store.state.error)
+                    return
+                }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            XCTFail("Missing request for \(action)")
+        }
+        let original = try XCTUnwrap(store.state.model?.anatomy?.organGroups)
+        for kind in ["rename", "split", "merge", "share", "move", "remove"] {
+            let initial = store.state.model
+            let start = bridge.messages.count
+            let sent = try await page(store.state, """
+                document.documentElement.dataset.theme = ['split','move','rename'].includes(kind) ? 'light' : 'dark';
+                open();
+                control('edit').click();
+                if (kind === 'remove') control('remove').click();
+                else {
+                    const select = control('kind');
+                    select.value = kind;
+                    select.dispatchEvent(new Event('change'));
+                    if (control('name')) control('name').value = 'Exposure';
+                    if (control('target')) control('target').value = orders;
+                    if (['split','share','move'].includes(kind)) {
+                        body.querySelector('input[value="' + ledger + '"]').click();
+                    }
+                    control('preview').click();
+                }
+                return 'sent';
+                """, kind: kind)
+            XCTAssertEqual(sent, "sent")
+            try await receive("organismBoundaryPreview", since: start)
+            XCTAssertEqual(store.state.model, initial)
+            let preview = try XCTUnwrap(store.state.boundaryPreview)
+            XCTAssertEqual(preview.groups.flatMap(\.moduleIds).sorted(), initial?.modules.map(\.id).sorted())
+            let summary = try await page(store.state, """
+                const panel = body.querySelector('.organism-boundary-result');
+                must(panel.textContent.includes('Before') && panel.textContent.includes('After'), 'No preview');
+                must(panel.textContent.includes('services/risk/ledger'), 'No ledger');
+                must(panel.querySelectorAll('details')[1].querySelector('.organism-boundary-rule'), 'No connections');
+                if (kind === 'move' || kind === 'remove') {
+                    must(panel.textContent.includes('Internal · risk') && panel.textContent.includes('risk → orders'), 'No reclassification');
+                    control('apply').click();
+                } else control('cancel').click();
+                return 'ok';
+                """, kind: kind)
+            XCTAssertEqual(summary, "ok")
+            guard kind == "move" || kind == "remove" else {
+                XCTAssertFalse(FileManager.default.fileExists(atPath: ProjectPaths.organismBoundariesFolder(repo).path))
+                continue
+            }
+            try await receive("organismBoundaryApply", since: start)
+            XCTAssertEqual(store.state.model?.anatomy?.organGroups, preview.groups)
+            let reopened = CodeOrganismStore(host: host)
+            await reopened.build(root: repo)?.value
+            XCTAssertNil(reopened.state.error)
+            let model = try XCTUnwrap(reopened.state.model)
+            let groups = try XCTUnwrap(model.anatomy?.organGroups)
+            XCTAssertEqual(groups.flatMap(\.moduleIds).sorted(), model.modules.map(\.id).sorted())
+            XCTAssertEqual(model.anatomy?.organs[ledger]?.groupId, kind == "move" ? orders : risk)
+            if kind == "remove" { XCTAssertEqual(groups, original) }
+            let rendered = try await page(reopened.state, """
+                open();
+                const moved = kind === 'move';
+                const hero = body.querySelector('.organism-hero-card');
+                must(hero.textContent.includes(moved ? 'Project-defined' : 'Inferred'), 'Wrong origin');
+                const count = name => Number(body.querySelector('[data-metric="' + name + '"] .organism-kpi-val').textContent);
+                must(count('Modules') === (moved ? 1 : 2) && count('Files') === (moved ? 1 : 2), 'Stale counts');
+                const outputs = Array.from(body.querySelectorAll('details')).find(el => el.querySelector('summary').textContent.includes('Outputs'));
+                must(outputs.textContent.includes('orders') === moved, 'Wrong crossing port');
+                const group = st.model.anatomy.organGroups.find(g => g.id === risk);
+                must(group.moduleIds.includes(ledger) !== moved, 'Wrong membership');
+                return 'ok';
+                """, kind: kind)
+            XCTAssertEqual(rendered, "ok")
+        }
+        XCTAssertEqual(try originals(), before)
+
+        // Save a commit-specific assignment, capture a different working tree organization,
+        // then move an Orders cell to Risk. The two historical views must stay independent.
+        let format = "mod:services/orders/format"
+        let commit = try await Task.detached {
+            let f = repo.appendingPathComponent("services/orders/format/format.go")
+            try AtomicFile.write("package format\nfunc Encode() {}\n", to: f)
+            try OrganismHostFixture.git(["init", "-q"], in: repo)
+            try OrganismHostFixture.git(["add", "services", "packages", "go.mod"], in: repo)
+            try OrganismHostFixture.git(["-c", "user.name=Test", "-c", "user.email=test@example.com",
+                                         "commit", "-q", "-m", "Fixture"], in: repo)
+            return try OrganismHostFixture.git(["rev-parse", "HEAD"], in: repo)
+        }.value
+        func apply(_ edit: OrganismBoundaryRules.Edit) async throws {
+            let model = try XCTUnwrap(store.state.model)
+            let token = try XCTUnwrap(model.boundaries?.token)
+            await store.changeBoundary(snapshotId: model.snapshotId, token: token, edit: edit, root: repo)?.value
+            let preview = try XCTUnwrap(store.state.boundaryPreview)
+            await store.changeBoundary(snapshotId: model.snapshotId, token: preview.token, root: repo)?.value
+            XCTAssertNil(store.state.error)
+        }
+        await store.build(mode: "commit", gitRevision: commit, root: repo)?.value
+        let inferred = try XCTUnwrap(store.state.model?.anatomy?.organGroups)
+        XCTAssertTrue(inferred.allSatisfy { $0.projectDefined == false })
+        try await apply(.init(kind: .move, source: risk, target: orders, members: [ledger]))
+        let savedCommit = try XCTUnwrap(store.state.currentSnapshotId)
+        await store.build(root: repo)?.value
+        XCTAssertEqual(store.state.model?.anatomy?.organs[ledger]?.groupId, risk)
+        try await apply(.init(kind: .rename, source: orders, name: "Orders"))
+        await store.captureLocalSnapshot(root: repo)?.value
+        let captured = try XCTUnwrap(store.state.currentSnapshotId)
+        XCTAssertTrue(captured.hasPrefix("local:"))
+        XCTAssertEqual(store.state.model?.boundaries?.document.snapshotId, captured)
+        let base: Int64 = 1_733_800_000_000_000_000
+        let trace = "11111111111111111111111111111111"
+        let parent = "aaaa000000000001"
+        let bundleParent = FileManager.default.temporaryDirectory.appendingPathComponent("mv-orders-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: bundleParent) }
+        let spans = [
+            OrganismHostFixture.makeSpan(traceId: trace, spanId: parent, name: "submit",
+                startNs: base, endNs: base + 80_000_000,
+                attributes: [OrganismHostFixture.strAttr("code.file.path", "services/orders/main.go"),
+                             OrganismHostFixture.strAttr("code.function.name", "submit")]),
+            OrganismHostFixture.makeSpan(traceId: trace, spanId: "aaaa000000000002", parentSpanId: parent, name: "Encode",
+                startNs: base + 10_000_000, endNs: base + 40_000_000,
+                attributes: [OrganismHostFixture.strAttr("code.file.path", "services/orders/format/format.go"),
+                             OrganismHostFixture.strAttr("code.function.name", "Encode")])
+        ]
+        let bundle = try OrganismHostFixture.writeBundle(in: bundleParent, name: "orders", manifest: [
+            "schemaVersion": 1, "gitCommit": commit, "recordingId": "orders", "name": "Orders",
+            "recordingStartUnixNano": String(base), "sourceMode": "local-edits", "sourceSnapshotId": captured
+        ], spans: ["resourceSpans": [["resource": ["attributes": [OrganismHostFixture.strAttr("service.name", "orders")]],
+                                      "scopeSpans": [["spans": spans]]]]])
+        await store.importTrace(bundleURL: bundle, root: repo)?.value
+        XCTAssertNil(store.state.error)
+        XCTAssertEqual(store.state.activeRecording?.spans.count, 2)
+        await store.build(root: repo)?.value
+        try await apply(.init(kind: .move, source: orders, target: risk, members: [format]))
+        let restored = CodeOrganismStore(host: host)
+        await restored.build(root: repo)?.value
+        XCTAssertEqual(restored.state.model?.anatomy?.organs[format]?.groupId, risk)
+        await restored.selectSnapshot(snapshotId: savedCommit, root: repo)?.value
+        XCTAssertEqual(restored.state.model?.anatomy?.organs[ledger]?.groupId, orders)
+        XCTAssertEqual(restored.state.model?.anatomy?.organs[format]?.groupId, orders)
+        XCTAssertEqual(restored.state.model?.anatomy?.organGroups?.first { $0.id == orders }?.name, "orders")
+        await restored.selectRecording(recordingId: "orders", root: repo)?.value
+        XCTAssertEqual(restored.state.currentSnapshotId, captured)
+        XCTAssertEqual(restored.state.model?.anatomy?.organs[ledger]?.groupId, risk)
+        XCTAssertEqual(restored.state.model?.anatomy?.organs[format]?.groupId, orders)
+        XCTAssertEqual(restored.state.model?.boundaries?.document.rules.count, 1)
+        let replay = try await page(restored.state, """
+            const child = Array.from(view.querySelectorAll('.organism-span-bar')).find(b => b.textContent.includes('Encode'));
+            must(child?.textContent.includes('Internal · Orders (Project-defined)'), 'Wrong timeline boundary');
+            child.click();
+            const map = view.querySelector('.organism-call-boundary');
+            must(!map.hidden && map.textContent === child.dataset.boundaryLabel, 'Wrong map boundary');
+            must(body.textContent.includes(map.textContent), 'Different selection boundary');
+            return 'ok';
+            """)
+        XCTAssertEqual(replay, "ok")
+        // Even an explicit subsequent revision of this same snapshot's rules cannot
+        // reclassify the imported occurrence. Leaving playback restores the newer edit.
+        await store.selectSnapshot(snapshotId: captured, root: repo)?.value
+        try await apply(.init(kind: .move, source: orders, target: risk, members: [format]))
+        XCTAssertEqual(store.state.model?.anatomy?.organs[format]?.groupId, risk)
+        await store.selectRecording(recordingId: "orders", root: repo)?.value
+        XCTAssertEqual(store.state.model?.anatomy?.organs[format]?.groupId, orders)
+        await store.selectRecording(recordingId: nil, root: repo)?.value
+        XCTAssertEqual(store.state.model?.anatomy?.organs[format]?.groupId, risk)
+
+        // Two windows opened the same live model. A stale preview cannot replace the winner.
+        await store.build(root: repo)?.value
+        await restored.build(root: repo)?.value
+        let stale = try XCTUnwrap(restored.state.model)
+        await restored.changeBoundary(snapshotId: stale.snapshotId, token: try XCTUnwrap(stale.boundaries?.token),
+            edit: .init(kind: .rename, source: risk, name: "Other"), root: repo)?.value
+        let oldPreview = try XCTUnwrap(restored.state.boundaryPreview)
+        try await apply(.init(kind: .rename, source: risk, name: "Risk"))
+        await restored.changeBoundary(snapshotId: stale.snapshotId, token: oldPreview.token, root: repo)?.value
+        XCTAssertNotNil(restored.state.error)
+        await restored.build(root: repo)?.value
+        XCTAssertEqual(restored.state.model?.anatomy?.organGroups?.first { $0.id == risk }?.name, "Risk")
+        XCTAssertEqual(try originals(), before)
+
+        // Lose the source path and offer two plausible moves. Neither can be
+        // assigned until the user chooses a replacement and applies the preview.
+        let replacement = "mod:services/alpha/format", other = "mod:services/beta/format"
+        try await Task.detached {
+            let old = repo.appendingPathComponent("services/orders/format/format.go")
+            for service in ["alpha", "beta"] {
+                try AtomicFile.write(try Data(contentsOf: old), to: repo.appendingPathComponent("services/\(service)/format/format.go"))
+            }
+            try FileManager.default.removeItem(at: old)
+        }.value
+        await store.build(root: repo)?.value
+        XCTAssertEqual(store.state.model?.boundaries?.reviews.first?.candidates, [replacement, other])
+        let start = bridge.messages.count
+        let review = try await page(store.state, """
+            overview();
+            control('review').click();
+            const list = control('replacement');
+            must(control('repair').disabled && !list.value, 'No implicit choice');
+            must(Array.from(list.options).filter(o => o.text.startsWith('Candidate')).length === 2, 'No alternatives');
+            list.value = 'mod:services/alpha/format';
+            list.dispatchEvent(new Event('change'));
+            control('repair').click();
+            return 'ok';
+            """)
+        XCTAssertEqual(review, "ok")
+        try await receive("organismBoundaryPreview", since: start)
+        XCTAssertNotEqual(store.state.model?.anatomy?.organs[replacement]?.groupId, risk)
+        let confirmation = try await page(store.state, """
+            must(body.textContent.includes('services/alpha/format'), 'Missing replacement');
+            control('apply').click();
+            return 'ok';
+            """)
+        XCTAssertEqual(confirmation, "ok")
+        try await receive("organismBoundaryApply", since: start)
+        await restored.build(root: repo)?.value
+        XCTAssertEqual(restored.state.model?.boundaries?.reviews.count, 0)
+        XCTAssertEqual(restored.state.model?.anatomy?.organs[replacement]?.groupId, risk)
+        XCTAssertNotEqual(restored.state.model?.anatomy?.organs[other]?.groupId, risk)
+        XCTAssertEqual(try originals(), before)
     }
 }

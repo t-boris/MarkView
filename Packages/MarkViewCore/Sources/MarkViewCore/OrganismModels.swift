@@ -391,6 +391,7 @@ public struct OrganismProgramModel: Codable, Equatable, Sendable {
     public var moduleVessels: [OrganismModuleVessel]
     public var languageReports: [OrganismLanguageReport]
     public var anatomy: OrganismAnatomy?
+    public var boundaries: OrganismBoundaries?
 
     public init(
         snapshotId: String,

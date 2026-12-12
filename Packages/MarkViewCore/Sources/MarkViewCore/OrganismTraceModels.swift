@@ -506,6 +506,9 @@ public struct OrganismImportedRecording: Codable, Equatable, Sendable {
     public var messageLinks: [OrganismMessageLink]
     public var observationGaps: [OrganismObservationGap]
     public var appliedMappings: OrganismMappingTable
+    /// The snapshot's own rules at import, including an explicitly empty set.
+    /// Earlier recordings without this field consult their bound snapshot.
+    public var boundaryRules: OrganismBoundaryRules?
 
     public init(
         schemaVersion: Int = OrganismTraceConstants.recordingSchemaVersion,
