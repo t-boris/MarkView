@@ -1,5 +1,13 @@
 import Foundation
 
+/// A supported write to a package map, with both the storage declaration and the operation.
+public struct OrganismStateMutation: Codable, Hashable, Sendable {
+    public let name: String
+    public let declaration: OrganismSourceLocation
+    public let expression: String
+    public let source: OrganismSourceLocation
+}
+
 /// Line evidence in the enclosing snapshot. A registration and its callback are distinct sites.
 /// Older snapshots contain only the endpoint and its snippet.
 public struct OrganismMessageCode: Codable, Hashable, Sendable {
@@ -24,6 +32,7 @@ public struct OrganismMessageCode: Codable, Hashable, Sendable {
         public let source: OrganismSourceLocation
         public let functionId: String?
         public let use: Use?
+        public var candidateIds: [String]?
     }
 
     public var subjectDefinition: OrganismSourceLocation?
@@ -33,6 +42,7 @@ public struct OrganismMessageCode: Codable, Hashable, Sendable {
     public var sendsParameterData: Bool?
     public var callback: String?
     public var handlerId: String?
+    public var handlerCandidateIds: [String]?
     public var calls: [Call]?
 }
 
@@ -71,12 +81,11 @@ final class OrganismMessageCodeIndex {
         return matches.count == 1 ? matches.first : nil
     }
 
-    private func resolve(_ name: String, fileId: String, home: String) -> OrganismFunction? {
+    private func candidates(_ name: String, fileId: String, home: String) -> [OrganismFunction] {
         let parts = name.split(separator: ".").map(String.init)
         guard let last = parts.last, parts.count <= 2,
-              let id = module(parts.count == 2 ? parts.first : nil, in: fileId, home: home) else { return nil }
-        let candidates = functions[id]?.filter { $0.name == last } ?? []
-        return candidates.count == 1 ? candidates.first : nil
+              let id = module(parts.count == 2 ? parts.first : nil, in: fileId, home: home) else { return [] }
+        return functions[id]?.filter { $0.name == last } ?? []
     }
 
     func evidence(for site: OrganismMessageEndpoint, symbol: OrganismMessagingAnalyzer.SubjectSymbol?) -> OrganismMessageCode? {
@@ -92,7 +101,9 @@ final class OrganismMessageCodeIndex {
         let argument = match.3.trimmingCharacters(in: .whitespaces)
         if match.1 == "Subscribe" {
             result.callback = argument
-            if let handler = resolve(argument, fileId: site.fileId, home: site.moduleId) {
+            let matches = candidates(argument, fileId: site.fileId, home: site.moduleId)
+            if matches.count > 1 { result.handlerCandidateIds = matches.map(\.id) }
+            if matches.count == 1, let handler = matches.first {
                 result.handlerId = handler.id
                 result.calls = calls(in: handler)
             }
@@ -126,6 +137,45 @@ final class OrganismMessageCodeIndex {
         return result
     }
 
+    /// Only infer package ownership for unshadowed writes in a straight-line function.
+    /// Avoid copying free-form literals or guessing order across branches and goroutines.
+    func attachBehavior(to declarations: inout [OrganismFunction]) {
+        var maps: [String: [String: [OrganismSourceLocation]]] = [:]
+        for (module, members) in paths {
+            for file in members {
+                var depth = 0
+                for (offset, line) in lines(file.filePath).enumerated() {
+                    if depth == 0, let match = line.firstMatch(of: #/^\s*var\s+(\w+)\s*(?:=\s*)?map\[/#) {
+                        maps[module, default: [:]][String(match.1), default: []].append(
+                            .init(filePath: file.filePath, line: offset + 1)
+                        )
+                    }
+                    for char in line where char == "{" || char == "}" { depth += char == "{" ? 1 : -1 }
+                }
+            }
+        }
+        for index in declarations.indices where declarations[index].language == "go" {
+            let fn = declarations[index]
+            let direct = calls(in: fn)
+            if !direct.isEmpty { declarations[index].directCalls = direct }
+            guard let globals = maps[fn.moduleId], let params = parameters(of: fn) else { continue }
+            let body = lines(fn.filePath), start = fn.sourceLocation.line
+            let end = min(fn.sourceLocation.endLine ?? start, body.count)
+            guard start < end else { continue }
+            var writes: [OrganismStateMutation] = []
+            for offset in start..<end {
+                let text = body[offset].trimmingCharacters(in: .whitespaces)
+                if text.isEmpty { continue }
+                guard let change = text.wholeMatch(of: #/(\w+)\[(\w+)\]\s*(?:\+\+|--|(?:\+|-)?=\s*\w+)/#),
+                      let sites = globals[String(change.1)], sites.count == 1, let declaration = sites.first,
+                      params[String(change.1)] == nil, params[String(change.2)] != nil else { break }
+                writes.append(.init(name: String(change.1), declaration: declaration, expression: text,
+                                    source: .init(filePath: fn.filePath, line: offset + 1)))
+            }
+            if !writes.isEmpty { declarations[index].mutations = writes }
+        }
+    }
+
     private func calls(in handler: OrganismFunction) -> [OrganismMessageCode.Call] {
         let body = lines(handler.filePath)
         let start = handler.sourceLocation.line, end = min(handler.sourceLocation.endLine ?? start, body.count)
@@ -138,7 +188,8 @@ final class OrganismMessageCodeIndex {
             if expression.isEmpty { continue }
             guard expression.utf8.count <= 256,
                   let call = expression.wholeMatch(of: #/(\w+(?:\.\w+)?)\(\s*(.*?)\s*\)/#) else { break }
-            let target = resolve(String(call.1), fileId: handler.fileId, home: handler.moduleId)
+            let matches = candidates(String(call.1), fileId: handler.fileId, home: handler.moduleId)
+            let target = matches.count == 1 ? matches.first : nil
             var use: OrganismMessageCode.Call.Use?
             if let name = message {
                 if call.2 == "string(\(name).Data)" { use = .stringFromData }
@@ -148,7 +199,8 @@ final class OrganismMessageCodeIndex {
                 }
             }
             calls.append(.init(expression: expression, source: .init(filePath: handler.filePath, line: offset + 1),
-                               functionId: target?.id, use: use))
+                               functionId: target?.id, use: use,
+                               candidateIds: matches.count > 1 ? matches.map(\.id) : nil))
         }
         return calls
     }

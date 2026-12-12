@@ -385,6 +385,11 @@ extension EditorHostTests {
         let scopedModel = try XCTUnwrap(folderStore.state.model)
         let scopedLayout = try XCTUnwrap(folderStore.state.layout)
         XCTAssertEqual(folderStore.state.folderScope, "internal")
+        let editor = folderStore.editorState
+        XCTAssertEqual(editor.model?.files.map(\.id), model1.files.map(\.id))
+        XCTAssertEqual(editor.model?.snapshotId, scopedModel.snapshotId)
+        XCTAssertEqual(editor.folderScope, "internal")
+        XCTAssertEqual(editor.layout, scopedLayout)
         XCTAssertFalse(scopedModel.modules.contains { $0.modulePath == "cmd/server" })
         XCTAssertFalse(scopedModel.modules.contains { $0.modulePath == "scripts" })
         XCTAssertTrue(scopedModel.modules.contains { $0.modulePath == "internal/payment" })
@@ -1121,6 +1126,7 @@ extension EditorHostTests {
         let state = try XCTUnwrap(String(data: encoder.encode(store.state), encoding: .utf8))
         let before = bridge.messages.count
         let script = """
+        try {
         const require = (ok, label) => { if (!ok) throw new Error(label); };
         const payload = {root, snapshot: {views: [{id: 'modules', nodes: [{id: 'm:', kind: 'root', name: 'Orders'}], edges: []}],
             coverage: {}, metrics: {}, deploymentHints: [], scannedAt: new Date().toISOString()}};
@@ -1139,6 +1145,11 @@ extension EditorHostTests {
         const visible = el => {
             const b = el.getBoundingClientRect();
             return el.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2));
+        };
+        const details = async el => {
+            const ready = new Promise(resolve => el.addEventListener('toggle', resolve, { once: true }));
+            el.open = true;
+            await ready;
         };
         for (const theme of ['light', 'dark']) {
             document.documentElement.dataset.theme = theme;
@@ -1172,6 +1183,10 @@ extension EditorHostTests {
                 'approve(msg)', 'Reuses message data', 'No known subscriber']) {
                 require(body.textContent.includes(value), 'Missing ' + value);
             }
+            const exampleWhy = body.querySelector('[data-atlas-why]');
+            await details(exampleWhy);
+            require(exampleWhy.textContent.includes('Simulation input') && exampleWhy.textContent.includes('Heuristic') &&
+                exampleWhy.textContent.includes('Source code'), 'Independent evidence labels');
             const addresses = Array.from(body.querySelectorAll('[data-route-source]'), el => el.dataset.routeSource);
             for (const address of ['services/orders/main.go:14', 'packages/types/order.go:5', 'packages/subjects/subjects.go:4',
                 'services/risk/main.go:11', 'services/risk/main.go:14', 'services/risk/main.go:15',
@@ -1192,11 +1207,71 @@ extension EditorHostTests {
             route('orders.rejected').click();
             require(body.textContent.includes('No known subscriber'), 'Unmatched rejection');
             overview();
+            const metric = name => body.querySelector('[data-metric="' + name + '"]');
+            const participants = () => Array.from(body.querySelectorAll('.organism-count-disclosure [data-participant]'),
+                row => row.dataset.participant);
+            require(body.textContent.includes('Tests and docs excluded') && body.textContent.includes('Partial analysis'),
+                'Coverage and file-only precision');
+            metric('Lines').click();
+            require(participants().length === state.model.files.length &&
+                new Set(participants()).size === state.model.files.length, 'One contribution per file');
+            const riskFiles = state.model.files.filter(f => f.filePath.startsWith('services/risk/'));
             const risk = state.model.anatomy.organGroups.find(g => g.name === 'risk');
             body.querySelector('[data-organ-id="' + risk.id + '"]').click();
+            metric('Files').click();
+            require(participants().length === 2 && riskFiles.every(f => participants().includes(f.id)),
+                'Risk owns its two files despite multiple roles');
+            metric('Lines').click();
+            require(metric('Lines').querySelector('.organism-kpi-val').textContent ===
+                String(riskFiles.reduce((n, f) => n + f.loc, 0)), 'Risk sums unique file lines');
+            const consumers = metric('Event consumers');
+            await details(consumers.parentElement.parentElement);
+            await details(consumers);
+            const consumer = consumers.querySelector('[data-participant]');
+            require(consumer?.textContent.includes('orders.created'), 'Resolved event consumer');
+            await details(consumer);
+            require(consumer.textContent.includes('services/orders/main.go:15') &&
+                consumer.textContent.includes('services/risk/main.go:11'), 'Counter exposes sender and receiver');
             body.querySelector('[data-organism-control="open-cutaway"]').click();
             const plane = view.querySelector('.organism-cutaway');
-            plane.querySelector('.organism-cut-cell[title="services/risk/main.go"]').click();
+            const riskFile = () => plane.querySelector('.organism-cut-cell[title="services/risk/main.go"]');
+            const role = name => body.querySelector('[data-atlas-role="' + name + '"]');
+            for (const [name, line] of [['Registration', 11], ['Input handler', 14], ['Publication', 20]]) {
+                riskFile().click();
+                require(role(name), 'File role ' + name);
+                role(name).click();
+                const address = 'services/risk/main.go:' + line;
+                const selected = () => body.querySelector('[data-selected-role="' + name + '"]');
+                require(selected()?.querySelector('[data-atlas-source]')?.dataset.atlasSource.split('–')[0] === address,
+                    name + ' selection');
+                const why = body.querySelector('[data-atlas-why]');
+                await details(why);
+                require(why.textContent.includes('Source code') && why.textContent.includes(address), 'Site evidence');
+                if (line === 11) require(why.textContent.includes('services/orders/main.go:15') &&
+                    why.textContent.includes('services/risk/main.go:14'), 'Registration links both sides');
+                if (line === 20) require(role('Wire contract') && why.textContent.includes('unresolved'), 'Publication and wire roles');
+                selected().querySelector('[data-atlas-source]').click();
+                window.leaveArchitectureView();
+                window.showArchitecture(payload);
+                require(!plane.hidden && selected(), 'Return to ' + name);
+            }
+            body.querySelector('.organism-cell-back').click();
+            const cell = () => body.querySelector('[data-atlas-cell]');
+            require(cell()?.textContent.includes('services/risk/ledger/book.go') &&
+                cell().textContent.includes('services/risk/main.go') && role('Registration') && role('Publication') &&
+                role('Public method') && role('Mutation'), 'Multi-file membrane, method and state');
+            body.querySelector('[data-atlas-job="Update exposure"]').click();
+            const job = () => body.querySelector('[data-selected-job="Update exposure"]');
+            require(job() && body.textContent.includes('onOrderCreated') && body.textContent.includes('Record') &&
+                body.textContent.includes('Message bytes → string') && body.textContent.includes('exposure[id]++'),
+                'Functions, conversion and write');
+            body.querySelector('[data-atlas-source="services/risk/ledger/book.go:6"]').click();
+            window.leaveArchitectureView();
+            window.showArchitecture(payload);
+            require(!plane.hidden && job(), 'Restore group and Risk cutaway');
+            body.querySelector('.organism-cell-back').click();
+            require(cell()?.textContent.includes('onOrderCreated'), 'Restore behavioral cell');
+            riskFile().click();
             require(route('orders.created').textContent.includes('onOrderCreated') &&
                 route('risk.approved').textContent.includes('approve'), 'Both directions in Risk');
             route('orders.created').click();
@@ -1205,21 +1280,38 @@ extension EditorHostTests {
             require(body.querySelector('[data-organ-id="' + risk.id + '"]'), 'Return to Risk');
             overview();
         }
-        return true;
+        window.setOrganismState(root, { ...state, folderScope: 'services/risk' });
+        const files = body.querySelector('[data-metric="Files"]');
+        require(files.querySelector('.organism-kpi-val').textContent === '2 / ' + state.model.files.length,
+            'Folder keeps the repository denominator');
+        files.click();
+        const rows = Array.from(body.querySelectorAll('.organism-count-disclosure [data-participant]'));
+        require(rows.length === state.model.files.length && rows.filter(r => r.textContent.includes('Visible')).length === 2,
+            'Filtered list accounts for every file');
+        return "passed";
+        } catch (error) {
+            return String(error) + " · " + error.stack;
+        }
         """
-        let result: Bool = try await withCheckedThrowingContinuation { continuation in
+        let result: String = try await withCheckedThrowingContinuation { continuation in
             web.callAsyncJavaScript(script, arguments: ["root": repo.path, "json": state], in: nil, in: .page) { result in
-                continuation.resume(with: result.map { $0 as? Bool ?? false })
+                continuation.resume(with: result.map { $0 as? String ?? "Missing route result" })
             }
         }
-        XCTAssertTrue(result)
+        XCTAssertEqual(result, "passed")
+        guard result == "passed" else { return }
         let opens = bridge.messages.dropFirst(before).compactMap { $0["payload"] as? [String: Any] }
             .filter { ($0["action"] as? String) == "organismOpenSource" }
-        XCTAssertEqual(opens.count, 10)
+        let expected = Array(repeating: ("services/orders/main.go", 15), count: 4) + [
+            ("packages/types/order.go", 5), ("services/risk/main.go", 11), ("services/risk/main.go", 14),
+            ("services/risk/main.go", 20), ("services/risk/ledger/book.go", 6)
+        ]
+        XCTAssertEqual(opens.count, expected.count * 2)
         for (i, message) in opens.enumerated() {
+            let site = expected[i % expected.count]
             XCTAssertEqual(message["snapshotId"] as? String, snapshot)
-            XCTAssertEqual(message["path"] as? String, i % 5 == 4 ? "packages/types/order.go" : "services/orders/main.go")
-            XCTAssertEqual(message["line"] as? Int, i % 5 == 4 ? 5 : 15)
+            XCTAssertEqual(message["path"] as? String, site.0)
+            XCTAssertEqual(message["line"] as? Int, site.1)
         }
     }
 }

@@ -12795,8 +12795,8 @@ window.MVPanels = {
     const anatomy = model.anatomy || {};
     const home = new Set(group.moduleIds);
     const modules = group.moduleIds.map((id) => idx.modulesById.get(id)).filter(Boolean);
-    const cells = modules.flatMap((mod) => idx.filesByModule.get(mod.id) || []);
-    const fileIds = new Set(cells.map((file) => file.id));
+    const files = modules.flatMap((mod) => idx.filesByModule.get(mod.id) || []);
+    const fileIds = new Set(files.map((file) => file.id));
     const manifests = new Set(group.evidence && group.evidence.manifestPaths || []);
     const entries = modules.flatMap((mod) => (mod.entryPoints || []).map((ep) => idx.entryPointsById.get(ep.id)));
     const channels = anatomyChannelMap(model);
@@ -12862,13 +12862,13 @@ window.MVPanels = {
     });
     return {
       modules,
-      cells,
+      files,
       links,
       ports,
       dependencies,
       state: state2,
       neighbors: Array.from(peers),
-      manifests: cells.filter((file) => manifests.has(file.filePath)),
+      manifests: files.filter((file) => manifests.has(file.filePath)),
       entries
     };
   }
@@ -16778,6 +16778,596 @@ window.MVPanels = {
     busMembers
   });
 })();
+;
+(function(O) {
+  "use strict";
+  function unique(items, key = (item) => item.id) {
+    return Array.from(new Map(items.map((item) => [key(item), item])).values());
+  }
+  function fact(label, location, precision = "line", origin = "Source code") {
+    const loc = location || {};
+    return {
+      label,
+      origin,
+      precision,
+      filePath: loc.filePath || loc.sourceFilePath,
+      line: loc.line,
+      endLine: loc.endLine,
+      moduleId: loc.moduleId
+    };
+  }
+  function symbol(fn) {
+    return fact(fn.qualifiedName || fn.name, fn.sourceLocation, "function");
+  }
+  function targets(idx, name, id, candidates) {
+    const fn = idx.functionsById.get(id);
+    if (fn) return [symbol(fn)];
+    const choices = (candidates || []).map((key) => idx.functionsById.get(key)).filter(Boolean);
+    if (candidates?.length) {
+      return [
+        fact(name + " \xB7 multiple declarations in the resolved package", null, "ambiguous"),
+        ...choices.map(symbol)
+      ];
+    }
+    return [fact(name + " \xB7 no unique implementation in scope", null, "unresolved")];
+  }
+  function edgeFacts(item, idx, elements = []) {
+    const result = [];
+    for (const ev of item.evidence || []) {
+      result.push(fact(
+        ev.snippet || "Source site",
+        ev,
+        ev.line ? "line" : "file",
+        ev.confidence === "inferred" ? "Heuristic" : "Source code"
+      ));
+      if (ev.targetFilePath) result.push(fact("Target file", { filePath: ev.targetFilePath }, "file"));
+    }
+    for (const el of elements) {
+      if (el.sourceFilePath) result.push(fact(el.name, el, el.line ? "line" : "file", "Heuristic"));
+    }
+    if (item.peerName) result.push(fact(item.peerName + " \xB7 implementation outside the repository", null, "external"));
+    for (const id of [item.sourceModuleId, item.targetModuleId, ...item.connectedModuleIds || []]) {
+      const mod = idx.modulesById.get(id);
+      if (mod) result.push(fact(mod.modulePath, { moduleId: id }, "module"));
+    }
+    return result;
+  }
+  function messageFacts(site, topic, idx) {
+    const code = site.code || {};
+    const facts = [fact(site.role + " \xB7 " + topic.subject, site)];
+    const owner = idx.functionsById.get(site.functionId);
+    if (owner) facts.push(symbol(owner));
+    if (code.subjectDefinition) facts.push(fact(code.subjectExpression || topic.subject, code.subjectDefinition));
+    if (site.role === "subscribe") {
+      facts.push(...targets(idx, code.callback || "Handler", code.handlerId, code.handlerCandidateIds));
+    }
+    if (code.projection) {
+      facts.push(fact(code.projection.type, code.projection.declaration));
+      for (const field of code.projection.fields) facts.push(fact(field.name + " \xB7 " + field.type, field.source));
+    }
+    return facts;
+  }
+  function messageEvidence(bus, topic, site, idx) {
+    const facts = messageFacts(site, topic, idx);
+    const incoming = site.role === "subscribe";
+    let found = false;
+    for (const d of bus.deliveries || []) {
+      if (incoming ? (d.subscriptionId || d.subjectId) !== topic.id || d.targetFileId !== site.fileId || d.targetLine !== site.line : d.subjectId !== topic.id || d.sourceFileId !== site.fileId || d.sourceLine !== site.line) continue;
+      const peer = bus.subjects.find((t) => t.id === (incoming ? d.subjectId : d.subscriptionId || d.subjectId));
+      const other = incoming ? peer?.publishers.find((p) => p.fileId === d.sourceFileId && p.line === d.sourceLine) : peer?.subscribers.find((s) => s.fileId === d.targetFileId && s.line === d.targetLine);
+      if (!other) continue;
+      found = true;
+      facts.push(
+        fact("Possible " + (peer.id === topic.id ? "exact" : "pattern") + " subject match", null, "inference", "Heuristic"),
+        ...messageFacts(other, peer, idx)
+      );
+    }
+    if (!found) facts.push(fact("No known " + (incoming ? "publisher" : "subscriber") + " in scope", null, "unresolved"));
+    return facts;
+  }
+  function routeFacts(route, idx, sample) {
+    const facts = messageEvidence(route.bus, route.subject, route.sender, idx);
+    for (const receiver of route.receivers) {
+      for (const { call, outputs } of receiver.calls) {
+        facts.push(fact(call.expression, call.source), ...targets(idx, call.expression, call.functionId, call.candidateIds));
+        for (const { topic, publication } of outputs) facts.push(...messageFacts(publication, topic, idx));
+      }
+    }
+    if (sample) {
+      facts.push(fact(sample.input, null, "supplied", "Simulation input"));
+      if (route.receivers.length) facts.push(fact("Delivery assumed", null, "assumption", "Simulation input"));
+    }
+    return facts;
+  }
+  function combineRoles(roles) {
+    const byId = /* @__PURE__ */ new Map();
+    for (const role of roles) {
+      const previous = byId.get(role.id);
+      if (previous) previous.facts.push(...role.facts);
+      else byId.set(role.id, role);
+    }
+    return Array.from(byId.values());
+  }
+  function atlasAnatomy(model, idx, group) {
+    const detail = O.organDetail(model, idx, group);
+    const files = unique(detail.files);
+    const paths = new Map(files.map((f) => [f.filePath, f]));
+    const members = files.flatMap((file) => idx.functionsByFile.get(file.id) || []);
+    const roots = new Map(members.map((fn) => [fn.id, fn.id]));
+    const knownCalls = /* @__PURE__ */ new Map();
+    for (const bus of model.anatomy.messageBuses || []) {
+      for (const topic of bus.subjects) for (const site of topic.subscribers) {
+        if (site.code?.handlerId && site.code.calls) knownCalls.set(site.code.handlerId, site.code.calls);
+      }
+    }
+    const callsOf = (fn) => fn.directCalls || knownCalls.get(fn.id) || [];
+    function root(id) {
+      let key = id;
+      while (roots.has(key) && roots.get(key) !== key) key = roots.get(key);
+      return key;
+    }
+    const callers = /* @__PURE__ */ new Map();
+    for (const fn of members) {
+      for (const call of callsOf(fn)) {
+        if (!roots.has(call.functionId)) continue;
+        const list = callers.get(call.functionId) || [];
+        list.push({ fn, call });
+        callers.set(call.functionId, list);
+      }
+    }
+    for (const [target, sites] of callers) {
+      if (new Set(sites.map((site) => site.fn.id)).size !== 1) continue;
+      const a = root(sites[0].fn.id), b = root(target);
+      if (a !== b) roots.set(b, a);
+    }
+    const cells = /* @__PURE__ */ new Map(), byFile = /* @__PURE__ */ new Map(), byFunction = /* @__PURE__ */ new Map();
+    const roles = [], jobs = [], proposals = [];
+    function makeCell(item) {
+      const id = JSON.stringify([group.id, item.id]);
+      if (!cells.has(id)) cells.set(id, {
+        id,
+        home: group.id,
+        name: item.qualifiedName || item.name,
+        functions: [],
+        files: /* @__PURE__ */ new Set(),
+        roles: [],
+        jobs: [],
+        facts: []
+      });
+      return cells.get(id);
+    }
+    for (const file of files) {
+      const functions = idx.functionsByFile.get(file.id) || [];
+      const fallback = makeCell(file);
+      byFile.set(file.id, fallback);
+      fallback.files.add(file);
+      for (const fn of functions) {
+        const cell = makeCell(idx.functionsById.get(root(fn.id)));
+        cell.functions.push(fn);
+        cell.files.add(file);
+        byFunction.set(fn.id, cell);
+      }
+    }
+    function role(cell, name, label, source, facts, direction = "", precision = "line") {
+      if (!cell) return;
+      const file = paths.get(source?.filePath);
+      if (file) cell.files.add(file);
+      const site = fact(label, source, precision);
+      const sourceId = JSON.stringify([model.snapshotId, site.filePath, site.line, site.endLine, site.moduleId]);
+      const id = JSON.stringify([cell.id, sourceId, name, label, direction]);
+      const entry = { id, name, label, sourceId, site, facts: [site, ...facts], direction, cellId: cell.id };
+      roles.push(entry);
+      cell.roles.push(entry);
+    }
+    function at(location, fnId) {
+      if (byFunction.has(fnId)) return byFunction.get(fnId);
+      const file = paths.get(location?.filePath);
+      if (!file) return null;
+      const candidates = (idx.functionsByFile.get(file.id) || []).filter((fn) => fn.sourceLocation?.line <= location.line && location.line <= (fn.sourceLocation.endLine || fn.sourceLocation.line));
+      return candidates.length === 1 ? byFunction.get(candidates[0].id) : byFile.get(file.id);
+    }
+    for (const fn of members) {
+      const cell = byFunction.get(fn.id);
+      const file = idx.filesById.get(fn.fileId);
+      role(
+        cell,
+        fn.isPublicInterface ? "Public method" : "Operation",
+        fn.qualifiedName || fn.name,
+        fn.sourceLocation || file,
+        [],
+        fn.isPublicInterface ? "inbound" : "",
+        fn.sourceLocation ? "function" : "file"
+      );
+      for (const call of callsOf(fn)) {
+        const target = idx.functionsById.get(call.functionId);
+        const crossing = target && byFunction.get(target.id) !== cell;
+        const facts = [symbol(fn), ...targets(idx, call.expression, call.functionId, call.candidateIds)];
+        role(cell, "Direct call", call.expression, call.source, facts, crossing ? "outbound" : "");
+        if (call.use === "stringFromData") role(cell, "Conversion", "Message bytes \u2192 string", call.source, facts);
+      }
+      for (const change of fn.mutations || []) {
+        const state2 = fact("Package map \xB7 " + change.name, change.declaration);
+        const write = fact(change.expression, change.source);
+        role(cell, "Owned state", change.name, change.declaration, [symbol(fn), write]);
+        role(cell, "Mutation", change.expression, change.source, [symbol(fn), state2]);
+        const steps = callers.get(fn.id) || [];
+        for (const site of steps) {
+          if (byFunction.get(site.fn.id) !== cell) role(
+            cell,
+            "Called by",
+            site.fn.name,
+            fn.sourceLocation,
+            [symbol(site.fn), fact(site.call.expression, site.call.source)],
+            "inbound",
+            "function"
+          );
+        }
+        const facts = [state2, symbol(fn), write];
+        for (const { fn: caller, call } of steps) facts.push(symbol(caller), fact(call.expression, call.source));
+        const reason = steps.length ? "Direct calls lead to the same package map write." : "The function writes the declared package map.";
+        const job = {
+          id: JSON.stringify([cell.id, fn.id, change.source.line]),
+          name: "Update " + change.name,
+          cellId: cell.id,
+          change,
+          fn,
+          steps,
+          reason,
+          facts: [fact(reason, null, "suggestion", "Heuristic"), ...facts]
+        };
+        cell.jobs.push(job);
+        jobs.push(job);
+      }
+    }
+    for (const entry of detail.entries) role(at(entry, entry.functionId), "Entry point", entry.name, entry, [], "inbound");
+    for (const bus of model.anatomy.messageBuses || []) {
+      for (const topic of bus.subjects) {
+        for (const site of [...topic.publishers, ...topic.subscribers]) {
+          const code = site.code || {}, handler = idx.functionsById.get(code.handlerId);
+          const definition = at(code.subjectDefinition);
+          const type = at(code.projection?.declaration);
+          if (!byFile.has(site.fileId) && !definition && !type && !byFunction.has(code.handlerId)) continue;
+          const facts = messageEvidence(bus, topic, site, idx);
+          if (definition) role(definition, "Subject definition", topic.subject, code.subjectDefinition, facts);
+          if (type) {
+            const input = code.projection;
+            role(type, "Input type", input.type, input.declaration, facts);
+            for (const field of input.fields) role(
+              type,
+              field.name === input.sentField ? "Sent field" : "Omitted field",
+              field.name,
+              field.source,
+              facts
+            );
+          }
+          if (handler && byFunction.has(handler.id)) {
+            role(
+              byFunction.get(handler.id),
+              "Input handler",
+              handler.name,
+              handler.sourceLocation,
+              facts,
+              byFile.has(site.fileId) ? "" : "inbound",
+              "function"
+            );
+          }
+          if (!byFile.has(site.fileId)) continue;
+          const cell = byFunction.get(code.handlerId) || at(site, site.functionId);
+          const incoming = site.role === "subscribe", request = site.role === "request";
+          const label = bus.displayName + " \xB7 " + topic.subject;
+          role(
+            cell,
+            incoming ? "Registration" : request ? "Request / reply" : "Publication",
+            label,
+            site,
+            facts,
+            incoming ? "inbound" : request ? "bidirectional" : "outbound"
+          );
+          if (code.payload) role(cell, "Wire contract", code.payload, site, facts);
+        }
+      }
+    }
+    const channels = O.anatomyChannelMap(model);
+    const inHome = new Set(group.moduleIds);
+    function interfaceRole(id, title, direction, locations, facts) {
+      if (!inHome.has(id)) return;
+      const sites = locations.filter((loc) => paths.get(loc.filePath)?.moduleId === id);
+      for (const site of sites) {
+        role(at(site), "Interface", title, site, facts, direction, site.line ? "line" : "file");
+      }
+      if (!sites.length) {
+        const mod = idx.modulesById.get(id);
+        if (mod) role(makeCell(mod), "Interface", title, { moduleId: id }, facts, direction, "module");
+      }
+    }
+    for (const vessel of model.moduleVessels || []) {
+      if (!inHome.has(vessel.sourceModuleId) && !inHome.has(vessel.targetModuleId)) continue;
+      const info = O.classifyChannelInfo(vessel, O.resolveVesselChannel(vessel, model, channels));
+      if (info.isStaticImport) continue;
+      const facts = edgeFacts(vessel, idx, info.elements);
+      const operations = info.elements.filter((el) => !["import", "typeRef"].includes(el.kind));
+      const sites = operations.length ? operations : info.elements.length ? [] : vessel.evidence || [];
+      interfaceRole(
+        vessel.sourceModuleId,
+        info.badgeLabel + " \u2192 " + idx.modulesById.get(vessel.targetModuleId)?.name,
+        info.isBidirectional ? "bidirectional" : "outbound",
+        sites.map((ev) => ({ filePath: ev.sourceFilePath, line: ev.line })),
+        facts
+      );
+      const destinations = sites.map((ev) => ({
+        filePath: ev.targetFilePath,
+        line: ev.sourceFilePath === ev.targetFilePath ? ev.line : void 0
+      }));
+      interfaceRole(
+        vessel.targetModuleId,
+        info.badgeLabel + " \u2190 " + idx.modulesById.get(vessel.sourceModuleId)?.name,
+        info.isBidirectional ? "bidirectional" : "inbound",
+        destinations,
+        facts
+      );
+    }
+    for (const ex of model.anatomy.externalExchanges || []) {
+      for (const id of ex.connectedModuleIds) interfaceRole(id, ex.peerName, ex.direction, ex.evidence || [], edgeFacts(ex, idx));
+    }
+    for (const control of model.anatomy.security?.controls || []) {
+      for (const ev of control.evidence || []) role(at(ev), "Protection", control.title, ev, edgeFacts(control, idx));
+    }
+    for (const file of files) {
+      const fallback = byFile.get(file.id);
+      if (fallback.roles.length) continue;
+      if ((idx.functionsByFile.get(file.id) || []).length) cells.delete(fallback.id);
+      else role(fallback, "File", file.name, { filePath: file.filePath }, [], "", "file");
+    }
+    const units = Array.from(cells.values());
+    for (const cell of units) {
+      cell.roles = combineRoles(cell.roles);
+      cell.files = Array.from(cell.files);
+      const handler = cell.roles.find((r) => r.name === "Input handler");
+      if (handler) cell.name = handler.label;
+      const output = cell.roles.find((r) => r.name === "Publication" || r.name === "Request / reply");
+      cell.triggers = cell.roles.filter((r) => r.direction === "inbound" || r.direction === "bidirectional");
+      cell.responsibility = [
+        handler && "Handles " + handler.label,
+        ...cell.jobs.map((job) => job.name),
+        output && "Sends " + output.label
+      ].filter(Boolean).join(" \xB7 ") || (cell.triggers.length ? "Provides " + cell.triggers[0].label : "Responsibility unresolved at this scope.");
+      cell.facts = cell.roles.flatMap((r) => r.facts);
+      const modules = unique(cell.files.map((f) => idx.modulesById.get(f.moduleId)));
+      if (modules.length > 1 && cell.jobs.some((job) => job.steps.length)) {
+        proposals.push({
+          title: "Merge candidate",
+          before: modules.map((m) => m.modulePath),
+          after: [cell.jobs[0].name + " \xB7 " + modules.map((m) => m.modulePath).join(" + ")],
+          reason: "A direct call across packages implements one state update.",
+          facts: cell.jobs.flatMap((j) => j.facts)
+        });
+      }
+    }
+    const independent = units.filter((c) => c.jobs.length && c.triggers.length && c.roles.some((r) => r.direction === "outbound"));
+    const states = independent.map((c) => JSON.stringify(c.jobs[0].change.declaration));
+    const results = independent.map((c) => c.roles.find((r) => r.direction === "outbound").label);
+    if (independent.length > 1 && new Set(states).size === independent.length && new Set(results).size === independent.length) {
+      const describe = (c) => c.name + " \xB7 " + c.files.map((f) => f.filePath).join(", ");
+      const others = units.filter((c) => !independent.includes(c));
+      proposals.push({
+        title: "Split candidate",
+        before: [group.name + " \xB7 " + units.map(describe).join(", ")],
+        after: [...independent.map(describe), ...others.length ? ["Remaining \xB7 " + others.map(describe).join(", ")] : []],
+        reason: "Separate entry points, state owners and results.",
+        facts: independent.flatMap((c) => c.facts)
+      });
+    }
+    const evidence = (group.paths || []).flatMap((path) => detail.modules.filter((m) => O.isPathInFolder(m.modulePath, path)).map((m) => fact(path + " \u2192 " + m.modulePath, { moduleId: m.id }, "module", "Heuristic")));
+    for (const file of detail.manifests) evidence.push(fact("Manifest", file, "file"));
+    for (const r of roles) if (r.direction || r.name === "Owned state") evidence.push(...r.facts);
+    return { ...detail, files, cells: units, roles: units.flatMap((c) => c.roles), jobs, proposals, evidence };
+  }
+  function observation(span, idx) {
+    const res = span.resolution || {};
+    const label = span.name || span.spanKey;
+    const evidence = [fact(label + " \xB7 " + span.spanKey, null, "span", "Recorded observation")];
+    const origin = (res.source || "").startsWith("project") ? "Project rule" : "Source code";
+    const fn = idx.functionsById.get(res.functionId);
+    const file = idx.filesById.get(res.fileId);
+    const site = res.precision === "module" ? { moduleId: res.moduleId } : res.precision === "file" ? { filePath: res.filePath || file?.filePath } : res.line && res.filePath ? res : fn?.sourceLocation;
+    if (res.status === "mapped") evidence.push(fact(res.label || label, site, res.precision, origin));
+    else evidence.push(fact("No unique source", null, "unresolved", "Recorded observation"));
+    return evidence;
+  }
+  function atlasCounts(model, groupId, visibility, recording) {
+    const idx = O.indexModel(model);
+    const anatomy = model.anatomy || {}, groups = anatomy.organGroups || [];
+    const owner = /* @__PURE__ */ new Map();
+    for (const group of groups) for (const id of group.moduleIds) owner.set(id, group);
+    const inScope = (id) => !groupId || owner.get(id)?.id === groupId;
+    const shown = (id) => !visibility || !!visibility.moduleActive[id];
+    const fileShown = (file2) => shown(file2.moduleId) && O.focusAllowsFile(visibility?.focus, file2);
+    const fnShown = (fn2) => shown(fn2.moduleId) && O.focusAllowsFunction(visibility?.focus, fn2);
+    const pointShown = (ep) => {
+      const fn2 = idx.functionsById.get(ep.functionId);
+      const file2 = idx.filesById.get(ep.fileId);
+      return fn2 ? fnShown(fn2) : file2 ? fileShown(file2) : shown(ep.moduleId);
+    };
+    const buckets = /* @__PURE__ */ new Map();
+    function counter(label) {
+      const rows = /* @__PURE__ */ new Map();
+      buckets.set(label, rows);
+      return (id, title, visible, facts, weight = 1) => {
+        const row = rows.get(id) || { id, title, visible: false, facts: [], weight };
+        row.visible ||= visible;
+        row.facts.push(...facts);
+        rows.set(id, row);
+      };
+    }
+    const mod = counter("Modules"), file = counter("Files"), fn = counter("Functions"), lines = counter("Lines");
+    const entry = counter("Entry points"), organ = counter("Production organs"), external = counter("External peers");
+    const mechanism = counter("Mechanisms"), unresolved = counter("Unresolved boundaries");
+    const incoming = counter("Inbound dependencies"), outgoing = counter("Outbound dependencies");
+    const contract = counter("Boundary contracts"), consumer = counter("Event consumers");
+    const partial = counter("Files with limited analysis");
+    const production = /* @__PURE__ */ new Set();
+    let unknownLines = false;
+    for (const f of idx.filesById.values()) {
+      if (!inScope(f.moduleId)) continue;
+      const visible = fileShown(f), facts = [fact(f.filePath, f, "file")];
+      file(f.id, f.filePath, visible, facts);
+      if (f.isProduction !== false) production.add(f.moduleId);
+      const loc = Number.isFinite(f.loc) ? f.loc : null;
+      if (loc === null) unknownLines = true;
+      lines(f.id, f.filePath + " \xB7 " + (loc ?? "unknown"), visible, facts, loc ?? 0);
+      if (!f.isParsed || f.precision !== "filesAndFunctions") partial(f.id, f.filePath + " \xB7 file only", visible, facts);
+    }
+    for (const m of idx.modulesById.values()) {
+      if (!inScope(m.id)) continue;
+      const facts = [fact(m.modulePath, { moduleId: m.id }, "module")];
+      mod(m.id, m.modulePath, shown(m.id), facts);
+      if (!owner.has(m.id)) unresolved(m.id, m.modulePath + " \xB7 missing home", shown(m.id), facts);
+    }
+    for (const ep of idx.entryPointsById.values()) {
+      if (inScope(ep.moduleId)) entry(ep.id, ep.name + " \xB7 " + ep.filePath, pointShown(ep), [fact(ep.name, ep)]);
+    }
+    for (const f of idx.functionsById.values()) {
+      if (!inScope(f.moduleId)) continue;
+      fn(f.id, (f.qualifiedName || f.name) + " \xB7 " + f.filePath, fnShown(f), [symbol(f)]);
+      for (const call of f.directCalls || []) {
+        if (call.functionId || /\.(?:Publish|Subscribe|Request)\(/.test(call.expression)) continue;
+        unresolved(
+          JSON.stringify([f.id, call.source.line]),
+          call.expression,
+          fnShown(f),
+          [fact(call.expression, call.source), ...targets(idx, call.expression, null, call.candidateIds)]
+        );
+      }
+    }
+    for (const g of groups) {
+      if (groupId && g.id !== groupId) continue;
+      const facts = g.moduleIds.map((id) => fact(idx.modulesById.get(id)?.modulePath || id, { moduleId: id }, "module"));
+      const prod = g.moduleIds.filter((id) => production.has(id));
+      if (prod.length) organ(g.id, g.name, prod.some(shown), facts);
+      if (!g.evidence?.entryPointIds?.length && !g.evidence?.manifestPaths?.length) {
+        unresolved(g.id, g.name + " \xB7 folder suggestion", g.moduleIds.some(shown), facts);
+      }
+    }
+    function dependency(a, b, visible, facts) {
+      const from = owner.get(a), to = owner.get(b);
+      if (!from || !to || from.id === to.id) return false;
+      if (inScope(a)) outgoing(to.id, to.name, visible, facts);
+      if (inScope(b)) incoming(from.id, from.name, visible, facts);
+      return true;
+    }
+    const direct = /* @__PURE__ */ new Set();
+    for (const source of idx.functionsById.values()) {
+      for (const call of source.directCalls || []) {
+        const target = idx.functionsById.get(call.functionId);
+        if (!target || !inScope(source.moduleId) && !inScope(target.moduleId)) continue;
+        const visible = fnShown(source) && fnShown(target);
+        const facts = [symbol(source), fact(call.expression, call.source), symbol(target)];
+        if (!dependency(source.moduleId, target.moduleId, visible, facts)) continue;
+        const key = JSON.stringify([owner.get(source.moduleId).id, target.id]);
+        direct.add(JSON.stringify([source.moduleId, target.moduleId, call.source.filePath, call.source.line]));
+        contract(key, "Call \xB7 " + target.qualifiedName, visible, facts);
+        mechanism("inProcess", O.protocolStyle("inProcess").label, visible, facts);
+      }
+    }
+    const channels = O.anatomyChannelMap(model);
+    for (const v of idx.vesselsById.values()) {
+      const a = v.sourceModuleId, b = v.targetModuleId;
+      if (!inScope(a) && !inScope(b)) continue;
+      const visible = !visibility || !!visibility.vesselActive[v.id];
+      const ch = O.resolveVesselChannel(v, model, channels);
+      const info = O.classifyChannelInfo(v, ch);
+      const facts = edgeFacts(v, idx, info.elements);
+      const crossing = dependency(a, b, visible, facts);
+      if (info.isStaticImport) continue;
+      mechanism(info.protocol, info.badgeLabel, visible, facts);
+      for (const el of info.elements) {
+        if (!crossing || ["import", "typeRef"].includes(el.kind)) continue;
+        if (direct.has(JSON.stringify([a, b, el.sourceFilePath, el.line]))) continue;
+        const key = JSON.stringify([owner.get(a).id, owner.get(b).id, info.protocol, el.name]);
+        contract(key, info.badgeLabel + " \xB7 " + el.name, visible, [fact(el.name, el), ...facts]);
+      }
+    }
+    for (const ex of anatomy.externalExchanges || []) {
+      if (!ex.connectedModuleIds.some(inScope)) continue;
+      const visible = !visibility || !!visibility.exchangeActive[ex.id];
+      const facts = edgeFacts(ex, idx);
+      external(JSON.stringify([ex.peerKind, ex.peerName]), ex.peerName, visible, facts);
+      if (ex.transport === "messageBus" && anatomy.messageBuses?.length) continue;
+      if (ex.transport) mechanism(ex.transport, O.protocolStyle(ex.transport).label, visible, facts);
+      if (ex.dataFormat && !/unknown|unspecified/i.test(ex.dataFormat)) {
+        contract(ex.id, ex.peerName + " \xB7 " + ex.dataFormat, visible, facts);
+      }
+    }
+    for (const bus of anatomy.messageBuses || []) {
+      const topics = new Map(bus.subjects.map((t) => [t.id, t]));
+      const matched = /* @__PURE__ */ new Set();
+      const key = (id, fileId, line) => JSON.stringify([id, fileId, line]);
+      for (const d of bus.deliveries || []) {
+        const a = d.sourceModuleId, b = d.targetModuleId;
+        if (!inScope(a) && !inScope(b)) continue;
+        const topic = topics.get(d.subjectId), sub = topics.get(d.subscriptionId || d.subjectId);
+        const pub = topic?.publishers.find((p) => p.fileId === d.sourceFileId && p.line === d.sourceLine);
+        const site = sub?.subscribers.find((s) => s.fileId === d.targetFileId && s.line === d.targetLine);
+        if (!pub || !site) continue;
+        matched.add(key(topic.id, pub.fileId, pub.line));
+        matched.add(key(sub.id, site.fileId, site.line));
+        const visible = pointShown(pub) && pointShown(site);
+        const facts = [...messageFacts(pub, topic, idx), ...messageFacts(site, sub, idx)];
+        dependency(a, b, visible, facts);
+        const who = site.code?.handlerId || key(sub.id, site.fileId, site.line);
+        consumer(JSON.stringify([bus.id, topic.id, who]), topic.subject + " \u2192 " + (owner.get(b)?.name || b) + " \xB7 " + (site.code?.callback || site.filePath + ":" + site.line), visible, facts);
+      }
+      for (const t of bus.subjects) {
+        for (const site of [...t.publishers, ...t.subscribers]) {
+          if (!inScope(site.moduleId)) continue;
+          const facts = messageFacts(site, t, idx);
+          const visible = pointShown(site), id = key(t.id, site.fileId, site.line);
+          mechanism(bus.id, bus.displayName, visible, facts);
+          contract(JSON.stringify([bus.id, t.id]), bus.displayName + " \xB7 " + t.subject, visible, facts);
+          if (!matched.has(id)) unresolved(id, t.subject + (site.role === "subscribe" ? " \xB7 unknown publisher" : " \xB7 unknown subscriber"), visible, facts);
+          if (site.role === "subscribe" && !site.code?.handlerId) {
+            unresolved("callback:" + id, t.subject + " \xB7 unresolved handler", visible, facts);
+          }
+        }
+      }
+    }
+    const observed = counter("Recorded message events");
+    const bound = recording && recording.snapshotId === model.snapshotId;
+    let unmapped = false;
+    if (bound) for (const span of recording.spans || []) {
+      const res = span.resolution || {};
+      for (const [i, event] of (span.events || []).entries()) {
+        if (!["messageSend", "messageReceive"].includes(event.kind)) continue;
+        if (!res.moduleId) unmapped = true;
+        if (inScope(res.moduleId)) observed(
+          JSON.stringify([span.spanKey, i]),
+          event.kind + " \xB7 " + (event.destination || span.name) + " \xB7 " + event.offsetMs + " ms",
+          pointShown(res),
+          observation(span, idx)
+        );
+      }
+    }
+    const metrics = [];
+    for (const [name, items] of buckets) {
+      const rows = Array.from(items.values());
+      const total = rows.reduce((n, r) => n + r.weight, 0);
+      const visible = rows.reduce((n, r) => n + (r.visible ? r.weight : 0), 0);
+      const unknown = name === "Lines" && unknownLines || name === "Functions" && buckets.get("Files with limited analysis").size > 0 || name === "Production organs" && !anatomy.organGroups || name === "Recorded message events" && (!bound || groupId && unmapped) || [
+        "Inbound dependencies",
+        "Outbound dependencies",
+        "Boundary contracts",
+        "Event consumers",
+        "Entry points",
+        "External peers",
+        "Mechanisms",
+        "Unresolved boundaries"
+      ].includes(name);
+      metrics.push({ name, total, visible, rows, unknown, filtered: !!visibility });
+    }
+    return metrics;
+  }
+  Object.assign(O, { atlasCounts, observation, atlasAnatomy, routeFacts, edgeFacts, fact, symbol, messageFacts, messageEvidence });
+})(window["MVOrganism"]);
 ;
 (function(S, M) {
   "use strict";
@@ -24264,6 +24854,7 @@ window.MVPanels = {
     if (activeOnly && activeEntries.size) return "active";
     return null;
   }
+  let atlasFocus = null;
   function applyFocus(opts) {
     const layer = currentFocusLayer();
     let focus = null;
@@ -24287,6 +24878,7 @@ window.MVPanels = {
     } else if (layer === "active") {
       focus = M.focusFromEntries(visibleModel, visibleIdx, Array.from(activeEntries.values()));
     }
+    atlasFocus = focus;
     if (sceneApi) {
       sceneApi.setLit(lit);
       sceneApi.setFocus(focus, { autoZoom: Boolean(opts && opts.autoZoom) });
@@ -24542,6 +25134,7 @@ window.MVPanels = {
     ));
     inspectorBody.append(hero);
     const subjects = bus.subjects || [];
+    whyHere(subjects.flatMap((topic) => [...topic.publishers, ...topic.subscribers].flatMap((site) => M.messageFacts(site, topic, visibleIdx))));
     const members = M.busMembers(bus).filter(function(m) {
       return visibleIdx.modulesById.has(m.moduleId);
     });
@@ -24626,6 +25219,8 @@ window.MVPanels = {
     inspectorBody.append(hero);
     const publishers = subject.publishers || [];
     const subscribers = subject.subscribers || [];
+    const bus = (visibleModel.anatomy?.messageBuses || []).find((b) => b.id === subject.busId);
+    if (bus) whyHere([...publishers, ...subscribers].flatMap((site) => M.messageEvidence(bus, subject, site, visibleIdx)));
     const actions = mkEl("div", "organism-action-row");
     actions.append(mkButton("Show only its code", function() {
       const focus = M.emptyFocus();
@@ -24790,6 +25385,7 @@ window.MVPanels = {
       hero.append(mkEl("p", "organism-hero-summary", "Derived from ID as UTF-8. Cents is omitted from the message."));
     }
     inspectorBody.append(hero);
+    whyHere(M.routeFacts(route, visibleIdx, example));
     function source(parent, label, role, location, layer = "") {
       if (!location) return;
       const address = location.filePath + ":" + location.line;
@@ -24871,6 +25467,225 @@ window.MVPanels = {
       }
     }
   }
+  function factButton(site, snapId) {
+    const where = site.filePath ? site.filePath + (site.line ? ":" + site.line + (site.endLine > site.line ? "\u2013" + site.endLine : "") : "") : "";
+    const module2 = site.moduleId && visibleIdx.modulesById.get(site.moduleId);
+    const open = site.filePath ? () => openSource(site.filePath, site.line, site.endLine, snapId) : module2 ? () => inspectMember(selection?.organId || cutawayId, "module", module2) : null;
+    const row = open ? mkButton("", open, "organism-evidence-action") : mkEl("div", "organism-evidence-action");
+    row.dataset.precision = site.precision;
+    if (where) row.dataset.atlasSource = where;
+    row.append(
+      mkEl("span", "organism-hit-sub", site.origin + " \xB7 " + site.precision),
+      mkEl("strong", "", site.label || site.precision)
+    );
+    if (where) row.append(mkEl("span", "arch-path", where + " \u2197"));
+    return row;
+  }
+  function deferredSection(title, badge, fill) {
+    const section = mkSection(title, badge, false);
+    section.details.addEventListener("toggle", function load() {
+      if (!section.details.open) return;
+      section.details.removeEventListener("toggle", load);
+      fill(section.body);
+    });
+    return section.details;
+  }
+  function evidenceRows(parent, facts, snapId) {
+    const seen = /* @__PURE__ */ new Set();
+    for (const site of facts) {
+      const key = JSON.stringify(site);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      parent.append(factButton(site, snapId));
+    }
+    if (!seen.size) parent.append(mkEl("p", "arch-muted", "Unknown \xB7 no source sites in this snapshot."));
+  }
+  function whyHere(facts, parent = inspectorBody) {
+    const snapId = currentSnapshotId();
+    const section = deferredSection("Why here?", "", (body) => evidenceRows(body, facts, snapId));
+    section.dataset.atlasWhy = "";
+    parent.append(section);
+  }
+  function renderAtlasCounts(groupId = null) {
+    const st = currentState(), full = st.model;
+    if (!full) return;
+    const filtered = isFolderFiltered || !isAllLayersEnabled() || atlasFocus || neighborFocus;
+    let visibility = null;
+    if (filtered) {
+      const layers = M.evaluateLayerVisibility(visibleModel, currentLayerFilterArg());
+      const focus = M.evaluateFocusVisibility(visibleModel, layers, atlasFocus);
+      visibility = M.combineVisibility(focus, M.evaluateNeighborIsolation(visibleModel, neighborFocus));
+      visibility.focus = atlasFocus;
+    }
+    const snap = full.snapshotId;
+    const recording = st.activeRecording?.snapshotId === snap ? st.activeRecording : null;
+    const metrics = M.atlasCounts(full, groupId, visibility, recording);
+    const profile = full.anatomy?.profile || {};
+    const inclusion = profile.includesTestsAndDocs || profile.excludedSummary?.startsWith("Showing all") ? "Tests and docs included" : profile.includesTestsAndDocs === false ? "Tests and docs excluded" : "Test and doc coverage unknown";
+    const summary = mkEl("div", "organism-count-summary");
+    summary.append(
+      mkEl("strong", "", "Size and coupling"),
+      mkEl("div", "arch-path", snap + " \xB7 " + inclusion),
+      mkEl("div", "organism-hit-sub", (filtered ? "Visible / snapshot total \xB7 " : "") + "Source structure \xB7 + means the full count is unknown.")
+    );
+    const grid = mkEl("div", "organism-kpi-grid");
+    const disclosure = mkEl("div", "organism-count-disclosure");
+    const list = mkSection("Boundaries and dependencies", "", false);
+    function count(metric) {
+      if (metric.name === "Recorded message events" && !recording) return "Unknown";
+      return (filtered ? metric.visible + " / " : "") + metric.total + (metric.unknown ? "+" : "");
+    }
+    function rows(body, metric) {
+      if (metric.name === "Recorded message events") {
+        body.append(mkEl("p", "arch-muted", recording ? "Recorded observation \xB7 " + (recording.id || recording.name || snap) + " \xB7 sends and receives counted separately." : "No recording bound to this snapshot."));
+      }
+      if (!metric.rows.length) body.append(mkEl("p", "arch-muted", "None identified in this scope."));
+      for (const row of metric.rows) {
+        const details = deferredSection(
+          row.title,
+          filtered ? row.visible ? "Visible" : "Filtered" : "",
+          (el) => evidenceRows(el, row.facts, snap)
+        );
+        details.dataset.participant = row.id;
+        body.append(details);
+      }
+    }
+    for (const [i, metric] of metrics.entries()) {
+      if (i < 4) {
+        const tile = mkButton("", () => {
+          const wasOpen = tile.getAttribute("aria-expanded") === "true";
+          grid.querySelectorAll("button").forEach((b) => b.setAttribute("aria-expanded", "false"));
+          disclosure.replaceChildren();
+          if (wasOpen) return;
+          tile.setAttribute("aria-expanded", "true");
+          rows(disclosure, metric);
+        }, "organism-kpi-tile");
+        tile.append(mkEl("span", "organism-kpi-val", count(metric)), mkEl("span", "organism-kpi-lbl", metric.name));
+        tile.setAttribute("aria-expanded", "false");
+        tile.dataset.metric = metric.name;
+        grid.append(tile);
+      } else {
+        const details = deferredSection(metric.name, count(metric), (body) => rows(body, metric));
+        details.dataset.metric = metric.name;
+        list.body.append(details);
+      }
+    }
+    const partial = metrics.find((m) => m.name === "Files with limited analysis");
+    if (partial?.total) summary.append(mkEl(
+      "div",
+      "organism-hit-sub",
+      "Partial analysis \xB7 file only for " + partial.total + ". Unrecognized functions are unknown."
+    ));
+    summary.append(grid, disclosure, list.details);
+    inspectorBody.append(summary);
+  }
+  function roleRows(parent, roles, groupId) {
+    for (const r of roles) {
+      const site = r.site;
+      const address = site.filePath ? site.filePath + (site.line ? ":" + site.line : "") : site.moduleId;
+      const row = hitRow(r.label, r.name, address, "", () => inspectMember(groupId, "atlasRole", r));
+      row.dataset.atlasRole = r.name;
+      row.dataset.sourceId = r.sourceId;
+      parent.append(row);
+    }
+  }
+  function jobRow(job, groupId) {
+    const row = hitRow(job.name, "Suggested", job.reason, "", () => inspectMember(groupId, "atlasJob", job));
+    row.dataset.atlasJob = job.name;
+    return row;
+  }
+  function renderCell(cell, group) {
+    const hero = mkEl("div", "organism-hero-card");
+    hero.dataset.atlasCell = cell.id;
+    const scope = cell.functions.some((fn) => fn.sourceLocation) ? cell.functions.length === 1 ? "Function" : "Cooperating functions" : cell.files.length ? "File" : "Module";
+    hero.append(
+      mkEl("span", "organism-kind-pill", "Suggested cell \xB7 " + scope),
+      mkEl("h4", "", cell.name),
+      mkEl("p", "organism-hero-summary", cell.responsibility),
+      mkEl("div", "arch-path", group.name + " \xB7 " + (cell.files.map((f) => f.filePath).join(" + ") || "Module only"))
+    );
+    inspectorBody.append(hero);
+    whyHere([
+      M.fact("Grouped by resolved calls, registration or available declaration scope.", null, "suggestion", "Heuristic"),
+      ...cell.facts
+    ]);
+    const trigger = cell.triggers.filter((r) => r.name !== "Public method");
+    inspectorBody.append(factRow("Trigger", (trigger.length ? trigger : cell.triggers).map((r) => r.label).join(", ") || "Unknown"));
+    if (cell.jobs.length) {
+      const jobs = mkSection("Cooperating operations", cell.jobs.length, true);
+      for (const job of cell.jobs) jobs.body.append(jobRow(job, group.id));
+      inspectorBody.append(jobs.details);
+    }
+    function roles(title, sites, open = true) {
+      const section = mkSection(title, sites.length, open);
+      roleRows(section.body, sites, group.id);
+      if (!sites.length) section.body.append(mkEl("p", "arch-muted", "Unknown \xB7 no supported site."));
+      inspectorBody.append(section.details);
+    }
+    for (const [label, direction] of [
+      ["Inbound receptors", "inbound"],
+      ["Outbound ports", "outbound"],
+      ["Bidirectional requests and replies", "bidirectional"]
+    ]) {
+      roles(label, cell.roles.filter((r) => r.direction === direction));
+    }
+    roles("Operations and roles", cell.roles.filter((r) => !r.direction && r.name !== "Owned state"));
+    roles("Owned state", cell.roles.filter((r) => r.name === "Owned state"));
+    renderMessageLinks((site) => cell.roles.some((r) => r.site.filePath === site.filePath && r.site.line === site.line));
+    for (const file of cell.files) {
+      inspectorBody.append(hitRow(file.name, "Source file", file.filePath, "", () => inspectMember(group.id, "file", file)));
+    }
+  }
+  function renderCellPart(hit, group, snapId) {
+    const item = hit.item;
+    const detail = M.atlasAnatomy(visibleModel, visibleIdx, group);
+    const cell = detail.cells.find((c) => c.id === item.cellId);
+    if (cell) inspectorBody.append(mkButton(
+      "\u2190 Cell \xB7 " + cell.name,
+      () => inspectMember(group.id, "atlasCell", cell),
+      "arch-btn organism-cell-back"
+    ));
+    const hero = mkEl("div", "organism-hero-card");
+    if (hit.kind === "atlasRole") {
+      hero.dataset.selectedRole = item.name;
+      hero.append(
+        mkEl("span", "organism-kind-pill", item.name + (item.direction ? " \xB7 " + item.direction : "")),
+        mkEl("h4", "", item.label),
+        factButton(item.site, snapId)
+      );
+      inspectorBody.append(hero);
+      whyHere(item.facts);
+      const same = detail.roles.filter((r) => r.sourceId === item.sourceId && r.id !== item.id);
+      if (same.length) {
+        inspectorBody.append(mkEl("h5", "", "Other roles at this site"));
+        roleRows(inspectorBody, same, group.id);
+      }
+      const file = detail.files.find((f) => f.filePath === item.site.filePath);
+      if (file) inspectorBody.append(mkButton("All roles in " + file.name, () => inspectMember(group.id, "file", file)));
+      if (cell) for (const job of cell.jobs) inspectorBody.append(jobRow(job, group.id));
+      return;
+    }
+    hero.dataset.selectedJob = item.name;
+    hero.append(
+      mkEl("span", "organism-kind-pill", "Suggested group \xB7 Heuristic"),
+      mkEl("h4", "", item.name),
+      mkEl("p", "organism-hero-summary", item.reason)
+    );
+    inspectorBody.append(hero);
+    whyHere(item.facts);
+    inspectorBody.append(mkEl("h5", "", "Possible order \xB7 direct calls"));
+    for (const { fn, call } of item.steps) {
+      inspectorBody.append(factButton(M.symbol(fn), snapId), factButton(M.fact(call.expression, call.source), snapId));
+      if (call.use === "stringFromData") inspectorBody.append(factRow("Conversion", "Message bytes \u2192 string"));
+    }
+    if (item.steps.length > 1) inspectorBody.append(mkEl("p", "arch-muted", "Caller order is unknown."));
+    inspectorBody.append(
+      factButton(M.symbol(item.fn), snapId),
+      factButton(M.fact("Write \xB7 " + item.change.expression, item.change.source), snapId),
+      mkEl("h5", "", "State owner"),
+      factButton(M.fact("Package map \xB7 " + item.change.name, item.change.declaration), snapId)
+    );
+  }
   let cutawayId = null;
   function findOrgan(id) {
     const anatomy = visibleModel && visibleModel.anatomy;
@@ -24904,7 +25719,7 @@ window.MVPanels = {
     return direction === "inbound" ? "\u2198 In" : direction === "outbound" ? "\u2197 Out" : "\u2195 In / out";
   }
   function openCutaway(group) {
-    const detail = M.organDetail(visibleModel, visibleIdx, group);
+    const detail = M.atlasAnatomy(visibleModel, visibleIdx, group);
     cutawayId = group.id;
     const header = mkEl("header", "organism-section-head");
     const close = mkButton("Close cutaway", closeCutaway, "arch-btn", "Restore the selected organ (Esc)");
@@ -24940,6 +25755,12 @@ window.MVPanels = {
       tissue.append(cluster);
     });
     membrane.append(tissue);
+    const units = mkEl("div", "organism-internal-links organism-behavior-list");
+    units.append(mkEl("strong", "", "Behavioral cells"));
+    for (const cell of detail.cells) {
+      units.append(pick("atlasCell", cell, cell.name, "organism-cut-link", cell.responsibility));
+    }
+    membrane.append(units);
     if (detail.links.length) {
       const links = mkEl("div", "organism-internal-links");
       links.append(mkEl("strong", "", "Internal connections"));
@@ -24974,7 +25795,7 @@ window.MVPanels = {
     else renderVesselInspector(target.item, target.kind, snapId);
   }
   function renderOrganInspector(group) {
-    const detail = M.organDetail(visibleModel, visibleIdx, group);
+    const detail = M.atlasAnatomy(visibleModel, visibleIdx, group);
     const hero = mkEl("div", "organism-hero-card");
     hero.dataset.organId = group.id;
     const paths = group.paths || [];
@@ -24985,11 +25806,21 @@ window.MVPanels = {
     const fallback = detail.entries.length ? "Provides entry points " + detail.entries.map((ep) => ep.name).join(", ") + "." : "Responsibility unresolved. No entry point identified.";
     hero.append(mkEl("p", "organism-hero-summary", group.evidence && group.evidence.responsibility || fallback));
     const messaging = detail.ports.filter((port) => port.target.kind === "messageSubject");
+    const api = detail.roles.filter((r) => r.name === "Public method");
+    if (api.length) hero.append(mkEl("p", "organism-hero-summary", "Public interfaces \xB7 " + api.slice(0, 3).map((r) => r.label).join(", ") + (api.length > 3 ? "\u2026" : "")));
+    if (detail.jobs.length) hero.append(mkEl(
+      "p",
+      "organism-hero-summary",
+      "State effects \xB7 " + detail.jobs.map((j) => j.name).join(", ")
+    ));
+    if (paths.length > 1) {
+      for (const path of paths) hero.append(factRow(path, detail.modules.filter((m) => M.isPathInFolder(m.modulePath, path)).map((m) => m.modulePath).join(", ") || "Filtered"));
+    }
     if (messaging.length) {
       hero.append(mkEl("p", "organism-hero-summary", "Message interfaces \xB7 " + messaging.slice(0, 3).map((port) => port.title).join(", ") + (messaging.length > 3 ? "\u2026" : "")));
     }
     hero.append(mkEl("div", "arch-path", basis + " \xB7 " + paths.join(" + ")));
-    hero.append(mkEl("div", "organism-hit-sub", countLabel(detail.modules.length, "module", "modules") + " \xB7 " + countLabel(detail.cells.length, "file cell", "file cells") + " \xB7 " + countLabel(detail.ports.length, "port", "ports")));
+    hero.append(mkEl("div", "organism-hit-sub", countLabel(detail.modules.length, "module", "modules") + " \xB7 " + countLabel(detail.cells.length, "cell", "cells") + " \xB7 " + countLabel(detail.ports.length, "port", "ports")));
     inspectorBody.append(hero);
     const actions = mkEl("div", "organism-action-row");
     const toggle = mkButton(cutawayId ? "Close cutaway" : "Open cutaway", () => {
@@ -25002,6 +25833,8 @@ window.MVPanels = {
       pinOrgan(group);
     }));
     inspectorBody.append(actions);
+    whyHere(detail.evidence);
+    renderAtlasCounts(group.id);
     function section(title, items, row, empty = "", open = true) {
       if (!items.length && !empty) return;
       const sec = mkSection(title, items.length || "", open);
@@ -25015,7 +25848,25 @@ window.MVPanels = {
     renderMessageLinks((site) => group.moduleIds.includes(site.moduleId));
     section("Manifests", detail.manifests, (file) => member("file", file, file.name, "File", file.filePath));
     section("Modules", detail.modules, (mod) => member("module", mod, mod.name, mod.primaryLanguage, mod.modulePath));
-    section("Cells", detail.cells, (file) => member("file", file, file.name, "File", file.filePath), "No files identified.", false);
+    section("Cells", detail.cells, (cell) => member(
+      "atlasCell",
+      cell,
+      cell.name,
+      countLabel(cell.files.length, "file", "files"),
+      cell.responsibility
+    ), "No cells identified.");
+    section("Source files", detail.files, (file) => member("file", file, file.name, "File", file.filePath), "", false);
+    section("Cooperating operations", detail.jobs, (job) => jobRow(job, group.id));
+    for (const proposal of detail.proposals) {
+      const sec = mkSection(proposal.title, "Heuristic", false);
+      sec.body.append(
+        factRow("Before", proposal.before.join(" | ")),
+        factRow("After", proposal.after.join(" | ")),
+        mkEl("p", "organism-hero-summary", proposal.reason)
+      );
+      whyHere(proposal.facts, sec.body);
+      inspectorBody.append(sec.details);
+    }
     function ports(title, direction) {
       section(
         title,
@@ -25027,10 +25878,11 @@ window.MVPanels = {
     ports("Inputs and entry points", "inbound");
     ports("Outputs", "outbound");
     ports("Bidirectional ports", "bidirectional");
+    const state2 = detail.roles.filter((r) => r.name === "Owned state");
     section(
       "State",
-      detail.state,
-      (ex) => member("externalExchange", ex, ex.peerName, "Storage", ex.summary),
+      [...state2, ...detail.state],
+      (item) => item.peerName ? member("externalExchange", item, item.peerName, "Storage", item.summary) : member("atlasRole", item, item.label, "Package map", item.site.filePath),
       "No storage identified. In-process state is unknown."
     );
     section("Neighbors", detail.neighbors, (peer) => hitRow(
@@ -25300,6 +26152,10 @@ window.MVPanels = {
     if (focusEntry) inspectorBody.append(focusActionRow(focusEntry));
     if (selection.kind === "organ") {
       renderOrganInspector(selection.item);
+    } else if (selection.kind === "atlasCell" && parent) {
+      renderCell(selection.item, parent);
+    } else if ((selection.kind === "atlasRole" || selection.kind === "atlasJob") && parent) {
+      renderCellPart(selection, parent, snapId);
     } else if (selection.kind === "organPort") {
       renderOrganPort(selection.item, snapId);
     } else if (selection.kind === "messageRoute") {
@@ -25351,10 +26207,12 @@ window.MVPanels = {
     }
     const anatomy = visibleModel.anatomy || null;
     if (soloLayerId() === "security" && anatomy && anatomy.security) {
+      renderAtlasCounts();
       renderSecurityOverviewInspector(anatomy.security, currentSnapshotId());
       return;
     }
     if (st && st.revisionDiff) {
+      renderAtlasCounts();
       renderRevisionDiffInspector(st.revisionDiff, currentSnapshotId());
       return;
     }
@@ -25363,12 +26221,6 @@ window.MVPanels = {
     const exchanges = anatomy && anatomy.externalExchanges || [];
     const vitalFlows = anatomy && anatomy.vitalFlows || [];
     const mods = visibleModel.modules || [];
-    const files = visibleModel.files || [];
-    const fns = visibleModel.functions || [];
-    const vessels = visibleModel.moduleVessels || [];
-    const totalLoc = mods.reduce(function(acc, m) {
-      return acc + (Number(m.loc) || 0);
-    }, 0);
     const hero = mkEl("div", "organism-hero-card");
     const heroTop = mkEl("div", "organism-sel-head");
     heroTop.append(mkEl("span", "organism-kind-pill", profile && profile.archetypeLabel || "Application Overview"));
@@ -25382,12 +26234,7 @@ window.MVPanels = {
       hero.append(meterRow("System Complexity (" + (profile.complexityBand || "score") + ")", profile.complexityScore, dark ? "#38e8d8" : "#0b8f82"));
     }
     inspectorBody.append(hero);
-    inspectorBody.append(kpiGrid([
-      { label: "Modules", value: String(mods.length), sub: vessels.length + " channels", color: dark ? "#8b7cff" : "#5a48d6" },
-      { label: "Files", value: M.formatCompactNumber(files.length), sub: (visibleModel.languageReports || []).length + " langs", color: dark ? "#38e8d8" : "#0c988b" },
-      { label: "Functions", value: M.formatCompactNumber(fns.length), sub: exchanges.length + " ext I/O", color: dark ? "#2ee89a" : "#0f995f" },
-      { label: "Lines", value: M.formatCompactNumber(totalLoc), sub: "production", color: dark ? "#f5a623" : "#c27a08" }
-    ]));
+    renderAtlasCounts();
     const signalSteps = signalStepsSection();
     if (signalSteps) inspectorBody.append(signalSteps);
     renderGroupsOverview();
@@ -25631,6 +26478,7 @@ window.MVPanels = {
     hero.append(mkEl("h4", "", meta.icon + " " + (ex.peerName || ex.id)));
     if (ex.summary) hero.append(mkEl("p", "organism-hero-summary", ex.summary));
     inspectorBody.append(hero);
+    whyHere(M.edgeFacts(ex, visibleIdx));
     const formatCard = mkEl("div", "organism-format-box");
     formatCard.style.borderColor = ps.color;
     formatCard.append(mkEl("span", "organism-format-label", "Wire / Data Format"));
@@ -25767,6 +26615,7 @@ window.MVPanels = {
       hero.append(mkEl("div", "organism-hit-sub", M.zoneDisplayLabel(oa.anatomicalZone)));
     }
     inspectorBody.append(hero);
+    whyHere([M.fact(mod.modulePath, { moduleId: mod.id }, "module"), ...files.map((f) => M.fact(f.filePath, f, "file"))]);
     const actionRow = mkEl("div", "organism-action-row");
     const isIso = Boolean(neighborFocus && neighborFocus.kind === "module" && neighborFocus.id === mod.id);
     const isInsideHere = shellMode === "inside" && drillLevel === "module" && insideModuleId === mod.id;
@@ -26278,6 +27127,15 @@ window.MVPanels = {
     }, "arch-btn"));
     inspectorBody.append(actions);
     renderMessageLinks((site) => site.fileId === file.id);
+    const group = organOfModule(file.moduleId);
+    const detail = group && M.atlasAnatomy(visibleModel, visibleIdx, group);
+    const roles = detail?.roles.filter((r) => r.site.filePath === file.filePath) || [];
+    whyHere([M.fact(file.filePath, file, "file"), ...roles.flatMap((r) => r.facts)]);
+    if (roles.length) {
+      const sites = mkSection("Roles in this file", roles.length, true);
+      roleRows(sites.body, roles, group.id);
+      inspectorBody.append(sites.details);
+    }
     const stFileDiff = currentState();
     const activeFileDiffObj = stFileDiff && stFileDiff.revisionDiff;
     if (activeFileDiffObj) {
@@ -26346,9 +27204,9 @@ window.MVPanels = {
         }
         arr.push(fn);
       });
-      byType.forEach(function(group, typeName) {
+      byType.forEach(function(group2, typeName) {
         sec.body.append(mkEl("div", "organism-type-head", typeName));
-        group.forEach(function(fn) {
+        group2.forEach(function(fn) {
           const line = fn.sourceLocation && fn.sourceLocation.line;
           const row = mkEl("div", "organism-item-row");
           const selBtn = mkButton((fn.isEntryPoint ? "\u25CE " : "") + fn.name + (line ? " :" + line : ""), function() {
@@ -26412,6 +27270,7 @@ window.MVPanels = {
     hero.append(mkEl("h4", "", fn.qualifiedName || fn.name));
     hero.append(mkEl("div", "arch-path", fn.filePath + (line ? ":" + line + (endLine ? "-" + endLine : "") : "")));
     inspectorBody.append(hero);
+    whyHere([M.symbol(fn)]);
     inspectorBody.append(kpiGrid([
       { label: "Lines", value: String(fn.loc || 0), color: lp.membrane },
       { label: "Language", value: lp.label, color: lp.rim },
@@ -26469,6 +27328,7 @@ window.MVPanels = {
     hero.append(mkEl("h4", "", ep.name || "Entry point"));
     hero.append(mkEl("div", "arch-path", (ep.filePath || "") + (ep.line ? ":" + ep.line : "")));
     inspectorBody.append(hero);
+    whyHere([M.fact(ep.name, ep)]);
     const row = mkEl("div", "organism-action-row");
     if (ep.moduleId) {
       row.append(mkButton("\u26A1 Trace Signal", function() {
@@ -26700,6 +27560,7 @@ window.MVPanels = {
     hero.append(mkEl("h4", "", ctrl.title));
     hero.append(mkEl("p", "organism-hero-summary", ctrl.summary || ""));
     inspectorBody.append(hero);
+    whyHere(M.edgeFacts(ctrl, visibleIdx));
     const threatBox = mkEl("div", "organism-format-box");
     threatBox.style.borderColor = col;
     threatBox.append(mkEl("span", "organism-format-label", "Threat Mitigated"));
@@ -26893,6 +27754,7 @@ window.MVPanels = {
       pills.append(mkEl("span", "organism-kind-pill", "\u21C4 Bidirectional"));
     }
     inspectorBody.append(pills);
+    whyHere(M.edgeFacts(vessel, visibleIdx, chInfo?.elements));
     if (kind === "vessel" && chInfo) {
       const src = visibleIdx.modulesById.get(vessel.sourceModuleId);
       const dst = visibleIdx.modulesById.get(vessel.targetModuleId);
@@ -27050,6 +27912,7 @@ window.MVPanels = {
       sideLabel + (span.statusCode === "error" ? "Recorded Error Span" : span.isWaitingInterval ? "Waiting Interval" : "Recorded Span")
     ));
     inspectorBody.append(mkEl("h4", "", span.name || span.spanKey || "Span"));
+    whyHere(M.observation(span, visibleIdx));
     if (span.serviceName) inspectorBody.append(factRow("Service", span.serviceName));
     if (span.stepKey) inspectorBody.append(factRow("Step key", span.stepKey));
     if (span.attemptNumber) inspectorBody.append(factRow("Attempt #", String(span.attemptNumber)));
@@ -27852,6 +28715,7 @@ window.MVPanels = {
     pausePlayback();
     selection = null;
     neighborFocus = null;
+    atlasFocus = null;
     shellMode = "shell";
     drillLevel = "system";
     insideModuleId = null;

@@ -979,8 +979,8 @@
         const anatomy = model.anatomy || {};
         const home = new Set(group.moduleIds);
         const modules = group.moduleIds.map(id => idx.modulesById.get(id)).filter(Boolean);
-        const cells = modules.flatMap(mod => idx.filesByModule.get(mod.id) || []);
-        const fileIds = new Set(cells.map(file => file.id));
+        const files = modules.flatMap(mod => idx.filesByModule.get(mod.id) || []);
+        const fileIds = new Set(files.map(file => file.id));
         const manifests = new Set((group.evidence && group.evidence.manifestPaths) || []);
         const entries = modules.flatMap(mod => (mod.entryPoints || []).map(ep => idx.entryPointsById.get(ep.id)));
         const channels = anatomyChannelMap(model);
@@ -1047,8 +1047,8 @@
             });
         });
         return {
-            modules, cells, links, ports, dependencies, state, neighbors: Array.from(peers),
-            manifests: cells.filter(file => manifests.has(file.filePath)),
+            modules, files, links, ports, dependencies, state, neighbors: Array.from(peers),
+            manifests: files.filter(file => manifests.has(file.filePath)),
             entries
         };
     }

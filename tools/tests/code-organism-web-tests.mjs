@@ -17,6 +17,11 @@ vm.runInThisContext(
     { filename: 'markview-organism-focus.js' }
 );
 
+vm.runInThisContext(
+    readFileSync(new URL('MarkView/Resources/Editor/js/markview-organism-atlas.js', root), 'utf8'),
+    { filename: 'markview-organism-atlas.js' }
+);
+
 const O = windowObj.MVOrganism;
 assert.ok(O, 'window.MVOrganism must be exported');
 
@@ -1174,7 +1179,7 @@ check(organsArr.layout === tradingLayout && organsArr.model.anatomy.regions.leng
     'The organ arrangement is the layout of the app, with one named region per organ');
 const atlasOrders = O.organDetail(tradingModel, tIdx, tradingModel.anatomy.organGroups[1]);
 const atlasRisk = O.organDetail(tradingModel, tIdx, tradingModel.anatomy.organGroups[2]);
-check(atlasOrders.cells.map(f => f.id).join() === 'f:orders,f:orders-util' &&
+check(atlasOrders.files.map(f => f.id).join() === 'f:orders,f:orders-util' &&
       atlasOrders.modules.length === 1 && !atlasOrders.links.length &&
       atlasOrders.neighbors.map(g => g.name).sort().join() === 'api,pkg,risk',
     'A single module owns only its own file cells. The store and common types have one shared neighbor identity.');
@@ -1183,7 +1188,7 @@ check(atlasOrders.ports.some(p => p.direction === 'outbound' && p.site?.line ===
       atlasOrders.dependencies[0]?.id === 'v:orders-types' &&
       !atlasOrders.ports.some(p => p.target.id === 'v:orders-types'),
     'The membrane separates subscriptions, calls and publications from static imports');
-check(atlasRisk.cells.length === 2 && atlasRisk.links.some(l => l.item === tIdx.fileDepsById.get('d:risk-ledger')) &&
+check(atlasRisk.files.length === 2 && atlasRisk.links.some(l => l.item === tIdx.fileDepsById.get('d:risk-ledger')) &&
       atlasRisk.links.some(l => l.item === tIdx.vesselsById.get('v:risk-ledger')) &&
       atlasRisk.ports.length === 1 && atlasRisk.ports[0].direction === 'inbound' &&
       atlasRisk.ports[0].site.filePath === 'services/risk/check.go' && atlasRisk.ports[0].site.line === 9,
@@ -1191,7 +1196,7 @@ check(atlasRisk.cells.length === 2 && atlasRisk.links.some(l => l.item === tIdx.
 const scopedRisk = O.filterModelByFolder(tradingModel, tradingLayout, 'services/risk/ledger').model;
 const ledger = O.organDetail(scopedRisk, O.indexModel(scopedRisk), scopedRisk.anatomy.organGroups[0]);
 check(scopedRisk.anatomy.organGroups[0].id === 'organ:services/risk' &&
-      ledger.cells.length === 1 && !ledger.ports.length && !ledger.links.length && !ledger.neighbors.length,
+      ledger.files.length === 1 && !ledger.ports.length && !ledger.links.length && !ledger.neighbors.length,
     'An isolated member retains its home and cannot expose ports of hidden modules');
 const bySystem = arrangedPositions('systems');
 check(nothingOverlaps(bySystem.pos) && bySystem.out.model.anatomy.noBody === true &&
@@ -1229,5 +1234,144 @@ check(typesOnly.moduleActive['m:types'] === true && typesOnly.moduleActive['m:st
 const busMembersT = O.busMembers(tradingModel.anatomy.messageBuses[0]);
 check(busMembersT.find(m => m.moduleId === 'm:orders').publishes === 1 && busMembersT.find(m => m.moduleId === 'm:risk').subscribes === 1,
     'A bus lists who publishes and who subscribes');
+
+// Atlas cells own functions. A file, a site and an observed occurrence each have their own counting key.
+const atlas = structuredClone(tradingModel);
+for (const f of atlas.files) {
+    f.isParsed = f.id !== 'f:types';
+    f.precision = f.isParsed ? 'filesAndFunctions' : 'filesOnly';
+}
+for (const fn of atlas.functions) {
+    fn.filePath = atlas.files.find(f => f.id === fn.fileId).filePath;
+    fn.sourceLocation = { filePath: fn.filePath, line: 10, endLine: 16 };
+}
+const mainPath = 'services/risk/check.go', ledgerPath = 'services/risk/ledger/book.go';
+const listener = atlas.functions.find(fn => fn.id === 'fn:onOrder');
+const writer = atlas.functions.find(fn => fn.id === 'fn:record');
+listener.directCalls = [{ expression: 'ledger.RecordExposure(string(msg.Data))', use: 'stringFromData',
+    functionId: writer.id, source: { filePath: mainPath, line: 12 } }];
+writer.mutations = [{ name: 'exposure', expression: 'exposure[id]++', declaration: { filePath: ledgerPath, line: 3 },
+    source: { filePath: ledgerPath, line: 12 } }];
+writer.isPublicInterface = true;
+const atlasBus = atlas.anatomy.messageBuses[0], atlasTopic = atlasBus.subjects[0];
+atlasTopic.subscribers[0].code = { callback: listener.name, handlerId: listener.id, calls: listener.directCalls };
+const resultSite = { ...atlasTopic.subscribers[0], role: 'publish', line: 15, code: { payload: 'msg.Data' } };
+atlasBus.subjects.push({ id: 'approved', subject: 'risk.approved', publishers: [resultSite], subscribers: [] });
+atlasBus.subjects.push({ id: 'status', subject: 'risk.status', publishers: [{ ...resultSite, role: 'request', line: 16 }], subscribers: [] });
+const riskGroup = atlas.anatomy.organGroups.find(g => g.name === 'risk');
+const anatomyOf = (m, g) => O.atlasAnatomy(m, O.indexModel(m), g);
+const interior = anatomyOf(atlas, riskGroup);
+const handlerCell = interior.cells.find(c => c.name === listener.name);
+check(handlerCell.files.length === 2 && handlerCell.functions.length === 2 && handlerCell.home === riskGroup.id &&
+    handlerCell.triggers.some(t => t.name === 'Registration') && handlerCell.roles.some(r => r.name === 'Public method'),
+    'A handler, its registration and a called state writer form one behavioral cell across files');
+check(new Set(handlerCell.roles.map(r => r.direction).filter(Boolean)).size === 3 &&
+    handlerCell.roles.some(r => r.direction === 'bidirectional' && r.site.line === 16),
+    'Inbound, outbound and request/reply sites stay individually selectable');
+const outputRoles = handlerCell.roles.filter(r => r.site.line === 15);
+check(outputRoles.length === 2 && outputRoles[0].id !== outputRoles[1].id && outputRoles[0].sourceId === outputRoles[1].sourceId &&
+    outputRoles[0].facts.some(f => f.precision === 'unresolved'), 'Two roles share an expression with an unresolved other end');
+const job = handlerCell.jobs[0];
+check(job.name === 'Update exposure' && job.steps[0].fn.id === listener.id && job.fn.id === writer.id &&
+    job.facts.some(f => f.origin === 'Heuristic') && job.change.source.line === 12,
+    'A suggested job exposes its reason, transformations, call and mutation');
+check(interior.proposals.some(p => p.title === 'Merge candidate' && p.before.length === 2 && p.after.length === 1 && p.reason),
+    'A cross-package state update can propose one result with the previous and suggested members');
+const renamed = anatomyOf(atlas, { ...riskGroup, name: 'Safeguards' });
+check(renamed.cells.map(c => c.id).join() === interior.cells.map(c => c.id).join() &&
+    renamed.roles.map(r => r.sourceId).join() === interior.roles.map(r => r.sourceId).join(), 'Display names do not define home or source identity');
+const split = structuredClone(atlas);
+const otherFn = { ...structuredClone(writer), id: 'fn:other', name: 'Stock', qualifiedName: 'Stock',
+    moduleId: listener.moduleId, fileId: listener.fileId, filePath: mainPath, sourceLocation: { filePath: mainPath, line: 22, endLine: 30 },
+    mutations: [{ name: 'stock', expression: 'stock[id]++', declaration: { filePath: mainPath, line: 2 }, source: { filePath: mainPath, line: 23 } }] };
+split.functions.push(otherFn);
+split.anatomy.messageBuses[0].subjects.push({ id: 'stock', subject: 'stock.changed', subscribers: [],
+    publishers: [{ ...resultSite, line: 24, functionId: otherFn.id }] });
+check(anatomyOf(split, riskGroup).proposals.some(p => p.title === 'Split candidate' && p.before.length === 1 &&
+    p.after.some(x => x.includes('Stock')) && p.after.some(x => x.includes(listener.name)) && p.reason),
+    'Independent entries, state and outputs can suggest a split, retaining the shared source path');
+const ambiguous = structuredClone(atlas);
+ambiguous.anatomy.messageBuses[0].subjects[0].subscribers[0].code = { callback: 'handle',
+    handlerCandidateIds: ['fn:onOrder', 'fn:record'] };
+const possible = anatomyOf(ambiguous, riskGroup).roles.find(r => r.name === 'Registration');
+check(possible.facts.some(f => f.precision === 'ambiguous') &&
+    [mainPath, ledgerPath].every(path => possible.facts.some(f => f.precision === 'function' && f.filePath === path)),
+    'Ambiguity keeps both declarations available without choosing a handler');
+const layersGroup = { id: 'layers', name: 'X', moduleIds: ['m:risk', 'm:ledger'], paths: ['Models/X', 'Views/X'] };
+const layersModel = structuredClone(atlas);
+layersGroup.moduleIds.forEach((id, i) => { layersModel.modules.find(m => m.id === id).modulePath = layersGroup.paths[i]; });
+const contributions = anatomyOf(layersModel, layersGroup);
+check(layersGroup.paths.every((path, i) => contributions.evidence.some(f => f.moduleId === layersGroup.moduleIds[i] && f.label.includes(path))) &&
+    contributions.evidence.some(f => f.label.includes('exposure')), 'Each mirrored path explains its module and the state behind the responsibility');
+
+const metricMap = (m, group, vis, recording) => Object.fromEntries(O.atlasCounts(m, group?.id, vis, recording).map(x => [x.name, x]));
+const totals = metricMap(atlas);
+check(totals.Files.total === 7 && totals.Lines.total === 840 && totals.Functions.total === 5 && totals.Functions.unknown &&
+    totals['Files with limited analysis'].rows[0].id === 'f:types', 'Count each source once and identify the unparsed file');
+const riskMetrics = metricMap(atlas, riskGroup);
+check(riskMetrics.Files.total === 2 && riskMetrics.Lines.total === 240 && riskMetrics['Inbound dependencies'].total === 1 &&
+    riskMetrics['Outbound dependencies'].total === 0, 'Only owned files contribute size and internal dependencies do not count as neighbors');
+const ordersMetrics = metricMap(atlas, atlas.anatomy.organGroups[1]);
+check(ordersMetrics['Outbound dependencies'].total === 2 && ordersMetrics['Outbound dependencies'].rows.find(r => r.id === 'organ:pkg')
+    .facts.some(f => f.moduleId === 'm:types') && ordersMetrics['Boundary contracts'].rows.every(r => !r.title.includes('types')),
+    'Two shared references to a neighbor yield a single dependency and no type-only contract');
+for (let i = 1; i < 10; ++i) {
+    atlasTopic.publishers.push({ ...atlasTopic.publishers[0], line: 31 + i });
+    atlasBus.deliveries.push({ ...atlasBus.deliveries[0], sourceLine: 31 + i });
+}
+const repeated = metricMap(atlas, riskGroup);
+check(repeated['Event consumers'].total === 1 && repeated['Inbound dependencies'].total === 1 &&
+    repeated['Event consumers'].rows[0].facts.some(f => f.line === 40), 'Ten sends have one consumer and all the source sites');
+const focusMetrics = metricMap(atlas, null, O.evaluateFocusVisibility(atlas, tAll, nameSearch.focus));
+check(focusMetrics.Functions.visible === 1 && focusMetrics.Functions.total === 5 && focusMetrics.Lines.visible === 120 &&
+    focusMetrics.Files.total === 7, 'Active visibility and the snapshot total use the same participant lists');
+const singleRun = { snapshotId: atlas.snapshotId, spans: [{ spanKey: 'a', resolution: { moduleId: 'm:risk', source: 'projectServiceOnly',
+    status: 'mapped', precision: 'module' }, events: [{ kind: 'messageReceive', offsetMs: 5 }, { kind: 'exception' }] }] };
+const traffic = metricMap(atlas, riskGroup, null, singleRun)['Recorded message events'];
+check(traffic.total === 1 && traffic.rows[0].facts.map(f => f.origin).join() === 'Recorded observation,Project rule' &&
+    metricMap({ ...atlas, snapshotId: 'other' }, riskGroup, null, singleRun)['Recorded message events'].unknown,
+    'Observation and mapping rule are separate and recordings on other snapshots never count as traffic');
+check(Object.values(repeated).every(m => m.total === m.rows.reduce((n, row) => n + row.weight, 0) &&
+    m.rows.every(row => row.facts.length > 0)), 'Each counter reconciles with its inspectable participants');
+
+const sharing = structuredClone(atlas);
+const helper = { ...structuredClone(listener), id: 'fn:log', name: 'Log', qualifiedName: 'Log',
+    directCalls: [], sourceLocation: { filePath: mainPath, line: 41, endLine: 44 } };
+const logCall = { functionId: helper.id, source: { filePath: mainPath, line: 36 }, expression: 'Log()' };
+sharing.functions.find(f => f.id === listener.id).directCalls.push(logCall);
+sharing.functions.push(helper, { ...helper, id: 'fn:audit', name: 'Audit', qualifiedName: 'Audit', directCalls: [logCall],
+    sourceLocation: { filePath: mainPath, line: 35, endLine: 39 } });
+const sharedCells = anatomyOf(sharing, riskGroup).cells;
+check(sharedCells.filter(c => c.functions.some(f => f.id === helper.id)).length === 1 &&
+    !sharedCells.find(c => c.name === listener.name).functions.some(f => f.id === 'fn:audit' || f.id === helper.id),
+    'Calling a common helper gives it one home without joining the callers');
+const api = structuredClone(atlas);
+const submission = api.functions.find(f => f.id === 'fn:submit');
+submission.directCalls = Array.from({ length: 10 }, (_, i) => ({ expression: 'store.SaveOrder(order)', functionId: 'fn:save',
+    source: { filePath: submission.filePath, line: 60 + i } }));
+const directCounts = metricMap(api, api.anatomy.organGroups[1]);
+const neighbor = directCounts['Outbound dependencies'].rows.find(r => r.id === 'organ:pkg');
+check(directCounts['Outbound dependencies'].total === 2 &&
+    new Set(neighbor.facts.filter(f => f.label === 'store.SaveOrder(order)').map(f => f.line)).size === 10 &&
+    directCounts['Boundary contracts'].rows.filter(r => r.title.includes('SaveOrder')).length === 1,
+    'Ten direct calls to the same method retain all ten lines, one contract and one neighbor');
+const schemaPath = 'pkg/types/order.go';
+api.anatomy.messageBuses[0].subjects[0].publishers[0].code = {
+    subjectDefinition: { filePath: schemaPath, line: 3 },
+    projection: { type: 'Order', declaration: { filePath: schemaPath, line: 4 }, sentField: 'ID',
+        fields: [{ name: 'ID', type: 'string', source: { filePath: schemaPath, line: 5 } },
+            { name: 'Cents', type: 'int64', source: { filePath: schemaPath, line: 6 } }] }
+};
+const sharedSchema = anatomyOf(api, api.anatomy.organGroups[3]);
+check(sharedSchema.files.filter(file => file.filePath === schemaPath).length === 1 &&
+    ['Sent field', 'Omitted field', 'Input type', 'Subject definition'].every(name =>
+        sharedSchema.roles.some(r => r.name === name && r.site.filePath === schemaPath)),
+    'A declaration file links back to all assigned roles, including fields that never cross the boundary');
+const fileOnly = anatomyOf(atlas, atlas.anatomy.organGroups[3]).roles.find(r => r.name === 'File');
+check(fileOnly.site.precision === 'file' && !fileOnly.site.line && fileOnly.site.filePath === schemaPath &&
+    interior.roles.some(r => r.site.precision === 'module' && !r.site.filePath),
+    'File and module evidence cannot invent a line or a declaration');
+const fileObs = O.observation({ spanKey: 'r', resolution: { status: 'mapped', precision: 'file', fileId: 'f:types', line: 1 } }, tIdx);
+check(fileObs[1].precision === 'file' && !fileObs[1].line, 'An imprecise recording does not promote a file to a precise line');
 
 console.log(checks + ' code-organism web checks passed (100k LOC LOD: ' + lodMs.toFixed(2) + ' ms)');

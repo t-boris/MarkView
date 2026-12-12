@@ -102,7 +102,73 @@ final class OrganismSystemsTests: XCTestCase {
         XCTAssertNil(subject.publishers.first?.code?.projection)
         XCTAssertEqual(subject.subscribers.first?.code?.callback, "onOrderCreated")
         XCTAssertNil(subject.subscribers.first?.code?.handlerId)
+        XCTAssertEqual(subject.subscribers.first?.code?.handlerCandidateIds?.count, 2)
         XCTAssertNil(subject.subscribers.first?.code?.calls)
+    }
+
+    func testSnapshotExplainsRiskMutationAndExportWithoutSourceReload() throws {
+        let model = try build().model
+        let copy = try JSONDecoder().decode(OrganismProgramModel.self, from: JSONEncoder().encode(model))
+        let handler = try XCTUnwrap(copy.functions.first { $0.name == "onOrderCreated" })
+        let record = try XCTUnwrap(copy.functions.first { $0.name == "Record" })
+        XCTAssertEqual(handler.isPublicInterface, false)
+        XCTAssertEqual(record.isPublicInterface, true)
+        XCTAssertEqual(handler.directCalls?.first?.functionId, record.id)
+        let write = try XCTUnwrap(record.mutations?.first)
+        XCTAssertEqual(write.name, "exposure")
+        XCTAssertEqual(write.expression, "exposure[id]++")
+        XCTAssertEqual(write.source, .init(filePath: "services/risk/ledger/book.go", line: 6))
+        XCTAssertEqual(write.declaration, .init(filePath: write.source.filePath, line: 3))
+    }
+
+    func testShadowedAndConditionalWritesAreNotAssignedToPackageState() throws {
+        files["services/risk/ledger/book.go"] = """
+        package ledger
+        var exposure = map[string]int64{}
+        func Record(id string, exposure map[string]int64) {
+            exposure[id]++
+        }
+        func Other(id string) {
+            if valid(id) {
+                exposure[id]++
+            }
+        }
+        """
+        XCTAssertTrue(try build().model.functions.allSatisfy { $0.mutations == nil })
+    }
+
+    func testNestedManifestBoundariesAndProductionScope() throws {
+        let input = ["lib/widgets/package.json": "{}", "lib/widgets/run.ts": "export function run() {}",
+                     "lib/cli/Cargo.toml": "[package]", "lib/cli/src/main.rs": "fn main() {}",
+                     "lib/app.swift": "struct App {}", "tests/package.json": "{}", "docs/index.md": "text"]
+        let kept = OrganismAnatomyAnalyzer.filterProductionFiles(input, includeTestsAndDocs: false)
+        XCTAssertEqual(kept.excludedCount, 2)
+        files = kept.kept
+        let built = try build()
+        let groups = try XCTUnwrap(built.anatomy.organGroups)
+        let widgets = try XCTUnwrap(groups.first { $0.name == "widgets" })
+        XCTAssertEqual(widgets.evidence?.manifestPaths, ["lib/widgets/package.json"])
+        XCTAssertTrue(built.model.files.allSatisfy { $0.isProduction == true })
+        XCTAssertTrue(built.model.functions.contains { $0.name == "run" && $0.isPublicInterface == true })
+        let cli = try XCTUnwrap(groups.first { $0.evidence?.manifestPaths == ["lib/cli/Cargo.toml"] })
+        XCTAssertEqual(cli.moduleIds, ["mod:lib/cli", "mod:lib/cli/src"])
+    }
+
+    func testChannelElementCitesTheFileThatContainsItsOperation() throws {
+        files["services/risk/ledger/book.go", default: ""] += """
+
+        func save() {
+            db.Exec("UPDATE ledger SET total = 1")
+        }
+        """
+        let channels = try build().anatomy.channels
+        let operations = channels.flatMap { $0.flowingElements ?? [] }.filter { $0.snippet.contains("UPDATE ledger") }
+        XCTAssertFalse(operations.isEmpty)
+        for operation in operations {
+            let source = try XCTUnwrap(files[operation.sourceFilePath])
+            let lines = RevisionFileContent.normalizedLines(source)
+            XCTAssertTrue(lines.indices.contains(operation.line - 1) && lines[operation.line - 1].contains("UPDATE ledger"))
+        }
     }
 
     func testEachRegistrationKeepsItsOwnMatchInOneFunction() throws {

@@ -698,10 +698,9 @@ final class CodeAndXRayCoordinator: ObservableObject {
                     self.host?.openFile(sourceURL, line: request.line, endLine: request.endLine)
                     return
                 }
-                guard !Task.isCancelled,
-                      let fallback = XRayCommand.file(at: request.path, root: project.root ?? root, projectRoot: project.root ?? root),
-                      FileManager.default.fileExists(atPath: fallback.path) else { return }
-                self.host?.openFile(fallback, line: request.line, endLine: request.endLine)
+                // An unavailable historical site must never open a different working-tree revision.
+                guard !Task.isCancelled else { return }
+                architecture.organism.reportUnavailableSource()
             }, for: "organism-open-source")
         case .organismSaveMapping(let request):
             architecture.organism.saveMapping(request, root: root)

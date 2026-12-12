@@ -112,6 +112,7 @@ public enum OrganismAnatomyAnalyzer {
             return .doc
         }
 
+        if OrganismOrganGrouping.manifestNames.contains(fileName) { return nil }
         return configAndAssetExtensions.contains(ext) ? .config : nil
     }
 
@@ -347,7 +348,8 @@ public enum OrganismAnatomyAnalyzer {
         }
 
         // Publish/subscribe traffic: publishers and subscribers share only a subject string, so no import shows it.
-        let messaging = OrganismMessagingAnalyzer.analyzeWithDefinitions(model: model, files: normalizedFiles)
+        let code = OrganismMessageCodeIndex(model: model, files: normalizedFiles)
+        let messaging = OrganismMessagingAnalyzer.analyzeWithDefinitions(model: model, files: normalizedFiles, code: code)
         let busSubjectModuleIds = messaging.subjectModuleIds
 
         // Synthesize cross-boundary bridge & proto vessels where static imports cannot cross language boundaries.
@@ -450,6 +452,7 @@ public enum OrganismAnatomyAnalyzer {
         )
 
         var enrichedModel = model
+        code.attachBehavior(to: &enrichedModel.functions)
         enrichedModel.moduleVessels = allVessels
         enrichedModel.anatomy = OrganismAnatomy(
             profile: profile, organs: organs, channels: channels, vitalFlows: vitalFlows,
@@ -1390,7 +1393,7 @@ public enum OrganismAnatomyAnalyzer {
             for ev in vessel.evidence.prefix(6) where seenTargetFiles.insert(ev.targetFilePath).inserted {
                 for found in scan.protocolElements(of: ev.targetFilePath, primary: primary) {
                     if elements.count >= 12 { break }
-                    appendElement(found.name, kind: found.kind, src: ev.sourceFilePath, dst: ev.targetFilePath, line: found.line, snippet: found.text)
+                    appendElement(found.name, kind: found.kind, src: ev.targetFilePath, dst: ev.targetFilePath, line: found.line, snippet: found.text)
                 }
             }
         }
@@ -1817,7 +1820,8 @@ public enum OrganismAnatomyAnalyzer {
         let protoNames = protocolBreakdown.prefix(4).map(\.transport.displayName)
         let busPhrase = messageBuses.isEmpty ? "" : " " + messageBuses.map { "\($0.displayName) carries \($0.subjects.count) subjects between \($0.moduleIds.count) modules." }.joined(separator: " ")
         let protoPhrase = protoNames.isEmpty ? "isolated modules" : "\(channels.count) channels over \(protoNames.joined(separator: ", "))"
-        let summary = "\(label) organized into \(modules.count) modules (\(files.count) production files) across \(systemBreakdown.count) systems, linked by \(protoPhrase).\(busPhrase)"
+        let scope = includesTestsAndDocs == false && !excludedSummary.hasPrefix("Showing all") ? "production files" : "files"
+        let summary = "\(label) organized into \(modules.count) modules (\(files.count) \(scope)) across \(systemBreakdown.count) systems, linked by \(protoPhrase).\(busPhrase)"
 
         return OrganismBodyProfile(
             archetype: archetype, archetypeLabel: label, summary: summary,

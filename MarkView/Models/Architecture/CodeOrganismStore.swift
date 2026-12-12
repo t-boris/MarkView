@@ -100,8 +100,28 @@ final class CodeOrganismStore {
     @Published private(set) var revision = 0
     private(set) var state = State()
 
+    /// The editor applies the folder filter to one repository model. Retain its scoped
+    /// layout and presentation, while allowing each count to disclose the full denominator.
+    var editorState: State {
+        guard state.folderScope != nil, var repository = activeArtifact?.model,
+              repository.snapshotId == state.currentSnapshotId else { return state }
+        if let scoped = state.model?.anatomy {
+            repository.anatomy?.profile = scoped.profile
+            repository.anatomy?.vitalFlows = scoped.vitalFlows
+            repository.anatomy?.security = scoped.security
+        }
+        var payload = state
+        payload.model = repository
+        return payload
+    }
+
     init(host: ArchitectureHost) {
         self.host = host
+    }
+
+    func reportUnavailableSource() {
+        state.error = "Source unavailable in the selected snapshot."
+        revision += 1
     }
 
     func reset() {

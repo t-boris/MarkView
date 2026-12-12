@@ -118,12 +118,13 @@ public enum OrganismModelBuilder {
             let lang = languageByPath[path] ?? "unknown"
             let prec = precision(for: lang)
             let loc = locByPath[path] ?? 0
-            let orgFile = OrganismFile(
+            var orgFile = OrganismFile(
                 id: fId, moduleId: modId, modulePath: modPath, filePath: path,
                 name: (path as NSString).lastPathComponent, language: lang, precision: prec,
                 loc: loc, isParsed: prec == .filesAndFunctions,
                 sourceLocation: OrganismSourceLocation(filePath: path, line: 1, endLine: max(1, loc))
             )
+            orgFile.isProduction = !OrganismAnatomyAnalyzer.isNoisePath(path)
             organismFiles.append(orgFile)
             filesByModule[modPath, default: []].append(orgFile)
 
@@ -142,13 +143,22 @@ public enum OrganismModelBuilder {
                     name: decl.name, enclosingType: decl.enclosingType, language: lang,
                     filePath: path, startLine: decl.startLine, rawLines: rawLines, swiftMainTypes: swiftMainTypes
                 )
-                let fn = OrganismFunction(
+                var fn = OrganismFunction(
                     id: fnId, fileId: fId, moduleId: modId, modulePath: modPath, filePath: path,
                     enclosingType: decl.enclosingType, name: decl.name, qualifiedName: qualified,
                     language: lang, loc: max(1, decl.endLine - decl.startLine + 1),
                     sourceLocation: OrganismSourceLocation(filePath: path, line: decl.startLine, endLine: decl.endLine),
                     isEntryPoint: entryKind != nil
                 )
+                if rawLines.indices.contains(decl.startLine - 1) {
+                    let header = rawLines[decl.startLine - 1]
+                    switch lang {
+                    case "go": fn.isPublicInterface = decl.name.first?.isUppercase
+                    case "swift", "kotlin", "java", "csharp", "rust", "typescript", "javascript", "php":
+                        fn.isPublicInterface = header.contains(#/^\s*(?:(?:final|static|async|override)\s+)*(?:public|open|export|pub)\s+/#)
+                    default: break
+                    }
+                }
                 functionsByFileId[fId, default: []].append(organismFunctions.count)
                 organismFunctions.append(fn)
 

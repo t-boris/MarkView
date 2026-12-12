@@ -2434,3 +2434,41 @@ html[data-theme="light"] .organism-route-map {
     font: 600 12px/1.5 ui-monospace, monospace;
     border-radius: 5px;
 }
+
+/* Atlas evidence remains readable at the inspector's narrowest width. */
+.organism-count-summary, .organism-count-disclosure {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+    flex: none;
+    overflow-wrap: anywhere;
+}
+.organism-count-disclosure:empty { display: none; }
+.organism-count-summary button.organism-kpi-tile,
+.organism-evidence-action {
+    text-align: left;
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+    white-space: normal;
+    cursor: pointer;
+}
+.organism-count-summary .organism-kpi-val { white-space: normal; }
+.organism-count-summary .organism-section-title { overflow-wrap: anywhere; white-space: normal; }
+.organism-count-summary .organism-section-count { flex: none; }
+.organism-evidence-action {
+    display: grid;
+    gap: 4px;
+    width: 100%;
+    padding: 8px;
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    font: inherit;
+}
+div.organism-evidence-action { cursor: default; }
+.organism-count-summary button:is(:hover, :focus-visible, [aria-expanded="true"]),
+button.organism-evidence-action:is(:hover, :focus-visible) {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: -2px;
+}
+.organism-behavior-list { max-height: 160px; overflow: auto; padding: 6px; margin-bottom: 16px; }

@@ -202,7 +202,8 @@ public enum OrganismMessagingAnalyzer {
     /// `analyze`, plus the modules made to define the subjects: the bus plumbing of the codebase.
     static func analyzeWithDefinitions(
         model: OrganismProgramModel,
-        files: [String: String]
+        files: [String: String],
+        code: OrganismMessageCodeIndex? = nil
     ) -> (buses: [OrganismMessageBus], subjectModuleIds: Set<String>) {
         let sortedFiles = model.files.sorted { $0.filePath < $1.filePath }
 
@@ -295,7 +296,7 @@ public enum OrganismMessagingAnalyzer {
             var seen = Set<String>()
         }
         var drafts: [String: [String: SubjectDraft]] = [:]
-        let routeIndex = OrganismMessageCodeIndex(model: model, files: files)
+        let routeIndex = code ?? OrganismMessageCodeIndex(model: model, files: files)
         for occ in occurrences {
             let tech = fileTechnology[occ.file.filePath] ?? moduleTechnology[occ.file.moduleId] ?? dominant
             var draft = drafts[tech]?[occ.pattern] ?? SubjectDraft()

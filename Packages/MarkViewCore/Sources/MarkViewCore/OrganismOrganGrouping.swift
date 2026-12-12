@@ -62,8 +62,17 @@ public enum OrganismOrganGrouping {
             }
             let holdsComponents = componentContainers.contains((draft.prefix.last ?? "").lowercased())
             let layers = holdsComponents ? [] : mirroredLayers(children: children, depth: depth, segments: segments)
+            // A nested manifest owns its subtree even in a small monorepo. Keep a service's
+            // non-deployable helper packages with it, including packages with public handlers.
+            let ownsManifest = direct.contains { (filesByModule[$0.id] ?? []).contains(where: isManifest) }
+            let hasNestedBoundary = children.values.contains { members in
+                members.contains { module in
+                    (!isComponent && !ownsManifest && independent.contains(module.id)) ||
+                        (filesByModule[module.id] ?? []).contains(where: isManifest)
+                }
+            }
             let mustDivide = !children.isEmpty && depth < 12
-                && (draft.prefix.isEmpty || holdsComponents || layers.count >= 2 || draft.modules.count > maxSize)
+                && (draft.prefix.isEmpty || holdsComponents || layers.count >= 2 || hasNestedBoundary || draft.modules.count > maxSize)
             guard mustDivide else {
                 organs.append(Organ(prefixes: [draft.prefix], modules: draft.modules))
                 continue
@@ -139,7 +148,7 @@ public enum OrganismOrganGrouping {
         return groups.sorted { $0.id < $1.id }
     }
 
-    private static let manifestNames: Set<String> = [
+    static let manifestNames: Set<String> = [
         "go.mod", "Package.swift", "Cargo.toml", "package.json", "pyproject.toml", "pom.xml", "build.gradle",
     ]
 
