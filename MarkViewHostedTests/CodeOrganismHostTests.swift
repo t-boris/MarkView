@@ -1113,6 +1113,167 @@ extension EditorHostTests {
         )
         try await checkMessageRoute(web: web, bridge: bridge)
         try await checkSystemOverlays(web: web, bridge: bridge)
+        try await checkExecution(web: web, bridge: bridge)
+    }
+
+    @MainActor
+    private func checkExecution(web: WKWebView, bridge: ArchitectureBridgeRecorder) async throws {
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Tests/Fixtures/OrganismExecution")
+        let repo = FileManager.default.temporaryDirectory.appendingPathComponent("mv-execution-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: repo) }
+        let (sha, scenario) = try await Task.detached {
+            try FileManager.default.copyItem(at: fixture, to: repo)
+            try OrganismHostFixture.git(["init", "-q"], in: repo)
+            try OrganismHostFixture.git(["add", "."], in: repo)
+            try OrganismHostFixture.git(["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "Fixture"], in: repo)
+            let path = "services/worker/tasks.ts"
+            let site = ProcessGraph.Source(path: path, line: 4, endLine: 4)
+            let nodes = ["start", "quote", "reserve", "wait"].map { id in
+                ProcessGraph.Node(id: id, kind: id == "start" ? .fork : id == "wait" ? .join : .action,
+                                  title: id, explanation: "Promise.all", input: "", output: "", sources: [site])
+            }
+            let edges = ["quote", "reserve"].flatMap { id in
+                [ProcessGraph.Edge(id: id, from: "start", to: id, kind: .parallel, label: "Start", sources: [site]),
+                 ProcessGraph.Edge(id: id + "-done", from: id, to: "wait", label: "Fulfilled", sources: [site])]
+            }
+            let graph = ProcessGraph(title: "Saved check", question: "What can run together?", takeaway: "Both", nodes: nodes, edges: edges)
+            let inspected = try ProcessGraphSource.inspect(graph, root: repo, allowedPaths: [path])
+            return (try OrganismHostFixture.git(["rev-parse", "HEAD"], in: repo),
+                    ProcessScenario(graph: graph, signatures: inspected.signatures, sourceHashes: inspected.hashes))
+        }.value
+        var snapshot = ArchitectureSnapshot(views: [], coverage: [:], deploymentHints: [], scannedAt: Date())
+        snapshot.processGraphs = [scenario]
+        let host = OrganismTestHost(project: repo, snapshot: snapshot)
+        let store = CodeOrganismStore(host: host)
+        await store.build(mode: "commit", gitRevision: sha, root: repo)?.value
+        XCTAssertNil(store.state.error)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let json = try XCTUnwrap(String(data: encoder.encode(store.editorState), encoding: .utf8))
+        let base: Int64 = 1_700_000_000_000_000_000
+        let trace = "0123456789abcdef0123456789abcdef"
+        let operations = [("INSERT", 6, "42", "v1"), ("UPDATE", 10, "42", "v2"),
+                          ("SELECT", 9, "17", "v2"), ("SELECT", 10, "42", "v2"), ("SELECT", 10, "42", "")]
+        let spans = operations.enumerated().map { i, op in
+            let start = base + Int64(i) * 10_000_000
+            let path = i < 2 ? "services/orders/write.ts" : "services/worker/read.ts"
+            return OrganismHostFixture.makeSpan(traceId: trace, spanId: "aaaa00000000000\(i + 1)",
+                name: op.0, startNs: start, endNs: start + 5_000_000, attributes: [
+                    OrganismHostFixture.strAttr("code.file.path", path),
+                    OrganismHostFixture.intAttr("code.line.number", op.1),
+                    OrganismHostFixture.strAttr("db.namespace", "shop"),
+                    OrganismHostFixture.strAttr("db.collection.name", "sales.orders"),
+                    OrganismHostFixture.strAttr("db.operation.name", op.0),
+                    OrganismHostFixture.strAttr("markview.state.key", "order_id=" + op.2),
+                    OrganismHostFixture.strAttr("markview.state.version", op.3),
+                    OrganismHostFixture.boolAttr("markview.state.committed", i < 2)
+                ])
+        }
+        let bundle = try OrganismHostFixture.writeBundle(in: repo, name: "run", manifest: [
+            "schemaVersion": 1, "gitCommit": sha, "recordingId": "rows", "name": "Row history"
+        ], spans: ["resourceSpans": [["resource": ["attributes": [OrganismHostFixture.strAttr("service.name", "fixture")]],
+                                      "scopeSpans": [["spans": spans]]]]])
+        await store.importTrace(bundleURL: bundle, root: repo)?.value
+        XCTAssertNil(store.state.error)
+        let recorded = try XCTUnwrap(String(data: encoder.encode(store.editorState), encoding: .utf8))
+        let before = bridge.messages.count
+        let script = """
+        try {
+            const require = (ok, label) => { if (!ok) throw new Error(label); };
+            window.showArchitecture({root, snapshot: {views: [{id: 'modules', nodes: [{id: 'm:', kind: 'root', name: 'Execution'}], edges: []}],
+                coverage: {}, metrics: {}, deploymentHints: [], scannedAt: new Date().toISOString()}});
+            document.querySelector('[data-arch-view="organism"]').click();
+            const view = document.getElementById('arch-organism');
+            const body = view.querySelector('.organism-inspector-body');
+            const get = selector => body.querySelector(selector);
+            const all = selector => Array.from(body.querySelectorAll(selector));
+            const choose = layer => {
+                view.querySelector('[data-organism-control="system-index"]').click();
+                get('[data-system-view="' + layer + '"]').click();
+            };
+            const open = (kind, name) => {
+                const row = all('[data-system-site][data-mechanism="' + kind + '"]').find(el => el.textContent.includes(name));
+                require(row, kind + ' · ' + name);
+                row.click();
+            };
+            for (const theme of ['light', 'dark']) {
+                document.documentElement.dataset.theme = theme;
+                window.MVArchitecture.organism.setTheme();
+                window.setOrganismState(root, JSON.parse(json));
+                choose('control');
+                open('ProcessGraph', 'Saved check');
+                require(all('[data-control-lane]').length === 2 && get('[data-control-action="Join"]').textContent.includes('Fulfilled'), 'Graph lanes');
+                choose('control');
+                open('Registration', '/check');
+                get('[data-follow-operation="check"]').click();
+                const lanes = all('[data-control-lane]');
+                require(lanes.length === 3 && lanes[0].getBoundingClientRect().left !== lanes[1].getBoundingClientRect().left, 'Separate lanes');
+                require(get('[data-control-action="Join"]').textContent.includes('every input') &&
+                    get('[data-control-action="Wait"]') && get('[data-control-action="Resume"]') &&
+                    get('[data-control-action="Enqueue"]') && body.textContent.includes('Otherwise'), 'Control operations');
+                get('[data-control-action="Decision"] button').click();
+                get('[data-follow-operation="quote"]').click();
+                require(view.querySelector('[data-system-marker="control"].is-current')?.textContent.includes('quote'), 'Nested call stays selected');
+                get('[data-control-action="Return"] button').click();
+                get('.organism-path-back').click();
+                require(get('[data-control-action="Join"]'), 'Return to handler');
+                choose('state');
+                open('Database', 'sales.orders');
+                require(all('[data-access="Read"]').length === 2 && all('[data-access="Write"]').length === 2 &&
+                    body.textContent.includes('COMMIT') && body.textContent.includes('Owner · orders'), 'Shared, owned table');
+                get('[data-state-operation="INSERT"]').click();
+                get('[data-state-operation="SELECT"]').click();
+                get('[data-follow-operation*="setInterval"]').click();
+                get('[data-system-point="Registration"]').click();
+                get('.organism-path-back').click();
+                all('button').find(el => el.textContent === 'Model row versions').click();
+                const fields = all('[data-version-input]');
+                require(get('[data-row-key="order_id=42"]').textContent.includes('Version unknown'), 'Unknown version');
+                ['v1','v2','v2','v2'].forEach((v,i) => { fields[i].value = v; });
+                fields[3].dispatchEvent(new Event('input', {bubbles:true}));
+                require(all('[data-causal-writer]').length === 1 && get('[data-causal-writer]').dataset.rowKey === 'order_id=42' &&
+                    get('[data-causal-writer]').textContent.includes('Simulated') && get('[data-causal-writer]').textContent.includes('UPDATE'), 'Version choice');
+                fields[0].value = 'v2';
+                fields[0].dispatchEvent(new Event('input', {bubbles:true}));
+                require(!get('[data-causal-writer]') && body.textContent.includes('Ambiguous committed version'), 'Competing writes');
+                choose('state');
+                open('File', 'last-order.txt');
+                require(get('[data-access="Subscribe"]') && get('[data-access="Write"]') && get('[data-access="Read"]'), 'File directions');
+                window.setOrganismState(root, JSON.parse(recorded));
+                choose('state');
+                open('Database', 'sales.orders');
+                const link = get('[data-causal-writer]');
+                require(all('[data-causal-writer]').length === 1 && link.dataset.causalWriter.endsWith('0002') &&
+                    link.textContent.includes('Observed · span attributes') && link.textContent.includes('0004') &&
+                    all('[data-row-key="order_id=42"]').length === 2 && body.textContent.includes('Version unknown'), 'Observed provenance');
+                choose('control');
+                const occurrences = all('[data-occurrence]');
+                require(new Set(occurrences.map(el => el.dataset.occurrence)).size === 5, 'Repeated calls stay distinct');
+                occurrences[4].click();
+                require(body.textContent.includes('SELECT') && body.textContent.includes('0005'), 'Selected occurrence');
+                choose('control');
+                get('[data-full-anatomy]').click();
+            }
+            return 'passed';
+        } catch (error) { return String(error) + ' · ' + error.stack; }
+        """
+        let result: String = try await withCheckedThrowingContinuation { continuation in
+            web.callAsyncJavaScript(script, arguments: ["root": repo.path, "json": json, "recorded": recorded], in: nil, in: .page) { result in
+                continuation.resume(with: result.map { $0 as? String ?? "No result" })
+            }
+        }
+        XCTAssertEqual(result, "passed")
+        let opens = bridge.messages.dropFirst(before).compactMap { $0["payload"] as? [String: Any] }
+            .filter { ($0["action"] as? String) == "organismOpenSource" }
+        let expected = [("worker/tasks.ts", 3), ("worker/tasks.ts", 12), ("orders/write.ts", 6), ("worker/read.ts", 9), ("worker/read.ts", 3)]
+        XCTAssertEqual(opens.count, 2 * expected.count)
+        for (index, message) in opens.enumerated() {
+            let site = expected[index % expected.count]
+            XCTAssertEqual(message["snapshotId"] as? String, store.state.currentSnapshotId)
+            XCTAssertEqual(message["path"] as? String, "services/" + site.0)
+            XCTAssertEqual(message["line"] as? Int, site.1)
+        }
     }
 
     @MainActor
@@ -1437,7 +1598,26 @@ extension EditorHostTests {
             require(body.querySelector('[data-route-source="services/risk/main.go:11"]'), 'Registration from Risk');
             body.querySelector('.organism-organ-back').click();
             require(body.querySelector('[data-organ-id="' + risk.id + '"]'), 'Return to Risk');
-            overview();
+            view.querySelector('[data-organism-control="system-index"]').click();
+            body.querySelector('[data-system-view="control"]').click();
+            body.querySelector('[data-system-site][data-mechanism="Callback"]').click();
+            require(body.textContent.includes('Possible invocation'), 'Registration alone is not an invocation');
+            const follow = name => body.querySelector('[data-follow-operation="' + name + '"]').click();
+            follow('onOrderCreated');
+            require(body.textContent.includes('ledger.Record') && body.textContent.includes('Inside cell'), 'Control reaches the Risk cell');
+            follow('Record');
+            follow('exposure');
+            const memory = view.querySelector('[data-system-marker="state"].is-current');
+            require(memory?.textContent.includes('Write → exposure') && !memory.hidden, 'State marker stays selected');
+            require(body.textContent.includes('Process memory') && body.textContent.includes('Owner · risk') &&
+                !body.textContent.includes('Database'), 'Process-local exposure');
+            body.querySelector('[data-state-operation="exposure[id]++"]').click();
+            window.leaveArchitectureView();
+            window.showArchitecture(payload);
+            body.querySelector('.organism-path-back').click();
+            body.querySelector('.organism-path-back').click();
+            require(body.querySelector('[data-follow-operation="Record"]'), 'Back to handler');
+            body.querySelector('[data-full-anatomy]').click();
         }
         window.setOrganismState(root, { ...state, folderScope: 'services/risk' });
         const files = body.querySelector('[data-metric="Files"]');
@@ -1463,7 +1643,7 @@ extension EditorHostTests {
             .filter { ($0["action"] as? String) == "organismOpenSource" }
         let expected = Array(repeating: ("services/orders/main.go", 15), count: 4) + [
             ("packages/types/order.go", 5), ("services/risk/main.go", 11), ("services/risk/main.go", 14),
-            ("services/risk/main.go", 20), ("services/risk/ledger/book.go", 6)
+            ("services/risk/main.go", 20), ("services/risk/ledger/book.go", 6), ("services/risk/ledger/book.go", 6)
         ]
         XCTAssertEqual(opens.count, expected.count * 2)
         for (i, message) in opens.enumerated() {

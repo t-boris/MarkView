@@ -2555,3 +2555,39 @@ button.organism-evidence-action:is(:hover, :focus-visible) {
     font-size: 0.88em;
     font-weight: 600;
 }
+
+.organism-flow-block, .organism-flow-lane {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    gap: 6px;
+    padding-block: 4px;
+    overflow-wrap: anywhere;
+}
+.organism-flow-lanes {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(120px, 1fr);
+    overflow-x: auto;
+    gap: 8px;
+}
+.organism-flow-lane {
+    padding-inline-start: 6px;
+    border-inline-start: 3px double var(--text-secondary);
+}
+.organism-flow-block .arch-btn {
+    white-space: normal;
+    height: auto;
+    min-height: 26px;
+    overflow-wrap: anywhere;
+}
+.organism-flow-block input {
+    box-sizing: border-box;
+    display: block;
+    width: 100%;
+    padding: 5px;
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+}

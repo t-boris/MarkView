@@ -244,7 +244,12 @@
         const systems = systemIndex(model, idx);
         for (const moduleId of group.moduleIds) {
             for (const { entry, point } of systems.byModule.get(moduleId) || []) {
-                if (entry.bus || entry.caller || entry.layer === 'state' || entry.layer === 'protection') continue;
+                if (entry.bus || entry.caller || entry.layer === 'protection' || entry.fn ||
+                    entry.layer === 'state' && (!entry.access || entry.mechanism === 'Memory' && point.role !== 'Read')) continue;
+                if (entry.access && point.role === 'Resource') {
+                    role(at(point.source), 'Owned state', entry.label, point.source, [fact(entry.mechanism, point.source)]);
+                    continue;
+                }
                 const direction = point.role === 'Sender' ? 'outbound' :
                     ['Registration', 'Handler'].includes(point.role) ? 'inbound' : '';
                 role(at(point.source), entry.mechanism + ' · ' + point.role, entry.label, point.source,
@@ -687,7 +692,7 @@
         function add(layer, mechanism, label, points, options = {}) {
             const active = points.filter(p => p?.moduleId && p.source?.filePath && files.has(p.source.filePath));
             if (!active.length) return null;
-            const id = JSON.stringify([layer, mechanism, label, ...active.slice(0, 2).map(p => siteKey(p.source))]);
+            const id = JSON.stringify([layer, mechanism, label, options.access?.operation, ...active.slice(0, 2).map(p => siteKey(p.source))]);
             if (byId.has(id)) return byId.get(id);
             const entry = { id, layer, mechanism, label, points: active, ...options };
             rows.push(entry);
@@ -700,7 +705,7 @@
         }
         const uses = new Map();
         for (const fn of model.functions) {
-            for (const mutation of fn.mutations || []) {
+            for (const mutation of sites.behavior ? [] : fn.mutations || []) {
                 add('state', 'Memory', mutation.name, [point('Write', mutation.source, mutation.expression),
                     point('Resource', mutation.declaration, mutation.name)]);
             }
@@ -716,7 +721,7 @@
                     if (possible) points.push(point('Candidate', possible.sourceLocation, possible.name));
                 }
                 const returns = sites.returns?.[target?.id] || [];
-                const extra = { gap: !target ? 'Ambiguous callee' : !returns.length ? 'Return site unknown' : '',
+                const extra = { handlerId: target?.id, gap: !target ? 'Ambiguous callee' : !returns.length ? 'Return site unknown' : '',
                     returns, caller: fn };
                 add('control', 'Dispatch', call.expression, points, extra);
                 add('transport', 'Direct call', call.expression, points, extra);
@@ -741,6 +746,7 @@
         const portKey = p => JSON.stringify([p.mechanism, p.destination, p.mechanism === 'HTTP' ? p.operation : '']);
         const enclosing = loc => (idx.functionsByFile.get(files.get(loc.filePath)?.id) || []).find(f =>
             f.sourceLocation?.line <= loc.line && loc.line <= (f.sourceLocation.endLine || f.sourceLocation.line));
+        const execution = O.indexBehavior(model, idx, sites, files, add, point, enclosing);
         for (const fn of model.functions) push(handlers, fn.moduleId + ':' + fn.name, fn);
         for (const port of ports) {
             if (port.direction === 'response') push(responses, enclosing(port.source)?.id, port);
@@ -778,7 +784,9 @@
             if (receive) matched.add(receive);
             if (peer) add('exchange', kind, title, points, { send, receive, reply, gap, peer });
             if (receive?.handler || receive?.inlineHandler) add('control', 'Registration', receive.handler || title,
-                points.slice(send ? 1 : 0), { gap: handler || receive.inlineHandler ? '' : 'Handler unresolved' });
+                points.slice(send ? 1 : 0), { handlerId: handler?.id, trigger: title, gap: handler || receive.inlineHandler ? '' : 'Handler unresolved' });
+            if (kind === 'Queue' && send) add('control', 'Enqueue', title, points,
+                { handlerId: handler?.id, gap, reason: 'Deferred work · queue match only. Execution requires delivery.' });
             for (const type of new Set([send?.inputType, receive?.request, receive?.response].filter(Boolean))) {
                 push(wires, type, { entry, send, receive, sourceFn });
             }
@@ -832,7 +840,7 @@
                 const handler = idx.functionsById.get(site.code?.handlerId);
                 if (handler) points.push(point('Handler', handler.sourceLocation, handler.name));
                 add('control', 'Callback', site.code?.callback || subject.subject, points,
-                    { gap: handler ? '' : 'Handler unknown' });
+                    { handlerId: handler?.id, trigger: subject.subject, gap: handler ? '' : 'Handler unknown' });
                 if (!registered.has(site)) add('transport', bus.displayName, subject.subject, points,
                     { bus, subject, site, gap: subject.unresolved ? 'Dynamic subject · unresolved' : 'No known publisher' });
             }
@@ -894,7 +902,7 @@
             return { ...view, entries, roles, groups: unique(points.map(p => p.home).filter(Boolean)),
                 external: unique(entries.filter(e => e.peer), e => e.peer), gaps: entries.filter(e => e.gap) };
         });
-        const result = { rows, bySite, byModule, byId, views, locals };
+        const result = { rows, bySite, byModule, byId, views, locals, ...execution };
         indexes.set(model, result);
         return result;
     }
@@ -902,7 +910,9 @@
     function systemBundles(index, layers, selected, visible) {
         const bundles = new Map();
         const route = selected?.route || selected?.routes?.[0] || selected;
-        const paired = new Set([route, route?.contract, ...route?.joints || []]);
+        // A navigation breadcrumb may wrap the entry. Map emphasis follows the
+        // underlying operation even when the inspector has its own return stack.
+        const paired = new Set([route, route?.contract, ...route?.joints || []].map(item => item?.id));
         for (const row of index.rows) {
             if (!layers.has(row.layer)) continue;
             const joint = row.layer === 'contracts' || row.layer === 'foundation';
@@ -910,8 +920,8 @@
             const crossing = (row.routes?.includes(route) ? route : row.routes?.[0]) || row.route;
             const points = crossing?.points || row.points;
             const head = points[0];
-            const inbound = !crossing && (row.receive && !row.send || row.site && !row.sender || head.role === 'inbound');
-            const ends = joint && !crossing && points.length > 1 ?
+            const inbound = !crossing && (row.access && points.length === 1 && row.access.role !== 'Write' || row.receive && !row.send || row.site && !row.sender || head.role === 'inbound');
+            const ends = row.actions ? [head] : joint && !crossing && points.length > 1 ?
                 unique(points.slice(1), p => p.home?.id) : [inbound ? null : points[1]];
             for (const end of ends) {
                 let a = head, b = end;
@@ -920,9 +930,9 @@
                 if (!shown(a) && !shown(b)) continue;
                 const from = shown(a) ? a.moduleId : null, to = shown(b) ? b.moduleId : null;
                 const hidden = !from ? a?.home?.name : !to ? b?.home?.name : '';
-                const emphasis = paired.has(row);
+                const emphasis = paired.has(row.id);
                 const key = JSON.stringify([row.layer, a?.home?.id, b?.home?.id, emphasis ? row.id : row.mechanism, hidden,
-                    row.layer === 'protection' || row.layer === 'state' ? siteKey(head.source) : null]);
+                    row.access ? [row.access.role, row.label] : row.layer === 'protection' || row.layer === 'state' ? siteKey(head.source) : null]);
                 if (!bundles.has(key)) bundles.set(key, { id: key, from, to, layer: row.layer, emphasis, entries: [],
                     start: a?.home?.name || row.peer || 'Unknown', end: b?.home?.name || row.peer || 'Unknown', hidden });
                 bundles.get(key).entries.push(row);

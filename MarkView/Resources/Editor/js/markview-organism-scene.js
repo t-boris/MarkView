@@ -686,7 +686,9 @@
                 label.dataset.systemMarker = row.layer;
                 label.dataset.mechanism = row.mechanism;
                 const direction = ['contracts', 'foundation'].includes(row.layer) ? ' — ' : ' → ';
-                const name = entries.length > 1 ? entries.length + ' × ' + row.mechanism :
+                const name = row.access ? (entries.length > 1 ? entries.length + ' × ' : '') +
+                    (row.access.role === 'Write' ? 'Write → ' + row.label : row.label + ' → ' + row.access.role) :
+                    entries.length > 1 ? entries.length + ' × ' + row.mechanism :
                     row.layer === 'transport' ? row.mechanism + ' · ' + row.label :
                     row.layer === 'state' ? row.points[0].role + ' · ' + row.label : row.label;
                 const continuation = hidden ? (bundle.from ? ' · to ' : ' · from ') + hidden :

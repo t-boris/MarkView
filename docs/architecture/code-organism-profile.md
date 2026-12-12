@@ -226,6 +226,35 @@ A span is marked as errored when **either** of the following is present:
 
 Recorded errors leave persistent, inspectable error markers on the organism after playback completes.
 
+### 4.6 Optional row version evidence for State and data
+
+Use one span per operation. Identify the statement with `code.file.path` and
+`code.line.number` (integer) on the recording's bound snapshot. The statement
+must resolve to one supported access at that line. Include the following
+attributes on both sides of a transfer. Use opaque, non-sensitive identifiers.
+
+| Attribute | Example | Meaning |
+| --- | --- | --- |
+| `db.namespace` | `shop` | Stable database identity shared by both participants |
+| `db.collection.name` | `sales.orders` | Exact table name used by the operation |
+| `db.operation.name` | `UPDATE` or `SELECT` | SQL operation at this site |
+| `markview.state.key` | `order_id=42` | Identity of the affected row, consistent with any literal key at the site |
+| `markview.state.version` | `v2` | Immutable version committed by this write or returned to this read |
+
+On a write, supply `markview.state.committed` (boolean) only when the
+commit outcome is known. A value of true confirms the version. On a read,
+an optional `markview.state.writer` names the expected `traceId:spanId`.
+A conflict blocks the link. A matching writer ID alone cannot replace version
+evidence.
+
+The inspector relates a read to one successful, confirmed write of the same
+version in that recording. A write still in progress when the read starts,
+a failed operation, competing writers of the same version or missing
+identifiers leave the continuation unresolved. The inspector names both spans
+and the matching version. The static table view remains available without
+these attributes. Its timer, transaction statements and possible consumers
+are structural evidence.
+
 ---
 
 ## 5. Two-Trace Comparison Fields & Pairing Rules (`DEC-010`, `REQ-006`)

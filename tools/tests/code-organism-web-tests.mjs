@@ -18,6 +18,11 @@ vm.runInThisContext(
 );
 
 vm.runInThisContext(
+    readFileSync(new URL('MarkView/Resources/Editor/js/markview-organism-execution.js', root), 'utf8'),
+    { filename: 'markview-organism-execution.js' }
+);
+
+vm.runInThisContext(
     readFileSync(new URL('MarkView/Resources/Editor/js/markview-organism-atlas.js', root), 'utf8'),
     { filename: 'markview-organism-atlas.js' }
 );
@@ -1494,5 +1499,73 @@ const unmatched = O.systemIndex(unanswered).rows.filter(r => r.bus);
 check(unmatched.every(r => r.layer === 'transport' && (!r.sender || !r.site)) &&
     unmatched.some(r => r.gap === 'No known subscriber') && unmatched.some(r => r.gap === 'No known publisher'),
     'One-sided subjects keep both ports without inventing a joint or delivery');
+
+// Executable paths and row-version evidence in the editor's actual projections.
+const parallelGraph = {
+    nodes: ['start','left','right','join'].map((id,i) => ({ id, title:id,
+        kind: ['fork','action','action','join'][i], explanation: 'Wait for both',
+        sources: [{ path: mainPath, line: i + 1, endLine: i + 1 }] })),
+    edges: ['left','right'].flatMap(id => [
+        { id, from: 'start', to: id, kind: 'parallel', label: 'Fork', sources: [{ path: mainPath, line: 1 }] },
+        { id: id + '-end', from: id, to: 'join', kind: 'next', label: id + ' completed', sources: [{ path: mainPath, line: 4 }] }
+    ])
+};
+parallelGraph.edges.push({ id:'again', from:'join', to:'start', kind:'return', label:'Retry', sources:[{ path:mainPath, line:5 }] });
+const actions = O.processActions(parallelGraph);
+check(new Set(actions.filter(a => a.kind === 'action').map(a => a.lane)).size === 2 &&
+    actions.filter(a => a.kind === 'action').every(a => a.lane === a.label), 'Parallel process lanes retain their own identity through a task');
+check(actions.some(a => a.kind === 'Join' && a.basis.includes('left completed') && a.basis.includes('right completed')) &&
+    actions.some(a => a.kind === 'Return / repeat'), 'The process join cites both incoming edges and an explicit retry stays repeatable');
+parallelGraph.edges[3].sources = [];
+check(!O.processActions(parallelGraph).some(a => a.kind === 'Join'), 'Missing transition evidence cannot order branches');
+const shared = structuredClone(shop);
+const relation = { kind: 'Database', name: 'sales.orders', declarations: [ship], accesses: [
+    { role: 'Write', operation: 'INSERT', source: { ...ship, line: 21 }, key: 'order_id=42' },
+    { role: 'Read', operation: 'SELECT', source: { ...incoming, line: 22 }, key: 'order_id=42', functionId: listener.id },
+    { role: 'Read', operation: 'SELECT', source: { ...incoming, line: 23 }, key: 'order_id=17', functionId: listener.id }
+]};
+shared.anatomy.sites.behavior = { resources: [relation], triggers: [
+    { kind: 'Timer', label: 'setInterval', source: incoming, target: listener.id }
+]};
+const execution = O.systemIndex(shared);
+const read42 = execution.rows.find(e => e.access?.role === 'Read' && e.access.key.endsWith('42'));
+const storageLinks = O.systemBundles(execution, new Set(['state']), { ...read42, back: ['handler'] });
+check(read42.resource.entries.length === 3 && read42.points[0].role === 'Resource' &&
+    read42.resource.declaration.home.name === 'orders' && execution.triggers.get(listener.id)[0].mechanism === 'Timer' &&
+    storageLinks.some(b => b.emphasis && b.from === 'm:orders' && b.to === 'm:risk'), 'Reads lead from owner to reader and a timer triggers the reader independently');
+check(execution.paths.get(listener.id).actions.filter(a => a.entry).length === 2 &&
+    !execution.paths.get(listener.id).actions.some(a => a.entry?.access.role === 'Write'),
+    'The writer is not in the reader path just because they share a table');
+const stateInput = { table: 'sales.orders', namespace: 'shop', role: 'Write', committed: true,
+    version: 'v1', key: 'order_id=42', id: 'w1', end: 20 };
+const amended = { ...stateInput, version: 'v2', id: 'w2' };
+const later = { ...amended, role: 'Read', committed: false, id: 'r', origin: 'Simulated', start: 21 };
+const correlate = (fields, rows = [stateInput, amended]) => O.versionLinks([...rows, { ...later, ...fields }])[0];
+check(correlate({}).writer === amended && correlate({ version: 'v1' }).writer === stateInput &&
+    correlate({}).reason.includes('Simulated · w2 → r'), 'A committed version identifies its own source, even when another write has the same key');
+for (const fields of [{ key:'order_id=17' }, { version:'' }, { version:'unknown' }, { key:'' }, { namespace:'elsewhere' }, { table:'invoices' },
+    { start:19 }, { failed:true }, { writer:'w1' }]) {
+    check(!correlate(fields).writer, 'No version continuation for ' + JSON.stringify(fields));
+}
+check(!correlate({}, [{ ...amended, committed:false }]).writer &&
+    !correlate({}, [{ ...amended, failed:true }]).writer &&
+    correlate({}, [amended, { ...amended, id:'other' }]).reason.includes('Ambiguous'),
+    'Uncommitted, failed or ambiguous writes stay unresolved');
+const capture = (access, spanKey, version) => ({
+    spanKey, codeLineNumber: access.source.line, resolution: { status:'mapped', filePath:access.source.filePath },
+    startOffsetMs: access.role === 'Read' ? 10 : 0, endOffsetMs: access.role === 'Read' ? 12 : 4,
+    attributes: { 'db.collection.name':relation.name, 'db.namespace':'shop', 'db.operation.name':access.operation,
+        'markview.state.version':version, 'markview.state.key':access.key,
+        'markview.state.committed':String(access.role === 'Write') }
+});
+const runRows = { snapshotId:'s', spans:relation.accesses.map((op,i) => capture(op, 'span' + i, 'version')) };
+const bound = O.observedAccesses(relation, runRows, 's');
+check(bound.length === 3 && O.versionLinks(bound).filter(link => link.writer).length === 1 &&
+    O.versionLinks(bound)[0].reason.includes('span0 → span1') && O.observedAccesses(relation, runRows, 'other').length === 0,
+    'Observed provenance comes only from the active snapshot and names both operation occurrences');
+runRows.spans[1].attributes['markview.state.key'] = 'order_id=17';
+runRows.spans[2].codeLineNumber = 4242;
+check(!O.versionLinks(O.observedAccesses(relation, runRows, 's')).some(link => link.writer),
+    'Conflicting keys and unsupported lines do not supply version evidence');
 
 console.log(checks + ' code-organism web checks passed (100k LOC LOD: ' + lodMs.toFixed(2) + ' ms)');

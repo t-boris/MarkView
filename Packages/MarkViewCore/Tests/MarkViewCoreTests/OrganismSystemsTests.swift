@@ -1,3 +1,4 @@
+import CryptoKit
 import XCTest
 @testable import MarkViewCore
 
@@ -25,6 +26,123 @@ final class OrganismSystemsTests: XCTestCase {
         let enriched = OrganismAnatomyAnalyzer.enrich(model: base, files: files)
         let arranged = OrganismAnatomyLayout.layoutAnatomy(model: enriched, anatomy: try XCTUnwrap(enriched.anatomy))
         return (enriched, arranged.anatomy, arranged.layout)
+    }
+
+    private func execution() throws -> OrganismProgramModel {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../Tests/Fixtures/OrganismExecution").standardizedFileURL
+        files.removeAll()
+        for path in try FileManager.default.subpathsOfDirectory(atPath: root.path) where path.hasSuffix(".ts") {
+            files[path] = try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
+        }
+        return try build().model
+    }
+
+    func testIndependentWorkAndFulfillmentJoin() throws {
+        let model = try execution()
+        let behavior = try XCTUnwrap(model.anatomy?.sites?.behavior)
+        let entry = try XCTUnwrap(model.functions.first { $0.name == "check" })
+        let path = try XCTUnwrap(behavior.paths[entry.id])
+        XCTAssertEqual(path.map(\.kind), ["Decision", "Fork", "Task", "Task", "Wait", "Join", "Resume",
+                                       "Enqueue", "Call", "Call", "Return"])
+        let tasks = path.filter { $0.kind == "Task" }
+        XCTAssertEqual(Set(tasks.compactMap(\.lane)).count, 2)
+        XCTAssertEqual(Set(tasks.compactMap(\.target)).count, 2)
+        XCTAssertEqual(path.first { $0.kind == "Join" }?.source.line, 4)
+        XCTAssertNotNil(path.first { $0.kind == "Join" }?.basis)
+        XCTAssertEqual(path.first { $0.kind == "Resume" }?.source.line, 5)
+        XCTAssertEqual(path.first { $0.label == "reject" }?.condition, "Otherwise")
+        XCTAssertEqual(path.first { $0.kind == "Enqueue" }?.target, model.functions.first { $0.name == "notify" }?.id)
+    }
+
+    func testSharedTableAndLocalBindings() throws {
+        let model = try execution()
+        let behavior = try XCTUnwrap(model.anatomy?.sites?.behavior)
+        let table = try XCTUnwrap(behavior.resources.first { $0.name == "sales.orders" })
+        XCTAssertEqual(table.declarations.map(\.line), [2])
+        XCTAssertEqual(table.accesses.map(\.operation), ["INSERT", "UPDATE", "SELECT", "SELECT"])
+        XCTAssertEqual(table.accesses.compactMap(\.key), ["order_id=42", "order_id=42", "order_id=17", "order_id=42"])
+        XCTAssertEqual(table.accesses.first?.transaction?.map(\.source.line), [5, 7])
+        XCTAssertNil(table.accesses.last?.transaction)
+        let timer = try XCTUnwrap(behavior.triggers.first { $0.kind == "Timer" })
+        XCTAssertEqual(timer.target, table.accesses.last?.functionId)
+        XCTAssertEqual(timer.source.line, 3)
+        let file = try XCTUnwrap(behavior.resources.first { $0.kind == "File" })
+        XCTAssertEqual(file.accesses.map(\.role), ["Subscribe", "Read", "Write"])
+        XCTAssertEqual(file.accesses.first?.handler, file.accesses[1].functionId)
+        let cache = try XCTUnwrap(behavior.resources.first { $0.kind == "Cache" })
+        XCTAssertEqual(cache.accesses.map(\.role), ["Write", "Read"])
+        XCTAssertEqual(cache.declarations.first?.line, 1)
+    }
+
+    func testMapAndRepeatableCallsWithoutInventingJoin() throws {
+        files["services/risk/ledger/read.go"] = """
+        package ledger
+        func Get(id string) int64 {
+            return exposure[id]
+        }
+        func Retry(id string) {
+            for active {
+                go Record(id)
+                Retry(id)
+            }
+        }
+        """
+        let model = try build().model
+        let behavior = try XCTUnwrap(model.anatomy?.sites?.behavior)
+        let memory = try XCTUnwrap(behavior.resources.first { $0.name == "exposure" })
+        XCTAssertEqual(memory.kind, "Memory")
+        XCTAssertEqual(memory.accesses.map(\.role), ["Write", "Read"])
+        XCTAssertEqual(memory.accesses.first?.source.line, 6)
+        let retry = try XCTUnwrap(model.functions.first { $0.name == "Retry" })
+        let actions = try XCTUnwrap(behavior.paths[retry.id])
+        XCTAssertEqual(actions.map(\.kind), ["Repeat", "Enqueue", "Call"])
+        XCTAssertEqual(actions.last?.target, retry.id)
+        XCTAssertFalse(behavior.resources.contains { $0.kind == "Database" })
+    }
+
+    func testProcessEdgesNeedMatchingSnapshotIncludingEdgeOnlySources() throws {
+        let model = try execution()
+        var sites = try XCTUnwrap(model.anatomy?.sites)
+        let source = ProcessGraph.Source(path: "services/worker/tasks.ts", line: 4, endLine: 4)
+        let other = ProcessGraph.Source(path: "services/worker/read.ts", line: 3, endLine: 3)
+        let graph = ProcessGraph(title: "Check", question: "What waits?", takeaway: "Both",
+            nodes: [.init(id: "a", kind: .fork, title: "Start", explanation: "Start", input: "", output: "", sources: [source]),
+                    .init(id: "b", kind: .join, title: "Wait", explanation: "Wait", input: "", output: "", sources: [source])],
+            edges: [.init(id: "one", from: "a", to: "b", kind: .parallel, label: "First", sources: [other])])
+        var scenario = ProcessScenario(graph: graph, signatures: [:], sourceHashes: files.mapValues {
+            SHA256.hash(data: Data($0.utf8)).map { String(format: "%02x", $0) }.joined()
+        })
+        sites.bindProcesses([scenario])
+        XCTAssertEqual(sites.processes, [graph])
+        scenario.sourceHashes[other.path] = "stale"
+        sites.bindProcesses([scenario])
+        XCTAssertEqual(sites.processes, [])
+        scenario.sourceHashes[other.path] = nil
+        sites.bindProcesses([scenario])
+        XCTAssertEqual(sites.processes, [])
+    }
+
+    func testStorageDoesNotJoinUnrelatedClientsOrShadowedBindings() throws {
+        files = ["client.ts": """
+            const recent = new LRUCache()
+            const report = "totals.txt"
+            function inspect(recent: any) {
+                const report = otherPath()
+                fs.readFileSync(report)
+                recent.get(10)
+                // shop.exec("DELETE FROM sales.orders WHERE order_id = 10")
+                shop.exec("INSERT INTO sales.orders (order_id, total) VALUES (10, 1), (11, 2)")
+                other.query("SELECT total FROM sales.orders WHERE order_id = 10")
+                shop.query("SELECT total FROM sales.orders WHERE total = 10")
+            }
+            """]
+        let resources = try XCTUnwrap(build().anatomy.sites?.behavior?.resources)
+        XCTAssertEqual(resources.count, 2)
+        let shop = try XCTUnwrap(resources.first { $0.client == "shop" })
+        XCTAssertEqual(shop.accesses.map(\.operation), ["INSERT", "SELECT"])
+        XCTAssertTrue(shop.accesses.compactMap(\.key).isEmpty)
+        XCTAssertEqual(resources.first { $0.client == "other" }?.accesses.first?.key, "order_id=10")
     }
 
     private func shop() throws -> OrganismProgramModel {

@@ -111,6 +111,14 @@ final class CodeOrganismStore {
     /// The editor applies the folder filter to one repository model. Retain its scoped
     /// layout and presentation, while allowing each count to disclose the full denominator.
     var editorState: State {
+        var payload = scopedEditorState
+        if let scenarios = host?.snapshot?.processGraphs, !scenarios.isEmpty {
+            payload.model?.anatomy?.sites?.bindProcesses(scenarios)
+        }
+        return payload
+    }
+
+    private var scopedEditorState: State {
         guard state.folderScope != nil, var repository = activeArtifact?.model,
               repository.snapshotId == state.currentSnapshotId else { return state }
         if let scoped = state.model?.anatomy {
@@ -1118,7 +1126,7 @@ final class CodeOrganismStore {
     private nonisolated static func preparedSnapshot(
         _ artifact: OrganismSnapshotArtifact, in repo: URL, recordedRules: OrganismBoundaryRules? = nil
     ) throws -> OrganismSnapshotArtifact {
-        let texts = artifact.model.anatomy == nil
+        let texts = artifact.model.anatomy?.sites?.behavior == nil
             ? (try? OrganismContentSearch.loadTexts(for: artifact.model, repoRoot: repo)) ?? [:] : [:]
         let analyzed = ensureAnatomy(on: artifact, files: texts)
         let rules = try recordedRules ?? OrganismBoundaryStore.load(OrganismBoundaryRules.key(for: analyzed.model), in: repo)
@@ -1129,8 +1137,17 @@ final class CodeOrganismStore {
         on artifact: OrganismSnapshotArtifact,
         files: [String: String] = [:]
     ) -> OrganismSnapshotArtifact {
-        guard artifact.model.anatomy == nil else { return artifact }
         var copy = artifact
+        if artifact.model.anatomy != nil {
+            // Upgrade an older saved analysis only from the bound source snapshot.
+            // Preserve its anatomy, ownership and layout.
+            if artifact.model.anatomy?.sites?.behavior == nil, !files.isEmpty {
+                let updated = OrganismAnatomyAnalyzer.enrich(model: artifact.model, files: files)
+                copy.model.functions = updated.functions
+                copy.model.anatomy?.sites = updated.anatomy?.sites
+            }
+            return copy
+        }
         var enriched = OrganismAnatomyAnalyzer.enrich(model: copy.model, files: files)
         if var anatomy = enriched.anatomy {
             let positions = copy.layout.modulePositions

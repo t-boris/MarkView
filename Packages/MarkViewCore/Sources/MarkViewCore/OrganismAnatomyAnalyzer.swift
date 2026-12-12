@@ -462,7 +462,8 @@ public enum OrganismAnatomyAnalyzer {
             organGroups: organGroups,
             messageBuses: messaging.buses.isEmpty ? nil : messaging.buses
         )
-        enrichedModel.anatomy?.sites = OrganismSystemSites.scan(model: model, files: normalizedFiles)
+        let sites = OrganismSystemSites.scan(model: enrichedModel, files: normalizedFiles, calls: code)
+        enrichedModel.anatomy?.sites = sites
         return enrichedModel
     }
 

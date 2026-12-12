@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Snapshot-local facts. Membership and the distinction between local and shared are
@@ -38,7 +39,25 @@ public struct OrganismSystemSites: Codable, Equatable, Sendable {
     public var declarations: [Declaration] = []
     public var returns: [String: [OrganismSourceLocation]] = [:]
 
-    private struct Document {
+    public var behavior: OrganismBehavior?
+    private var sourceDigests: [String: String]?
+    public private(set) var processes: [ProcessGraph]?
+
+    /// Attach only for presentation. Saved workflows can change independently of a cached
+    /// revision. Every cited file, including edge-only evidence, must match that revision.
+    public mutating func bindProcesses(_ scenarios: [ProcessScenario]) {
+        guard let sourceDigests else { return }
+        processes = scenarios.compactMap { scenario in
+            let sources = scenario.graph.sources
+            guard !sources.isEmpty, sources.allSatisfy({ source in
+                guard let expected = scenario.sourceHashes[source.path] else { return false }
+                return source.isProjectRelative && expected == sourceDigests[source.path]
+            }) else { return nil }
+            return scenario.graph
+        }
+    }
+
+    struct Document {
         let file: OrganismFile
         let code: [String]
         let lines: [String]
@@ -50,7 +69,7 @@ public struct OrganismSystemSites: Codable, Equatable, Sendable {
         }
     }
 
-    static func scan(model: OrganismProgramModel, files: [String: String]) -> Self {
+    static func scan(model: OrganismProgramModel, files: [String: String], calls: OrganismMessageCodeIndex) -> Self {
         let functions = Dictionary(grouping: model.functions, by: \.fileId)
         let edges = Dictionary(grouping: model.fileDependencies, by: \.sourceFileId)
         var result = Self()
@@ -66,6 +85,10 @@ public struct OrganismSystemSites: Codable, Equatable, Sendable {
             result.read(document)
             documents.append(document)
         }
+        result.sourceDigests = files.mapValues { text in
+            SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+        }
+        result.behavior = OrganismBehavior.scan(documents, calls: calls)
         let names = Dictionary(grouping: result.declarations.indices, by: { result.declarations[$0].name })
         let modules = Dictionary(uniqueKeysWithValues: model.files.map { ($0.filePath, $0.moduleId) })
         for doc in documents {

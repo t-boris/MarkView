@@ -85,7 +85,7 @@ final class OrganismMessageCodeIndex {
         return matches.count == 1 ? matches.first : nil
     }
 
-    private func candidates(_ name: String, fileId: String, home: String) -> [OrganismFunction] {
+    func candidates(_ name: String, fileId: String, home: String) -> [OrganismFunction] {
         let parts = name.split(separator: ".").map(String.init)
         guard let last = parts.last, parts.count <= 2,
               let id = module(parts.count == 2 ? parts.first : nil, in: fileId, home: home) else { return [] }

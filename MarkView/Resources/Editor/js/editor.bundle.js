@@ -16804,6 +16804,201 @@ window.MVPanels = {
 ;
 (function(O) {
   "use strict";
+  const location = (s) => ({ filePath: s.path, line: s.line, endLine: s.endLine });
+  function processActions(graph) {
+    const nodes = new Map(graph.nodes.map((n) => [n.id, n]));
+    const incoming = new Map(graph.nodes.map((n) => [n.id, []]));
+    const outgoing = new Map(graph.nodes.map((n) => [n.id, []]));
+    for (const edge of graph.edges) {
+      if (!nodes.has(edge.from) || !nodes.has(edge.to)) continue;
+      outgoing.get(edge.from).push(edge);
+      if (edge.kind !== "return") incoming.get(edge.to).push(edge);
+    }
+    const pending = new Map(graph.nodes.map((n) => [n.id, incoming.get(n.id).length]));
+    const ready = graph.nodes.filter((n) => !pending.get(n.id));
+    const lanes = /* @__PURE__ */ new Map(), actions = [];
+    for (const node of ready) {
+      const before = incoming.get(node.id);
+      const join = node.kind === "join" && before.length > 1 && node.sources.length && before.every((e) => e.sources.length && e.label);
+      const lane = before.length === 1 ? lanes.get(before[0].id) : null;
+      const source = node.sources[0] && location(node.sources[0]);
+      const kind = node.kind === "join" ? join ? "Join" : "Order unknown" : node.kind;
+      actions.push({
+        kind,
+        label: node.title,
+        source,
+        lane,
+        basis: join ? "ProcessGraph \xB7 " + before.map((e) => nodes.get(e.from).title + " \u2192 " + e.label).join(" \xB7 ") + " \xB7 " + node.explanation : node.explanation,
+        evidence: node.sources.slice(1).map(location)
+      });
+      for (const edge of outgoing.get(node.id)) {
+        const target = nodes.get(edge.to);
+        const nextLane = edge.kind === "parallel" ? edge.id : lane;
+        lanes.set(edge.id, nextLane);
+        actions.push({
+          kind: edge.kind === "return" ? "Return / repeat" : edge.kind,
+          label: node.title + " \u2192 " + target.title,
+          lane: nextLane,
+          source: edge.sources[0] && location(edge.sources[0]),
+          basis: edge.label,
+          evidence: edge.sources.slice(1).map(location)
+        });
+        if (edge.kind === "return") continue;
+        pending.set(edge.to, pending.get(edge.to) - 1);
+        if (!pending.get(edge.to)) ready.push(target);
+      }
+    }
+    return actions;
+  }
+  function indexBehavior(model, idx, sites, files, add, point, enclosing) {
+    const behavior = sites.behavior || {};
+    const paths = /* @__PURE__ */ new Map(), accesses = /* @__PURE__ */ new Map(), triggers = /* @__PURE__ */ new Map();
+    const byFunction = /* @__PURE__ */ new Map();
+    const at = (loc) => loc && files.has(loc.filePath);
+    function attach(map, id, value) {
+      if (!id) return;
+      if (!map.has(id)) map.set(id, []);
+      map.get(id).push(value);
+    }
+    for (const graph of sites.processes || []) {
+      const actions = processActions(graph);
+      const points = actions.filter((a) => at(a.source)).map((a) => point(a.kind, a.source, a.label));
+      if (!points.length) continue;
+      add("control", "ProcessGraph", graph.title, points, {
+        actions,
+        reason: "Saved process \xB7 matched source hashes. Edge labels provide the order."
+      });
+    }
+    for (const trigger of behavior.triggers || []) {
+      const target = idx.functionsById.get(trigger.target);
+      if (!at(trigger.source)) continue;
+      const points = [point("Registration", trigger.source, trigger.label)];
+      if (target) points.push(point("Handler", target.sourceLocation, target.name));
+      const entry = add(
+        "control",
+        trigger.kind,
+        trigger.label,
+        points,
+        { handlerId: target?.id, gap: target ? "" : "Handler unresolved" }
+      );
+      attach(triggers, target?.id, entry);
+    }
+    for (const raw of behavior.resources || []) {
+      const members = raw.accesses.filter((a) => at(a.source));
+      if (!members.length) continue;
+      const known = raw.declarations.length === 1 && at(raw.declarations[0]);
+      const declaration = known ? point("Resource", raw.declarations[0], raw.name) : null;
+      const resource = { ...raw, accesses: members, declaration, entries: [] };
+      for (const access of members) {
+        const action = point(access.role, access.source, access.operation + (access.key ? " \xB7 " + access.key : ""));
+        const points = access.role === "Write" ? [action, declaration] : [declaration, action];
+        const entry = add("state", raw.kind, raw.name, points, {
+          access,
+          resource,
+          gap: known ? "" : raw.declarations.length > 1 ? "Owner ambiguous" : "Owner unknown in scope"
+        });
+        resource.entries.push(entry);
+        attach(accesses, access.functionId, entry);
+      }
+    }
+    for (const fn of model.functions) {
+      const actions = [...behavior.paths?.[fn.id] || []];
+      for (const call of fn.directCalls || []) {
+        if (!call.functionId || actions.some((a) => a.kind === "Call" && a.source.line === call.source.line)) continue;
+        actions.push({ kind: "Call", source: call.source, target: call.functionId, label: call.expression });
+      }
+      for (const entry of accesses.get(fn.id) || []) {
+        const { access } = entry;
+        actions.push({ kind: access.role, label: access.operation, source: access.source, entry });
+      }
+      if (actions.length) byFunction.set(fn.id, actions);
+    }
+    for (const port of sites.ports || []) {
+      if (port.direction !== "outbound" || !at(port.source)) continue;
+      const fn = enclosing(port.source);
+      attach(byFunction, fn?.id, {
+        kind: port.mechanism === "Queue" ? "Enqueue" : "Send",
+        source: port.source,
+        label: port.operation + " \xB7 " + (port.destination || "Unknown destination")
+      });
+    }
+    for (const fn of model.functions) {
+      const actions = byFunction.get(fn.id) || [];
+      if (!at(fn.sourceLocation) || !(actions.length || fn.isPublicInterface || fn.isEntryPoint || triggers.has(fn.id))) continue;
+      actions.sort((a, b) => a.source.line - b.source.line);
+      const label = fn.qualifiedName || fn.name;
+      const points = [point("Entry", fn.sourceLocation, label), ...actions.map((a) => point(a.kind, a.source, a.label))];
+      const path = add(
+        "control",
+        fn.isPublicInterface ? "Public method" : "Function",
+        label,
+        points,
+        { fn, actions, gap: actions.length ? "" : "No further supported operation" }
+      );
+      paths.set(fn.id, path);
+    }
+    return { paths, accesses, triggers };
+  }
+  function knownToken(value) {
+    return typeof value === "string" && !!value.trim() && !/^(?:unknown|unresolved|null|undefined|\?)$/i.test(value.trim());
+  }
+  function versionLinks(occurrences) {
+    const writers = /* @__PURE__ */ new Map();
+    for (const op of occurrences) {
+      if (op.role !== "Write" || !op.key) continue;
+      const id = JSON.stringify([op.namespace, op.table, op.key]);
+      if (!writers.has(id)) writers.set(id, []);
+      writers.get(id).push(op);
+    }
+    return occurrences.filter((op) => op.role === "Read").map((read) => {
+      const group = writers.get(JSON.stringify([read.namespace, read.table, read.key])) || [];
+      const missing = (reason) => ({ read, reason, candidates: group.length });
+      if (![read.namespace, read.key, read.table].every(knownToken) || read.failed) return missing("Read or resource unconfirmed");
+      if (!group.length) return missing("No write for this row");
+      if (!knownToken(read.version)) return missing("Version unknown");
+      const matches = group.filter((op) => !op.failed && op.committed && op.version === read.version);
+      if (matches.length > 1) return missing("Ambiguous committed version");
+      if (!matches.length) return missing("No matching committed version");
+      const writer = matches[0];
+      if (read.writer && read.writer !== writer.id) return missing("Conflicting writer identifier");
+      if (writer.end > read.start || read.span && (!Number.isFinite(writer.end) || !Number.isFinite(read.start))) return missing("Commit order unconfirmed");
+      return { read, writer, candidates: group.length, reason: read.origin + " \xB7 " + writer.id + " \u2192 " + read.id + " \xB7 " + read.namespace + " \xB7 " + read.table + " \xB7 " + read.key + " \xB7 committed version " + read.version };
+    });
+  }
+  function observedAccesses(resource, recording, snapshot) {
+    if (!recording || recording.snapshotId !== snapshot) return [];
+    const result = [];
+    for (const span of recording.spans || []) {
+      const a = span.attributes || {}, res = span.resolution || {};
+      if (a["db.collection.name"] !== resource.name || res.status !== "mapped") continue;
+      const matches = resource.accesses.filter((op) => op.source.filePath === res.filePath && op.source.line === span.codeLineNumber && (!res.functionId || res.functionId === op.functionId) && op.operation === a["db.operation.name"]?.toUpperCase());
+      if (matches.length !== 1) continue;
+      const access = matches[0], key = a["markview.state.key"];
+      const conflict = access.key && key !== access.key || access.transaction?.some((s) => s.role === "ROLLBACK");
+      result.push({
+        id: span.spanKey,
+        span,
+        origin: "Observed \xB7 span attributes",
+        access,
+        role: access.role,
+        namespace: a["db.namespace"],
+        table: resource.name,
+        key,
+        version: a["markview.state.version"],
+        committed: a["markview.state.committed"] === "true",
+        writer: a["markview.state.writer"],
+        failed: conflict || span.statusCode === "error" || span.events?.some((e) => e.name === "exception"),
+        start: span.startOffsetMs,
+        end: span.endOffsetMs
+      });
+    }
+    return result;
+  }
+  Object.assign(O, { indexBehavior, processActions, versionLinks, observedAccesses });
+})(window["MVOrganism"]);
+;
+(function(O) {
+  "use strict";
   function unique(items, key = (item) => item.id) {
     return Array.from(new Map(items.map((item) => [key(item), item])).values());
   }
@@ -17093,7 +17288,11 @@ window.MVPanels = {
     const systems = systemIndex(model, idx);
     for (const moduleId of group.moduleIds) {
       for (const { entry, point } of systems.byModule.get(moduleId) || []) {
-        if (entry.bus || entry.caller || entry.layer === "state" || entry.layer === "protection") continue;
+        if (entry.bus || entry.caller || entry.layer === "protection" || entry.fn || entry.layer === "state" && (!entry.access || entry.mechanism === "Memory" && point.role !== "Read")) continue;
+        if (entry.access && point.role === "Resource") {
+          role(at(point.source), "Owned state", entry.label, point.source, [fact(entry.mechanism, point.source)]);
+          continue;
+        }
         const direction = point.role === "Sender" ? "outbound" : ["Registration", "Handler"].includes(point.role) ? "inbound" : "";
         role(
           at(point.source),
@@ -17565,7 +17764,7 @@ window.MVPanels = {
     function add(layer, mechanism, label, points, options = {}) {
       const active = points.filter((p) => p?.moduleId && p.source?.filePath && files.has(p.source.filePath));
       if (!active.length) return null;
-      const id = JSON.stringify([layer, mechanism, label, ...active.slice(0, 2).map((p) => siteKey(p.source))]);
+      const id = JSON.stringify([layer, mechanism, label, options.access?.operation, ...active.slice(0, 2).map((p) => siteKey(p.source))]);
       if (byId.has(id)) return byId.get(id);
       const entry = { id, layer, mechanism, label, points: active, ...options };
       rows.push(entry);
@@ -17578,7 +17777,7 @@ window.MVPanels = {
     }
     const uses = /* @__PURE__ */ new Map();
     for (const fn of model.functions) {
-      for (const mutation of fn.mutations || []) {
+      for (const mutation of sites.behavior ? [] : fn.mutations || []) {
         add("state", "Memory", mutation.name, [
           point("Write", mutation.source, mutation.expression),
           point("Resource", mutation.declaration, mutation.name)
@@ -17597,6 +17796,7 @@ window.MVPanels = {
         }
         const returns = sites.returns?.[target?.id] || [];
         const extra = {
+          handlerId: target?.id,
           gap: !target ? "Ambiguous callee" : !returns.length ? "Return site unknown" : "",
           returns,
           caller: fn
@@ -17625,6 +17825,7 @@ window.MVPanels = {
     const requests = /* @__PURE__ */ new Map();
     const portKey = (p) => JSON.stringify([p.mechanism, p.destination, p.mechanism === "HTTP" ? p.operation : ""]);
     const enclosing = (loc) => (idx.functionsByFile.get(files.get(loc.filePath)?.id) || []).find((f) => f.sourceLocation?.line <= loc.line && loc.line <= (f.sourceLocation.endLine || f.sourceLocation.line));
+    const execution = O.indexBehavior(model, idx, sites, files, add, point, enclosing);
     for (const fn of model.functions) push(handlers, fn.moduleId + ":" + fn.name, fn);
     for (const port of ports) {
       if (port.direction === "response") push(responses, enclosing(port.source)?.id, port);
@@ -17664,7 +17865,14 @@ window.MVPanels = {
         "Registration",
         receive.handler || title,
         points.slice(send ? 1 : 0),
-        { gap: handler || receive.inlineHandler ? "" : "Handler unresolved" }
+        { handlerId: handler?.id, trigger: title, gap: handler || receive.inlineHandler ? "" : "Handler unresolved" }
+      );
+      if (kind === "Queue" && send) add(
+        "control",
+        "Enqueue",
+        title,
+        points,
+        { handlerId: handler?.id, gap, reason: "Deferred work \xB7 queue match only. Execution requires delivery." }
       );
       for (const type of new Set([send?.inputType, receive?.request, receive?.response].filter(Boolean))) {
         push(wires, type, { entry, send, receive, sourceFn });
@@ -17723,7 +17931,7 @@ window.MVPanels = {
           "Callback",
           site.code?.callback || subject.subject,
           points,
-          { gap: handler ? "" : "Handler unknown" }
+          { handlerId: handler?.id, trigger: subject.subject, gap: handler ? "" : "Handler unknown" }
         );
         if (!registered.has(site)) add(
           "transport",
@@ -17797,22 +18005,22 @@ window.MVPanels = {
         gaps: entries.filter((e) => e.gap)
       };
     });
-    const result = { rows, bySite, byModule, byId, views, locals };
+    const result = { rows, bySite, byModule, byId, views, locals, ...execution };
     indexes.set(model, result);
     return result;
   }
   function systemBundles(index, layers, selected, visible) {
     const bundles = /* @__PURE__ */ new Map();
     const route = selected?.route || selected?.routes?.[0] || selected;
-    const paired = /* @__PURE__ */ new Set([route, route?.contract, ...route?.joints || []]);
+    const paired = new Set([route, route?.contract, ...route?.joints || []].map((item) => item?.id));
     for (const row of index.rows) {
       if (!layers.has(row.layer)) continue;
       const joint = row.layer === "contracts" || row.layer === "foundation";
       const crossing = (row.routes?.includes(route) ? route : row.routes?.[0]) || row.route;
       const points = crossing?.points || row.points;
       const head = points[0];
-      const inbound = !crossing && (row.receive && !row.send || row.site && !row.sender || head.role === "inbound");
-      const ends = joint && !crossing && points.length > 1 ? unique(points.slice(1), (p) => p.home?.id) : [inbound ? null : points[1]];
+      const inbound = !crossing && (row.access && points.length === 1 && row.access.role !== "Write" || row.receive && !row.send || row.site && !row.sender || head.role === "inbound");
+      const ends = row.actions ? [head] : joint && !crossing && points.length > 1 ? unique(points.slice(1), (p) => p.home?.id) : [inbound ? null : points[1]];
       for (const end of ends) {
         let a = head, b = end;
         if (inbound) [a, b] = [end, head];
@@ -17820,14 +18028,14 @@ window.MVPanels = {
         if (!shown(a) && !shown(b)) continue;
         const from = shown(a) ? a.moduleId : null, to = shown(b) ? b.moduleId : null;
         const hidden = !from ? a?.home?.name : !to ? b?.home?.name : "";
-        const emphasis = paired.has(row);
+        const emphasis = paired.has(row.id);
         const key = JSON.stringify([
           row.layer,
           a?.home?.id,
           b?.home?.id,
           emphasis ? row.id : row.mechanism,
           hidden,
-          row.layer === "protection" || row.layer === "state" ? siteKey(head.source) : null
+          row.access ? [row.access.role, row.label] : row.layer === "protection" || row.layer === "state" ? siteKey(head.source) : null
         ]);
         if (!bundles.has(key)) bundles.set(key, {
           id: key,
@@ -18398,7 +18606,7 @@ window.MVPanels = {
         label.dataset.systemMarker = row.layer;
         label.dataset.mechanism = row.mechanism;
         const direction = ["contracts", "foundation"].includes(row.layer) ? " \u2014 " : " \u2192 ";
-        const name = entries.length > 1 ? entries.length + " \xD7 " + row.mechanism : row.layer === "transport" ? row.mechanism + " \xB7 " + row.label : row.layer === "state" ? row.points[0].role + " \xB7 " + row.label : row.label;
+        const name = row.access ? (entries.length > 1 ? entries.length + " \xD7 " : "") + (row.access.role === "Write" ? "Write \u2192 " + row.label : row.label + " \u2192 " + row.access.role) : entries.length > 1 ? entries.length + " \xD7 " + row.mechanism : row.layer === "transport" ? row.mechanism + " \xB7 " + row.label : row.layer === "state" ? row.points[0].role + " \xB7 " + row.label : row.label;
         const continuation = hidden ? (bundle.from ? " \xB7 to " : " \xB7 from ") + hidden : (!bundle.from || !bundle.to) && !["protection", "state"].includes(bundle.layer) ? " \xB7 " + (!bundle.from ? start : end) : "";
         label.textContent = icons[row.layer] + " " + name + continuation;
         label.title = start + direction + end + " \xB7 " + name + continuation;
@@ -26012,11 +26220,11 @@ window.MVPanels = {
   function siteRow(entry, focus = null) {
     const points = entry.points.slice(0, 2);
     const joins = ["contracts", "foundation"].includes(entry.layer) ? " \u2014 " : " \u2192 ";
-    const description = points.map((p) => p.role + " \xB7 " + p.home?.name + " \xB7 " + p.source.line).join(joins);
+    const description = entry.actions ? points[0].home?.name + " \xB7 " + points[0].source.filePath : points.map((p) => p.role + " \xB7 " + p.home?.name + " \xB7 " + p.source.line).join(joins);
     const row = hitRow(
       entry.label,
       entry.mechanism,
-      (focus ? layerNames[entry.layer] + " \xB7 " + focus.role + " \xB7 " : "") + description + (entry.gap ? " \xB7 " + entry.gap : ""),
+      (focus ? layerNames[entry.layer] + " \xB7 " + focus.role + " \xB7 " : "") + (entry.trigger ? entry.trigger + " \xB7 " : "") + description + (entry.gap ? " \xB7 " + entry.gap : ""),
       "",
       () => showSite(entry)
     );
@@ -26066,6 +26274,10 @@ window.MVPanels = {
       summary.append(spine);
     }
     inspectorBody.append(summary);
+    if (view.id === "control") {
+      controlLegend();
+      renderOccurrences(currentState()?.activeRecording);
+    }
     const section = mkSection("Participating organs", view.groups.length, true);
     for (const group of view.groups) section.body.append(hitRow(
       group.name,
@@ -26102,10 +26314,250 @@ window.MVPanels = {
     }
     inspectorBody.append(section.details);
   }
+  function controlLegend() {
+    const legend = mkEl("div", "organism-flow-block");
+    legend.append(
+      factRow("\u2192 Direct call", "A call site leads to a function. A return leads back to its caller."),
+      factRow("\u21E2 Deferred work", "Registration or enqueue enables later execution. Separate lanes imply no order."),
+      factRow("\u21B3 Causal parent", "A recorded parent span identifies the parent of this occurrence.")
+    );
+    inspectorBody.append(legend);
+  }
+  function followOperation(entry, title) {
+    const button = mkButton(title, () => {
+      const previous = selection?.kind === "systemSite" ? selection.item : null;
+      const back = [...previous?.back || [], previous?.id].filter(Boolean).slice(-24);
+      showSite({ ...entry, back });
+    });
+    button.dataset.followOperation = entry.label;
+    return button;
+  }
+  function renderOccurrences(recording, fn = null) {
+    if (!recording || recording.snapshotId !== currentSnapshotId()) return;
+    const spans = recording.spans.filter((s) => !fn || s.resolution?.functionId === fn.id);
+    if (!spans.length) return;
+    const section = mkSection("Recorded occurrences \xB7 " + recording.name, spans.length, true);
+    section.body.append(mkEl("p", "arch-muted", "Each span is a separate occurrence. Siblings have no implied order."));
+    let cursor = 0;
+    function page() {
+      const limit = Math.min(spans.length, cursor + 40);
+      while (cursor < limit) {
+        const span = spans[cursor++];
+        const parent = span.parentSpanId ? span.traceId + ":" + span.parentSpanId : "unknown";
+        const row = hitRow(span.name, span.isRetryAttempt ? "Retry " + (span.attemptNumber || "") : span.isWaitingInterval ? "Wait" : "Span", span.spanKey + " \xB7 \u21B3 Parent " + parent, "", () => {
+          pausePlayback();
+          seekTo(span.startOffsetMs);
+          inspectMember(null, "span", { ...span, id: span.spanKey });
+        });
+        row.dataset.occurrence = span.spanKey;
+        row.classList.add("organism-flow-lane");
+        section.body.append(row);
+      }
+      if (cursor < spans.length) {
+        const button = mkButton("More occurrences", () => {
+          button.remove();
+          page();
+        });
+        section.body.append(button);
+      }
+    }
+    page();
+    inspectorBody.append(section.details);
+  }
+  function renderControl(entry, snapId) {
+    const index = participation();
+    const section = mkSection("Control path", "Source", true);
+    const body = section.body;
+    body.classList.add("organism-flow-block");
+    const handler = visibleIdx.functionsById.get(entry.handlerId);
+    const isCall = entry.mechanism === "Dispatch";
+    if (entry.trigger) body.append(factRow("Trigger", entry.trigger));
+    if (handler) {
+      const kind = isCall ? "Call" : entry.mechanism === "Enqueue" ? "Possible worker" : "Possible invocation";
+      const link = index.paths.get(handler.id);
+      if (link) body.append(followOperation(link, kind + " \u2192 " + handler.name));
+      else body.append(factButton(M.fact(kind + " \xB7 " + handler.name, handler.sourceLocation), snapId));
+      if (isCall && entry.returns?.length) body.append(factRow("Returns to", entry.caller.name));
+    }
+    if (entry.fn) {
+      body.append(factButton(M.symbol(entry.fn), snapId));
+      const group = organOfModule(entry.fn.moduleId);
+      const cell = group && M.atlasAnatomy(visibleModel, visibleIdx, group).cells.find((c) => c.functions.some((f) => f.id === entry.fn.id));
+      if (cell) body.append(
+        mkButton("Inside cell \xB7 " + cell.name, () => inspectMember(group.id, "atlasCell", cell)),
+        mkButton("Organ \xB7 " + group.name, () => selectOrgan(group.id))
+      );
+      for (const trigger of index.triggers.get(entry.fn.id) || []) body.append(siteRow(trigger));
+    }
+    const lanes = /* @__PURE__ */ new Map();
+    let grid;
+    for (const action of entry.actions || []) {
+      const { source, kind, target, condition, basis, lane } = action;
+      const block = mkEl("div", "organism-flow-block");
+      block.dataset.controlAction = kind;
+      if (lane && !lanes.has(lane)) {
+        if (!grid) {
+          grid = mkEl("div", "organism-flow-lanes");
+          body.append(grid);
+        }
+        const column = mkEl("div", "organism-flow-lane");
+        column.dataset.controlLane = lane;
+        column.append(mkEl("strong", "", "Lane " + lane));
+        grid.append(column);
+        lanes.set(lane, column);
+      }
+      if (!lane) grid = null;
+      (lanes.get(lane) || body).append(block);
+      if (condition) block.append(mkEl("span", "arch-muted", condition));
+      const label = kind + " \xB7 " + action.label;
+      if (source) block.append(factButton(M.fact(
+        label,
+        source,
+        "line",
+        entry.mechanism === "ProcessGraph" ? "ProcessGraph" : "Source code"
+      ), snapId));
+      else block.append(mkEl("strong", "", label + " \xB7 external"));
+      for (const cite of action.evidence || []) block.append(factButton(M.fact("ProcessGraph \xB7 " + kind, cite), snapId));
+      if (basis) block.append(mkEl("span", "arch-muted", basis));
+      if (action.entry) block.append(followOperation(action.entry, "\u25A3 " + action.entry.label + " \xB7 " + kind));
+      const fn = visibleIdx.functionsById.get(target);
+      if (fn) {
+        const verb = fn.id === entry.fn?.id ? "\u21BB Repeat" : kind === "Call" ? "\u2192 Enter" : "\u21E2 Execute";
+        const path = index.paths.get(fn.id);
+        if (path) block.append(followOperation(path, verb + " \xB7 " + fn.name));
+        else block.append(factButton(M.fact(verb + " \xB7 " + fn.name, fn.sourceLocation, "function"), snapId));
+        if (kind === "Call") {
+          for (const loc of visibleModel.anatomy.sites.returns[fn.id] || []) {
+            block.append(factButton(M.fact("\u21A9 Return to " + entry.fn.name, loc), snapId));
+          }
+        }
+      } else if (kind === "Enqueue" || kind === "Send") {
+        const peers = index.bySite.get(M.siteKey(source)) || [];
+        const routes = peers.filter((p) => p.entry.layer === "transport");
+        for (const p of routes) block.append(siteRow(p.entry));
+        if (!routes.length) block.append(mkEl("span", "arch-muted", "Execution target unknown"));
+      } else if (kind === "Task" || kind === "Call") block.append(mkEl("span", "arch-muted", "Implementation unknown"));
+    }
+    if (body.childElementCount) inspectorBody.append(section.details);
+    if (entry.fn) renderOccurrences(currentState()?.activeRecording, entry.fn);
+  }
+  function renderStateResource(entry, snapId) {
+    const { resource } = entry;
+    const section = mkSection(resource.name, resource.kind === "Memory" ? "Process memory" : resource.kind, true);
+    const body = section.body;
+    body.classList.add("organism-flow-block");
+    if (resource.client) body.append(factRow("SQL client", resource.client));
+    const owner = resource.declaration;
+    if (owner) body.append(factButton(M.fact("Owner \xB7 " + owner.home?.name + " \xB7 " + resource.name, owner.source), snapId));
+    else body.append(mkEl("p", "arch-muted", entry.gap));
+    const index = participation();
+    for (const member of resource.entries) {
+      const { access } = member;
+      const op = member.points.find((p) => p.role === access.role);
+      const fn = visibleIdx.functionsById.get(access.functionId);
+      const actor = op.home?.name + (fn ? " \xB7 " + fn.name : "");
+      const line = mkEl("div", "organism-flow-block organism-flow-lane");
+      line.dataset.access = access.role;
+      const direction = access.role === "Write" ? actor + " \u2192 " + resource.name : resource.name + " \u2192 " + actor;
+      line.append(mkEl("strong", "", direction));
+      for (const timer of index.triggers.get(access.functionId) || []) {
+        line.append(followOperation(timer, timer.mechanism + " trigger \xB7 " + timer.label));
+      }
+      const button = factButton(M.fact(access.role + " \xB7 " + op.label, access.source), snapId);
+      button.dataset.stateOperation = access.operation;
+      line.append(button);
+      for (const site of access.transaction || []) line.append(factButton(M.fact("Transaction \xB7 " + site.role, site.source), snapId));
+      if (resource.kind === "Database" && !access.transaction) line.append(mkEl("span", "arch-muted", "Transaction unknown"));
+      const path = index.paths.get(access.handler || access.functionId);
+      if (path) line.append(followOperation(path, "Control \u2192 " + path.label));
+      body.append(line);
+    }
+    inspectorBody.append(section.details);
+    if (resource.kind === "Database") renderRowEvidence(resource, snapId);
+  }
+  function renderRowEvidence(resource, snapId) {
+    const section = mkSection("Row versions", "Evidence", true);
+    const body = section.body;
+    body.classList.add("organism-flow-block");
+    body.append(mkEl(
+      "p",
+      "arch-muted",
+      "Shared table only. A read needs the same row and a unique committed version. SQL alone cannot confirm a commit."
+    ));
+    inspectorBody.append(section.details);
+    function results(destination, operations) {
+      destination.replaceChildren();
+      for (const result of M.versionLinks(operations)) {
+        const { read, writer } = result;
+        const row = mkEl("div", "organism-flow-block organism-flow-lane");
+        row.dataset.rowKey = read.key || "unknown";
+        if (writer) row.dataset.causalWriter = writer.id;
+        row.append(
+          mkEl("strong", "", (read.key || "Unknown key") + " \xB7 " + result.candidates + " writes"),
+          mkEl("span", "", (writer ? "Continuation \xB7 " : "No continuation \xB7 ") + result.reason)
+        );
+        for (const op of [writer, read].filter(Boolean)) {
+          row.append(factButton(M.fact(op.role + " \xB7 " + op.id, op.access.source, "line", op.origin), snapId));
+        }
+        destination.append(row);
+      }
+    }
+    const recording = currentState()?.activeRecording;
+    if (recording) {
+      const captured = M.observedAccesses(resource, recording, snapId);
+      body.append(factRow("Recorded run", recording.name));
+      for (const op of captured) body.append(factRow(op.id, op.role + " \xB7 " + (op.key || "Key unknown") + " \xB7 " + (op.version || "Version unknown") + (op.failed ? " \xB7 unconfirmed" : op.committed ? " \xB7 committed" : "")));
+      if (!captured.length) body.append(mkEl("span", "arch-muted", "No operation with matching source and row evidence."));
+      const output2 = mkEl("div", "organism-flow-block");
+      results(output2, captured);
+      body.append(output2);
+      return;
+    }
+    const form = mkEl("div", "organism-flow-block");
+    const output = mkEl("div", "organism-flow-block");
+    output.setAttribute("aria-live", "polite");
+    const fields = [];
+    const simulate = mkButton("Model row versions", () => {
+      simulate.remove();
+      form.append(mkEl("span", "arch-muted", "Simulation inputs \xB7 assume one database and a later read. Supply each committed or read version. Blank means unknown."));
+      for (const [i, access] of resource.accesses.entries()) {
+        const id = access.operation + " #" + (i + 1);
+        const label = document.createElement("label");
+        label.textContent = id + " \xB7 " + (access.key || "Key unknown");
+        const input = document.createElement("input");
+        input.dataset.versionInput = access.operation;
+        input.placeholder = access.role === "Read" ? "Read version" : "Committed version";
+        input.maxLength = 80;
+        input.autocomplete = "off";
+        label.append(input);
+        form.append(label);
+        fields.push({ id, access, input });
+      }
+      function update() {
+        results(output, fields.map(({ id, access, input }) => ({
+          id,
+          access,
+          role: access.role,
+          key: access.key,
+          namespace: "Modeled database",
+          table: resource.name,
+          committed: !access.transaction?.some((s) => s.role === "ROLLBACK") && !!input.value.trim(),
+          version: input.value.trim(),
+          origin: "Simulated \xB7 supplied versions"
+        })));
+      }
+      form.addEventListener("input", update);
+      form.append(output);
+      update();
+    });
+    body.append(simulate, form);
+  }
   function renderSite(entry, snapId) {
     const { layer, label, points, mechanism, send, receive, bus, subject, sender, site } = entry;
     const structural = layer === "foundation" || layer === "contracts";
     const card = mkEl("div", "organism-hero-card organism-system-card");
+    const previous = participation().byId.get(entry.back?.at(-1));
+    if (previous) inspectorBody.append(mkButton("\u2190 Back to " + previous.label, () => showSite({ ...previous, back: entry.back.slice(0, -1) }), "arch-btn organism-path-back"));
     card.dataset.selectedSite = layer;
     card.dataset.mechanism = mechanism;
     card.append(
@@ -26162,6 +26614,12 @@ window.MVPanels = {
       }
     }
     inspectorBody.append(card);
+    if (layer === "control") renderControl(entry, snapId);
+    if (entry.resource) renderStateResource(entry, snapId);
+    if (entry.actions || entry.resource) {
+      whyHere(points.map((p) => M.fact(p.role + " \xB7 " + p.label, p.source)));
+      return;
+    }
     for (const linked of new Set([entry.contract, entry.route, ...entry.routes || [], ...entry.joints || []].filter(Boolean))) {
       inspectorBody.append(siteRow(linked));
     }
@@ -29133,6 +29591,8 @@ window.MVPanels = {
       sideLabel + (span.statusCode === "error" ? "Recorded Error Span" : span.isWaitingInterval ? "Waiting Interval" : "Recorded Span")
     ));
     inspectorBody.append(mkEl("h4", "", span.name || span.spanKey || "Span"));
+    inspectorBody.append(factRow("Occurrence", span.spanKey));
+    if (span.parentSpanId) inspectorBody.append(factRow("\u21B3 Parent", span.traceId + ":" + span.parentSpanId));
     whyHere(M.observation(span, visibleIdx));
     if (span.serviceName) inspectorBody.append(factRow("Service", span.serviceName));
     if (span.stepKey) inspectorBody.append(factRow("Step key", span.stepKey));
