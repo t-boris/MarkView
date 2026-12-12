@@ -46,11 +46,11 @@ The existing [Code Organism](../code-organism/overview.md) supplies the live sou
 
 ### Edit project boundaries
 
-Select an organ and choose **Edit boundaries**. Rename it, split out a subset, merge it into another organ, move modules or extract a shared component. A member is a module. Its files, functions and cells move together. Choose **Preview changes** to see the affected groups and connections, including calls that become internal. **Apply** saves that preview. The outline, shells, ports, counts and membership evidence all read the resulting groups.
+Select an organ and choose **Edit boundaries**. Rename, split, merge, move modules or extract a shared component. **Move cells** pins a cell’s functions to another organ. Other cells in the same file follow their module. Choose **Preview changes** to see the affected groups and connections, including calls that become internal. **Apply** saves that preview. The outline, shells, ports, counts and membership evidence all read the resulting groups.
 
 Open **Saved rules** in the editor to remove one change and preview the current inference. A later move replaces the assignment for the selected members only. Missing module paths stay unresolved even if there is a similarly named candidate. **Review boundary references** lets the developer choose a replacement and preview it. Modules without an assignment keep the analyzer's suggestion.
 
-Rules live under `.dde/organism/boundaries/` in the project. A live rebuild matches exact module identities across the production and all-files views. A new local capture keeps a copy of the live rules. A commit or saved capture uses only its own rules. A recording retains its snapshot's rules at import, including an empty set. Older recordings use the rules of their bound snapshot. **Project-defined** and **Inferred** identify each boundary. Select a recorded child span to read the same internal or crossing classification on the map and timeline (DEC-005).
+Rules live under `.dde/organism/boundaries/` in the project. A live rebuild matches exact module identities across the production and all-files views. A new local capture keeps a copy of the live rules. A commit or saved capture uses only its own rules. A recording retains its snapshot's rules at import, including an empty set. Pre-Atlas recordings use inference from their bound source. **Project-defined** and **Inferred** identify each boundary. Select a recorded child span to read the same internal or crossing classification on the map and timeline (DEC-005).
 
 ### Read the body at three scales
 
@@ -72,7 +72,7 @@ Open the bundle of four NATS routes. The `stock.*` registration can receive both
 
 The index recognizes direct Go calls and selected source forms for HTTP, Swift and JavaScript bridge messages, protobuf services, IPC, queues and subscriptions. It marks unresolved peers, handlers, response paths and routing rules. REQ-007 through REQ-010 and REQ-012 are implemented. Protection markers use individual check sites (REQ-015).
 
-The developer selects a system from the atlas and sees its route through organs in their familiar positions. A second selection can superimpose another system, for example the wire contract over its transport. A module can have one primary architectural role while its receptors, calls, data and checks participate in several systems. The system inspector explains the role of each participant and points to the supporting code. [Participation across organs](requirements/REQ-007.md) · [Overlays and selection](requirements/REQ-008.md)
+Select a system to see its route in place. Overlay another, for example the wire contract over its transport. A module can have one primary architectural role while its receptors, calls, data and checks participate in several systems. The system inspector explains the role of each participant and points to the supporting code. [Participation across organs](requirements/REQ-007.md) · [Overlays and selection](requirements/REQ-008.md)
 
 | View in the atlas | How it reads | A question it answers |
 | --- | --- | --- |

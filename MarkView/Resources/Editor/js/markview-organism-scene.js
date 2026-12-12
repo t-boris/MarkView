@@ -711,13 +711,13 @@
         function project(layout, screen) {
             if (!parts.length || !layout) return;
             const width = host.clientWidth, height = host.clientHeight;
-            const projectId = id => {
-                const p = layout.modulePositions[id]?.position;
+            const projectId = (id, pin) => {
+                const p = (pin && layout.functionPositions?.[pin]?.position) || layout.modulePositions[id]?.position;
                 return p && screen(p);
             };
             const used = [];
             for (const { line, label, bundle } of parts) {
-                let a = projectId(bundle.from), b = projectId(bundle.to);
+                let a = projectId(bundle.from, bundle.fromFunction), b = projectId(bundle.to, bundle.toFunction);
                 line.hidden = label.hidden = !(a || b);
                 if (label.hidden) continue;
                 const single = !bundle.to && ['protection', 'state'].includes(bundle.layer);

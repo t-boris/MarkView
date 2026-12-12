@@ -865,8 +865,32 @@
     }
     setInspectorCollapsed(inspectorCollapsed);
 
+    const alternatePlacements = new WeakMap();
+    function stateForSide(side) {
+        const st = payload?.organismState;
+        const placement = side === 'B' && st?.comparison?.placementB;
+        if (!placement) return st || null;
+        if (!alternatePlacements.has(st)) {
+            const anatomy = st.model.anatomy;
+            const organs = { ...anatomy.organs };
+            for (const group of placement.groups) for (const id of group.moduleIds) {
+                organs[id] = { ...organs[id], groupId: group.id };
+            }
+            const model = { ...st.model, boundaries: placement.boundaries,
+                anatomy: { ...anatomy, organs, organGroups: placement.groups } };
+            alternatePlacements.set(st, { ...st, model, layout: placement.layout });
+        }
+        return alternatePlacements.get(st);
+    }
+
+    function comparisonSide() {
+        const cmp = payload?.organismState?.comparison;
+        if (!cmp) return 'single';
+        return selection?.side || (scenarioRecord?.recordingId === cmp.recordingB.recordingId ? 'B' : 'A');
+    }
+
     function currentState() {
-        return (payload && payload.organismState) || null;
+        return stateForSide(comparisonSide());
     }
 
     /** @param {any} st */
@@ -2434,8 +2458,11 @@
     function syncScenario(force = false) {
         if (!visibleModel || !visibleIdx || currentState()?.loading || currentState()?.building) return;
         const st = currentState();
-        const rec = st?.comparison ? (selection?.side === 'B' ? st.comparison.recordingB : st.comparison.recordingA) :
+        const rec = st?.comparison ? (comparisonSide() === 'B' ? st.comparison.recordingB : st.comparison.recordingA) :
             st?.activeRecording;
+        if (st?.comparison?.placementB && st.model.boundaries?.token !== visibleModel.boundaries?.token) {
+            syncSceneData();
+        }
         if (!rec && !scenarioRequest) {
             if (scenarioRecord && ['span', 'error', 'scenarioStep'].includes(selection?.kind)) {
                 selection = null;
@@ -2699,6 +2726,11 @@
     }
 
     function updateScenarioControls() {
+        const picker = scenarioPane.querySelector('[data-occurrences]');
+        if (picker instanceof HTMLSelectElement) {
+            picker.value = scenarioStep;
+            if (!picker.value) picker.remove();
+        }
         const direction = scenarioPane.querySelector('.organism-step-direction');
         const row = scenario?.byId.get(scenarioStep);
         if (direction) {
@@ -2751,9 +2783,12 @@
         if (hit.kind === 'systemSite') overlays.add(hit.item.layer);
         const moduleId = hit.item?.moduleId || hit.item?.points?.[0]?.moduleId ||
             (row.span && M.spanTargetInfo(row.span).moduleId);
-        if (cutawayId && moduleId && organOfModule(moduleId)?.id !== cutawayId) dismissCutaway();
+        if (cutawayId && moduleId && organOfModule(moduleId, row.fnId)?.id !== cutawayId) dismissCutaway();
         selectAndInspect(hit, { focusCamera: true, fromScenario: true });
-        if (row.span && !cutawayId && row.span.resolution?.fileId && visibleIdx.filesById.has(row.span.resolution.fileId)) {
+        const pinned = row.fnId && participation().homes.get(row.fnId);
+        if (pinned && !cutawayId) {
+            sceneApi?.focusModule(pinned.moduleIds[0]);
+        } else if (row.span && !cutawayId && row.span.resolution?.fileId && visibleIdx.filesById.has(row.span.resolution.fileId)) {
             sceneApi?.focusFile(row.span.resolution.fileId);
         } else if (moduleId && !cutawayId && (hit.kind === 'systemSite' || hit.kind === 'span')) sceneApi?.focusModule(moduleId);
         inspectorBody.scrollTop = 0;
@@ -2768,25 +2803,39 @@
             scenarioRecord.recordingId !== currentState().comparison['recording' + hit.side]?.recordingId) {
             syncScenario(true);
         }
-        const id = hit.kind === 'organPort' && hit.item.target.kind === 'systemSite' ? hit.item.target.item.id : hit.id;
-        const loc = hit.item?.site || hit.item?.sourceLocation || hit.item?.points?.[0]?.source;
-        const matches = scenario.rows.filter(row => row.id === id || row.entryId === id ||
-            loc?.filePath && loc?.line && row.source?.filePath === loc.filePath && row.source?.line === loc.line);
-        if (!matches.length) {
-            for (const row of scenario.rows) {
-                if (row.fnId === id || hit.kind === 'atlasCell' && row.source && hit.item.roles.some(role =>
-                    role.site.filePath === row.source.filePath && role.site.line === row.source.line)) matches.push(row);
+        const choices = M.mapOccurrences(scenario.rows, hit);
+        scenarioPane.querySelector('[data-occurrences]')?.remove();
+        if (!choices.length) return;
+        const selected = choices.find(row => row.id === scenarioStep) || choices[0];
+        pauseScenario();
+        if (scenarioRecord) {
+            pausePlayback();
+            seekTo(selected.offsetMs);
+        }
+        for (const group of selected.groups) collapsedCalls.delete(group);
+        scenarioStep = selected.id;
+        renderScenario();
+        if (choices.length > 1) {
+            const picker = document.createElement('select');
+            picker.className = 'organism-select';
+            picker.dataset.occurrences = '';
+            picker.setAttribute('aria-label', 'Occurrences at this site');
+            for (const [i, row] of choices.entries()) {
+                const label = [String(i + 1) + ' of ' + choices.length, row.kind, row.label,
+                    scenario.lanes.get(row.lane), scenarioRecord && recordedTime(row.offsetMs)].filter(Boolean).join(' · ');
+                picker.add(new Option(label, row.id, false, row.id === scenarioStep));
             }
+            picker.addEventListener('change', () => {
+                const row = scenario.byId.get(picker.value);
+                if (row.groups.some(group => collapsedCalls.has(group))) {
+                    for (const group of row.groups) collapsedCalls.delete(group);
+                    renderScenario();
+                }
+                chooseScenarioRow(row.id);
+            });
+            scenarioPane.querySelector('.organism-scenario-header').append(picker);
         }
-        const exact = matches.filter(row => row.id === id || row.entryId === id);
-        const selected = exact.length === 1 ? exact[0] : matches.length === 1 ? matches[0] : null;
-        if (selected && !matches.some(row => row.id === scenarioStep)) {
-            pauseScenario();
-            for (const group of selected.groups) collapsedCalls.delete(group);
-            scenarioStep = selected.id;
-            renderScenario();
-            updateScenarioControls();
-        }
+        scenarioPane.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
 
     function recordedTime(ms) {
@@ -3041,7 +3090,7 @@
          */
         function populateSpanTrack(track, recording, laneKind, mappedOnly, unpairedKeys) {
             const spans = (recording && recording.spans) || [];
-            const boundaries = M.recordedBoundaries(currentState().model, recording);
+            const boundaries = M.recordedBoundaries(stateForSide(laneKind).model, recording);
             spans.forEach(function (span) {
                 const target = M.spanTargetInfo(span);
                 if (mappedOnly && !target.mapped) return;
@@ -3847,9 +3896,11 @@
         return btn;
     }
 
-    /** The organ (group of modules of one component) a module belongs to. @param {string} moduleId */
-    function organOfModule(moduleId) {
+    /** @param {string} moduleId @param {string=} functionId */
+    function organOfModule(moduleId, functionId) {
         const anatomy = visibleModel && visibleModel.anatomy;
+        const pinned = functionId && anatomy?.organGroups?.find(g => g.functionIds?.includes(functionId));
+        if (pinned) return pinned;
         const organ = anatomy && anatomy.organs && anatomy.organs[moduleId];
         if (!organ || !organ.groupId) return null;
         return findOrgan(organ.groupId);
@@ -3859,6 +3910,7 @@
     function pinOrgan(group) {
         const focus = M.emptyFocus();
         (group.moduleIds || []).forEach(function (/** @type {string} */ id) { M.addToFocus(focus, visibleIdx, 'module', id); });
+        for (const id of group.functionIds || []) M.addToFocus(focus, visibleIdx, 'function', id);
         pinFocus('Organ ' + group.name + ': ' + countLabel((group.moduleIds || []).length, 'module', 'modules'), focus);
     }
 
@@ -4391,7 +4443,7 @@
             for (const item of entry.exchanges || []) if (item.boundary.direction === 'outbound') {
                 body.append(followOperation(item, 'Output → ' + item.label));
             }
-            const group = organOfModule(entry.fn.moduleId);
+            const group = organOfModule(entry.fn.moduleId, entry.fn.id);
             const cell = group && M.atlasAnatomy(visibleModel, visibleIdx, group).cells
                 .find(c => c.functions.some(f => f.id === entry.fn.id));
             if (cell) body.append(mkButton('Inside cell · ' + cell.name, () => inspectMember(group.id, 'atlasCell', cell)),
@@ -4808,9 +4860,9 @@
     }
 
     // A route owns one publisher selection. Both overlays refer back to that exact endpoint.
-    function openMessageRoute(bus, subject, sender, homeModuleId = sender.moduleId) {
+    function openMessageRoute(bus, subject, sender, endpoint = sender) {
         const item = M.messageRoute(bus, subject, sender, visibleIdx);
-        const home = organOfModule(homeModuleId);
+        const home = organOfModule(endpoint.moduleId, endpoint.code?.handlerId || endpoint.functionId);
         dismissCutaway();
         if (shellMode !== 'shell') setShellMode('shell', { fitAfterExit: false });
         const hit = {
@@ -4851,7 +4903,7 @@
                         : name + ' → ' + subject.subject, bus.displayName,
                         receiver ? 'Possible delivery · registration line ' + receiver.line :
                             (sender.code?.payload || sender.filePath) + ' · line ' + sender.line, '',
-                        () => openMessageRoute(bus, subject, sender, receiver?.moduleId));
+                        () => openMessageRoute(bus, subject, sender, receiver));
                     row.dataset.routeSubject = subject.subject;
                     links.push(row);
                 }
@@ -4861,7 +4913,7 @@
                 const { site, topic } = listener;
                 const item = Object.assign({ busId: bus.id, busName: bus.displayName }, topic);
                 links.push(hitRow(topic.subject, 'Registration', 'No known publisher · line ' + site.line, '',
-                    () => inspectMember(organOfModule(site.moduleId)?.id, 'messageSubject', item)));
+                    () => inspectMember(organOfModule(site.moduleId, site.code?.handlerId || site.functionId)?.id, 'messageSubject', item)));
             }
         }
         if (!links.length) return;
@@ -4876,7 +4928,8 @@
         const send = sender.code || {};
         const projection = send.projection;
         const example = hit.sample;
-        const ownerName = site => (organOfModule(site.moduleId) || visibleIdx.modulesById.get(site.moduleId) || {}).name || site.moduleId;
+        const ownerName = site => (organOfModule(site.moduleId, site.code?.handlerId || site.functionId) ||
+            visibleIdx.modulesById.get(site.moduleId) || {}).name || site.moduleId;
         const hero = mkEl('div', 'organism-hero-card organism-message-route');
         hero.dataset.routeId = route.id;
         hero.append(mkEl('span', 'organism-kind-pill', example ? 'Simulation · supplied example' : 'Explore from source'));
@@ -5062,7 +5115,8 @@
             visibility.focus = atlasFocus;
         }
         const snap = full.snapshotId;
-        const recording = st.activeRecording?.snapshotId === snap ? st.activeRecording : null;
+        const selectedRecording = st.comparison ? scenarioRecord : st.activeRecording;
+        const recording = selectedRecording?.snapshotId === snap ? selectedRecording : null;
         const metrics = M.atlasCounts(full, groupId, visibility, recording);
         const profile = full.anatomy?.profile || {};
         const inclusion = profile.includesTestsAndDocs || profile.excludedSummary?.startsWith('Showing all') ?
@@ -5369,7 +5423,7 @@
         };
         const back = button('← ' + group.name, 'cancel', close);
         panel.append(back, mkEl('h4', '', 'Project boundaries'), line(data.document.snapshotId),
-            line('A module moves with all its files and cells. References keep their source addresses.'));
+            line('Move a whole module or a behavioral cell. Pinned cells keep their own home and source addresses.'));
         if (isFolderFiltered) panel.append(line('This preview includes the entire repository.'));
         const form = mkEl('div', 'organism-boundary-form');
         const result = mkEl('div', 'organism-boundary-result');
@@ -5385,7 +5439,8 @@
             return select;
         };
         const options = [['rename', 'Rename'], ['split', 'Split into a new organ'],
-            ['merge', 'Merge into another organ'], ['move', 'Move members'], ['share', 'Extract shared component']];
+            ['merge', 'Merge into another organ'], ['move', 'Move modules'], ['cell', 'Move cells'],
+            ['share', 'Extract shared component']];
         const kind = choices('Change', 'kind', options);
         const fields = mkEl('div', 'organism-boundary-form');
         const others = groups.filter(g => g.id !== group.id);
@@ -5399,6 +5454,32 @@
         const selected = new Set();
         const assigned = new Set(data.assignedMembers);
         const memberList = mkEl('div', 'organism-boundary-form');
+        const cellList = mkEl('div', 'organism-boundary-form');
+        const chosenFunctions = new Set();
+        const functionLabel = fn => (fn.qualifiedName || fn.name) + ' · ' + fn.filePath;
+        const memberLabel = id => idx.functionsById.has(id) ? functionLabel(idx.functionsById.get(id)) :
+            idx.modulesById.get(id)?.modulePath || id;
+        for (const cell of M.atlasAnatomy(model, idx, source).cells) {
+            if (!cell.functions.length) continue;
+            const row = mkEl('label', 'organism-boundary-member');
+            const check = document.createElement('input');
+            check.type = 'checkbox';
+            check.value = cell.id;
+            check.dataset.cell = cell.name;
+            check.addEventListener('change', () => {
+                for (const fn of cell.functions) {
+                    if (check.checked) chosenFunctions.add(fn.id);
+                    else chosenFunctions.delete(fn.id);
+                }
+            });
+            const content = mkEl('div');
+            content.append(mkEl('strong', '', cell.name));
+            for (const fn of cell.functions) content.append(line(functionLabel(fn) +
+                (assigned.has(fn.id) ? ' · Project-defined' : ' · Follows module')));
+            row.append(check, content);
+            cellList.append(row);
+        }
+        if (!cellList.childElementCount) cellList.append(line('No function-backed cells in this organ.'));
         for (const id of source.moduleIds) {
             const row = mkEl('label', 'organism-boundary-member');
             const check = document.createElement('input');
@@ -5420,8 +5501,9 @@
                 name.placeholder = kind.value === 'share' ? 'Shared component name' : 'Organ name';
                 fields.append(name);
             } else fields.append(line('Destination'), target);
-            if (['split', 'share', 'move'].includes(kind.value)) fields.append(line('Choose modules'), memberList);
-            else fields.append(line('Members · ' + source.moduleIds.map(id => idx.modulesById.get(id).modulePath).join(', ')));
+            if (kind.value === 'cell') fields.append(line('Choose cells'), cellList);
+            else if (['split', 'share', 'move'].includes(kind.value)) fields.append(line('Choose modules'), memberList);
+            else fields.append(line('Members · ' + [...source.moduleIds, ...(source.functionIds || [])].map(memberLabel).join(', ')));
         };
         kind.addEventListener('change', refresh);
         refresh();
@@ -5442,14 +5524,17 @@
             if (['rename', 'split', 'share'].includes(action) && (!name.value.trim() ||
                 (action === 'rename' && name.value.trim() === source.name))) {
                 notice.textContent = 'Enter a new name.';
-            } else if (['merge', 'move'].includes(action) && !target.value) {
+            } else if (['merge', 'move', 'cell'].includes(action) && !target.value) {
                 notice.textContent = 'Choose another organ as the destination.';
+            } else if (action === 'cell' && !chosenFunctions.size) {
+                notice.textContent = 'Choose at least one cell.';
             } else if (['split', 'share', 'move'].includes(action) && !selected.size) {
                 notice.textContent = 'Choose at least one module.';
             } else if (action === 'split' && selected.size === source.moduleIds.length) {
                 notice.textContent = 'A split needs at least one module on each side.';
-            } else preview(kind.selectedOptions[0].text, { kind: action, source: source.id, name: name.value.trim(),
-                target: target.value, members: Array.from(selected) });
+            } else preview(kind.selectedOptions[0].text, { kind: action === 'cell' ? 'move' : action,
+                source: source.id, name: name.value.trim(), target: target.value,
+                members: Array.from(action === 'cell' ? chosenFunctions : selected) });
         });
         submit.classList.add('organism-primary-btn');
         form.append(kind, fields, submit);
@@ -5459,11 +5544,13 @@
         for (const rule of rules.slice().sort((a, b) => reviews(b.id).length - reviews(a.id).length)) {
             const card = mkEl('div', 'organism-boundary-rule');
             const destination = groups.find(g => g.id === rule.target)?.name || rule.name;
-            const title = options.find(o => o[0] === rule.kind)?.[1] + ' · ' + destination;
+            const kindLabel = rule.kind === 'move' && rule.members.some(id => id.startsWith('fn:')) ? 'cell' : rule.kind;
+            const title = options.find(o => o[0] === kindLabel)?.[1] + ' · ' + destination;
             card.append(mkEl('strong', '', title), line(rule.kind === 'rename' ? rule.target :
-                rule.members.map(id => id.replace(/^mod:/, '')).join(', ')));
+                rule.members.map(memberLabel).join(', ')));
             for (const issue of reviews(rule.id)) {
-                const items = issue.isTarget ? groups.map(describe) :
+                const items = issue.isTarget ? groups.map(describe) : issue.reference.startsWith('fn:') ?
+                    model.functions.filter(fn => !assigned.has(fn.id)).map(fn => [fn.id, functionLabel(fn)]) :
                     model.modules.filter(m => !assigned.has(m.id)).map(m => [m.id, m.modulePath]);
                 const score = item => Number(issue.candidates.includes(item[0]));
                 items.sort((a, b) => score(b) - score(a));
@@ -5588,7 +5675,9 @@
             row.dataset.memberId = item.id;
             return row;
         }
-        renderMessageLinks(site => group.moduleIds.includes(site.moduleId));
+        const at = M.memberAt(visibleIdx);
+        const homes = M.organOwners(visibleModel.anatomy.organGroups);
+        renderMessageLinks(site => (homes.get(at(site)) || homes.get(site.moduleId))?.id === group.id);
         section('Manifests', detail.manifests, file => member('file', file, file.name, 'File', file.filePath));
         const assigned = new Set(st.model.boundaries?.assignedMembers || []);
         section('Modules', detail.modules, mod => member('module', mod, mod.name, mod.primaryLanguage,
@@ -7066,13 +7155,20 @@
         inspectorBody.append(actions);
 
         renderMessageLinks(site => site.fileId === file.id);
-        const group = organOfModule(file.moduleId);
-        const detail = group && M.atlasAnatomy(visibleModel, visibleIdx, group);
-        const roles = detail?.roles.filter(r => r.site.filePath === file.filePath) || [];
+        const homes = new Set([organOfModule(file.moduleId)]);
+        for (const fn of visibleIdx.functionsByFile.get(file.id) || []) homes.add(organOfModule(file.moduleId, fn.id));
+        const contributions = Array.from(homes).filter(Boolean).map(group => ({
+            group, roles: M.atlasAnatomy(visibleModel, visibleIdx, group).roles.filter(r => r.site.filePath === file.filePath)
+        }));
+        const roles = contributions.flatMap(c => c.roles);
         whyHere([M.fact(file.filePath, file, 'file'), ...roles.flatMap(r => r.facts)]);
         if (roles.length) {
             const sites = mkSection('Roles in this file', roles.length, true);
-            roleRows(sites.body, roles, group.id);
+            for (const item of contributions) {
+                if (!item.roles.length) continue;
+                if (contributions.length > 1) sites.body.append(mkEl('strong', '', item.group.name));
+                roleRows(sites.body, item.roles, item.group.id);
+            }
             inspectorBody.append(sites.details);
         }
 
@@ -7904,7 +8000,7 @@
                 if (spans.some(hit => hit.spanKey === span.spanKey)) inspectorBody.append(siteRow(index.byId.get(id)));
             }
         }
-        const boundary = M.recordedBoundaries(st.model, recording).get(span.spanKey);
+        const boundary = M.recordedBoundaries(stateForSide(side).model, recording).get(span.spanKey);
         if (boundary) {
             callBoundary.hidden = false;
             callBoundary.textContent = boundary;

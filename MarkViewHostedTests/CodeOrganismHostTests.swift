@@ -2291,7 +2291,7 @@ extension EditorHostTests {
         XCTAssertEqual(store.state.model?.anatomy?.organs[ledger]?.groupId, risk)
         try await apply(.init(kind: .rename, source: orders, name: "Orders"))
         let formatPath = "services/orders/format/format.go"
-        let localText = "package format\n\n// Captured edit\nfunc Encode() {}\n"
+        let localText = "package format\n\n// Captured edit\nfunc Encode() {}\nfunc Inspect() {}\n"
         try AtomicFile.write(localText, to: repo.appendingPathComponent(formatPath))
         await store.captureLocalSnapshot(root: repo)?.value
         let captured = try XCTUnwrap(store.state.currentSnapshotId)
@@ -2370,8 +2370,46 @@ extension EditorHostTests {
             ["snapshotId": captured, "service": "orders", "operation": "submit", "direction": "send",
              "destination": "orders.created", "attribute": "note", "field": "memo"]
         ]
-        // The modern run needs only its own producer annotation for id.
+        // The same source can be imported twice with different project boundaries.
+        await store.selectRecording(recordingId: nil, root: repo)?.value
+        let encode = try XCTUnwrap(store.state.model?.functions.first { $0.name == "Encode" })
+        let moveStart = bridge.messages.count
+        _ = try await page(store.state, """
+            overview();
+            body.querySelector('[data-organ-id="' + orders + '"]').click();
+            control('edit').click();
+            control('kind').value = 'cell';
+            control('kind').dispatchEvent(new Event('change'));
+            control('target').value = risk;
+            const choice = name => Array.from(body.querySelectorAll('input[data-cell]')).find(el => el.dataset.cell.includes(name));
+            must(choice('Inspect') && choice('Encode'), 'Individual cells from one file');
+            choice('Encode').click();
+            control('preview').click();
+            return 'sent';
+            """)
+        try await receive("organismBoundaryPreview", since: moveStart)
+        _ = try await page(store.state, """
+            must(body.querySelector('.organism-boundary-result').textContent.includes('Encode'), 'Named cell preview');
+            control('apply').click();
+            return 'apply';
+            """)
+        try await receive("organismBoundaryApply", since: moveStart)
+        let assignment = try XCTUnwrap(store.state.model?.boundaries?.document.rules.last)
+        XCTAssertEqual(assignment.members, [encode.id])
+        _ = try await page(store.state, """
+            const names = id => {
+                overview();
+                body.querySelector('[data-organ-id="' + id + '"]').click();
+                return Array.from(body.querySelectorAll('[data-member-kind="atlasCell"]')).map(el => el.textContent).join(' ');
+            };
+            const left = names(orders), right = names(risk);
+            must(left.includes('Inspect') && !left.includes('Encode') && right.includes('Encode') &&
+                !right.includes('Inspect'), 'A single cell changes home');
+            return 'moved';
+            """)
         try await importRun("modern", key: "order.key", annotated: true)
+        await store.selectRecording(recordingId: nil, root: repo)?.value
+        try await apply(.init(kind: .remove, ruleId: assignment.id))
         try AtomicFile.write("package format\nfunc Encode() { /* newer */ }\n", to: repo.appendingPathComponent(formatPath))
         await store.build(root: repo)?.value
         try await apply(.init(kind: .move, source: orders, target: risk, members: [format]))
@@ -2405,7 +2443,8 @@ extension EditorHostTests {
                 for (const theme of ['light','dark']) {
                     document.documentElement.dataset.theme = theme;
                     const child = Array.from(view.querySelectorAll('.organism-span-bar')).find(b => b.textContent.includes('Encode'));
-                    must(child?.textContent.includes('Internal · Orders (Project-defined)'), 'Wrong timeline boundary');
+                    must(child?.textContent.includes(modern ? 'Crossing · Orders (Project-defined) → risk (Project-defined)' :
+                        'Internal · Orders (Project-defined)'), 'Wrong timeline boundary');
                     child.click();
                     const map = view.querySelector('.organism-call-boundary');
                     must(!map.hidden && map.textContent === child.dataset.boundaryLabel, 'Wrong map boundary');
@@ -2414,6 +2453,18 @@ extension EditorHostTests {
                     must(selected.textContent.includes(map.textContent) && current().textContent.includes('10 ms → 40 ms'),
                         'Wrong common timeline selection');
                     Array.from(body.querySelectorAll('button')).find(b => b.textContent === 'Open Snapshot Source').click();
+                    overview();
+                    body.querySelector('[data-organ-id="' + orders + '"]').click();
+                    const sender = Array.from(body.querySelectorAll('[data-member-kind="atlasCell"]')).find(
+                        el => el.textContent.includes('orders.created'));
+                    must(sender, 'Sender cell');
+                    sender.click();
+                    const picker = view.querySelector('[data-occurrences]');
+                    const audit = Array.from(picker?.options || []).find(o => o.text.includes('audit'));
+                    must(audit && picker.options.length >= 2, 'All occurrences of the selected cell');
+                    picker.value = audit.value;
+                    picker.dispatchEvent(new Event('change'));
+                    must(current().textContent.includes('46 ms') && current().textContent.includes('audit'), 'Individual send selection');
                     row('Send').click();
                     must(current().textContent.includes('45 ms') && current().textContent.includes('No confirmed receive') &&
                         !row('Receive') && current().textContent.includes('orders.created'), 'Missing receive invented');
@@ -2523,6 +2574,7 @@ extension EditorHostTests {
         try await selectComparison("modern")
         XCTAssertNil(restored.state.error)
         let compare = try XCTUnwrap(restored.state.comparison)
+        XCTAssertEqual(compare.placementB?.groups.first { $0.id == risk }?.functionIds, [encode.id])
         XCTAssertEqual(compare.pairs.count, 1)
         XCTAssertEqual(compare.divergences.map(\.kind), [.statusMismatch, .payloadChanged, .retryAdded])
         XCTAssertEqual(compare.onlyInB.first { $0.attemptNumber == 3 }?.durationMs, 3)
@@ -2536,6 +2588,15 @@ extension EditorHostTests {
                 document.documentElement.dataset.theme = theme;
                 window.MVArchitecture.organism.setTheme();
                 const lane = s => view.querySelector('.organism-lane.is-run-' + s);
+                for (const s of ['b', 'a']) {
+                    const bar = Array.from(lane(s).querySelectorAll('.organism-span-bar')).find(b => b.textContent.includes('Encode'));
+                    bar.click();
+                    const boundary = bar.dataset.boundaryLabel;
+                    must(boundary.startsWith(s === 'b' ? 'Crossing · Orders' : 'Internal · Orders') &&
+                        occurrence().textContent.includes(boundary) &&
+                        view.querySelector('.organism-call-boundary').textContent === boundary,
+                        'Run-specific boundary in the track, timeline and map');
+                }
                 must(lane('a').textContent.includes('Run A: orders') && lane('b').textContent.includes('Run B: modern') &&
                     getComputedStyle(lane('a').querySelector('.organism-span-bar')).borderTopStyle === 'solid' &&
                     getComputedStyle(lane('b').querySelector('.organism-span-bar')).borderTopStyle === 'dashed', 'Text and patterns');

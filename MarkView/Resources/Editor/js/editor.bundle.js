@@ -12793,22 +12793,44 @@ window.MVPanels = {
   }
   function organOwners(groups) {
     const owner = /* @__PURE__ */ new Map();
-    for (const group of groups) for (const id of group.moduleIds) owner.set(id, group);
+    for (const group of groups) {
+      for (const id of group.moduleIds) owner.set(id, group);
+      for (const id of group.functionIds || []) owner.set(id, group);
+    }
     return owner;
+  }
+  function memberAt(idx) {
+    const paths = new Map(Array.from(idx.filesById.values(), (file) => [file.filePath, file]));
+    return (site) => {
+      if (!site) return null;
+      const id = site.code?.handlerId || site.functionId;
+      if (idx.functionsById.has(id)) return id;
+      const file = idx.filesById.get(site.fileId) || paths.get(site.filePath);
+      if (file && site.line) {
+        const matches = (idx.functionsByFile.get(file.id) || []).filter((fn) => fn.sourceLocation?.line <= site.line && site.line <= (fn.sourceLocation.endLine || fn.sourceLocation.line));
+        if (matches.length === 1) return matches[0].id;
+      }
+      return file?.moduleId || site.moduleId;
+    };
   }
   function organDetail(model, idx, group) {
     const anatomy = model.anatomy || {};
     const home = new Set(group.moduleIds);
     const modules = group.moduleIds.map((id) => idx.modulesById.get(id)).filter(Boolean);
-    const files = modules.flatMap((mod) => idx.filesByModule.get(mod.id) || []);
+    const groups = anatomy.organGroups || [];
+    const owner = organOwners(groups);
+    const at = memberAt(idx);
+    const local = (id) => owner.has(id) && idx.functionsById.has(id) ? owner.get(id).id === group.id : home.has(idx.functionsById.get(id)?.moduleId || id);
+    const functions = Array.from(idx.functionsById.values()).filter((fn) => local(fn.id));
+    const sources = new Map(modules.flatMap((mod) => idx.filesByModule.get(mod.id) || []).map((f) => [f.id, f]));
+    for (const fn of functions) if (idx.filesById.has(fn.fileId)) sources.set(fn.fileId, idx.filesById.get(fn.fileId));
+    const files = Array.from(sources.values());
     const fileIds = new Set(files.map((file) => file.id));
     const manifests = new Set(group.evidence && group.evidence.manifestPaths || []);
-    const entries = modules.flatMap((mod) => (mod.entryPoints || []).map((ep) => idx.entryPointsById.get(ep.id)));
+    const entries = Array.from(idx.entryPointsById.values()).filter((ep) => local(at(ep)));
     const channels = anatomyChannelMap(model);
     const peers = /* @__PURE__ */ new Set();
     const links = [], ports = [], state2 = [], dependencies = [];
-    const groups = anatomy.organGroups || [];
-    const owner = organOwners(groups);
     const vesselPairs = /* @__PURE__ */ new Set();
     function link(kind, item, from, to) {
       links.push({ kind, id: item.id, item, title: from + " \u2192 " + to });
@@ -12847,11 +12869,12 @@ window.MVPanels = {
     });
     for (const source of idx.functionsById.values()) for (const call of source.directCalls || []) {
       const target = idx.functionsById.get(call.functionId);
-      if (!target || home.has(source.moduleId) === home.has(target.moduleId)) continue;
-      const out = home.has(source.moduleId);
-      const peer = owner.get(out ? target.moduleId : source.moduleId);
+      if (!target || local(source.id) === local(target.id)) continue;
+      const out = local(source.id);
+      const other = out ? target : source;
+      const peer = owner.get(other.id) || owner.get(other.moduleId);
       if (peer) peers.add(peer);
-      if (vesselPairs.has(JSON.stringify([source.moduleId, target.moduleId]))) continue;
+      if (!owner.has(source.id) && !owner.has(target.id) && vesselPairs.has(JSON.stringify([source.moduleId, target.moduleId]))) continue;
       port(
         out ? "outbound" : "inbound",
         source.name + " \u2192 " + target.name + (peer ? " \xB7 " + peer.name : ""),
@@ -12867,15 +12890,17 @@ window.MVPanels = {
     });
     (anatomy.messageBuses || []).forEach((bus) => {
       (bus.deliveries || []).forEach((route) => {
-        const out = home.has(route.sourceModuleId);
-        if (out === home.has(route.targetModuleId)) return;
-        const peer = owner.get(out ? route.targetModuleId : route.sourceModuleId);
+        const from = route.sourceFunctionId || route.sourceModuleId;
+        const to = route.targetFunctionId || route.targetModuleId;
+        const out = local(from);
+        if (out === local(to)) return;
+        const peer = owner.get(out ? to : from) || owner.get(out ? route.targetModuleId : route.sourceModuleId);
         if (peer) peers.add(peer);
       });
       (bus.subjects || []).forEach((subject) => {
         const target = Object.assign({ busId: bus.id, busName: bus.displayName }, subject);
         (subject.publishers || []).concat(subject.subscribers || []).forEach((site) => {
-          if (!home.has(site.moduleId)) return;
+          if (!local(at(site))) return;
           const direction = site.role === "request" ? "bidirectional" : site.role === "subscribe" ? "inbound" : "outbound";
           port(direction, site.role + " \xB7 " + subject.subject, "messageSubject", target, site);
         });
@@ -12884,6 +12909,7 @@ window.MVPanels = {
     return {
       modules,
       files,
+      functions,
       links,
       ports,
       dependencies,
@@ -15726,6 +15752,7 @@ window.MVPanels = {
     isPathInFolder,
     indexModel,
     organOwners,
+    memberAt,
     organDetail,
     messageRoute,
     supportsOrderExample,
@@ -16618,7 +16645,28 @@ window.MVPanels = {
         };
       });
       const organModel = anatomy ? Object.assign({}, model, { anatomy: Object.assign({}, anatomy, { regions: organRegions }) }) : model;
-      return { model: organModel, layout, mode: "organs" };
+      const pins = organRegions.length && anatomy.organGroups.filter((group) => group.functionIds?.length);
+      if (!pins?.length) return { model: organModel, layout, mode: "organs" };
+      const functionPositions = { ...layout.functionPositions };
+      for (const group of pins) {
+        const center = group.center || layout.modulePositions[group.moduleIds[0]]?.position;
+        if (!center) continue;
+        const radius = (group.radius || 1) * 0.45;
+        for (const [i, id] of group.functionIds.entries()) {
+          const angle = i * 2.399963;
+          const y = (2 * i + 1) / group.functionIds.length - 1;
+          const ring = radius * Math.sqrt(1 - y * y);
+          functionPositions[id] = {
+            radius: functionPositions[id]?.radius || 0.12,
+            position: {
+              x: center.x + ring * Math.cos(angle),
+              y: center.y + y * radius,
+              z: center.z + ring * Math.sin(angle)
+            }
+          };
+        }
+      }
+      return { model: organModel, layout: { ...layout, functionPositions }, mode: "organs" };
     }
     const arranged = arrangeModules(model, layout, mode);
     const modulePositions = {};
@@ -17008,7 +17056,7 @@ window.MVPanels = {
       attach(types, type.source.filePath + "|" + type.name, type);
     }
     const protocol = /* @__PURE__ */ new Set(["HTTP", "gRPC", "Bridge", "Queue", "IPC"]);
-    const brokers = /* @__PURE__ */ new Map();
+    const brokers = /* @__PURE__ */ new Map(), connections = /* @__PURE__ */ new Map();
     const operations = /* @__PURE__ */ new Map();
     function exchange(kind, operation, peer, direction, source, format, options = {}) {
       if (!at(source)) return null;
@@ -17067,7 +17115,10 @@ window.MVPanels = {
         "Connection",
         { hub: bus, gap: !port.destination ? "Broker address unknown" : "" }
       );
-      if (broker && bus) attach(brokers, bus.id, broker);
+      if (broker && bus) {
+        attach(brokers, bus.id, broker);
+        connections.set(O.siteKey(port.source), broker);
+      }
     }
     function message(link, endpoint, subject, inbound) {
       if (!endpoint) return;
@@ -17075,10 +17126,11 @@ window.MVPanels = {
       const handler = idx.functionsById.get(endpoint.code?.handlerId);
       const operation = endpoint.role + " \xB7 " + subject.subject;
       const format = endpoint.code?.payload || (bus.technology === "nats" ? "Message bytes" : "Message format unknown");
+      const connection = endpoint.code?.connection && connections.get(O.siteKey(endpoint.code.connection));
       const entry = exchange(
         bus.displayName,
         operation,
-        "External broker \xB7 " + bus.displayName,
+        "External broker \xB7 " + (endpoint.code?.broker || bus.displayName),
         inbound ? "inbound" : "outbound",
         endpoint,
         format,
@@ -17087,7 +17139,7 @@ window.MVPanels = {
           handler,
           registration: inbound,
           gap: subject.unresolved ? "Dynamic subject" : "",
-          connections: brokers.get(bus.id) || []
+          connections: connection ? [connection] : []
         }
       );
       if (entry) (link.exchanges ||= []).push(entry);
@@ -17133,13 +17185,14 @@ window.MVPanels = {
       const physical = protocol.has(mechanism);
       if (receive && !signature) {
         const peer2 = !physical ? receive.destination : mechanism === "HTTP" ? "HTTP client" : mechanism === "Queue" ? "External broker \xB7 Queue" : mechanism + " sender";
+        const ipcRequest = mechanism === "IPC" && receive.operation === "handle";
         const request2 = exchange(
           mechanism,
           physical ? label : receive.operation,
           peer2,
           "inbound",
           receive.source,
-          receive.request || receive.format,
+          receive.request || receive.format || ipcRequest && send?.request,
           {
             handler: target,
             registration: !!(physical || receive.handler || receive.inlineHandler),
@@ -17148,7 +17201,7 @@ window.MVPanels = {
             transport: link,
             input: receive.inputType,
             route: receive.destination,
-            requestKind: mechanism === "HTTP"
+            requestKind: mechanism === "HTTP" || ipcRequest
           }
         );
         if (request2) (link.exchanges ||= []).push(request2);
@@ -17320,6 +17373,9 @@ window.MVPanels = {
       entry.listener?.subject
     ]);
   }
+  function awaitLabel(token, actions) {
+    return actions.find((a) => a.kind === "Wait")?.label || (/^await\s/.test(token.expression) ? token.expression : "");
+  }
   function sourceScenario(model, idx, index, start) {
     const path = graph("Explore from source", start.label, model);
     const sites = model.anatomy?.sites || {}, syntax = sites.scenario || {};
@@ -17331,7 +17387,7 @@ window.MVPanels = {
     const related = (loc2, test) => [...new Set(sameSite(loc2).filter(test).map((p) => p.entry))];
     const owner = (loc2) => {
       const file = files.get(loc2?.filePath);
-      return (index.homes.get(file?.moduleId) || idx.modulesById.get(file?.moduleId))?.name;
+      return (index.homes.get(fnAt(loc2)?.id) || index.homes.get(file?.moduleId) || idx.modulesById.get(file?.moduleId))?.name;
     };
     function append(data, parents, ctx2) {
       return add(path, { from: owner(data.source), fnId: ctx2.fn?.id, ...data }, parents, ctx2);
@@ -17377,7 +17433,7 @@ window.MVPanels = {
       }
       return inner.returns;
     }
-    function invoke(label, token, parents, ctx2, target, mechanism = "Direct call") {
+    function invoke(label, token, parents, ctx2, target, mechanism, awaitName = "") {
       const call = append({
         kind: "Call",
         label,
@@ -17387,14 +17443,19 @@ window.MVPanels = {
         to: owner(target.sourceLocation),
         before: [sourceValue({ expression: token.expression, destination: fnName(target) })]
       }, parents, ctx2);
+      const wait = awaitName && append({ kind: "Wait", label: awaitName, source: token.source }, [call.id], ctx2);
       const returns = enter(target, [call.id], { ...ctx2, groups: [...ctx2.groups, call.id] });
       if (!returns.length) return [];
-      const continuation = append({
-        kind: "Resume",
-        label: "Return from " + fnName(target),
-        source: token.source,
-        outcome: "Possible return to call site"
-      }, returns, ctx2);
+      const continuation = append(
+        {
+          kind: "Resume",
+          label: "Return from " + fnName(target),
+          source: token.source,
+          outcome: wait ? "Continue after successful await" : "Possible return to call site"
+        },
+        wait ? [wait.id, ...returns] : returns,
+        ctx2
+      );
       return [continuation.id];
     }
     function deliveries(source, routes, send, ctx2) {
@@ -17530,7 +17591,15 @@ window.MVPanels = {
       const direct = ctx2.fn?.directCalls?.find((call) => key(call.source) === key(source) && call.functionId);
       const target = idx.functionsById.get(direct?.functionId || token.target);
       if (target) {
-        const tail = invoke(direct?.expression || token.expression, token, parents, ctx2, target);
+        const tail = invoke(
+          direct?.expression || token.expression,
+          token,
+          parents,
+          ctx2,
+          target,
+          "Direct call",
+          awaitLabel(token, actions)
+        );
         return token.kind === "Return" && tail.length ? finish(token, tail, ctx2) : tail;
       }
       if (token.dynamic || token.candidates?.length) {
@@ -17879,6 +17948,7 @@ window.MVPanels = {
     scenarioGraph: graph,
     addOccurrence: add,
     entrySignature,
+    awaitLabel,
     sourceScenario,
     recordedScenario,
     capturedMessage,
@@ -18025,6 +18095,7 @@ window.MVPanels = {
       path.controls = [];
       path.errors = /* @__PURE__ */ new Map();
       const stop = /* @__PURE__ */ Symbol("stop");
+      const branchEnd = /* @__PURE__ */ Symbol("branch end");
       function invalid(field, reason) {
         path.errors.set(field, reason);
         throw stop;
@@ -18053,7 +18124,7 @@ window.MVPanels = {
           frame,
           fnId: ctx.fn.id,
           moduleId,
-          from: (index.homes.get(moduleId) || idx.modulesById.get(moduleId))?.name,
+          from: (index.homes.get(ctx.fn.id) || index.homes.get(moduleId) || idx.modulesById.get(moduleId))?.name,
           origin: derived,
           ...data
         }, parents, ctx);
@@ -18067,7 +18138,14 @@ window.MVPanels = {
       }
       function halt(ctx, token, label, kind = "Gap", extra = {}) {
         emit(ctx, token.source, { kind, label, outcome: label, ...extra });
-        throw stop;
+        throw branchEnd;
+      }
+      function independent(work) {
+        try {
+          work();
+        } catch (error) {
+          if (error !== branchEnd) throw error;
+        }
       }
       function choice(ctx, token, label, options, initial = "", hint = "") {
         const id = JSON.stringify([...ctx.address, key(token.source), token.kind]);
@@ -18168,7 +18246,7 @@ window.MVPanels = {
             emit(branch, site, { kind: "Gap", label: "Receiver body unresolved", outcome: "Output unknown" });
             continue;
           }
-          enter(target, branch, [r.site ? { Data: data } : data], received.id);
+          independent(() => enter(target, branch, [r.site ? { Data: data } : data], received.id));
         }
         return unknown;
       }
@@ -18202,14 +18280,23 @@ window.MVPanels = {
             port.destination
           )]
         });
+        const pair = /^http\.(Get|Post)\(/.test(token.expression) && token.binding?.match(/^(\w+)\s*,\s*(\w+)$/);
+        function bindPair(response, error) {
+          if (pair[1] !== "_") ctx.env.set(pair[1], response);
+          if (pair[2] !== "_") ctx.env.set(pair[2], error);
+        }
         if (!answer.mode.startsWith("HTTP ")) {
           const reason = answer.mode + " \xB7 request failed";
-          halt(ctx, token, reason, "Error", {
+          const failure = {
             origin: supplied,
             entryId: send.entryId,
             mechanism: "HTTP",
-            after: [{ status: "error", representation: answer.mode, origin: supplied }]
-          });
+            after: [{ status: "error", representation: answer.mode, origin: supplied, destination: pair?.[2] }]
+          };
+          if (!pair) halt(ctx, token, reason, "Error", failure);
+          bindPair(null, { error: answer.mode });
+          emit(ctx, token.source, { ...failure, kind: "Error", label: reason, outcome: reason });
+          return null;
         }
         const body = answer.read(), status = Number(answer.mode.slice(5));
         if (schema && status === 200) {
@@ -18217,6 +18304,7 @@ window.MVPanels = {
           if (error) invalid(answer.id, error);
         }
         const reply = { status, ok: status === 200, body };
+        if (pair) bindPair({ StatusCode: status, body }, null);
         emit(ctx, token.source, {
           kind: "Receive",
           label: answer.mode,
@@ -18224,7 +18312,7 @@ window.MVPanels = {
           mechanism: "HTTP",
           origin: supplied,
           outcome: "Modeled response from " + port.destination,
-          after: [value("Body", body, supplied, responseType || "JSON", token.binding)]
+          after: [value("Body", body, supplied, responseType || "JSON", pair ? pair[1] : token.binding)]
         });
         return reply;
       }
@@ -18298,7 +18386,7 @@ window.MVPanels = {
         });
         return next;
       }
-      function invoke(ctx, token, target, expression, mechanism = "Direct call") {
+      function invoke(ctx, token, target, expression, mechanism, awaitName = "") {
         const call = expression.match(/^(?:await\s+)?[\w.]+\((.*)\)\s*;?$/);
         const values = call?.[1] ? call[1].split(",").map((arg) => evaluate(arg, ctx.env)) : [];
         const data = call?.[1]?.match(/^string\(([\w.]+)\)$/)?.[1];
@@ -18319,12 +18407,14 @@ window.MVPanels = {
           mechanism,
           before: values.map((raw, i) => value(syntax.arguments?.[target.id]?.[i]?.name, raw))
         });
-        const result = enter(target, { ...ctx, address: [...ctx.address, key(token.source), target.id] }, values, row.id);
+        const child = { ...ctx, address: [...ctx.address, key(token.source), target.id] };
+        const wait = awaitName && emit(ctx, token.source, { kind: "Wait", label: awaitName });
+        const result = enter(target, child, values, row.id);
         emit(
           ctx,
           token.source,
           { kind: "Resume", label: "Return from " + name, after: [value(token.binding, result.output)] },
-          result.parents
+          wait ? [wait.id, ...result.parents] : result.parents
         );
         return result.output;
       }
@@ -18396,7 +18486,7 @@ window.MVPanels = {
         }
         const call = ctx.fn.directCalls?.find((c) => key(c.source) === key(source) && c.functionId);
         const target = idx.functionsById.get(call?.functionId || token.target);
-        if (target) return invoke(ctx, token, target, call?.expression || expression);
+        if (target) return invoke(ctx, token, target, call?.expression || expression, "Direct call", O.awaitLabel(token, actions));
         if (expression === "return") return unknown;
         const result = evaluate(expression, ctx.env);
         if (result === unknown) return modeled(ctx, token, "Unsupported \xB7 " + (expression || "operation"));
@@ -18525,9 +18615,11 @@ window.MVPanels = {
           before,
           outcome: opaqueOnly ? "Opaque \xB7 fields unavailable" : "Supplied arguments and initial memory"
         });
-        if (tokens) walk(ctx, tokens);
-        else modeled(ctx, { source: fn.sourceLocation, kind: "Entry" }, "Unsupported body \xB7 " + fn.name);
-        while (deferred.length) deferred.shift()();
+        independent(() => {
+          if (tokens) walk(ctx, tokens);
+          else modeled(ctx, { source: fn.sourceLocation, kind: "Entry" }, "Unsupported body \xB7 " + fn.name);
+        });
+        while (deferred.length) independent(deferred.shift());
       } catch (error) {
         if (error !== stop) throw error;
       }
@@ -18597,6 +18689,7 @@ window.MVPanels = {
     const owner = idx.functionsById.get(site.functionId);
     if (owner) facts.push(symbol(owner));
     if (code.subjectDefinition) facts.push(fact(code.subjectExpression || topic.subject, code.subjectDefinition));
+    if (code.connection) facts.push(fact("Broker \xB7 " + (code.broker || "address unknown"), code.connection));
     if (site.role === "subscribe") {
       facts.push(...targets(idx, code.callback || "Handler", code.handlerId, code.handlerCandidateIds));
     }
@@ -18651,7 +18744,9 @@ window.MVPanels = {
     const detail = O.organDetail(model, idx, group);
     const files = unique(detail.files);
     const paths = new Map(files.map((f) => [f.filePath, f]));
-    const members = files.flatMap((file) => idx.functionsByFile.get(file.id) || []);
+    const members = detail.functions;
+    const physical = new Set(group.moduleIds);
+    const overrides = O.organOwners(model.anatomy.organGroups || []);
     const roots = new Map(members.map((fn) => [fn.id, fn.id]));
     const knownCalls = /* @__PURE__ */ new Map();
     for (const bus of model.anatomy.messageBuses || []) {
@@ -18677,7 +18772,7 @@ window.MVPanels = {
     for (const [target, sites] of callers) {
       if (new Set(sites.map((site) => site.fn.id)).size !== 1) continue;
       const a = root(sites[0].fn.id), b = root(target);
-      if (a !== b) roots.set(b, a);
+      if (a !== b && overrides.has(a) === overrides.has(b)) roots.set(b, a);
     }
     const cells = /* @__PURE__ */ new Map(), byFile = /* @__PURE__ */ new Map(), byFunction = /* @__PURE__ */ new Map();
     const roles = [], jobs = [], proposals = [];
@@ -18696,7 +18791,7 @@ window.MVPanels = {
       return cells.get(id);
     }
     for (const file of files) {
-      const functions = idx.functionsByFile.get(file.id) || [];
+      const functions = (idx.functionsByFile.get(file.id) || []).filter((fn) => roots.has(fn.id));
       const fallback = makeCell(file);
       byFile.set(file.id, fallback);
       fallback.files.add(file);
@@ -18719,11 +18814,11 @@ window.MVPanels = {
       cell.roles.push(entry);
     }
     function at(location, fnId) {
-      if (byFunction.has(fnId)) return byFunction.get(fnId);
+      if (idx.functionsById.has(fnId)) return byFunction.get(fnId);
       const file = paths.get(location?.filePath);
       if (!file) return null;
       const candidates = (idx.functionsByFile.get(file.id) || []).filter((fn) => fn.sourceLocation?.line <= location.line && location.line <= (fn.sourceLocation.endLine || fn.sourceLocation.line));
-      return candidates.length === 1 ? byFunction.get(candidates[0].id) : byFile.get(file.id);
+      return candidates.length === 1 ? byFunction.get(candidates[0].id) : physical.has(file.moduleId) ? byFile.get(file.id) : null;
     }
     for (const fn of members) {
       const cell = byFunction.get(fn.id);
@@ -18810,7 +18905,8 @@ window.MVPanels = {
               "function"
             );
           }
-          if (!byFile.has(site.fileId)) continue;
+          if (code.handlerId && !byFunction.has(code.handlerId)) continue;
+          if (!byFile.has(site.fileId) && !byFunction.has(code.handlerId)) continue;
           const cell = byFunction.get(code.handlerId) || at(site, site.functionId);
           const incoming = site.role === "subscribe", request = site.role === "request";
           const label = bus.displayName + " \xB7 " + topic.subject;
@@ -18829,7 +18925,7 @@ window.MVPanels = {
     const systems = systemIndex(model, idx);
     for (const entry of systems.exchange.entries) {
       const head = entry.points[0];
-      if (!paths.has(head.source.filePath)) continue;
+      if (head.home?.id !== group.id) continue;
       const { operation, direction } = entry.boundary;
       detail.ports.push({
         id: entry.id,
@@ -18839,9 +18935,9 @@ window.MVPanels = {
         target: { kind: "systemSite", id: entry.id, item: entry }
       });
     }
-    for (const moduleId of group.moduleIds) {
+    for (const moduleId of /* @__PURE__ */ new Set([...group.moduleIds, ...members.map((fn) => fn.moduleId)])) {
       for (const { entry, point } of systems.byModule.get(moduleId) || []) {
-        if (entry.bus || entry.boundary?.hub || entry.caller || entry.fn || entry.layer === "state" && (!entry.access || entry.mechanism === "Memory" && point.role !== "Read")) continue;
+        if (point.home?.id !== group.id || entry.bus || entry.boundary?.hub || entry.caller || entry.fn || entry.layer === "state" && (!entry.access || entry.mechanism === "Memory" && point.role !== "Read")) continue;
         if (entry.access && point.role === "Resource") {
           role(at(point.source), "Owned state", entry.label, point.source, [fact(entry.mechanism, point.source)]);
           continue;
@@ -18969,6 +19065,9 @@ window.MVPanels = {
         assigned.has(m.id) ? "Project rule" : "Heuristic"
       ))
     ] : (group.paths || []).flatMap((path) => detail.modules.filter((m) => O.isPathInFolder(m.modulePath, path)).map((m) => fact(path + " \u2192 " + m.modulePath, { moduleId: m.id }, "module", "Heuristic")));
+    for (const fn of members) if (assigned.has(fn.id)) {
+      evidence.push(fact("Cell \xB7 " + fn.name, fn.sourceLocation, "function", "Project rule"));
+    }
     for (const file of detail.manifests) evidence.push(fact("Manifest", file, "file"));
     for (const r of roles) if (r.direction || r.name === "Owned state") evidence.push(...r.facts);
     return { ...detail, files, cells: units, roles: units.flatMap((c) => c.roles), jobs, proposals, evidence };
@@ -18989,7 +19088,9 @@ window.MVPanels = {
     const idx = O.indexModel(model);
     const anatomy = model.anatomy || {}, groups = anatomy.organGroups || [];
     const owner = O.organOwners(groups);
-    const inScope = (id) => !groupId || owner.get(id)?.id === groupId;
+    const at = O.memberAt(idx);
+    const keyFor = (id) => owner.has(id) ? id : idx.functionsById.get(id)?.moduleId || id;
+    const inScope = (id) => !groupId || owner.get(keyFor(id))?.id === groupId;
     const shown = (id) => !visibility || !!visibility.moduleActive[id];
     const fileShown = (file2) => shown(file2.moduleId) && O.focusAllowsFile(visibility?.focus, file2);
     const fnShown = (fn2) => shown(fn2.moduleId) && O.focusAllowsFunction(visibility?.focus, fn2);
@@ -19018,11 +19119,24 @@ window.MVPanels = {
     const production = /* @__PURE__ */ new Set();
     let unknownLines = false;
     for (const f of idx.filesById.values()) {
-      if (!inScope(f.moduleId)) continue;
+      const moved = (idx.functionsByFile.get(f.id) || []).filter((fn2) => owner.has(fn2.id));
+      if (!inScope(f.moduleId) && !moved.some((fn2) => inScope(fn2.id))) continue;
       const visible = fileShown(f), facts = [fact(f.filePath, f, "file")];
       file(f.id, f.filePath, visible, facts);
       if (f.isProduction !== false) production.add(f.moduleId);
-      const loc = Number.isFinite(f.loc) ? f.loc : null;
+      let loc = Number.isFinite(f.loc) ? f.loc : null;
+      if (groupId && moved.length) {
+        const allocated = /* @__PURE__ */ new Map();
+        for (const fn2 of moved) {
+          const source = fn2.sourceLocation;
+          if (!source?.line || !source.endLine || loc === null) {
+            loc = null;
+            break;
+          }
+          for (let i = source.line; i <= Math.min(source.endLine, f.loc); ++i) allocated.set(i, fn2.id);
+        }
+        if (loc !== null) loc = (inScope(f.moduleId) ? loc - allocated.size : 0) + Array.from(allocated.values()).filter(inScope).length;
+      }
       if (loc === null) unknownLines = true;
       lines(f.id, f.filePath + " \xB7 " + (loc ?? "unknown"), visible, facts, loc ?? 0);
       if (!f.isParsed || f.precision !== "filesAndFunctions") partial(f.id, f.filePath + " \xB7 file only", visible, facts);
@@ -19034,10 +19148,10 @@ window.MVPanels = {
       if (!owner.has(m.id)) unresolved(m.id, m.modulePath + " \xB7 missing home", shown(m.id), facts);
     }
     for (const ep of idx.entryPointsById.values()) {
-      if (inScope(ep.moduleId)) entry(ep.id, ep.name + " \xB7 " + ep.filePath, pointShown(ep), [fact(ep.name, ep)]);
+      if (inScope(at(ep))) entry(ep.id, ep.name + " \xB7 " + ep.filePath, pointShown(ep), [fact(ep.name, ep)]);
     }
     for (const f of idx.functionsById.values()) {
-      if (!inScope(f.moduleId)) continue;
+      if (!inScope(f.id)) continue;
       fn(f.id, (f.qualifiedName || f.name) + " \xB7 " + f.filePath, fnShown(f), [symbol(f)]);
       for (const call of f.directCalls || []) {
         if (call.functionId || /\.(?:Publish|Subscribe|Request)\(/.test(call.expression)) continue;
@@ -19069,7 +19183,7 @@ window.MVPanels = {
       );
     }
     function dependency(a, b, visible, facts) {
-      const from = owner.get(a), to = owner.get(b);
+      const from = owner.get(keyFor(a)), to = owner.get(keyFor(b));
       if (!from || !to || from.id === to.id) return false;
       if (inScope(a)) outgoing(to.id, to.name, visible, facts);
       if (inScope(b)) incoming(from.id, from.name, visible, facts);
@@ -19079,11 +19193,11 @@ window.MVPanels = {
     for (const source of idx.functionsById.values()) {
       for (const call of source.directCalls || []) {
         const target = idx.functionsById.get(call.functionId);
-        if (!target || !inScope(source.moduleId) && !inScope(target.moduleId)) continue;
+        if (!target || !inScope(source.id) && !inScope(target.id)) continue;
         const visible = fnShown(source) && fnShown(target);
         const facts = [symbol(source), fact(call.expression, call.source), symbol(target)];
-        if (!dependency(source.moduleId, target.moduleId, visible, facts)) continue;
-        const key = JSON.stringify([owner.get(source.moduleId).id, target.id]);
+        if (!dependency(source.id, target.id, visible, facts)) continue;
+        const key = JSON.stringify([owner.get(keyFor(source.id)).id, target.id]);
         direct.add(JSON.stringify([source.moduleId, target.moduleId, call.source.filePath, call.source.line]));
         contract(key, "Call \xB7 " + target.qualifiedName, visible, facts);
         mechanism("inProcess", O.protocolStyle("inProcess").label, visible, facts);
@@ -19123,12 +19237,12 @@ window.MVPanels = {
       const matched = /* @__PURE__ */ new Set();
       const key = (id, fileId, line) => JSON.stringify([id, fileId, line]);
       for (const d of bus.deliveries || []) {
-        const a = d.sourceModuleId, b = d.targetModuleId;
-        if (!inScope(a) && !inScope(b)) continue;
         const topic = topics.get(d.subjectId), sub = topics.get(d.subscriptionId || d.subjectId);
         const pub = topic?.publishers.find((p) => p.fileId === d.sourceFileId && p.line === d.sourceLine);
         const site = sub?.subscribers.find((s) => s.fileId === d.targetFileId && s.line === d.targetLine);
         if (!pub || !site) continue;
+        const a = keyFor(at(pub)), b = keyFor(at(site));
+        if (!inScope(a) && !inScope(b)) continue;
         matched.add(key(topic.id, pub.fileId, pub.line));
         matched.add(key(sub.id, site.fileId, site.line));
         const visible = pointShown(pub) && pointShown(site);
@@ -19139,7 +19253,7 @@ window.MVPanels = {
       }
       for (const t of bus.subjects) {
         for (const site of [...t.publishers, ...t.subscribers]) {
-          if (!inScope(site.moduleId)) continue;
+          if (!inScope(at(site))) continue;
           const facts = messageFacts(site, t, idx);
           const visible = pointShown(site), id = key(t.id, site.fileId, site.line);
           mechanism(bus.id, bus.displayName, visible, facts);
@@ -19151,6 +19265,18 @@ window.MVPanels = {
         }
       }
     }
+    for (const joint of systemIndex(model, idx).rows) {
+      if (joint.layer !== "contracts" || !joint.decl) continue;
+      const participants = joint.points.filter((p) => p.role !== "References");
+      const local = participants.filter((p) => !groupId || p.home?.id === groupId);
+      if (!local.length) continue;
+      contract(
+        joint.id,
+        joint.mechanism + " \xB7 " + joint.label,
+        local.some((p) => pointShown(p)),
+        participants.map((p) => fact([p.home?.name, p.role, p.label].filter(Boolean).join(" \xB7 "), p.source))
+      );
+    }
     const observed = counter("Recorded message events");
     const bound = recording && recording.snapshotId === model.snapshotId;
     let unmapped = false;
@@ -19159,7 +19285,7 @@ window.MVPanels = {
       for (const [i, event] of (span.events || []).entries()) {
         if (!["messageSend", "messageReceive"].includes(event.kind)) continue;
         if (!res.moduleId) unmapped = true;
-        if (inScope(res.moduleId)) observed(
+        if (inScope(res.functionId || res.moduleId)) observed(
           JSON.stringify([span.spanKey, i]),
           event.kind + " \xB7 " + (event.destination || span.name) + " \xB7 " + event.offsetMs + " ms",
           pointShown(res),
@@ -19193,7 +19319,27 @@ window.MVPanels = {
     const idx = O.indexModel(model), anatomy = model.anatomy;
     const before = O.organOwners(anatomy.organGroups), after = O.organOwners(nextGroups);
     const members = [], connections = [], affected = /* @__PURE__ */ new Set();
-    const path = (id) => idx.modulesById.get(id)?.modulePath || id;
+    const at = O.memberAt(idx);
+    const path = (id) => {
+      const fn = idx.functionsById.get(id);
+      return fn ? fn.filePath + " \xB7 " + (fn.qualifiedName || fn.name) : idx.modulesById.get(id)?.modulePath || id;
+    };
+    const changed = /* @__PURE__ */ new Set();
+    for (const fn of model.functions) {
+      if (!before.has(fn.id) && !after.has(fn.id)) continue;
+      const a = before.get(fn.id) || before.get(fn.moduleId);
+      const b = after.get(fn.id) || after.get(fn.moduleId);
+      if (a && b) {
+        if (a.id !== b.id || before.has(fn.id) !== after.has(fn.id)) {
+          affected.add(a.id);
+          affected.add(b.id);
+          changed.add(fn.id);
+        }
+        before.set(fn.id, a);
+        after.set(fn.id, b);
+      }
+    }
+    const endpoint = (id) => before.has(id) ? id : idx.functionsById.get(id)?.moduleId || id;
     const label = (group) => group.name + (group.shared ? " (shared)" : "");
     for (const mod of model.modules) {
       const a = before.get(mod.id), b = after.get(mod.id);
@@ -19206,13 +19352,18 @@ window.MVPanels = {
       const describe = (groups) => {
         const g = groups.find((item) => item.id === group.id);
         if (!g) return "\u2014";
-        return label(g) + " \xB7 " + boundaryOrigin(g) + " \xB7 " + g.moduleIds.map(path).join(", ");
+        const owners = groups === nextGroups ? after : before;
+        const ids = /* @__PURE__ */ new Set([...g.moduleIds, ...g.functionIds || []]);
+        for (const id of changed) if (owners.get(id)?.id === g.id) ids.add(id);
+        return label(g) + " \xB7 " + boundaryOrigin(g) + " \xB7 " + Array.from(ids, path).join(", ");
       };
       members.push({ id: group.id, before: describe(anatomy.organGroups), after: describe(nextGroups) });
     }
     const seen = /* @__PURE__ */ new Set();
     function edge(a, b, title, peer = "", direction = "") {
-      if (!before.has(a) || !peer && !before.has(b)) return;
+      a = endpoint(a);
+      b = endpoint(b);
+      if (!before.has(a) || !after.has(a) || !peer && (!before.has(b) || !after.has(b))) return;
       const describe = (owners) => {
         const start = owners.get(a), end = owners.get(b);
         if (peer) {
@@ -19235,24 +19386,47 @@ window.MVPanels = {
     }
     for (const fn of model.functions) for (const call of fn.directCalls || []) {
       const to = idx.functionsById.get(call.functionId);
-      if (to) edge(fn.moduleId, to.moduleId, fn.name + " \u2192 " + to.name);
+      if (to) edge(fn.id, to.id, fn.name + " \u2192 " + to.name);
     }
     for (const bus of anatomy.messageBuses || []) {
       const subjects = new Map(bus.subjects.map((t) => [t.id, t.subject]));
       for (const route of bus.deliveries) edge(
-        route.sourceModuleId,
-        route.targetModuleId,
+        route.sourceFunctionId || route.sourceModuleId,
+        route.targetFunctionId || route.targetModuleId,
         bus.displayName + " \xB7 " + subjects.get(route.subjectId)
       );
       for (const t of bus.subjects) for (const site of [...t.publishers, ...t.subscribers]) {
-        edge(site.moduleId, null, site.role + " \xB7 " + t.subject, bus.displayName, site.role);
+        edge(at(site), null, site.role + " \xB7 " + t.subject, bus.displayName, site.role);
       }
     }
     for (const ex of anatomy.externalExchanges || []) {
       for (const id of ex.connectedModuleIds) edge(id, null, ex.direction, ex.peerName, ex.direction);
     }
-    for (const ep of idx.entryPointsById.values()) edge(ep.moduleId, null, "Entry point", ep.name, "inbound");
+    for (const route of systemIndex(model, idx).rows) {
+      if (route.layer !== "transport" || !(route.send || route.receive)) continue;
+      const [start, ...ends] = route.points;
+      const title = route.mechanism + " \xB7 " + route.label;
+      if (route.send && route.receive) {
+        for (const end of ends) edge(at(start.source), at(end.source), title);
+      } else {
+        edge(at(start.source), null, title, route.peer || route.gap, route.send ? "outbound" : "inbound");
+      }
+    }
+    for (const ep of idx.entryPointsById.values()) edge(at(ep), null, "Entry point", ep.name, "inbound");
     return { members, connections };
+  }
+  function mapOccurrences(rows, hit) {
+    const id = hit.kind === "organPort" && hit.item.target.kind === "systemSite" ? hit.item.target.item.id : hit.id;
+    const loc = hit.item?.site || hit.item?.sourceLocation || hit.item?.points?.[0]?.source;
+    const matches = rows.filter((row) => row.id === id || row.entryId === id || loc?.filePath && loc?.line && row.source?.filePath === loc.filePath && row.source?.line === loc.line);
+    if (!matches.length) {
+      for (const row of rows) {
+        if (row.fnId === id || hit.kind === "atlasCell" && row.source && hit.item.roles.some((role) => role.site.filePath === row.source.filePath && role.site.line === row.source.line)) matches.push(row);
+      }
+    }
+    const exact = matches.filter((row) => row.id === id);
+    const endpoints = matches.filter((row) => row.entryId === id);
+    return exact.length ? exact : endpoints.length ? endpoints : matches;
   }
   function recordedBoundaries(model, recording) {
     const rows = /* @__PURE__ */ new Map();
@@ -19262,7 +19436,7 @@ window.MVPanels = {
     const byId = new Map(spans.map((s) => [s.traceId + ":" + s.spanId, s]));
     const home = (span) => {
       const target = span && O.spanTargetInfo(span);
-      return target?.mapped && homes.get(target.moduleId);
+      return target?.mapped && (homes.get(target.functionId) || homes.get(target.moduleId));
     };
     const name = (group) => group.name + " (" + boundaryOrigin(group) + ")";
     for (const span of spans) {
@@ -19305,10 +19479,13 @@ window.MVPanels = {
     const files = new Map(model.files.map((file) => [file.filePath, file]));
     const rows = [], bySite = /* @__PURE__ */ new Map(), byModule = /* @__PURE__ */ new Map(), locals = [], byId = /* @__PURE__ */ new Map();
     const moduleAt = (loc) => files.get(loc?.filePath)?.moduleId || loc?.moduleId;
-    const owner = (loc) => homes.get(moduleAt(loc)) || idx.modulesById.get(moduleAt(loc));
+    const at = O.memberAt(idx);
+    const owner = (loc) => homes.get(at(loc)) || homes.get(moduleAt(loc)) || idx.modulesById.get(moduleAt(loc));
     function point(role, loc, label = role) {
       const mod = moduleAt(loc);
-      return { role, moduleId: mod, home: owner(loc), source: loc, label };
+      const member = at(loc);
+      const pin = homes.has(member) && idx.functionsById.has(member) ? member : null;
+      return { role, moduleId: mod, pin, home: pin ? homes.get(pin) : homes.get(mod) || idx.modulesById.get(mod), source: loc, label };
     }
     function push(map, key, item) {
       if (!map.has(key)) map.set(key, []);
@@ -19342,7 +19519,7 @@ window.MVPanels = {
         const points = [point("Caller", call.source, fn.name + " \xB7 " + call.expression)];
         if (target) {
           points.push(point("Callee", target.sourceLocation, target.qualifiedName || target.name));
-          if (fn.moduleId !== target.moduleId) push(uses, target.id, point("Uses", call.source, call.expression));
+          if (fn.moduleId !== target.moduleId || homes.has(fn.id) || homes.has(target.id)) push(uses, target.id, point("Uses", call.source, call.expression));
         } else for (const candidate of call.candidateIds) {
           const possible = idx.functionsById.get(candidate);
           if (possible) points.push(point("Candidate", possible.sourceLocation, possible.name));
@@ -19377,7 +19554,8 @@ window.MVPanels = {
     const inline = /* @__PURE__ */ new Map();
     const handlers = /* @__PURE__ */ new Map(), endpoints = /* @__PURE__ */ new Map(), responses = /* @__PURE__ */ new Map(), matched = /* @__PURE__ */ new Set();
     const requests = /* @__PURE__ */ new Map();
-    const portKey = (p) => JSON.stringify([p.mechanism, p.destination, p.mechanism === "HTTP" ? p.operation : ""]);
+    const ipcChannel = { invoke: "request", handle: "request", send: "event", on: "event", Dial: "socket", Listen: "socket" };
+    const portKey = (p) => JSON.stringify([p.mechanism, p.destination, p.mechanism === "HTTP" ? p.operation : p.mechanism === "IPC" ? ipcChannel[p.operation] : ""]);
     const enclosing = (loc) => (idx.functionsByFile.get(files.get(loc.filePath)?.id) || []).find((f) => f.sourceLocation?.line <= loc.line && loc.line <= (f.sourceLocation.endLine || f.sourceLocation.line));
     for (const p of ports) if (p.inlineHandler && p.handlerEndLine) push(inline, p.source.filePath, p);
     const scope = (loc) => {
@@ -19412,6 +19590,18 @@ window.MVPanels = {
       if (receive?.inlineHandler) points.push(point("Handler", receive.source, "Inline handler"));
       const sourceFn = send && enclosing(send.source);
       const reply = [];
+      if (kind === "IPC" && receive?.operation === "handle" && handler) {
+        const body = sites.scenario?.bodies?.[handler.id];
+        for (const source of sites.returns?.[handler.id] || []) {
+          const value = body?.find((s) => s.kind === "Return" && s.supportedExpression && siteKey(s.source) === siteKey(source));
+          reply.push({
+            mechanism: kind,
+            operation: "Handler return",
+            source,
+            response: (value?.expression || "IPC result") + " \xB7 format unknown"
+          });
+        }
+      }
       if (kind === "HTTP") {
         const server = receive?.inlineHandler ? siteKey(receive.source) : handler?.id;
         const client = send && scope(send.source);
@@ -19608,6 +19798,8 @@ window.MVPanels = {
           layer: row.layer,
           emphasis,
           entries: [],
+          fromFunction: from && a.pin,
+          toFunction: to && b.pin,
           observed: row.check && reached ? reached.has(row.id) : void 0,
           start: a?.home?.name || row.peer || "Unknown",
           end: b?.home?.name || row.peer || "Unknown",
@@ -19691,7 +19883,7 @@ window.MVPanels = {
     const organId = home && (!mod || home.moduleIds.includes(mod)) ? home.id : null;
     return { ...address, organId, item };
   }
-  Object.assign(O, { selectionAddress, resolveSelection, siteKey, systemIndex, systemBundles, deliveryRule, matchReason, boundaryOrigin, boundaryImpact, recordedBoundaries, atlasCounts, observation, atlasAnatomy, routeFacts, edgeFacts, fact, symbol, messageFacts, messageEvidence });
+  Object.assign(O, { mapOccurrences, selectionAddress, resolveSelection, siteKey, systemIndex, systemBundles, deliveryRule, matchReason, boundaryOrigin, boundaryImpact, recordedBoundaries, atlasCounts, observation, atlasAnatomy, routeFacts, edgeFacts, fact, symbol, messageFacts, messageEvidence });
 })(window["MVOrganism"]);
 ;
 (function(S, M) {
@@ -20260,13 +20452,13 @@ window.MVPanels = {
     function project(layout, screen) {
       if (!parts.length || !layout) return;
       const width = host.clientWidth, height = host.clientHeight;
-      const projectId = (id) => {
-        const p = layout.modulePositions[id]?.position;
+      const projectId = (id, pin) => {
+        const p = pin && layout.functionPositions?.[pin]?.position || layout.modulePositions[id]?.position;
         return p && screen(p);
       };
       const used = [];
       for (const { line, label, bundle } of parts) {
-        let a = projectId(bundle.from), b = projectId(bundle.to);
+        let a = projectId(bundle.from, bundle.fromFunction), b = projectId(bundle.to, bundle.toFunction);
         line.hidden = label.hidden = !(a || b);
         if (label.hidden) continue;
         const single = !bundle.to && ["protection", "state"].includes(bundle.layer);
@@ -25460,8 +25652,33 @@ window.MVPanels = {
     if (sceneApi) sceneApi.resize();
   }
   setInspectorCollapsed(inspectorCollapsed);
+  const alternatePlacements = /* @__PURE__ */ new WeakMap();
+  function stateForSide(side) {
+    const st = payload?.organismState;
+    const placement = side === "B" && st?.comparison?.placementB;
+    if (!placement) return st || null;
+    if (!alternatePlacements.has(st)) {
+      const anatomy = st.model.anatomy;
+      const organs = { ...anatomy.organs };
+      for (const group of placement.groups) for (const id of group.moduleIds) {
+        organs[id] = { ...organs[id], groupId: group.id };
+      }
+      const model = {
+        ...st.model,
+        boundaries: placement.boundaries,
+        anatomy: { ...anatomy, organs, organGroups: placement.groups }
+      };
+      alternatePlacements.set(st, { ...st, model, layout: placement.layout });
+    }
+    return alternatePlacements.get(st);
+  }
+  function comparisonSide() {
+    const cmp = payload?.organismState?.comparison;
+    if (!cmp) return "single";
+    return selection?.side || (scenarioRecord?.recordingId === cmp.recordingB.recordingId ? "B" : "A");
+  }
   function currentState() {
-    return payload && payload.organismState || null;
+    return stateForSide(comparisonSide());
   }
   function isCurrentlyLive(st) {
     if (!st) return true;
@@ -26879,7 +27096,10 @@ window.MVPanels = {
   function syncScenario(force = false) {
     if (!visibleModel || !visibleIdx || currentState()?.loading || currentState()?.building) return;
     const st = currentState();
-    const rec = st?.comparison ? selection?.side === "B" ? st.comparison.recordingB : st.comparison.recordingA : st?.activeRecording;
+    const rec = st?.comparison ? comparisonSide() === "B" ? st.comparison.recordingB : st.comparison.recordingA : st?.activeRecording;
+    if (st?.comparison?.placementB && st.model.boundaries?.token !== visibleModel.boundaries?.token) {
+      syncSceneData();
+    }
     if (!rec && !scenarioRequest) {
       if (scenarioRecord && ["span", "error", "scenarioStep"].includes(selection?.kind)) {
         selection = null;
@@ -27156,6 +27376,11 @@ window.MVPanels = {
     updateScenarioControls();
   }
   function updateScenarioControls() {
+    const picker = scenarioPane.querySelector("[data-occurrences]");
+    if (picker instanceof HTMLSelectElement) {
+      picker.value = scenarioStep;
+      if (!picker.value) picker.remove();
+    }
     const direction = scenarioPane.querySelector(".organism-step-direction");
     const row = scenario?.byId.get(scenarioStep);
     if (direction) {
@@ -27200,9 +27425,12 @@ window.MVPanels = {
     const hit = stepHit(row);
     if (hit.kind === "systemSite") overlays.add(hit.item.layer);
     const moduleId = hit.item?.moduleId || hit.item?.points?.[0]?.moduleId || row.span && M.spanTargetInfo(row.span).moduleId;
-    if (cutawayId && moduleId && organOfModule(moduleId)?.id !== cutawayId) dismissCutaway();
+    if (cutawayId && moduleId && organOfModule(moduleId, row.fnId)?.id !== cutawayId) dismissCutaway();
     selectAndInspect(hit, { focusCamera: true, fromScenario: true });
-    if (row.span && !cutawayId && row.span.resolution?.fileId && visibleIdx.filesById.has(row.span.resolution.fileId)) {
+    const pinned = row.fnId && participation().homes.get(row.fnId);
+    if (pinned && !cutawayId) {
+      sceneApi?.focusModule(pinned.moduleIds[0]);
+    } else if (row.span && !cutawayId && row.span.resolution?.fileId && visibleIdx.filesById.has(row.span.resolution.fileId)) {
       sceneApi?.focusFile(row.span.resolution.fileId);
     } else if (moduleId && !cutawayId && (hit.kind === "systemSite" || hit.kind === "span")) sceneApi?.focusModule(moduleId);
     inspectorBody.scrollTop = 0;
@@ -27215,23 +27443,44 @@ window.MVPanels = {
     if (hit.kind === "span" && currentState()?.comparison && scenarioRecord && scenarioRecord.recordingId !== currentState().comparison["recording" + hit.side]?.recordingId) {
       syncScenario(true);
     }
-    const id = hit.kind === "organPort" && hit.item.target.kind === "systemSite" ? hit.item.target.item.id : hit.id;
-    const loc = hit.item?.site || hit.item?.sourceLocation || hit.item?.points?.[0]?.source;
-    const matches = scenario.rows.filter((row) => row.id === id || row.entryId === id || loc?.filePath && loc?.line && row.source?.filePath === loc.filePath && row.source?.line === loc.line);
-    if (!matches.length) {
-      for (const row of scenario.rows) {
-        if (row.fnId === id || hit.kind === "atlasCell" && row.source && hit.item.roles.some((role) => role.site.filePath === row.source.filePath && role.site.line === row.source.line)) matches.push(row);
+    const choices = M.mapOccurrences(scenario.rows, hit);
+    scenarioPane.querySelector("[data-occurrences]")?.remove();
+    if (!choices.length) return;
+    const selected = choices.find((row) => row.id === scenarioStep) || choices[0];
+    pauseScenario();
+    if (scenarioRecord) {
+      pausePlayback();
+      seekTo(selected.offsetMs);
+    }
+    for (const group of selected.groups) collapsedCalls.delete(group);
+    scenarioStep = selected.id;
+    renderScenario();
+    if (choices.length > 1) {
+      const picker = document.createElement("select");
+      picker.className = "organism-select";
+      picker.dataset.occurrences = "";
+      picker.setAttribute("aria-label", "Occurrences at this site");
+      for (const [i, row] of choices.entries()) {
+        const label = [
+          String(i + 1) + " of " + choices.length,
+          row.kind,
+          row.label,
+          scenario.lanes.get(row.lane),
+          scenarioRecord && recordedTime(row.offsetMs)
+        ].filter(Boolean).join(" \xB7 ");
+        picker.add(new Option(label, row.id, false, row.id === scenarioStep));
       }
+      picker.addEventListener("change", () => {
+        const row = scenario.byId.get(picker.value);
+        if (row.groups.some((group) => collapsedCalls.has(group))) {
+          for (const group of row.groups) collapsedCalls.delete(group);
+          renderScenario();
+        }
+        chooseScenarioRow(row.id);
+      });
+      scenarioPane.querySelector(".organism-scenario-header").append(picker);
     }
-    const exact = matches.filter((row) => row.id === id || row.entryId === id);
-    const selected = exact.length === 1 ? exact[0] : matches.length === 1 ? matches[0] : null;
-    if (selected && !matches.some((row) => row.id === scenarioStep)) {
-      pauseScenario();
-      for (const group of selected.groups) collapsedCalls.delete(group);
-      scenarioStep = selected.id;
-      renderScenario();
-      updateScenarioControls();
-    }
+    scenarioPane.querySelector('[aria-current="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
   function recordedTime(ms) {
     return Number.isFinite(ms) ? Number(ms.toFixed(6)) + " ms" : "Unknown time";
@@ -27456,7 +27705,7 @@ window.MVPanels = {
     }
     function populateSpanTrack(track, recording, laneKind, mappedOnly, unpairedKeys) {
       const spans = recording && recording.spans || [];
-      const boundaries = M.recordedBoundaries(currentState().model, recording);
+      const boundaries = M.recordedBoundaries(stateForSide(laneKind).model, recording);
       spans.forEach(function(span) {
         const target = M.spanTargetInfo(span);
         if (mappedOnly && !target.mapped) return;
@@ -28185,8 +28434,10 @@ window.MVPanels = {
     if (sub) btn.append(mkEl("div", "organism-hit-sub", sub));
     return btn;
   }
-  function organOfModule(moduleId) {
+  function organOfModule(moduleId, functionId) {
     const anatomy = visibleModel && visibleModel.anatomy;
+    const pinned = functionId && anatomy?.organGroups?.find((g) => g.functionIds?.includes(functionId));
+    if (pinned) return pinned;
     const organ = anatomy && anatomy.organs && anatomy.organs[moduleId];
     if (!organ || !organ.groupId) return null;
     return findOrgan(organ.groupId);
@@ -28196,6 +28447,7 @@ window.MVPanels = {
     (group.moduleIds || []).forEach(function(id) {
       M.addToFocus(focus, visibleIdx, "module", id);
     });
+    for (const id of group.functionIds || []) M.addToFocus(focus, visibleIdx, "function", id);
     pinFocus("Organ " + group.name + ": " + countLabel((group.moduleIds || []).length, "module", "modules"), focus);
   }
   function focusActionRow(entry) {
@@ -28755,7 +29007,7 @@ window.MVPanels = {
       for (const item of entry.exchanges || []) if (item.boundary.direction === "outbound") {
         body.append(followOperation(item, "Output \u2192 " + item.label));
       }
-      const group = organOfModule(entry.fn.moduleId);
+      const group = organOfModule(entry.fn.moduleId, entry.fn.id);
       const cell = group && M.atlasAnatomy(visibleModel, visibleIdx, group).cells.find((c) => c.functions.some((f) => f.id === entry.fn.id));
       if (cell) body.append(
         mkButton("Inside cell \xB7 " + cell.name, () => inspectMember(group.id, "atlasCell", cell)),
@@ -29179,9 +29431,9 @@ window.MVPanels = {
       inspectorBody.append(section.details);
     }
   }
-  function openMessageRoute(bus, subject, sender, homeModuleId = sender.moduleId) {
+  function openMessageRoute(bus, subject, sender, endpoint = sender) {
     const item = M.messageRoute(bus, subject, sender, visibleIdx);
-    const home = organOfModule(homeModuleId);
+    const home = organOfModule(endpoint.moduleId, endpoint.code?.handlerId || endpoint.functionId);
     dismissCutaway();
     if (shellMode !== "shell") setShellMode("shell", { fitAfterExit: false });
     const hit = {
@@ -29225,7 +29477,7 @@ window.MVPanels = {
             bus.displayName,
             receiver ? "Possible delivery \xB7 registration line " + receiver.line : (sender.code?.payload || sender.filePath) + " \xB7 line " + sender.line,
             "",
-            () => openMessageRoute(bus, subject, sender, receiver?.moduleId)
+            () => openMessageRoute(bus, subject, sender, receiver)
           );
           row.dataset.routeSubject = subject.subject;
           links.push(row);
@@ -29240,7 +29492,7 @@ window.MVPanels = {
           "Registration",
           "No known publisher \xB7 line " + site.line,
           "",
-          () => inspectMember(organOfModule(site.moduleId)?.id, "messageSubject", item)
+          () => inspectMember(organOfModule(site.moduleId, site.code?.handlerId || site.functionId)?.id, "messageSubject", item)
         ));
       }
     }
@@ -29255,7 +29507,7 @@ window.MVPanels = {
     const send = sender.code || {};
     const projection = send.projection;
     const example = hit.sample;
-    const ownerName = (site) => (organOfModule(site.moduleId) || visibleIdx.modulesById.get(site.moduleId) || {}).name || site.moduleId;
+    const ownerName = (site) => (organOfModule(site.moduleId, site.code?.handlerId || site.functionId) || visibleIdx.modulesById.get(site.moduleId) || {}).name || site.moduleId;
     const hero = mkEl("div", "organism-hero-card organism-message-route");
     hero.dataset.routeId = route.id;
     hero.append(mkEl("span", "organism-kind-pill", example ? "Simulation \xB7 supplied example" : "Explore from source"));
@@ -29430,7 +29682,8 @@ window.MVPanels = {
       visibility.focus = atlasFocus;
     }
     const snap = full.snapshotId;
-    const recording = st.activeRecording?.snapshotId === snap ? st.activeRecording : null;
+    const selectedRecording = st.comparison ? scenarioRecord : st.activeRecording;
+    const recording = selectedRecording?.snapshotId === snap ? selectedRecording : null;
     const metrics = M.atlasCounts(full, groupId, visibility, recording);
     const profile = full.anatomy?.profile || {};
     const inclusion = profile.includesTestsAndDocs || profile.excludedSummary?.startsWith("Showing all") ? "Tests and docs included" : profile.includesTestsAndDocs === false ? "Tests and docs excluded" : "Test and doc coverage unknown";
@@ -29743,7 +29996,7 @@ window.MVPanels = {
       back,
       mkEl("h4", "", "Project boundaries"),
       line(data.document.snapshotId),
-      line("A module moves with all its files and cells. References keep their source addresses.")
+      line("Move a whole module or a behavioral cell. Pinned cells keep their own home and source addresses.")
     );
     if (isFolderFiltered) panel.append(line("This preview includes the entire repository."));
     const form = mkEl("div", "organism-boundary-form");
@@ -29763,7 +30016,8 @@ window.MVPanels = {
       ["rename", "Rename"],
       ["split", "Split into a new organ"],
       ["merge", "Merge into another organ"],
-      ["move", "Move members"],
+      ["move", "Move modules"],
+      ["cell", "Move cells"],
       ["share", "Extract shared component"]
     ];
     const kind = choices("Change", "kind", options);
@@ -29779,6 +30033,30 @@ window.MVPanels = {
     const selected = /* @__PURE__ */ new Set();
     const assigned = new Set(data.assignedMembers);
     const memberList = mkEl("div", "organism-boundary-form");
+    const cellList = mkEl("div", "organism-boundary-form");
+    const chosenFunctions = /* @__PURE__ */ new Set();
+    const functionLabel = (fn) => (fn.qualifiedName || fn.name) + " \xB7 " + fn.filePath;
+    const memberLabel = (id) => idx.functionsById.has(id) ? functionLabel(idx.functionsById.get(id)) : idx.modulesById.get(id)?.modulePath || id;
+    for (const cell of M.atlasAnatomy(model, idx, source).cells) {
+      if (!cell.functions.length) continue;
+      const row = mkEl("label", "organism-boundary-member");
+      const check = document.createElement("input");
+      check.type = "checkbox";
+      check.value = cell.id;
+      check.dataset.cell = cell.name;
+      check.addEventListener("change", () => {
+        for (const fn of cell.functions) {
+          if (check.checked) chosenFunctions.add(fn.id);
+          else chosenFunctions.delete(fn.id);
+        }
+      });
+      const content = mkEl("div");
+      content.append(mkEl("strong", "", cell.name));
+      for (const fn of cell.functions) content.append(line(functionLabel(fn) + (assigned.has(fn.id) ? " \xB7 Project-defined" : " \xB7 Follows module")));
+      row.append(check, content);
+      cellList.append(row);
+    }
+    if (!cellList.childElementCount) cellList.append(line("No function-backed cells in this organ."));
     for (const id of source.moduleIds) {
       const row = mkEl("label", "organism-boundary-member");
       const check = document.createElement("input");
@@ -29803,8 +30081,9 @@ window.MVPanels = {
         name.placeholder = kind.value === "share" ? "Shared component name" : "Organ name";
         fields.append(name);
       } else fields.append(line("Destination"), target);
-      if (["split", "share", "move"].includes(kind.value)) fields.append(line("Choose modules"), memberList);
-      else fields.append(line("Members \xB7 " + source.moduleIds.map((id) => idx.modulesById.get(id).modulePath).join(", ")));
+      if (kind.value === "cell") fields.append(line("Choose cells"), cellList);
+      else if (["split", "share", "move"].includes(kind.value)) fields.append(line("Choose modules"), memberList);
+      else fields.append(line("Members \xB7 " + [...source.moduleIds, ...source.functionIds || []].map(memberLabel).join(", ")));
     };
     kind.addEventListener("change", refresh);
     refresh();
@@ -29824,18 +30103,20 @@ window.MVPanels = {
       const action = kind.value;
       if (["rename", "split", "share"].includes(action) && (!name.value.trim() || action === "rename" && name.value.trim() === source.name)) {
         notice.textContent = "Enter a new name.";
-      } else if (["merge", "move"].includes(action) && !target.value) {
+      } else if (["merge", "move", "cell"].includes(action) && !target.value) {
         notice.textContent = "Choose another organ as the destination.";
+      } else if (action === "cell" && !chosenFunctions.size) {
+        notice.textContent = "Choose at least one cell.";
       } else if (["split", "share", "move"].includes(action) && !selected.size) {
         notice.textContent = "Choose at least one module.";
       } else if (action === "split" && selected.size === source.moduleIds.length) {
         notice.textContent = "A split needs at least one module on each side.";
       } else preview(kind.selectedOptions[0].text, {
-        kind: action,
+        kind: action === "cell" ? "move" : action,
         source: source.id,
         name: name.value.trim(),
         target: target.value,
-        members: Array.from(selected)
+        members: Array.from(action === "cell" ? chosenFunctions : selected)
       });
     });
     submit.classList.add("organism-primary-btn");
@@ -29846,10 +30127,11 @@ window.MVPanels = {
     for (const rule of rules.slice().sort((a, b) => reviews(b.id).length - reviews(a.id).length)) {
       const card = mkEl("div", "organism-boundary-rule");
       const destination = groups.find((g) => g.id === rule.target)?.name || rule.name;
-      const title = options.find((o) => o[0] === rule.kind)?.[1] + " \xB7 " + destination;
-      card.append(mkEl("strong", "", title), line(rule.kind === "rename" ? rule.target : rule.members.map((id) => id.replace(/^mod:/, "")).join(", ")));
+      const kindLabel = rule.kind === "move" && rule.members.some((id) => id.startsWith("fn:")) ? "cell" : rule.kind;
+      const title = options.find((o) => o[0] === kindLabel)?.[1] + " \xB7 " + destination;
+      card.append(mkEl("strong", "", title), line(rule.kind === "rename" ? rule.target : rule.members.map(memberLabel).join(", ")));
       for (const issue of reviews(rule.id)) {
-        const items = issue.isTarget ? groups.map(describe) : model.modules.filter((m) => !assigned.has(m.id)).map((m) => [m.id, m.modulePath]);
+        const items = issue.isTarget ? groups.map(describe) : issue.reference.startsWith("fn:") ? model.functions.filter((fn) => !assigned.has(fn.id)).map((fn) => [fn.id, functionLabel(fn)]) : model.modules.filter((m) => !assigned.has(m.id)).map((m) => [m.id, m.modulePath]);
         const score = (item) => Number(issue.candidates.includes(item[0]));
         items.sort((a, b) => score(b) - score(a));
         const select = choices(
@@ -29976,7 +30258,9 @@ window.MVPanels = {
       row.dataset.memberId = item.id;
       return row;
     }
-    renderMessageLinks((site) => group.moduleIds.includes(site.moduleId));
+    const at = M.memberAt(visibleIdx);
+    const homes = M.organOwners(visibleModel.anatomy.organGroups);
+    renderMessageLinks((site) => (homes.get(at(site)) || homes.get(site.moduleId))?.id === group.id);
     section("Manifests", detail.manifests, (file) => member("file", file, file.name, "File", file.filePath));
     const assigned = new Set(st.model.boundaries?.assignedMembers || []);
     section("Modules", detail.modules, (mod) => member(
@@ -31382,13 +31666,21 @@ window.MVPanels = {
     }, "arch-btn"));
     inspectorBody.append(actions);
     renderMessageLinks((site) => site.fileId === file.id);
-    const group = organOfModule(file.moduleId);
-    const detail = group && M.atlasAnatomy(visibleModel, visibleIdx, group);
-    const roles = detail?.roles.filter((r) => r.site.filePath === file.filePath) || [];
+    const homes = /* @__PURE__ */ new Set([organOfModule(file.moduleId)]);
+    for (const fn of visibleIdx.functionsByFile.get(file.id) || []) homes.add(organOfModule(file.moduleId, fn.id));
+    const contributions = Array.from(homes).filter(Boolean).map((group) => ({
+      group,
+      roles: M.atlasAnatomy(visibleModel, visibleIdx, group).roles.filter((r) => r.site.filePath === file.filePath)
+    }));
+    const roles = contributions.flatMap((c) => c.roles);
     whyHere([M.fact(file.filePath, file, "file"), ...roles.flatMap((r) => r.facts)]);
     if (roles.length) {
       const sites = mkSection("Roles in this file", roles.length, true);
-      roleRows(sites.body, roles, group.id);
+      for (const item of contributions) {
+        if (!item.roles.length) continue;
+        if (contributions.length > 1) sites.body.append(mkEl("strong", "", item.group.name));
+        roleRows(sites.body, item.roles, item.group.id);
+      }
       inspectorBody.append(sites.details);
     }
     const stFileDiff = currentState();
@@ -31459,9 +31751,9 @@ window.MVPanels = {
         }
         arr.push(fn);
       });
-      byType.forEach(function(group2, typeName) {
+      byType.forEach(function(group, typeName) {
         sec.body.append(mkEl("div", "organism-type-head", typeName));
-        group2.forEach(function(fn) {
+        group.forEach(function(fn) {
           const line = fn.sourceLocation && fn.sourceLocation.line;
           const row = mkEl("div", "organism-item-row");
           const selBtn = mkButton((fn.isEntryPoint ? "\u25CE " : "") + fn.name + (line ? " :" + line : ""), function() {
@@ -32170,7 +32462,7 @@ window.MVPanels = {
         if (spans.some((hit) => hit.spanKey === span.spanKey)) inspectorBody.append(siteRow(index.byId.get(id)));
       }
     }
-    const boundary = M.recordedBoundaries(st.model, recording).get(span.spanKey);
+    const boundary = M.recordedBoundaries(stateForSide(side).model, recording).get(span.spanKey);
     if (boundary) {
       callBoundary.hidden = false;
       callBoundary.textContent = boundary;

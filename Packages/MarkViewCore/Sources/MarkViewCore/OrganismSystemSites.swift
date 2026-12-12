@@ -235,6 +235,19 @@ public struct OrganismSystemSites: Codable, Equatable, Sendable {
         }
     }
 
+    // Keep only an address with no credentials, path or query. The transport
+    // index uses this same port when it can follow a connection variable.
+    static func natsConnection(_ code: String, raw: String, at site: OrganismSourceLocation) -> Port? {
+        guard code.contains(".Connect(") else { return nil }
+        let broker = raw.firstMatch(of: #/\.Connect\(\s*"nats://([\w.-]+(?::\d+)?)"\s*[,)]/#)
+        guard code.contains("nats.Connect(") || broker != nil else { return nil }
+        var port = Port(mechanism: "NATS", operation: "Open bus connection", direction: "provider",
+                        source: site, destination: broker.map { $0.1.lowercased() })
+        let assignment = code.firstMatch(of: #/^\s*(?:var\s+)?(\w+)\s*(?:,\s*\w+\s*)?:?=\s*\w+\.Connect\(/#)
+        port.binding = assignment.map { String($0.1) }
+        return port
+    }
+
     // Use the stripped line to gate each operation. Read only the routing token and
     // simple argument names from the original. Never persist headers, query or body text.
     private static func port(_ code: String, raw: String, at site: OrganismSourceLocation) -> Port? {
@@ -248,12 +261,7 @@ public struct OrganismSystemSites: Codable, Equatable, Sendable {
             Port(mechanism: kind, operation: op, direction: direction, source: site, destination: name)
         }
         let first = raw.firstMatch(of: #/(?:fetch|http\.(?:Get|Post|HandleFunc|Handle)|(?:axios|router|app)\.\w+|grpc\.Dial|mvBridge\.send|messages\.on|(?:ipcRenderer|ipcMain|ipc|queue|channel|ch)\.\w+)\(\s*["']([a-zA-Z0-9_./: -]+)(?:[?#][^"']*)?["']/#).map { String($0.1) }
-        if code.contains(".Connect(") {
-            let broker = raw.firstMatch(of: #/\.Connect\(\s*"nats://([\w.-]+(?::\d+)?)"/#)
-            if code.contains("nats.Connect(") || broker != nil {
-                return make("NATS", "Open bus connection", "provider", broker.map { String($0.1) })
-            }
-        }
+        if let connection = natsConnection(code, raw: raw, at: site) { return connection }
         if code.contains("mvBridge.send(") { return make("Bridge", "Send", "outbound", first) }
         if code.contains("messages.on(") {
             var result = make("Bridge", "Register handler", "inbound", first)
@@ -273,6 +281,8 @@ public struct OrganismSystemSites: Codable, Equatable, Sendable {
             var result = make(kind, method, input ? "inbound" : "outbound", first)
             if input {
                 result.handler = code.firstMatch(of: #/\(\s*,\s*(\w+)\s*\)/#).map { String($0.1) }
+            } else if kind == "IPC", let argument = code.firstMatch(of: #/\(\s*,\s*([\w.]+)\s*\)/#) {
+                result.request = String(argument.1)
             }
             return result
         }

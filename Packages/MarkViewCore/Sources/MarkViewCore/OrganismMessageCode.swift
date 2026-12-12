@@ -37,6 +37,8 @@ public struct OrganismMessageCode: Codable, Hashable, Sendable {
 
     public var subjectDefinition: OrganismSourceLocation?
     public var subjectExpression: String?
+    public var connection: OrganismSourceLocation?
+    public var broker: String?
     public var payload: String?
     public var projection: Projection?
     public var sendsParameterData: Bool?
@@ -57,6 +59,7 @@ final class OrganismMessageCodeIndex {
     private let methods: [String: [OrganismFunction]]
     private let imports: [String: [OrganismFileDependency]]
     private var code: [String: [String]] = [:]
+    private var connectionSites: [String: [Int: OrganismSystemSites.Port]] = [:]
 
     init(model: OrganismProgramModel, files: [String: String]) {
         self.files = files
@@ -92,12 +95,115 @@ final class OrganismMessageCodeIndex {
         return functions[id]?.filter { $0.name == last } ?? []
     }
 
+    // Resolve the complete expression, including the qualifier. The same
+    // spelling in a different package is not a fallback for a missing import.
+    func subject(
+        _ expression: String, file: OrganismFile, line: Int,
+        symbols: [String: [OrganismMessagingAnalyzer.SubjectSymbol]]
+    ) -> OrganismMessagingAnalyzer.SubjectSymbol? {
+        guard let ref = expression.wholeMatch(of: #/(?:(\w+)\.)?(\w+)(\([^()]*\))?/#),
+              let declarations = symbols[String(ref.2)],
+              let target = module(ref.1.map(String.init), in: file.id, home: file.moduleId),
+              ref.1 == nil || ref.2.first?.isUppercase == true else { return nil }
+        let matches = declarations.filter { $0.moduleId == target && $0.filePath.hasSuffix(".go") }
+        guard matches.count == 1, let match = matches.first, match.helper == (ref.3 != nil),
+              let owner = methods[file.moduleId]?.first(where: {
+                  $0.filePath == file.filePath && $0.sourceLocation.line <= line && line <= ($0.sourceLocation.endLine ?? $0.sourceLocation.line)
+              }) else { return nil }
+        let body = lines(file.filePath)
+        let root = ref.1 ?? ref.2
+        // Any potential local binding makes a package resolution unsafe,
+        // including a parameter or short declaration in a nested block.
+        let start = owner.sourceLocation.line - 1
+        guard body.indices.contains(start), body[start].contains("{") else { return nil }
+        for offset in start..<line where body.indices.contains(offset) && body[offset].contains(root) {
+            let source = body[offset]
+            guard source.utf8.count <= 2048 else { return nil }
+            for binding in source.matches(of: #/\b(?:const|var|type)\s+([\w,\s]+)|(?:^|[;{])\s*([\w, \t]+)\s*:?=[^=]|\bfunc\b([^{]*)/#) {
+                let names = binding.1 ?? binding.2 ?? binding.3 ?? ""
+                if names.split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "_" }).contains(root) { return nil }
+            }
+        }
+        return match
+    }
+
+    private func connection(for site: OrganismMessageEndpoint) -> OrganismSystemSites.Port? {
+        let path = site.filePath, body = lines(path), end = site.line - 1
+        guard body.indices.contains(end),
+              let receiver = body[end].firstMatch(of: #/(?:^|[^\w.])(\w+)\.(?:Publish|Subscribe|QueueSubscribe|Request)\(/#)?.1,
+              let fn = methods[site.moduleId]?.first(where: { $0.id == site.functionId }) else { return nil }
+        return connection(String(receiver), in: fn, before: end, followArgument: true)
+    }
+
+    // Associate a simple receiver with its own last assignment. A rebinding or
+    // control-flow ambiguity must not inherit a previous broker address.
+    private func connection(_ receiver: String, in fn: OrganismFunction, before end: Int,
+                            followArgument: Bool) -> OrganismSystemSites.Port? {
+        let path = fn.filePath, body = lines(path)
+        guard fn.sourceLocation.line <= end else { return nil }
+        if connectionSites[path] == nil {
+            let raw = RevisionFileContent.normalizedLines(files[path] ?? "")
+            var ports: [Int: OrganismSystemSites.Port] = [:]
+            for index in body.indices where body[index].contains(".Connect(") && raw.indices.contains(index) {
+                ports[index] = OrganismSystemSites.natsConnection(body[index], raw: raw[index], at: .init(filePath: path, line: index + 1))
+            }
+            connectionSites[path] = ports
+        }
+        let ports = connectionSites[path] ?? [:]
+        var connection: OrganismSystemSites.Port?
+        var rebound = false
+        var depth = 0
+        for offset in fn.sourceLocation.line..<end {
+            let row = body[offset]
+            if row.contains(receiver) {
+                if let port = ports[offset], port.binding == receiver {
+                    rebound = true
+                    connection = depth == 0 ? port : nil
+                } else if let binding = row.firstMatch(of: #/(?:^|[;{])\s*([\w, \t]+)(?:\s*:?=[^=]|\s*$)/#),
+                          binding.1.split(whereSeparator: { $0 == "," || $0.isWhitespace }).contains(Substring(receiver)) {
+                    rebound = true
+                    connection = nil
+                }
+            }
+            for character in row where character == "{" || character == "}" { depth += character == "{" ? 1 : -1 }
+        }
+        if rebound || !followArgument { return connection }
+        return forwardedConnection(receiver, to: fn)
+    }
+
+    // A private helper such as submit(nc, order) may receive the connection
+    // from its only caller. Stop at a second use, escape or indirect call.
+    private func forwardedConnection(_ receiver: String, to fn: OrganismFunction) -> OrganismSystemSites.Port? {
+        guard fn.enclosingType == nil, fn.name.first?.isLowercase == true,
+              parameters(of: fn)?[receiver] != nil,
+              let first = lines(fn.filePath)[fn.sourceLocation.line - 1].firstMatch(of: #/\(\s*(\w+)\s+/#),
+              first.1 == receiver else { return nil }
+        var call: (String, OrganismFunction, Int)?
+        for file in paths[fn.moduleId] ?? [] {
+            for (offset, row) in lines(file.filePath).enumerated() where row.contains(fn.name) {
+                if file.id == fn.fileId && offset + 1 == fn.sourceLocation.line { continue }
+                guard row.split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "_" }).contains(Substring(fn.name)) else { continue }
+                guard call == nil, let use = row.wholeMatch(of: #/\s*(\w+)\(\s*(\w+)\s*(?:,.*)?\)\s*/#),
+                      use.1 == fn.name, let caller = methods[fn.moduleId]?.first(where: {
+                          $0.fileId == file.id && $0.sourceLocation.line <= offset && offset < ($0.sourceLocation.endLine ?? 0)
+                      }) else { return nil }
+                call = (String(use.2), caller, offset)
+            }
+        }
+        guard let (argument, caller, offset) = call else { return nil }
+        return connection(argument, in: caller, before: offset, followArgument: false)
+    }
+
     func evidence(for site: OrganismMessageEndpoint, symbol: OrganismMessagingAnalyzer.SubjectSymbol?) -> OrganismMessageCode? {
         var result = OrganismMessageCode()
         result.subjectDefinition = symbol.map { OrganismSourceLocation(filePath: $0.filePath, line: $0.line) }
         guard site.filePath.hasSuffix(".go") else { return symbol == nil ? nil : result }
         let body = lines(site.filePath)
         let offset = site.line - 1
+        if let port = connection(for: site) {
+            result.connection = port.source
+            result.broker = port.destination
+        }
         guard body.indices.contains(offset), body[offset].contains("."),
               let match = site.snippet.firstMatch(of: #/\.(Publish|Subscribe|QueueSubscribe|Request)\(\s*([^,]+),\s*(.+)\)\s*(?://.*)?$/#)
         else { return result }

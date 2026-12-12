@@ -40,6 +40,11 @@
             entry.points?.[0]?.source?.filePath, entry.site?.code?.callback, entry.listener?.subject]);
     }
 
+    function awaitLabel(token, actions) {
+        // An assigned result can carry the await in the right-hand expression.
+        return actions.find(a => a.kind === 'Wait')?.label || (/^await\s/.test(token.expression) ? token.expression : '');
+    }
+
     function sourceScenario(model, idx, index, start) {
         const path = graph('Explore from source', start.label, model);
         const sites = model.anatomy?.sites || {}, syntax = sites.scenario || {};
@@ -53,7 +58,7 @@
         const related = (loc, test) => [...new Set(sameSite(loc).filter(test).map(p => p.entry))];
         const owner = loc => {
             const file = files.get(loc?.filePath);
-            return (index.homes.get(file?.moduleId) || idx.modulesById.get(file?.moduleId))?.name;
+            return (index.homes.get(fnAt(loc)?.id) || index.homes.get(file?.moduleId) || idx.modulesById.get(file?.moduleId))?.name;
         };
         function append(data, parents, ctx) {
             return add(path, { from: owner(data.source), fnId: ctx.fn?.id, ...data }, parents, ctx);
@@ -93,13 +98,15 @@
             return inner.returns;
         }
 
-        function invoke(label, token, parents, ctx, target, mechanism = 'Direct call') {
+        function invoke(label, token, parents, ctx, target, mechanism, awaitName = '') {
             const call = append({ kind: 'Call', label, source: token.source, mechanism, targetId: target.id,
                 to: owner(target.sourceLocation), before: [sourceValue({ expression: token.expression, destination: fnName(target) })] }, parents, ctx);
+            const wait = awaitName && append({ kind: 'Wait', label: awaitName, source: token.source }, [call.id], ctx);
             const returns = enter(target, [call.id], { ...ctx, groups: [...ctx.groups, call.id] });
             if (!returns.length) return [];
             const continuation = append({ kind: 'Resume', label: 'Return from ' + fnName(target), source: token.source,
-                outcome: 'Possible return to call site' }, returns, ctx);
+                outcome: wait ? 'Continue after successful await' : 'Possible return to call site' },
+                wait ? [wait.id, ...returns] : returns, ctx);
             return [continuation.id];
         }
 
@@ -202,7 +209,8 @@
             const direct = ctx.fn?.directCalls?.find(call => key(call.source) === key(source) && call.functionId);
             const target = idx.functionsById.get(direct?.functionId || token.target);
             if (target) {
-                const tail = invoke(direct?.expression || token.expression, token, parents, ctx, target);
+                const tail = invoke(direct?.expression || token.expression, token, parents, ctx, target,
+                    'Direct call', awaitLabel(token, actions));
                 return token.kind === 'Return' && tail.length ? finish(token, tail, ctx) : tail;
             }
             if (token.dynamic || token.candidates?.length) {
@@ -468,6 +476,6 @@
         return text.length > 180 ? text.slice(0, 180) + '… · ' + text.length + ' characters' : text;
     }
 
-    Object.assign(O, { scenarioGraph: graph, addOccurrence: add, entrySignature, sourceScenario, recordedScenario,
+    Object.assign(O, { scenarioGraph: graph, addOccurrence: add, entrySignature, awaitLabel, sourceScenario, recordedScenario,
         capturedMessage, previewValue });
 })(window["MVOrganism"]);

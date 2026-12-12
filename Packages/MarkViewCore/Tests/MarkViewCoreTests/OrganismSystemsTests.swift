@@ -54,6 +54,66 @@ final class OrganismSystemsTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(OrganismScenarioSource.self, from: JSONEncoder().encode(source)), source)
     }
 
+    func testScenarioPredicatesRestoreOnlyTheConditionLiterals() throws {
+        files = ["decision.go": """
+            package service
+            func Decide(status string) bool {
+                if status == "approved" { // ignore this comment
+                    return true
+                }
+                if "ø{}//" == status /* another comment */ { return false }
+                return false
+            }
+            """, "client.ts": """
+            async function client() {
+                if (status === "open") { throw new Error("private") }
+                await helper()
+                return true
+            }
+            async function helper() {
+                return true
+            }
+            """]
+        let model = try build().model
+        let sites = try XCTUnwrap(model.anatomy?.sites)
+        let bodies = try XCTUnwrap(sites.scenario?.bodies)
+        let decide = try XCTUnwrap(model.functions.first { $0.name == "Decide" })
+        let conditions = try XCTUnwrap(bodies[decide.id]).filter { $0.kind == "Decision" }
+        XCTAssertEqual(conditions.map(\.source.line), [3, 6])
+        XCTAssertEqual(conditions.compactMap(\.expression), [#"status == "approved""#, #""ø{}//" == status"#])
+        let client = try XCTUnwrap(model.functions.first { $0.name == "client" })
+        let body = try XCTUnwrap(bodies[client.id])
+        XCTAssertEqual(body.first?.expression, #"(status === "open")"#)
+        XCTAssertFalse(body.contains { $0.expression?.contains("private") == true })
+        let helper = try XCTUnwrap(model.functions.first { $0.name == "helper" })
+        XCTAssertEqual(body.first { $0.source.line == 3 }?.target, helper.id)
+        XCTAssertEqual(sites.behavior?.paths[client.id]?.filter { $0.source.line == 3 }.map(\.kind), ["Call", "Wait"])
+    }
+
+    func testScenarioRetainsBothGoHTTPBindingsOnInitialCallAndRetry() throws {
+        files = ["client.go": """
+            package service
+            import "net/http"
+            func Load(url string) int {
+                resp, err := http.Get(url)
+                if err != nil {
+                    resp, err = http.Get(url)
+                    if err != nil { return 0 }
+                }
+                return resp.StatusCode
+            }
+            """]
+        let model = try build().model
+        let sites = try XCTUnwrap(model.anatomy?.sites)
+        let load = try XCTUnwrap(model.functions.first { $0.name == "Load" })
+        let body = try XCTUnwrap(sites.scenario?.bodies[load.id])
+        let calls = body.filter { $0.binding != nil }
+        XCTAssertEqual(calls.compactMap(\.binding), ["resp, err", "resp, err"])
+        XCTAssertEqual(calls.compactMap(\.expression), ["http.Get(url)", "http.Get(url)"])
+        XCTAssertEqual(calls.map(\.source), sites.ports.filter { $0.mechanism == "HTTP" }.map(\.source))
+        XCTAssertEqual(body.filter { $0.kind == "Decision" }.compactMap(\.expression), ["err != nil", "err != nil"])
+    }
+
     func testScenarioSourcePreservesBranchRangesAndConservativeDispatchCandidates() throws {
         let model = try execution()
         let source = try XCTUnwrap(model.anatomy?.sites?.scenario)
@@ -187,6 +247,104 @@ final class OrganismSystemsTests: XCTestCase {
             """]
         let privateSite = try XCTUnwrap(build().anatomy.sites?.ports.first)
         XCTAssertNil(privateSite.destination)
+    }
+
+    func testNATSSubjectUsesTheImportedPackageAndRejectsShadowing() throws {
+        files = [
+            "go.mod": "module example.org/demo",
+            "early/event.go": "package early\nconst OrderSubject = \"wrong.orders\"",
+            "topics/event.go": "package topics\nconst OrderSubject = \"right.orders\"",
+            "main.go": """
+            package main
+            import other "example.org/demo/topics"
+            import "github.com/nats-io/nats.go"
+            const OrderSubject = "local.orders"
+            func route(nc *nats.Conn) {
+                nc.Publish(other.OrderSubject, data)
+                nc.Subscribe("right.orders", handle)
+                nc.Publish(OrderSubject, data)
+                nc.Publish(missing.OrderSubject, data)
+                OrderSubject := dynamic()
+                nc.Publish(OrderSubject, data)
+                other := dynamic()
+                nc.Publish(other.OrderSubject, data)
+            }
+            func send(nc *nats.Conn, OrderSubject string) {
+                nc.Publish(OrderSubject, data)
+            }
+            """
+        ]
+        let bus = try XCTUnwrap(build().anatomy.messageBuses?.first)
+        let right = try XCTUnwrap(bus.subjects.first { $0.subject == "right.orders" })
+        XCTAssertEqual(right.publishers.map(\.line), [6])
+        XCTAssertEqual(right.publishers.first?.code?.subjectDefinition, .init(filePath: "topics/event.go", line: 2))
+        XCTAssertEqual(bus.subjects.first { $0.subject == "local.orders" }?.publishers.map(\.line), [8])
+        XCTAssertFalse(bus.subjects.contains { $0.subject == "wrong.orders" })
+        let unresolved = bus.subjects.filter { $0.unresolved == true }.flatMap(\.publishers)
+        XCTAssertEqual(unresolved.map(\.line).sorted(), [9, 11, 13, 16])
+        XCTAssertTrue(unresolved.allSatisfy { $0.code?.subjectDefinition == nil })
+        XCTAssertEqual(bus.deliveries.map(\.sourceLine), [6])
+        files["topics/duplicate.go"] = "package topics\nconst OrderSubject = \"another.topic\""
+        let ambiguous = try XCTUnwrap(build().anatomy.messageBuses?.first)
+        XCTAssertTrue(ambiguous.deliveries.isEmpty)
+        XCTAssertTrue(ambiguous.subjects.filter { $0.unresolved == true }.flatMap(\.publishers).contains { $0.line == 6 })
+    }
+
+    func testNATSMatchesRequireCompatibleConnectionEvidence() throws {
+        files = ["bus.go": """
+            package main
+            func start() {
+                a, _ := nats.Connect("nats://a.local:4222")
+                b, _ := nats.Connect("nats://b.local:4222")
+                c, _ := nats.Connect("nats://a.local:4222")
+                a.Publish("order.created", data)
+                b.Subscribe("order.created", receive)
+                b.QueueSubscribe("order.*", "jobs", work)
+                c.Subscribe("order.created", observe)
+                b = next()
+                b.Publish("different.topic", data)
+            }
+            """]
+        let anatomy = try build().anatomy
+        let bus = try XCTUnwrap(anatomy.messageBuses?.first)
+        let created = try XCTUnwrap(bus.subjects.first { $0.subject == "order.created" })
+        XCTAssertEqual(created.publishers.first?.code?.broker, "a.local:4222")
+        XCTAssertEqual(created.subscribers.compactMap { $0.code?.broker }, ["b.local:4222", "a.local:4222"])
+        XCTAssertEqual(created.subscribers.compactMap { $0.code?.connection?.line }, [4, 5])
+        XCTAssertEqual(bus.deliveries.map(\.targetLine), [9])
+        XCTAssertNil(bus.subjects.first { $0.subject == "different.topic" }?.publishers.first?.code?.connection)
+        XCTAssertEqual(try JSONDecoder().decode(OrganismMessageBus.self, from: JSONEncoder().encode(bus)), bus)
+    }
+
+    func testNATSOnlyUniqueForwardedConnectionAffectsMatching() throws {
+        let orders = "services/orders/main.go"
+        files[orders] = files[orders]?.replacingOccurrences(of: "localhost:4222", with: "orders.local:4222")
+        let bus = try XCTUnwrap(build().anatomy.messageBuses?.first)
+        let created = try XCTUnwrap(bus.subjects.first { $0.subject == "orders.created" })
+        XCTAssertEqual(created.publishers.first?.code?.connection, .init(filePath: orders, line: 10))
+        XCTAssertEqual(created.subscribers.first?.code?.broker, "localhost:4222")
+        XCTAssertFalse(bus.deliveries.contains { $0.subjectId == created.id })
+        files[orders] = files[orders]?.replacingOccurrences(of: "submit(nc, types.Order", with: "submit(other, order)\n    submit(nc, types.Order")
+        let ambiguous = try XCTUnwrap(build().anatomy.messageBuses?.first)
+        let sender = try XCTUnwrap(ambiguous.subjects.first { $0.id == created.id }?.publishers.first)
+        XCTAssertNil(sender.code?.connection)
+        XCTAssertTrue(ambiguous.deliveries.contains { $0.subjectId == created.id })
+    }
+
+    func testIPCInvokeAndHandlerKeepRequestAndReturnSites() throws {
+        files = ["ipc.ts": """
+            ipcRenderer.invoke("receipt", order)
+            ipcMain.handle("receipt", show)
+            function show(event, order) {
+                return order.id
+            }
+            """]
+        let model = try build().model
+        let sites = try XCTUnwrap(model.anatomy?.sites)
+        let handler = try XCTUnwrap(model.functions.first { $0.name == "show" })
+        XCTAssertEqual(sites.ports.first { $0.operation == "invoke" }?.request, "order")
+        XCTAssertEqual(sites.ports.first { $0.operation == "handle" }?.handler, handler.name)
+        XCTAssertEqual(sites.returns[handler.id], [.init(filePath: "ipc.ts", line: 4)])
     }
 
     func testIndependentWorkAndFulfillmentJoin() throws {
@@ -715,6 +873,28 @@ final class OrganismSystemsTests: XCTestCase {
         XCTAssertEqual(removed.model.anatomy?.organGroups, renamed.model.anatomy?.organGroups)
         let restored = try preview(.init(kind: .remove, ruleId: saved.rules[0].id), on: removed)
         XCTAssertEqual(restored.model.anatomy?.organGroups, initial.model.anatomy?.organGroups)
+    }
+
+    func testMoveOneCellWithoutMovingItsModuleOrSibling() throws {
+        let orders = "organ:services/orders", risk = "organ:services/risk"
+        let original = try withRules()
+        let submit = try XCTUnwrap(original.model.functions.first { $0.name == "submit" })
+        let sibling = try XCTUnwrap(original.model.functions.first { $0.name == "main" && $0.fileId == submit.fileId })
+        let edit = OrganismBoundaryRules.Edit(kind: .move, source: orders, target: risk, members: [submit.id])
+        let moved = try preview(edit, on: original)
+        let document = try XCTUnwrap(moved.model.boundaries?.document)
+        let reopened = try withRules(document)
+        let groups = try XCTUnwrap(reopened.model.anatomy?.organGroups)
+        XCTAssertEqual(groups.first { $0.id == risk }?.functionIds, [submit.id])
+        XCTAssertEqual(groups.flatMap { $0.functionIds ?? [] }, [submit.id])
+        XCTAssertEqual(reopened.model.anatomy?.organs[sibling.moduleId]?.groupId, orders)
+        XCTAssertThrowsError(try document.editing(edit, in: reopened.model))
+        let restored = try preview(.init(kind: .remove, ruleId: document.rules[0].id), on: reopened)
+        XCTAssertEqual(restored.model.anatomy?.organGroups, original.model.anatomy?.organGroups)
+        files[submit.filePath] = files[submit.filePath]?.replacingOccurrences(of: "func submit(", with: "func submitNew(")
+        let missing = try withRules(document)
+        XCTAssertEqual(missing.model.boundaries?.reviews.first?.reference, submit.id)
+        XCTAssertEqual(missing.model.anatomy?.organGroups?.flatMap { $0.functionIds ?? [] }, [])
     }
 
     func testMissingAndAmbiguousMemberRequireExplicitReplacement() throws {

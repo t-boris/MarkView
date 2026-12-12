@@ -972,8 +972,29 @@
 
     function organOwners(groups) {
         const owner = new Map();
-        for (const group of groups) for (const id of group.moduleIds) owner.set(id, group);
+        for (const group of groups) {
+            for (const id of group.moduleIds) owner.set(id, group);
+            for (const id of group.functionIds || []) owner.set(id, group);
+        }
         return owner;
+    }
+
+    // Preserve physical source addresses. Only an explicit function identity or
+    // a unique enclosing function can put a site in a different organ.
+    function memberAt(idx) {
+        const paths = new Map(Array.from(idx.filesById.values(), file => [file.filePath, file]));
+        return site => {
+            if (!site) return null;
+            const id = site.code?.handlerId || site.functionId;
+            if (idx.functionsById.has(id)) return id;
+            const file = idx.filesById.get(site.fileId) || paths.get(site.filePath);
+            if (file && site.line) {
+                const matches = (idx.functionsByFile.get(file.id) || []).filter(fn =>
+                    fn.sourceLocation?.line <= site.line && site.line <= (fn.sourceLocation.endLine || fn.sourceLocation.line));
+                if (matches.length === 1) return matches[0].id;
+            }
+            return file?.moduleId || site.moduleId;
+        };
     }
 
     /**
@@ -985,15 +1006,21 @@
         const anatomy = model.anatomy || {};
         const home = new Set(group.moduleIds);
         const modules = group.moduleIds.map(id => idx.modulesById.get(id)).filter(Boolean);
-        const files = modules.flatMap(mod => idx.filesByModule.get(mod.id) || []);
+        const groups = anatomy.organGroups || [];
+        const owner = organOwners(groups);
+        const at = memberAt(idx);
+        const local = id => owner.has(id) && idx.functionsById.has(id) ? owner.get(id).id === group.id :
+            home.has(idx.functionsById.get(id)?.moduleId || id);
+        const functions = Array.from(idx.functionsById.values()).filter(fn => local(fn.id));
+        const sources = new Map(modules.flatMap(mod => idx.filesByModule.get(mod.id) || []).map(f => [f.id, f]));
+        for (const fn of functions) if (idx.filesById.has(fn.fileId)) sources.set(fn.fileId, idx.filesById.get(fn.fileId));
+        const files = Array.from(sources.values());
         const fileIds = new Set(files.map(file => file.id));
         const manifests = new Set((group.evidence && group.evidence.manifestPaths) || []);
-        const entries = modules.flatMap(mod => (mod.entryPoints || []).map(ep => idx.entryPointsById.get(ep.id)));
+        const entries = Array.from(idx.entryPointsById.values()).filter(ep => local(at(ep)));
         const channels = anatomyChannelMap(model);
         const peers = new Set();
         const links = [], ports = [], state = [], dependencies = [];
-        const groups = anatomy.organGroups || [];
-        const owner = organOwners(groups);
         const vesselPairs = new Set();
 
         function link(kind, item, from, to) {
@@ -1034,11 +1061,13 @@
         // A resolved call may have only an import in the aggregate vessel scanner.
         for (const source of idx.functionsById.values()) for (const call of source.directCalls || []) {
             const target = idx.functionsById.get(call.functionId);
-            if (!target || home.has(source.moduleId) === home.has(target.moduleId)) continue;
-            const out = home.has(source.moduleId);
-            const peer = owner.get(out ? target.moduleId : source.moduleId);
+            if (!target || local(source.id) === local(target.id)) continue;
+            const out = local(source.id);
+            const other = out ? target : source;
+            const peer = owner.get(other.id) || owner.get(other.moduleId);
             if (peer) peers.add(peer);
-            if (vesselPairs.has(JSON.stringify([source.moduleId, target.moduleId]))) continue;
+            if (!owner.has(source.id) && !owner.has(target.id) &&
+                vesselPairs.has(JSON.stringify([source.moduleId, target.moduleId]))) continue;
             port(out ? 'outbound' : 'inbound', source.name + ' → ' + target.name + (peer ? ' · ' + peer.name : ''),
                 'function', target, call.source);
         }
@@ -1050,22 +1079,24 @@
         (anatomy.messageBuses || []).forEach(bus => {
             // A matched subject can establish a possible neighbor without an import or a recorded delivery.
             (bus.deliveries || []).forEach(route => {
-                const out = home.has(route.sourceModuleId);
-                if (out === home.has(route.targetModuleId)) return;
-                const peer = owner.get(out ? route.targetModuleId : route.sourceModuleId);
+                const from = route.sourceFunctionId || route.sourceModuleId;
+                const to = route.targetFunctionId || route.targetModuleId;
+                const out = local(from);
+                if (out === local(to)) return;
+                const peer = owner.get(out ? to : from) || owner.get(out ? route.targetModuleId : route.sourceModuleId);
                 if (peer) peers.add(peer);
             });
             (bus.subjects || []).forEach(subject => {
                 const target = Object.assign({ busId: bus.id, busName: bus.displayName }, subject);
                 (subject.publishers || []).concat(subject.subscribers || []).forEach(site => {
-                    if (!home.has(site.moduleId)) return;
+                    if (!local(at(site))) return;
                     const direction = site.role === 'request' ? 'bidirectional' : site.role === 'subscribe' ? 'inbound' : 'outbound';
                     port(direction, site.role + ' · ' + subject.subject, 'messageSubject', target, site);
                 });
             });
         });
         return {
-            modules, files, links, ports, dependencies, state, neighbors: Array.from(peers),
+            modules, files, functions, links, ports, dependencies, state, neighbors: Array.from(peers),
             manifests: files.filter(file => manifests.has(file.filePath)),
             entries
         };
@@ -4330,6 +4361,7 @@
         isPathInFolder: isPathInFolder,
         indexModel: indexModel,
         organOwners: organOwners,
+        memberAt: memberAt,
         organDetail: organDetail,
         messageRoute, supportsOrderExample, orderExample,
         filterModelByFolder: filterModelByFolder,

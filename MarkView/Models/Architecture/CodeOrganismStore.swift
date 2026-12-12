@@ -32,6 +32,14 @@ final class CodeOrganismStore {
     }
 
     struct ComparisonPayload: Encodable, Sendable {
+        // The source facts are identical. Send a second placement only if the
+        // project boundaries changed between the two imports.
+        struct Placement: Encodable, Sendable {
+            let groups: [OrganismOrganGroup]
+            let boundaries: OrganismBoundaries
+            let layout: OrganismLayoutSnapshot
+        }
+        var placementB: Placement?
         var snapshotId: String
         var recordingA: OrganismImportedRecording
         var recordingB: OrganismImportedRecording
@@ -669,6 +677,7 @@ final class CodeOrganismStore {
                 Self.compareRecordingsOffMain(
                     recordingIdA: recordingIdA,
                     recordingIdB: recordingIdB,
+                    folderScope: folderScope,
                     repoRoot: repoRoot,
                     currentArtifact: currentArtifact
                 )
@@ -1632,6 +1641,7 @@ final class CodeOrganismStore {
     private nonisolated static func compareRecordingsOffMain(
         recordingIdA: String,
         recordingIdB: String,
+        folderScope: String?,
         repoRoot: URL,
         currentArtifact: OrganismSnapshotArtifact?
     ) -> Result<ComparisonResult, Error> {
@@ -1643,7 +1653,7 @@ final class CodeOrganismStore {
                 throw StoreError.recordingNotFound(recordingIdB)
             }
             let comparison = try OrganismComparisonEngine.compare(recA, recB)
-            let payload = ComparisonPayload(comparison: comparison, recordingA: recA, recordingB: recB)
+            var payload = ComparisonPayload(comparison: comparison, recordingA: recA, recordingB: recB)
             let loaded: LoadedPayload?
             if currentArtifact?.model.snapshotId == comparison.snapshotId,
                currentArtifact?.model.boundaries?.document == recA.boundaryRules {
@@ -1652,6 +1662,17 @@ final class CodeOrganismStore {
                 loaded = try loadSnapshotOffMain(
                     snapshotId: comparison.snapshotId, repoRoot: repoRoot, recordedRules: recA.boundaryRules
                 ).get()
+            }
+            if recB.boundaryRules != recA.boundaryRules, let rules = recB.boundaryRules,
+               let base = loaded?.artifact ?? currentArtifact {
+                let other = try OrganismBoundaries.resolving(rules, on: base)
+                let scoped = OrganismAnatomyLayout.applyFolderScope(
+                    model: other.model, layout: other.layout, folderPath: folderScope
+                )
+                guard let boundaries = other.model.boundaries, let groups = scoped.model.anatomy?.organGroups else {
+                    throw OrganismBoundaryRules.Problem.stale
+                }
+                payload.placementB = .init(groups: groups, boundaries: boundaries, layout: scoped.layout)
             }
             return .success(ComparisonResult(comparison: payload, loaded: loaded))
         } catch {

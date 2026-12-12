@@ -33,7 +33,7 @@
             attach(types, type.source.filePath + '|' + type.name, type);
         }
         const protocol = new Set(['HTTP', 'gRPC', 'Bridge', 'Queue', 'IPC']);
-        const brokers = new Map();
+        const brokers = new Map(), connections = new Map();
         const operations = new Map();
         function exchange(kind, operation, peer, direction, source, format, options = {}) {
             if (!at(source)) return null;
@@ -78,7 +78,10 @@
             const bus = anatomy.messageBuses?.find(b => b.technology === port.mechanism.toLowerCase());
             const broker = exchange(port.mechanism, port.operation, 'External broker · ' + (port.destination || 'address unknown'),
                 'outbound', port.source, 'Connection', { hub: bus, gap: !port.destination ? 'Broker address unknown' : '' });
-            if (broker && bus) attach(brokers, bus.id, broker);
+            if (broker && bus) {
+                attach(brokers, bus.id, broker);
+                connections.set(O.siteKey(port.source), broker);
+            }
         }
         function message(link, endpoint, subject, inbound) {
             if (!endpoint) return;
@@ -86,9 +89,10 @@
             const handler = idx.functionsById.get(endpoint.code?.handlerId);
             const operation = endpoint.role + ' · ' + subject.subject;
             const format = endpoint.code?.payload || (bus.technology === 'nats' ? 'Message bytes' : 'Message format unknown');
-            const entry = exchange(bus.displayName, operation, 'External broker · ' + bus.displayName,
+            const connection = endpoint.code?.connection && connections.get(O.siteKey(endpoint.code.connection));
+            const entry = exchange(bus.displayName, operation, 'External broker · ' + (endpoint.code?.broker || bus.displayName),
                 inbound ? 'inbound' : 'outbound', endpoint, format, { hub: bus, handler, registration: inbound,
-                    gap: subject.unresolved ? 'Dynamic subject' : '', connections: brokers.get(bus.id) || [] });
+                    gap: subject.unresolved ? 'Dynamic subject' : '', connections: connection ? [connection] : [] });
             if (entry) (link.exchanges ||= []).push(entry);
         }
         function replies(request, link, inward) {
@@ -121,10 +125,11 @@
             if (receive && !signature) {
                 const peer = !physical ? receive.destination : mechanism === 'HTTP' ? 'HTTP client' :
                     mechanism === 'Queue' ? 'External broker · Queue' : mechanism + ' sender';
+                const ipcRequest = mechanism === 'IPC' && receive.operation === 'handle';
                 const request = exchange(mechanism, physical ? label : receive.operation, peer, 'inbound', receive.source,
-                    receive.request || receive.format, { handler: target, registration: !!(physical || receive.handler || receive.inlineHandler),
+                    receive.request || receive.format || (ipcRequest && send?.request), { handler: target, registration: !!(physical || receive.handler || receive.inlineHandler),
                         inline: receive.inlineHandler, contract: receive.contractSource, transport: link, input: receive.inputType,
-                        route: receive.destination, requestKind: mechanism === 'HTTP' });
+                        route: receive.destination, requestKind: mechanism === 'HTTP' || ipcRequest });
                 if (request) (link.exchanges ||= []).push(request);
                 replies(request, link, true);
             }

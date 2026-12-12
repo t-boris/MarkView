@@ -362,7 +362,11 @@ input manifest at version 1 and does not rewrite existing recordings.
 
 ## 5. Two-Trace Comparison Fields & Pairing Rules (`DEC-010`, `REQ-006`)
 
-Two recordings bound to the same `sourceSnapshotId` share one organism geometry, one camera, and one elapsed-time axis.
+Two recordings bound to the same `sourceSnapshotId` share the source model,
+camera and elapsed-time axis. Each track uses the boundary rules frozen at
+its own import. When the rules differ, selecting an occurrence also switches
+the map to that run's grouping. Recordings that predate project boundaries
+use the grouping inferred from their source snapshot.
 
 ### 5.1 Elapsed-Time Axis Alignment
 

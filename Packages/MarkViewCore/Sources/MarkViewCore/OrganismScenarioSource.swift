@@ -111,6 +111,20 @@ public struct OrganismScenarioSource: Codable, Equatable, Sendable {
 
     private typealias Resolve = (String, Set<String>) -> ([OrganismFunction], Bool)
 
+    // The lexer masks every literal byte so braces inside a string cannot
+    // change the parsed branches. Restore only the matched condition, leaving
+    // comments, the inline exit and request arguments outside it behind.
+    private static func predicate(_ part: Substring, in doc: OrganismSystemSites.Document, at index: Int) -> String {
+        let masked = part.trimmingCharacters(in: .whitespaces)
+        guard doc.lines.indices.contains(index) else { return masked }
+        let start = part.base[..<part.startIndex].utf8.count
+        let bytes = doc.lines[index].utf8.dropFirst(start).prefix(part.utf8.count)
+        let raw = String(decoding: bytes, as: UTF8.self)
+        let language = OrganismModelBuilder.staticCodeLanguage(for: doc.file.language)
+        let condition = StaticDependencyTracer.stripCommentsOnly(raw, language: language).first ?? masked
+        return condition.trimmingCharacters(in: .whitespaces)
+    }
+
     private static func read(_ doc: OrganismSystemSites.Document, header: Int, end: Int, resolve: Resolve) -> [Step]? {
         guard doc.code.indices.contains(header), end <= doc.code.count, header < end,
               let brace = doc.code[header].lastIndex(of: "{"),
@@ -131,16 +145,17 @@ public struct OrganismScenarioSource: Codable, Equatable, Sendable {
                 unsupportedDepth = max(0, unsupportedDepth + balance)
                 continue
             }
-            if let inline = line.wholeMatch(of: #/if\s+([^{}]+)\{\s*(return\b[^{}]*|throw\b[^{}]*)\}\s*;?/#) {
-                steps.append(Step(kind: "Decision", source: source, expression: inline.1.trimmingCharacters(in: .whitespaces)))
+            let code = doc.code[index]
+            if let inline = code.wholeMatch(of: #/\s*if\b([^{}]+)\{\s*(return\b[^{}]*|throw\b[^{}]*)\}\s*;?\s*/#) {
+                steps.append(Step(kind: "Decision", source: source, expression: predicate(inline.1, in: doc, at: index)))
                 steps.append(statement(String(inline.2), source: source, bindings: &bindings, resolve: resolve))
                 steps.append(Step(kind: "End", source: source))
-            } else if let guardExit = line.wholeMatch(of: #/guard\s+([^{}]+)\s+else\s*\{\s*(return\b[^{}]*|throw\b[^{}]*)\}\s*;?/#) {
-                steps.append(Step(kind: "Decision", source: source, expression: "!(" + guardExit.1 + ")"))
+            } else if let guardExit = code.wholeMatch(of: #/\s*guard\b([^{}]+)\s+else\s*\{\s*(return\b[^{}]*|throw\b[^{}]*)\}\s*;?\s*/#) {
+                steps.append(Step(kind: "Decision", source: source, expression: "!(" + predicate(guardExit.1, in: doc, at: index) + ")"))
                 steps.append(statement(String(guardExit.2), source: source, bindings: &bindings, resolve: resolve))
                 steps.append(Step(kind: "End", source: source))
-            } else if let predicate = line.wholeMatch(of: #/if\s+([^{}]+)\{\s*/#) {
-                steps.append(Step(kind: "Decision", source: source, expression: predicate.1.trimmingCharacters(in: .whitespaces)))
+            } else if let branch = code.wholeMatch(of: #/\s*if\b([^{}]+)\{\s*/#) {
+                steps.append(Step(kind: "Decision", source: source, expression: predicate(branch.1, in: doc, at: index)))
             } else if line.contains(#/^\}\s*else\s*\{$/#) {
                 steps.append(Step(kind: "Else", source: source))
             } else if line == "}" || line == "};" || line == "})" || line == "});" {
@@ -163,8 +178,8 @@ public struct OrganismScenarioSource: Codable, Equatable, Sendable {
                                   resolve: Resolve) -> Step {
         let returns = line.contains(#/^return\b/#)
         let throwsError = line.contains(#/^throw\b/#)
-        let bound = line.firstMatch(of: #/^(?:(?:let|var|const)\s+([\w, ]+)\s*(?::\s*[\w.<>]+\s*)?=|([\w, ]+)\s*:=)\s*/#)
-        let lhs = bound?.1 ?? bound?.2
+        let bound = line.firstMatch(of: #/^(?:(?:let|var|const)\s+([\w, ]+)\s*(?::\s*[\w.<>]+\s*)?=|([\w, ]+)\s*:=|(\w+\s*,\s*\w+)\s*=(?=\s*http\.(?:Get|Post)\())\s*/#)
+        let lhs = bound?.1 ?? bound?.2 ?? bound?.3
         let isLocalValue = lhs != nil
         let rhs = bound.map { String(line[$0.range.upperBound...]) }
             ?? (returns ? String(line.dropFirst(6)).trimmingCharacters(in: .whitespaces) : line)

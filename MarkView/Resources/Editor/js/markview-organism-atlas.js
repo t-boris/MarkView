@@ -51,6 +51,7 @@
         const owner = idx.functionsById.get(site.functionId);
         if (owner) facts.push(symbol(owner));
         if (code.subjectDefinition) facts.push(fact(code.subjectExpression || topic.subject, code.subjectDefinition));
+        if (code.connection) facts.push(fact('Broker · ' + (code.broker || 'address unknown'), code.connection));
         if (site.role === 'subscribe') {
             facts.push(...targets(idx, code.callback || 'Handler', code.handlerId, code.handlerCandidateIds));
         }
@@ -112,7 +113,9 @@
         const detail = O.organDetail(model, idx, group);
         const files = unique(detail.files);
         const paths = new Map(files.map(f => [f.filePath, f]));
-        const members = files.flatMap(file => idx.functionsByFile.get(file.id) || []);
+        const members = detail.functions;
+        const physical = new Set(group.moduleIds);
+        const overrides = O.organOwners(model.anatomy.organGroups || []);
         const roots = new Map(members.map(fn => [fn.id, fn.id]));
         const knownCalls = new Map();
         for (const bus of model.anatomy.messageBuses || []) {
@@ -139,7 +142,7 @@
         for (const [target, sites] of callers) {
             if (new Set(sites.map(site => site.fn.id)).size !== 1) continue;
             const a = root(sites[0].fn.id), b = root(target);
-            if (a !== b) roots.set(b, a);
+            if (a !== b && overrides.has(a) === overrides.has(b)) roots.set(b, a);
         }
         const cells = new Map(), byFile = new Map(), byFunction = new Map();
         const roles = [], jobs = [], proposals = [];
@@ -150,7 +153,7 @@
             return cells.get(id);
         }
         for (const file of files) {
-            const functions = idx.functionsByFile.get(file.id) || [];
+            const functions = (idx.functionsByFile.get(file.id) || []).filter(fn => roots.has(fn.id));
             const fallback = makeCell(file);
             byFile.set(file.id, fallback);
             fallback.files.add(file);
@@ -175,12 +178,13 @@
             cell.roles.push(entry);
         }
         function at(location, fnId) {
-            if (byFunction.has(fnId)) return byFunction.get(fnId);
+            if (idx.functionsById.has(fnId)) return byFunction.get(fnId);
             const file = paths.get(location?.filePath);
             if (!file) return null;
             const candidates = (idx.functionsByFile.get(file.id) || []).filter(fn =>
                 fn.sourceLocation?.line <= location.line && location.line <= (fn.sourceLocation.endLine || fn.sourceLocation.line));
-            return candidates.length === 1 ? byFunction.get(candidates[0].id) : byFile.get(file.id);
+            return candidates.length === 1 ? byFunction.get(candidates[0].id) :
+                physical.has(file.moduleId) ? byFile.get(file.id) : null;
         }
         for (const fn of members) {
             const cell = byFunction.get(fn.id);
@@ -233,7 +237,8 @@
                         role(byFunction.get(handler.id), 'Input handler', handler.name, handler.sourceLocation, facts,
                             byFile.has(site.fileId) ? '' : 'inbound', 'function');
                     }
-                    if (!byFile.has(site.fileId)) continue;
+                    if (code.handlerId && !byFunction.has(code.handlerId)) continue;
+                    if (!byFile.has(site.fileId) && !byFunction.has(code.handlerId)) continue;
                     const cell = byFunction.get(code.handlerId) || at(site, site.functionId);
                     const incoming = site.role === 'subscribe', request = site.role === 'request';
                     const label = bus.displayName + ' · ' + topic.subject;
@@ -246,14 +251,14 @@
         const systems = systemIndex(model, idx);
         for (const entry of systems.exchange.entries) {
             const head = entry.points[0];
-            if (!paths.has(head.source.filePath)) continue;
+            if (head.home?.id !== group.id) continue;
             const { operation, direction } = entry.boundary;
             detail.ports.push({ id: entry.id, title: entry.mechanism + ' · ' + operation, direction,
                 site: head.source, target: { kind: 'systemSite', id: entry.id, item: entry } });
         }
-        for (const moduleId of group.moduleIds) {
+        for (const moduleId of new Set([...group.moduleIds, ...members.map(fn => fn.moduleId)])) {
             for (const { entry, point } of systems.byModule.get(moduleId) || []) {
-                if (entry.bus || entry.boundary?.hub || entry.caller || entry.fn ||
+                if (point.home?.id !== group.id || entry.bus || entry.boundary?.hub || entry.caller || entry.fn ||
                     entry.layer === 'state' && (!entry.access || entry.mechanism === 'Memory' && point.role !== 'Read')) continue;
                 if (entry.access && point.role === 'Resource') {
                     role(at(point.source), 'Owned state', entry.label, point.source, [fact(entry.mechanism, point.source)]);
@@ -351,6 +356,9 @@
                 { moduleId: m.id }, 'module', assigned.has(m.id) ?
                     'Project rule' : 'Heuristic'))] : (group.paths || []).flatMap(path => detail.modules.filter(m => O.isPathInFolder(m.modulePath, path))
             .map(m => fact(path + ' → ' + m.modulePath, { moduleId: m.id }, 'module', 'Heuristic')));
+        for (const fn of members) if (assigned.has(fn.id)) {
+            evidence.push(fact('Cell · ' + fn.name, fn.sourceLocation, 'function', 'Project rule'));
+        }
         for (const file of detail.manifests) evidence.push(fact('Manifest', file, 'file'));
         for (const r of roles) if (r.direction || r.name === 'Owned state') evidence.push(...r.facts);
         return { ...detail, files, cells: units, roles: units.flatMap(c => c.roles), jobs, proposals, evidence };
@@ -377,7 +385,9 @@
         const idx = O.indexModel(model);
         const anatomy = model.anatomy || {}, groups = anatomy.organGroups || [];
         const owner = O.organOwners(groups);
-        const inScope = id => !groupId || owner.get(id)?.id === groupId;
+        const at = O.memberAt(idx);
+        const keyFor = id => owner.has(id) ? id : idx.functionsById.get(id)?.moduleId || id;
+        const inScope = id => !groupId || owner.get(keyFor(id))?.id === groupId;
         const shown = id => !visibility || !!visibility.moduleActive[id];
         const fileShown = file => shown(file.moduleId) && O.focusAllowsFile(visibility?.focus, file);
         const fnShown = fn => shown(fn.moduleId) && O.focusAllowsFunction(visibility?.focus, fn);
@@ -406,11 +416,24 @@
         const production = new Set();
         let unknownLines = false;
         for (const f of idx.filesById.values()) {
-            if (!inScope(f.moduleId)) continue;
+            const moved = (idx.functionsByFile.get(f.id) || []).filter(fn => owner.has(fn.id));
+            if (!inScope(f.moduleId) && !moved.some(fn => inScope(fn.id))) continue;
             const visible = fileShown(f), facts = [fact(f.filePath, f, 'file')];
             file(f.id, f.filePath, visible, facts);
             if (f.isProduction !== false) production.add(f.moduleId);
-            const loc = Number.isFinite(f.loc) ? f.loc : null;
+            let loc = Number.isFinite(f.loc) ? f.loc : null;
+            if (groupId && moved.length) {
+                // A shared source path appears in both lists. Transfer only
+                // covered lines, taking a union for overlapping declarations.
+                const allocated = new Map();
+                for (const fn of moved) {
+                    const source = fn.sourceLocation;
+                    if (!source?.line || !source.endLine || loc === null) { loc = null; break; }
+                    for (let i = source.line; i <= Math.min(source.endLine, f.loc); ++i) allocated.set(i, fn.id);
+                }
+                if (loc !== null) loc = (inScope(f.moduleId) ? loc - allocated.size : 0) +
+                    Array.from(allocated.values()).filter(inScope).length;
+            }
             if (loc === null) unknownLines = true;
             lines(f.id, f.filePath + ' · ' + (loc ?? 'unknown'), visible, facts, loc ?? 0);
             if (!f.isParsed || f.precision !== 'filesAndFunctions') partial(f.id, f.filePath + ' · file only', visible, facts);
@@ -422,10 +445,10 @@
             if (!owner.has(m.id)) unresolved(m.id, m.modulePath + ' · missing home', shown(m.id), facts);
         }
         for (const ep of idx.entryPointsById.values()) {
-            if (inScope(ep.moduleId)) entry(ep.id, ep.name + ' · ' + ep.filePath, pointShown(ep), [fact(ep.name, ep)]);
+            if (inScope(at(ep))) entry(ep.id, ep.name + ' · ' + ep.filePath, pointShown(ep), [fact(ep.name, ep)]);
         }
         for (const f of idx.functionsById.values()) {
-            if (!inScope(f.moduleId)) continue;
+            if (!inScope(f.id)) continue;
             fn(f.id, (f.qualifiedName || f.name) + ' · ' + f.filePath, fnShown(f), [symbol(f)]);
             for (const call of f.directCalls || []) {
                 if (call.functionId || /\.(?:Publish|Subscribe|Request)\(/.test(call.expression)) continue;
@@ -449,7 +472,7 @@
                 [fact('Unresolved project reference', null, 'unresolved', 'Project rule')]);
         }
         function dependency(a, b, visible, facts) {
-            const from = owner.get(a), to = owner.get(b);
+            const from = owner.get(keyFor(a)), to = owner.get(keyFor(b));
             if (!from || !to || from.id === to.id) return false;
             if (inScope(a)) outgoing(to.id, to.name, visible, facts);
             if (inScope(b)) incoming(from.id, from.name, visible, facts);
@@ -461,11 +484,11 @@
         for (const source of idx.functionsById.values()) {
             for (const call of source.directCalls || []) {
                 const target = idx.functionsById.get(call.functionId);
-                if (!target || (!inScope(source.moduleId) && !inScope(target.moduleId))) continue;
+                if (!target || (!inScope(source.id) && !inScope(target.id))) continue;
                 const visible = fnShown(source) && fnShown(target);
                 const facts = [symbol(source), fact(call.expression, call.source), symbol(target)];
-                if (!dependency(source.moduleId, target.moduleId, visible, facts)) continue;
-                const key = JSON.stringify([owner.get(source.moduleId).id, target.id]);
+                if (!dependency(source.id, target.id, visible, facts)) continue;
+                const key = JSON.stringify([owner.get(keyFor(source.id)).id, target.id]);
                 direct.add(JSON.stringify([source.moduleId, target.moduleId, call.source.filePath, call.source.line]));
                 contract(key, 'Call · ' + target.qualifiedName, visible, facts);
                 mechanism('inProcess', O.protocolStyle('inProcess').label, visible, facts);
@@ -505,12 +528,12 @@
             const matched = new Set();
             const key = (id, fileId, line) => JSON.stringify([id, fileId, line]);
             for (const d of bus.deliveries || []) {
-                const a = d.sourceModuleId, b = d.targetModuleId;
-                if (!inScope(a) && !inScope(b)) continue;
                 const topic = topics.get(d.subjectId), sub = topics.get(d.subscriptionId || d.subjectId);
                 const pub = topic?.publishers.find(p => p.fileId === d.sourceFileId && p.line === d.sourceLine);
                 const site = sub?.subscribers.find(s => s.fileId === d.targetFileId && s.line === d.targetLine);
                 if (!pub || !site) continue;
+                const a = keyFor(at(pub)), b = keyFor(at(site));
+                if (!inScope(a) && !inScope(b)) continue;
                 matched.add(key(topic.id, pub.fileId, pub.line));
                 matched.add(key(sub.id, site.fileId, site.line));
                 const visible = pointShown(pub) && pointShown(site);
@@ -522,7 +545,7 @@
             }
             for (const t of bus.subjects) {
                 for (const site of [...t.publishers, ...t.subscribers]) {
-                    if (!inScope(site.moduleId)) continue;
+                    if (!inScope(at(site))) continue;
                     const facts = messageFacts(site, t, idx);
                     const visible = pointShown(site), id = key(t.id, site.fileId, site.line);
                     mechanism(bus.id, bus.displayName, visible, facts);
@@ -535,6 +558,16 @@
                 }
             }
         }
+        // Count a named joint once, retaining the definition and every endpoint
+        // even when several routes use the same declaration.
+        for (const joint of systemIndex(model, idx).rows) {
+            if (joint.layer !== 'contracts' || !joint.decl) continue;
+            const participants = joint.points.filter(p => p.role !== 'References');
+            const local = participants.filter(p => !groupId || p.home?.id === groupId);
+            if (!local.length) continue;
+            contract(joint.id, joint.mechanism + ' · ' + joint.label, local.some(p => pointShown(p)),
+                participants.map(p => fact([p.home?.name, p.role, p.label].filter(Boolean).join(' · '), p.source)));
+        }
         const observed = counter('Recorded message events');
         const bound = recording && recording.snapshotId === model.snapshotId;
         let unmapped = false;
@@ -543,7 +576,7 @@
             for (const [i, event] of (span.events || []).entries()) {
                 if (!['messageSend', 'messageReceive'].includes(event.kind)) continue;
                 if (!res.moduleId) unmapped = true;
-                if (inScope(res.moduleId)) observed(JSON.stringify([span.spanKey, i]),
+                if (inScope(res.functionId || res.moduleId)) observed(JSON.stringify([span.spanKey, i]),
                     event.kind + ' · ' + (event.destination || span.name) + ' · ' + event.offsetMs + ' ms',
                     pointShown(res), observation(span, idx));
             }
@@ -573,7 +606,27 @@
         const idx = O.indexModel(model), anatomy = model.anatomy;
         const before = O.organOwners(anatomy.organGroups), after = O.organOwners(nextGroups);
         const members = [], connections = [], affected = new Set();
-        const path = id => idx.modulesById.get(id)?.modulePath || id;
+        const at = O.memberAt(idx);
+        const path = id => {
+            const fn = idx.functionsById.get(id);
+            return fn ? fn.filePath + ' · ' + (fn.qualifiedName || fn.name) : idx.modulesById.get(id)?.modulePath || id;
+        };
+        const changed = new Set();
+        for (const fn of model.functions) {
+            if (!before.has(fn.id) && !after.has(fn.id)) continue;
+            const a = before.get(fn.id) || before.get(fn.moduleId);
+            const b = after.get(fn.id) || after.get(fn.moduleId);
+            if (a && b) {
+                if (a.id !== b.id || before.has(fn.id) !== after.has(fn.id)) {
+                    affected.add(a.id);
+                    affected.add(b.id);
+                    changed.add(fn.id);
+                }
+                before.set(fn.id, a);
+                after.set(fn.id, b);
+            }
+        }
+        const endpoint = id => before.has(id) ? id : idx.functionsById.get(id)?.moduleId || id;
         const label = group => group.name + (group.shared ? ' (shared)' : '');
         for (const mod of model.modules) {
             const a = before.get(mod.id), b = after.get(mod.id);
@@ -586,13 +639,18 @@
             const describe = groups => {
                 const g = groups.find(item => item.id === group.id);
                 if (!g) return '—';
-                return label(g) + ' · ' + boundaryOrigin(g) + ' · ' + g.moduleIds.map(path).join(', ');
+                const owners = groups === nextGroups ? after : before;
+                const ids = new Set([...g.moduleIds, ...(g.functionIds || [])]);
+                for (const id of changed) if (owners.get(id)?.id === g.id) ids.add(id);
+                return label(g) + ' · ' + boundaryOrigin(g) + ' · ' + Array.from(ids, path).join(', ');
             };
             members.push({ id: group.id, before: describe(anatomy.organGroups), after: describe(nextGroups) });
         }
         const seen = new Set();
         function edge(a, b, title, peer = '', direction = '') {
-            if (!before.has(a) || (!peer && !before.has(b))) return;
+            a = endpoint(a);
+            b = endpoint(b);
+            if (!before.has(a) || !after.has(a) || (!peer && (!before.has(b) || !after.has(b)))) return;
             const describe = owners => {
                 const start = owners.get(a), end = owners.get(b);
                 if (peer) {
@@ -615,21 +673,48 @@
         }
         for (const fn of model.functions) for (const call of fn.directCalls || []) {
             const to = idx.functionsById.get(call.functionId);
-            if (to) edge(fn.moduleId, to.moduleId, fn.name + ' → ' + to.name);
+            if (to) edge(fn.id, to.id, fn.name + ' → ' + to.name);
         }
         for (const bus of anatomy.messageBuses || []) {
             const subjects = new Map(bus.subjects.map(t => [t.id, t.subject]));
-            for (const route of bus.deliveries) edge(route.sourceModuleId, route.targetModuleId,
+            for (const route of bus.deliveries) edge(route.sourceFunctionId || route.sourceModuleId,
+                route.targetFunctionId || route.targetModuleId,
                 bus.displayName + ' · ' + subjects.get(route.subjectId));
             for (const t of bus.subjects) for (const site of [...t.publishers, ...t.subscribers]) {
-                edge(site.moduleId, null, site.role + ' · ' + t.subject, bus.displayName, site.role);
+                edge(at(site), null, site.role + ' · ' + t.subject, bus.displayName, site.role);
             }
         }
         for (const ex of anatomy.externalExchanges || []) {
             for (const id of ex.connectedModuleIds) edge(id, null, ex.direction, ex.peerName, ex.direction);
         }
-        for (const ep of idx.entryPointsById.values()) edge(ep.moduleId, null, 'Entry point', ep.name, 'inbound');
+        for (const route of systemIndex(model, idx).rows) {
+            if (route.layer !== 'transport' || !(route.send || route.receive)) continue;
+            const [start, ...ends] = route.points;
+            const title = route.mechanism + ' · ' + route.label;
+            if (route.send && route.receive) {
+                for (const end of ends) edge(at(start.source), at(end.source), title);
+            } else {
+                edge(at(start.source), null, title, route.peer || route.gap, route.send ? 'outbound' : 'inbound');
+            }
+        }
+        for (const ep of idx.entryPointsById.values()) edge(at(ep), null, 'Entry point', ep.name, 'inbound');
         return { members, connections };
+    }
+
+    function mapOccurrences(rows, hit) {
+        const id = hit.kind === 'organPort' && hit.item.target.kind === 'systemSite' ? hit.item.target.item.id : hit.id;
+        const loc = hit.item?.site || hit.item?.sourceLocation || hit.item?.points?.[0]?.source;
+        const matches = rows.filter(row => row.id === id || row.entryId === id ||
+            loc?.filePath && loc?.line && row.source?.filePath === loc.filePath && row.source?.line === loc.line);
+        if (!matches.length) {
+            for (const row of rows) {
+                if (row.fnId === id || hit.kind === 'atlasCell' && row.source && hit.item.roles.some(role =>
+                    role.site.filePath === row.source.filePath && role.site.line === row.source.line)) matches.push(row);
+            }
+        }
+        const exact = matches.filter(row => row.id === id);
+        const endpoints = matches.filter(row => row.entryId === id);
+        return exact.length ? exact : endpoints.length ? endpoints : matches;
     }
 
     function recordedBoundaries(model, recording) {
@@ -640,7 +725,7 @@
         const byId = new Map(spans.map(s => [s.traceId + ':' + s.spanId, s]));
         const home = span => {
             const target = span && O.spanTargetInfo(span);
-            return target?.mapped && homes.get(target.moduleId);
+            return target?.mapped && (homes.get(target.functionId) || homes.get(target.moduleId));
         };
         const name = group => group.name + ' (' + boundaryOrigin(group) + ')';
         for (const span of spans) {
@@ -690,10 +775,13 @@
         const files = new Map(model.files.map(file => [file.filePath, file]));
         const rows = [], bySite = new Map(), byModule = new Map(), locals = [], byId = new Map();
         const moduleAt = loc => files.get(loc?.filePath)?.moduleId || loc?.moduleId;
-        const owner = loc => homes.get(moduleAt(loc)) || idx.modulesById.get(moduleAt(loc));
+        const at = O.memberAt(idx);
+        const owner = loc => homes.get(at(loc)) || homes.get(moduleAt(loc)) || idx.modulesById.get(moduleAt(loc));
         function point(role, loc, label = role) {
             const mod = moduleAt(loc);
-            return { role, moduleId: mod, home: owner(loc), source: loc, label };
+            const member = at(loc);
+            const pin = homes.has(member) && idx.functionsById.has(member) ? member : null;
+            return { role, moduleId: mod, pin, home: pin ? homes.get(pin) : homes.get(mod) || idx.modulesById.get(mod), source: loc, label };
         }
         function push(map, key, item) {
             if (!map.has(key)) map.set(key, []);
@@ -725,7 +813,7 @@
                 const points = [point('Caller', call.source, fn.name + ' · ' + call.expression)];
                 if (target) {
                     points.push(point('Callee', target.sourceLocation, target.qualifiedName || target.name));
-                    if (fn.moduleId !== target.moduleId) push(uses, target.id, point('Uses', call.source, call.expression));
+                    if (fn.moduleId !== target.moduleId || homes.has(fn.id) || homes.has(target.id)) push(uses, target.id, point('Uses', call.source, call.expression));
                 } else for (const candidate of call.candidateIds) {
                     const possible = idx.functionsById.get(candidate);
                     if (possible) points.push(point('Candidate', possible.sourceLocation, possible.name));
@@ -754,7 +842,9 @@
         const inline = new Map();
         const handlers = new Map(), endpoints = new Map(), responses = new Map(), matched = new Set();
         const requests = new Map();
-        const portKey = p => JSON.stringify([p.mechanism, p.destination, p.mechanism === 'HTTP' ? p.operation : '']);
+        const ipcChannel = { invoke: 'request', handle: 'request', send: 'event', on: 'event', Dial: 'socket', Listen: 'socket' };
+        const portKey = p => JSON.stringify([p.mechanism, p.destination, p.mechanism === 'HTTP' ? p.operation :
+            p.mechanism === 'IPC' ? ipcChannel[p.operation] : '']);
         const enclosing = loc => (idx.functionsByFile.get(files.get(loc.filePath)?.id) || []).find(f =>
             f.sourceLocation?.line <= loc.line && loc.line <= (f.sourceLocation.endLine || f.sourceLocation.line));
         for (const p of ports) if (p.inlineHandler && p.handlerEndLine) push(inline, p.source.filePath, p);
@@ -793,6 +883,14 @@
             // The server writes and the client reads. Never attach one response read to
             // several requests merely because they share an enclosing function.
             const reply = [];
+            if (kind === 'IPC' && receive?.operation === 'handle' && handler) {
+                const body = sites.scenario?.bodies?.[handler.id];
+                for (const source of sites.returns?.[handler.id] || []) {
+                    const value = body?.find(s => s.kind === 'Return' && s.supportedExpression && siteKey(s.source) === siteKey(source));
+                    reply.push({ mechanism: kind, operation: 'Handler return', source,
+                        response: (value?.expression || 'IPC result') + ' · format unknown' });
+                }
+            }
             if (kind === 'HTTP') {
                 const server = receive?.inlineHandler ? siteKey(receive.source) : handler?.id;
                 const client = send && scope(send.source);
@@ -959,6 +1057,7 @@
                 const key = JSON.stringify([row.layer, a?.home?.id, b?.home?.id, emphasis ? row.id : row.mechanism, hidden, row.boundary && row.peer,
                     row.access ? [row.access.role, row.label] : row.layer === 'protection' || row.layer === 'state' ? siteKey(head.source) : null]);
                 if (!bundles.has(key)) bundles.set(key, { id: key, from, to, layer: row.layer, emphasis, entries: [],
+                    fromFunction: from && a.pin, toFunction: to && b.pin,
                     observed: row.check && reached ? reached.has(row.id) : undefined,
                     start: a?.home?.name || row.peer || 'Unknown', end: b?.home?.name || row.peer || 'Unknown', hidden });
                 bundles.get(key).entries.push(row);
@@ -1031,5 +1130,5 @@
         return { ...address, organId, item };
     }
 
-    Object.assign(O, { selectionAddress, resolveSelection, siteKey, systemIndex, systemBundles, deliveryRule, matchReason, boundaryOrigin, boundaryImpact, recordedBoundaries, atlasCounts, observation, atlasAnatomy, routeFacts, edgeFacts, fact, symbol, messageFacts, messageEvidence });
+    Object.assign(O, { mapOccurrences, selectionAddress, resolveSelection, siteKey, systemIndex, systemBundles, deliveryRule, matchReason, boundaryOrigin, boundaryImpact, recordedBoundaries, atlasCounts, observation, atlasAnatomy, routeFacts, edgeFacts, fact, symbol, messageFacts, messageEvidence });
 })(window["MVOrganism"]);

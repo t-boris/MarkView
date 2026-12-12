@@ -150,6 +150,7 @@
             path.controls = [];
             path.errors = new Map();
             const stop = Symbol('stop');
+            const branchEnd = Symbol('branch end');
             function invalid(field, reason) {
                 path.errors.set(field, reason);
                 throw stop;
@@ -175,7 +176,7 @@
                 if (path.rows.length >= 400) throw stop;
                 const moduleId = modules.get(source.filePath);
                 const row = O.addOccurrence(path, { source, frame, fnId: ctx.fn.id, moduleId,
-                    from: (index.homes.get(moduleId) || idx.modulesById.get(moduleId))?.name, origin: derived,
+                    from: (index.homes.get(ctx.fn.id) || index.homes.get(moduleId) || idx.modulesById.get(moduleId))?.name, origin: derived,
                     ...data }, parents, ctx);
                 ctx.parents = [row.id];
                 if (path.rows.length === 400) {
@@ -187,7 +188,13 @@
             }
             function halt(ctx, token, label, kind = 'Gap', extra = {}) {
                 emit(ctx, token.source, { kind, label, outcome: label, ...extra });
-                throw stop;
+                throw branchEnd;
+            }
+            // Unknown output or a thrown error ends the current call chain.
+            // Invalid fixtures and the global step budget still end the run.
+            function independent(work) {
+                try { work(); }
+                catch (error) { if (error !== branchEnd) throw error; }
             }
             // Address choices by call path and source operation. Dropping an earlier
             // branch must never slide a later response onto a different operation.
@@ -267,7 +274,7 @@
                         emit(branch, site, { kind: 'Gap', label: 'Receiver body unresolved', outcome: 'Output unknown' });
                         continue;
                     }
-                    enter(target, branch, [r.site ? { Data: data } : data], received.id);
+                    independent(() => enter(target, branch, [r.site ? { Data: data } : data], received.id));
                 }
                 return unknown;
             }
@@ -285,10 +292,21 @@
                     before: [value(port.argument, raw, ctx.inputOrigin, port.inputType, port.destination)],
                     after: [value(port.request, port.request?.startsWith('JSON.stringify(') ? show(raw) : raw,
                         derived, port.request ? 'JSON' : '', port.destination)] });
+                // Go's HTTP functions return (response, error). A non-2xx
+                // status is still a response. Only source code can retry it.
+                const pair = /^http\.(Get|Post)\(/.test(token.expression) && token.binding?.match(/^(\w+)\s*,\s*(\w+)$/);
+                function bindPair(response, error) {
+                    if (pair[1] !== '_') ctx.env.set(pair[1], response);
+                    if (pair[2] !== '_') ctx.env.set(pair[2], error);
+                }
                 if (!answer.mode.startsWith('HTTP ')) {
                     const reason = answer.mode + ' · request failed';
-                    halt(ctx, token, reason, 'Error', { origin: supplied, entryId: send.entryId,
-                        mechanism: 'HTTP', after: [{ status: 'error', representation: answer.mode, origin: supplied }] });
+                    const failure = { origin: supplied, entryId: send.entryId, mechanism: 'HTTP',
+                        after: [{ status: 'error', representation: answer.mode, origin: supplied, destination: pair?.[2] }] };
+                    if (!pair) halt(ctx, token, reason, 'Error', failure);
+                    bindPair(null, { error: answer.mode });
+                    emit(ctx, token.source, { ...failure, kind: 'Error', label: reason, outcome: reason });
+                    return null;
                 }
                 const body = answer.read(), status = Number(answer.mode.slice(5));
                 if (schema && status === 200) {
@@ -296,9 +314,10 @@
                     if (error) invalid(answer.id, error);
                 }
                 const reply = { status, ok: status === 200, body };
+                if (pair) bindPair({ StatusCode: status, body }, null);
                 emit(ctx, token.source, { kind: 'Receive', label: answer.mode, entryId: send.entryId,
                     mechanism: 'HTTP', origin: supplied, outcome: 'Modeled response from ' + port.destination,
-                    after: [value('Body', body, supplied, responseType || 'JSON', token.binding)] });
+                    after: [value('Body', body, supplied, responseType || 'JSON', pair ? pair[1] : token.binding)] });
                 return reply;
             }
 
@@ -359,7 +378,7 @@
                 return next;
             }
 
-            function invoke(ctx, token, target, expression, mechanism = 'Direct call') {
+            function invoke(ctx, token, target, expression, mechanism, awaitName = '') {
                 const call = expression.match(/^(?:await\s+)?[\w.]+\((.*)\)\s*;?$/);
                 const values = call?.[1] ? call[1].split(',').map(arg => evaluate(arg, ctx.env)) : [];
                 const data = call?.[1]?.match(/^string\(([\w.]+)\)$/)?.[1];
@@ -371,9 +390,11 @@
                 const name = target.qualifiedName || target.name;
                 const row = emit(ctx, token.source, { kind: 'Call', label: expression, to: name, mechanism,
                     before: values.map((raw, i) => value(syntax.arguments?.[target.id]?.[i]?.name, raw)) });
-                const result = enter(target, { ...ctx, address: [...ctx.address, key(token.source), target.id] }, values, row.id);
+                const child = { ...ctx, address: [...ctx.address, key(token.source), target.id] };
+                const wait = awaitName && emit(ctx, token.source, { kind: 'Wait', label: awaitName });
+                const result = enter(target, child, values, row.id);
                 emit(ctx, token.source, { kind: 'Resume', label: 'Return from ' + name, after: [value(token.binding, result.output)] },
-                    result.parents);
+                    wait ? [wait.id, ...result.parents] : result.parents);
                 return result.output;
             }
 
@@ -438,7 +459,7 @@
                 }
                 const call = ctx.fn.directCalls?.find(c => key(c.source) === key(source) && c.functionId);
                 const target = idx.functionsById.get(call?.functionId || token.target);
-                if (target) return invoke(ctx, token, target, call?.expression || expression);
+                if (target) return invoke(ctx, token, target, call?.expression || expression, 'Direct call', O.awaitLabel(token, actions));
                 if (expression === 'return') return unknown;
                 const result = evaluate(expression, ctx.env);
                 if (result === unknown) return modeled(ctx, token, 'Unsupported · ' + (expression || 'operation'));
@@ -540,9 +561,11 @@
                 before.push(value('Initial memory', frame, supplied));
                 emit(ctx, fn.sourceLocation, { kind: 'Entry', label: fn.name, origin: supplied, precision: 'function', before,
                     outcome: opaqueOnly ? 'Opaque · fields unavailable' : 'Supplied arguments and initial memory' });
-                if (tokens) walk(ctx, tokens);
-                else modeled(ctx, { source: fn.sourceLocation, kind: 'Entry' }, 'Unsupported body · ' + fn.name);
-                while (deferred.length) deferred.shift()();
+                independent(() => {
+                    if (tokens) walk(ctx, tokens);
+                    else modeled(ctx, { source: fn.sourceLocation, kind: 'Entry' }, 'Unsupported body · ' + fn.name);
+                });
+                while (deferred.length) independent(deferred.shift());
             } catch (error) {
                 if (error !== stop) throw error;
             }

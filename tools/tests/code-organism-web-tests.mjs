@@ -1464,6 +1464,54 @@ shop.anatomy.sites = {
 };
 const shopBefore = JSON.stringify(shop);
 const systems = O.systemIndex(shop);
+{
+    const before = structuredClone(shop);
+    const submit = before.functions.find(f => f.id === 'fn:submit');
+    const sibling = { ...submit, name: 'Audit', qualifiedName: 'Audit', id: 'fn:audit',
+        sourceLocation: { ...ship, line: 40, endLine: 43 } };
+    before.functions.push(sibling);
+    sibling.directCalls = [{ expression: 'submit()', functionId: submit.id, source: { ...ship, line: 41 } }];
+    const moved = structuredClone(before);
+    const [, orders, risk] = moved.anatomy.organGroups;
+    orders.projectDefined = risk.projectDefined = true;
+    risk.functionIds = [submit.id];
+    moved.boundaries = { inferredHomes: {}, assignedMembers: [submit.id], reviews: [] };
+    const preview = O.boundaryImpact(before, moved.anatomy.organGroups);
+    check(preview.members.length === 2 && preview.members.every(row => (row.before + row.after).includes(submit.name)) &&
+        preview.connections.some(row => row.title.includes('Audit') && row.after === 'orders → risk') &&
+        preview.connections.some(row => row.title.includes('POST /stock') && row.after === 'Internal · risk'),
+        'Moving only SubmitOrder previews a same-module call and indexed HTTP crossing');
+    const from = anatomyOf(moved, orders), to = anatomyOf(moved, risk);
+    const hasFn = (detail, id) => detail.cells.some(cell => cell.functions.some(f => f.id === id));
+    check(hasFn(from, sibling.id) && !hasFn(from, submit.id) && hasFn(to, submit.id) && !hasFn(to, sibling.id) &&
+        from.ports.some(p => p.direction === 'outbound' && p.title.includes('Audit')) &&
+        to.ports.some(p => p.direction === 'inbound' && p.title.includes('Audit')) &&
+        to.ports.some(p => p.title.includes('orders.created') && p.direction === 'outbound'),
+        'Two cells from the same file have separate homes and ports');
+    const groupMetrics = [orders, risk].map(g => metricMap(moved, g));
+    check(!groupMetrics[0].Functions.rows.some(r => r.id === submit.id) &&
+        groupMetrics[1].Functions.rows.some(r => r.id === submit.id) &&
+        groupMetrics[0].Lines.total === 233 && groupMetrics[1].Lines.total === 247 &&
+        metricMap(moved).Lines.total === metricMap(before).Lines.total,
+        'Only the seven source lines of the pinned function change ownership');
+    const arranged = O.arrangeLayout(moved, tradingLayout, 'organs');
+    check(arranged.layout.functionPositions[submit.id].position.x > 18 && !tradingLayout.functionPositions[submit.id] &&
+        O.systemIndex(moved).rows.find(e => e.label === 'POST /stock' && e.layer === 'transport').points[0].home.id === risk.id,
+        'The function marker and transport participant both move without changing the original layout');
+    const record = { snapshotId: moved.snapshotId, spans: [sibling, submit].map((fn, i) => ({
+        traceId: 't', spanId: String(i), spanKey: 't:' + i, parentSpanId: i ? '0' : null,
+        resolution: { status: 'mapped', moduleId: fn.moduleId, functionId: fn.id, fileId: fn.fileId }
+    })) };
+    check(O.recordedBoundaries(before, record).get('t:1').startsWith('Internal · orders') &&
+        O.recordedBoundaries(moved, record).get('t:1').startsWith('Crossing · orders'),
+        'Recordings resolve the same pair of cells with their own frozen function homes');
+    const attempts = [{ id: 'other', source: ship }, { id: 'first', entryId: 'send', source: ship },
+        { id: 'retry', entryId: 'send', source: ship }];
+    check(O.mapOccurrences(attempts, { kind: 'systemSite', id: 'send', item: { site: ship } })
+        .map(row => row.id).join() === 'first,retry' &&
+        O.mapOccurrences(attempts, { kind: 'span', id: 'retry' })[0].id === 'retry',
+        'A shared port offers each occurrence, while a selected retry keeps its identity');
+}
 check(systems.views.length === 6 && systems.views[0].roles.has('Provider') && systems.views[0].roles.has('Sender') &&
     systems.views[0].gaps.length > 0, 'System index distinguishes infrastructure, use sites and gaps');
 const http = systems.rows.find(e => e.layer === 'transport' && e.label === 'POST /stock');
@@ -1471,6 +1519,16 @@ check(http.points.length === 3 && http.points[2].source.filePath === mainPath &&
     http.points.every(p => ![4, 13].includes(p.source.line)), 'A matched HTTP operation keeps its handler and excludes bridge ports');
 check(systems.rows.find(e => e.label === 'GET /stock').gap.includes('Sender'), 'Same path with a different method stays unmatched');
 const contract = http.joints[0];
+const portChanges = O.boundaryImpact(shop, fused).connections;
+check(['HTTP · POST /stock', 'Bridge · send'].every(label => portChanges.some(change =>
+    change.title.includes(label) && change.before === 'orders → risk' && change.after === 'Internal · orders')),
+    'Boundary previews include indexed HTTP and bridge routes that become internal');
+for (const group of [null, ...shop.anatomy.organGroups.slice(1, 4)]) {
+    const joints = metricMap(shop, group)['Boundary contracts'].rows.filter(row => row.title.endsWith('· Reserve'));
+    check(joints.length === 1 && [schema, ship, incoming].every(site =>
+        joints[0].facts.some(f => f.filePath === site.filePath && f.line === site.line)),
+        'Reserve counts once and discloses definition and participants in ' + (group?.name || 'the repository'));
+}
 check(contract.routes[0] === http && contract.points[0].source.filePath === schema.filePath &&
     systems.bySite.get(O.siteKey(ship)).some(p => p.entry === contract), 'Typed intersection connects the HTTP expression to the shared definition');
 check(systems.locals.length === 2 && !systems.rows.some(e => ['Local','Mention'].includes(e.label)),
@@ -1919,5 +1977,116 @@ check(deliveries.run(configure(ordered, 0, 'Delivery order', '[2,3]')).errors.si
     'Do not duplicate a receiver or deliver to two members of one queue group');
 check(deliveries.run({ ...ordered.fixture, input: '{"order":{"ID":"42","Cents":"1500"}}' }).errors.get('input').includes('order.Cents'),
     'A typed order identifies its invalid field');
+
+{
+    const actions = [{ kind: 'Wait', label: 'await worker', source: spot(3) }];
+    const condition = 'status == "approved"';
+    const body = [tokenAt(2, condition, 'Decision'),
+        { ...tokenAt(3, 'await worker()'), target: workerFn.id }, tokenAt(4, '', 'End')];
+    const model = structuredClone(scenarioModel);
+    model.anatomy.sites.scenario.bodies[scenarioFn.id] = body;
+    const source = O.sourceScenario(model, scenarioIdx, {
+        ...scenarioIndex, paths: new Map([[scenarioFn.id, { actions }]])
+    }, { label: 'Load', fnId: scenarioFn.id });
+    check(source.rows.filter(r => r.kind === 'Alternative').map(r => r.label).join('|') ===
+        'True · status == "approved"|False · status == "approved"', 'Both alternatives retain the predicate literal');
+    const plan = simulated(body.slice(1, 2), [], { behavior: { paths: { [scenarioFn.id]: actions } } });
+    for (const path of [source, plan.run(plan.defaults)]) {
+        const call = path.rows.find(r => r.kind === 'Call'), wait = path.rows.find(r => r.kind === 'Wait');
+        const resume = path.rows.find(r => r.kind === 'Resume');
+        check(wait?.parents[0] === call.id && wait.source.line === 3 && resume.parents.includes(wait.id) &&
+            resume.parents.some(id => path.byId.get(id).kind === 'Return'),
+            path.mode + ' requires both the await and a successful return before resuming');
+    }
+    check(!explored.rows.some(r => r.kind === 'Wait'), 'Unawaited direct calls introduce no wait');
+}
+
+{
+    const call = line => tokenAt(line, 'http.Get(url)', 'Operation', 'resp, err');
+    const plan = simulated([call(2), tokenAt(3, 'err != nil', 'Decision'), call(4), tokenAt(5, 'err != nil', 'Decision'),
+        tokenAt(6, '0', 'Return'), tokenAt(7, '', 'End'), tokenAt(8, '', 'End'), tokenAt(9, 'resp.StatusCode', 'Return')],
+        [], { ports: [2, 4].map(line => ({ source: spot(line), mechanism: 'HTTP', direction: 'outbound',
+            operation: 'GET', destination: 'https://example.invalid', binding: 'resp' })) });
+    const ok = plan.run(plan.defaults);
+    const status = plan.run(configure(ok, 0, 'HTTP 500', '{}'));
+    check(ok.controls.length === 1 && status.controls.length === 1 && status.rows.at(-1).after[0].representation === '500',
+        'Go HTTP returns a response and nil error even for an unsuccessful HTTP status');
+    for (const mode of ['Timeout', 'Network error']) {
+        const retry = plan.run(configure(ok, 0, mode));
+        const failed = plan.run(configure(retry, 1, mode));
+        check(retry.controls.length === 2 && retry.rows.some(r => r.kind === 'Error' && r.label.startsWith(mode)) &&
+            retry.rows.filter(r => r.kind === 'Decision').map(r => r.label).join() === 'True · err != nil,False · err != nil' &&
+            retry.rows.at(-1).after[0].representation === '200', mode + ' follows the explicit Go retry and clears err on success');
+        check(failed.rows.filter(r => r.kind === 'Send').length === 2 && failed.rows.at(-1).after[0].representation === '0',
+            'The second ' + mode + ' takes the source failure return without another attempt');
+    }
+}
+
+{
+    const publish = [tokenAt(2, 'nc.Publish()'), tokenAt(3, '9', 'Return')];
+    const listeners = simulated(publish, [], {}, { messageBuses: [busFixture] }, { body: [
+        tokenAt(11, 'opaque()', 'Operation', 'result'), tokenAt(12, 'result', 'Return')] });
+    const gaps = listeners.run(configure(listeners.run(listeners.defaults), 0, 'Delivery order', '[1,2]'));
+    check(gaps.controls.length === 3 && gaps.rows.filter(r => r.kind === 'Gap').length === 2,
+        'An unknown output in one receiver leaves independent receiver choices available');
+    const resolved = listeners.run(configure(gaps, 2, 'Modeled result', '77'));
+    const requests = simulated(publish, [], { ports: [{ mechanism: 'HTTP', direction: 'outbound', source: spot(11),
+        operation: 'GET', destination: 'https://example.invalid' }] }, { messageBuses: [busFixture] }, { body: [
+        tokenAt(11, 'await fetch()', 'Operation', 'response'), tokenAt(12, 'response.status', 'Return')] });
+    const successes = requests.run(configure(requests.run(requests.defaults), 0, 'Delivery order', '[1,2]'));
+    const timeout = requests.run(configure(successes, 1, 'Timeout'));
+    for (const [path, kind, value] of [[resolved, 'Gap', '77'], [timeout, 'Error', '200']]) {
+        const [first, second] = path.rows.filter(r => r.kind === 'Receive' && r.mechanism !== 'HTTP');
+        const publisher = path.rows.at(-1);
+        check(first.lane !== second.lane && first.parents[0] === second.parents[0] &&
+            path.rows.some(r => r.lane === first.lane && r.kind === kind) &&
+            path.rows.some(r => r.lane === second.lane && r.kind === 'Return' && r.after[0].representation === value) &&
+            publisher.parents[0] === first.parents[0] && publisher.after[0].representation === '9',
+            'An independent receiver and the publisher continue after a sibling ' + kind);
+    }
+    const invalid = listeners.run(configure(gaps, 1, 'Modeled result', '{'));
+    check(invalid.errors.size === 1 && invalid.rows.at(-1).lane !== 'main',
+        'Invalid assumptions still invalidate the whole simulation');
+}
+
+const separateBrokers = structuredClone(shop);
+const brokerSites = separateBrokers.anatomy.sites.ports.filter(p => p.direction === 'provider');
+brokerSites[0].destination = 'east.local:4222';
+const westSite = { ...brokerSites[0], source: riskAt(6), destination: 'west.local:4222' };
+separateBrokers.anatomy.sites.ports.push(westSite);
+const splitBus = separateBrokers.anatomy.messageBuses[0];
+splitBus.deliveries = [];
+splitBus.subjects[0].publishers[0].code = { connection: brokerSites[0].source, broker: brokerSites[0].destination };
+Object.assign(splitBus.subjects[0].subscribers[0].code, { connection: westSite.source, broker: westSite.destination });
+const routedBus = O.systemIndex(separateBrokers).exchange;
+const linkedPeers = routedBus.entries.filter(e => e.boundary.connections?.length);
+check(routedBus.brokers.get(splitBus.id).length === 2 && linkedPeers.length === 2 &&
+    linkedPeers.every(e => e.boundary.connections.length === 1 && e.boundary.connections[0].peer === e.peer) &&
+    new Set(linkedPeers.map(e => e.peer)).size === 2,
+    'Each NATS operation opens only its own broker site, and an unbound receiver inherits no project connection');
+
+const ipc = structuredClone(shop);
+ipc.anatomy.sites.returns = { [listener.id]: [riskAt(14), riskAt(15)] };
+ipc.anatomy.sites.scenario = { bodies: { [listener.id]: [
+    { kind: 'Return', expression: 'order.id', supportedExpression: true, source: riskAt(14) }
+] } };
+ipc.anatomy.sites.ports = [
+    { mechanism: 'IPC', operation: 'invoke', direction: 'outbound', destination: 'receipt', source: ship, request: 'order' },
+    { mechanism: 'IPC', operation: 'handle', direction: 'inbound', destination: 'receipt', source: incoming, handler: listener.name },
+    { mechanism: 'IPC', operation: 'send', direction: 'outbound', destination: 'receipt', source: { ...ship, line: 13 } },
+    { mechanism: 'IPC', operation: 'on', direction: 'inbound', destination: 'receipt', source: riskAt(5), handler: listener.name }
+];
+const ipcIndex = O.systemIndex(ipc);
+const ipcLinks = ipcIndex.rows.filter(e => e.layer === 'transport' && e.mechanism === 'IPC');
+const ipcCall = ipcLinks.find(e => e.send?.operation === 'invoke');
+const ipcEvent = ipcLinks.find(e => e.send?.operation === 'send');
+check(ipcLinks.length === 2 && ipcCall.receive.operation === 'handle' && ipcCall.reply.map(p => p.source.line).join() === '14,15' &&
+    ipcEvent.receive.operation === 'on' && !ipcEvent.reply.length, 'IPC handler returns belong to invoke, never to one-way send on the same channel');
+const ipcRequest = ipcCall.exchanges[0];
+check(ipcRequest.boundary.requestKind && ipcRequest.boundary.format === 'order' && ipcRequest.boundary.replies.length === 2 &&
+    ipcRequest.boundary.replies[0].boundary.format === 'order.id · format unknown' &&
+    ipcRequest.boundary.replies[1].boundary.format === 'IPC result · format unknown' &&
+    ipcRequest.boundary.replies.every(e => e.boundary.direction === 'outbound' && e.boundary.request === ipcRequest) &&
+    !ipcEvent.exchanges[0].boundary.replies.length, 'The IPC exchange exposes separate request and return operations');
 
 console.log(checks + ' code-organism web checks passed (100k LOC LOD: ' + lodMs.toFixed(2) + ' ms)');
