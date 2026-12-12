@@ -145,19 +145,27 @@ public enum OrganismTraceImporter {
         let data = try Data(contentsOf: fileURL)
         do {
             var recording = try makeDecoder().decode(OrganismImportedRecording.self, from: data)
+            // Pre-Atlas imports predate project overrides. Never consult a mutable
+            // snapshot rules file to interpret their original calls.
+            if recording.boundaryRules == nil {
+                recording.boundaryRules = OrganismBoundaryRules(snapshotId: recording.snapshotId)
+            }
             if recording.sourceKind == .localEdits {
                 try checkCapture(recording.snapshotId, gitCommit: recording.gitRevision, in: repoRoot)
             }
             // Re-evaluate legacy artifacts. Older imports could link ambiguous
             // events by timestamp and retained unscreened attributes.
+            let legacy = recording.schemaVersion < 2
             recording.spans = recording.spans.map { original in
                 var span = original
-                span.attributes = screened(span.attributes)
+                span.statusMessage = screenedMessage(span.statusMessage)
+                span.attributes = screened(span.attributes, legacy: legacy, types: span.attributeTypes)
                 for i in span.events.indices {
-                    span.events[i].attributes = screened(span.events[i].attributes)
+                    let event = span.events[i]
+                    span.events[i].attributes = screened(event.attributes, legacy: legacy, types: event.attributeTypes)
                 }
                 for i in span.links.indices {
-                    span.links[i].attributes = screened(span.links[i].attributes)
+                    span.links[i].attributes = screened(span.links[i].attributes, legacy: legacy)
                 }
                 return span
             }
@@ -215,7 +223,7 @@ public enum OrganismTraceImporter {
         let deletedFiles: [String]
     }
 
-    private enum OTLPValue: Equatable, Sendable {
+    private enum OTLPValue: Equatable, Encodable, Sendable {
         case string(String), int(Int64), double(Double), bool(Bool), bytes(String)
         case array([OTLPValue]), kvList([(String, OTLPValue)])
 
@@ -245,17 +253,46 @@ public enum OrganismTraceImporter {
             }
         }
 
-        var stringRepresentation: String {
+        // Use typed JSON for collections. Delimiters inside strings, nested
+        // element types and array order matter. Key/value order does not.
+        func encode(to encoder: Encoder) throws {
+            var value = encoder.unkeyedContainer()
+            try value.encode(typeName)
+            switch self {
+            case .array(let items):
+                try value.encode(items)
+            case .kvList(let pairs):
+                var entries = value.nestedUnkeyedContainer()
+                for (key, item) in pairs.sorted(by: { $0.0.utf8.lexicographicallyPrecedes($1.0.utf8) }) {
+                    var entry = entries.nestedUnkeyedContainer()
+                    try entry.encode(key)
+                    try entry.encode(item)
+                }
+            default:
+                try value.encode(stringRepresentation())
+            }
+        }
+
+        func stringRepresentation() throws -> String {
             switch self {
             case .string(let s): return s
             case .int(let i): return String(i)
             case .double(let d): return String(d)
             case .bool(let b): return b ? "true" : "false"
             case .bytes(let b): return b
-            case .array(let items): return "[" + items.map(\.stringRepresentation).joined(separator: ",") + "]"
-            case .kvList(let pairs):
-                let body = pairs.sorted { $0.0 < $1.0 }.map { "\($0.0)=\($0.1.stringRepresentation)" }.joined(separator: ",")
-                return "{\(body)}"
+            case .array, .kvList:
+                guard !containsRedaction else { return "[REDACTED]" }
+                return String(decoding: try JSONEncoder().encode(self), as: UTF8.self)
+            }
+        }
+
+        // A partially masked field cannot establish equality or a change.
+        private var containsRedaction: Bool {
+            switch self {
+            case .string("[REDACTED]"): return true
+            case .array(let items): return items.contains(where: \.containsRedaction)
+            case .kvList(let pairs): return pairs.contains { $0.1.containsRedaction }
+            default: return false
             }
         }
 
@@ -467,7 +504,7 @@ public enum OrganismTraceImporter {
             // Enforce revision consistency across every resource group (Profile §3 check #4).
             for revKey in ["markview.git.commit", "vcs.revision.id"] {
                 if let val = resourceAttrs.typed[revKey] {
-                    let text = val.stringRepresentation.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let text = try val.stringRepresentation().trimmingCharacters(in: .whitespacesAndNewlines)
                     if !text.isEmpty && text != expectedGitCommit {
                         throw OrganismTraceImportError.conflictingGitCommit(manifest: expectedGitCommit, spanMetadata: text)
                     }
@@ -539,8 +576,7 @@ public enum OrganismTraceImporter {
         if let exceptionEvent = events.first(where: { $0.name == "exception" }) {
             statusCode = .error
             if statusMessage == nil {
-                statusMessage = nonEmpty(exceptionEvent.attributes["exception.message"])
-                    ?? nonEmpty(exceptionEvent.attributes["exception.type"])
+                statusMessage = screenedMessage(exceptionEvent.attributes["exception.message"])
             }
         }
 
@@ -554,7 +590,7 @@ public enum OrganismTraceImporter {
 
     private static func parseOTLPStatus(_ raw: Any?) -> (OrganismSpanStatusCode, String?) {
         guard let dict = raw as? [String: Any] else { return (.unset, nil) }
-        let message = nonEmpty(dict["message"] as? String)
+        let message = screenedMessage(dict["message"] as? String)
         if let intCode = strictInt(dict["code"]) {
             return (intCode == 1 ? .ok : (intCode == 2 ? .error : .unset), message)
         }
@@ -599,17 +635,35 @@ public enum OrganismTraceImporter {
         }
     }
 
+    // Libraries may embed arbitrary response bodies or credentials in a
+    // diagnostic. Preserve the error code, exception type and interval.
+    private static func screenedMessage(_ value: String?) -> String? {
+        nonEmpty(value).map { _ in "[REDACTED]" }
+    }
+
     private static func sensitive(_ key: String) -> Bool {
         let name = key.lowercased().filter { $0.isLetter || $0.isNumber }
         return ["authorization", "cookie", "password", "credential", "secret", "apikey",
+                "statusmessage", "exceptionmessage", "stacktrace", "errormessage",
                 "token", "header", "documentbody", "documentcontent", "requestbody", "responsebody"]
             .contains { name.contains($0) }
     }
 
-    private static func screened(_ attributes: [String: String]) -> [String: String] {
+    private static func screened(
+        _ attributes: [String: String], legacy: Bool = false, types: [String: String]? = nil
+    ) -> [String: String] {
         var safe = attributes
-        for key in attributes.keys where sensitive(key) && !key.hasPrefix("markview.payload.field.") {
-            safe[key] = "[REDACTED]"
+        for (key, value) in attributes {
+            if sensitive(key) && !key.hasPrefix("markview.payload.field.") {
+                safe[key] = "[REDACTED]"
+            } else if legacy {
+                // The old delimiter format cannot recover nested sensitive
+                // keys or values reliably. Do not expose or compare it.
+                let type = types?[key]
+                let untyped = type == nil && ((value.hasPrefix("[") && value.hasSuffix("]"))
+                    || (value.hasPrefix("{") && value.hasSuffix("}")))
+                if type == "array" || type == "key/value list" || untyped { safe[key] = "[REDACTED]" }
+            }
         }
         return safe
     }
@@ -629,7 +683,7 @@ public enum OrganismTraceImporter {
                 throw OrganismTraceImportError.invalidOTLPJSON("Duplicate OTLP attribute key")
             }
             typed[key] = parsed
-            flat[key] = parsed.stringRepresentation
+            flat[key] = try parsed.stringRepresentation()
         }
         return (typed, screened(flat))
     }
@@ -642,7 +696,9 @@ public enum OrganismTraceImporter {
         if let d = strictDouble(dict["doubleValue"]) { return .double(d) }
         if let bytes = dict["bytesValue"] as? String { return .bytes(bytes) }
         if let arrDict = dict["arrayValue"] as? [String: Any], let values = arrDict["values"] as? [Any] {
-            return .array(values.compactMap { parseOTLPAnyValue($0) })
+            let items = values.compactMap { parseOTLPAnyValue($0) }
+            guard items.count == values.count else { return nil }
+            return .array(items)
         }
         if let kvDict = dict["kvlistValue"] as? [String: Any], let values = kvDict["values"] as? [Any] {
             let pairs: [(String, OTLPValue)] = values.compactMap { item in
@@ -650,6 +706,7 @@ public enum OrganismTraceImporter {
                       let valObj = entry["value"], let parsed = parseOTLPAnyValue(valObj) else { return nil }
                 return (key, sensitive(key) ? .string("[REDACTED]") : parsed)
             }
+            guard pairs.count == values.count, Set(pairs.map(\.0)).count == pairs.count else { return nil }
             return .kvList(pairs)
         }
         return nil
@@ -1219,6 +1276,10 @@ public enum OrganismTraceImporter {
                 return !multiple
             }
             guard matches.count == 1, let (send, kind) = matches.first else { continue }
+            // A known destination conflict rules out delivery. Check it only
+            // after matching IDs so a topic cannot break an ambiguous tie.
+            if let sent = send.event.destination, let received = recv.event.destination,
+               !sent.utf8.elementsEqual(received.utf8) { continue }
             links.append(OrganismMessageLink(
                 id: "msglink:\(send.span.spanKey)#\(send.eventIndex)->\(recv.span.spanKey)#\(recv.eventIndex)",
                 sendEventId: OrganismPlaybackEngine.eventId(send.span.spanKey, send.eventIndex),

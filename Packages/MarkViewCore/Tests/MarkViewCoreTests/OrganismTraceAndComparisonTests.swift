@@ -18,7 +18,7 @@ final class OrganismTraceAndComparisonTests: XCTestCase {
         return dir
     }
 
-    private func makeTempBundleDir(name: String) throws -> URL {
+    func makeTempBundleDir(name: String) throws -> URL {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("mv-organism-bundle-\(name)-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -50,12 +50,12 @@ final class OrganismTraceAndComparisonTests: XCTestCase {
         return try runGit(["rev-parse", "HEAD"], in: repo)
     }
 
-    private func writeJSON(_ object: Any, to url: URL) throws {
+    func writeJSON(_ object: Any, to url: URL) throws {
         let data = try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
         try AtomicFile.write(data, to: url)
     }
 
-    private func otlpAttr(_ key: String, string value: String) -> [String: Any] {
+    func otlpAttr(_ key: String, string value: String) -> [String: Any] {
         ["key": key, "value": ["stringValue": value]]
     }
 
@@ -63,7 +63,7 @@ final class OrganismTraceAndComparisonTests: XCTestCase {
         ["key": key, "value": ["intValue": String(value)]]
     }
 
-    private func otlpAttr(_ key: String, int value: Int) -> [String: Any] {
+    func otlpAttr(_ key: String, int value: Int) -> [String: Any] {
         ["key": key, "value": ["intValue": value]]
     }
 
@@ -75,7 +75,7 @@ final class OrganismTraceAndComparisonTests: XCTestCase {
         ["key": key, "value": ["doubleValue": value]]
     }
 
-    private func makeOTLPPayload(
+    func makeOTLPPayload(
         serviceName: String,
         extraResourceAttrs: [[String: Any]] = [],
         spans: [[String: Any]]
@@ -97,7 +97,7 @@ final class OrganismTraceAndComparisonTests: XCTestCase {
         ]
     }
 
-    private func makeSpan(
+    func makeSpan(
         traceId: String = "4bf92f3577b34da6a3ce929d0e0e4736",
         spanId: String,
         parentSpanId: String? = nil,
@@ -133,7 +133,7 @@ final class OrganismTraceAndComparisonTests: XCTestCase {
         return span
     }
 
-    private func createPaymentGoRepo(name: String) throws -> (repo: URL, commit: String) {
+    func createPaymentGoRepo(name: String) throws -> (repo: URL, commit: String) {
         let repo = try makeTempGitRepo(name: name)
         try writeFile("go.mod", content: "module example.com/payments\n\ngo 1.22\n", in: repo)
         try writeFile(
@@ -462,6 +462,9 @@ final class OrganismTraceAndComparisonTests: XCTestCase {
         // Verify loadRecording + deleteRecording.
         let reloaded = try XCTUnwrap(try OrganismTraceImporter.loadRecording(id: "rec-committed-1", in: repo))
         XCTAssertEqual(reloaded.recordingId, "rec-committed-1")
+        XCTAssertNil(rec1.boundaryRules)
+        XCTAssertEqual(reloaded.boundaryRules, OrganismBoundaryRules(snapshotId: expectedCommittedSnap),
+                       "Pre-Atlas recordings must not inherit later snapshot edits")
         try OrganismTraceImporter.deleteRecording(id: "rec-committed-1", in: repo)
         XCTAssertNil(try OrganismTraceImporter.loadRecording(id: "rec-committed-1", in: repo))
         XCTAssertEqual(OrganismTraceImporter.loadRecordings(in: repo).count, 1)

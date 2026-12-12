@@ -5,7 +5,8 @@ import Foundation
 /// Schema version constants and thresholds for Code Organism trace import and playback (REQ-004, REQ-005).
 public enum OrganismTraceConstants {
     public static let manifestSchemaVersion = 1
-    public static let recordingSchemaVersion = 1
+    /// Version 2 keeps nested OTLP types and collection boundaries in the saved attributes.
+    public static let recordingSchemaVersion = 2
     public static let mappingTableSchemaVersion = 1
     /// Minimum uncovered interval inside a parent span reported as an observation gap (ms).
     public static let minimumObservationGapMs: Double = 1.0
@@ -551,7 +552,7 @@ public struct OrganismImportedRecording: Codable, Equatable, Sendable {
     public var observationGaps: [OrganismObservationGap]
     public var appliedMappings: OrganismMappingTable
     /// The snapshot's own rules at import, including an explicitly empty set.
-    /// Earlier recordings without this field consult their bound snapshot.
+    /// Earlier recordings without this field use inference on their bound snapshot.
     public var boundaryRules: OrganismBoundaryRules?
     /// Populated by the playback engine on import and reopen.
     public var playbackTimestamps: [Double]?

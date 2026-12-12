@@ -199,6 +199,8 @@ causally possible sends needs a matching ID that selects exactly one.
 Multiple sends or receives on the same span pair also require a unique ID
 in each direction. Neither proximity in time nor event order breaks ties.
 An independent consumer span may confirm another delivery of the same send.
+When both events supply a destination, those destinations must match exactly.
+A topic cannot resolve an ambiguous ID or replace causal evidence.
 
 ### 4.3 Explicitly Linked Retry Attempts
 
@@ -231,6 +233,10 @@ A span is marked as errored when **either** of the following is present:
 - `events[]` contains at least one event with `name: "exception"` (standard OpenTelemetry exception event; optional `exception.type`, `exception.message`, `exception.stacktrace`).
 
 Recorded errors leave persistent, inspectable error markers on the organism after playback completes.
+Libraries sometimes include request headers or private response bodies in
+diagnostics. MarkView masks free-form status messages, exception messages
+and stack traces on import and when opening a saved run. The status code,
+exception type and timing remain available.
 
 ### 4.6 Optional row version evidence for State and data
 
@@ -345,6 +351,12 @@ credential, header and document body keys during import and when opening
 older recordings. A masked value stays redacted even when bound. Binary
 previews show a limited number of bytes. Original OTLP types are unknown
 for recordings stored before type information was retained.
+
+Internal recording format 2 preserves collection structure and nested types
+in JSON. Array order matters. Key/value pairs are ordered by key. A redacted
+member makes its enclosing collection unavailable. Older saved collections
+use ambiguous separators and are masked on read. This change leaves the
+input manifest at version 1 and does not rewrite existing recordings.
 
 ---
 
