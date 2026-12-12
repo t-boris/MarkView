@@ -1,3 +1,37 @@
+# Code Organism Atlas · causal timeline and source exploration (2026-12-12)
+
+The scenario timeline and source exploration are in 1ae3273d (7.49.0) on
+`feat/code-organism-atlas`. REQ-018 is implemented. REQ-016 and REQ-017
+record the covered criteria. DEC-004 remains accepted. DEC-006 and F-002
+continue to specify recorded value binding. GitHub searches found the
+closed predecessor #509 and no linked Atlas issue.
+
+- [x] Index decisions, alternatives, calls and limitations from the selected snapshot.
+- [x] Connect the shared occurrence timeline to anatomy and snapshot source.
+- [x] Verify working files, historical source and all three timeline adapters.
+
+In both WKWebView themes, the `/price` port and internal authentication site
+opened the supported conditions. The validation decision branched to its
+HTTP 400 exit and to the remaining checks. Returning from source preserved
+the occurrence and marker. The same decision opened line 12 in working code
+and line 10 in the commit. `Promise.all` exposed two lanes and the fulfillment
+join. Nested calls collapsed and expanded. Go dispatch exposed both local
+candidates plus an unresolved receiver. The Orders example showed derived
+bytes and a receiver string on the shared timeline. Three recorded reads
+retained distinct occurrences.
+
+The source analyzer uses recognized control forms and direct calls. Dynamic
+interface candidates use compatible signatures within the Go package.
+Unsupported operations end at the first known limitation. The Orders
+example supplies the simulation evidence. General state rewind and recorded
+payload binding remain open.
+
+Debug and HostedTests 7.49.0 used identical editor JavaScript, CSS and bridge
+contracts. Five hosted tests, 256 Core tests, 11 pure suites and 204 editor
+checks passed. The architecture, SwiftLint, editor types and changed-file
+imports checks passed against their baselines. Logs live in
+`build/atlas/scenario/`.
+
 # Code Organism Atlas · exchange and protection (2026-12-12)
 
 REQ-008, REQ-014 and REQ-015 are implemented in d99ba88c (7.48.0) on
