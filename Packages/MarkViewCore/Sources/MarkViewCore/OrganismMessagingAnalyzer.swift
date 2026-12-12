@@ -46,6 +46,8 @@ public struct OrganismMessageSubject: Codable, Equatable, Hashable, Sendable {
     public var subject: String
     /// Name of the constant or helper function that defines the subject, when there is one.
     public var symbol: String?
+    /// Unresolved expressions are searchable but can never join two endpoints.
+    public var unresolved: Bool?
     public var publishers: [OrganismMessageEndpoint]
     public var subscribers: [OrganismMessageEndpoint]
 
@@ -250,12 +252,19 @@ public enum OrganismMessagingAnalyzer {
         for file in sortedFiles {
             guard let lines = linesByFile[file.filePath], let text = files[file.filePath] else { continue }
             let inMessagingFile = fileTechnology[file.filePath] != nil
+            let nats = file.language == "go" && (fileTechnology[file.filePath] ?? moduleTechnology[file.moduleId]) == "nats"
             var symbolHits = symbols.isEmpty ? [:] : scanSymbolHits(in: text, hashes: symbolHashes, symbols: symbols)
-            if symbolHits.isEmpty && !inMessagingFile { continue }
+            if symbolHits.isEmpty && !inMessagingFile && !nats { continue }
 
             var candidateLines = Set(symbolHits.keys)
             if inMessagingFile {
                 for (idx, rawLine) in lines.enumerated() where rawLine.utf8.contains(where: { $0 == 0x22 || $0 == 0x27 || $0 == 0x60 }) {
+                    candidateLines.insert(idx)
+                }
+            }
+            let codeLines = nats ? StaticDependencyTracer.stripCommentsAndStrings(text, language: .go) : []
+            if nats {
+                for (idx, line) in codeLines.enumerated() where OrganismTextScan.containsAny(line, [".Publish(", ".Subscribe(", ".QueueSubscribe(", ".Request("]) {
                     candidateLines.insert(idx)
                 }
             }
@@ -265,6 +274,21 @@ public enum OrganismMessagingAnalyzer {
                 let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
                 if trimmed.isEmpty || isCommentLine(trimmed) { continue }
 
+                // For a direct NATS operation only the first argument is a subject.
+                // A dotted group name or a payload literal must never become a topic.
+                if nats, let call = trimmed.firstMatch(of: #/\.(Publish|Subscribe|QueueSubscribe|Request)\(\s*([^,]+),/#) {
+                    guard codeLines.indices.contains(idx), codeLines[idx].contains("." + call.1 + "(") else { continue }
+                    let expression = call.2.trimmingCharacters(in: .whitespaces)
+                    let role: OrganismMessageRole = call.1 == "Publish" ? .publish : call.1 == "Request" ? .request : .subscribe
+                    let literal = expression.wholeMatch(of: #/["`]([\w.*>/-]+)["`]/#).map { String($0.1) }
+                    let name = expression.firstMatch(of: #/^(?:\w+\.)?(\w+)(?:\(.*\))?$/#).map { String($0.1) }
+                    let symbol = name.flatMap { symbols[$0] }
+                    occurrences.append(Occurrence(
+                        pattern: literal ?? symbol?.pattern ?? "Dynamic · " + String(expression.prefix(80)),
+                        symbol: symbol?.name, file: file, line: idx + 1, role: role, snippet: String(trimmed.prefix(256))
+                    ))
+                    continue
+                }
                 var found: [(pattern: String, symbol: String?, token: String)] = []
                 for ident in symbolHits.removeValue(forKey: idx) ?? [] {
                     guard let sym = symbols[ident] else { continue }
@@ -319,12 +343,14 @@ public enum OrganismMessagingAnalyzer {
             guard let techDrafts = drafts[tech.id], !techDrafts.isEmpty else { continue }
             let subjects = techDrafts.keys.sorted().map { pattern -> OrganismMessageSubject in
                 let draft = techDrafts[pattern]!
-                return OrganismMessageSubject(
+                var topic = OrganismMessageSubject(
                     id: "subject:\(tech.id):\(pattern)", subject: pattern, symbol: draft.symbol,
                     publishers: draft.publishers, subscribers: draft.subscribers
                 )
+                if pattern.hasPrefix("Dynamic · ") { topic.unresolved = true }
+                return topic
             }
-            let deliveries = buildDeliveries(subjects: subjects)
+            let deliveries = buildDeliveries(subjects: subjects, technology: tech.id)
             var moduleIds = Set<String>()
             for subject in subjects {
                 for ep in subject.publishers { moduleIds.insert(ep.moduleId) }
@@ -361,6 +387,7 @@ public enum OrganismMessagingAnalyzer {
     /// token (in a sent subject it stands for a value known only at run time) and `>` is one or more trailing tokens.
     public static func subjectMatches(sent: String, listened: String) -> Bool {
         if sent == listened { return true }
+        if listened.split(separator: ".").dropLast().contains(">") { return false }
         let s = sent.split(separator: ".", omittingEmptySubsequences: false)
         let l = listened.split(separator: ".", omittingEmptySubsequences: false)
         var i = 0
@@ -374,12 +401,14 @@ public enum OrganismMessagingAnalyzer {
         return s.count == l.count
     }
 
-    private static func buildDeliveries(subjects: [OrganismMessageSubject]) -> [OrganismMessageDelivery] {
+    private static func buildDeliveries(subjects: [OrganismMessageSubject], technology: String) -> [OrganismMessageDelivery] {
         var deliveries: [OrganismMessageDelivery] = []
         var seen = Set<String>()
-        let listening = subjects.filter { !$0.subscribers.isEmpty }
-        for sentSubject in subjects where !sentSubject.publishers.isEmpty {
-            for listenedSubject in listening where subjectMatches(sent: sentSubject.subject, listened: listenedSubject.subject) {
+        let listening = subjects.filter { !$0.subscribers.isEmpty && $0.unresolved != true }
+        for sentSubject in subjects where !sentSubject.publishers.isEmpty && sentSubject.unresolved != true {
+            for listenedSubject in listening {
+                guard sentSubject.subject == listenedSubject.subject ||
+                    (technology == "nats" && subjectMatches(sent: sentSubject.subject, listened: listenedSubject.subject)) else { continue }
                 for pub in sentSubject.publishers {
                     for sub in listenedSubject.subscribers {
                         if pub.filePath == sub.filePath && pub.line == sub.line { continue }

@@ -2521,3 +2521,37 @@ button.organism-evidence-action:is(:hover, :focus-visible) {
     overflow-wrap: anywhere;
     pointer-events: none;
 }
+
+.organism-system-map .organism-route-line.is-contracts,
+.organism-system-map .organism-route-line.is-foundation {
+    border-top: 2px dotted var(--route-joint);
+}
+.organism-system-map .organism-route-line.is-foundation::after {
+    right: 50%;
+    top: -6px;
+    border: 1px solid var(--route-joint);
+    width: 9px;
+    height: 9px;
+    background: var(--route-paper);
+}
+.organism-system-map .organism-route-line:is(.is-control, .is-exchange) { border-top-style: dashed; }
+.organism-system-map .organism-route-line:is(.is-protection, .is-state) { border-top-style: double; }
+.organism-system-map .organism-route-label.is-current { z-index: 2; outline: 2px solid; }
+.organism-system-map .organism-route-label.is-foundation { color: var(--route-joint); border-style: dotted; }
+.organism-system-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    padding: 5px 0;
+    align-items: center;
+}
+.organism-system-legend .arch-btn { white-space: normal; height: auto; min-height: 24px; }
+.organism-system-card { overflow-wrap: anywhere; }
+.organism-system-card .organism-hit-title { white-space: normal; }
+.organism-legend [data-map-system] { pointer-events: auto; }
+.organism-cut-link[data-participating]:not([data-participating=""])::after {
+    content: attr(data-participating);
+    display: block;
+    font-size: 0.88em;
+    font-weight: 600;
+}

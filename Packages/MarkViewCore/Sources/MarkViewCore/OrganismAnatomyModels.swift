@@ -630,6 +630,7 @@ public struct OrganismAnatomy: Codable, Equatable, Sendable {
     public var security: OrganismSecurityPosture?
     public var organGroups: [OrganismOrganGroup]?
     public var messageBuses: [OrganismMessageBus]?
+    public var sites: OrganismSystemSites?
 
     public init(
         profile: OrganismBodyProfile,

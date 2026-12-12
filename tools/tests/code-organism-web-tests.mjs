@@ -1419,4 +1419,80 @@ fused[1].moduleIds.push(...fused.splice(2, 1)[0].moduleIds);
 check(O.boundaryImpact(curated, fused).connections.some(row =>
     row.title.includes('orders.created') && row.after === 'Internal · orders'), 'A merge previews a matched message becoming internal');
 
+// Stable participation, bundles and typed edges are independent of the layout and timeline.
+const shop = structuredClone(atlas);
+const ship = { filePath: 'services/orders/submit.go', line: 12 };
+const incoming = { filePath: mainPath, line: 2 };
+const schema = { filePath: 'pkg/types/order.go', line: 3 };
+shop.anatomy.sites = {
+    ports: [
+        { mechanism: 'HTTP', operation: 'POST', direction: 'outbound', source: ship, destination: '/stock', inputType: 'Reserve' },
+        { mechanism: 'HTTP', operation: 'POST', direction: 'inbound', source: incoming, destination: '/stock', handler: listener.name },
+        { mechanism: 'HTTP', operation: 'GET', direction: 'inbound', source: { ...incoming, line: 3 }, destination: '/stock' },
+        { mechanism: 'Bridge', operation: 'Send', direction: 'outbound', source: { ...ship, line: 13 }, destination: 'send' },
+        { mechanism: 'Bridge', operation: 'Register', direction: 'inbound', source: { ...incoming, line: 4 }, destination: 'send' },
+        { mechanism: 'NATS', operation: 'Open bus connection', direction: 'provider', source: { ...ship, line: 20 } }
+    ],
+    declarations: [
+        { name: 'Reserve', kind: 'interface', source: schema, members: [], uses: [
+            { role: 'Signature', source: { ...ship, line: 10 } }, { role: 'Signature', source: listener.sourceLocation }] },
+        { name: 'Local', kind: 'struct', isPrivate: true, source: { ...ship, line: 2 }, members: [],
+            uses: [{ role: 'References', source: { ...ship, line: 6 } }] },
+        { name: 'Mention', kind: 'struct', source: { ...schema, line: 4 }, members: [],
+            uses: [{ role: 'References', source: { ...ship, line: 9 } }] }
+    ]
+};
+const shopBefore = JSON.stringify(shop);
+const systems = O.systemIndex(shop);
+check(systems.views.length === 6 && systems.views[0].roles.has('Provider') && systems.views[0].roles.has('Sender') &&
+    systems.views[0].gaps.length > 0, 'System index distinguishes infrastructure, use sites and gaps');
+const http = systems.rows.find(e => e.layer === 'transport' && e.label === 'POST /stock');
+check(http.points.length === 3 && http.points[2].source.filePath === mainPath &&
+    http.points.every(p => ![4, 13].includes(p.source.line)), 'A matched HTTP operation keeps its handler and excludes bridge ports');
+check(systems.rows.find(e => e.label === 'GET /stock').gap.includes('Sender'), 'Same path with a different method stays unmatched');
+const contract = http.joints[0];
+check(contract.routes[0] === http && contract.points[0].source.filePath === schema.filePath &&
+    systems.bySite.get(O.siteKey(ship)).some(p => p.entry === contract), 'Typed intersection connects the HTTP expression to the shared definition');
+check(systems.locals.length === 2 && !systems.rows.some(e => ['Local','Mention'].includes(e.label)),
+    'Neither a private shape nor an ordinary reference produces a joint');
+const privateArgument = structuredClone(shop);
+privateArgument.anatomy.sites.ports = [];
+privateArgument.anatomy.sites.declarations[0].uses.length = 1;
+check(!O.systemIndex(privateArgument).rows.some(e => e.layer === 'contracts' && e.label === 'Reserve'),
+    'A type named in a private helper signature needs boundary evidence before it becomes a joint');
+const layersOn = new Set(['transport', 'contracts']);
+const projected = O.systemBundles(systems, layersOn, contract);
+const marked = projected.filter(b => b.emphasis);
+check(marked.length === 2 && marked.every(b => b.from === 'm:orders' && b.to === 'm:risk') &&
+    new Set(marked.map(b => b.layer)).size === 2, 'Both selections occupy the same directed segment');
+const focused = O.systemBundles(systems, layersOn, http, { 'm:orders': true });
+check(focused.some(b => b.emphasis && b.hidden === 'risk' && b.to === null), 'An edge names a hidden continuation');
+layersOn.delete('contracts');
+check(O.systemBundles(systems, layersOn, http).filter(b => b.emphasis).length === 1 &&
+    JSON.stringify(shop) === shopBefore, 'Removing Contracts preserves the selected transport and leaves anatomy and execution unchanged');
+check(O.deliveryRule({ technology: 'nats' }, { code: { queueGroup: 'workers' } }).includes('one eligible') &&
+    O.deliveryRule({ technology: 'kafka' }, {}).includes('unknown'), 'Competing members and unknown routing are distinct');
+const branches = O.systemBundles(systems, layersOn, null);
+check(branches.some(b => b.entries.length > 1 && b.entries.every(e => e.points.length)),
+    'An aggregate retains each individual route and its ports');
+const shopCell = anatomyOf(shop, shop.anatomy.organGroups.find(g => g.name === 'orders'));
+check(shopCell.cells.some(c => c.roles.some(r => r.name === 'Local type · References' && r.label === 'Local')),
+    'Local type references remain selectable at cell scale');
+const multiRequest = structuredClone(shop);
+multiRequest.anatomy.sites.ports.push(
+    { mechanism: 'HTTP', operation: 'GET', direction: 'outbound', source: { ...ship, line: 14 }, destination: '/other' },
+    { mechanism: 'HTTP', operation: 'Read response', direction: 'response', source: { ...ship, line: 15 } },
+    { mechanism: 'HTTP', operation: 'Encode JSON response', direction: 'response', source: { ...incoming, line: 13 } }
+);
+const requests = O.systemIndex(multiRequest).rows.filter(e => e.layer === 'transport' && e.mechanism === 'HTTP');
+check(requests.find(e => e.label === 'POST /stock').reply[0]?.source.filePath === mainPath &&
+    !requests.some(e => e.reply.some(r => r.operation === 'Read response')),
+    'Two client requests cannot claim the same response read. The registered handler retains its write');
+const unanswered = structuredClone(shop);
+unanswered.anatomy.messageBuses[0].deliveries = [];
+const unmatched = O.systemIndex(unanswered).rows.filter(r => r.bus);
+check(unmatched.every(r => r.layer === 'transport' && (!r.sender || !r.site)) &&
+    unmatched.some(r => r.gap === 'No known subscriber') && unmatched.some(r => r.gap === 'No known publisher'),
+    'One-sided subjects keep both ports without inventing a joint or delivery');
+
 console.log(checks + ' code-organism web checks passed (100k LOC LOD: ' + lodMs.toFixed(2) + ' ms)');

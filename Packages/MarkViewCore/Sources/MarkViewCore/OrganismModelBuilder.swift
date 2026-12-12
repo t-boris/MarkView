@@ -1278,7 +1278,7 @@ public enum OrganismModelBuilder {
         }
     }
 
-    private static func staticCodeLanguage(for language: String) -> StaticCodeLanguage {
+    static func staticCodeLanguage(for language: String) -> StaticCodeLanguage {
         switch language {
         case "swift": return .swift
         case "javascript": return .javascript

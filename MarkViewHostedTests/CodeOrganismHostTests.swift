@@ -1112,6 +1112,160 @@ extension EditorHostTests {
             "WebViewBridge received organismOpenSource from shipping editor: \(bridge.messages)"
         )
         try await checkMessageRoute(web: web, bridge: bridge)
+        try await checkSystemOverlays(web: web, bridge: bridge)
+    }
+
+    @MainActor
+    private func checkSystemOverlays(web: WKWebView, bridge: ArchitectureBridgeRecorder) async throws {
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Tests/Fixtures/OrganismSystems")
+        let repo = FileManager.default.temporaryDirectory.appendingPathComponent("mv-systems-\(UUID().uuidString)")
+        try await Task.detached { try FileManager.default.copyItem(at: fixture, to: repo) }.value
+        defer { try? FileManager.default.removeItem(at: repo) }
+        let host = OrganismTestHost(project: repo)
+        let store = CodeOrganismStore(host: host)
+        await store.build(root: repo)?.value
+        XCTAssertNil(store.state.error)
+        let snapshot = try XCTUnwrap(store.state.currentSnapshotId)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let state = try XCTUnwrap(String(data: encoder.encode(store.state), encoding: .utf8))
+        let before = bridge.messages.count
+        let script = """
+        try {
+            const require = (ok, label) => { if (!ok) throw new Error(label); };
+            window.showArchitecture({root, snapshot: {views: [{id: 'modules', nodes: [{id: 'm:', kind: 'root', name: 'Shop'}], edges: []}],
+                coverage: {}, metrics: {}, deploymentHints: [], scannedAt: new Date().toISOString()}});
+            document.querySelector('[data-arch-view="organism"]').click();
+            window.setOrganismState(root, JSON.parse(json));
+            const view = document.getElementById('arch-organism');
+            const body = view.querySelector('.organism-inspector-body');
+            const get = selector => body.querySelector(selector);
+            const marker = layer => view.querySelector('[data-system-marker="' + layer + '"].is-current');
+            const row = (kind, text) => Array.from(body.querySelectorAll('[data-mechanism="' + kind + '"][data-system-site]'))
+                .find(button => button.textContent.includes(text));
+            const tap = element => {
+                require(element && !element.hidden, 'Projected button');
+                const b = element.getBoundingClientRect();
+                require(element.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)), 'Hit ' + element.title);
+                element.click();
+            };
+            const index = () => view.querySelector('[data-organism-control="system-index"]').click();
+            const transport = () => { index(); get('[data-system-view="transport"]').click(); };
+            for (const theme of ['light', 'dark']) {
+                document.documentElement.dataset.theme = theme;
+                window.MVArchitecture.organism.setTheme();
+                index();
+                require(body.querySelectorAll('[data-system-view]').length === 6, 'Six views');
+                require(body.querySelectorAll('[data-module-role]').length === 9, 'Nine roles');
+                require(view.querySelector('.organism-arrange-select option[value="systems"]'), 'Systems arrangement');
+                get('[data-system-view="transport"]').click();
+                require(row('Bridge','addOrder') && row('IPC','receipt') && row('Queue','jobs') &&
+                    row('gRPC','Stock/Reserve') && row('Direct call','Normalize'), 'All mechanisms');
+                const bundle = Array.from(view.querySelectorAll('[data-system-marker="transport"]'))
+                    .find(button => button.textContent.includes('4 × NATS'));
+                require(bundle, 'Four NATS candidates bundled');
+                bundle.click();
+                require(body.querySelectorAll('[data-system-site="transport"]').length === 4, 'Each port pair in bundle');
+                view.querySelector('[data-map-system="transport"]').click();
+                row('Bridge', 'addOrder').click();
+                require(get('[data-system-point="Registration"]') && get('[data-system-point="Handler"]') &&
+                    body.textContent.includes('AddOrder') && !body.textContent.includes('Encode JSON response'), 'Bridge only');
+                get('[data-system-point="Handler"]').click();
+                row('struct', 'AddOrder').click();
+                require(body.textContent.includes('sku: String'), 'Swift bridge declaration');
+                get('[data-system-point="Definition"]').click();
+                transport();
+                row('IPC', 'receipt').click();
+                require(get('[data-system-point="Handler"]').textContent.includes('show') &&
+                    body.textContent.includes('Process boundary'), 'IPC endpoint');
+                transport();
+                row('Queue', 'jobs').click();
+                require(get('[data-system-point="Handler"]').textContent.includes('work') &&
+                    body.textContent.includes('Routing rule unknown'), 'Queue endpoint');
+                transport();
+                row('gRPC', 'Stock/Reserve').click();
+                require(['SKU', 'Result', 'Unary', 'Implementation unknown'].every(s => body.textContent.includes(s)), 'RPC signature and gap');
+                row('message', 'Result').click();
+                require(get('[data-system-point="Consumes"]').textContent.includes('worker') &&
+                    body.textContent.includes('Producer unknown'), 'RPC client consumes the reply');
+                get('[data-overlay="contracts"]').click();
+                require(!marker('contracts') && get('[data-selected-site="transport"][data-mechanism="gRPC"]'),
+                    'Removing the reply joint retains its RPC');
+                transport();
+                row('Direct call', 'Normalize').click();
+                require(get('[data-system-point="Callee"]') && body.textContent.includes('Return'), 'Direct call and return');
+                transport();
+                row('HTTP', '/inventory').click();
+                require(body.textContent.includes('JSON.stringify(order)') && body.textContent.includes('Encode JSON response'), 'HTTP request and response');
+                get('[data-system-point="Response"]').click();
+                const location = () => marker('transport').style.transform;
+                const original = location();
+                get('[data-overlay="contracts"]').click();
+                require(location() === original && marker('contracts'), 'Add contracts without moving HTTP');
+                tap(marker('contracts'));
+                require(get('[data-selected-site="contracts"]') && body.textContent.includes('sku: string') &&
+                    body.textContent.includes('count: number') && body.textContent.includes('Static dependency'), 'HTTP joint');
+                get('[data-system-point="Definition"]').click();
+                get('[data-system-point="Consumes"]').click();
+                tap(marker('transport'));
+                require(get('[data-selected-site="transport"]') && get('[data-mechanism="HTTP"]'), 'Transport selection');
+                get('[data-system-point="Sender"]').click();
+                get('[data-overlay="contracts"]').click();
+                require(!marker('contracts') && location() === original && get('[data-selected-site="transport"]'), 'Retained crossing');
+                transport();
+                row('NATS','stock.new').click();
+                get('[data-system-topic="stock.new"]').click();
+                const routing = get('[data-routing]').textContent;
+                for (const phrase of ['Publisher', 'Independent subscription', 'Exact subject', 'Pattern', 'stock.*',
+                    'Competing group jobs.fast', 'audit', 'reserve', 'backfill']) require(routing.includes(phrase), 'Missing ' + phrase);
+                index();
+                get('[data-system-view="structure"]').click();
+                require(!row('interface', 'Footnote'), 'Type mention alone does not make a joint');
+                get('[data-system-backbone]').click();
+                require(body.textContent.includes('Foundation Backbone'), 'Backbone');
+                row('Shared function', 'Normalize').click();
+                require(body.querySelectorAll('[data-system-point="Uses"]').length === 2, 'Dependent organs');
+                get('[data-system-point="Definition"]').click();
+                get('[data-system-point="Uses"]').click();
+                get('[data-full-anatomy]').click();
+                require(!view.querySelector('[data-system-marker]') && get('[data-organ-id]'), 'Restored anatomy');
+                transport();
+                const checkout = Array.from(body.querySelectorAll('.organism-search-hit'))
+                    .find(item => item.textContent.includes('checkout') && item.textContent.includes('Organ'));
+                checkout.click();
+                get('[data-organism-control="open-cutaway"]').click();
+                const cell = Array.from(view.querySelectorAll('[data-cell-systems]'))
+                    .find(item => item.textContent === 'send' && item.dataset.participating?.includes('Transport'));
+                require(cell, 'Participating cell in checkout');
+                cell.click();
+                require(body.textContent.includes('Local type · Preview') && body.textContent.includes('label: Label'), 'Local type and fields');
+                get('[data-full-anatomy]').click();
+            }
+            return "passed";
+        } catch (error) {
+            return String(error) + " · " + error.stack;
+        }
+        """
+        let result: String = try await withCheckedThrowingContinuation { continuation in
+            web.callAsyncJavaScript(script, arguments: ["root": repo.path, "json": state], in: nil, in: .page) { result in
+                continuation.resume(with: result.map { $0 as? String ?? "Missing systems result" })
+            }
+        }
+        XCTAssertEqual(result, "passed")
+        guard result == "passed" else { return }
+        let opens = bridge.messages.dropFirst(before).compactMap { $0["payload"] as? [String: Any] }
+            .filter { ($0["action"] as? String) == "organismOpenSource" }
+        let expected = [("services/inventory/Bridge.swift", 9), ("services/inventory/Bridge.swift", 2),
+                        ("services/inventory/receive.ts", 4), ("packages/contracts/order.ts", 1), ("services/checkout/send.ts", 6),
+                        ("services/checkout/send.ts", 7), ("packages/shared/normalize.go", 3), ("services/inventory/event.go", 7)]
+        XCTAssertEqual(opens.count, expected.count * 2)
+        for (i, message) in opens.enumerated() {
+            let site = expected[i % expected.count]
+            XCTAssertEqual(message["snapshotId"] as? String, snapshot)
+            XCTAssertEqual(message["path"] as? String, site.0)
+            XCTAssertEqual(message["line"] as? Int, site.1)
+        }
     }
 
     @MainActor

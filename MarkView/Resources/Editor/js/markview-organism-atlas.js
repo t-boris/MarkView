@@ -241,6 +241,23 @@
                 }
             }
         }
+        const systems = systemIndex(model, idx);
+        for (const moduleId of group.moduleIds) {
+            for (const { entry, point } of systems.byModule.get(moduleId) || []) {
+                if (entry.bus || entry.caller || entry.layer === 'state' || entry.layer === 'protection') continue;
+                const direction = point.role === 'Sender' ? 'outbound' :
+                    ['Registration', 'Handler'].includes(point.role) ? 'inbound' : '';
+                role(at(point.source), entry.mechanism + ' · ' + point.role, entry.label, point.source,
+                    [fact(entry.points[0].label, entry.points[0].source)], direction);
+            }
+        }
+        for (const { decl, points } of systems.locals) {
+            for (const p of points) {
+                if (!paths.has(p.source.filePath)) continue;
+                role(at(p.source), 'Local type · ' + p.role, decl.name, p.source,
+                    [fact(decl.name, decl.source)]);
+            }
+        }
         // Retain every known interface site, including links internal to an organ but
         // external to a cell. Module-only evidence is given its own scope.
         const channels = O.anatomyChannelMap(model);
@@ -624,5 +641,296 @@
         return rows;
     }
 
-    Object.assign(O, { boundaryOrigin, boundaryImpact, recordedBoundaries, atlasCounts, observation, atlasAnatomy, routeFacts, edgeFacts, fact, symbol, messageFacts, messageEvidence });
+    const systemViews = [
+        { id: 'transport', title: 'Transport', layers: ['transport'], question: 'How can a request or message reach its next participant?' },
+        { id: 'control', title: 'Control and execution', layers: ['control'], question: 'Which caller, registration or handler can dispatch work?' },
+        { id: 'structure', title: 'Foundation and contracts', layers: ['foundation', 'contracts'], question: 'Which components depend on a shared definition?' },
+        { id: 'state', title: 'State and data', layers: ['state'], question: 'Where is a resource declared, read or changed?' },
+        { id: 'exchange', title: 'External exchange', layers: ['exchange'], question: 'Which operations cross the repository boundary?' },
+        { id: 'protection', title: 'Protection', layers: ['protection'], question: 'Where does the code check an input or protect an operation?' }
+    ];
+
+    function deliveryRule(bus, site) {
+        if (bus.technology === 'nats') {
+            if (site.code?.queueGroup) return 'Competing group ' + site.code.queueGroup + ' · one eligible member per message';
+            if (site.code?.independentSubscription) return 'Independent subscription · separate branch';
+        }
+        return 'Routing rule unknown · candidate only';
+    }
+
+    function matchReason(sent, listener) {
+        if (sent.id === listener.id && !/[* >]/.test(sent.subject)) return 'Exact subject · ' + sent.subject;
+        return 'Pattern · ' + sent.subject + ' matches ' + listener.subject +
+            (listener.subject.includes('>') ? ' · > covers trailing tokens' : ' · * covers one token');
+    }
+
+    const siteKey = site => site.filePath + ':' + site.line;
+    // The projection belongs to one snapshot and one set of boundaries. Build it once per
+    // model. The scene, role list and definition cards share the same source addresses.
+    const indexes = new WeakMap();
+    function systemIndex(model, idx = O.indexModel(model)) {
+        if (indexes.has(model)) return indexes.get(model);
+        const anatomy = model.anatomy || {}, sites = anatomy.sites || {};
+        const homes = O.organOwners(anatomy.organGroups || []);
+        const files = new Map(model.files.map(file => [file.filePath, file]));
+        const rows = [], bySite = new Map(), byModule = new Map(), locals = [], byId = new Map();
+        const moduleAt = loc => files.get(loc?.filePath)?.moduleId || loc?.moduleId;
+        const owner = loc => homes.get(moduleAt(loc)) || idx.modulesById.get(moduleAt(loc));
+        function point(role, loc, label = role) {
+            const mod = moduleAt(loc);
+            return { role, moduleId: mod, home: owner(loc), source: loc, label };
+        }
+        function push(map, key, item) {
+            if (!map.has(key)) map.set(key, []);
+            map.get(key).push(item);
+        }
+        function add(layer, mechanism, label, points, options = {}) {
+            const active = points.filter(p => p?.moduleId && p.source?.filePath && files.has(p.source.filePath));
+            if (!active.length) return null;
+            const id = JSON.stringify([layer, mechanism, label, ...active.slice(0, 2).map(p => siteKey(p.source))]);
+            if (byId.has(id)) return byId.get(id);
+            const entry = { id, layer, mechanism, label, points: active, ...options };
+            rows.push(entry);
+            byId.set(id, entry);
+            for (const p of active) {
+                push(bySite, siteKey(p.source), { entry, point: p });
+                push(byModule, p.moduleId, { entry, point: p });
+            }
+            return entry;
+        }
+        const uses = new Map();
+        for (const fn of model.functions) {
+            for (const mutation of fn.mutations || []) {
+                add('state', 'Memory', mutation.name, [point('Write', mutation.source, mutation.expression),
+                    point('Resource', mutation.declaration, mutation.name)]);
+            }
+            for (const call of fn.directCalls || []) {
+                const target = idx.functionsById.get(call.functionId);
+                if (!target && !call.candidateIds?.length) continue;
+                const points = [point('Caller', call.source, fn.name + ' · ' + call.expression)];
+                if (target) {
+                    points.push(point('Callee', target.sourceLocation, target.qualifiedName || target.name));
+                    if (fn.moduleId !== target.moduleId) push(uses, target.id, point('Uses', call.source, call.expression));
+                } else for (const candidate of call.candidateIds) {
+                    const possible = idx.functionsById.get(candidate);
+                    if (possible) points.push(point('Candidate', possible.sourceLocation, possible.name));
+                }
+                const returns = sites.returns?.[target?.id] || [];
+                const extra = { gap: !target ? 'Ambiguous callee' : !returns.length ? 'Return site unknown' : '',
+                    returns, caller: fn };
+                add('control', 'Dispatch', call.expression, points, extra);
+                add('transport', 'Direct call', call.expression, points, extra);
+            }
+        }
+        for (const [id, consumers] of uses) {
+            const fn = idx.functionsById.get(id);
+            const provider = point('Definition', fn.sourceLocation, fn.qualifiedName || fn.name);
+            const outside = new Set(consumers.map(p => p.home?.id).filter(id => id && id !== provider.home?.id));
+            const infrastructure = anatomy.organs?.[fn.moduleId]?.system === 'skeletal';
+            if (outside.size > 1 || infrastructure && outside.size) {
+                add('foundation', 'Shared function', provider.label, [provider, ...consumers],
+                    { reason: infrastructure ? 'Resolved calls into a Foundation module from another organ.' :
+                        'Resolved calls from ' + outside.size + ' other organs share this definition.' });
+            }
+        }
+        // Match only compatible ports. A service signature can establish the RPC shape,
+        // never the address of a running server. Keep unmatched ports in both directions.
+        const ports = (sites.ports || []).filter(p => files.has(p.source.filePath));
+        const handlers = new Map(), endpoints = new Map(), responses = new Map(), matched = new Set();
+        const requests = new Map();
+        const portKey = p => JSON.stringify([p.mechanism, p.destination, p.mechanism === 'HTTP' ? p.operation : '']);
+        const enclosing = loc => (idx.functionsByFile.get(files.get(loc.filePath)?.id) || []).find(f =>
+            f.sourceLocation?.line <= loc.line && loc.line <= (f.sourceLocation.endLine || f.sourceLocation.line));
+        for (const fn of model.functions) push(handlers, fn.moduleId + ':' + fn.name, fn);
+        for (const port of ports) {
+            if (port.direction === 'response') push(responses, enclosing(port.source)?.id, port);
+            else if (port.mechanism === 'HTTP' && port.direction === 'outbound') push(requests, enclosing(port.source)?.id, port);
+            else if (port.destination && ['inbound', 'interface'].includes(port.direction)) push(endpoints, portKey(port), port);
+        }
+        const wires = new Map();
+        function crossing(send, receive) {
+            const port = send || receive, kind = port.mechanism;
+            const title = (kind === 'HTTP' ? port.operation + ' ' : '') + (port.destination || 'Destination unknown');
+            const points = [];
+            if (send) points.push(point('Sender', send.source, send.operation + ' · ' + title));
+            if (receive) points.push(point(receive.direction === 'interface' ? 'Service signature' : 'Registration',
+                receive.source, receive.operation + ' · ' + title));
+            const candidates = receive?.handler && handlers.get(moduleAt(receive.source) + ':' + receive.handler)
+                ?.filter(fn => files.get(fn.filePath)?.language === files.get(receive.source.filePath)?.language);
+            const handler = candidates?.length === 1 && candidates[0];
+            if (handler) points.push(point('Handler', handler.sourceLocation, handler.name));
+            if (receive?.inlineHandler) points.push(point('Handler', receive.source, 'Inline handler'));
+            const sourceFn = send && enclosing(send.source);
+            // The server writes and the client reads. Never attach one response read to
+            // several requests merely because they share an enclosing function.
+            const reply = [];
+            if (kind === 'HTTP') {
+                if (handler) reply.push(...(responses.get(handler.id) || []).filter(p => p.operation === 'Encode JSON response'));
+                if (sourceFn && requests.get(sourceFn.id)?.length === 1) {
+                    reply.push(...(responses.get(sourceFn.id) || []).filter(p =>
+                        p.operation === 'Read response' && p.source.line > send.source.line));
+                }
+            }
+            const gap = !send ? 'Sender unknown or external' : !receive ? 'Receiver unknown or external' :
+                receive.direction === 'interface' ? 'Implementation unknown' : receive.handler && !handler ? 'Handler unresolved' : '';
+            const peer = (!receive || !send) && port.destination;
+            const entry = add('transport', kind, title, points, { send, receive, reply, gap, peer });
+            if (receive) matched.add(receive);
+            if (peer) add('exchange', kind, title, points, { send, receive, reply, gap, peer });
+            if (receive?.handler || receive?.inlineHandler) add('control', 'Registration', receive.handler || title,
+                points.slice(send ? 1 : 0), { gap: handler || receive.inlineHandler ? '' : 'Handler unresolved' });
+            for (const type of new Set([send?.inputType, receive?.request, receive?.response].filter(Boolean))) {
+                push(wires, type, { entry, send, receive, sourceFn });
+            }
+        }
+        for (const port of ports) {
+            if (port.direction === 'provider') {
+                add('transport', port.mechanism, port.operation, [point('Provider', port.source, port.operation)]);
+            } else if (port.direction === 'outbound') {
+                const matches = endpoints.get(portKey(port)) || [];
+                if (!matches.length) crossing(port, null);
+                for (const receiver of matches) crossing(port, receiver);
+            }
+        }
+        for (const port of ports) {
+            if (['inbound', 'interface'].includes(port.direction) && !matched.has(port)) crossing(null, port);
+        }
+        for (const bus of anatomy.messageBuses || []) {
+            const topics = new Map(bus.subjects.map(topic => [topic.id, topic]));
+            const deliveries = new Map(), registered = new Set();
+            for (const d of bus.deliveries || []) push(deliveries, d.subjectId + '|' + d.sourceFileId + ':' + d.sourceLine, d);
+            for (const subject of bus.subjects) {
+                for (const sender of subject.publishers) {
+                    const matches = deliveries.get(subject.id + '|' + sender.fileId + ':' + sender.line) || [];
+                    const start = point(sender.role === 'request' ? 'Request' : 'Publisher', sender, subject.subject);
+                    function branch(listener, site) {
+                        const points = [start];
+                        if (site) {
+                            registered.add(site);
+                            points.push(point('Registration', site, listener.subject));
+                            const handler = idx.functionsById.get(site.code?.handlerId);
+                            if (handler) points.push(point('Handler', handler.sourceLocation, handler.name));
+                        }
+                        const gap = subject.unresolved ? 'Dynamic subject · unresolved' : !site ? 'No known subscriber' : '';
+                        const options = { bus, subject, sender, listener, site, gap };
+                        const route = add('transport', bus.displayName, subject.subject, points, options);
+                        if (sender.code?.payload && site && owner(site)?.id !== owner(sender)?.id) {
+                            const wire = add('contracts', 'Wire expression', sender.code.payload, points, { ...options, route });
+                            route.contract = wire;
+                        }
+                    }
+                    for (const d of matches) {
+                        const listener = topics.get(d.subscriptionId || d.subjectId);
+                        const site = listener?.subscribers.find(s => s.fileId === d.targetFileId && s.line === d.targetLine);
+                        if (site) branch(listener, site);
+                    }
+                    if (!matches.length) branch(null, null);
+                }
+            }
+            for (const subject of bus.subjects) for (const site of subject.subscribers) {
+                const points = [point('Registration', site, subject.subject)];
+                const handler = idx.functionsById.get(site.code?.handlerId);
+                if (handler) points.push(point('Handler', handler.sourceLocation, handler.name));
+                add('control', 'Callback', site.code?.callback || subject.subject, points,
+                    { gap: handler ? '' : 'Handler unknown' });
+                if (!registered.has(site)) add('transport', bus.displayName, subject.subject, points,
+                    { bus, subject, site, gap: subject.unresolved ? 'Dynamic subject · unresolved' : 'No known publisher' });
+            }
+        }
+
+        for (const decl of sites.declarations || []) {
+            const def = point('Definition', decl.source, decl.kind + ' ' + decl.name);
+            if (!files.has(decl.source.filePath)) continue;
+            const bindings = wires.get(decl.name) || [];
+            const inputs = new Set(bindings.filter(w => w.send?.inputType === decl.name && w.sourceFn)
+                .map(w => siteKey(w.sourceFn.sourceLocation)));
+            const refs = decl.uses.filter(u => files.has(u.source.filePath)).map(u => {
+                let role = u.role;
+                if (role === 'Signature' && files.get(u.source.filePath).language !== 'protobuf') {
+                    const fn = enclosing(u.source);
+                    const endpoint = bySite.get(siteKey(u.source))?.some(p => ['Handler', 'Callee'].includes(p.point.role));
+                    role = fn?.isPublicInterface || endpoint || inputs.has(siteKey(u.source)) ? 'Consumes' : 'References';
+                }
+                return point(role, u.source, u.role + ' · ' + decl.name);
+            });
+            const associated = bindings.filter(({ send, receive, sourceFn }) =>
+                (send?.inputType === decl.name && sourceFn && refs.some(r => siteKey(r.source) === siteKey(sourceFn.sourceLocation))) ||
+                (receive?.contractSource ? siteKey(receive.contractSource) === siteKey(decl.source) :
+                    receive?.source.filePath === decl.source.filePath && [receive.request, receive.response].includes(decl.name)));
+            const participants = [def, ...refs];
+            for (const { entry, receive } of associated) {
+                for (const p of entry.points) {
+                    const role = p.role === 'Sender' ? (receive?.response === decl.name ? 'Consumes' : 'Produces') :
+                        p.role === 'Handler' ? 'Consumes' : 'Contract endpoint';
+                    participants.push(point(role, p.source, p.label));
+                }
+            }
+            const support = anatomy.organs?.[def.moduleId]?.system === 'skeletal' && !decl.isPrivate &&
+                refs.some(p => p.home?.id !== def.home?.id);
+            if (support) add('foundation', 'Infrastructure', decl.name, [def, ...refs],
+                { decl, reason: 'Foundation module with a referenced declaration outside its organ.' });
+            const boundary = associated.length || refs.some(p => p.role === 'Implements' || p.role === 'Consumes');
+            const shared = !decl.isPrivate && boundary && participants.some(p =>
+                p.home?.id !== def.home?.id && p.role !== 'References');
+            if (shared) {
+                const joint = add('contracts', decl.kind, decl.name, unique(participants, p => p.role + '|' + siteKey(p.source)), { decl,
+                    reason: 'Boundary signature, implementation, construction or explicit wire use.', routes: associated.map(w => w.entry) });
+                for (const { entry } of associated) (entry.joints ||= []).push(joint);
+            } else if (!support) {
+                locals.push({ decl, points: participants });
+            }
+        }
+        for (const ex of anatomy.externalExchanges || []) for (const ev of ex.evidence || []) {
+            add('exchange', ex.transport, ex.peerName, [point(ex.direction, ev, ex.peerName)], { peer: ex.peerName });
+        }
+        for (const guard of anatomy.security?.controls || []) for (const ev of guard.evidence || []) {
+            add('protection', 'Guard', guard.title, [point('Check', ev, guard.title)]);
+        }
+        const views = systemViews.map(view => {
+            const entries = rows.filter(row => view.layers.includes(row.layer));
+            const points = unique(entries.flatMap(row => row.points), p => p.role + '|' + siteKey(p.source));
+            const roles = new Map();
+            for (const p of points) push(roles, p.role, p);
+            return { ...view, entries, roles, groups: unique(points.map(p => p.home).filter(Boolean)),
+                external: unique(entries.filter(e => e.peer), e => e.peer), gaps: entries.filter(e => e.gap) };
+        });
+        const result = { rows, bySite, byModule, byId, views, locals };
+        indexes.set(model, result);
+        return result;
+    }
+
+    function systemBundles(index, layers, selected, visible) {
+        const bundles = new Map();
+        const route = selected?.route || selected?.routes?.[0] || selected;
+        const paired = new Set([route, route?.contract, ...route?.joints || []]);
+        for (const row of index.rows) {
+            if (!layers.has(row.layer)) continue;
+            const joint = row.layer === 'contracts' || row.layer === 'foundation';
+            // A selected joint and its carrier occupy exactly the same segment.
+            const crossing = (row.routes?.includes(route) ? route : row.routes?.[0]) || row.route;
+            const points = crossing?.points || row.points;
+            const head = points[0];
+            const inbound = !crossing && (row.receive && !row.send || row.site && !row.sender || head.role === 'inbound');
+            const ends = joint && !crossing && points.length > 1 ?
+                unique(points.slice(1), p => p.home?.id) : [inbound ? null : points[1]];
+            for (const end of ends) {
+                let a = head, b = end;
+                if (inbound) [a, b] = [end, head];
+                const shown = p => p && (!visible || visible[p.moduleId]);
+                if (!shown(a) && !shown(b)) continue;
+                const from = shown(a) ? a.moduleId : null, to = shown(b) ? b.moduleId : null;
+                const hidden = !from ? a?.home?.name : !to ? b?.home?.name : '';
+                const emphasis = paired.has(row);
+                const key = JSON.stringify([row.layer, a?.home?.id, b?.home?.id, emphasis ? row.id : row.mechanism, hidden,
+                    row.layer === 'protection' || row.layer === 'state' ? siteKey(head.source) : null]);
+                if (!bundles.has(key)) bundles.set(key, { id: key, from, to, layer: row.layer, emphasis, entries: [],
+                    start: a?.home?.name || row.peer || 'Unknown', end: b?.home?.name || row.peer || 'Unknown', hidden });
+                bundles.get(key).entries.push(row);
+            }
+        }
+        return Array.from(bundles.values()).sort((a, b) =>
+            Number(b.emphasis) - Number(a.emphasis) || b.entries.length - a.entries.length);
+    }
+
+    Object.assign(O, { siteKey, systemIndex, systemBundles, deliveryRule, matchReason, boundaryOrigin, boundaryImpact, recordedBoundaries, atlasCounts, observation, atlasAnatomy, routeFacts, edgeFacts, fact, symbol, messageFacts, messageEvidence });
 })(window["MVOrganism"]);

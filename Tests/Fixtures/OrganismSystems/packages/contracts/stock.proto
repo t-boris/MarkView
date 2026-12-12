@@ -1,0 +1,8 @@
+syntax = "proto3";
+package shop;
+message SKU { string id = 1; }
+message Result { bool ok = 1; }
+service Stock {
+    rpc Reserve (SKU) returns (Result);
+    rpc Changes (SKU) returns (stream Result);
+}

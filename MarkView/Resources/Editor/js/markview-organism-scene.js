@@ -662,8 +662,82 @@
         };
     }
 
-    // Project the selected crossing onto the existing module positions in either renderer.
-    // The two source buttons share an anchor, with separate hit areas on either side.
+    // Project on the current camera in both renderers. This layer has no layout or
+    // camera setters. Every aggregate keeps the individual operation identities.
+    function systemLayer(host, callbacks) {
+        const layer = document.createElement('div');
+        layer.className = 'organism-route-map organism-system-map';
+        host.append(layer);
+        const parts = [];
+        function set(bundles) {
+            layer.replaceChildren();
+            parts.length = 0;
+            const icons = { transport: '→', control: '⇢', foundation: '⊥', contracts: '◇',
+                state: '▣', exchange: '↗', protection: '⬡' };
+            for (const bundle of bundles.slice(0, 40)) {
+                const { entries, start, end, hidden, emphasis } = bundle;
+                const row = entries[0];
+                const line = document.createElement('div');
+                const label = document.createElement('button');
+                label.type = 'button';
+                const kind = ' is-' + row.layer + (emphasis ? ' is-current' : '');
+                line.className = 'organism-route-line' + kind;
+                label.className = 'organism-route-label' + kind;
+                label.dataset.systemMarker = row.layer;
+                label.dataset.mechanism = row.mechanism;
+                const direction = ['contracts', 'foundation'].includes(row.layer) ? ' — ' : ' → ';
+                const name = entries.length > 1 ? entries.length + ' × ' + row.mechanism :
+                    row.layer === 'transport' ? row.mechanism + ' · ' + row.label :
+                    row.layer === 'state' ? row.points[0].role + ' · ' + row.label : row.label;
+                const continuation = hidden ? (bundle.from ? ' · to ' : ' · from ') + hidden :
+                    (!bundle.from || !bundle.to) && !['protection', 'state'].includes(bundle.layer) ?
+                    ' · ' + (!bundle.from ? start : end) : '';
+                label.textContent = icons[row.layer] + ' ' + name + continuation;
+                label.title = start + direction + end + ' · ' + name + continuation;
+                label.setAttribute('aria-label', label.title);
+                label.addEventListener('click', () => callbacks.onSystemMarker(bundle));
+                layer.append(line, label);
+                parts.push({ line, label, bundle });
+            }
+        }
+        function project(layout, screen) {
+            if (!parts.length || !layout) return;
+            const width = host.clientWidth, height = host.clientHeight;
+            const projectId = id => {
+                const p = layout.modulePositions[id]?.position;
+                return p && screen(p);
+            };
+            const used = [];
+            for (const { line, label, bundle } of parts) {
+                let a = projectId(bundle.from), b = projectId(bundle.to);
+                line.hidden = label.hidden = !(a || b);
+                if (label.hidden) continue;
+                const single = !bundle.to && ['protection', 'state'].includes(bundle.layer);
+                if (single) b = a;
+                if (!a) a = { x: 8, y: b.y };
+                if (!b) b = { x: width - 8, y: a.y };
+                const dx = b.x - a.x, dy = b.y - a.y;
+                line.style.width = Math.hypot(dx, dy) + 'px';
+                line.style.transform = 'translate(' + a.x + 'px,' + a.y + 'px) rotate(' + Math.atan2(dy, dx) + 'rad)';
+                const x = Math.max(104, Math.min(width - 104, a.x + dx / 2));
+                const offset = bundle.layer === 'contracts' ? 18 : -18;
+                const base = Math.max(18, Math.min(height - 18, a.y + dy / 2 + offset));
+                let y = base;
+                for (let k = 1; k < 21 && used.some(p => Math.abs(p.x - x) < 214 && Math.abs(p.y - y) < 28); k++) {
+                    y = base + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 29;
+                    if (y < 15 || y > height - 15) y = base;
+                }
+                if (used.some(p => Math.abs(p.x - x) < 214 && Math.abs(p.y - y) < 28)) {
+                    label.hidden = true;
+                    continue;
+                }
+                used.push({ x, y });
+                label.style.transform = 'translate(' + x + 'px,' + y + 'px) translate(-50%,-50%)';
+            }
+        }
+        return { set, project, remove: () => layer.remove() };
+    }
+
     function messageRouteLayer(host, callbacks) {
         const layer = document.createElement('div');
         layer.className = 'organism-route-map';
@@ -754,6 +828,7 @@
         host.appendChild(canvas);
         const labelLayer = organLabelLayer(host, callbacks);
         const routeLayer = messageRouteLayer(host, callbacks);
+        const systems = systemLayer(host, callbacks);
         let regionsVisible = true, shellMode = 'shell';
 
         /** @type {any} */ let model = null;
@@ -822,6 +897,7 @@
             };
 
             routeLayer.project(selection, layout, proj);
+            systems.project(layout, proj);
             const layerOnly = M.evaluateLayerVisibility(model, activeLayer);
             const baseVis = focusSet ? M.evaluateFocusVisibility(model, layerOnly, focusSet) : layerOnly;
             const isoVis = M.evaluateNeighborIsolation(model, neighborFocus);
@@ -1126,6 +1202,7 @@
             setData: function (nextModel, nextLayout) {
                 model = nextModel; layout = nextLayout; idx = M.indexModel(model); draw();
             },
+            setSystems: function (bundles) { systems.set(bundles); draw(); },
             setSelection: function (sel) { selection = sel; draw(); },
             setPlaybackState: function (pb, cmp) { playback = pb; comparison = cmp; draw(); },
             setLabelsVisible: function (vis) { labelsVisible = Boolean(vis); draw(); },
@@ -1187,6 +1264,7 @@
                 disposed = true;
                 if (ro) ro.disconnect();
                 routeLayer.remove();
+                systems.remove();
                 labelLayer.remove();
                 if (canvas.parentElement) canvas.parentElement.removeChild(canvas);
             }
@@ -1218,6 +1296,7 @@
         // Projected 2D labels overlay (pointer-events: none so clicks pass straight through).
         const labelLayer = organLabelLayer(host, callbacks);
         const routeLayer = messageRouteLayer(host, callbacks);
+        const systems = systemLayer(host, callbacks);
 
         const scene = new THREE.Scene();
         const camera = new THREE.PerspectiveCamera(45, 1, 0.2, 2600);
@@ -4260,11 +4339,13 @@
          * Project 3D organ, selected cell, and external exchange badges onto the 2D HTML overlay layer.
          */
         function updateProjectedLabels() {
-            routeLayer.project(selection, layout, pos => {
+            const screenPoint = pos => {
                 tmpVec.set(pos.x, pos.y, pos.z).project(camera);
                 if (tmpVec.z < -1 || tmpVec.z > 1) return null;
                 return { x: (tmpVec.x + 1) * host.clientWidth / 2, y: (1 - tmpVec.y) * host.clientHeight / 2 };
-            });
+            };
+            routeLayer.project(selection, layout, screenPoint);
+            systems.project(layout, screenPoint);
             const hasSecurityBadges = Boolean(securityGroup.visible && securityGateObjects.size);
             const hasDiffBadges = Boolean(revisionDiff);
             if ((!labelsVisible && !activeChannelFloatingLabels.length && !hasSecurityBadges && !hasDiffBadges) || !model || !(model.modules || []).length) {
@@ -5305,6 +5386,7 @@
                 rebuildOrganismMeshes();
                 rebuildOverlay();
             },
+            setSystems: function (bundles) { systems.set(bundles); updateProjectedLabels(); },
             setSelection: function (sel) {
                 selection = sel;
                 applyLayerEmphasisToStaticMeshes();
@@ -5516,6 +5598,7 @@
                 renderer.dispose();
                 if (renderer.domElement.parentElement) renderer.domElement.parentElement.removeChild(renderer.domElement);
                 routeLayer.remove();
+                systems.remove();
                 if (labelLayer.parentElement) labelLayer.parentElement.removeChild(labelLayer);
             }
         };

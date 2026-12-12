@@ -41,6 +41,8 @@ public struct OrganismMessageCode: Codable, Hashable, Sendable {
     public var projection: Projection?
     public var sendsParameterData: Bool?
     public var callback: String?
+    public var queueGroup: String?
+    public var independentSubscription: Bool?
     public var handlerId: String?
     public var handlerCandidateIds: [String]?
     public var calls: [Call]?
@@ -52,6 +54,7 @@ final class OrganismMessageCodeIndex {
     private let files: [String: String]
     private let paths: [String: [OrganismFile]]
     private let functions: [String: [OrganismFunction]]
+    private let methods: [String: [OrganismFunction]]
     private let imports: [String: [OrganismFileDependency]]
     private var code: [String: [String]] = [:]
 
@@ -59,6 +62,7 @@ final class OrganismMessageCodeIndex {
         self.files = files
         paths = Dictionary(grouping: model.files.filter { $0.language == "go" }, by: \.moduleId)
         functions = Dictionary(grouping: model.functions.filter { $0.language == "go" && $0.enclosingType == nil }, by: \.moduleId)
+        methods = Dictionary(grouping: model.functions.filter { $0.language == "go" }, by: \.moduleId)
         imports = Dictionary(grouping: model.fileDependencies.filter { $0.confidence == .confirmed }, by: \.sourceFileId)
     }
 
@@ -95,11 +99,18 @@ final class OrganismMessageCodeIndex {
         let body = lines(site.filePath)
         let offset = site.line - 1
         guard body.indices.contains(offset), body[offset].contains("."),
-              let match = site.snippet.wholeMatch(of: #/[\w.]+\.(Publish|Subscribe)\(\s*([^,]+),\s*([^,]+)\)\s*(?://.*)?/#)
+              let match = site.snippet.firstMatch(of: #/\.(Publish|Subscribe|QueueSubscribe|Request)\(\s*([^,]+),\s*(.+)\)\s*(?://.*)?$/#)
         else { return result }
         result.subjectExpression = match.2.trimmingCharacters(in: .whitespaces)
-        let argument = match.3.trimmingCharacters(in: .whitespaces)
-        if match.1 == "Subscribe" {
+        var argument = match.3.trimmingCharacters(in: .whitespaces)
+        if match.1 == "Subscribe" || match.1 == "QueueSubscribe" {
+            result.independentSubscription = match.1 == "Subscribe"
+            if match.1 == "QueueSubscribe" {
+                let parts = argument.split(separator: ",", maxSplits: 1)
+                guard parts.count == 2 else { return result }
+                if let group = parts[0].wholeMatch(of: #/\s*"([\w.-]+)"\s*/#) { result.queueGroup = String(group.1) }
+                argument = parts[1].trimmingCharacters(in: .whitespaces)
+            }
             result.callback = argument
             let matches = candidates(argument, fileId: site.fileId, home: site.moduleId)
             if matches.count > 1 { result.handlerCandidateIds = matches.map(\.id) }
@@ -108,6 +119,7 @@ final class OrganismMessageCodeIndex {
                 result.calls = calls(in: handler)
             }
         } else {
+            if match.1 == "Request" { argument = String(argument.prefix { $0 != "," }) }
             result.payload = argument
             guard let fn = functions[site.moduleId]?.first(where: { $0.id == site.functionId }),
                   let parameters = parameters(of: fn), fn.sourceLocation.line <= offset,
@@ -156,7 +168,7 @@ final class OrganismMessageCodeIndex {
         }
         for index in declarations.indices where declarations[index].language == "go" {
             let fn = declarations[index]
-            let direct = calls(in: fn)
+            let direct = calls(in: fn) + receiverCalls(in: fn)
             if !direct.isEmpty { declarations[index].directCalls = direct }
             guard let globals = maps[fn.moduleId], let params = parameters(of: fn) else { continue }
             let body = lines(fn.filePath), start = fn.sourceLocation.line
@@ -174,6 +186,33 @@ final class OrganismMessageCodeIndex {
             }
             if !writes.isEmpty { declarations[index].mutations = writes }
         }
+    }
+
+    // An import alone is not a call. Resolve the short declaration followed by
+    // a call on that concrete receiver, stopping at any intervening statement.
+    private func receiverCalls(in fn: OrganismFunction) -> [OrganismMessageCode.Call] {
+        let body = lines(fn.filePath), start = fn.sourceLocation.line
+        let stop = min(fn.sourceLocation.endLine ?? start, body.count)
+        guard start < stop else { return [] }
+        var result: [OrganismMessageCode.Call] = []
+        for offset in start..<stop where body[offset].contains(":=") && offset + 1 < stop {
+            guard let value = body[offset].wholeMatch(of: #/\s*(\w+)\s*:=\s*&?(\w+)\.(\w+)\{\}\s*/#),
+                  let id = module(String(value.2), in: fn.fileId, home: fn.moduleId),
+                  let call = body[offset + 1].wholeMatch(of: #/\s*(?:return\s+)?(\w+)\.(\w+)\(([^()]*)\)\s*/#),
+                  value.1 == call.1 else { continue }
+            let matches = (methods[id] ?? []).filter { target in
+                guard target.name == call.2 else { return false }
+                let source = lines(target.filePath), index = target.sourceLocation.line - 1
+                guard source.indices.contains(index),
+                      let signature = source[index].firstMatch(of: #/^\s*func\s*\(\s*\w+\s+\*?(\w+)\s*\)/#) else { return false }
+                return signature.1 == value.3
+            }
+            guard matches.count == 1 else { continue }
+            result.append(.init(expression: "\(call.1).\(call.2)(\(call.3))",
+                                source: .init(filePath: fn.filePath, line: offset + 2),
+                                functionId: matches[0].id, use: nil))
+        }
+        return result
     }
 
     private func calls(in handler: OrganismFunction) -> [OrganismMessageCode.Call] {

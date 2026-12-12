@@ -27,6 +27,106 @@ final class OrganismSystemsTests: XCTestCase {
         return (enriched, arranged.anatomy, arranged.layout)
     }
 
+    private func shop() throws -> OrganismProgramModel {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../Tests/Fixtures/OrganismSystems").standardizedFileURL
+        files.removeAll()
+        for path in try FileManager.default.subpathsOfDirectory(atPath: root.path)
+        where ["ts", "go", "proto", "mod", "swift"].contains((path as NSString).pathExtension) {
+            files[path] = try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
+        }
+        return try build().model
+    }
+
+    func testSiteIndexSeparatesMechanismsAndKeepsReturnSites() throws {
+        let model = try shop()
+        let sites = try XCTUnwrap(model.anatomy?.sites)
+        let ports = sites.ports
+        for (kind, destination) in [("HTTP", "/inventory"), ("Bridge", "addOrder"), ("IPC", "receipt"), ("Queue", "jobs")] {
+            let ends = ports.filter { $0.destination == destination && $0.mechanism == kind }
+            XCTAssertEqual(Set(ends.map(\.direction)), ["outbound", "inbound"], kind)
+        }
+        let http = try XCTUnwrap(ports.first { $0.mechanism == "HTTP" && $0.direction == "outbound" })
+        XCTAssertEqual(http.operation, "POST")
+        XCTAssertEqual(http.inputType, "OrderRequest")
+        XCTAssertEqual(http.request, "JSON.stringify(order)")
+        XCTAssertTrue(ports.contains { $0.handler == "accept" })
+        XCTAssertTrue(ports.contains { $0.mechanism == "IPC" && $0.handler == "show" })
+        XCTAssertTrue(ports.contains { $0.mechanism == "Queue" && $0.handler == "work" })
+        let registration = try XCTUnwrap(ports.first { $0.mechanism == "Bridge" && $0.direction == "inbound" })
+        XCTAssertEqual(registration.inlineHandler, true)
+        XCTAssertEqual(registration.request, "AddOrder")
+        XCTAssertEqual(registration.contractSource?.line, 2)
+        XCTAssertTrue(ports.contains { $0.direction == "response" && $0.source.line == 4 })
+        XCTAssertTrue(ports.contains { $0.destination == "unix /tmp/shop.sock" })
+        let rpc = ports.filter { $0.destination == "shop.Stock/Reserve" }
+        XCTAssertEqual(rpc.count, 2)
+        XCTAssertTrue(rpc.contains { $0.request == "SKU" && $0.response == "Result" && $0.pattern == "Unary" })
+        XCTAssertTrue(ports.contains { $0.pattern == "Server stream" })
+        let normalize = try XCTUnwrap(model.functions.first { $0.name == "Normalize" })
+        XCTAssertEqual(sites.returns[normalize.id]?.first?.line, 4)
+        XCTAssertEqual(model.functions.flatMap { $0.directCalls ?? [] }.filter { $0.functionId == normalize.id }.count, 2)
+        XCTAssertEqual(try JSONDecoder().decode(OrganismSystemSites.self, from: JSONEncoder().encode(sites)), sites)
+    }
+
+    func testDeclarationUsesExcludeImportsAndRetainPrivateDetails() throws {
+        let types = try XCTUnwrap(shop().anatomy?.sites?.declarations)
+        let order = try XCTUnwrap(types.first { $0.name == "OrderRequest" })
+        XCTAssertEqual(order.members.map(\.source.line), [2, 3])
+        XCTAssertEqual(order.uses.map(\.role), Array(repeating: "Signature", count: 4))
+        XCTAssertEqual(types.first { $0.name == "Preview" }?.uses.first?.source.line, 6)
+        XCTAssertEqual(types.first { $0.name == "Footnote" }?.uses.map(\.role), ["References"])
+        XCTAssertFalse(types.contains { $0.name == "string" })
+    }
+
+    func testCandidateBranchesDoNotConfuseGroupsPayloadsAndDynamicExpressionsWithTopics() throws {
+        let bus = try XCTUnwrap(shop().anatomy?.messageBuses?.first)
+        let stock = try XCTUnwrap(bus.subjects.first { $0.subject == "stock.new" })
+        XCTAssertEqual(stock.subscribers.compactMap { $0.code?.queueGroup }, ["jobs.fast", "jobs.fast"])
+        XCTAssertEqual(Set(stock.subscribers.compactMap { $0.code?.callback }), ["reserve", "backfill"])
+        XCTAssertTrue(stock.subscribers.allSatisfy { $0.code?.handlerId != nil })
+        let wildcard = try XCTUnwrap(bus.subjects.first { $0.subject == "stock.*" })
+        XCTAssertEqual(wildcard.subscribers.first?.code?.independentSubscription, true)
+        XCTAssertEqual(bus.deliveries.filter { $0.subscriptionId == wildcard.id }.map(\.subject), ["stock.new", "stock.old"])
+        XCTAssertEqual(bus.deliveries.count, 4)
+        XCTAssertFalse(bus.subjects.contains { $0.subject == "jobs.fast" })
+        let unknown = try XCTUnwrap(bus.subjects.first { $0.unresolved == true })
+        XCTAssertEqual(unknown.publishers.first?.code?.subjectExpression, "topic")
+        XCTAssertEqual(unknown.subscribers.count, 1)
+        XCTAssertFalse(bus.deliveries.contains { $0.subjectId == unknown.id })
+        XCTAssertTrue(bus.subjects.contains { $0.subject == "other.incoming" && $0.publishers.isEmpty })
+    }
+
+    func testResolvedReceiverCallCreatesFlowOnlyAtInvocation() throws {
+        files = ["go.mod": "module sample.org/shop",
+                 "cmd/start/main.go": """
+                 package main
+                 import "sample.org/shop/payment"
+                 func main() {
+                     h := payment.Handler{}
+                     h.Charge()
+                 }
+                 """,
+                 "payment/pay.go": "package payment\ntype Handler struct {}\nfunc (h Handler) Charge() error { return nil }"]
+        let model = try build().model
+        let target = try XCTUnwrap(model.functions.first { $0.name == "Charge" })
+        let call = try XCTUnwrap(model.functions.first { $0.name == "main" }?.directCalls?.first)
+        XCTAssertEqual(call.functionId, target.id)
+        XCTAssertEqual(call.source.line, 5)
+        XCTAssertFalse(try XCTUnwrap(model.anatomy).vitalFlows.isEmpty)
+        files["cmd/start/main.go"] = files["cmd/start/main.go"]?.replacingOccurrences(of: "h.Charge()", with: "_ = h")
+        XCTAssertTrue(try build().anatomy.vitalFlows.isEmpty)
+    }
+
+    func testImportingAnAdapterDoesNotSendItsPackets() throws {
+        files = ["go.mod": "module sample.org/shop",
+                 "services/client/main.go": "package client\nimport \"sample.org/shop/api\"\nvar item api.Item",
+                 "api/types.go": "package api\ntype Item struct {}\nfunc fetch() { http.Get(\"https://shop.example/item\") }"]
+        let channels = try build().anatomy.channels
+        XCTAssertFalse(channels.isEmpty)
+        XCTAssertTrue(channels.allSatisfy { $0.channelKind == .staticImport })
+    }
+
     func testMessageBusLinksPublishersToSubscribersThatShareOnlyASubject() throws {
         let anatomy = try build().anatomy
         let buses = try XCTUnwrap(anatomy.messageBuses)
