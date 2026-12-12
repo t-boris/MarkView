@@ -1,3 +1,31 @@
+# Code Organism Atlas · recorded run comparison (2026-12-12)
+
+REQ-021 extends the existing step and attempt pairing with per-run message
+evidence on a shared elapsed axis. DEC-004 and DEC-006 remain accepted,
+and F-002 remains resolved. No linked or related open GitHub issue was found.
+be17a11d (7.52.0) implements the remaining REQ-016 and REQ-021 criteria.
+
+- [x] Compare independent bindings for a unique send or receive on each side.
+- [x] Retain ambiguous steps, individual retry intervals and recorded outcomes.
+- [x] Add run-specific field evidence, comparison navigation and snapshot errors.
+- [x] Verify the packaged editor and update the requirement checks.
+
+In both WKWebView themes, Run A used the project mapping for id and Run B
+used its producer annotation. Both captured 42. The paired version
+changed from v1 to v2. Missing, redacted and conflicting fields remained
+unavailable for comparison. Cents stayed in each run's metadata. The
+independent recording starts both aligned the selected send at 45 ms.
+Run B's extra attempt was visible at 76 ms for 3 ms with an error outcome.
+Different snapshot identities produced an explanation. Selecting either
+side restored its own sequence, and the structural revision test passed.
+
+Six hosted tests passed (build/atlas/comparison/host-final.log), along
+with 260 Core tests, 11 pure suites and 229 editor checks. The Debug and
+HostedTests 7.52.0 resources matched the source bundle. The build log is
+build/atlas/comparison/debug-checked.log. Architecture lint passed.
+SwiftLint and editor type counts stayed at baseline. The changed Core
+source had zero unused imports.
+
 # Code Organism Atlas · snapshot replay (2026-12-12)
 
 c34445f9 (7.51.0) implements REQ-020 on `feat/code-organism-atlas`.
