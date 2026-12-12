@@ -1,3 +1,26 @@
+# Code Organism Atlas · selectable organs (2026-12-12)
+
+Stage 1 of the four stages in the Atlas overview, following SRC-005 and DEC-001.
+This step covers REQ-003 and the membership evidence it needs from REQ-001 and REQ-004.
+
+- [x] Carry stable organ identity, responsibility, membership and supporting paths in the selected snapshot.
+- [x] Share one card between the overview shell, label and outline, including singletons.
+- [x] Open a cutaway with file cells, internal connections and membrane ports. Restore the organ on close.
+- [x] Exercise both themes in the shipping editor and run the repository checks.
+
+Evidence for 5ae537df (7.42.0) on `feat/code-organism-atlas`:
+
+- The shipping WKWebView passed 56 checks on the server singleton and the two-module internal group.
+  Both themes exercise surface picking over a member, the label and outline, every card row, the cutaway,
+  the source handoff and return to the same X-Ray, then the selected organ and overview.
+- An early hit before the first animation frame missed the restored organ. Updating world matrices when
+  building shells and restoring the camera fixed that case. All three focused app-hosted tests passed.
+- Debug built successfully. All 231 package tests, 11 pure suites and the changed suite passed
+  (114 Organism web checks). SwiftLint and editor diagnostics stayed at baseline. The four changed
+  Swift source files had zero unused-import warnings.
+- Atlas remains in progress. File cells preserve the available source precision. The broader behavioral
+  cell analysis, curation and scenario work belong to the remaining stages. No Atlas GitHub issue was linked.
+
 # Code Organism: systems, organs, message bus, Active set, signal propagation (2026-12-10)
 
 Goal from Boris (2026-12-10, `/goal`): a serious rework of the Organism view in X-Ray. Branch `feat/code-organism-systems-signals`.

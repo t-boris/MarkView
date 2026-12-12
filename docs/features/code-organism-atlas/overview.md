@@ -2,7 +2,7 @@
 type: feature
 id: code-organism-atlas
 title: Code Organism Atlas
-status: backlog
+status: in-progress
 owner: Boris Tsekinovsky
 created: 2026-12-12
 provenance: Created by an AI agent through MarkView from Boris Tsekinovsky, product design discussion, 2026-12-12
@@ -42,7 +42,7 @@ questions_left: 0
 
 Open X-Ray → Organism on an unfamiliar repository. A developer should be able to explain what the application does, what belongs together, how the parts cooperate, what crosses each boundary and what happened to a particular input. The atlas gives the developer three ways into the same code: select an organ for its responsibility, select a system for its participants throughout the body, or select a call for its causal history.
 
-The existing [Code Organism](../code-organism/overview.md) supplies the live source model, working-tree and revision views, protocol channels, message bus analysis and recording playback. Today a named group hull can enclose several modules but cannot explain itself when clicked. A primary system label describes a module's role. A signal hop describes reachability. The new feature makes the group selectable, locates each system at the code that participates in it, and reconstructs an individual call at the precision its evidence supports.
+The existing [Code Organism](../code-organism/overview.md) supplies the live source model, working-tree and revision views, protocol channels, message bus analysis and recording playback. The first stage now supports selecting an organ by its shell, label or outline row and opening a cutaway (REQ-003). The cutaway uses file cells until the analyzer can identify finer behavioral units. Its ports and internal links refer to the selected snapshot. DEC-001 through DEC-006 are accepted. The historical boundary and recorded payload questions in F-001 and F-002 are resolved by DEC-005 and DEC-006. A primary system label describes a module's role. A signal hop describes reachability. The new feature makes the group selectable, locates each system at the code that participates in it, and reconstructs an individual call at the precision its evidence supports.
 
 ### Read the body at three scales
 
