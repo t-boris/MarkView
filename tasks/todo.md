@@ -1,3 +1,37 @@
+# Code Organism Atlas · boundary editor (2026-12-12)
+
+Stage 2, REQ-002. DEC-001 separates membership from source identity. DEC-005 and
+the resolution of F-001 require the selected snapshot's own rules.
+
+- [x] Resolve project rules by exact member identity and expose missing or ambiguous references.
+- [x] Preview membership and crossings before a change, repair or removal.
+- [x] Exercise reopen, capture, revision and recording isolation and compare source bytes.
+- [x] Check the packaged editor and repository suites and record the results.
+
+Evidence for a03fae19 (7.45.0) on `feat/code-organism-atlas`
+
+- The editor moves whole modules. Preview covers rename, split, merge, move and shared extraction.
+  On the Orders fixture the Risk card changed from two modules and two files to one of each.
+  Moving ledger to Orders exposed the crossing port. Removing the move restored the original groups.
+  Both results survived opening another store. The original source files stayed byte-identical.
+- The editor left a missing format path unassigned. With two possible matches the replacement
+  control started empty. Choosing alpha, previewing and applying assigned only alpha after reopen.
+  A second window's stale preview could not overwrite a newer edit.
+- A commit without rules showed all boundaries as inferred. A move saved against that commit
+  stayed separate from live rules and a local capture. Playback of two related Orders spans
+  showed “Internal · Orders (Project-defined)” on both map and timeline after the format module
+  moved to Risk. A later edit to the capture itself also left the imported call unchanged.
+  Leaving playback restored the capture's updated membership.
+- All 5 focused hosted tests passed, including the two bridge tests. Both themes ran in WKWebView.
+  The bundled editor, styles and bridge contract in Debug and HostedTests matched a03fae19.
+  A clean Debug build, 240 Core tests, 11 pure suites, 3 changed suites including 151 web checks
+  and architecture lint passed. SwiftLint and editor type diagnostics stayed at baseline.
+  The analyzer reported zero unused imports in the nine changed Swift sources.
+- REQ-002 is implemented. REQ-020 criteria 3 through 6 cover the historical boundaries.
+  DEC-005 remains accepted and F-001 resolved. Atlas stays in progress.
+
+No linked Atlas issues. The predecessor #509 is closed.
+
 # Code Organism Atlas · behavioral cells and counts (2026-12-12)
 
 Stage 2, REQ-001 and REQ-004 through REQ-006. DEC-001 separates home, role and source.
