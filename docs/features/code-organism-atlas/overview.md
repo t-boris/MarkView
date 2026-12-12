@@ -77,6 +77,8 @@ Select an external event, function or port. A side-by-side sequence and map shar
 
 For example, supply order ID 42 and amount 1500 to submit. The NATS publish site sends the bytes of the ID. A Risk subscriber converts those bytes to a string, updates a process-local counter and publishes risk.approved. On the Contracts overlay the amount ends inside Orders. On the State overlay the counter appears inside Risk. A source match to the NATS subject identifies a possible receipt. A concrete observed receipt requires evidence from the run. [Value inspection](requirements/REQ-016.md) · [Causal timeline](requirements/REQ-017.md) · [Step-by-step fixture](references/SRC-003.md)
 
+The analyzer and editor tests share the [SRC-003 fixture](../../../Tests/Fixtures/OrganismOrders). To try it, open a standalone copy of the fixture in X-Ray → Organism. In Orders, choose **Follow a message** and select `submit → orders.created`. Transport and Contracts open the same publish line. Follow the registration to `onOrderCreated`, `ledger.Record`, `approve` and `risk.approved`. The Risk file cell also lists both directions. A topic match identifies a possible delivery. **Simulate example** supplies ID “42” and Cents 1500 and assumes receipt. The inspector derives the two bytes from ID, marks Cents as omitted and shows the receiver string. This stage handles direct Go conversions and calls. Wider system overlays, state analysis, configurable simulations and recorded evidence remain in later stages.
+
 ### Delivery sequence and full acceptance
 
 1. Start with selectable organ shells and one complete Orders → NATS → Risk path. Overlay Transport and Contracts and show the payload narrowing at the boundary.

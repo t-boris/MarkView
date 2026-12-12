@@ -1,3 +1,36 @@
+# Code Organism Atlas · NATS route (2026-12-12)
+
+Stage 1, SRC-003. DEC-002 keeps both overlays on the same organ layout. DEC-003 separates
+the input type from the message. DEC-004 distinguishes source matches from example values.
+
+- [x] Retain subject definitions, publish expressions, callback registrations and direct calls in the snapshot.
+- [x] Follow the route from Orders to Risk and onward from the handler. Keep unmatched publications visible.
+- [x] Combine Transport and Contracts in place with one source address and an explicit example input.
+- [x] Exercise the analyzer and the shipping WKWebView, run repository checks and record partial acceptance.
+
+Evidence for 6683f961 (7.43.0) on `feat/code-organism-atlas`
+
+- The package and the hosted editor read the same Go project under `Tests/Fixtures/OrganismOrders`.
+  In both themes the registration marker focuses Risk line 11. The handler, conversion, ledger
+  declaration, approve call and outgoing publication have their own addresses. Both Risk interfaces
+  are reachable from its file cell. The inspector keeps risk.approved and orders.rejected visible.
+- Ten source requests from WKWebView used the active snapshot. Eight from the two map markers
+  and matching inspector rows selected `services/orders/main.go:15`. Two selected the Cents
+  declaration at `packages/types/order.go:5`. Removing and restoring Contracts kept Transport in place.
+- Source exploration shows a possible delivery. The explicit example assumes delivery, derives
+  `0x34 0x32` from the supplied string and displays the decoded string “42”. Cents stays in Orders.
+  An alternative ID, a different amount, an ambiguous callback, a mutation before publish and
+  a second registration in the same function exercise the limits of that inference.
+- Debug built successfully. All 234 package tests, 11 pure suites, 121 changed web checks and
+  3 app-hosted tests passed. The editor type and SwiftLint checks stayed at baseline.
+  The 3 changed Core source files had zero unused imports. Debug and HostedTests packaged
+  the same JavaScript and CSS as the branch.
+- REQ-004, REQ-008, REQ-010, REQ-012 and REQ-016 remain partially implemented. The accepted
+  decisions and the resolution of F-001 and F-002 are unchanged. The general simulator and
+  observation of recorded payloads are outside this route.
+
+GitHub search found no Atlas issue. The earlier Code Organism issue #509 is closed.
+
 # Code Organism Atlas · selectable organs (2026-12-12)
 
 Stage 1 of the four stages in the Atlas overview, following SRC-005 and DEC-001.
