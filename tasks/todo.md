@@ -1,3 +1,35 @@
+# Code Organism Atlas · snapshot replay (2026-12-12)
+
+c34445f9 (7.51.0) implements REQ-020 on `feat/code-organism-atlas`.
+REQ-016 covers single-run values and REQ-021 includes the shared profile.
+The paired comparison checks remain open. DEC-005 and DEC-006 are accepted.
+F-001 and F-002 remain resolved. No related open GitHub issue was found.
+
+- [x] Define event annotations and snapshot-specific project mappings in profile §4.8.
+- [x] Connect playback identities and intervals to the common timeline and map.
+- [x] Verify field evidence, missing receipts, gaps and source navigation after edits.
+
+The packaged editor opened two synthetic local OTLP recordings with one
+project mapping table. In light and dark themes the first showed id 42 via
+legacy.order_id and the second showed it via the order.key annotation.
+The inspector kept cents in metadata, showed both conflicting claims on
+note and distinguished a redacted body from a missing price. Neither
+synthetic privacy marker occurred in the hosted log. Both runs showed
+Internal · Orders (Project-defined) after format moved to Risk. All four
+source requests used the captured format.go at line 4. The resolved file
+matched the captured edit. Selecting the sends at 45 and 46 ms left both
+without a receive despite the static subscriber. The separate gap,
+unmapped error, explicit backoff and retry remained selectable. Switching
+to source exploration cleared recorded evidence.
+
+All five hosted tests passed (build/atlas/replay/host2.log), along with
+260 Core tests, 11 pure suites, 229 editor checks and architecture lint.
+The clean Debug build is in build/atlas/replay/compiler-final.log. Both
+application bundles matched the editor JS, CSS and bridge contract.
+SwiftLint and editor type counts stayed at baseline. The five changed
+production Swift files had zero unused imports. Core tests also rejected
+missing and damaged captures and ambiguous delivery candidates.
+
 # Code Organism Atlas · controlled simulation (2026-12-12)
 
 99920a31 (7.50.0) on `feat/code-organism-atlas` implements REQ-019 and
