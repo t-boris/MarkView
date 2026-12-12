@@ -1143,6 +1143,27 @@ const organsArr = O.arrangeLayout(tradingModel, tradingLayout, 'organs');
 check(organsArr.layout === tradingLayout && organsArr.model.anatomy.regions.length === 4 &&
       organsArr.model.anatomy.regions.some(r => r.kind === 'organ' && r.name === 'risk' && r.moduleIds.length === 2),
     'The organ arrangement is the layout of the app, with one named region per organ');
+const atlasOrders = O.organDetail(tradingModel, tIdx, tradingModel.anatomy.organGroups[1]);
+const atlasRisk = O.organDetail(tradingModel, tIdx, tradingModel.anatomy.organGroups[2]);
+check(atlasOrders.cells.map(f => f.id).join() === 'f:orders,f:orders-util' &&
+      atlasOrders.modules.length === 1 && !atlasOrders.links.length &&
+      atlasOrders.neighbors.map(g => g.name).sort().join() === 'api,pkg,risk',
+    'A single module owns only its own file cells. The store and common types have one shared neighbor identity.');
+check(atlasOrders.ports.some(p => p.direction === 'outbound' && p.site?.line === 31) &&
+      atlasOrders.ports.some(p => p.direction === 'inbound' && p.target.id === 'v:api-orders') &&
+      atlasOrders.dependencies[0]?.id === 'v:orders-types' &&
+      !atlasOrders.ports.some(p => p.target.id === 'v:orders-types'),
+    'The membrane separates subscriptions, calls and publications from static imports');
+check(atlasRisk.cells.length === 2 && atlasRisk.links.some(l => l.item === tIdx.fileDepsById.get('d:risk-ledger')) &&
+      atlasRisk.links.some(l => l.item === tIdx.vesselsById.get('v:risk-ledger')) &&
+      atlasRisk.ports.length === 1 && atlasRisk.ports[0].direction === 'inbound' &&
+      atlasRisk.ports[0].site.filePath === 'services/risk/check.go' && atlasRisk.ports[0].site.line === 9,
+    'Internal file and module links remain selectable without becoming boundary ports');
+const scopedRisk = O.filterModelByFolder(tradingModel, tradingLayout, 'services/risk/ledger').model;
+const ledger = O.organDetail(scopedRisk, O.indexModel(scopedRisk), scopedRisk.anatomy.organGroups[0]);
+check(scopedRisk.anatomy.organGroups[0].id === 'organ:services/risk' &&
+      ledger.cells.length === 1 && !ledger.ports.length && !ledger.links.length && !ledger.neighbors.length,
+    'An isolated member retains its home and cannot expose ports of hidden modules');
 const bySystem = arrangedPositions('systems');
 check(nothingOverlaps(bySystem.pos) && bySystem.out.model.anatomy.noBody === true &&
       dist3(bySystem.pos['m:orders'].position, bySystem.pos['m:risk'].position) <

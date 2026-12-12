@@ -920,6 +920,89 @@
     }
 
     /**
+     * Project the selected snapshot into both the inspector and the cutaway. Only member
+     * modules contribute cells. A crossing references the peer without adopting its files.
+     * @param {any} model @param {any} idx @param {any} group
+     */
+    function organDetail(model, idx, group) {
+        const anatomy = model.anatomy || {};
+        const home = new Set(group.moduleIds);
+        const modules = group.moduleIds.map(id => idx.modulesById.get(id)).filter(Boolean);
+        const cells = modules.flatMap(mod => idx.filesByModule.get(mod.id) || []);
+        const fileIds = new Set(cells.map(file => file.id));
+        const manifests = new Set((group.evidence && group.evidence.manifestPaths) || []);
+        const entries = modules.flatMap(mod => (mod.entryPoints || []).map(ep => idx.entryPointsById.get(ep.id)));
+        const channels = anatomyChannelMap(model);
+        const peers = new Set();
+        const links = [], ports = [], state = [], dependencies = [];
+        const groups = anatomy.organGroups || [];
+        const owner = new Map();
+        groups.forEach(g => g.moduleIds.forEach(id => owner.set(id, g)));
+
+        function link(kind, item, from, to) {
+            links.push({ kind, id: item.id, item, title: from + ' → ' + to });
+        }
+        function port(direction, title, kind, item, site) {
+            const id = JSON.stringify([kind, item.id, direction, site && site.fileId, site && site.line, site && site.role]);
+            ports.push({ id, title, direction, site, target: { kind, id: item.id, item } });
+        }
+        entries.forEach(ep => port('inbound', ep.name, 'entryPoint', ep, ep));
+        (model.fileDependencies || []).forEach(dep => {
+            if (fileIds.has(dep.sourceFileId) && fileIds.has(dep.targetFileId)) {
+                link('fileDependency', dep, idx.filesById.get(dep.sourceFileId).name, idx.filesById.get(dep.targetFileId).name);
+            }
+        });
+        (model.moduleVessels || []).forEach(v => {
+            const out = home.has(v.sourceModuleId), incoming = home.has(v.targetModuleId);
+            if (!out && !incoming) return;
+            const from = idx.modulesById.get(v.sourceModuleId), to = idx.modulesById.get(v.targetModuleId);
+            if (!from || !to) return;
+            if (out && incoming) {
+                link('vessel', v, from.modulePath, to.modulePath);
+                return;
+            }
+            const other = out ? to : from;
+            const peer = owner.get(other.id);
+            if (peer) peers.add(peer);
+            const ch = resolveVesselChannel(v, model, channels);
+            const info = classifyChannelInfo(v, ch);
+            const title = info.badgeLabel + ' · ' + (peer ? peer.name : other.modulePath);
+            if (info.isStaticImport) {
+                dependencies.push({ kind: 'vessel', id: v.id, item: v, title: from.modulePath + ' → ' + to.modulePath });
+            } else {
+                port(ch && ch.isBidirectional ? 'bidirectional' : (out ? 'outbound' : 'inbound'), title, 'vessel', v);
+            }
+        });
+        (anatomy.externalExchanges || []).forEach(ex => {
+            if (!(ex.connectedModuleIds || []).some(id => home.has(id))) return;
+            if (ex.peerKind === 'database' || ex.peerKind === 'filesystem') state.push(ex);
+            port(ex.direction, ex.peerName, 'externalExchange', ex);
+        });
+        (anatomy.messageBuses || []).forEach(bus => {
+            // A matched subject can establish a possible neighbor without an import or a recorded delivery.
+            (bus.deliveries || []).forEach(route => {
+                const out = home.has(route.sourceModuleId);
+                if (out === home.has(route.targetModuleId)) return;
+                const peer = owner.get(out ? route.targetModuleId : route.sourceModuleId);
+                if (peer) peers.add(peer);
+            });
+            (bus.subjects || []).forEach(subject => {
+                const target = Object.assign({ busId: bus.id, busName: bus.displayName }, subject);
+                (subject.publishers || []).concat(subject.subscribers || []).forEach(site => {
+                    if (!home.has(site.moduleId)) return;
+                    const direction = site.role === 'request' ? 'bidirectional' : site.role === 'subscribe' ? 'inbound' : 'outbound';
+                    port(direction, site.role + ' · ' + subject.subject, 'messageSubject', target, site);
+                });
+            });
+        });
+        return {
+            modules, cells, links, ports, dependencies, state, neighbors: Array.from(peers),
+            manifests: cells.filter(file => manifests.has(file.filePath)),
+            entries
+        };
+    }
+
+    /**
      * Filter an organism model to a folder scope while preserving exact saved
      * repository coordinates in `layout` (REQ-002, REQ-003, DEC-011).
      * @param {any} model
@@ -1027,10 +1110,17 @@
                     connectedModuleIds: (ex.connectedModuleIds || []).filter(function (id) { return keptModuleIds.has(id); })
                 });
             });
+            const keptEntries = new Set(keptModules.flatMap(m => m.entryPoints.map(ep => ep.id)));
             const keptGroups = (rawAnatomy.organGroups || []).map(function (group) {
-                return Object.assign({}, group, {
-                    moduleIds: (group.moduleIds || []).filter(function (id) { return keptModuleIds.has(id); })
+                const moduleIds = (group.moduleIds || []).filter(id => keptModuleIds.has(id));
+                // Keep identity and placement. The full group's summary may refer to an excluded entry.
+                const evidence = group.evidence && Object.assign({}, group.evidence, {
+                    fileIds: group.evidence.fileIds.filter(id => keptFileIds.has(id)),
+                    manifestPaths: group.evidence.manifestPaths.filter(path => isPathInFolder(path, normalizedFolder)),
+                    entryPointIds: group.evidence.entryPointIds.filter(id => keptEntries.has(id)),
+                    responsibility: null
                 });
+                return Object.assign({}, group, { moduleIds, evidence });
             }).filter(function (group) { return group.moduleIds.length > 0; });
             const keptBuses = (rawAnatomy.messageBuses || []).map(function (bus) {
                 /** @param {any} ep */
@@ -4188,6 +4278,7 @@
         normalizePath: normalizePath,
         isPathInFolder: isPathInFolder,
         indexModel: indexModel,
+        organDetail: organDetail,
         filterModelByFolder: filterModelByFolder,
         resolveNodeTransform: resolveNodeTransform,
         resolveTargetPoint: resolveTargetPoint,

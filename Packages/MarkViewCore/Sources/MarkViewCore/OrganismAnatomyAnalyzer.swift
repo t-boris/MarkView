@@ -432,7 +432,7 @@ public enum OrganismAnatomyAnalyzer {
             externalExchanges[idx].transport = .messageBus
             externalExchanges[idx].dataFormat = "\(bus.subjects.count) subjects"
         }
-        let organGroups = OrganismOrganGrouping.group(modules: model.modules)
+        let organGroups = OrganismOrganGrouping.group(modules: model.modules, files: model.files)
         for group in organGroups {
             for moduleId in group.moduleIds { organs[moduleId]?.groupId = group.id }
         }

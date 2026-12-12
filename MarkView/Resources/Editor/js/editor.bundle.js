@@ -12750,6 +12750,87 @@ window.MVPanels = {
       entryPointsById
     };
   }
+  function organDetail(model, idx, group) {
+    const anatomy = model.anatomy || {};
+    const home = new Set(group.moduleIds);
+    const modules = group.moduleIds.map((id) => idx.modulesById.get(id)).filter(Boolean);
+    const cells = modules.flatMap((mod) => idx.filesByModule.get(mod.id) || []);
+    const fileIds = new Set(cells.map((file) => file.id));
+    const manifests = new Set(group.evidence && group.evidence.manifestPaths || []);
+    const entries = modules.flatMap((mod) => (mod.entryPoints || []).map((ep) => idx.entryPointsById.get(ep.id)));
+    const channels = anatomyChannelMap(model);
+    const peers = /* @__PURE__ */ new Set();
+    const links = [], ports = [], state2 = [], dependencies = [];
+    const groups = anatomy.organGroups || [];
+    const owner = /* @__PURE__ */ new Map();
+    groups.forEach((g) => g.moduleIds.forEach((id) => owner.set(id, g)));
+    function link(kind, item, from, to) {
+      links.push({ kind, id: item.id, item, title: from + " \u2192 " + to });
+    }
+    function port(direction, title, kind, item, site) {
+      const id = JSON.stringify([kind, item.id, direction, site && site.fileId, site && site.line, site && site.role]);
+      ports.push({ id, title, direction, site, target: { kind, id: item.id, item } });
+    }
+    entries.forEach((ep) => port("inbound", ep.name, "entryPoint", ep, ep));
+    (model.fileDependencies || []).forEach((dep) => {
+      if (fileIds.has(dep.sourceFileId) && fileIds.has(dep.targetFileId)) {
+        link("fileDependency", dep, idx.filesById.get(dep.sourceFileId).name, idx.filesById.get(dep.targetFileId).name);
+      }
+    });
+    (model.moduleVessels || []).forEach((v) => {
+      const out = home.has(v.sourceModuleId), incoming = home.has(v.targetModuleId);
+      if (!out && !incoming) return;
+      const from = idx.modulesById.get(v.sourceModuleId), to = idx.modulesById.get(v.targetModuleId);
+      if (!from || !to) return;
+      if (out && incoming) {
+        link("vessel", v, from.modulePath, to.modulePath);
+        return;
+      }
+      const other = out ? to : from;
+      const peer = owner.get(other.id);
+      if (peer) peers.add(peer);
+      const ch = resolveVesselChannel(v, model, channels);
+      const info = classifyChannelInfo(v, ch);
+      const title = info.badgeLabel + " \xB7 " + (peer ? peer.name : other.modulePath);
+      if (info.isStaticImport) {
+        dependencies.push({ kind: "vessel", id: v.id, item: v, title: from.modulePath + " \u2192 " + to.modulePath });
+      } else {
+        port(ch && ch.isBidirectional ? "bidirectional" : out ? "outbound" : "inbound", title, "vessel", v);
+      }
+    });
+    (anatomy.externalExchanges || []).forEach((ex) => {
+      if (!(ex.connectedModuleIds || []).some((id) => home.has(id))) return;
+      if (ex.peerKind === "database" || ex.peerKind === "filesystem") state2.push(ex);
+      port(ex.direction, ex.peerName, "externalExchange", ex);
+    });
+    (anatomy.messageBuses || []).forEach((bus) => {
+      (bus.deliveries || []).forEach((route) => {
+        const out = home.has(route.sourceModuleId);
+        if (out === home.has(route.targetModuleId)) return;
+        const peer = owner.get(out ? route.targetModuleId : route.sourceModuleId);
+        if (peer) peers.add(peer);
+      });
+      (bus.subjects || []).forEach((subject) => {
+        const target = Object.assign({ busId: bus.id, busName: bus.displayName }, subject);
+        (subject.publishers || []).concat(subject.subscribers || []).forEach((site) => {
+          if (!home.has(site.moduleId)) return;
+          const direction = site.role === "request" ? "bidirectional" : site.role === "subscribe" ? "inbound" : "outbound";
+          port(direction, site.role + " \xB7 " + subject.subject, "messageSubject", target, site);
+        });
+      });
+    });
+    return {
+      modules,
+      cells,
+      links,
+      ports,
+      dependencies,
+      state: state2,
+      neighbors: Array.from(peers),
+      manifests: cells.filter((file) => manifests.has(file.filePath)),
+      entries
+    };
+  }
   function filterModelByFolder(model, layout, folderPath) {
     const normalizedFolder = normalizePath(folderPath);
     if (!model || !normalizedFolder) {
@@ -12850,12 +12931,16 @@ window.MVPanels = {
           })
         });
       });
+      const keptEntries = new Set(keptModules.flatMap((m) => m.entryPoints.map((ep) => ep.id)));
       const keptGroups = (rawAnatomy.organGroups || []).map(function(group) {
-        return Object.assign({}, group, {
-          moduleIds: (group.moduleIds || []).filter(function(id) {
-            return keptModuleIds.has(id);
-          })
+        const moduleIds = (group.moduleIds || []).filter((id) => keptModuleIds.has(id));
+        const evidence = group.evidence && Object.assign({}, group.evidence, {
+          fileIds: group.evidence.fileIds.filter((id) => keptFileIds.has(id)),
+          manifestPaths: group.evidence.manifestPaths.filter((path) => isPathInFolder(path, normalizedFolder)),
+          entryPointIds: group.evidence.entryPointIds.filter((id) => keptEntries.has(id)),
+          responsibility: null
         });
+        return Object.assign({}, group, { moduleIds, evidence });
       }).filter(function(group) {
         return group.moduleIds.length > 0;
       });
@@ -15604,6 +15689,7 @@ window.MVPanels = {
     normalizePath,
     isPathInFolder,
     indexModel,
+    organDetail,
     filterModelByFolder,
     resolveNodeTransform,
     resolveTargetPoint,
@@ -17170,11 +17256,24 @@ window.MVPanels = {
       radii: { x: rad * 0.92, y: rad * 1.12, z: rad * 0.85 }
     };
   }
+  function organLabelLayer(host, callbacks) {
+    const layer = document.createElement("div");
+    layer.className = "organism-labels-layer";
+    layer.setAttribute("aria-hidden", "true");
+    layer.addEventListener("click", function(ev) {
+      const id = ev.target instanceof HTMLElement && ev.target.dataset.organId;
+      if (id && callbacks.onSelect) callbacks.onSelect({ kind: "organ", id });
+    });
+    host.appendChild(layer);
+    return layer;
+  }
   function createCanvasFallback(host, callbacks) {
     const canvas = document.createElement("canvas");
     canvas.className = "organism-fallback-canvas";
     canvas.setAttribute("aria-label", "Code Organism biological projection");
     host.appendChild(canvas);
+    const labelLayer = organLabelLayer(host, callbacks);
+    let regionsVisible = true, shellMode = "shell";
     let model = null;
     let layout = null;
     let idx = null;
@@ -17216,6 +17315,7 @@ window.MVPanels = {
       ctx.fillStyle = dark ? "#07111a" : "#eef5f7";
       ctx.fillRect(0, 0, w, h);
       hitTargets = [];
+      labelLayer.replaceChildren();
       if (!model || !(model.modules || []).length) {
         ctx.fillStyle = dark ? "rgba(180,220,230,0.65)" : "rgba(20,55,68,0.65)";
         ctx.font = "13px -apple-system, sans-serif";
@@ -17340,6 +17440,7 @@ window.MVPanels = {
         }
         ctx.restore();
       });
+      const shells = regionsVisible && shellMode === "shell" && !focusSet && !playback && !comparison ? (anatomy && anatomy.regions || []).filter((region) => region.kind === "organ" && region.moduleIds.some((id) => !baseVis.layerFiltered || baseVis.moduleActive[id])) : [];
       (model.modules || []).forEach(function(mod) {
         if (baseVis.layerFiltered && !baseVis.moduleActive[mod.id]) return;
         const tf = M.resolveNodeTransform(mod, "module", model, layout, idx);
@@ -17363,12 +17464,36 @@ window.MVPanels = {
         ctx.lineWidth = isSel ? 2.5 : 1.2;
         ctx.stroke();
         hitTargets.push({ x: pt.x, y: pt.y, r, hit: { kind: "module", id: mod.id, item: mod } });
-        if (labelsVisible && emph > 0.25) {
+        if (!shells.length && labelsVisible && emph > 0.25) {
           ctx.fillStyle = dark ? "#e4f7f5" : "#0f2d38";
           ctx.font = "11px -apple-system, sans-serif";
           ctx.textAlign = "center";
           ctx.fillText(mod.name, pt.x, pt.y + r + 13);
         }
+      });
+      shells.sort((a, b) => a.center.z - b.center.z).forEach((region) => {
+        const pt = proj(region.center);
+        const r = Math.max(13, (region.radius + 1.6) * scale);
+        const selected = selection && selection.kind === "organ" && selection.id === region.id;
+        ctx.globalAlpha = 1;
+        const fill = ctx.createRadialGradient(pt.x - r * 0.3, pt.y - r * 0.4, 0, pt.x, pt.y, r);
+        fill.addColorStop(0, selected ? "#ffe9a9" : "#8fe0df");
+        fill.addColorStop(1, selected ? "#ad630e" : "#18617a");
+        ctx.fillStyle = fill;
+        ctx.strokeStyle = dark ? "#a2ebef" : "#155065";
+        ctx.lineWidth = selected ? 3 : 1;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        hitTargets.push({ x: pt.x, y: pt.y, r, hit: { kind: "organ", id: region.id } });
+        if (!labelsVisible) return;
+        const chip = document.createElement("span");
+        chip.className = "organism-label is-region is-region-organ";
+        chip.dataset.organId = region.id;
+        chip.textContent = region.name + " \xB7 " + region.moduleIds.length;
+        chip.style.transform = "translate(" + pt.x + "px," + (pt.y - r * 0.72) + "px) translate(-50%,-100%)";
+        labelLayer.append(chip);
       });
       if (playback || comparison) {
         const activePulses = comparison ? (comparison.runA.activePulses || []).concat(comparison.runB.activePulses || []) : playback ? playback.activePulses : [];
@@ -17479,10 +17604,10 @@ window.MVPanels = {
         const t = hitTargets[i];
         const dx = x - t.x;
         const dy = y - t.y;
-        if (dx * dx + dy * dy <= t.r * t.r && t.hit && t.hit.kind === "module") {
-          if (callbacks.onEnterInside) callbacks.onEnterInside(t.hit.id, t.hit.item);
-          return;
-        }
+        if (dx * dx + dy * dy > t.r * t.r || !t.hit) continue;
+        if (t.hit.kind === "organ" && callbacks.onDrillDeeper) callbacks.onDrillDeeper(t.hit);
+        else if (t.hit.kind === "module" && callbacks.onEnterInside) callbacks.onEnterInside(t.hit.id, t.hit.item);
+        return;
       }
     });
     const ro = typeof ResizeObserver === "function" ? new ResizeObserver(function() {
@@ -17525,11 +17650,14 @@ window.MVPanels = {
       },
       setActiveMarks: function() {
       },
-      setRegionsVisible: function() {
+      setRegionsVisible: function(vis) {
+        regionsVisible = !!vis;
+        draw();
       },
       focusMessageBus: function() {
       },
-      setShellMode: function() {
+      setShellMode: function(mode) {
+        shellMode = mode;
         draw();
       },
       setShowStaticImports: function() {
@@ -17610,6 +17738,7 @@ window.MVPanels = {
       dispose: function() {
         disposed = true;
         if (ro) ro.disconnect();
+        labelLayer.remove();
         if (canvas.parentElement) canvas.parentElement.removeChild(canvas);
       }
     };
@@ -17628,10 +17757,7 @@ window.MVPanels = {
     renderer.domElement.className = "organism-webgl-canvas";
     renderer.domElement.setAttribute("aria-label", "Interactive 3D Code Organism view");
     host.appendChild(renderer.domElement);
-    const labelLayer = document.createElement("div");
-    labelLayer.className = "organism-labels-layer";
-    labelLayer.setAttribute("aria-hidden", "true");
-    host.appendChild(labelLayer);
+    const labelLayer = organLabelLayer(host, callbacks);
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(45, 1, 0.2, 2600);
     camera.position.set(16, 18, 56);
@@ -17997,6 +18123,7 @@ window.MVPanels = {
         entry.mat.uniforms.uDark.value = dark ? 1 : 0;
       });
       applyDiffTintToOrgans();
+      syncRegionHullVisibility();
       refreshVesselTheme();
       refreshExternalTheme();
       refreshSecurityTheme();
@@ -18632,16 +18759,15 @@ window.MVPanels = {
       });
     }
     function buildRegionHulls(dark) {
-      clearGroup(regionGroup, false);
-      regionHulls.length = 0;
       const regions = model && model.anatomy && model.anatomy.regions || [];
       regions.forEach(function(region) {
-        if (region.isRing || region.kind === "linked" || (region.moduleIds || []).length < 2) return;
+        const organ = region.kind === "organ";
+        if (region.isRing || region.kind === "linked" || !organ && (region.moduleIds || []).length < 2) return;
         const radius = Number(region.radius) || 0;
         if (radius <= 0) return;
         const mesh = new THREE.Mesh(
           new THREE.SphereGeometry(1, 28, 18),
-          new THREE.MeshBasicMaterial({
+          organ ? new THREE.MeshPhongMaterial({ shininess: 38 }) : new THREE.MeshBasicMaterial({
             color: dark ? region.colorDark : region.colorLight,
             transparent: true,
             opacity: region.kind === "system" ? 0.07 : 0.045,
@@ -18653,9 +18779,14 @@ window.MVPanels = {
         mesh.position.set(c.x, c.y, c.z);
         mesh.scale.setScalar(radius + 1.6);
         mesh.renderOrder = 0;
+        mesh.userData.regionId = region.id;
         regionGroup.add(mesh);
         regionHulls.push({ region, mesh });
       });
+      regionGroup.updateWorldMatrix(true, true);
+    }
+    function showOrganShells() {
+      return regionsVisible && shellMode === "shell" && !focusSet && !revisionDiff && !playbackState && !comparisonState;
     }
     function syncRegionHullVisibility() {
       regionHulls.forEach(function(hull) {
@@ -18665,7 +18796,14 @@ window.MVPanels = {
           const entry = organMeshes.get(ids[i]);
           if (entry && entry.mesh.visible) visibleMembers += 1;
         }
-        hull.mesh.visible = regionsVisible && visibleMembers >= 2;
+        if (hull.region.kind !== "organ") {
+          hull.mesh.visible = regionsVisible && visibleMembers >= 2;
+          return;
+        }
+        hull.mesh.visible = showOrganShells() && visibleMembers > 0;
+        const selected = selection && selection.kind === "organ" && selection.id === hull.region.id;
+        hull.mesh.material.color.set(selected ? "#ffaf42" : isDarkTheme() ? "#3cabb5" : "#287c93");
+        hull.mesh.material.emissive.set(selected ? "#713b0c" : "#0c3544");
       });
     }
     function syncMessageBusVisibility() {
@@ -18727,6 +18865,8 @@ window.MVPanels = {
       refreshInstancedBounds(fnInstanced);
       refreshInstancedBounds(portInstanced);
       lastLodSignature = "";
+      clearGroup(regionGroup, false);
+      regionHulls.length = 0;
       if (!model) return;
       const dark = isDarkTheme();
       const anatomy = model.anatomy || null;
@@ -20261,6 +20401,8 @@ window.MVPanels = {
         }
         chip.className = "organism-label" + (extraClass ? " " + extraClass : "");
         chip.textContent = text;
+        if (opts && opts.organId) chip.dataset.organId = opts.organId;
+        else delete chip.dataset.organId;
         if (sub) chip.dataset.sub = sub;
         else delete chip.dataset.sub;
         chip.style.borderColor = borderColor || "";
@@ -20409,7 +20551,7 @@ window.MVPanels = {
         const organNameOf = /* @__PURE__ */ new Map();
         const regions = model.anatomy && model.anatomy.regions || [];
         regions.forEach(function(region) {
-          if (region.kind !== "organ" || (region.moduleIds || []).length < 2) return;
+          if (region.kind !== "organ") return;
           region.moduleIds.forEach(function(id) {
             organNameOf.set(id, region.name);
           });
@@ -20417,7 +20559,7 @@ window.MVPanels = {
         const candidates = [];
         (model.modules || []).forEach(function(mod) {
           const entry = organMeshes.get(mod.id);
-          if (!entry || !entry.mesh.visible) return;
+          if (!entry || !entry.mesh.visible || showOrganShells() && organNameOf.has(mod.id)) return;
           const mDiff = revisionDiff ? revisionDiffIdx.byModuleId.get(mod.id) : null;
           if (revisionDiff && mDiff && mDiff.status === "unchanged" && selModId !== mod.id) return;
           const emph = layerVisibility.moduleEmphasis[mod.id] !== void 0 ? layerVisibility.moduleEmphasis[mod.id] : 1;
@@ -20438,24 +20580,26 @@ window.MVPanels = {
           return b.rank - a.rank;
         });
         const fewVisible = candidates.length <= 40;
-        if (!isInsideModeActive()) {
+        if (regionsVisible && !isInsideModeActive()) {
           regions.forEach(function(region) {
             const members = (region.moduleIds || []).filter(function(id) {
               const e = organMeshes.get(id);
               return Boolean(e && e.mesh.visible);
             });
-            if (members.length < 2 && region.kind === "organ") return;
+            const organ = region.kind === "organ";
+            if (organ && !showOrganShells()) return;
             if (!members.length) return;
             const c = region.center || { x: 0, y: 0, z: 0 };
             const r = Number(region.radius) || 0;
             const px = r * pxPerUnitAt(c);
-            if (px < 22 || px > Math.min(w, h) * 0.75) return;
+            const selected = selection && selection.kind === "organ" && selection.id === region.id;
+            if (!organ && (px < 22 || px > Math.min(w, h) * 0.75)) return;
             placeLabel(
               region.name + " \xB7 " + members.length,
-              { x: c.x, y: c.y + r * (region.isRing ? 1.6 : 1.02), z: c.z },
-              "is-region is-region-" + region.kind,
+              { x: c.x, y: c.y + r * (organ ? 0.72 : region.isRing ? 1.6 : 1.02), z: c.z },
+              "is-region is-region-" + region.kind + (selected ? " is-selected" : ""),
               dark ? region.colorDark : region.colorLight,
-              { declutter: true, tall: true }
+              { declutter: !selected, tall: true, organId: organ ? region.id : void 0 }
             );
           });
         }
@@ -20593,6 +20737,11 @@ window.MVPanels = {
       raycaster.setFromCamera(pointerNdc, camera);
       const activeInside = isInsideModeActive();
       raycaster.params.Line.threshold = activeInside ? 0.65 : 0.45;
+      if (showOrganShells() && regionGroup.visible) {
+        const surfaces = regionHulls.filter((h) => h.region.kind === "organ" && h.mesh.visible).map((h) => h.mesh);
+        const first = raycaster.intersectObjects(surfaces, false)[0];
+        if (first) return { kind: "organ", id: first.object.userData.regionId };
+      }
       if (overlayGroup.visible && overlayPickables.length) {
         const ovHits = raycaster.intersectObjects(overlayPickables, false);
         if (ovHits.length) {
@@ -20954,8 +21103,10 @@ window.MVPanels = {
         camera.updateProjectionMatrix();
       }
       controls.update();
+      camera.updateMatrixWorld();
       suppressCameraNotify = false;
       updateLOD(true);
+      updateProjectedLabels();
     }
     function easeFocusTo(pt, radius) {
       const offset = new THREE.Vector3().subVectors(camera.position, controls.target);
@@ -21132,10 +21283,12 @@ window.MVPanels = {
         selection = sel;
         applyLayerEmphasisToStaticMeshes();
         updateLOD(true);
+        updateProjectedLabels();
       },
       setPlaybackState: function(pb, cmp) {
         playbackState = pb;
         comparisonState = cmp;
+        syncRegionHullVisibility();
         rebuildOverlay();
         updateLOD(false);
       },
@@ -21182,6 +21335,7 @@ window.MVPanels = {
       setRegionsVisible: function(vis) {
         regionsVisible = Boolean(vis);
         syncRegionHullVisibility();
+        updateProjectedLabels();
       },
       /** @param {Set<string>} marks */
       setActiveMarks: function(marks) {
@@ -21293,6 +21447,7 @@ window.MVPanels = {
         controls.dispose();
         clearGroup(bodyGroup, false);
         clearGroup(organGroup, false);
+        clearGroup(regionGroup, false);
         clearGroup(securityGroup, false);
         clearGroup(diffGhostGroup, false);
         clearGroup(insideShellGroup, false);
@@ -21628,11 +21783,11 @@ window.MVPanels = {
     opt.title = mode.title;
     arrangeSelect.append(opt);
   });
-  const regionsBtn = mkButton("Group outlines", function() {
+  const regionsBtn = mkButton("Groups", function() {
     regionsVisible = !regionsVisible;
     if (sceneApi) sceneApi.setRegionsVisible(regionsVisible);
     syncFocusBar();
-  }, "arch-btn on", "Show or hide the outline and name of each group of modules (organs, systems or clusters)");
+  }, "arch-btn on", "Toggle organ shells and group names. Turn off to pick the modules underneath.");
   regionsBtn.dataset.organismControl = "region-outlines";
   arrangeGroup.append(arrangeSelect, regionsBtn);
   const activeGroup = mkEl("div", "organism-focus-group");
@@ -21904,7 +22059,10 @@ window.MVPanels = {
   }, "organism-nav-btn", "Stop hiding the rest of the organism");
   focusBannerClearBtn.dataset.organismControl = "focus-clear";
   focusBanner.append(focusBannerText, focusBannerClearBtn);
-  stageWrap.append(canvasHost, identityCard, insideBanner, diffBanner, focusBanner, navHud, emptyOverlay, legendBar);
+  const cutaway = mkEl("section", "organism-cutaway");
+  cutaway.hidden = true;
+  cutaway.setAttribute("aria-label", "Organ cutaway");
+  stageWrap.append(canvasHost, identityCard, insideBanner, diffBanner, focusBanner, navHud, emptyOverlay, legendBar, cutaway);
   const resizer = mkEl("div", "mv-resizer organism-resizer");
   const inspector = mkEl("aside", "organism-inspector");
   inspector.setAttribute("aria-label", "System inspector");
@@ -21913,6 +22071,7 @@ window.MVPanels = {
   const inspectorTitle = mkEl("h4", "", "System Inspector");
   const inspectorHeadActions = mkEl("div", "organism-inspector-head-actions");
   const inspectorBackBtn = mkButton("\u2190 Overview", function() {
+    dismissCutaway();
     selection = null;
     if (sceneApi) sceneApi.setSelection(null);
     syncInspectorHeader();
@@ -22383,6 +22542,7 @@ window.MVPanels = {
     }
   }
   function enterDrillLevel(level, ids, opts) {
+    dismissCutaway();
     if (!visibleModel || !visibleIdx || level === "system") {
       setShellMode("shell", { fitAfterExit: true });
       return;
@@ -22455,6 +22615,11 @@ window.MVPanels = {
   }
   function drillIntoHit(hit) {
     if (!hit || !visibleIdx) return;
+    if (hit.kind === "organ") {
+      const group = findOrgan(hit.id);
+      if (group) openCutaway(group);
+      return;
+    }
     if (hit.kind === "removedModule" || hit.kind === "removedFile" || hit.kind === "removedFunction") {
       selectAndInspect(hit, { focusCamera: false });
       return;
@@ -22476,6 +22641,11 @@ window.MVPanels = {
     }
   }
   function setShellMode(nextMode, opts) {
+    if (nextMode === "inside" && selection && selection.kind === "organ") {
+      openCutaway(selection.item);
+      return;
+    }
+    dismissCutaway();
     const prevMode = shellMode;
     if (nextMode === "inside") {
       if (opts && opts.functionId) {
@@ -22535,9 +22705,9 @@ window.MVPanels = {
     searchListOpen = false;
     if (inspectorMode === "mappings") inspectorMode = "inspect";
     if (inspectorCollapsed) setInspectorCollapsed(false);
-    if (hit && hit.kind === "module" && hit.id) {
+    if (!cutawayId && hit && hit.kind === "module" && hit.id) {
       ensureModuleLayerVisible(hit.id);
-    } else if (hit && (hit.kind === "file" || hit.kind === "function") && hit.item && hit.item.moduleId) {
+    } else if (!cutawayId && hit && (hit.kind === "file" || hit.kind === "function") && hit.item && hit.item.moduleId) {
       ensureModuleLayerVisible(hit.item.moduleId);
     } else if (hit && hit.kind === "externalExchange" && !isAllLayersEnabled() && !activeLayers.has("external")) {
       activeLayers.add("external");
@@ -22581,7 +22751,7 @@ window.MVPanels = {
       if (switchedInsideTarget && typeof sceneApi.setShellMode === "function") {
         sceneApi.setShellMode("inside", insideModuleId, showSoloShell, currentDrillTarget());
       }
-      if (!opts || opts.focusCamera !== false) {
+      if (!cutawayId && (!opts || opts.focusCamera !== false)) {
         if (shellMode === "inside" && switchedInsideTarget && typeof sceneApi.focusDrillTarget === "function") {
           sceneApi.focusDrillTarget();
         } else if (hit.kind === "shellInterface" && sceneApi.focusShellInterface) sceneApi.focusShellInterface(hit.id);
@@ -22669,6 +22839,10 @@ window.MVPanels = {
     if (sceneApi) return;
     sceneApi = S.createScene(canvasHost, {
       onSelect: function(hit) {
+        if (hit && hit.kind === "organ") {
+          selectOrgan(hit.id);
+          return;
+        }
         selection = hit;
         if (hit) searchListOpen = false;
         if (inspectorMode === "mappings" && hit) inspectorMode = "inspect";
@@ -22802,6 +22976,12 @@ window.MVPanels = {
     ].join("|") : "empty";
     if (modelKey !== renderedModelKey) {
       renderedModelKey = modelKey;
+      if (cutawayId || selection && (selection.kind === "organ" || selection.organId)) {
+        const id = cutawayId || (selection.kind === "organ" ? selection.id : selection.organId);
+        dismissCutaway();
+        const group = findOrgan(id);
+        selection = group ? { kind: "organ", id, item: group } : null;
+      }
       if (shellMode === "inside" && (!insideModuleId || !visibleIdx || !visibleIdx.modulesById.has(insideModuleId))) {
         shellMode = "shell";
         drillLevel = "system";
@@ -22872,7 +23052,7 @@ window.MVPanels = {
       idSummary.hidden = !idSummary.textContent;
     } else {
       idArchetype.textContent = "Code Organism";
-      idComplexity.textContent = (visibleModel.modules || []).length + " organs \xB7 " + (visibleModel.files || []).length + " files";
+      idComplexity.textContent = (visibleModel.modules || []).length + " modules \xB7 " + (visibleModel.files || []).length + " files";
       idComplexity.hidden = false;
       idComplexity.className = "organism-complexity-badge is-mid";
       idSummary.textContent = "Legacy snapshot loaded \u2014 refresh in Live Local Code mode for full anatomical profiling.";
@@ -24130,9 +24310,7 @@ window.MVPanels = {
     const anatomy = visibleModel && visibleModel.anatomy;
     const organ = anatomy && anatomy.organs && anatomy.organs[moduleId];
     if (!organ || !organ.groupId) return null;
-    return (anatomy.organGroups || []).find(function(g) {
-      return g.id === organ.groupId;
-    }) || null;
+    return findOrgan(organ.groupId);
   }
   function pinOrgan(group) {
     const focus = M.emptyFocus();
@@ -24167,10 +24345,10 @@ window.MVPanels = {
     }
     if (entry.kind === "module") {
       const group = organOfModule(entry.id);
-      if (group && (group.moduleIds || []).length > 1) {
+      if (group) {
         row.append(mkButton("Organ: " + group.name, function() {
-          pinOrgan(group);
-        }, "arch-btn", "Show only the " + group.moduleIds.length + " modules of this organ, whatever system each belongs to"));
+          selectOrgan(group.id);
+        }, "arch-btn", "Inspect the home organ"));
       }
     }
     return row;
@@ -24367,6 +24545,183 @@ window.MVPanels = {
     inspectorBody.append(endpointSection("Publishers", publishers));
     inspectorBody.append(endpointSection("Subscribers", subscribers));
   }
+  let cutawayId = null;
+  function findOrgan(id) {
+    const anatomy = visibleModel && visibleModel.anatomy;
+    return id && anatomy && (anatomy.organGroups || []).find((group) => group.id === id);
+  }
+  function selectOrgan(id, parentId = null) {
+    const group = findOrgan(id);
+    if (!group) return;
+    if (cutawayId && cutawayId !== id) dismissCutaway();
+    if (shellMode !== "shell") setShellMode("shell", { fitAfterExit: false });
+    inspectMember(parentId, "organ", group);
+  }
+  function inspectMember(organId, kind, item) {
+    const hit = { kind, id: item.id, item, organId };
+    selectAndInspect(hit, { focusCamera: false });
+    inspectorBody.scrollTop = 0;
+  }
+  function dismissCutaway() {
+    cutawayId = null;
+    cutaway.hidden = true;
+    cutaway.replaceChildren();
+  }
+  function closeCutaway() {
+    const id = cutawayId;
+    dismissCutaway();
+    selectOrgan(id);
+    const button = inspectorBody.querySelector('[data-organism-control="open-cutaway"]');
+    if (button instanceof HTMLElement) button.focus();
+  }
+  function directionLabel(direction) {
+    return direction === "inbound" ? "\u2198 In" : direction === "outbound" ? "\u2197 Out" : "\u2195 In / out";
+  }
+  function openCutaway(group) {
+    const detail = M.organDetail(visibleModel, visibleIdx, group);
+    cutawayId = group.id;
+    const header = mkEl("header", "organism-section-head");
+    const close = mkButton("Close cutaway", closeCutaway, "arch-btn", "Restore the selected organ (Esc)");
+    close.dataset.organismControl = "close-cutaway";
+    header.append(mkButton(group.name, () => selectOrgan(group.id), "organism-crumb-btn"), close);
+    const membrane = mkEl("div", "organism-membrane");
+    function pick(kind, item, label, className, title) {
+      const button = mkButton(label, () => inspectMember(group.id, kind, item), className, title);
+      button.dataset.pickId = item.id;
+      button.dataset.pickKind = kind;
+      return button;
+    }
+    function rim(ports, name) {
+      if (!ports.length) return;
+      const edge = mkEl("div", "organism-rim");
+      edge.setAttribute("aria-label", name);
+      ports.forEach((port) => {
+        const label = directionLabel(port.direction) + " \xB7 " + port.title;
+        edge.append(pick("organPort", port, label, "organism-rim-port", label));
+      });
+      membrane.append(edge);
+    }
+    rim(detail.ports.filter((p) => p.direction !== "outbound"), "Inputs and bidirectional ports");
+    const tissue = mkEl("div", "organism-tissue");
+    detail.modules.forEach((mod) => {
+      const cluster = mkEl("div", "organism-cell-cluster");
+      cluster.append(pick("module", mod, mod.modulePath, "organism-module-name", mod.modulePath));
+      const cells = mkEl("div", "organism-cell-grid");
+      (visibleIdx.filesByModule.get(mod.id) || []).forEach((file) => {
+        cells.append(pick("file", file, file.name, "organism-cut-cell", file.filePath));
+      });
+      cluster.append(cells);
+      tissue.append(cluster);
+    });
+    membrane.append(tissue);
+    if (detail.links.length) {
+      const links = mkEl("div", "organism-internal-links");
+      links.append(mkEl("strong", "", "Internal connections"));
+      detail.links.forEach((link) => {
+        const kind = link.kind === "vessel" ? "Modules" : "Files";
+        links.append(pick(link.kind, link.item, kind + " \xB7 " + link.title, "organism-cut-link", link.title));
+      });
+      membrane.append(links);
+    }
+    rim(detail.ports.filter((p) => p.direction === "outbound"), "Outputs");
+    cutaway.replaceChildren(header, membrane);
+    cutaway.hidden = false;
+    cutaway.scrollTop = 0;
+    selectOrgan(group.id);
+    close.focus();
+  }
+  function renderOrganPort(port, snapId) {
+    const hero = mkEl("div", "organism-hero-card");
+    hero.dataset.portId = port.id;
+    hero.append(mkEl("span", "organism-kind-pill", "Membrane port \xB7 " + port.direction));
+    hero.append(mkEl("h4", "", port.title));
+    const site = port.site;
+    if (site && site.filePath) {
+      const address = site.filePath + (site.line ? ":" + site.line : "");
+      hero.append(mkButton(address, () => openSource(site.filePath, site.line, void 0, snapId), "arch-btn arch-path"));
+    }
+    inspectorBody.append(hero);
+    const target = port.target;
+    if (target.kind === "entryPoint") renderEntryPointInspector(target.item, snapId);
+    else if (target.kind === "externalExchange") renderExternalExchangeInspector(target.item, snapId);
+    else if (target.kind === "messageSubject") renderMessageSubjectInspector(target.item, snapId);
+    else renderVesselInspector(target.item, target.kind, snapId);
+  }
+  function renderOrganInspector(group) {
+    const detail = M.organDetail(visibleModel, visibleIdx, group);
+    const hero = mkEl("div", "organism-hero-card");
+    hero.dataset.organId = group.id;
+    const paths = group.paths || [];
+    const folderOnly = !detail.entries.length && !detail.manifests.length;
+    const basis = paths.length > 1 ? "Matching feature folders" : "Common folder";
+    hero.append(mkEl("span", "organism-kind-pill", "Organ \xB7 Inferred" + (folderOnly ? " \xB7 Folder-based suggestion" : "")));
+    hero.append(mkEl("h4", "", group.name));
+    const fallback = detail.entries.length ? "Provides entry points " + detail.entries.map((ep) => ep.name).join(", ") + "." : "Responsibility unresolved. No entry point identified.";
+    hero.append(mkEl("p", "organism-hero-summary", group.evidence && group.evidence.responsibility || fallback));
+    const messaging = detail.ports.filter((port) => port.target.kind === "messageSubject");
+    if (messaging.length) {
+      hero.append(mkEl("p", "organism-hero-summary", "Message interfaces \xB7 " + messaging.slice(0, 3).map((port) => port.title).join(", ") + (messaging.length > 3 ? "\u2026" : "")));
+    }
+    hero.append(mkEl("div", "arch-path", basis + " \xB7 " + paths.join(" + ")));
+    hero.append(mkEl("div", "organism-hit-sub", countLabel(detail.modules.length, "module", "modules") + " \xB7 " + countLabel(detail.cells.length, "file cell", "file cells") + " \xB7 " + countLabel(detail.ports.length, "port", "ports")));
+    inspectorBody.append(hero);
+    const actions = mkEl("div", "organism-action-row");
+    const toggle = mkButton(cutawayId ? "Close cutaway" : "Open cutaway", () => {
+      if (cutawayId) closeCutaway();
+      else openCutaway(group);
+    }, "arch-btn organism-primary-btn");
+    toggle.dataset.organismControl = cutawayId ? "close-cutaway" : "open-cutaway";
+    actions.append(toggle, mkButton("Show only this organ", () => {
+      dismissCutaway();
+      pinOrgan(group);
+    }));
+    inspectorBody.append(actions);
+    function section(title, items, row, empty = "", open = true) {
+      if (!items.length && !empty) return;
+      const sec = mkSection(title, items.length || "", open);
+      if (!items.length) sec.body.append(mkEl("p", "arch-muted organism-tip", empty));
+      items.forEach((item) => sec.body.append(row(item)));
+      inspectorBody.append(sec.details);
+    }
+    function member(kind, item, name, badge, sub) {
+      return hitRow(name, badge, sub, "", () => inspectMember(group.id, kind, item));
+    }
+    section("Manifests", detail.manifests, (file) => member("file", file, file.name, "File", file.filePath));
+    section("Modules", detail.modules, (mod) => member("module", mod, mod.name, mod.primaryLanguage, mod.modulePath));
+    section("Cells", detail.cells, (file) => member("file", file, file.name, "File", file.filePath), "No files identified.", false);
+    function ports(title, direction) {
+      section(
+        title,
+        detail.ports.filter((p) => p.direction === direction),
+        (p) => member("organPort", p, p.title, directionLabel(direction), p.site ? p.site.filePath : ""),
+        direction === "bidirectional" ? "" : "None identified."
+      );
+    }
+    ports("Inputs and entry points", "inbound");
+    ports("Outputs", "outbound");
+    ports("Bidirectional ports", "bidirectional");
+    section(
+      "State",
+      detail.state,
+      (ex) => member("externalExchange", ex, ex.peerName, "Storage", ex.summary),
+      "No storage identified. In-process state is unknown."
+    );
+    section("Neighbors", detail.neighbors, (peer) => hitRow(
+      peer.name,
+      "Organ",
+      peer.paths.join(", "),
+      "",
+      () => selectOrgan(peer.id, group.id)
+    ), "No neighboring organ identified.");
+    section("Static dependencies", detail.dependencies, (dep) => member(dep.kind, dep.item, dep.title, "Import", ""), "", false);
+    section("Internal connections", detail.links, (link) => member(
+      link.kind,
+      link.item,
+      link.title,
+      link.kind === "vessel" ? "Modules" : "Files",
+      ""
+    ), "", false);
+  }
   function renderGroupsOverview() {
     const anatomy = visibleModel && visibleModel.anatomy;
     if (!anatomy || !visibleIdx) return;
@@ -24390,11 +24745,9 @@ window.MVPanels = {
       sec.body.append(list);
       inspectorBody.append(sec.details);
     }
-    const groups = (anatomy.organGroups || []).filter(function(g) {
-      return (g.moduleIds || []).length > 1;
-    });
+    const groups = (anatomy.organGroups || []).filter((g) => g.moduleIds.length);
     if (groups.length) {
-      const sec = mkSection("Organs", groups.length, false);
+      const sec = mkSection("Organs", groups.length, true);
       sec.body.append(mkEl("p", "arch-muted organism-tip", "An organ is the modules of one component. They stay together, whatever system each belongs to."));
       const list = mkEl("div", "organism-card-list");
       groups.slice().sort(function(a, b) {
@@ -24405,15 +24758,17 @@ window.MVPanels = {
           const organ = anatomy.organs && anatomy.organs[id];
           if (organ) systems.add(M.systemPalette(organ.system, dark).label);
         });
-        list.append(hitRow(
+        const row = hitRow(
           g.name,
           countLabel((g.moduleIds || []).length, "module", "modules"),
           (g.paths || []).join(", ") + " \xB7 " + Array.from(systems).join(", "),
           "",
           function() {
-            pinOrgan(g);
+            selectOrgan(g.id);
           }
-        ));
+        );
+        row.dataset.organId = g.id;
+        list.append(row);
       });
       sec.body.append(list);
       inspectorBody.append(sec.details);
@@ -24570,6 +24925,12 @@ window.MVPanels = {
     }
   }
   function renderInspector() {
+    if (!selection && cutawayId) dismissCutaway();
+    if (cutawayId) {
+      cutaway.querySelectorAll("[data-pick-id]").forEach((button) => {
+        button.setAttribute("aria-pressed", String(button.getAttribute("data-pick-id") === selection.id));
+      });
+    }
     inspectorBody.textContent = "";
     if (inspectorMode === "mappings") {
       renderMappingsEditor();
@@ -24590,6 +24951,10 @@ window.MVPanels = {
       }, "arch-btn organism-btn-xs organism-back-to-search", "Return to the list of search results"));
     }
     const snapId = currentSnapshotId();
+    const parent = findOrgan(cutawayId || selection.organId);
+    if (parent && (selection.kind !== "organ" || selection.id !== parent.id)) {
+      inspectorBody.append(mkButton("\u2190 " + parent.name, () => selectOrgan(parent.id), "arch-btn organism-organ-back"));
+    }
     if (shellMode === "inside" || selection.kind === "module" || selection.kind === "file" || selection.kind === "function" || selection.kind === "shellInterface") {
       let inspDrill = currentDrillTarget();
       if (shellMode !== "inside") {
@@ -24606,7 +24971,11 @@ window.MVPanels = {
     }
     const focusEntry = selectionEntry();
     if (focusEntry) inspectorBody.append(focusActionRow(focusEntry));
-    if (selection.kind === "module") {
+    if (selection.kind === "organ") {
+      renderOrganInspector(selection.item);
+    } else if (selection.kind === "organPort") {
+      renderOrganPort(selection.item, snapId);
+    } else if (selection.kind === "module") {
       renderModuleInspector(selection.item, snapId);
     } else if (selection.kind === "messageBus") {
       renderMessageBusInspector(selection.item);
@@ -26993,6 +27362,10 @@ window.MVPanels = {
       return;
     }
     if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
+    if (cutawayId) {
+      if (ev.key === "Escape") closeCutaway();
+      return;
+    }
     if (ev.key === "ArrowLeft") {
       ev.preventDefault();
       sceneApi.panBy(-1, 0);
@@ -27144,6 +27517,7 @@ window.MVPanels = {
   function beginSnapshot() {
   }
   function reset() {
+    dismissCutaway();
     pausePlayback();
     selection = null;
     neighborFocus = null;

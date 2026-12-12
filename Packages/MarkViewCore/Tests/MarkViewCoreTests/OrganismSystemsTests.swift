@@ -198,6 +198,49 @@ final class OrganismSystemsTests: XCTestCase {
         }
     }
 
+    func testAtlasEvidenceSurvivesSerializationAndScopeWithoutChangingHome() throws {
+        let built = try build()
+        var model = built.model
+        model.anatomy = built.anatomy
+        let groups = try XCTUnwrap(built.anatomy.organGroups)
+        let orders = try XCTUnwrap(groups.first { $0.name == "orders" })
+        XCTAssertEqual(orders.moduleIds, ["mod:services/orders"])
+        XCTAssertEqual(orders.evidence?.fileIds.count, 2)
+        XCTAssertTrue(try XCTUnwrap(orders.evidence).responsibility.contains("main"))
+        XCTAssertEqual(groups.flatMap { $0.evidence?.manifestPaths ?? [] }, ["go.mod"])
+        XCTAssertEqual(groups.flatMap { $0.evidence?.fileIds ?? [] }.sorted(), model.files.map(\.id).sorted())
+        let encoded = try JSONEncoder().encode(orders)
+        XCTAssertEqual(try JSONDecoder().decode(OrganismOrganGroup.self, from: encoded), orders)
+        var legacy = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        legacy["evidence"] = nil
+        let old = try JSONDecoder().decode(OrganismOrganGroup.self, from: JSONSerialization.data(withJSONObject: legacy))
+        XCTAssertNil(old.evidence)
+        let scoped = OrganismAnatomyLayout.applyFolderScope(
+            model: model, layout: built.layout, folderPath: "services/risk/ledger"
+        )
+        let group = try XCTUnwrap(scoped.model.anatomy?.organGroups?.first)
+        XCTAssertEqual(group.id, built.anatomy.organs["mod:services/risk"]?.groupId)
+        XCTAssertEqual(group.moduleIds, ["mod:services/risk/ledger"])
+        XCTAssertEqual(group.evidence?.fileIds, scoped.model.files.map(\.id))
+        XCTAssertEqual(group.evidence?.entryPointIds, [])
+        XCTAssertGreaterThan(group.radius, 0)
+    }
+
+    func testOneMirroredFeatureHasStableIdentityAndBothPaths() throws {
+        let base = OrganismModelBuilder.buildFromFiles(
+            snapshotId: "fixture", sourceKind: .liveWorkspace, gitRevision: "test",
+            files: ["App/Models/X/One.swift": "struct One {}", "App/Views/X/Two.swift": "struct Two {}"]
+        )
+        let groups = OrganismOrganGrouping.group(modules: base.modules, files: base.files)
+        let group = try XCTUnwrap(groups.first)
+        XCTAssertEqual(groups.count, 1)
+        XCTAssertEqual(group.paths, ["App/Models/X", "App/Views/X"])
+        XCTAssertEqual(group.moduleIds.count, 2)
+        XCTAssertEqual(group.evidence?.fileIds.count, 2)
+        XCTAssertTrue(try XCTUnwrap(group.evidence).responsibility.contains("unresolved"))
+        XCTAssertEqual(groups, OrganismOrganGrouping.group(modules: base.modules.reversed(), files: base.files.reversed()))
+    }
+
     func testModulesKeepClearSpaceBetweenThem() throws {
         let built = try build()
         let placed = built.model.modules.compactMap { module in built.layout.modulePositions[module.id].map { (module.id, $0) } }

@@ -855,9 +855,105 @@ extension EditorHostTests {
         } catch (e) {
             focus.errors.push('threw: ' + String(e && e.stack || e));
         }
+        // Aim the saved camera through an actual member. The shell must win the same ray.
+        const atlasChecks = [];
+        const requireAtlas = (ok, message) => {
+            if (!ok) throw new Error(message);
+            atlasChecks.push(message);
+        };
+        const card = () => section.querySelector('.organism-hero-card[data-organ-id]');
+        const groups = orgState.model.anatomy.organGroups;
+        const single = groups.find(g => g.moduleIds.length === 1 && g.moduleIds.includes('mod:cmd/server'));
+        const multi = groups.find(g => g.moduleIds.includes('mod:internal/payment'));
+        const overview = () => { if (!overviewBackBtn.hidden) overviewBackBtn.click(); };
+        const byId = (selector, id) => Array.from(section.querySelectorAll(selector)).find(el => !el.hidden && el.dataset.organId === id);
+        const canvas = section.querySelector('canvas');
+        const reachable = el => {
+            const box = el.getBoundingClientRect();
+            const top = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+            return !!top && el.contains(top);
+        };
+        // Synthetic pointer IDs have no OS capture. Leave raycasting and the selection handlers intact.
+        canvas.setPointerCapture = () => {};
+        canvas.releasePointerCapture = () => {};
+        labelsBtn.click();
+        try {
+            for (const theme of ['light', 'dark']) {
+                document.documentElement.dataset.theme = theme;
+                window.MVArchitecture.organism.setTheme();
+                for (const group of [single, multi]) {
+                    overview();
+                    const label = theme + ' ' + group.name;
+                    const target = orgState.layout.modulePositions[group.moduleIds[0]].position;
+                    orgState.layout.camera = { target, position: { x: target.x, y: target.y || 0.001, z: target.z + group.radius * 5 + 12 }, fov: 50 };
+                    orgState.model.snapshotId = label;
+                    window.setOrganismState(rootPath, orgState);
+                    const row = byId('.organism-search-hit[data-organ-id]', group.id);
+                    row.click();
+                    const summary = card().textContent;
+                    requireAtlas(card().dataset.organId === group.id, label + ' outline');
+                    const sections = Array.from(inspBody.querySelectorAll('.organism-section-title'), el => el.textContent);
+                    requireAtlas(['Modules', 'Cells', 'Inputs and entry points', 'Outputs', 'State', 'Neighbors'].every(t => sections.includes(t))
+                        && summary.includes('Inferred') && summary.includes(group.paths[0]), label + ' inspector');
+                    const members = () => inspBody.querySelectorAll('.organism-section .organism-search-hit');
+                    const count = members().length;
+                    for (let i = 0; i < count; i++) {
+                        members()[i].click();
+                        inspBody.querySelector('.organism-organ-back').click();
+                        if (card()?.dataset.organId !== group.id) throw new Error(label + ' return from row ' + i);
+                    }
+                    requireAtlas(count >= group.moduleIds.length + 1, label + ' inspect members and return');
+                    overview();
+                    const rect = canvas.getBoundingClientRect();
+                    const point = { clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2, bubbles: true, pointerId: 1, pointerType: 'mouse' };
+                    canvas.dispatchEvent(new PointerEvent('pointerdown', point));
+                    canvas.dispatchEvent(new PointerEvent('pointerup', point));
+                    requireAtlas(card()?.dataset.organId === group.id && card().textContent === summary, label + ' surface');
+                    const chip = byId('.organism-label[data-organ-id]', group.id);
+                    requireAtlas(chip && reachable(chip), label + ' label hit area');
+                    overview();
+                    chip.click();
+                    requireAtlas(card()?.dataset.organId === group.id && card().textContent === summary, label + ' label');
+                    control('open-cutaway').click();
+                    const plane = section.querySelector('.organism-cutaway');
+                    const cell = plane.querySelector('.organism-cut-cell');
+                    requireAtlas(reachable(cell), label + ' cell hit area');
+                    cell.click();
+                    requireAtlas(!plane.hidden && cell.getAttribute('aria-pressed') === 'true' &&
+                        inspBody.querySelector('.organism-hero-card h4')?.textContent === cell.textContent, label + ' cell');
+                    const sourceButton = Array.from(inspBody.querySelectorAll('button')).find(b => b.textContent.includes('Open Source'));
+                    sourceButton.click();
+                    window.leaveArchitectureView();
+                    window.showArchitecture(snapPayload);
+                    requireAtlas(!plane.hidden && inspBody.querySelector('.organism-hero-card h4')?.textContent === cell.textContent,
+                        label + ' return from source');
+                    inspBody.querySelector('.organism-organ-back').click();
+                    requireAtlas(card()?.dataset.organId === group.id && !plane.hidden, label + ' source and cell breadcrumb');
+                    if (group === multi) {
+                        const connection = plane.querySelector('[data-pick-kind="fileDependency"]');
+                        requireAtlas(reachable(connection), label + ' connection hit area');
+                        connection.click();
+                        requireAtlas(inspBody.querySelectorAll('.organism-endpoint-btn').length === 2 &&
+                            connection.getAttribute('aria-pressed') === 'true', label + ' internal connection');
+                    } else {
+                        const port = plane.querySelector('.organism-rim-port');
+                        requireAtlas(reachable(port), label + ' port hit area');
+                        port.click();
+                        requireAtlas(inspBody.querySelector('[data-port-id]')?.dataset.portId === port.dataset.pickId, label + ' port');
+                    }
+                    plane.querySelector('[data-organism-control="close-cutaway"]').click();
+                    requireAtlas(plane.hidden && card()?.dataset.organId === group.id && card().textContent === summary, label + ' restore');
+                    overview();
+                    requireAtlas(!!byId('.organism-search-hit[data-organ-id]', group.id), label + ' back to overview');
+                }
+            }
+        } catch (e) {
+            focus.errors.push('Atlas after ' + atlasChecks.at(-1) + ': ' + String(e) + ' ' + e.stack);
+        }
         window.removeEventListener('error', onPageError);
 
         return JSON.stringify({
+            atlasChecks,
             focus,
             visible,
             hasCanvas,
@@ -918,6 +1014,8 @@ extension EditorHostTests {
         XCTAssertEqual(report["hasCanvas"] as? Bool, true, "Organism mounted rendering canvas: \(jsonText)")
         XCTAssertGreaterThanOrEqual(report["langPills"] as? Int ?? 0, 2, "Language precision pills rendered: \(jsonText)")
         XCTAssertGreaterThanOrEqual(report["atlasLayers"] as? Int ?? 0, 7, "Engineering layer buttons rendered: \(jsonText)")
+
+        XCTAssertEqual((report["atlasChecks"] as? [String])?.count, 56, "Both themes and both group sizes")
 
         // Focus bar, driven in the page as a person would.
         let focus = try XCTUnwrap(report["focus"] as? [String: Any], "focus report: \(jsonText)")

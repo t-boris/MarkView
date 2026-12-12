@@ -2251,3 +2251,114 @@ html[data-theme="light"] .organism-label.is-lit {
 .organism-focus-actions { flex-wrap: wrap; }
 .organism-back-to-search { margin-bottom: 4px; }
 .organism-subject-filter { width: 100%; margin-bottom: 6px; }
+
+/* A filled organ owns its name. Recycled non-organ labels stay transparent to clicks. */
+.organism-label.is-region-organ[data-organ-id] {
+    pointer-events: auto;
+    cursor: pointer;
+    border-style: solid;
+    background: #0b2938;
+    color: #ecfcff;
+    text-transform: none;
+    letter-spacing: normal;
+}
+html[data-theme="light"] .organism-label.is-region-organ[data-organ-id] {
+    color: #113544;
+    background: #f9ffff;
+}
+.organism-label.is-region-organ:is(:hover, .is-selected) {
+    box-shadow: 0 0 0 2px #e99531;
+}
+
+/* The cut plane sits above the scene, including the overview HUD. */
+.organism-cutaway {
+    position: absolute;
+    inset: 0;
+    z-index: 8;
+    overflow: auto;
+    color: var(--text-primary);
+    background: var(--bg-primary);
+    --rim: #58c7c7;
+    --surface: #102e3a;
+    --ink: #e3f8fe;
+    --cell: #23505d;
+    --edge: #ffd090;
+}
+html[data-theme="light"] .organism-cutaway {
+    --rim: #1c7e82;
+    --surface: #e5f4f4;
+    --ink: #10384a;
+    --cell: #fff;
+    --edge: #843e00;
+}
+.organism-section-head {
+    position: sticky;
+    z-index: 1;
+    top: 0;
+    padding: 10px 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    border-bottom: 1px solid var(--border-color);
+    background: var(--bg-primary);
+}
+.organism-membrane {
+    margin: 24px clamp(12px, 5%, 48px);
+    padding: 0 16px;
+    border: 2px solid var(--rim);
+    border-radius: 40px;
+    box-shadow: inset 0 0 0 5px color-mix(in srgb, var(--rim) 15%, transparent);
+    background: var(--surface);
+    color: var(--ink);
+    font-size: calc(12px * var(--ui-scale, 1));
+}
+.organism-rim, .organism-cell-grid, .organism-internal-links {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+}
+.organism-rim:first-child { margin-top: -15px; }
+.organism-rim:last-child { margin-bottom: -15px; }
+.organism-tissue {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+    gap: 12px;
+    padding: 24px 0;
+}
+.organism-cell-cluster {
+    padding: 12px;
+    border: 1px dashed var(--rim);
+    border-radius: 22px;
+    text-align: center;
+}
+.organism-membrane button {
+    padding: 6px 12px;
+    border: 1px solid var(--rim);
+    background: var(--cell);
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+}
+.organism-membrane .organism-rim-port { border-radius: 6px; font-weight: 600; }
+.organism-membrane .organism-cut-cell {
+    border-radius: 50%;
+    min-height: 54px;
+    padding: 12px 20px;
+    background: radial-gradient(ellipse at top, var(--cell) 45%, var(--surface));
+}
+.organism-membrane .organism-module-name {
+    border-color: transparent;
+    background: transparent;
+    margin-bottom: 6px;
+    font-weight: 600;
+}
+.organism-internal-links { padding-bottom: 26px; align-items: center; }
+.organism-membrane .organism-cut-link { color: var(--edge); border-color: currentColor; border-radius: 999px; }
+.organism-membrane button:is(:hover, :focus-visible, [aria-pressed="true"]) {
+    outline: 2px solid var(--edge);
+    outline-offset: 2px;
+}
