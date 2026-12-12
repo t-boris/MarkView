@@ -128,7 +128,7 @@ The editable simulation is now available on the source timeline. Choose **Simula
 1. Start with selectable organ shells and one complete Orders → NATS → Risk path. Overlay Transport and Contracts and show the payload narrowing at the boundary.
 2. Expand to editable grouping, cell interiors, size and complexity inspectors, and the complete six-view atlas. Cover cell-local roles, shared state, external peers and checks at real boundaries.
 3. Complete interactive code exploration and simulation across direct calls, messages, storage and external responses. Exercise success, rejection, timeout, fan-out and unresolved targets.
-4. Complete recorded playback and comparison on the same anatomy, and exercise navigation in dense and partially understood repositories. Acceptance includes returning from source to the same selection, inspecting overlapping systems and retaining evidence precision across revisions. [Navigation in complex repositories](requirements/REQ-022.md)
+4. Verify replay and comparison on dense and partial maps. Press **O** for [Outline](requirements/REQ-022.md), arrows to move, Enter to inspect, **T** for the timeline, **/** to search and Esc to return. Check overlapping layers, return from source, focus recovery and source precision across revisions.
 
 The full feature is accepted against all four stages. The evidence suite includes the Orders fixture, an independent writer and reader on a shared table, paired HTTP outcomes, a recording with gaps and a compatible run with an extra retry. [Additional acceptance scenarios](references/SRC-004.md) · [Shipped building blocks](references/SRC-002.md) · [Product brief](references/SRC-001.md) [Implementation design and verification fixtures](references/SRC-005.md)
 

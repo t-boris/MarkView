@@ -1,3 +1,36 @@
+# Code Organism Atlas · navigation (2026-12-12)
+
+REQ-022 covers the outline, inspector, map focus and timeline. DEC-001
+and DEC-002 remain accepted. F-001 and F-002 remain resolved. No related
+open GitHub issue was found.
+
+- [x] Make the outline, aggregate members and scenario steps keyboard accessible.
+- [x] Preserve the containing organ, route direction and context during focus.
+- [x] Rebind exact identities and explain gaps in coverage or lost selection.
+- [x] Check the packaged editor, including partial analysis and both themes.
+
+536c6bb9 (7.53.0) implements REQ-022. Atlas remains in progress.
+In both WKWebView themes the keyboard reached the checkout port, four
+NATS routes, HTTP, OrderRequest and a timeline step. Esc returned to the
+invoking control, including a route beyond the first 60 of a list with
+75 additional test routes. Search and Active set retained an outline
+and a continuation to inventory. Fit moved the camera and clearing each
+focus restored its earlier coordinates. The dark run simulated reduced
+motion. A temporarily excluded step and port were recovered by ID.
+A same-named function with another ID failed to resolve as expected.
+
+The shared package has no transport. The test removes its function index
+and checks that the editor reports file precision and opens normalize.go
+at line 1 in the original snapshot. The layout cache now tracks changes
+to analysis coverage. The empty-transport check uses packages/shared
+because packages/contracts contains a gRPC definition.
+
+All six hosted tests passed (build/atlas/navigation/host-final.log), as
+did 260 Core tests, 11 pure suites and 241 web checks. The final Debug
+build is in build/atlas/navigation/debug-final.log. Both builds matched
+the JS, CSS and bridge contract. Architecture lint passed. SwiftLint and
+editor diagnostic counts stayed at baseline. No production Swift changed.
+
 # Code Organism Atlas · recorded run comparison (2026-12-12)
 
 REQ-021 extends the existing step and attempt pairing with per-run message
