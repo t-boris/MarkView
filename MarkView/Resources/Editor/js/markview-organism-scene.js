@@ -4042,7 +4042,9 @@
                         pt.position.z
                     );
                     marker.scale.setScalar(isSend ? 0.72 : 0.62);
+                    marker.userData = { hitKind: 'span', id: ev.id, side: lane, item: ev };
                     overlayGroup.add(marker);
+                    overlayPickables.push(marker);
                 });
             }
 

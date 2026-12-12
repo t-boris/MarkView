@@ -66,28 +66,60 @@ public struct OrganismServiceModuleMapping: Identifiable, Codable, Equatable, Ha
     }
 }
 
+/// A project rule applies to a specific message operation on one complete snapshot.
+public struct OrganismPayloadMapping: Codable, Equatable, Hashable, Sendable {
+    public var snapshotId: String
+    public var service: String
+    public var operation: String
+    public var direction: String
+    public var destination: String?
+    public var attribute: String
+    public var field: String
+    public var scope: String?
+}
+
+/// Each competing claim remains inspectable, including when the value is absent.
+public struct OrganismPayloadBinding: Codable, Equatable, Hashable, Sendable {
+    public enum Status: String, Codable, Sendable {
+        case captured, unavailable, redacted, conflict
+    }
+
+    public var field: String
+    public var attribute: String
+    public var scope: String
+    public var annotation: String?
+    public var mappings: [OrganismPayloadMapping]
+    public var status: Status
+    public var valueType: String?
+}
+
 /// Reusable per-project trace-to-source mapping table stored in `.dde/organism/trace-mappings.json` (DEC-008).
 public struct OrganismMappingTable: Codable, Equatable, Hashable, Sendable {
     public var schemaVersion: Int
     public var serviceOperations: [OrganismServiceOperationMapping]
     public var serviceModules: [OrganismServiceModuleMapping]
 
+    public var payloadMappings: [OrganismPayloadMapping]
+
     public static let empty = OrganismMappingTable()
 
     public init(
         schemaVersion: Int = OrganismTraceConstants.mappingTableSchemaVersion,
         serviceOperations: [OrganismServiceOperationMapping] = [],
-        serviceModules: [OrganismServiceModuleMapping] = []
+        serviceModules: [OrganismServiceModuleMapping] = [],
+        payloadMappings: [OrganismPayloadMapping] = []
     ) {
         self.schemaVersion = schemaVersion
         self.serviceOperations = serviceOperations
         self.serviceModules = serviceModules
+        self.payloadMappings = payloadMappings
     }
 
     private enum CodingKeys: String, CodingKey {
         case schemaVersion
         case serviceOperations
         case serviceModules
+        case payloadMappings
         case mappings
     }
 
@@ -111,6 +143,7 @@ public struct OrganismMappingTable: Codable, Equatable, Hashable, Sendable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.schemaVersion = try container.decodeIfPresent(Int.self, forKey: .schemaVersion)
             ?? OrganismTraceConstants.mappingTableSchemaVersion
+        self.payloadMappings = try container.decodeIfPresent([OrganismPayloadMapping].self, forKey: .payloadMappings) ?? []
         let decodedOps = try container.decodeIfPresent([OrganismServiceOperationMapping].self, forKey: .serviceOperations)
         let decodedMods = try container.decodeIfPresent([OrganismServiceModuleMapping].self, forKey: .serviceModules)
 
@@ -159,6 +192,7 @@ public struct OrganismMappingTable: Codable, Equatable, Hashable, Sendable {
         try container.encode(schemaVersion, forKey: .schemaVersion)
         try container.encode(serviceOperations, forKey: .serviceOperations)
         try container.encode(serviceModules, forKey: .serviceModules)
+        if !payloadMappings.isEmpty { try container.encode(payloadMappings, forKey: .payloadMappings) }
     }
 }
 
@@ -270,6 +304,9 @@ public struct OrganismSpanEvent: Codable, Equatable, Hashable, Sendable {
     public var offsetMs: Double
     public var messageId: String?
     public var destination: String?
+    public var occurrenceId: String?
+    public var bindings: [OrganismPayloadBinding]?
+    public var attributeTypes: [String: String]?
     public var attributes: [String: String]
 
     public init(
@@ -317,6 +354,7 @@ public struct OrganismImportedSpan: Codable, Equatable, Hashable, Sendable {
     public var codeLineNumber: Int?
     public var links: [OrganismSpanLink]
     public var events: [OrganismSpanEvent]
+    public var attributeTypes: [String: String]?
     public var attributes: [String: String]
     public var resolution: OrganismSpanResolution
 
@@ -389,6 +427,8 @@ public enum OrganismMessageCausalKind: String, Codable, Equatable, Hashable, Sen
 /// Causally backed connection between a profiled message send event and message receive event (DEC-009).
 public struct OrganismMessageLink: Identifiable, Codable, Equatable, Hashable, Sendable {
     public var id: String
+    public var sendEventId: String?
+    public var receiveEventId: String?
     public var sendSpanKey: String
     public var sendOffsetMs: Double
     public var receiveSpanKey: String
@@ -399,6 +439,8 @@ public struct OrganismMessageLink: Identifiable, Codable, Equatable, Hashable, S
 
     public init(
         id: String,
+        sendEventId: String? = nil,
+        receiveEventId: String? = nil,
         sendSpanKey: String,
         sendOffsetMs: Double,
         receiveSpanKey: String,
@@ -408,6 +450,8 @@ public struct OrganismMessageLink: Identifiable, Codable, Equatable, Hashable, S
         destination: String? = nil
     ) {
         self.id = id
+        self.sendEventId = sendEventId
+        self.receiveEventId = receiveEventId
         self.sendSpanKey = sendSpanKey
         self.sendOffsetMs = sendOffsetMs
         self.receiveSpanKey = receiveSpanKey
@@ -509,6 +553,8 @@ public struct OrganismImportedRecording: Codable, Equatable, Sendable {
     /// The snapshot's own rules at import, including an explicitly empty set.
     /// Earlier recordings without this field consult their bound snapshot.
     public var boundaryRules: OrganismBoundaryRules?
+    /// Populated by the playback engine on import and reopen.
+    public var playbackTimestamps: [Double]?
 
     public init(
         schemaVersion: Int = OrganismTraceConstants.recordingSchemaVersion,

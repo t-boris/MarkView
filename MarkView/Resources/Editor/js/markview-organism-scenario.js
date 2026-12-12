@@ -353,15 +353,58 @@
         return path;
     }
 
+    function attributePreview(raw, type) {
+        if (raw === '[REDACTED]') return 'Redacted';
+        if (raw == null) return 'Unavailable';
+        if (type !== 'bytes') return previewValue({ representation: raw });
+        const data = String(raw);
+        if (!/^(?:[A-Za-z0-9+/]*)(?:={0,2})$/.test(data) || data.length % 4) return 'Invalid Base64';
+        const size = data.length / 4 * 3 - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0);
+        const bytes = Array.from(atob(data.slice(0, 32)), c => '0x' + c.charCodeAt(0).toString(16).padStart(2, '0'));
+        return bytes.join(' ') + (size > bytes.length ? '…' : '') + ' · ' + size + ' bytes';
+    }
+
+    function capturedMessage(span, event) {
+        const fields = [], metadata = [];
+        const bound = new Set();
+        for (const binding of event.bindings || []) {
+            const { scope, field, attribute, status, valueType } = binding;
+            const attributes = scope === 'span' ? span.attributes : event.attributes;
+            const raw = Object.hasOwn(attributes || {}, attribute) ? attributes[attribute] : null;
+            const captured = status === 'captured' && raw != null && raw !== '[REDACTED]';
+            if (captured || status === 'redacted') bound.add(scope + '.' + attribute);
+            const evidence = [];
+            if (binding.annotation) evidence.push('Producer annotation · ' + binding.annotation + ' → ' + field);
+            for (const rule of binding.mappings || []) {
+                evidence.push('Project mapping · ' + [rule.snapshotId, rule.service, rule.operation, rule.direction,
+                    rule.destination].filter(Boolean).join(' · ') + ' · ' + scope + '.' + attribute + ' → ' + field);
+            }
+            fields.push({ expression: field, type: valueType || 'Unknown type', destination: event.destination,
+                origin: (captured ? 'Captured attribute · ' : 'Attribute · ') + scope + '.' + attribute, evidence, status,
+                redacted: status === 'redacted' || raw === '[REDACTED]',
+                representation: captured ? attributePreview(raw, valueType) : undefined });
+        }
+        for (const [scope, source] of [['event', event], ['span', span]]) {
+            for (const [key, value] of Object.entries(source.attributes || {})) {
+                if (bound.has(scope + '.' + key) || scope === 'event' && key.startsWith('markview.payload.field.')) continue;
+                const type = source.attributeTypes?.[key];
+                metadata.push({ label: scope + '.' + key, value: attributePreview(value, type), type });
+            }
+        }
+        return { fields, metadata };
+    }
+
     function recordedScenario(model, recording, side = 'single') {
         const roots = recording.spans.filter(s => !s.parentSpanId);
         const path = graph('Recorded run', recording.name + (roots.length === 1 ? ' · ' + roots[0].name : ''), model);
         const spans = new Map(recording.spans.map(span => [span.spanKey, span]));
+        const boundaries = O.recordedBoundaries(model, recording);
         const links = new Map();
         for (const link of recording.messageLinks || []) {
-            if (spans.has(link.sendSpanKey) && spans.has(link.receiveSpanKey) && link.sendSpanKey !== link.receiveSpanKey) {
-                if (!links.has(link.receiveSpanKey)) links.set(link.receiveSpanKey, []);
-                links.get(link.receiveSpanKey).push(link.sendSpanKey);
+            if (!link.sendEventId || !link.receiveEventId) continue;
+            for (const id of [link.sendEventId, link.receiveEventId]) {
+                if (!links.has(id)) links.set(id, []);
+                links.get(id).push(link);
             }
         }
         const children = new Map();
@@ -378,24 +421,45 @@
             if (lane !== 'main') path.lanes.set(lane, 'Child ' + (siblings.indexOf(span.spanKey) + 1) + ' · ' + spans.get(parent).name);
             const target = O.spanTargetInfo(span);
             const source = target.mapped && target.filePath ? { filePath: target.filePath, line: target.line || 1 } : null;
-            const parents = [...new Set([parent, span.retryOfSpanKey, ...links.get(span.spanKey) || []])].filter(id => spans.has(id));
-            const kind = span.statusCode === 'error' ? 'Error' : span.isWaitingInterval ? 'Wait' : 'Span';
-            add(path, { id: span.spanKey, kind, label: span.name, source, from: span.serviceName, moduleId: target.moduleId,
-                precision: target.precision, fnId: target.functionId, span, side, mechanism: span.kind || 'Span',
+            const parents = [...new Set([parent, span.retryOfSpanKey])].filter(id => spans.has(id));
+            const kind = span.statusCode === 'error' ? 'Error' : span.isWaitingInterval ? 'Wait' : span.isRetryAttempt ? 'Retry' : 'Span';
+            const context = { source, moduleId: target.moduleId, precision: target.precision, fnId: target.functionId,
+                span, side, observed: true, boundary: boundaries.get(span.spanKey) };
+            add(path, { ...context, id: span.spanKey, kind, label: span.name, from: span.serviceName,
+                offsetMs: span.startOffsetMs, mechanism: span.isRetryAttempt ? 'Linked retry' : kind,
                 outcome: kind === 'Error' ? span.statusMessage || 'Recorded error' : kind === 'Wait' ? span.waitKind || 'Recorded wait' :
-                    'Span ended · ' + (span.statusCode || 'status unknown'), observed: true }, parents, { lane });
+                    'Span ended · ' + (span.statusCode || 'status unknown') }, parents, { lane });
+            for (const [i, event] of (span.events || []).entries()) {
+                const send = event.kind === 'messageSend';
+                if (!send && event.kind !== 'messageReceive') continue;
+                const id = event.occurrenceId || span.spanKey + ':event:' + i;
+                const delivery = links.get(id) || [];
+                const causes = send ? [span.spanKey] : [span.spanKey, ...delivery.map(link => link.sendEventId)];
+                const destination = event.destination || 'Unknown destination';
+                const { fields, metadata } = capturedMessage(span, event);
+                add(path, { ...context, id, kind: send ? 'Send' : 'Receive', label: destination,
+                    from: send ? span.serviceName : destination, to: send ? destination : span.serviceName,
+                    mechanism: event.name, offsetMs: event.offsetMs, event, delivery, metadata,
+                    before: send ? [] : fields, after: send ? fields : [],
+                    outcome: delivery.length ? 'Observed delivery · ' + delivery.map(link => link.causalKind).join(', ') :
+                        send ? 'No confirmed receive' : 'Observed receipt · source send unresolved'
+                }, causes, { lane, groups: [span.spanKey] });
+            }
         }
         for (const [i, gap] of (recording.observationGaps || []).entries()) {
             path.lanes.set('gaps', 'Observation gaps');
-            add(path, { id: 'gap-' + i, kind: 'Gap', label: 'Observation gap', outcome: gap.reason || 'Uninstrumented interval', gap },
+            add(path, { id: gap.id || 'gap-' + i, kind: 'Gap', label: 'Observation gap', offsetMs: gap.startOffsetMs,
+                origin: 'Recording · coverage gap', outcome: gap.parentSpanKey ? 'No child span observed' : 'No span observed', gap },
                 [], { lane: 'gaps' });
         }
+        path.rows.sort((a, b) => a.offsetMs - b.offsetMs);
         path.initial = path.rows[0]?.id;
         return path;
     }
 
     function previewValue(item) {
         const raw = item.representation;
+        if (item.status === 'conflict') return 'Conflict · unavailable';
         if (item.redacted) return 'Redacted';
         if (item.status === 'error') return 'Error' + (raw == null ? '' : ' · ' + String(raw).slice(0, 180));
         if (item.status === 'empty') return 'Empty result';

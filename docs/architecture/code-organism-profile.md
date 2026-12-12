@@ -194,6 +194,12 @@ MarkView defines one language-independent OpenTelemetry profile for playback sig
   2. An explicit OTLP span link connecting the receiving span to the sending span (`{ "traceId": sendSpan.traceId, "spanId": sendSpan.spanId }`).
 - When multiple sends and receives exist across causally linked spans, matching `markview.message.id` pairs each send with its specific receive. Without recorded trace context or a span link, MarkView MUST NOT fabricate a causal edge from timestamps or attributes alone.
 
+Every send and receive keeps its own event identity. A receive with multiple
+causally possible sends needs a matching ID that selects exactly one.
+Multiple sends or receives on the same span pair also require a unique ID
+in each direction. Neither proximity in time nor event order breaks ties.
+An independent consumer span may confirm another delivery of the same send.
+
 ### 4.3 Explicitly Linked Retry Attempts
 
 - Each retry attempt is recorded as its own span carrying an OTLP link in `links[]` pointing to the immediately preceding attempt's span:
@@ -269,6 +275,76 @@ when the check belongs to a named function. Each matching span is available
 from the check. This records that the predicate ran. Its result remains
 unknown. A request span, a check name alone or a span at another line leaves
 the predicate in source context.
+
+### 4.8 Captured message fields (Atlas DEC-006)
+
+Choose either of the following formats. The field name is a stable,
+case-sensitive path in the transmitted message. A producer can annotate
+a single send or receive event by adding a string attribute named
+`markview.payload.field.<attribute>` whose value is the field path.
+
+```json
+{
+  "name": "markview.message.send",
+  "timeUnixNano": "1733800000020000000",
+  "attributes": [
+    { "key": "messaging.destination.name", "value": { "stringValue": "orders.created" } },
+    { "key": "markview.message.id", "value": { "stringValue": "msg-1" } },
+    { "key": "order.key", "value": { "stringValue": "42" } },
+    { "key": "markview.payload.field.order.key", "value": { "stringValue": "id" } },
+    { "key": "order.cents", "value": { "intValue": "1500" } }
+  ]
+}
+```
+
+Here `order.key` supplies `id`. The amount stays in metadata. The
+annotation has no effect on a second event, even in the same span.
+
+For an older recording, add a `payloadMappings` array alongside the
+source mappings in `.dde/organism/trace-mappings.json` (§6.1). Reopen
+the recording to apply edits to this array. Source resolutions and
+recorded organ rules stay fixed.
+
+```json
+{
+  "schemaVersion": 1,
+  "payloadMappings": [
+    {
+      "snapshotId": "commit:a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+      "service": "orders",
+      "operation": "submit",
+      "direction": "send",
+      "destination": "orders.created",
+      "attribute": "legacy.order_id",
+      "field": "id"
+    }
+  ]
+}
+```
+
+Match the entire snapshot ID (including the digest for local edits),
+resource `service.name`, enclosing span name and event direction
+(`send` or `receive`) exactly. Optional `destination` restricts the rule
+to a single topic. The attribute comes from that event. For an attribute
+on the enclosing span, add `"scope": "span"`. It qualifies only when
+there is a single event of that direction on the span. Event and span
+attributes are separate inputs. Rules have no wildcard syntax.
+
+The inspector shows both sources of evidence when they agree. Multiple
+captured attributes for one field or multiple fields for one attribute produce a
+conflict on all disputed bindings. A project rule for an absent legacy
+attribute does not compete with a present alias for the same field.
+Missing attributes, conflicts and
+redacted values cannot establish a difference. Compare a field only if
+both runs independently establish its binding and capture its value.
+The topic, message ID and unbound attributes remain metadata.
+
+Omit credentials and private document bodies at the producer. Use
+`[REDACTED]` in place of a suppressed value. MarkView also masks common
+credential, header and document body keys during import and when opening
+older recordings. A masked value stays redacted even when bound. Binary
+previews show a limited number of bytes. Original OTLP types are unknown
+for recordings stored before type information was retained.
 
 ---
 

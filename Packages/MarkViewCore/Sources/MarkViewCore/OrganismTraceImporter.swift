@@ -81,6 +81,7 @@ public enum OrganismTraceImporter {
 
         // 7. Persist recording artifact separately from snapshot artifacts under `.dde/organism/recordings/`.
         try saveRecording(recording, in: repoRoot)
+        OrganismPlaybackEngine.prepareTimeline(&recording, mappings: effectiveMappings)
         return recording
     }
 
@@ -143,8 +144,29 @@ public enum OrganismTraceImporter {
         guard FileManager.default.fileExists(atPath: fileURL.path) else { return nil }
         let data = try Data(contentsOf: fileURL)
         do {
-            return try makeDecoder().decode(OrganismImportedRecording.self, from: data)
+            var recording = try makeDecoder().decode(OrganismImportedRecording.self, from: data)
+            if recording.sourceKind == .localEdits {
+                try checkCapture(recording.snapshotId, gitCommit: recording.gitRevision, in: repoRoot)
+            }
+            // Re-evaluate legacy artifacts. Older imports could link ambiguous
+            // events by timestamp and retained unscreened attributes.
+            recording.spans = recording.spans.map { original in
+                var span = original
+                span.attributes = screened(span.attributes)
+                for i in span.events.indices {
+                    span.events[i].attributes = screened(span.events[i].attributes)
+                }
+                for i in span.links.indices {
+                    span.links[i].attributes = screened(span.links[i].attributes)
+                }
+                return span
+            }
+            recording.messageLinks = buildCausalMessageLinks(spans: recording.spans)
+            recording.observationGaps = computeObservationGaps(spans: recording.spans)
+            OrganismPlaybackEngine.prepareTimeline(&recording, mappings: loadMappings(in: repoRoot))
+            return recording
         } catch {
+            if error is OrganismTraceImportError { throw error }
             AppLog.store.warning("OrganismTraceImporter.loadRecording: failed to decode recording (\(StoredJSON.describe(error)))")
             throw error
         }
@@ -208,6 +230,18 @@ public enum OrganismTraceImporter {
             case (.kvList(let a), .kvList(let b)):
                 return a.count == b.count && zip(a, b).allSatisfy { $0.0 == $1.0 && $0.1 == $1.1 }
             default: return false
+            }
+        }
+
+        var typeName: String {
+            switch self {
+            case .string: return "string"
+            case .int: return "int64"
+            case .double: return "double"
+            case .bool: return "bool"
+            case .bytes: return "bytes"
+            case .array: return "array"
+            case .kvList: return "key/value list"
             }
         }
 
@@ -420,6 +454,7 @@ public enum OrganismTraceImporter {
         }
 
         var parsedSpans: [RawOTLPSpan] = []
+        var identities = Set<String>()
         var resourceStartNs: Int64?
         var earliestSpanStartNs: Int64?
 
@@ -467,6 +502,9 @@ public enum OrganismTraceImporter {
                     let span = try parseOTLPSpan(rawSpan, serviceName: serviceName)
                     if earliestSpanStartNs.map({ span.startUnixNano < $0 }) ?? true {
                         earliestSpanStartNs = span.startUnixNano
+                    }
+                    guard identities.insert(span.traceId + ":" + span.spanId).inserted else {
+                        throw OrganismTraceImportError.invalidOTLPJSON("Duplicate span identity in recording")
                     }
                     parsedSpans.append(span)
                 }
@@ -561,6 +599,21 @@ public enum OrganismTraceImporter {
         }
     }
 
+    private static func sensitive(_ key: String) -> Bool {
+        let name = key.lowercased().filter { $0.isLetter || $0.isNumber }
+        return ["authorization", "cookie", "password", "credential", "secret", "apikey",
+                "token", "header", "documentbody", "documentcontent", "requestbody", "responsebody"]
+            .contains { name.contains($0) }
+    }
+
+    private static func screened(_ attributes: [String: String]) -> [String: String] {
+        var safe = attributes
+        for key in attributes.keys where sensitive(key) && !key.hasPrefix("markview.payload.field.") {
+            safe[key] = "[REDACTED]"
+        }
+        return safe
+    }
+
     private static func parseOTLPAttributes(_ raw: Any?) throws -> (typed: [String: OTLPValue], flat: [String: String]) {
         guard let raw, !(raw is NSNull) else { return ([:], [:]) }
         guard let arr = raw as? [Any] else {
@@ -572,10 +625,13 @@ public enum OrganismTraceImporter {
             guard let kv = item as? [String: Any], let key = kv["key"] as? String,
                   let rawVal = kv["value"], !(rawVal is NSNull),
                   let parsed = parseOTLPAnyValue(rawVal) else { continue }
+            guard typed[key] == nil else {
+                throw OrganismTraceImportError.invalidOTLPJSON("Duplicate OTLP attribute key")
+            }
             typed[key] = parsed
             flat[key] = parsed.stringRepresentation
         }
-        return (typed, flat)
+        return (typed, screened(flat))
     }
 
     private static func parseOTLPAnyValue(_ raw: Any) -> OTLPValue? {
@@ -592,7 +648,7 @@ public enum OrganismTraceImporter {
             let pairs: [(String, OTLPValue)] = values.compactMap { item in
                 guard let entry = item as? [String: Any], let key = entry["key"] as? String,
                       let valObj = entry["value"], let parsed = parseOTLPAnyValue(valObj) else { return nil }
-                return (key, parsed)
+                return (key, sensitive(key) ? .string("[REDACTED]") : parsed)
             }
             return .kvList(pairs)
         }
@@ -600,6 +656,18 @@ public enum OrganismTraceImporter {
     }
 
     // MARK: - Snapshot Resolution & Reuse
+
+    private static func checkCapture(_ snapshotId: String, gitCommit: String, in repoRoot: URL) throws {
+        let root = ProjectPaths.organismSourcesFolder(repoRoot)
+        let directory = root.appendingPathComponent(OrganismSnapshotIdentity.safeFilename(for: snapshotId), isDirectory: true)
+        guard ProjectPaths.containsStrictly(directory, root: root), directoryExists(directory) else {
+            throw OrganismTraceImportError.snapshotNotFound(snapshotId)
+        }
+        let actual = try OrganismModelBuilder.capturedIdentity(in: directory, baseCommit: gitCommit)
+        guard actual == snapshotId else {
+            throw OrganismTraceImportError.sourceDigestMismatch(expected: snapshotId, actual: actual)
+        }
+    }
 
     private static func resolveOrBuildSnapshot(
         manifest: ParsedManifest,
@@ -635,7 +703,9 @@ public enum OrganismTraceImporter {
                 guard computedId == snapshotId else {
                     throw OrganismTraceImportError.sourceDigestMismatch(expected: snapshotId, actual: computedId)
                 }
-                if !directoryExists(capturedDir) {
+                if directoryExists(capturedDir) {
+                    try checkCapture(snapshotId, gitCommit: manifest.gitCommit, in: repoRoot)
+                } else {
                     try OrganismStorage.persistCapturedSources(effectiveFiles, snapshotId: snapshotId, in: repoRoot)
                 }
                 if let existing = try loadVerifiedSnapshot(snapshotId: snapshotId, gitCommit: manifest.gitCommit, in: repoRoot) {
@@ -646,15 +716,13 @@ public enum OrganismTraceImporter {
                 )
             }
 
+            try checkCapture(snapshotId, gitCommit: manifest.gitCommit, in: repoRoot)
             if let existing = try loadVerifiedSnapshot(snapshotId: snapshotId, gitCommit: manifest.gitCommit, in: repoRoot) {
                 return existing
             }
-            if directoryExists(capturedDir) {
-                return try buildAndSaveCapturedSnapshot(
-                    capturedDir: capturedDir, snapshotId: snapshotId, gitCommit: manifest.gitCommit, in: repoRoot
-                )
-            }
-            throw OrganismTraceImportError.snapshotNotFound(snapshotId)
+            return try buildAndSaveCapturedSnapshot(
+                capturedDir: capturedDir, snapshotId: snapshotId, gitCommit: manifest.gitCommit, in: repoRoot
+            )
 
         case .liveWorkspace:
             throw OrganismTraceImportError.invalidOTLPJSON("Live workspace mode cannot be imported as a recorded trace snapshot.")
@@ -778,13 +846,15 @@ public enum OrganismTraceImporter {
                 case "exception": .exception
                 default: .other
                 }
-                return OrganismSpanEvent(
+                var event = OrganismSpanEvent(
                     name: ev.name, kind: kind, timeUnixNano: ev.timeUnixNano,
                     offsetMs: Double(ev.timeUnixNano - recordingStartUnixNano) / 1_000_000.0,
                     messageId: nonEmpty(ev.attributes["markview.message.id"]) ?? nonEmpty(ev.attributes["messaging.message.id"]),
                     destination: nonEmpty(ev.attributes["messaging.destination.name"]),
                     attributes: ev.attributes
                 )
+                event.attributeTypes = ev.typedAttributes.mapValues(\.typeName)
+                return event
             }.sorted { $0.timeUnixNano != $1.timeUnixNano ? $0.timeUnixNano < $1.timeUnixNano : $0.name < $1.name }
 
             let resolution = resolveRawSpan(
@@ -793,7 +863,7 @@ public enum OrganismTraceImporter {
                 against: model, mappings: mappings
             )
 
-            return OrganismImportedSpan(
+            var span = OrganismImportedSpan(
                 spanKey: spanKey, traceId: raw.traceId, spanId: raw.spanId, parentSpanId: raw.parentSpanId,
                 name: raw.name, serviceName: raw.serviceName,
                 startUnixNano: raw.startUnixNano, endUnixNano: raw.endUnixNano,
@@ -805,6 +875,8 @@ public enum OrganismTraceImporter {
                 codeFilePath: codeFilePath, codeFunctionName: codeFunctionName, codeLineNumber: codeLineNumber,
                 links: links, events: events, attributes: raw.attributes, resolution: resolution
             )
+            span.attributeTypes = raw.typedAttributes.mapValues(\.typeName)
+            return span
         }.sorted { lhs, rhs in
             if lhs.startUnixNano != rhs.startUnixNano { return lhs.startUnixNano < rhs.startUnixNano }
             if lhs.endUnixNano != rhs.endUnixNano { return lhs.endUnixNano < rhs.endUnixNano }
@@ -1130,55 +1202,31 @@ public enum OrganismTraceImporter {
         guard !sends.isEmpty && !receives.isEmpty else { return [] }
 
         var links: [OrganismMessageLink] = []
-        var usedSendIds = Set<String>()
-
+        let receiveGroups = Dictionary(grouping: receives) { $0.span.spanKey }
         for recv in receives {
-            struct Candidate {
-                let send: IndexedMessageEvent
-                let causalKind: OrganismMessageCausalKind
-                let priority: Int
-                let hops: Int
-                let exactMessageIdMatch: Bool
-                let deltaMs: Double
+            let candidates = sends.compactMap { send -> (IndexedMessageEvent, OrganismMessageCausalKind)? in
+                guard send.span.spanKey != recv.span.spanKey,
+                      let kind = messageCausality(from: send.span, to: recv.span, spanByKey: spanByKey)
+                else { return nil }
+                return (send, kind)
             }
-            var candidates: [Candidate] = []
-            for send in sends where send.span.spanKey != recv.span.spanKey {
-                guard let causality = messageCausality(from: send.span, to: recv.span, spanByKey: spanByKey) else { continue }
-                let exactId: Bool
-                if let sId = send.event.messageId, let rId = recv.event.messageId {
-                    guard sId == rId else { continue }
-                    exactId = true
-                } else {
-                    exactId = false
+            let group = receiveGroups[recv.span.spanKey] ?? []
+            let matches = candidates.filter { send, _ in
+                let multiple = candidates.count > 1 || group.count > 1
+                if let sent = send.event.messageId, let received = recv.event.messageId {
+                    return sent == received && group.filter { $0.event.messageId == received }.count == 1
                 }
-                candidates.append(Candidate(
-                    send: send, causalKind: causality.kind, priority: causality.priority, hops: causality.hops,
-                    exactMessageIdMatch: exactId, deltaMs: abs(recv.event.offsetMs - send.event.offsetMs)
-                ))
+                return !multiple
             }
-            guard !candidates.isEmpty else { continue }
-            if candidates.contains(where: \.exactMessageIdMatch) { candidates = candidates.filter(\.exactMessageIdMatch) }
-            let unused = candidates.filter { !usedSendIds.contains("\($0.send.span.spanKey)#\($0.send.eventIndex)") }
-            let pool = unused.isEmpty ? candidates : unused
-
-            guard let chosen = pool.min(by: { lhs, rhs in
-                if lhs.priority != rhs.priority { return lhs.priority < rhs.priority }
-                if lhs.hops != rhs.hops { return lhs.hops < rhs.hops }
-                let lPre = lhs.send.event.timeUnixNano <= recv.event.timeUnixNano
-                let rPre = rhs.send.event.timeUnixNano <= recv.event.timeUnixNano
-                if lPre != rPre { return lPre }
-                if lhs.deltaMs != rhs.deltaMs { return lhs.deltaMs < rhs.deltaMs }
-                return lhs.send.span.spanKey < rhs.send.span.spanKey
-            }) else { continue }
-
-            usedSendIds.insert("\(chosen.send.span.spanKey)#\(chosen.send.eventIndex)")
+            guard matches.count == 1, let (send, kind) = matches.first else { continue }
             links.append(OrganismMessageLink(
-                id: "msglink:\(chosen.send.span.spanKey)#\(chosen.send.eventIndex)->\(recv.span.spanKey)#\(recv.eventIndex)",
-                sendSpanKey: chosen.send.span.spanKey, sendOffsetMs: chosen.send.event.offsetMs,
+                id: "msglink:\(send.span.spanKey)#\(send.eventIndex)->\(recv.span.spanKey)#\(recv.eventIndex)",
+                sendEventId: OrganismPlaybackEngine.eventId(send.span.spanKey, send.eventIndex),
+                receiveEventId: OrganismPlaybackEngine.eventId(recv.span.spanKey, recv.eventIndex),
+                sendSpanKey: send.span.spanKey, sendOffsetMs: send.event.offsetMs,
                 receiveSpanKey: recv.span.spanKey, receiveOffsetMs: recv.event.offsetMs,
-                causalKind: chosen.causalKind,
-                messageId: chosen.send.event.messageId ?? recv.event.messageId,
-                destination: chosen.send.event.destination ?? recv.event.destination
+                causalKind: kind, messageId: send.event.messageId ?? recv.event.messageId,
+                destination: send.event.destination ?? recv.event.destination
             ))
         }
         return links.sorted { lhs, rhs in
@@ -1192,24 +1240,22 @@ public enum OrganismTraceImporter {
         from sendSpan: OrganismImportedSpan,
         to receiveSpan: OrganismImportedSpan,
         spanByKey: [String: OrganismImportedSpan]
-    ) -> (kind: OrganismMessageCausalKind, priority: Int, hops: Int)? {
+    ) -> OrganismMessageCausalKind? {
         if receiveSpan.traceId == sendSpan.traceId, receiveSpan.parentSpanId == sendSpan.spanId {
-            return (.parentChild, 0, 1)
+            return .parentChild
         }
         if receiveSpan.traceId == sendSpan.traceId, var cursorParent = receiveSpan.parentSpanId {
             var visited = Set<String>([receiveSpan.spanKey])
-            var hops = 1
             while let parentSpan = spanByKey["\(receiveSpan.traceId):\(cursorParent)"] {
                 if !visited.insert(parentSpan.spanKey).inserted { break }
-                if parentSpan.spanKey == sendSpan.spanKey { return (.ancestor, 2, hops) }
+                if parentSpan.spanKey == sendSpan.spanKey { return .ancestor }
                 guard let nextParent = parentSpan.parentSpanId else { break }
                 cursorParent = nextParent
-                hops += 1
             }
         }
         let receiveLinksSend = receiveSpan.links.contains { !$0.isRetry && $0.traceId == sendSpan.traceId && $0.spanId == sendSpan.spanId }
         let sendLinksReceive = sendSpan.links.contains { !$0.isRetry && $0.traceId == receiveSpan.traceId && $0.spanId == receiveSpan.spanId }
-        return (receiveLinksSend || sendLinksReceive) ? (.spanLink, 1, 1) : nil
+        return (receiveLinksSend || sendLinksReceive) ? .spanLink : nil
     }
 
     // MARK: - Observation Gaps Computation (REQ-004, REQ-005)
@@ -1225,6 +1271,17 @@ public enum OrganismTraceImporter {
         var gaps: [OrganismObservationGap] = []
         let minGap = OrganismTraceConstants.minimumObservationGapMs
 
+        // A quiet interval between independent spans has no parent.
+        var coveredUntil = 0.0
+        for span in spans.sorted(by: { $0.startOffsetMs < $1.startOffsetMs }) {
+            if span.startOffsetMs - coveredUntil >= minGap {
+                gaps.append(OrganismObservationGap(
+                    id: "gap:recording#\(gaps.count)", startOffsetMs: coveredUntil, endOffsetMs: span.startOffsetMs,
+                    durationMs: span.startOffsetMs - coveredUntil, reason: "unobserved_interval"
+                ))
+            }
+            coveredUntil = max(coveredUntil, span.endOffsetMs)
+        }
         for parent in spans where parent.endOffsetMs > parent.startOffsetMs {
             guard let children = childrenByParentKey[parent.spanKey], !children.isEmpty else { continue }
             let rawIntervals: [(start: Double, end: Double)] = children.compactMap { child in
@@ -1321,7 +1378,7 @@ public enum OrganismTraceImporter {
         switch CFNumberGetType(num) {
         case .float32Type, .float64Type, .floatType, .doubleType, .cgFloatType:
             let dbl = num.doubleValue
-            return (dbl.isFinite && dbl == floor(dbl)) ? Int64(dbl) : nil
+            return Int64(exactly: dbl)
         default:
             return num.int64Value
         }

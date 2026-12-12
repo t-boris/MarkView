@@ -660,13 +660,13 @@
     const tlControls = mkEl('div', 'organism-tl-controls');
     const resetPlayBtn = mkButton('⏮', function () {
         pausePlayback();
-        seekTo(0);
+        seekRecording(0);
     }, 'arch-btn organism-icon-btn', 'Reset playback to t = 0 ms');
     resetPlayBtn.setAttribute('aria-label', 'Reset playback to start');
 
     const prevEventBtn = mkButton('⏪', function () {
         pausePlayback();
-        seekTo(M.prevEventTime(currentEventTimestamps(), playbackMs));
+        seekRecording(M.prevEventTime(currentEventTimestamps(), playbackMs));
     }, 'arch-btn organism-icon-btn', 'Step to previous recorded event');
     prevEventBtn.setAttribute('aria-label', 'Step to previous event');
 
@@ -677,7 +677,7 @@
 
     const nextEventBtn = mkButton('⏭', function () {
         pausePlayback();
-        seekTo(M.nextEventTime(currentEventTimestamps(), playbackMs));
+        seekRecording(M.nextEventTime(currentEventTimestamps(), playbackMs));
     }, 'arch-btn organism-icon-btn', 'Step to next recorded event');
     nextEventBtn.setAttribute('aria-label', 'Step to next event');
 
@@ -1563,6 +1563,10 @@
                 }
             },
             onSelect: function (hit) {
+                if (hit?.kind === 'span' && hit.item?.kind?.startsWith('message') && hit.item.offsetMs != null) {
+                    chooseRecordedEvent(hit.id, hit.side);
+                    return;
+                }
                 if (hit && hit.kind === 'organ') {
                     selectOrgan(hit.id);
                     return;
@@ -2400,6 +2404,10 @@
         const rec = st?.comparison ? (selection?.side === 'B' ? st.comparison.recordingB : st.comparison.recordingA) :
             st?.activeRecording;
         if (!rec && !scenarioRequest) {
+            if (scenarioRecord && ['span', 'error', 'scenarioStep'].includes(selection?.kind)) {
+                selection = null;
+                sceneApi?.setSelection(null);
+            }
             if (scenario) resetScenario();
             return;
         }
@@ -2412,8 +2420,13 @@
         collapsedCalls.clear();
         if (rec) {
             const side = st?.comparison ? (rec === st.comparison.recordingA ? 'A' : 'B') : 'single';
-            scenario = M.recordedScenario(visibleModel, rec, side);
+            scenario = M.recordedScenario(st.model, rec, side);
             scenarioStep = scenario.byId.has(selection?.id) ? selection.id : scenario.initial;
+            if (['span', 'error', 'scenarioStep'].includes(selection?.kind)) {
+                const row = scenario.byId.get(scenarioStep);
+                selection = row ? stepHit(row) : null;
+                sceneApi?.setSelection(selection);
+            }
         } else {
             const { start, example, snapshot } = scenarioRequest;
             const isNewSnapshot = visibleModel.snapshotId !== snapshot || previousModel && previousModel !== visibleModel;
@@ -2618,7 +2631,10 @@
                 columns.set(row.lane, column);
                 sheet.append(column);
             }
-            const button = mkButton(row.kind + ' · ' + row.label, () => chooseScenarioRow(row.id), 'arch-btn organism-scenario-row');
+            const title = scenarioRecord ? [recordedTime(row.offsetMs), row.kind, row.label,
+                row.span?.attemptNumber && 'Attempt ' + row.span.attemptNumber,
+                row.boundary, row.event && row.outcome].filter(Boolean).join(' · ') : row.kind + ' · ' + row.label;
+            const button = mkButton(title, () => chooseScenarioRow(row.id), 'arch-btn organism-scenario-row');
             button.dataset.scenarioRow = row.id;
             button.dataset.operation = row.kind;
             button.setAttribute('aria-current', String(row.id === scenarioStep));
@@ -2640,6 +2656,7 @@
 
     function stepHit(row) {
         if (row.span) return { kind: 'span', id: row.id, item: row.span, side: row.side };
+        if (row.gap) return { kind: 'scenarioStep', id: row.id, item: row };
         const entry = row.entryId && participation().byId.get(row.entryId);
         if (entry) return { kind: 'systemSite', id: entry.id, item: entry, organId: entry.points[0]?.home?.id };
         const cut = cutawayId && findOrgan(cutawayId);
@@ -2664,7 +2681,7 @@
         updateScenarioControls();
         if (row.span || row.gap) {
             pausePlayback();
-            seekTo(row.span?.startOffsetMs ?? row.gap.startOffsetMs);
+            seekTo(row.offsetMs);
         }
         const hit = stepHit(row);
         if (hit.kind === 'systemSite') overlays.add(hit.item.layer);
@@ -2672,7 +2689,9 @@
             (row.span && M.spanTargetInfo(row.span).moduleId);
         if (cutawayId && moduleId && organOfModule(moduleId)?.id !== cutawayId) dismissCutaway();
         selectAndInspect(hit, { focusCamera: true, fromScenario: true });
-        if (moduleId && !cutawayId && (hit.kind === 'systemSite' || hit.kind === 'span')) sceneApi?.focusModule(moduleId);
+        if (row.span && !cutawayId && row.span.resolution?.fileId && visibleIdx.filesById.has(row.span.resolution.fileId)) {
+            sceneApi?.focusFile(row.span.resolution.fileId);
+        } else if (moduleId && !cutawayId && (hit.kind === 'systemSite' || hit.kind === 'span')) sceneApi?.focusModule(moduleId);
         inspectorBody.scrollTop = 0;
         for (const button of scenarioPane.querySelectorAll('[data-scenario-row][aria-current="true"]')) {
             button.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -2706,11 +2725,54 @@
         }
     }
 
+    function recordedTime(ms) {
+        return Number.isFinite(ms) ? Number(ms.toFixed(6)) + ' ms' : 'Unknown time';
+    }
+
+    function chooseRecordedEvent(id, side) {
+        if (currentState()?.comparison && side && side !== selection?.side) {
+            selection = { kind: 'span', id, side };
+            syncScenario(true);
+        }
+        const row = scenario?.byId.get(id);
+        if (!row) return;
+        if (row.groups.some(group => collapsedCalls.delete(group))) renderScenario();
+        chooseScenarioRow(id);
+    }
+
+    function recordedFacts(card, row) {
+        if (row.gap) {
+            card.append(factRow('Unobserved interval', recordedTime(row.offsetMs) + ' → ' + recordedTime(row.gap.endOffsetMs)));
+            if (row.gap.parentSpanKey) card.append(factRow('Within span', row.gap.parentSpanKey));
+            return;
+        }
+        const span = row.span;
+        card.append(factRow('Elapsed', row.event ? recordedTime(row.offsetMs) :
+            recordedTime(row.offsetMs) + ' → ' + recordedTime(span.endOffsetMs)),
+            factRow('Span', span.spanKey), factRow('Span status', span.statusCode || 'Unknown'),
+            factRow('Source precision', row.precision === 'none' ? 'Observed · no unique source' : row.precision));
+        if (span.attemptNumber) card.append(factRow('Attempt', String(span.attemptNumber)));
+        if (span.retryOfSpanKey) card.append(factRow('Retry of', span.retryOfSpanKey));
+        if (span.parentSpanId) card.append(factRow('Parent', span.traceId + ':' + span.parentSpanId));
+        if (!row.event) return;
+        card.append(factRow('Operation', span.name), factRow('Message ID', row.event.messageId || 'Unavailable'));
+        for (const link of row.delivery) {
+            card.append(factRow('Delivery · ' + link.causalKind,
+                recordedTime(link.sendOffsetMs) + ' → ' + recordedTime(link.receiveOffsetMs)));
+        }
+        if (!row.before.length && !row.after.length) card.append(factRow('Payload', 'Unavailable · metadata only'));
+        const meta = mkSection('Metadata', row.metadata.length, false);
+        meta.details.dataset.recordedMetadata = '';
+        for (const item of row.metadata) meta.body.append(factRow(item.label, item.value + (item.type ? ' · ' + item.type : '')));
+        card.append(meta.details);
+    }
+
     function renderScenarioStep(row) {
         const card = mkEl('section', 'organism-scenario-detail');
         card.dataset.scenarioSelected = row.id;
         card.append(mkEl('h4', '', row.kind + ' · ' + row.label), factRow('Evidence', row.origin));
-        card.append(factRow('Participants', (row.from || 'Unknown origin') + (row.to ? ' → ' + row.to : '')),
+        if (row.span || row.gap) recordedFacts(card, row);
+        if (!row.gap) card.append(factRow('Participants', (row.from || 'Unknown origin') + (row.to ? ' → ' + row.to : '')),
             factRow('Mechanism', row.mechanism || row.kind));
         if (row.outcome) card.append(factRow('Outcome', row.outcome));
         if (row.state) card.append(factRow('State', row.state));
@@ -2723,14 +2785,20 @@
                 next.before[0].expression + ' · ' + M.previewValue(next.before[0])));
             card.append(memory);
         }
-        if (row.gap) card.append(factRow('Observed interval', M.formatMs(row.gap.startOffsetMs) + ' → ' + M.formatMs(row.gap.endOffsetMs)));
         if (row.source) card.append(factButton(M.fact('Open source', row.source, row.precision || 'line',
             row.observed ? 'Observation' : 'Source code'), scenario.snapshot));
-        else card.append(factRow('Source precision', row.precision || 'No unique source address'));
-        for (const [label, values] of [['Before', row.before], ['After', row.after]]) {
+        else if (!row.span && !row.gap) card.append(factRow('Source precision', row.precision || 'No unique source address'));
+        const stages = row.gap || row.span && !row.event ? [] : [['Before', row.before], ['After', row.after]];
+        for (const [label, values] of stages) {
             const detail = mkSection(label, values?.length || 'Unavailable', true);
             for (const item of values || []) {
-                const field = mkSection(item.expression || item.type || 'Value', M.previewValue(item), false);
+                const field = mkSection(item.expression || item.type || 'Value', M.previewValue(item), !!row.event);
+                if (row.event) {
+                    field.details.dataset.payloadField = item.expression;
+                    field.details.dataset.capture = item.status;
+                    field.body.append(factRow('Capture', item.status));
+                    for (const reason of item.evidence) field.body.append(factRow('Binding', reason));
+                }
                 if (item.type) field.body.append(factRow('Type', item.type));
                 if (item.destination) field.body.append(factRow('Destination', item.destination));
                 field.body.append(factRow('Origin', item.origin));
@@ -2777,6 +2845,8 @@
         if (!cmp && !rec) {
             pausePlayback();
             timelineWrap.hidden = true;
+            tlTracks.replaceChildren();
+            tlSummaryBadges.replaceChildren();
             evaluatedPlayback = null;
             evaluatedComparison = null;
             renderedTimelineKey = '';
@@ -2895,13 +2965,16 @@
                 });
                 track.append(bar);
 
-                (span.events || []).forEach(function (ev) {
+                (span.events || []).forEach(function (ev, i) {
                     if (ev.kind !== 'messageSend' && ev.kind !== 'messageReceive') return;
-                    const tick = mkEl('span', 'organism-msg-tick ' + (ev.kind === 'messageSend' ? 'is-send' : 'is-recv'),
-                        ev.kind === 'messageSend' ? '↗' : '↘');
+                    const id = ev.occurrenceId || span.spanKey + ':event:' + i;
+                    const tick = mkButton(ev.kind === 'messageSend' ? '↗' : '↘', () => chooseRecordedEvent(id, laneKind),
+                        'organism-msg-tick ' + (ev.kind === 'messageSend' ? 'is-send' : 'is-recv'));
+                    tick.dataset.messageEvent = id;
                     tick.style.left = Math.max(0, Math.min(99.5, ((ev.offsetMs || 0) / spanDenom) * 100)) + '%';
                     tick.title = (ev.kind === 'messageSend' ? 'Message Send' : 'Message Receive') +
                         (ev.destination ? ' (' + ev.destination + ')' : '') + ' @ ' + M.formatMs(ev.offsetMs);
+                    tick.setAttribute('aria-label', tick.title);
                     track.append(tick);
                 });
             });
@@ -2992,8 +3065,8 @@
             const gaps = rec.observationGaps || [];
             if (gaps.length) {
                 const gapTrack = createLane('Unobserved Gaps', 'is-gap-lane');
-                gaps.forEach(function (gap) {
-                    const gEl = mkEl('div', 'organism-gap-bar', gap.reason || 'Unobserved gap');
+                gaps.forEach(function (gap, i) {
+                    const gEl = mkButton('Observation gap', () => chooseScenarioRow(gap.id || 'gap-' + i), 'organism-gap-bar');
                     placeBar(gEl, gap.startOffsetMs || 0, gap.endOffsetMs || 0);
                     gEl.title = 'Unobserved gap: ' + M.formatMs(gap.startOffsetMs) + ' → ' + M.formatMs(gap.endOffsetMs) +
                         (gap.reason ? ' (' + gap.reason + ')' : '');
@@ -3066,7 +3139,7 @@
             if (active && bar.dataset.parentSpan && bar.dataset.boundaryLabel) activeBoundaries.add(bar.dataset.boundaryLabel);
         }
 
-        if (isPlaying || !['span', 'error'].includes(selection?.kind)) {
+        if (!['span', 'error'].includes(selection?.kind) || isPlaying && cmp) {
             const calls = Array.from(activeBoundaries);
             const title = calls.slice(0, 2).join('  /  ') + (calls.length > 2 ? ' +' + (calls.length - 2) : '');
             callBoundary.hidden = !title;
@@ -3082,6 +3155,23 @@
         applyTimelineInstant(ms);
     }
 
+    // The elapsed controls and the occurrence sheet share the same inspector.
+    // Explicit row picks can distinguish simultaneous events at identical times.
+    function seekRecording(ms) {
+        seekTo(ms);
+        if (!scenarioRecord || currentState()?.comparison) return;
+        if (!isPlaying) pauseScenario();
+        const row = scenario.rows.findLast(r => r.offsetMs <= playbackMs &&
+            (r.event || (r.span || r.gap).endOffsetMs >= playbackMs));
+        if (!row || row.id === scenarioStep && selection?.id === row.id) return;
+        for (const group of row.groups) {
+            if (collapsedCalls.delete(group)) renderScenario();
+        }
+        scenarioStep = row.id;
+        updateScenarioControls();
+        selectAndInspect(stepHit(row), { focusCamera: false, fromScenario: true });
+    }
+
     function startPlayback() {
         if (isPlaying || (!evaluatedPlayback && !evaluatedComparison)) return;
         pauseScenario();
@@ -3095,11 +3185,11 @@
             playLastTickMs = now;
             const next = playbackMs + dt * playbackSpeed;
             if (next >= playbackDurationMs) {
-                applyTimelineInstant(playbackDurationMs);
+                seekRecording(playbackDurationMs);
                 pausePlayback();
                 return;
             }
-            applyTimelineInstant(next);
+            seekRecording(next);
             playRafId = requestAnimationFrame(step);
         };
         playRafId = requestAnimationFrame(step);
@@ -5723,6 +5813,8 @@
             renderVesselInspector(selection.item, selection.kind, snapId);
         } else if (selection.kind === 'span' || selection.kind === 'error') {
             renderSpanInspector(selection.item, selection.side, snapId);
+        } else if (selection.kind === 'scenarioStep' && activeRow?.gap) {
+            return;
         } else if (selection.kind === 'divergence') {
             renderDivergenceInspector(selection.item, snapId);
         } else {
@@ -7639,8 +7731,10 @@
         const evs = span.events || [];
         if (evs.length) {
             inspectorBody.append(mkEl('h5', '', 'Recorded Events (' + evs.length + ')'));
-            evs.forEach(function (ev) {
-                const line = mkEl('div', 'organism-event-row');
+            evs.forEach(function (ev, i) {
+                const line = ev.kind === 'messageSend' || ev.kind === 'messageReceive' ?
+                    mkButton('', () => chooseRecordedEvent(ev.occurrenceId || span.spanKey + ':event:' + i, side),
+                        'arch-btn organism-event-row') : mkEl('div', 'organism-event-row');
                 const icon = ev.kind === 'messageSend' ? '↗ Send' : ev.kind === 'messageReceive' ? '↘ Receive' : ev.kind;
                 line.textContent = icon + ' · ' + (ev.name || '') + (ev.destination ? ' [' + ev.destination + ']' : '') + ' @ ' + M.formatMs(ev.offsetMs);
                 inspectorBody.append(line);
@@ -7694,6 +7788,13 @@
 
         inspectorBody.append(mkEl('p', 'arch-muted organism-mapping-note',
             'Resolution order on import: (1) service + operation rule, (2) OTLP code attributes, (3) service-only rule to one module. Imported recordings keep their import-time mappings unchanged.'));
+
+        const payloadRules = mappings.payloadMappings || [];
+        inspectorBody.append(mkEl('h5', '', 'Message fields (' + payloadRules.length + ')'),
+            mkEl('p', 'arch-muted organism-mapping-note', 'Edit payloadMappings in .dde/organism/trace-mappings.json and reopen the recording. Source mappings stay fixed.'));
+        for (const rule of payloadRules) inspectorBody.append(factRow(rule.field,
+            [rule.snapshotId, rule.service, rule.operation, rule.direction, rule.destination,
+                (rule.scope || 'event') + '.' + rule.attribute].filter(Boolean).join(' · ')));
 
         inspectorBody.append(mkEl('h5', '', 'Service + Operation Rules (' + (mappings.serviceOperations || []).length + ')'));
         (mappings.serviceOperations || []).forEach(function (rule) {
@@ -8501,7 +8602,7 @@
 
     scrubber.addEventListener('input', function () {
         pausePlayback();
-        seekTo(Number(scrubber.value) || 0);
+        seekRecording(Number(scrubber.value) || 0);
     });
 
     // ------------------------------------------------------------------ X-Ray lifecycle entrypoints

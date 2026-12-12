@@ -2136,6 +2136,9 @@ extension EditorHostTests {
         await store.build(root: repo)?.value
         XCTAssertEqual(store.state.model?.anatomy?.organs[ledger]?.groupId, risk)
         try await apply(.init(kind: .rename, source: orders, name: "Orders"))
+        let formatPath = "services/orders/format/format.go"
+        let localText = "package format\n\n// Captured edit\nfunc Encode() {}\n"
+        try AtomicFile.write(localText, to: repo.appendingPathComponent(formatPath))
         await store.captureLocalSnapshot(root: repo)?.value
         let captured = try XCTUnwrap(store.state.currentSnapshotId)
         XCTAssertTrue(captured.hasPrefix("local:"))
@@ -2145,24 +2148,65 @@ extension EditorHostTests {
         let parent = "aaaa000000000001"
         let bundleParent = FileManager.default.temporaryDirectory.appendingPathComponent("mv-orders-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: bundleParent) }
-        let spans = [
-            OrganismHostFixture.makeSpan(traceId: trace, spanId: parent, name: "submit",
-                startNs: base, endNs: base + 80_000_000,
-                attributes: [OrganismHostFixture.strAttr("code.file.path", "services/orders/main.go"),
-                             OrganismHostFixture.strAttr("code.function.name", "submit")]),
-            OrganismHostFixture.makeSpan(traceId: trace, spanId: "aaaa000000000002", parentSpanId: parent, name: "Encode",
-                startNs: base + 10_000_000, endNs: base + 40_000_000,
-                attributes: [OrganismHostFixture.strAttr("code.file.path", "services/orders/format/format.go"),
-                             OrganismHostFixture.strAttr("code.function.name", "Encode")])
+        func importRun(_ name: String, key: String, annotated: Bool) async throws {
+            let attr = OrganismHostFixture.strAttr
+            var fields = [
+                attr("messaging.destination.name", "orders.created"), attr("markview.message.id", "publish-42"),
+                attr(key, "42"), OrganismHostFixture.intAttr("order.cents", 1500),
+                attr("document.body", "private-body-marker"), attr("http.request.header.authorization", "credential-marker")
+            ]
+            if annotated {
+                fields.append(attr("markview.payload.field." + key, "id"))
+                fields.append(attr("markview.payload.field.document.body", "body"))
+                fields.append(attr("markview.payload.field.absent", "price"))
+                fields.append(attr("markview.payload.field.note", "note"))
+                fields.append(attr("note", "test"))
+            }
+            let events: [[String: Any]] = [
+                ["name": "markview.message.send", "timeUnixNano": String(base + 45_000_000), "attributes": fields],
+                ["name": "markview.message.send", "timeUnixNano": String(base + 46_000_000),
+                 "attributes": [attr("messaging.destination.name", "audit"), attr("markview.message.id", "audit-1")]]
+            ]
+            let spans = [
+                OrganismHostFixture.makeSpan(traceId: trace, spanId: parent, name: "submit",
+                    startNs: base, endNs: base + 80_000_000,
+                    attributes: [attr("code.file.path", "services/orders/main.go"),
+                                 attr("code.function.name", "submit"), OrganismHostFixture.intAttr("code.line.number", 15)],
+                    events: events),
+                OrganismHostFixture.makeSpan(traceId: trace, spanId: "aaaa000000000002", parentSpanId: parent, name: "Encode",
+                    startNs: base + 10_000_000, endNs: base + 40_000_000,
+                    attributes: [attr("code.file.path", formatPath), attr("code.function.name", "Encode")]),
+                OrganismHostFixture.makeSpan(traceId: trace, spanId: "aaaa000000000003", parentSpanId: parent, name: "Opaque",
+                    startNs: base + 50_000_000, endNs: base + 54_000_000, statusCode: 2),
+                OrganismHostFixture.makeSpan(traceId: trace, spanId: "aaaa000000000004", parentSpanId: parent, name: "markview.wait",
+                    startNs: base + 54_000_000, endNs: base + 62_000_000,
+                    attributes: [attr("markview.wait.kind", "retry_backoff")]),
+                OrganismHostFixture.makeSpan(traceId: trace, spanId: "aaaa000000000005", parentSpanId: parent, name: "Opaque",
+                    startNs: base + 62_000_000, endNs: base + 76_000_000,
+                    attributes: [OrganismHostFixture.intAttr("markview.attempt", 2)],
+                    links: [["traceId": trace, "spanId": "aaaa000000000003",
+                             "attributes": [["key": "markview.retry", "value": ["boolValue": true]]]]])
+            ]
+            let bundle = try OrganismHostFixture.writeBundle(in: bundleParent, name: name, manifest: [
+                "schemaVersion": 1, "gitCommit": commit, "recordingId": name, "name": name,
+                "recordingStartUnixNano": String(base), "sourceMode": "local-edits", "sourceSnapshotId": captured
+            ], spans: ["resourceSpans": [["resource": ["attributes": [attr("service.name", "orders")]],
+                                          "scopeSpans": [["spans": spans]]]]])
+            await store.importTrace(bundleURL: bundle, root: repo)?.value
+            XCTAssertNil(store.state.error)
+            XCTAssertEqual(store.state.activeRecording?.spans.count, 5)
+        }
+        try await importRun("orders", key: "legacy.order_id", annotated: false)
+        XCTAssertEqual(store.state.activeRecording?.spans.first?.events.first?.bindings, [])
+        let mappings: [[String: String]] = [
+            ["snapshotId": captured, "service": "orders", "operation": "submit", "direction": "send",
+             "destination": "orders.created", "attribute": "legacy.order_id", "field": "id"],
+            ["snapshotId": captured, "service": "orders", "operation": "submit", "direction": "send",
+             "destination": "orders.created", "attribute": "note", "field": "memo"]
         ]
-        let bundle = try OrganismHostFixture.writeBundle(in: bundleParent, name: "orders", manifest: [
-            "schemaVersion": 1, "gitCommit": commit, "recordingId": "orders", "name": "Orders",
-            "recordingStartUnixNano": String(base), "sourceMode": "local-edits", "sourceSnapshotId": captured
-        ], spans: ["resourceSpans": [["resource": ["attributes": [OrganismHostFixture.strAttr("service.name", "orders")]],
-                                      "scopeSpans": [["spans": spans]]]]])
-        await store.importTrace(bundleURL: bundle, root: repo)?.value
-        XCTAssertNil(store.state.error)
-        XCTAssertEqual(store.state.activeRecording?.spans.count, 2)
+        // The modern run needs only its own producer annotation for id.
+        try await importRun("modern", key: "order.key", annotated: true)
+        try AtomicFile.write("package format\nfunc Encode() { /* newer */ }\n", to: repo.appendingPathComponent(formatPath))
         await store.build(root: repo)?.value
         try await apply(.init(kind: .move, source: orders, target: risk, members: [format]))
         let restored = CodeOrganismStore(host: host)
@@ -2172,21 +2216,104 @@ extension EditorHostTests {
         XCTAssertEqual(restored.state.model?.anatomy?.organs[ledger]?.groupId, orders)
         XCTAssertEqual(restored.state.model?.anatomy?.organs[format]?.groupId, orders)
         XCTAssertEqual(restored.state.model?.anatomy?.organGroups?.first { $0.id == orders }?.name, "orders")
+        func install(_ rules: [[String: String]]) throws {
+            let data = try JSONSerialization.data(withJSONObject: ["schemaVersion": 1, "payloadMappings": rules])
+            try AtomicFile.write(data, to: ProjectPaths.organismMappingsFile(repo))
+        }
+        try install(mappings)
         await restored.selectRecording(recordingId: "orders", root: repo)?.value
         XCTAssertEqual(restored.state.currentSnapshotId, captured)
         XCTAssertEqual(restored.state.model?.anatomy?.organs[ledger]?.groupId, risk)
         XCTAssertEqual(restored.state.model?.anatomy?.organs[format]?.groupId, orders)
         XCTAssertEqual(restored.state.model?.boundaries?.document.rules.count, 1)
-        let replay = try await page(restored.state, """
-            const child = Array.from(view.querySelectorAll('.organism-span-bar')).find(b => b.textContent.includes('Encode'));
-            must(child?.textContent.includes('Internal · Orders (Project-defined)'), 'Wrong timeline boundary');
-            child.click();
-            const map = view.querySelector('.organism-call-boundary');
-            must(!map.hidden && map.textContent === child.dataset.boundaryLabel, 'Wrong map boundary');
-            must(body.textContent.includes(map.textContent), 'Different selection boundary');
-            return 'ok';
+        let beforeOpens = bridge.messages.count
+        for run in ["orders", "modern"] {
+            if run == "modern" {
+                await restored.selectRecording(recordingId: run, root: repo)?.value
+            }
+            let replay = try await page(restored.state, """
+                const row = op => view.querySelector('[data-scenario-row][data-operation="' + op + '"]');
+                const current = () => body.querySelector('[data-scenario-selected]');
+                const field = key => body.querySelector('[data-payload-field="' + key + '"]');
+                const modern = st.activeRecording.recordingId === 'modern';
+                for (const theme of ['light','dark']) {
+                    document.documentElement.dataset.theme = theme;
+                    const child = Array.from(view.querySelectorAll('.organism-span-bar')).find(b => b.textContent.includes('Encode'));
+                    must(child?.textContent.includes('Internal · Orders (Project-defined)'), 'Wrong timeline boundary');
+                    child.click();
+                    const map = view.querySelector('.organism-call-boundary');
+                    must(!map.hidden && map.textContent === child.dataset.boundaryLabel, 'Wrong map boundary');
+                    must(body.textContent.includes(map.textContent), 'Different selection boundary');
+                    const selected = view.querySelector('[data-scenario-row][aria-current="true"]');
+                    must(selected.textContent.includes(map.textContent) && current().textContent.includes('10 ms → 40 ms'),
+                        'Wrong common timeline selection');
+                    Array.from(body.querySelectorAll('button')).find(b => b.textContent === 'Open Snapshot Source').click();
+                    row('Send').click();
+                    must(current().textContent.includes('45 ms') && current().textContent.includes('No confirmed receive') &&
+                        !row('Receive') && current().textContent.includes('orders.created'), 'Missing receive invented');
+                    must(field('id')?.dataset.capture === 'captured' && field('id').textContent.includes('42') &&
+                        field('id').textContent.includes(modern ? 'Producer annotation' : 'Project mapping'), 'Field binding');
+                    const metadata = body.querySelector('[data-recorded-metadata]').textContent;
+                    must(metadata.includes('order.cents') && metadata.includes('1500') && !field('order.cents') &&
+                        !json.includes('private-body-marker') && !json.includes('credential-marker'), 'Unbound data and privacy');
+                    if (modern) {
+                        must(field('body')?.dataset.capture === 'redacted' && field('price')?.dataset.capture === 'unavailable',
+                            'Missing and redacted values');
+                        must(field('memo')?.dataset.capture === 'conflict' && field('note')?.dataset.capture === 'conflict',
+                            'Both claims remain visible');
+                    }
+                    view.querySelector('[aria-label="Step to next event"]').click();
+                    must(current().textContent.includes('audit-1') && current().textContent.includes('46 ms'), 'Next event');
+                    view.querySelector('[aria-label="Step to previous event"]').click();
+                    must(field('id') && current().textContent.includes('45 ms'), 'Back to captured ID');
+                    view.querySelectorAll('[data-message-event]')[1].click();
+                    must(current().textContent.includes('46 ms') && current().textContent.includes('audit-1') &&
+                        current().textContent.includes('Unavailable · metadata only') && !field('id'), 'Metadata-only tick');
+                    view.querySelector('.organism-gap-bar').click();
+                    must(current().textContent.includes('Unobserved interval') && !body.querySelector('[data-explore-source]'),
+                        'Gap must not invent source');
+                    row('Error').click();
+                    must(current().textContent.includes('Observed · no unique source') &&
+                        current().textContent.includes('50 ms → 54 ms') && current().textContent.includes('0003'), 'Unmapped error');
+                    row('Wait').click();
+                    must(current().textContent.includes('54 ms → 62 ms') && current().textContent.includes('retry_backoff'), 'Wait');
+                    row('Retry').click();
+                    must(current().textContent.includes('62 ms → 76 ms') && current().textContent.includes('0003') &&
+                        current().textContent.includes('0005') && row('Retry').textContent.includes('Attempt 2'), 'Retry');
+                }
+                return 'ok';
+                """)
+            XCTAssertEqual(replay, "ok")
+        }
+        let opens = bridge.messages.dropFirst(beforeOpens).compactMap { $0["payload"] as? [String: Any] }
+            .filter { ($0["action"] as? String) == "organismOpenSource" }
+        XCTAssertEqual(opens.count, 4)
+        for request in opens {
+            XCTAssertEqual(request["snapshotId"] as? String, captured)
+            XCTAssertEqual(request["path"] as? String, formatPath)
+            XCTAssertEqual(request["line"] as? Int, 4)
+        }
+        let url = await restored.resolveSourceURL(snapshotId: captured, path: formatPath, root: repo)
+        XCTAssertEqual(try String(contentsOf: XCTUnwrap(url), encoding: .utf8), localText)
+        let modeChange = try await page(restored.state, """
+            view.querySelector('[data-scenario-row][data-operation="Send"]').click();
+            body.querySelector('[data-explore-source]').click();
+            return 'requested';
             """)
-        XCTAssertEqual(replay, "ok")
+        XCTAssertEqual(modeChange, "requested")
+        XCTAssertTrue(bridge.messages.dropFirst(beforeOpens).contains {
+            ($0["payload"] as? [String: Any])?["action"] as? String == "organismSelectRecording"
+        })
+        await restored.selectRecording(recordingId: nil, root: repo)?.value
+        let explored = try await page(restored.state, """
+            must(view.querySelector('.organism-scenario-title').textContent.includes('Explore from source'),
+                'Mode switch to source');
+            must(!view.querySelector('[data-message-event]') && !body.querySelector('[data-payload-field]') &&
+                !view.querySelector('.organism-scenario').textContent.includes('Observation gap'), 'Recorded evidence leaked');
+            view.querySelector('[data-scenario-control="close"]').click();
+            return 'source';
+            """)
+        XCTAssertEqual(explored, "source")
         // Even an explicit subsequent revision of this same snapshot's rules cannot
         // reclassify the imported occurrence. Leaving playback restores the newer edit.
         await store.selectSnapshot(snapshotId: captured, root: repo)?.value

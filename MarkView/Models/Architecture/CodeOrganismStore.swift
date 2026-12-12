@@ -903,21 +903,9 @@ final class CodeOrganismStore {
                 }
             }
 
-            // 4. Local-edits snapshot fallback: if file wasn't in captured overlay, materialize from base commit.
-            if let artifact, artifact.model.sourceKind == .localEdits,
-               OrganismSnapshotIdentity.isValidCommitHash(artifact.model.gitRevision) {
-                let cacheDir = Self.commitCacheDirectory(repoRoot: repoRoot, snapshotId: artifact.model.snapshotId)
-                if let materialized = await ChangeSource.materialize(
-                    path: trimmed,
-                    at: artifact.model.gitRevision,
-                    into: cacheDir,
-                    root: repoRoot
-                ) {
-                    return materialized
-                }
-            }
-
-            // 5. Direct commit:<sha> materialization (e.g. removed files inspected in a revision diff, DEC-020).
+            // A local snapshot stores the entire effective tree. A missing captured
+            // file cannot be reconstructed from its base revision.
+            // 4. Direct commit:<sha> materialization (e.g. removed files inspected in a revision diff, DEC-020).
             if resolvedSnapshotId.hasPrefix("commit:") {
                 let sha = String(resolvedSnapshotId.dropFirst("commit:".count))
                 if OrganismSnapshotIdentity.isValidCommitHash(sha) {

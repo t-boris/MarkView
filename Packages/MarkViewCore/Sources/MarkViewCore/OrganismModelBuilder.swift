@@ -521,6 +521,13 @@ public enum OrganismModelBuilder {
         return result
     }
 
+    static func capturedIdentity(in directory: URL, baseCommit: String) throws -> String {
+        let files = try readDirectoryFiles(directory: directory, maxBytes: nil)
+        return OrganismSnapshotIdentity.localEditsId(
+            baseCommit: baseCommit, contentDigest: OrganismSnapshotIdentity.computeCanonicalDigest(files: files)
+        )
+    }
+
     private static func readDirectoryFiles(directory: URL, maxBytes: Int?) throws -> [String: Data] {
         let canonicalRoot = ProjectPaths.canonical(directory)
         guard let enumerator = FileManager.default.enumerator(

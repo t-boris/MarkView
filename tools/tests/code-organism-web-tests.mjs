@@ -1727,6 +1727,55 @@ check(O.previewValue({ representation: '' }) === '""' && O.previewValue({ repres
     O.previewValue({ status: 'error' }) === 'Error' && O.previewValue({ redacted: true, representation: 'hidden' }) === 'Redacted' &&
     O.previewValue({ representation: 'a'.repeat(400) }).length < 220, 'Value previews preserve distinct unavailable, redacted, empty and error states');
 
+// Independently timed messages share the native event ID with the map, including
+// simultaneous messages at one port. Only explicit importer links join them.
+{
+    const timelineRun = structuredClone(recordingB);
+    const publish = timelineRun.spans[0].events[0];
+    publish.occurrenceId = 'publish';
+    publish.attributes = { bytes: 'NDI=', cents: '1500', id: '42', absent: '[REDACTED]', fake: 'secret', text: '', number: '0' };
+    const bound = (field, status = 'captured', valueType = 'string') =>
+        ({ field, scope: 'event', attribute: field, valueType, status, annotation: 'markview.payload.field.' + field });
+    publish.bindings = [bound('bytes', 'captured', 'bytes'), bound('absent', 'redacted'), bound('fake', 'conflict'),
+        bound('unknown', 'unavailable'), bound('text'), bound('number', 'captured', 'int64')];
+    const received = timelineRun.spans.find(s => s.spanKey === 't1:s5').events[0];
+    received.occurrenceId = 'consume';
+    received.bindings = [{ ...bound('id'), annotation: null, mappings: [{ snapshotId: timelineRun.snapshotId,
+        service: 'ledger', operation: 'LedgerCommit', direction: 'receive' }] }];
+    received.attributes = { id: '42' };
+    timelineRun.messageLinks[0].sendEventId = 'publish';
+    timelineRun.messageLinks[0].receiveEventId = 'consume';
+    const playback = O.recordedScenario({ ...scenarioModel, snapshotId: timelineRun.snapshotId }, timelineRun);
+    const publication = playback.byId.get('publish'), receipt = playback.byId.get('consume');
+    check(publication.offsetMs === 30 && receipt.offsetMs === 90 && receipt.parents.includes('publish') &&
+        playback.children.get('publish').includes('consume') && publication.delivery[0].causalKind === 'spanLink',
+        'Recorded event edges connect only the linked send and receipt at their exact offsets');
+    check(playback.rows.every((r, i) => !i || r.offsetMs >= playback.rows[i-1].offsetMs) &&
+        playback.rows.some(r => r.kind === 'Send' && r.outcome === 'No confirmed receive') &&
+        playback.rows.some(r => r.kind === 'Receive' && r.outcome.includes('unresolved')) &&
+        playback.byId.get('gap-1').gap.durationMs === 70 && playback.byId.get('t1:s6').precision === 'none',
+        'Unconfirmed sends, unlinked receipts, gaps and observed unmapped operations remain separate');
+    check(publication.after[0].representation === '0x34 0x32 · 2 bytes' &&
+        publication.after[0].evidence[0].includes('Producer annotation') && publication.metadata.some(f => f.label === 'event.cents') &&
+        receipt.before[0].representation === '42' && receipt.before[0].evidence[0].includes('Project mapping'),
+        'Wire bytes, attribute origin, mapping evidence and unbound metadata are independent at either end');
+    check(publication.after.slice(1).map(O.previewValue).join('|') === 'Redacted|Conflict · unavailable|Unavailable|""|0' &&
+        !publication.after[2].representation, 'A conflict, missing capture, suppressed attribute, empty string and zero stay distinct');
+    const early = O.evaluatePlayback(timelineRun, 60), arrived = O.evaluatePlayback(timelineRun, 90);
+    check(!early.messageEvents.find(event => event.id === 'consume').active &&
+        arrived.messageEvents.find(event => event.id === 'consume').active, 'A receipt marker cannot precede the recorded arrival');
+    const singleScope = (precision, ids) => O.evaluatePlayback({ durationMs: 200, spans: [{
+        ...timelineRun.spans[0], events: [], resolution: { status: 'mapped', precision, moduleId: 'm', ...ids }
+    }] }, 1);
+    check(Object.keys(singleScope('module', {}).targetHighlights).join() === 'module:m' &&
+        Object.keys(singleScope('file', { fileId: 'f' }).targetHighlights).join() === 'file:f' &&
+        Object.keys(singleScope('function', { fileId: 'f', functionId: 'fn' }).targetHighlights).join() === 'function:fn',
+        'Playback highlights exactly the mapped scope');
+    timelineRun.playbackTimestamps = [0, 1.000001, 1.000002, 10];
+    check(O.nextEventTime(O.evaluatePlayback(timelineRun, 0).eventTimestamps, 1.000001) === 1.000002,
+        'Next event uses the native transition list without rounding adjacent nanoseconds');
+}
+
 // Use the same syntax and site indexes as the shipping timeline. These tests
 // run without DOM or a native bridge and reject any attempt to contact a peer.
 function simulated(body, args = [], sites = {}, anatomy = {}, other = {}) {

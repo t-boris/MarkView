@@ -1810,10 +1810,15 @@ html[data-theme="light"] .organism-lane.is-run-b .organism-lane-label { color: #
 .organism-msg-tick {
     position: absolute;
     top: 1px;
+    z-index: 2;
     transform: translateX(-50%);
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 700;
-    pointer-events: none;
+    background: #18334a;
+    padding: 1px 3px;
+    border: 0;
+    border-radius: 4px;
+    cursor: pointer;
 }
 .organism-msg-tick.is-send { color: #59f2ff; }
 .organism-msg-tick.is-recv { color: #8df7a6; }
@@ -2651,6 +2656,14 @@ button.organism-evidence-action:is(:hover, :focus-visible) {
     border-color: var(--text-primary);
     font-weight: 700;
     text-decoration: underline;
+}
+.organism-scenario-detail [data-payload-field] .organism-section-count {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    max-width: 64%;
+}
+.organism-scenario-detail [data-capture="conflict"] {
+    border-inline-start: 3px solid var(--bad-text, #ce4761);
 }
 .organism-scenario-detail {
     display: grid;

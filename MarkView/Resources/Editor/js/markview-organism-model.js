@@ -1562,12 +1562,14 @@
      */
     function collectEventTimestamps(recording) {
         if (!recording) return [];
+        if (recording.playbackTimestamps?.length) return recording.playbackTimestamps[0] > 0 ?
+            [0, ...recording.playbackTimestamps] : recording.playbackTimestamps;
         /** @type {Set<number>} */
         const stamps = new Set();
         stamps.add(0);
         const add = function (v) {
             if (typeof v === 'number' && Number.isFinite(v) && v >= 0) {
-                stamps.add(Math.round(v * 1000) / 1000);
+                stamps.add(v);
             }
         };
         add(recording.durationMs);
@@ -1597,7 +1599,7 @@
         if (!timestamps || !timestamps.length) return currentMs || 0;
         const cur = Number(currentMs) || 0;
         for (let i = 0; i < timestamps.length; i++) {
-            if (timestamps[i] > cur + 0.0005) return timestamps[i];
+            if (timestamps[i] > cur + 1e-9) return timestamps[i];
         }
         return timestamps[timestamps.length - 1];
     }
@@ -1612,7 +1614,7 @@
         if (!timestamps || !timestamps.length) return 0;
         const cur = Number(currentMs) || 0;
         for (let i = timestamps.length - 1; i >= 0; i--) {
-            if (timestamps[i] < cur - 0.0005) return timestamps[i];
+            if (timestamps[i] < cur - 1e-9) return timestamps[i];
         }
         return timestamps[0];
     }
@@ -1627,8 +1629,8 @@
     function isIntervalActive(start, end, t) {
         const s = Number(start) || 0;
         const e = Math.max(s, Number(end) || 0);
-        if (e === s) return Math.abs(t - s) <= 0.001;
-        return t >= s - 0.0001 && t <= e + 0.0001;
+        if (e === s) return Math.abs(t - s) <= 1e-9;
+        return t >= s - 1e-9 && t < e - 1e-9;
     }
 
     /**
@@ -1722,9 +1724,9 @@
             (span.events || []).forEach(function (ev, evIdx) {
                 if (ev.kind === 'messageSend' || ev.kind === 'messageReceive') {
                     const offset = Number(ev.offsetMs) || 0;
-                    const eventActive = Math.abs(t - offset) <= 45 || (offset <= t && t <= (span.endOffsetMs || offset));
+                    const eventActive = offset <= t && t <= Math.max(offset + 45, span.endOffsetMs || offset);
                     messageEvents.push({
-                        id: span.spanKey + ':ev:' + evIdx,
+                        id: ev.occurrenceId || span.spanKey + ':event:' + evIdx,
                         spanKey: span.spanKey,
                         kind: ev.kind,
                         name: ev.name || ev.kind,
@@ -1732,7 +1734,7 @@
                         messageId: ev.messageId || null,
                         destination: ev.destination || null,
                         target: target,
-                        occurred: offset <= t + 0.0001,
+                        occurred: offset <= t,
                         active: eventActive
                     });
                 }
@@ -1784,12 +1786,6 @@
                 waitBucket.waitCount += 1;
                 waitBucket.wait = Math.min(1, waitBucket.wait + 0.85);
                 waitBucket.spanKeys.push(span.spanKey);
-                if (target.moduleId && target.targetId !== 'module:' + target.moduleId) {
-                    const modWait = ensureHighlight('module:' + target.moduleId, {
-                        moduleId: target.moduleId, fileId: null, functionId: null, precision: 'module'
-                    });
-                    modWait.wait = Math.max(modWait.wait, 0.45);
-                }
             } else {
                 activeMappedSpans.push(spanEntry);
                 const bucket = ensureHighlight(target.targetId, target);
@@ -1797,20 +1793,6 @@
                 bucket.excite = Math.min(1, bucket.excite + 0.9);
                 bucket.spanKeys.push(span.spanKey);
                 if (isRetry) bucket.retryCount += 1;
-
-                // Propagate subtle glow to enclosing file & organ so the whole hierarchy pulses organically.
-                if (target.fileId && target.targetId !== 'file:' + target.fileId) {
-                    const fileBucket = ensureHighlight('file:' + target.fileId, {
-                        moduleId: target.moduleId, fileId: target.fileId, functionId: null, precision: 'file'
-                    });
-                    fileBucket.excite = Math.max(fileBucket.excite, 0.55);
-                }
-                if (target.moduleId && target.targetId !== 'module:' + target.moduleId) {
-                    const modBucket = ensureHighlight('module:' + target.moduleId, {
-                        moduleId: target.moduleId, fileId: null, functionId: null, precision: 'module'
-                    });
-                    modBucket.excite = Math.max(modBucket.excite, 0.38);
-                }
             }
 
             // Parent -> child causal pulse between mapped cells/organs (REQ-005).
@@ -1871,8 +1853,8 @@
             const sendT = Number(link.sendOffsetMs) || 0;
             const recvT = Math.max(sendT, Number(link.receiveOffsetMs) || sendT);
             const active = recvT > sendT
-                ? (t >= sendT - 0.0001 && t <= recvT + 0.0001)
-                : (Math.abs(t - sendT) <= 35);
+                ? (t >= sendT && t < recvT)
+                : (Math.abs(t - sendT) <= 1e-9);
             const progress = recvT > sendT ? Math.max(0, Math.min(1, (t - sendT) / (recvT - sendT))) : 1;
 
             const pair = {

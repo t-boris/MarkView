@@ -13321,11 +13321,12 @@ window.MVPanels = {
   }
   function collectEventTimestamps(recording) {
     if (!recording) return [];
+    if (recording.playbackTimestamps?.length) return recording.playbackTimestamps[0] > 0 ? [0, ...recording.playbackTimestamps] : recording.playbackTimestamps;
     const stamps = /* @__PURE__ */ new Set();
     stamps.add(0);
     const add = function(v) {
       if (typeof v === "number" && Number.isFinite(v) && v >= 0) {
-        stamps.add(Math.round(v * 1e3) / 1e3);
+        stamps.add(v);
       }
     };
     add(recording.durationMs);
@@ -13352,7 +13353,7 @@ window.MVPanels = {
     if (!timestamps || !timestamps.length) return currentMs || 0;
     const cur = Number(currentMs) || 0;
     for (let i = 0; i < timestamps.length; i++) {
-      if (timestamps[i] > cur + 5e-4) return timestamps[i];
+      if (timestamps[i] > cur + 1e-9) return timestamps[i];
     }
     return timestamps[timestamps.length - 1];
   }
@@ -13360,15 +13361,15 @@ window.MVPanels = {
     if (!timestamps || !timestamps.length) return 0;
     const cur = Number(currentMs) || 0;
     for (let i = timestamps.length - 1; i >= 0; i--) {
-      if (timestamps[i] < cur - 5e-4) return timestamps[i];
+      if (timestamps[i] < cur - 1e-9) return timestamps[i];
     }
     return timestamps[0];
   }
   function isIntervalActive(start, end, t) {
     const s = Number(start) || 0;
     const e = Math.max(s, Number(end) || 0);
-    if (e === s) return Math.abs(t - s) <= 1e-3;
-    return t >= s - 1e-4 && t <= e + 1e-4;
+    if (e === s) return Math.abs(t - s) <= 1e-9;
+    return t >= s - 1e-9 && t < e - 1e-9;
   }
   function evaluatePlayback(recording, elapsedMs) {
     const durationMs = recording && typeof recording.durationMs === "number" ? Math.max(0, recording.durationMs) : 0;
@@ -13441,9 +13442,9 @@ window.MVPanels = {
       (span.events || []).forEach(function(ev, evIdx) {
         if (ev.kind === "messageSend" || ev.kind === "messageReceive") {
           const offset = Number(ev.offsetMs) || 0;
-          const eventActive = Math.abs(t - offset) <= 45 || offset <= t && t <= (span.endOffsetMs || offset);
+          const eventActive = offset <= t && t <= Math.max(offset + 45, span.endOffsetMs || offset);
           messageEvents.push({
-            id: span.spanKey + ":ev:" + evIdx,
+            id: ev.occurrenceId || span.spanKey + ":event:" + evIdx,
             spanKey: span.spanKey,
             kind: ev.kind,
             name: ev.name || ev.kind,
@@ -13451,7 +13452,7 @@ window.MVPanels = {
             messageId: ev.messageId || null,
             destination: ev.destination || null,
             target,
-            occurred: offset <= t + 1e-4,
+            occurred: offset <= t,
             active: eventActive
           });
         }
@@ -13496,15 +13497,6 @@ window.MVPanels = {
         waitBucket.waitCount += 1;
         waitBucket.wait = Math.min(1, waitBucket.wait + 0.85);
         waitBucket.spanKeys.push(span.spanKey);
-        if (target.moduleId && target.targetId !== "module:" + target.moduleId) {
-          const modWait = ensureHighlight("module:" + target.moduleId, {
-            moduleId: target.moduleId,
-            fileId: null,
-            functionId: null,
-            precision: "module"
-          });
-          modWait.wait = Math.max(modWait.wait, 0.45);
-        }
       } else {
         activeMappedSpans.push(spanEntry);
         const bucket = ensureHighlight(target.targetId, target);
@@ -13512,24 +13504,6 @@ window.MVPanels = {
         bucket.excite = Math.min(1, bucket.excite + 0.9);
         bucket.spanKeys.push(span.spanKey);
         if (isRetry) bucket.retryCount += 1;
-        if (target.fileId && target.targetId !== "file:" + target.fileId) {
-          const fileBucket = ensureHighlight("file:" + target.fileId, {
-            moduleId: target.moduleId,
-            fileId: target.fileId,
-            functionId: null,
-            precision: "file"
-          });
-          fileBucket.excite = Math.max(fileBucket.excite, 0.55);
-        }
-        if (target.moduleId && target.targetId !== "module:" + target.moduleId) {
-          const modBucket = ensureHighlight("module:" + target.moduleId, {
-            moduleId: target.moduleId,
-            fileId: null,
-            functionId: null,
-            precision: "module"
-          });
-          modBucket.excite = Math.max(modBucket.excite, 0.38);
-        }
       }
       if (span.parentSpanId && span.traceId) {
         const parentSpan = spanByTraceAndId.get(span.traceId + ":" + span.parentSpanId);
@@ -13583,7 +13557,7 @@ window.MVPanels = {
       const recvTarget = recvSpan ? targetBySpanKey.get(recvSpan.spanKey) : null;
       const sendT = Number(link.sendOffsetMs) || 0;
       const recvT = Math.max(sendT, Number(link.receiveOffsetMs) || sendT);
-      const active = recvT > sendT ? t >= sendT - 1e-4 && t <= recvT + 1e-4 : Math.abs(t - sendT) <= 35;
+      const active = recvT > sendT ? t >= sendT && t < recvT : Math.abs(t - sendT) <= 1e-9;
       const progress = recvT > sendT ? Math.max(0, Math.min(1, (t - sendT) / (recvT - sendT))) : 1;
       const pair = {
         id: link.id || "msg:" + link.sendSpanKey + "->" + link.receiveSpanKey,
@@ -17745,15 +17719,67 @@ window.MVPanels = {
     path.initial = start.source && path.rows.find((row) => key(row.source) === key(start.source) && !["Entry", "Cause"].includes(row.kind))?.id || path.rows.find((row) => row.kind !== "Cause")?.id;
     return path;
   }
+  function attributePreview(raw, type) {
+    if (raw === "[REDACTED]") return "Redacted";
+    if (raw == null) return "Unavailable";
+    if (type !== "bytes") return previewValue({ representation: raw });
+    const data = String(raw);
+    if (!/^(?:[A-Za-z0-9+/]*)(?:={0,2})$/.test(data) || data.length % 4) return "Invalid Base64";
+    const size = data.length / 4 * 3 - (data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0);
+    const bytes = Array.from(atob(data.slice(0, 32)), (c) => "0x" + c.charCodeAt(0).toString(16).padStart(2, "0"));
+    return bytes.join(" ") + (size > bytes.length ? "\u2026" : "") + " \xB7 " + size + " bytes";
+  }
+  function capturedMessage(span, event) {
+    const fields = [], metadata = [];
+    const bound = /* @__PURE__ */ new Set();
+    for (const binding of event.bindings || []) {
+      const { scope, field, attribute, status, valueType } = binding;
+      const attributes = scope === "span" ? span.attributes : event.attributes;
+      const raw = Object.hasOwn(attributes || {}, attribute) ? attributes[attribute] : null;
+      const captured = status === "captured" && raw != null && raw !== "[REDACTED]";
+      if (captured || status === "redacted") bound.add(scope + "." + attribute);
+      const evidence = [];
+      if (binding.annotation) evidence.push("Producer annotation \xB7 " + binding.annotation + " \u2192 " + field);
+      for (const rule of binding.mappings || []) {
+        evidence.push("Project mapping \xB7 " + [
+          rule.snapshotId,
+          rule.service,
+          rule.operation,
+          rule.direction,
+          rule.destination
+        ].filter(Boolean).join(" \xB7 ") + " \xB7 " + scope + "." + attribute + " \u2192 " + field);
+      }
+      fields.push({
+        expression: field,
+        type: valueType || "Unknown type",
+        destination: event.destination,
+        origin: (captured ? "Captured attribute \xB7 " : "Attribute \xB7 ") + scope + "." + attribute,
+        evidence,
+        status,
+        redacted: status === "redacted" || raw === "[REDACTED]",
+        representation: captured ? attributePreview(raw, valueType) : void 0
+      });
+    }
+    for (const [scope, source] of [["event", event], ["span", span]]) {
+      for (const [key2, value2] of Object.entries(source.attributes || {})) {
+        if (bound.has(scope + "." + key2) || scope === "event" && key2.startsWith("markview.payload.field.")) continue;
+        const type = source.attributeTypes?.[key2];
+        metadata.push({ label: scope + "." + key2, value: attributePreview(value2, type), type });
+      }
+    }
+    return { fields, metadata };
+  }
   function recordedScenario(model, recording, side = "single") {
     const roots = recording.spans.filter((s) => !s.parentSpanId);
     const path = graph("Recorded run", recording.name + (roots.length === 1 ? " \xB7 " + roots[0].name : ""), model);
     const spans = new Map(recording.spans.map((span) => [span.spanKey, span]));
+    const boundaries = O.recordedBoundaries(model, recording);
     const links = /* @__PURE__ */ new Map();
     for (const link of recording.messageLinks || []) {
-      if (spans.has(link.sendSpanKey) && spans.has(link.receiveSpanKey) && link.sendSpanKey !== link.receiveSpanKey) {
-        if (!links.has(link.receiveSpanKey)) links.set(link.receiveSpanKey, []);
-        links.get(link.receiveSpanKey).push(link.sendSpanKey);
+      if (!link.sendEventId || !link.receiveEventId) continue;
+      for (const id of [link.sendEventId, link.receiveEventId]) {
+        if (!links.has(id)) links.set(id, []);
+        links.get(id).push(link);
       }
     }
     const children = /* @__PURE__ */ new Map();
@@ -17770,38 +17796,78 @@ window.MVPanels = {
       if (lane !== "main") path.lanes.set(lane, "Child " + (siblings.indexOf(span.spanKey) + 1) + " \xB7 " + spans.get(parent).name);
       const target = O.spanTargetInfo(span);
       const source = target.mapped && target.filePath ? { filePath: target.filePath, line: target.line || 1 } : null;
-      const parents = [.../* @__PURE__ */ new Set([parent, span.retryOfSpanKey, ...links.get(span.spanKey) || []])].filter((id) => spans.has(id));
-      const kind = span.statusCode === "error" ? "Error" : span.isWaitingInterval ? "Wait" : "Span";
-      add(path, {
-        id: span.spanKey,
-        kind,
-        label: span.name,
+      const parents = [.../* @__PURE__ */ new Set([parent, span.retryOfSpanKey])].filter((id) => spans.has(id));
+      const kind = span.statusCode === "error" ? "Error" : span.isWaitingInterval ? "Wait" : span.isRetryAttempt ? "Retry" : "Span";
+      const context = {
         source,
-        from: span.serviceName,
         moduleId: target.moduleId,
         precision: target.precision,
         fnId: target.functionId,
         span,
         side,
-        mechanism: span.kind || "Span",
-        outcome: kind === "Error" ? span.statusMessage || "Recorded error" : kind === "Wait" ? span.waitKind || "Recorded wait" : "Span ended \xB7 " + (span.statusCode || "status unknown"),
-        observed: true
+        observed: true,
+        boundary: boundaries.get(span.spanKey)
+      };
+      add(path, {
+        ...context,
+        id: span.spanKey,
+        kind,
+        label: span.name,
+        from: span.serviceName,
+        offsetMs: span.startOffsetMs,
+        mechanism: span.isRetryAttempt ? "Linked retry" : kind,
+        outcome: kind === "Error" ? span.statusMessage || "Recorded error" : kind === "Wait" ? span.waitKind || "Recorded wait" : "Span ended \xB7 " + (span.statusCode || "status unknown")
       }, parents, { lane });
+      for (const [i, event] of (span.events || []).entries()) {
+        const send = event.kind === "messageSend";
+        if (!send && event.kind !== "messageReceive") continue;
+        const id = event.occurrenceId || span.spanKey + ":event:" + i;
+        const delivery = links.get(id) || [];
+        const causes = send ? [span.spanKey] : [span.spanKey, ...delivery.map((link) => link.sendEventId)];
+        const destination = event.destination || "Unknown destination";
+        const { fields, metadata } = capturedMessage(span, event);
+        add(path, {
+          ...context,
+          id,
+          kind: send ? "Send" : "Receive",
+          label: destination,
+          from: send ? span.serviceName : destination,
+          to: send ? destination : span.serviceName,
+          mechanism: event.name,
+          offsetMs: event.offsetMs,
+          event,
+          delivery,
+          metadata,
+          before: send ? [] : fields,
+          after: send ? fields : [],
+          outcome: delivery.length ? "Observed delivery \xB7 " + delivery.map((link) => link.causalKind).join(", ") : send ? "No confirmed receive" : "Observed receipt \xB7 source send unresolved"
+        }, causes, { lane, groups: [span.spanKey] });
+      }
     }
     for (const [i, gap] of (recording.observationGaps || []).entries()) {
       path.lanes.set("gaps", "Observation gaps");
       add(
         path,
-        { id: "gap-" + i, kind: "Gap", label: "Observation gap", outcome: gap.reason || "Uninstrumented interval", gap },
+        {
+          id: gap.id || "gap-" + i,
+          kind: "Gap",
+          label: "Observation gap",
+          offsetMs: gap.startOffsetMs,
+          origin: "Recording \xB7 coverage gap",
+          outcome: gap.parentSpanKey ? "No child span observed" : "No span observed",
+          gap
+        },
         [],
         { lane: "gaps" }
       );
     }
+    path.rows.sort((a, b) => a.offsetMs - b.offsetMs);
     path.initial = path.rows[0]?.id;
     return path;
   }
   function previewValue(item) {
     const raw = item.representation;
+    if (item.status === "conflict") return "Conflict \xB7 unavailable";
     if (item.redacted) return "Redacted";
     if (item.status === "error") return "Error" + (raw == null ? "" : " \xB7 " + String(raw).slice(0, 180));
     if (item.status === "empty") return "Empty result";
@@ -23060,7 +23126,9 @@ window.MVPanels = {
             pt.position.z
           );
           marker.scale.setScalar(isSend ? 0.72 : 0.62);
+          marker.userData = { hitKind: "span", id: ev.id, side: lane, item: ev };
           overlayGroup.add(marker);
+          overlayPickables.push(marker);
         });
       }
       function addErrorSpores(errors, lane) {
@@ -25095,12 +25163,12 @@ window.MVPanels = {
   const tlControls = mkEl("div", "organism-tl-controls");
   const resetPlayBtn = mkButton("\u23EE", function() {
     pausePlayback();
-    seekTo(0);
+    seekRecording(0);
   }, "arch-btn organism-icon-btn", "Reset playback to t = 0 ms");
   resetPlayBtn.setAttribute("aria-label", "Reset playback to start");
   const prevEventBtn = mkButton("\u23EA", function() {
     pausePlayback();
-    seekTo(M.prevEventTime(currentEventTimestamps(), playbackMs));
+    seekRecording(M.prevEventTime(currentEventTimestamps(), playbackMs));
   }, "arch-btn organism-icon-btn", "Step to previous recorded event");
   prevEventBtn.setAttribute("aria-label", "Step to previous event");
   const playPauseBtn = mkButton("Play", function() {
@@ -25109,7 +25177,7 @@ window.MVPanels = {
   }, "arch-btn organism-play-btn", "Play or pause execution replay");
   const nextEventBtn = mkButton("\u23ED", function() {
     pausePlayback();
-    seekTo(M.nextEventTime(currentEventTimestamps(), playbackMs));
+    seekRecording(M.nextEventTime(currentEventTimestamps(), playbackMs));
   }, "arch-btn organism-icon-btn", "Step to next recorded event");
   nextEventBtn.setAttribute("aria-label", "Step to next event");
   const speedSelect = (
@@ -25851,6 +25919,10 @@ window.MVPanels = {
         }
       },
       onSelect: function(hit) {
+        if (hit?.kind === "span" && hit.item?.kind?.startsWith("message") && hit.item.offsetMs != null) {
+          chooseRecordedEvent(hit.id, hit.side);
+          return;
+        }
         if (hit && hit.kind === "organ") {
           selectOrgan(hit.id);
           return;
@@ -26663,6 +26735,10 @@ window.MVPanels = {
     const st = currentState();
     const rec = st?.comparison ? selection?.side === "B" ? st.comparison.recordingB : st.comparison.recordingA : st?.activeRecording;
     if (!rec && !scenarioRequest) {
+      if (scenarioRecord && ["span", "error", "scenarioStep"].includes(selection?.kind)) {
+        selection = null;
+        sceneApi?.setSelection(null);
+      }
       if (scenario) resetScenario();
       return;
     }
@@ -26675,8 +26751,13 @@ window.MVPanels = {
     collapsedCalls.clear();
     if (rec) {
       const side = st?.comparison ? rec === st.comparison.recordingA ? "A" : "B" : "single";
-      scenario = M.recordedScenario(visibleModel, rec, side);
+      scenario = M.recordedScenario(st.model, rec, side);
       scenarioStep = scenario.byId.has(selection?.id) ? selection.id : scenario.initial;
+      if (["span", "error", "scenarioStep"].includes(selection?.kind)) {
+        const row = scenario.byId.get(scenarioStep);
+        selection = row ? stepHit(row) : null;
+        sceneApi?.setSelection(selection);
+      }
     } else {
       const { start, example, snapshot } = scenarioRequest;
       const isNewSnapshot = visibleModel.snapshotId !== snapshot || previousModel && previousModel !== visibleModel;
@@ -26886,7 +26967,15 @@ window.MVPanels = {
         columns.set(row.lane, column);
         sheet.append(column);
       }
-      const button = mkButton(row.kind + " \xB7 " + row.label, () => chooseScenarioRow(row.id), "arch-btn organism-scenario-row");
+      const title2 = scenarioRecord ? [
+        recordedTime(row.offsetMs),
+        row.kind,
+        row.label,
+        row.span?.attemptNumber && "Attempt " + row.span.attemptNumber,
+        row.boundary,
+        row.event && row.outcome
+      ].filter(Boolean).join(" \xB7 ") : row.kind + " \xB7 " + row.label;
+      const button = mkButton(title2, () => chooseScenarioRow(row.id), "arch-btn organism-scenario-row");
       button.dataset.scenarioRow = row.id;
       button.dataset.operation = row.kind;
       button.setAttribute("aria-current", String(row.id === scenarioStep));
@@ -26906,6 +26995,7 @@ window.MVPanels = {
   }
   function stepHit(row) {
     if (row.span) return { kind: "span", id: row.id, item: row.span, side: row.side };
+    if (row.gap) return { kind: "scenarioStep", id: row.id, item: row };
     const entry = row.entryId && participation().byId.get(row.entryId);
     if (entry) return { kind: "systemSite", id: entry.id, item: entry, organId: entry.points[0]?.home?.id };
     const cut = cutawayId && findOrgan(cutawayId);
@@ -26926,14 +27016,16 @@ window.MVPanels = {
     updateScenarioControls();
     if (row.span || row.gap) {
       pausePlayback();
-      seekTo(row.span?.startOffsetMs ?? row.gap.startOffsetMs);
+      seekTo(row.offsetMs);
     }
     const hit = stepHit(row);
     if (hit.kind === "systemSite") overlays.add(hit.item.layer);
     const moduleId = hit.item?.moduleId || hit.item?.points?.[0]?.moduleId || row.span && M.spanTargetInfo(row.span).moduleId;
     if (cutawayId && moduleId && organOfModule(moduleId)?.id !== cutawayId) dismissCutaway();
     selectAndInspect(hit, { focusCamera: true, fromScenario: true });
-    if (moduleId && !cutawayId && (hit.kind === "systemSite" || hit.kind === "span")) sceneApi?.focusModule(moduleId);
+    if (row.span && !cutawayId && row.span.resolution?.fileId && visibleIdx.filesById.has(row.span.resolution.fileId)) {
+      sceneApi?.focusFile(row.span.resolution.fileId);
+    } else if (moduleId && !cutawayId && (hit.kind === "systemSite" || hit.kind === "span")) sceneApi?.focusModule(moduleId);
     inspectorBody.scrollTop = 0;
     for (const button of scenarioPane.querySelectorAll('[data-scenario-row][aria-current="true"]')) {
       button.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -26962,11 +27054,55 @@ window.MVPanels = {
       updateScenarioControls();
     }
   }
+  function recordedTime(ms) {
+    return Number.isFinite(ms) ? Number(ms.toFixed(6)) + " ms" : "Unknown time";
+  }
+  function chooseRecordedEvent(id, side) {
+    if (currentState()?.comparison && side && side !== selection?.side) {
+      selection = { kind: "span", id, side };
+      syncScenario(true);
+    }
+    const row = scenario?.byId.get(id);
+    if (!row) return;
+    if (row.groups.some((group) => collapsedCalls.delete(group))) renderScenario();
+    chooseScenarioRow(id);
+  }
+  function recordedFacts(card, row) {
+    if (row.gap) {
+      card.append(factRow("Unobserved interval", recordedTime(row.offsetMs) + " \u2192 " + recordedTime(row.gap.endOffsetMs)));
+      if (row.gap.parentSpanKey) card.append(factRow("Within span", row.gap.parentSpanKey));
+      return;
+    }
+    const span = row.span;
+    card.append(
+      factRow("Elapsed", row.event ? recordedTime(row.offsetMs) : recordedTime(row.offsetMs) + " \u2192 " + recordedTime(span.endOffsetMs)),
+      factRow("Span", span.spanKey),
+      factRow("Span status", span.statusCode || "Unknown"),
+      factRow("Source precision", row.precision === "none" ? "Observed \xB7 no unique source" : row.precision)
+    );
+    if (span.attemptNumber) card.append(factRow("Attempt", String(span.attemptNumber)));
+    if (span.retryOfSpanKey) card.append(factRow("Retry of", span.retryOfSpanKey));
+    if (span.parentSpanId) card.append(factRow("Parent", span.traceId + ":" + span.parentSpanId));
+    if (!row.event) return;
+    card.append(factRow("Operation", span.name), factRow("Message ID", row.event.messageId || "Unavailable"));
+    for (const link of row.delivery) {
+      card.append(factRow(
+        "Delivery \xB7 " + link.causalKind,
+        recordedTime(link.sendOffsetMs) + " \u2192 " + recordedTime(link.receiveOffsetMs)
+      ));
+    }
+    if (!row.before.length && !row.after.length) card.append(factRow("Payload", "Unavailable \xB7 metadata only"));
+    const meta = mkSection("Metadata", row.metadata.length, false);
+    meta.details.dataset.recordedMetadata = "";
+    for (const item of row.metadata) meta.body.append(factRow(item.label, item.value + (item.type ? " \xB7 " + item.type : "")));
+    card.append(meta.details);
+  }
   function renderScenarioStep(row) {
     const card = mkEl("section", "organism-scenario-detail");
     card.dataset.scenarioSelected = row.id;
     card.append(mkEl("h4", "", row.kind + " \xB7 " + row.label), factRow("Evidence", row.origin));
-    card.append(
+    if (row.span || row.gap) recordedFacts(card, row);
+    if (!row.gap) card.append(
       factRow("Participants", (row.from || "Unknown origin") + (row.to ? " \u2192 " + row.to : "")),
       factRow("Mechanism", row.mechanism || row.kind)
     );
@@ -26983,18 +27119,24 @@ window.MVPanels = {
       ));
       card.append(memory);
     }
-    if (row.gap) card.append(factRow("Observed interval", M.formatMs(row.gap.startOffsetMs) + " \u2192 " + M.formatMs(row.gap.endOffsetMs)));
     if (row.source) card.append(factButton(M.fact(
       "Open source",
       row.source,
       row.precision || "line",
       row.observed ? "Observation" : "Source code"
     ), scenario.snapshot));
-    else card.append(factRow("Source precision", row.precision || "No unique source address"));
-    for (const [label, values] of [["Before", row.before], ["After", row.after]]) {
+    else if (!row.span && !row.gap) card.append(factRow("Source precision", row.precision || "No unique source address"));
+    const stages = row.gap || row.span && !row.event ? [] : [["Before", row.before], ["After", row.after]];
+    for (const [label, values] of stages) {
       const detail = mkSection(label, values?.length || "Unavailable", true);
       for (const item of values || []) {
-        const field = mkSection(item.expression || item.type || "Value", M.previewValue(item), false);
+        const field = mkSection(item.expression || item.type || "Value", M.previewValue(item), !!row.event);
+        if (row.event) {
+          field.details.dataset.payloadField = item.expression;
+          field.details.dataset.capture = item.status;
+          field.body.append(factRow("Capture", item.status));
+          for (const reason of item.evidence) field.body.append(factRow("Binding", reason));
+        }
         if (item.type) field.body.append(factRow("Type", item.type));
         if (item.destination) field.body.append(factRow("Destination", item.destination));
         field.body.append(factRow("Origin", item.origin));
@@ -27037,6 +27179,8 @@ window.MVPanels = {
     if (!cmp && !rec) {
       pausePlayback();
       timelineWrap.hidden = true;
+      tlTracks.replaceChildren();
+      tlSummaryBadges.replaceChildren();
       evaluatedPlayback = null;
       evaluatedComparison = null;
       renderedTimelineKey = "";
@@ -27118,15 +27262,18 @@ window.MVPanels = {
           renderInspector();
         });
         track.append(bar);
-        (span.events || []).forEach(function(ev) {
+        (span.events || []).forEach(function(ev, i) {
           if (ev.kind !== "messageSend" && ev.kind !== "messageReceive") return;
-          const tick = mkEl(
-            "span",
-            "organism-msg-tick " + (ev.kind === "messageSend" ? "is-send" : "is-recv"),
-            ev.kind === "messageSend" ? "\u2197" : "\u2198"
+          const id = ev.occurrenceId || span.spanKey + ":event:" + i;
+          const tick = mkButton(
+            ev.kind === "messageSend" ? "\u2197" : "\u2198",
+            () => chooseRecordedEvent(id, laneKind),
+            "organism-msg-tick " + (ev.kind === "messageSend" ? "is-send" : "is-recv")
           );
+          tick.dataset.messageEvent = id;
           tick.style.left = Math.max(0, Math.min(99.5, (ev.offsetMs || 0) / spanDenom * 100)) + "%";
           tick.title = (ev.kind === "messageSend" ? "Message Send" : "Message Receive") + (ev.destination ? " (" + ev.destination + ")" : "") + " @ " + M.formatMs(ev.offsetMs);
+          tick.setAttribute("aria-label", tick.title);
           track.append(tick);
         });
       });
@@ -27220,8 +27367,8 @@ window.MVPanels = {
       const gaps = rec.observationGaps || [];
       if (gaps.length) {
         const gapTrack = createLane("Unobserved Gaps", "is-gap-lane");
-        gaps.forEach(function(gap) {
-          const gEl = mkEl("div", "organism-gap-bar", gap.reason || "Unobserved gap");
+        gaps.forEach(function(gap, i) {
+          const gEl = mkButton("Observation gap", () => chooseScenarioRow(gap.id || "gap-" + i), "organism-gap-bar");
           placeBar(gEl, gap.startOffsetMs || 0, gap.endOffsetMs || 0);
           gEl.title = "Unobserved gap: " + M.formatMs(gap.startOffsetMs) + " \u2192 " + M.formatMs(gap.endOffsetMs) + (gap.reason ? " (" + gap.reason + ")" : "");
           gapTrack.append(gEl);
@@ -27296,7 +27443,7 @@ window.MVPanels = {
       bar.classList.toggle("is-active", active2);
       if (active2 && bar.dataset.parentSpan && bar.dataset.boundaryLabel) activeBoundaries.add(bar.dataset.boundaryLabel);
     }
-    if (isPlaying || !["span", "error"].includes(selection?.kind)) {
+    if (!["span", "error"].includes(selection?.kind) || isPlaying && cmp) {
       const calls = Array.from(activeBoundaries);
       const title = calls.slice(0, 2).join("  /  ") + (calls.length > 2 ? " +" + (calls.length - 2) : "");
       callBoundary.hidden = !title;
@@ -27308,6 +27455,19 @@ window.MVPanels = {
   }
   function seekTo(ms) {
     applyTimelineInstant(ms);
+  }
+  function seekRecording(ms) {
+    seekTo(ms);
+    if (!scenarioRecord || currentState()?.comparison) return;
+    if (!isPlaying) pauseScenario();
+    const row = scenario.rows.findLast((r) => r.offsetMs <= playbackMs && (r.event || (r.span || r.gap).endOffsetMs >= playbackMs));
+    if (!row || row.id === scenarioStep && selection?.id === row.id) return;
+    for (const group of row.groups) {
+      if (collapsedCalls.delete(group)) renderScenario();
+    }
+    scenarioStep = row.id;
+    updateScenarioControls();
+    selectAndInspect(stepHit(row), { focusCamera: false, fromScenario: true });
   }
   function startPlayback() {
     if (isPlaying || !evaluatedPlayback && !evaluatedComparison) return;
@@ -27322,11 +27482,11 @@ window.MVPanels = {
       playLastTickMs = now;
       const next = playbackMs + dt * playbackSpeed;
       if (next >= playbackDurationMs) {
-        applyTimelineInstant(playbackDurationMs);
+        seekRecording(playbackDurationMs);
         pausePlayback();
         return;
       }
-      applyTimelineInstant(next);
+      seekRecording(next);
       playRafId = requestAnimationFrame(step);
     };
     playRafId = requestAnimationFrame(step);
@@ -29926,6 +30086,8 @@ window.MVPanels = {
       renderVesselInspector(selection.item, selection.kind, snapId);
     } else if (selection.kind === "span" || selection.kind === "error") {
       renderSpanInspector(selection.item, selection.side, snapId);
+    } else if (selection.kind === "scenarioStep" && activeRow?.gap) {
+      return;
     } else if (selection.kind === "divergence") {
       renderDivergenceInspector(selection.item, snapId);
     } else {
@@ -31711,8 +31873,12 @@ window.MVPanels = {
     const evs = span.events || [];
     if (evs.length) {
       inspectorBody.append(mkEl("h5", "", "Recorded Events (" + evs.length + ")"));
-      evs.forEach(function(ev) {
-        const line = mkEl("div", "organism-event-row");
+      evs.forEach(function(ev, i) {
+        const line = ev.kind === "messageSend" || ev.kind === "messageReceive" ? mkButton(
+          "",
+          () => chooseRecordedEvent(ev.occurrenceId || span.spanKey + ":event:" + i, side),
+          "arch-btn organism-event-row"
+        ) : mkEl("div", "organism-event-row");
         const icon = ev.kind === "messageSend" ? "\u2197 Send" : ev.kind === "messageReceive" ? "\u2198 Receive" : ev.kind;
         line.textContent = icon + " \xB7 " + (ev.name || "") + (ev.destination ? " [" + ev.destination + "]" : "") + " @ " + M.formatMs(ev.offsetMs);
         inspectorBody.append(line);
@@ -31756,6 +31922,22 @@ window.MVPanels = {
       "p",
       "arch-muted organism-mapping-note",
       "Resolution order on import: (1) service + operation rule, (2) OTLP code attributes, (3) service-only rule to one module. Imported recordings keep their import-time mappings unchanged."
+    ));
+    const payloadRules = mappings.payloadMappings || [];
+    inspectorBody.append(
+      mkEl("h5", "", "Message fields (" + payloadRules.length + ")"),
+      mkEl("p", "arch-muted organism-mapping-note", "Edit payloadMappings in .dde/organism/trace-mappings.json and reopen the recording. Source mappings stay fixed.")
+    );
+    for (const rule of payloadRules) inspectorBody.append(factRow(
+      rule.field,
+      [
+        rule.snapshotId,
+        rule.service,
+        rule.operation,
+        rule.direction,
+        rule.destination,
+        (rule.scope || "event") + "." + rule.attribute
+      ].filter(Boolean).join(" \xB7 ")
     ));
     inspectorBody.append(mkEl("h5", "", "Service + Operation Rules (" + (mappings.serviceOperations || []).length + ")"));
     (mappings.serviceOperations || []).forEach(function(rule) {
@@ -32482,7 +32664,7 @@ window.MVPanels = {
   });
   scrubber.addEventListener("input", function() {
     pausePlayback();
-    seekTo(Number(scrubber.value) || 0);
+    seekRecording(Number(scrubber.value) || 0);
   });
   function beginSnapshot() {
   }
