@@ -44,6 +44,7 @@ public struct OrganismSystemSites: Codable, Equatable, Sendable {
 
     public var checks: [Check]?
     public var behavior: OrganismBehavior?
+    public var scenario: OrganismScenarioSource?
     private var sourceDigests: [String: String]?
     public private(set) var processes: [ProcessGraph]?
 
@@ -112,6 +113,7 @@ public struct OrganismSystemSites: Codable, Equatable, Sendable {
             result.ports[i].contractSource = declaration.source
             result.ports[i].request = type
         }
+        result.scenario = OrganismScenarioSource.scan(documents, ports: result.ports, calls: calls)
         return result
     }
 

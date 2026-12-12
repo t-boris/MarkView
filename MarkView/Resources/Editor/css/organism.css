@@ -2601,3 +2601,61 @@ button.organism-evidence-action:is(:hover, :focus-visible) {
 }
 .organism-flow-lane[data-guard-origin="recorded"] { padding: 6px; }
 .organism-flow-lane[data-guard-origin="code"] { border-inline-start-style: dashed; }
+
+.organism-scenario {
+    flex: 0 0 auto;
+    border-top: 1px solid var(--border-color);
+    background: var(--bg-secondary);
+    padding: 6px 10px;
+}
+.organism-scenario-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+.organism-scenario-title {
+    flex: 1 1 240px;
+    min-width: 0;
+    display: grid;
+    overflow-wrap: anywhere;
+}
+.organism-scenario-hint {
+    margin-block: 4px;
+    color: var(--text-secondary);
+}
+.organism-scenario-lanes {
+    display: flex;
+    gap: 8px;
+    overflow: auto;
+    max-height: min(120px, 21vh);
+}
+.organism-scenario-lane {
+    flex: 0 0 clamp(145px, 24%, 260px);
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding-inline-start: 6px;
+    border-inline-start: 2px solid var(--border-color);
+}
+.organism-scenario-lane > strong,
+.organism-scenario .organism-scenario-row {
+    overflow-wrap: anywhere;
+    white-space: normal;
+    text-align: start;
+    min-height: 22px;
+    height: auto;
+}
+.organism-scenario .organism-scenario-row[aria-current="true"] {
+    border-color: var(--text-primary);
+    font-weight: 700;
+    text-decoration: underline;
+}
+.organism-scenario-detail {
+    display: grid;
+    gap: 5px;
+    padding: 8px;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+}

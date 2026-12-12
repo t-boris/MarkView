@@ -32,10 +32,30 @@ final class OrganismSystemsTests: XCTestCase {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../../Tests/Fixtures/OrganismExecution").standardizedFileURL
         files.removeAll()
-        for path in try FileManager.default.subpathsOfDirectory(atPath: root.path) where path.hasSuffix(".ts") {
+        for path in try FileManager.default.subpathsOfDirectory(atPath: root.path) where path.hasSuffix(".ts") || path.hasSuffix(".go") {
             files[path] = try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
         }
         return try build().model
+    }
+
+    func testScenarioSourcePreservesBranchRangesAndConservativeDispatchCandidates() throws {
+        let model = try execution()
+        let source = try XCTUnwrap(model.anatomy?.sites?.scenario)
+        let price = try XCTUnwrap(model.functions.first { $0.name == "price" })
+        let decisions = try XCTUnwrap(source.bodies[price.id])
+        XCTAssertEqual(decisions.filter { $0.kind == "Decision" }.map(\.source.line), [10, 13, 16])
+        XCTAssertEqual(decisions.filter { $0.kind == "End" }.map(\.source.line), [12, 15, 18])
+        XCTAssertEqual(decisions.filter { $0.kind == "Decision" }.first?.expression, "(!validatePayload(input))")
+        let check = try XCTUnwrap(model.functions.first { $0.name == "check" })
+        XCTAssertEqual(source.bodies[check.id]?.first { $0.kind == "Else" }?.source.line, 6)
+
+        let dispatch = try XCTUnwrap(model.functions.first { $0.name == "Run" })
+        let call = try XCTUnwrap(source.bodies[dispatch.id]?.first { $0.dynamic == true })
+        XCTAssertEqual(call.expression, "worker.Apply()")
+        XCTAssertNil(call.target)
+        let types = model.functions.filter { call.candidates?.contains($0.id) == true }.compactMap(\.enclosingType)
+        XCTAssertEqual(Set(types), ["Local", "Remote"])
+        XCTAssertEqual(call.source.line, 25)
     }
 
     func testExchangeGuardsBelongToOneHandlerAndNameBothSuccessors() throws {

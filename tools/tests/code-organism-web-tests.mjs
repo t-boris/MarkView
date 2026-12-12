@@ -32,6 +32,11 @@ vm.runInThisContext(
     { filename: 'markview-organism-atlas.js' }
 );
 
+vm.runInThisContext(
+    readFileSync(new URL('MarkView/Resources/Editor/js/markview-organism-scenario.js', root), 'utf8'),
+    { filename: 'markview-organism-scenario.js' }
+);
+
 const O = windowObj.MVOrganism;
 assert.ok(O, 'window.MVOrganism must be exported');
 
@@ -1653,5 +1658,68 @@ const staticOnly = structuredClone(ingress);
 delete staticOnly.anatomy.sites.checks;
 check(!O.systemIndex(staticOnly).rows.some(e => e.layer === 'protection'),
     'Earlier snapshots with generic module hints cannot acquire a guard marker');
+
+const scenarioFile = { id: 'file:scenario', filePath: 'scenario.ts', moduleId: 'mod:scenario' };
+const spot = line => ({ filePath: scenarioFile.filePath, line });
+const scenarioFn = { id: 'fn:entry', fileId: scenarioFile.id, name: 'entry', sourceLocation: { ...spot(1), endLine: 9 } };
+const workerFn = { id: 'fn:worker', fileId: scenarioFile.id, name: 'worker', sourceLocation: { ...spot(11), endLine: 13 } };
+const scenarioModule = { id: scenarioFile.moduleId, name: 'Service' };
+const scenarioIndex = {
+    byId: new Map(), signatures: new Map(), homes: new Map(), bySite: new Map(), paths: new Map(), rows: [],
+    exchange: { inputs: new Map(), callers: new Map() }
+};
+const scenarioIdx = {
+    modulesById: new Map([[scenarioModule.id, scenarioModule]]),
+    functionsById: new Map([[scenarioFn.id, scenarioFn], [workerFn.id, workerFn]]),
+    functionsByFile: new Map([[scenarioFile.id, [scenarioFn, workerFn]]])
+};
+const scenarioModel = { snapshotId: 'commit:example', gitRevision: 'example', files: [scenarioFile], anatomy: { sites: { scenario: {
+    bodies: {
+        [scenarioFn.id]: [
+            { kind: 'Decision', source: spot(2), expression: 'ready' },
+            { kind: 'Operation', source: spot(3), expression: 'worker()', target: workerFn.id },
+            { kind: 'Operation', source: spot(4), expression: 'worker()', target: workerFn.id },
+            { kind: 'Else', source: spot(5) },
+            { kind: 'Return', source: spot(6), expression: '0', supportedExpression: true },
+            { kind: 'End', source: spot(7) },
+            { kind: 'Return', source: spot(8), expression: 'receiver.work()', candidates: [workerFn.id], dynamic: true }
+        ],
+        [workerFn.id]: [{ kind: 'Return', source: spot(12), expression: 'true', supportedExpression: true }]
+    }
+} } } };
+const explored = O.sourceScenario(scenarioModel, scenarioIdx, scenarioIndex,
+    { fnId: scenarioFn.id, label: scenarioFn.name, source: spot(2) });
+const decisionStep = explored.byId.get(explored.initial);
+const alternatives = explored.children.get(decisionStep.id).map(id => explored.byId.get(id));
+check(decisionStep.kind === 'Decision' && alternatives.length === 2 && alternatives.every(row => row.kind === 'Alternative') &&
+    alternatives[0].lane !== alternatives[1].lane, 'Both conditional alternatives share the exact decision and have separate lanes');
+const scenarioVisits = explored.rows.filter(row => row.kind === 'Entry' && row.fnId === workerFn.id);
+check(scenarioVisits.length === 3 && new Set(scenarioVisits.map(row => row.id)).size === 3, 'Two calls and an eligible candidate have distinct occurrences');
+const dispatchStep = explored.rows.find(row => row.kind === 'Dispatch');
+check(explored.children.get(dispatchStep.id).map(id => explored.byId.get(id).kind).join() === 'Call,Gap',
+    'Candidate dispatch preserves the unresolved remainder');
+check(explored.rows.every(row => !row.span && !row.observed && [row.before, row.after].flat().every(v => v?.representation === undefined)),
+    'Source occurrences have expressions without runtime values or spans');
+check(!explored.rows.some(row => row.source.line === 8 && row.parents.includes(
+    explored.rows.find(candidate => candidate.source.line === 6).id)), 'Early return cannot cause the later call');
+const coarseEntry = { id: 'trigger:scenario', label: 'Local input', points: [{ source: spot(1) }],
+    boundary: { direction: 'inbound', participant: scenarioFn } };
+scenarioIndex.byModule = new Map([[scenarioModule.id, [{ entry: coarseEntry, point: coarseEntry.points[0] }]]]);
+const coarse = O.sourceScenario(scenarioModel, scenarioIdx, scenarioIndex,
+    { label: scenarioModule.name, moduleId: scenarioModule.id, precision: 'module' });
+check(coarse.byId.get(coarse.initial).precision === 'module' &&
+    coarse.rows.some(row => row.kind === 'Entry site' && row.entryId === coarseEntry.id) &&
+    coarse.rows.some(row => row.kind === 'Decision'), 'Module precision keeps a known entry and its supported control path');
+const observed = O.recordedScenario(scenarioModel, { name: 'Example', spans: [
+    { spanKey: 't:p', traceId: 't', spanId: 'p', name: 'parent' },
+    { spanKey: 't:a', traceId: 't', spanId: 'a', parentSpanId: 'p', name: 'worker' },
+    { spanKey: 't:b', traceId: 't', spanId: 'b', parentSpanId: 'p', name: 'worker', retryOfSpanKey: 't:a', statusCode: 'error' }
+] });
+check(observed.byId.get('t:b').parents.join(',') === 't:p,t:a' && observed.byId.get('t:b').kind === 'Error' &&
+    observed.byId.get('t:a').lane !== observed.byId.get('t:b').lane, 'Recorded relationships and sibling lane identities remain explicit');
+check(O.previewValue({ representation: '' }) === '""' && O.previewValue({ representation: 0 }) === '0' &&
+    O.previewValue({ status: 'empty' }) === 'Empty result' && O.previewValue({}) === 'Unavailable' &&
+    O.previewValue({ status: 'error' }) === 'Error' && O.previewValue({ redacted: true, representation: 'hidden' }) === 'Redacted' &&
+    O.previewValue({ representation: 'a'.repeat(400) }).length < 220, 'Value previews preserve distinct unavailable, redacted, empty and error states');
 
 console.log(checks + ' code-organism web checks passed (100k LOC LOD: ' + lodMs.toFixed(2) + ' ms)');

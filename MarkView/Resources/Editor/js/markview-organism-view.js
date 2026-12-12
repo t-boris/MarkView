@@ -648,7 +648,11 @@
 
     workspace.append(stageWrap, resizer, inspector);
 
-    // 5. Bottom OTLP Playback & Comparison Timeline Bar (preserved 100%)
+    const scenarioPane = mkEl('section', 'organism-scenario');
+    scenarioPane.hidden = true;
+    scenarioPane.setAttribute('aria-label', 'Causal scenario timeline');
+
+    // 5. Elapsed time is available for recordings and comparison.
     const timelineWrap = mkEl('section', 'organism-timeline');
     timelineWrap.setAttribute('aria-label', 'Execution playback and comparison timeline');
     timelineWrap.hidden = true;
@@ -718,7 +722,7 @@
 
     timelineWrap.append(tlControls, tlTracksWrap);
 
-    root.append(topBar, secondaryBar, metaBar, focusBar, workspace, timelineWrap);
+    root.append(topBar, secondaryBar, metaBar, focusBar, workspace, scenarioPane, timelineWrap);
 
     // ------------------------------------------------------------------ View state
 
@@ -794,6 +798,13 @@
     /** @type {any} */ let visibleIdx = null;
     let isFolderFiltered = false;
     /** @type {string|null} */ let activeFolderScope = null;
+
+    /** @type {any} */ let scenario = null;
+    /** @type {any} */ let scenarioRequest = null;
+    /** @type {any} */ let scenarioModel = null;
+    /** @type {any} */ let scenarioRecord = null;
+    let scenarioStep = null, scenarioPlay = null, scenarioTimer = 0;
+    const collapsedCalls = new Set();
 
     // OTLP Playback state
     let playbackMs = 0;
@@ -1368,10 +1379,11 @@
     /**
      * Select an item, focus the 3D camera onto it, clear active search, and open the Inspector.
      * @param {{ kind: string, id: string, item: any, side?: string|null }} hit
-     * @param {{ focusCamera?: boolean, stimulate?: boolean }=} opts
+     * @param {{ focusCamera?: boolean, stimulate?: boolean, fromScenario?: boolean }=} opts
      */
     function selectAndInspect(hit, opts) {
         selection = hit;
+        if (!opts?.fromScenario) syncScenarioFromMap(hit);
         moduleFileFilter = '';
         // The search stays: what it isolated remains on screen while one of its results is inspected.
         searchListOpen = false;
@@ -1556,6 +1568,7 @@
                     return;
                 }
                 selection = hit;
+                syncScenarioFromMap(hit);
                 if (hit) searchListOpen = false;
                 if (inspectorMode === 'mappings' && hit) inspectorMode = 'inspect';
                 if (hit && inspectorCollapsed) setInspectorCollapsed(false);
@@ -2338,6 +2351,297 @@
         addItem('is-port', '↘/↗', 'External I/O');
     }
 
+    // Both source and recorded scenarios use occurrence IDs; elapsed tracks are
+    // an additional view of a recording.
+    function exploreButton(start) {
+        const button = mkButton('Explore from source', () => {
+            const loc = start.source;
+            const fn = start.fnId ? visibleIdx.functionsById.get(start.fnId) : loc && start.precision !== 'file' &&
+                visibleModel.functions.find(f => f.filePath === loc.filePath && f.sourceLocation.line <= loc.line &&
+                    (f.sourceLocation.endLine || f.sourceLocation.line) >= loc.line);
+            const tokens = fn && visibleModel.anatomy?.sites?.scenario?.bodies?.[fn.id];
+            const site = loc && tokens?.find(token => token.source.line === loc.line);
+            openScenario(fn ? { ...start, fnId: fn.id, anchor: site && { expression: site.expression, kind: site.kind } } : start);
+        }, 'arch-btn');
+        button.dataset.exploreSource = '';
+        return button;
+    }
+
+    function startAt(entry) {
+        return { label: entry.label, entryId: entry.id, signature: M.entrySignature(entry),
+            source: entry.points[0]?.source };
+    }
+
+    function openScenario(start, example = null) {
+        const st = currentState();
+        scenarioRequest = { start, example, snapshot: visibleModel?.snapshotId };
+        if (st?.activeRecording || st?.comparison) A.post('organismSelectRecording', {});
+        else {
+            syncScenario(true);
+            if (selection?.kind === 'messageRoute') renderInspector();
+            else chooseScenarioRow(scenarioStep);
+        }
+    }
+
+    function resetScenario() {
+        pauseScenario();
+        scenario = null;
+        scenarioStep = null;
+        scenarioModel = null;
+        scenarioRecord = null;
+        collapsedCalls.clear();
+        scenarioPane.replaceChildren();
+        scenarioPane.hidden = true;
+    }
+
+    function syncScenario(force = false) {
+        if (!visibleModel || !visibleIdx || currentState()?.loading || currentState()?.building) return;
+        const st = currentState();
+        const rec = st?.comparison ? (selection?.side === 'B' ? st.comparison.recordingB : st.comparison.recordingA) :
+            st?.activeRecording;
+        if (!rec && !scenarioRequest) {
+            if (scenario) resetScenario();
+            return;
+        }
+        if (!force && scenarioModel === visibleModel && scenarioRecord === rec) return;
+        pauseScenario();
+        const before = scenario?.byId.get(scenarioStep);
+        const previousModel = scenarioModel;
+        scenarioModel = visibleModel;
+        scenarioRecord = rec;
+        collapsedCalls.clear();
+        if (rec) {
+            const side = st?.comparison ? (rec === st.comparison.recordingA ? 'A' : 'B') : 'single';
+            scenario = M.recordedScenario(visibleModel, rec, side);
+            scenarioStep = scenario.byId.has(selection?.id) ? selection.id : scenario.initial;
+        } else {
+            const { start, example, snapshot } = scenarioRequest;
+            const isNewSnapshot = visibleModel.snapshotId !== snapshot || previousModel && previousModel !== visibleModel;
+            const seed = { ...start };
+            const index = participation();
+            if (start.entryId && !index.byId.has(start.entryId) && index.signatures.get(start.signature)?.length !== 1) {
+                seed.source = null;
+                seed.precision = 'none';
+            } else if (start.fnId && isNewSnapshot && !start.entryId) {
+                const fn = visibleIdx.functionsById.get(start.fnId);
+                const tokens = visibleModel.anatomy?.sites?.scenario?.bodies?.[start.fnId];
+                const matches = start.anchor && tokens?.filter(token =>
+                    token.expression === start.anchor.expression && token.kind === start.anchor.kind);
+                seed.source = matches?.length === 1 ? matches[0].source : fn?.sourceLocation;
+            } else if (isNewSnapshot && !start.entryId && !start.topic && !start.fnId) {
+                const file = visibleModel.files.find(f => f.filePath === start.source?.filePath);
+                seed.source = file?.sourceLocation;
+                seed.precision = file ? 'file' : seed.moduleId ? 'module' : 'none';
+            }
+            scenario = M.sourceScenario(visibleModel, visibleIdx, index, seed,
+                visibleModel.snapshotId === snapshot ? example : null);
+            const matching = !force && before && scenario.rows.filter(row =>
+                row.kind === before.kind && row.label === before.label && row.fnId === before.fnId &&
+                row.source?.filePath === before.source?.filePath);
+            scenarioStep = matching?.length === 1 ? matching[0].id : scenario.initial;
+        }
+        renderScenario();
+    }
+
+    function pauseScenario() {
+        if (scenarioTimer) window.clearInterval(scenarioTimer);
+        scenarioTimer = 0;
+        if (scenarioPlay) scenarioPlay.textContent = 'Play';
+    }
+
+    function scenarioRows() {
+        return scenario?.rows.filter(row => !row.groups.some(id => collapsedCalls.has(id))) || [];
+    }
+
+    function scenarioNeighbor(delta) {
+        const rows = scenarioRows(), index = rows.findIndex(row => row.id === scenarioStep);
+        return rows[index + delta];
+    }
+
+    function renderScenario() {
+        scenarioPane.replaceChildren();
+        scenarioPane.hidden = !scenario;
+        if (!scenario) return;
+        const header = mkEl('div', 'organism-scenario-header');
+        const title = mkEl('div', 'organism-scenario-title');
+        title.append(mkEl('strong', '', scenario.mode + ' · ' + scenario.label),
+            mkEl('span', 'arch-muted', scenario.revision));
+        const control = (name, id, action) => {
+            const button = mkButton(name, action, 'arch-btn');
+            button.dataset.scenarioControl = id;
+            return button;
+        };
+        const prev = control('Previous', 'previous', () => chooseScenarioRow(scenarioNeighbor(-1)?.id));
+        const next = control('Next', 'next', () => chooseScenarioRow(scenarioNeighbor(1)?.id));
+        scenarioPlay = control(scenarioTimer ? 'Pause' : 'Play', 'play', () => {
+            if (scenarioTimer) { pauseScenario(); return; }
+            pausePlayback();
+            if (!scenarioNeighbor(1)) chooseScenarioRow(scenarioRows()[0]?.id);
+            scenarioTimer = window.setInterval(() => {
+                const step = scenarioNeighbor(1);
+                if (!step) { pauseScenario(); return; }
+                chooseScenarioRow(step.id, true);
+            }, 700);
+            scenarioPlay.textContent = 'Pause';
+        });
+        header.append(title, prev, scenarioPlay, next);
+        if (!scenarioRecord) header.append(control('Close', 'close', () => {
+            scenarioRequest = null;
+            resetScenario();
+            renderInspector();
+        }));
+        const hint = mkEl('div', 'organism-scenario-hint',
+            'Rows follow display order. Branches show possible or observed causal links.');
+        const sheet = mkEl('div', 'organism-scenario-lanes');
+        const columns = new Map();
+        for (const row of scenarioRows()) {
+            if (!columns.has(row.lane)) {
+                const column = mkEl('div', 'organism-scenario-lane');
+                column.dataset.scenarioLane = row.lane;
+                column.append(mkEl('strong', '', scenario.lanes.get(row.lane)));
+                columns.set(row.lane, column);
+                sheet.append(column);
+            }
+            const button = mkButton(row.kind + ' · ' + row.label, () => chooseScenarioRow(row.id), 'arch-btn organism-scenario-row');
+            button.dataset.scenarioRow = row.id;
+            button.dataset.operation = row.kind;
+            button.setAttribute('aria-current', String(row.id === scenarioStep));
+            columns.get(row.lane).append(button);
+        }
+        scenarioPane.append(header, hint, sheet);
+        updateScenarioControls();
+    }
+
+    function updateScenarioControls() {
+        for (const button of scenarioPane.querySelectorAll('[data-scenario-row]')) {
+            button.setAttribute('aria-current', String(button.getAttribute('data-scenario-row') === scenarioStep));
+        }
+        for (const [id, delta] of [['previous', -1], ['next', 1]]) {
+            const button = scenarioPane.querySelector('[data-scenario-control="' + id + '"]');
+            if (button instanceof HTMLButtonElement) button.disabled = !scenarioNeighbor(Number(delta));
+        }
+    }
+
+    function stepHit(row) {
+        if (row.span) return { kind: 'span', id: row.id, item: row.span, side: row.side };
+        const entry = row.entryId && participation().byId.get(row.entryId);
+        if (entry) return { kind: 'systemSite', id: entry.id, item: entry, organId: entry.points[0]?.home?.id };
+        const cut = cutawayId && findOrgan(cutawayId);
+        if (cut && row.source) {
+            const detail = M.atlasAnatomy(visibleModel, visibleIdx, cut);
+            const cell = detail.cells.find(c => c.fn?.id === row.fnId || c.roles.some(r =>
+                r.site.filePath === row.source.filePath && r.site.line === row.source.line));
+            if (cell) return { kind: 'atlasCell', id: cell.id, item: cell, organId: cut.id };
+        }
+        const item = visibleIdx.functionsById.get(row.fnId) ||
+            visibleModel.files.find(f => f.filePath === row.source?.filePath) || visibleIdx.modulesById.get(row.moduleId);
+        const kind = item === visibleIdx.functionsById.get(row.fnId) ? 'function' :
+            item === visibleIdx.modulesById.get(row.moduleId) ? 'module' : 'file';
+        return item ? { kind, id: item.id, item } : { kind: 'scenarioStep', id: row.id, item: row };
+    }
+
+    function chooseScenarioRow(id, playing = false) {
+        const row = scenario?.byId.get(id);
+        if (!row) return;
+        if (!playing) pauseScenario();
+        scenarioStep = id;
+        updateScenarioControls();
+        if (row.span || row.gap) {
+            pausePlayback();
+            seekTo(row.span?.startOffsetMs ?? row.gap.startOffsetMs);
+        }
+        const hit = stepHit(row);
+        if (hit.kind === 'systemSite') overlays.add(hit.item.layer);
+        const moduleId = hit.item?.moduleId || hit.item?.points?.[0]?.moduleId ||
+            (row.span && M.spanTargetInfo(row.span).moduleId);
+        if (cutawayId && moduleId && organOfModule(moduleId)?.id !== cutawayId) dismissCutaway();
+        selectAndInspect(hit, { focusCamera: true, fromScenario: true });
+        if (moduleId && !cutawayId && (hit.kind === 'systemSite' || hit.kind === 'span')) sceneApi?.focusModule(moduleId);
+        inspectorBody.scrollTop = 0;
+        for (const button of scenarioPane.querySelectorAll('[data-scenario-row][aria-current="true"]')) {
+            button.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        }
+    }
+
+    function syncScenarioFromMap(hit) {
+        if (!scenario || !hit) return;
+        if (hit.kind === 'span' && currentState()?.comparison && scenarioRecord &&
+            scenarioRecord.recordingId !== currentState().comparison['recording' + hit.side]?.recordingId) {
+            syncScenario(true);
+        }
+        const id = hit.kind === 'organPort' && hit.item.target.kind === 'systemSite' ? hit.item.target.item.id : hit.id;
+        const loc = hit.item?.site || hit.item?.sourceLocation || hit.item?.points?.[0]?.source;
+        const matches = scenario.rows.filter(row => row.id === id || row.entryId === id ||
+            loc?.filePath && loc?.line && row.source?.filePath === loc.filePath && row.source?.line === loc.line);
+        if (!matches.length) {
+            for (const row of scenario.rows) {
+                if (row.fnId === id || hit.kind === 'atlasCell' && row.source && hit.item.roles.some(role =>
+                    role.site.filePath === row.source.filePath && role.site.line === row.source.line)) matches.push(row);
+            }
+        }
+        const exact = matches.filter(row => row.id === id || row.entryId === id);
+        const selected = exact.length === 1 ? exact[0] : matches.length === 1 ? matches[0] : null;
+        if (selected && !matches.some(row => row.id === scenarioStep)) {
+            pauseScenario();
+            for (const group of selected.groups) collapsedCalls.delete(group);
+            scenarioStep = selected.id;
+            renderScenario();
+            updateScenarioControls();
+        }
+    }
+
+    function renderScenarioStep(row) {
+        const card = mkEl('section', 'organism-scenario-detail');
+        card.dataset.scenarioSelected = row.id;
+        card.append(mkEl('h4', '', row.kind + ' · ' + row.label), factRow('Evidence', row.origin));
+        card.append(factRow('Participants', (row.from || 'Unknown origin') + (row.to ? ' → ' + row.to : '')),
+            factRow('Mechanism', row.mechanism || row.kind));
+        if (row.outcome) card.append(factRow('Outcome', row.outcome));
+        if (row.state) card.append(factRow('State', row.state));
+        if (row.gap) card.append(factRow('Observed interval', M.formatMs(row.gap.startOffsetMs) + ' → ' + M.formatMs(row.gap.endOffsetMs)));
+        if (row.source) card.append(factButton(M.fact('Open source', row.source, row.precision || 'line',
+            row.observed ? 'Observation' : 'Source code'), scenario.snapshot));
+        else card.append(factRow('Source precision', row.precision || 'No unique source address'));
+        for (const [label, values] of [['Before', row.before], ['After', row.after]]) {
+            const detail = mkSection(label, values?.length || 'Unavailable', true);
+            for (const item of values || []) {
+                const field = mkSection(item.expression || item.type || 'Value', M.previewValue(item), false);
+                if (item.type) field.body.append(factRow('Type', item.type));
+                if (item.destination) field.body.append(factRow('Destination', item.destination));
+                field.body.append(factRow('Origin', item.origin));
+                if (item.note) field.body.append(factRow('Fields', item.note));
+                detail.body.append(field.details);
+            }
+            card.append(detail.details);
+        }
+        for (const [label, ids] of [['Causes', row.parents], ['Consequences', scenario.children.get(row.id) || []]]) {
+            const list = mkSection(label, ids.length || 'None linked', false);
+            list.details.dataset.scenarioDirection = label.toLowerCase();
+            for (const id of ids) {
+                const target = scenario.byId.get(id);
+                if (target) list.body.append(mkButton(target.kind + ' · ' + target.label, () => {
+                    for (const group of target.groups) collapsedCalls.delete(group);
+                    renderScenario();
+                    chooseScenarioRow(id);
+                }, 'arch-btn'));
+            }
+            card.append(list.details);
+        }
+        if (scenario.rows.some(step => step.groups.includes(row.id))) {
+            const collapsed = collapsedCalls.has(row.id);
+            const button = mkButton(collapsed ? 'Expand call' : 'Collapse call', () => {
+                if (collapsed) collapsedCalls.delete(row.id);
+                else collapsedCalls.add(row.id);
+                renderScenario();
+                renderInspector();
+                inspectorBody.querySelector('[data-collapse-call]')?.focus({ preventScroll: true });
+            }, 'arch-btn');
+            button.dataset.collapseCall = '';
+            card.append(button);
+        }
+        inspectorBody.append(card);
+    }
+
     // ------------------------------------------------------------------ Playback & Comparison Timeline
 
     function syncTimelineStructure() {
@@ -2457,6 +2761,7 @@
                     pausePlayback();
                     seekTo(span.startOffsetMs || 0);
                     selection = { kind: 'span', id: span.spanKey, side: laneKind, item: span };
+                    syncScenarioFromMap(selection);
                     if (sceneApi) sceneApi.setSelection(selection);
                     if (inspectorCollapsed) setInspectorCollapsed(false);
                     inspectorMode = 'inspect';
@@ -2578,6 +2883,7 @@
                     pausePlayback();
                     seekTo(firstErr.startOffsetMs || 0);
                     selection = { kind: 'span', id: firstErr.spanKey, side: 'single', item: firstErr };
+                    syncScenarioFromMap(selection);
                     if (sceneApi) sceneApi.setSelection(selection);
                     if (inspectorCollapsed) setInspectorCollapsed(false);
                     inspectorMode = 'inspect';
@@ -2653,6 +2959,7 @@
 
     function startPlayback() {
         if (isPlaying || (!evaluatedPlayback && !evaluatedComparison)) return;
+        pauseScenario();
         if (playbackMs >= playbackDurationMs - 0.5) playbackMs = 0;
         isPlaying = true;
         playPauseBtn.textContent = 'Pause';
@@ -3376,7 +3683,10 @@
         const publishers = subject.publishers || [];
         const subscribers = subject.subscribers || [];
         const bus = (visibleModel.anatomy?.messageBuses || []).find(b => b.id === subject.busId);
-        if (bus) renderSubjectLinks(bus, subject, snapId);
+        if (bus) {
+            hero.append(exploreButton({ label: subject.subject, topic: subject.id, busId: bus.id, busName: bus.displayName }));
+            renderSubjectLinks(bus, subject, snapId);
+        }
         if (bus) whyHere([...publishers, ...subscribers].flatMap(site => M.messageEvidence(bus, subject, site, visibleIdx)));
         const actions = mkEl('div', 'organism-action-row');
         actions.append(mkButton('Show only its code', function () {
@@ -3989,6 +4299,7 @@
             mkEl('h4', '', label));
         const note = text => card.append(mkEl('p', 'organism-hero-summary', text));
         note(structural ? 'Static dependency · potential impact of an edit' : 'Explore from source · possible operation');
+        if (!structural) card.append(exploreButton(startAt(entry)));
         if (entry.reason) note(entry.reason);
         if (!overlays.has(layer)) note('Overlay hidden · select ' + layerNames[layer] + ' to restore this site.');
         if (entry.gap) note(entry.gap);
@@ -4207,10 +4518,16 @@
             button.setAttribute('aria-pressed', String(hit[key]));
             actions.append(button);
         }
-        hero.append(actions);
+        const start = () => {
+            const entry = participation().bySite.get(M.siteKey(sender))?.find(({ entry }) =>
+                entry.layer === 'transport' && entry.sender === sender)?.entry;
+            return entry ? startAt(entry) : { label: subject.subject, source: sender, fnId: origin?.id };
+        };
+        hero.append(actions, mkButton('Explore from source', () => openScenario(start()), 'arch-btn'));
         if (M.supportsOrderExample(projection) && receivers.length <= 1 && !receivers.some(r => r.site.code?.queueGroup)) {
             const simulate = mkButton(example ? 'Return to source exploration' : 'Simulate example · ID "42", Cents 1500', () => {
                 hit.sample = example ? null : M.orderExample(projection, '42', 1500);
+                openScenario(start(), hit.sample);
                 refresh('example');
             }, 'arch-btn organism-primary-btn');
             simulate.dataset.routeControl = 'example';
@@ -4490,6 +4807,7 @@
             hero.append(mkEl('span', 'organism-kind-pill', item.name + (item.direction ? ' · ' + item.direction : '')),
                 mkEl('h4', '', item.label), factButton(item.site, snapId));
             inspectorBody.append(hero);
+            hero.append(exploreButton({ label: item.label, source: item.site }));
             whyHere(item.facts);
             for (const { entry, point } of participation().bySite.get(M.siteKey(item.site)) || []) {
                 inspectorBody.append(siteRow(entry, point));
@@ -4636,6 +4954,9 @@
         }
         inspectorBody.append(hero);
         const target = port.target;
+        if (!['systemSite', 'entryPoint', 'function', 'messageSubject'].includes(target.kind)) {
+            hero.append(exploreButton({ label: port.title, source: site, moduleId: target.item.moduleId }));
+        }
         if (target.kind === 'systemSite') renderSite(target.item, snapId);
         else if (target.kind === 'entryPoint') renderEntryPointInspector(target.item, snapId);
         else if (target.kind === 'externalExchange') renderExternalExchangeInspector(target.item, snapId);
@@ -5215,6 +5536,17 @@
         }
         const focusEntry = selectionEntry();
         if (focusEntry) inspectorBody.append(focusActionRow(focusEntry));
+        const activeRow = scenario?.byId.get(scenarioStep);
+        if (activeRow && scenario.snapshot === snapId) {
+            const frame = stepHit(activeRow);
+            if (selection.id === frame.id || selection.kind === 'organPort' &&
+                selection.item.target.item.id === frame.id || selection.kind === 'atlasRole' &&
+                activeRow.source && M.siteKey(selection.item.site) === M.siteKey(activeRow.source) ||
+                selection.kind === 'messageRoute' && activeRow.source &&
+                M.siteKey(selection.item.sender) === M.siteKey(activeRow.source)) renderScenarioStep(activeRow);
+            else if (activeRow.source || activeRow.span) inspectorBody.append(mkButton('↩ Selected scenario step',
+                () => chooseScenarioRow(activeRow.id), 'arch-btn'));
+        }
         if (selection.kind === 'systemIndex') {
             systemList();
         } else if (selection.kind === 'systemView') {
@@ -5760,6 +6092,7 @@
 
         // Quick Action Bar: Enter Inside + Peel Shell + Center + Isolate Neighbors + Trace Signal + Open Source
         const actionRow = mkEl('div', 'organism-action-row');
+        actionRow.append(exploreButton({ label: mod.name, moduleId: mod.id, precision: 'module' }));
         const isIso = Boolean(neighborFocus && neighborFocus.kind === 'module' && neighborFocus.id === mod.id);
         const isInsideHere = shellMode === 'inside' && drillLevel === 'module' && insideModuleId === mod.id;
         const isPeelHere = shellMode === 'peel';
@@ -6278,6 +6611,7 @@
         hero.append(head);
         hero.append(mkEl('h4', '', file.name));
         hero.append(mkEl('div', 'arch-path', file.filePath));
+        hero.append(exploreButton({ label: file.name, source: file.sourceLocation, moduleId: file.moduleId, precision: 'file' }));
         inspectorBody.append(hero);
 
         inspectorBody.append(kpiGrid([
@@ -6455,6 +6789,7 @@
         hero.append(mkEl('div', 'arch-path', fn.filePath + (line ? ':' + line + (endLine ? '-' + endLine : '') : '')));
         inspectorBody.append(hero);
         whyHere([M.symbol(fn)]);
+        hero.append(exploreButton({ label: fn.qualifiedName || fn.name, fnId: fn.id, source: fn.sourceLocation }));
 
         inspectorBody.append(kpiGrid([
             { label: 'Lines', value: String(fn.loc || 0), color: lp.membrane },
@@ -6525,6 +6860,7 @@
         inspectorBody.append(hero);
         whyHere([M.fact(ep.name, ep)]);
         const row = mkEl('div', 'organism-action-row');
+        row.append(exploreButton({ label: ep.name, fnId: ep.functionId, source: ep, moduleId: ep.moduleId }));
         if (ep.moduleId) {
             row.append(mkButton('⚡ Trace Signal', function () {
                 stimulateTarget(ep.moduleId);
@@ -7160,6 +7496,9 @@
         if (span.statusCode === 'error') inspectorBody.append(factRow('Error', span.statusMessage || 'error'));
         inspectorBody.append(factRow('Mapping status', target.mapped ? ('Mapped (' + target.precision + ' via ' + target.source + ')') : 'Observed (unmapped — no unique target)'));
 
+        if (target.mapped) inspectorBody.append(exploreButton({ label: target.label, fnId: target.functionId,
+            source: target.filePath ? { filePath: target.filePath, line: target.line || 1 } : null,
+            moduleId: target.moduleId, precision: target.precision }));
         if (target.filePath) {
             inspectorBody.append(mkEl('div', 'arch-path', target.filePath + (target.line ? ':' + target.line : '')));
             inspectorBody.append(mkButton('Open Snapshot Source', function () {
@@ -8050,6 +8389,8 @@
         overlays.clear();
         dismissCutaway();
         pausePlayback();
+        scenarioRequest = null;
+        resetScenario();
         selection = null;
         neighborFocus = null;
         atlasFocus = null;
@@ -8148,6 +8489,9 @@
         syncSceneData();
         renderControls();
         syncTimelineStructure();
+        const previousScenario = scenario;
+        syncScenario();
+        if (scenario && scenario !== previousScenario && !scenarioRecord) chooseScenarioRow(scenarioStep);
         syncInspectorHeader();
         syncFocusBar();
         renderInspector();
@@ -8155,6 +8499,7 @@
 
     function hide() {
         active = false;
+        pauseScenario();
         pausePlayback();
         stopSignalTimer();
         if (sceneApi) sceneApi.pause();

@@ -12,6 +12,7 @@
         "MarkView/Resources/Editor/js/markview-organism-focus.js",
         "MarkView/Resources/Editor/js/markview-organism-execution.js",
         "MarkView/Resources/Editor/js/markview-organism-exchange.js",
+        "MarkView/Resources/Editor/js/markview-organism-scenario.js",
         "MarkView/Resources/Editor/js/markview-organism-atlas.js",
         "MarkView/Resources/Editor/js/markview-organism-scene.js",
         "MarkView/Resources/Editor/js/markview-organism-view.js",

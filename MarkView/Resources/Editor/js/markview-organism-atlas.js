@@ -923,7 +923,9 @@
             return { ...view, entries, roles, groups: unique(points.map(p => p.home).filter(Boolean)),
                 external: unique(entries.filter(e => e.peer), e => e.peer), gaps: entries.filter(e => e.gap) };
         });
-        const result = { rows, bySite, byModule, byId, views, locals, exchange, ...execution };
+        const signatures = new Map();
+        for (const entry of rows) push(signatures, O.entrySignature(entry), entry);
+        const result = { rows, bySite, byModule, byId, views, locals, homes, signatures, exchange, ...execution };
         indexes.set(model, result);
         return result;
     }
