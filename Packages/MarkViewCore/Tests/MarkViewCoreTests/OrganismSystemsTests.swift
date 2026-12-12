@@ -3,119 +3,17 @@ import XCTest
 
 /// Systems, organs and the message bus of the Code Organism, on a small service repository that talks over NATS.
 final class OrganismSystemsTests: XCTestCase {
-    private let files: [String: String] = [
-        "go.mod": """
-        module example.com/desk
+    private var files: [String: String] = [:]
 
-        require (
-            github.com/nats-io/nats.go v1.31.0
-            golang.org/x/crypto v0.17.0
-        )
-        """,
-        "packages/subjects/subjects.go": """
-        package subjects
-
-        const (
-            SubjectOrderCreated = "orders.created"
-            SubjectOrderRejected = "orders.rejected"
-            SubjectRiskApproved = "risk.approved"
-        )
-        """,
-        "packages/natsutil/conn.go": """
-        package natsutil
-
-        import "github.com/nats-io/nats.go"
-
-        func Connect(url string) (*nats.Conn, error) {
-            return nats.Connect(url)
+    override func setUpWithError() throws {
+        // SRC-003 is shared with the shipping editor test and can be opened as a project.
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../Tests/Fixtures/OrganismOrders").standardizedFileURL
+        for path in try FileManager.default.subpathsOfDirectory(atPath: root.path)
+        where path.hasSuffix(".go") || path == "go.mod" {
+            files[path] = try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
         }
-        """,
-        "packages/types/order.go": """
-        package types
-
-        type Order struct {
-            ID string
-            Cents int64
-        }
-        """,
-        "packages/auth/token.go": """
-        package auth
-
-        import "github.com/golang-jwt/jwt/v5"
-
-        func Verify(raw string) (*jwt.Token, error) {
-            return jwt.Parse(raw, nil)
-        }
-        """,
-        "packages/broker/client.go": """
-        package broker
-
-        import "net/http"
-
-        func Quote(symbol string) (*http.Response, error) {
-            return http.Get("https://api.broker.example/v1/quotes/" + symbol)
-        }
-        """,
-        "services/orders/main.go": """
-        package main
-
-        import (
-            "example.com/desk/packages/natsutil"
-            "example.com/desk/packages/subjects"
-            "example.com/desk/packages/types"
-        )
-
-        func main() {
-            nc, _ := natsutil.Connect("nats://localhost:4222")
-            submit(nc, types.Order{ID: "1"})
-        }
-
-        func submit(nc Publisher, order types.Order) {
-            nc.Publish(subjects.SubjectOrderCreated, []byte(order.ID))
-        }
-        """,
-        "services/orders/reject.go": """
-        package main
-
-        import "example.com/desk/packages/subjects"
-
-        func reject(nc Publisher, id string) {
-            nc.Publish(subjects.SubjectOrderRejected, []byte(id))
-        }
-        """,
-        "services/risk/main.go": """
-        package main
-
-        import (
-            "example.com/desk/packages/natsutil"
-            "example.com/desk/packages/subjects"
-            "example.com/desk/services/risk/ledger"
-        )
-
-        func main() {
-            nc, _ := natsutil.Connect("nats://localhost:4222")
-            nc.Subscribe(subjects.SubjectOrderCreated, onOrderCreated)
-        }
-
-        func onOrderCreated(msg *Msg) {
-            ledger.Record(string(msg.Data))
-            approve(msg)
-        }
-
-        func approve(msg *Msg) {
-            msg.Conn.Publish(subjects.SubjectRiskApproved, msg.Data)
-        }
-        """,
-        "services/risk/ledger/book.go": """
-        package ledger
-
-        var exposure = map[string]int64{}
-
-        func Record(id string) {
-            exposure[id]++
-        }
-        """,
-    ]
+    }
 
     private func build() throws -> (model: OrganismProgramModel, anatomy: OrganismAnatomy, layout: OrganismLayoutSnapshot) {
         let base = OrganismModelBuilder.buildFromFiles(
@@ -154,6 +52,66 @@ final class OrganismSystemsTests: XCTestCase {
         XCTAssertEqual(rejected.publishers.map(\.moduleId), ["mod:services/orders"])
         XCTAssertTrue(rejected.subscribers.isEmpty)
         XCTAssertTrue(anatomy.profile.summary.contains("NATS"), anatomy.profile.summary)
+    }
+
+    func testNATSRoutePreservesEvidenceFromInputToForwardedData() throws {
+        let model = try build().model
+        let bus = try XCTUnwrap(model.anatomy?.messageBuses?.first)
+        let created = try XCTUnwrap(bus.subjects.first { $0.subject == "orders.created" })
+        let sender = try XCTUnwrap(created.publishers.first)
+        let functions = Dictionary(uniqueKeysWithValues: model.functions.map { ($0.id, $0) })
+        XCTAssertEqual(functions[sender.functionId ?? ""]?.name, "submit")
+        XCTAssertEqual(sender.line, 15)
+        let send = try XCTUnwrap(sender.code)
+        XCTAssertEqual(send.subjectExpression, "subjects.SubjectOrderCreated")
+        XCTAssertEqual(send.subjectDefinition, .init(filePath: "packages/subjects/subjects.go", line: 4))
+        XCTAssertEqual(send.payload, "[]byte(order.ID)")
+        let projection = try XCTUnwrap(send.projection)
+        XCTAssertEqual(projection.type, "types.Order")
+        XCTAssertEqual(projection.declaration, .init(filePath: "packages/types/order.go", line: 3))
+        XCTAssertEqual(projection.fields.map(\.name), ["ID", "Cents"])
+        XCTAssertEqual(projection.fields.map(\.type), ["string", "int64"])
+        XCTAssertEqual(projection.fields.last?.source.line, 5)
+        XCTAssertEqual(projection.sentField, "ID")
+
+        let registration = try XCTUnwrap(created.subscribers.first)
+        XCTAssertEqual(registration.line, 11)
+        XCTAssertEqual(functions[registration.functionId ?? ""]?.name, "main")
+        let receive = try XCTUnwrap(registration.code)
+        XCTAssertEqual(receive.callback, "onOrderCreated")
+        XCTAssertEqual(functions[receive.handlerId ?? ""]?.sourceLocation.line, 14)
+        let calls = try XCTUnwrap(receive.calls)
+        XCTAssertEqual(calls.map(\.expression), ["ledger.Record(string(msg.Data))", "approve(msg)"])
+        XCTAssertEqual(calls.map(\.source.line), [15, 16])
+        XCTAssertEqual(calls.map(\.use), [.stringFromData, .forwardMessage])
+        XCTAssertEqual(functions[calls.first?.functionId ?? ""]?.filePath, "services/risk/ledger/book.go")
+        let approved = try XCTUnwrap(bus.subjects.first { $0.subject == "risk.approved" })
+        XCTAssertEqual(approved.publishers.first?.functionId, calls.last?.functionId)
+        XCTAssertEqual(approved.publishers.first?.line, 20)
+        XCTAssertEqual(approved.publishers.first?.code?.sendsParameterData, true)
+        XCTAssertTrue(approved.subscribers.isEmpty)
+        XCTAssertEqual(try JSONDecoder().decode(OrganismMessageBus.self, from: JSONEncoder().encode(bus)), bus)
+    }
+
+    func testRouteDoesNotGuessAfterMutationOrAmbiguousHandler() throws {
+        let order = "services/orders/main.go"
+        files[order] = files[order]?.replacingOccurrences(of: "nc.Publish", with: "order.ID = other\n    nc.Publish")
+        files["services/risk/duplicate.go"] = "package main\nfunc onOrderCreated(m *Msg) {}\n"
+        let subject = try XCTUnwrap(build().anatomy.messageBuses?.first?.subjects.first { $0.subject == "orders.created" })
+        XCTAssertEqual(subject.publishers.first?.code?.payload, "[]byte(order.ID)")
+        XCTAssertNil(subject.publishers.first?.code?.projection)
+        XCTAssertEqual(subject.subscribers.first?.code?.callback, "onOrderCreated")
+        XCTAssertNil(subject.subscribers.first?.code?.handlerId)
+        XCTAssertNil(subject.subscribers.first?.code?.calls)
+    }
+
+    func testEachRegistrationKeepsItsOwnMatchInOneFunction() throws {
+        let path = "services/risk/main.go"
+        files[path] = files[path]?.replacingOccurrences(of: "nc.Subscribe", with: "nc.Subscribe(\"orders.*\", other)\n    nc.Subscribe")
+        let bus = try XCTUnwrap(build().anatomy.messageBuses?.first)
+        let matches = bus.deliveries.filter { $0.subject == "orders.created" }
+        XCTAssertEqual(Set(matches.map(\.targetLine)), [11, 12])
+        XCTAssertEqual(Set(matches.compactMap(\.subscriptionId)), ["subject:nats:orders.created", "subject:nats:orders.*"])
     }
 
     func testTransportIsWhatCarriesMessagesNotWhatUsesThem() throws {

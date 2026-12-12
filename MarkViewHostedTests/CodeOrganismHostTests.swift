@@ -1101,5 +1101,125 @@ extension EditorHostTests {
             hasOpenSource(),
             "WebViewBridge received organismOpenSource from shipping editor: \(bridge.messages)"
         )
+        try await checkMessageRoute(web: web, bridge: bridge)
+    }
+
+    @MainActor
+    private func checkMessageRoute(web: WKWebView, bridge: ArchitectureBridgeRecorder) async throws {
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Tests/Fixtures/OrganismOrders")
+        let repo = FileManager.default.temporaryDirectory.appendingPathComponent("mv-route-\(UUID().uuidString)")
+        try await Task.detached { try FileManager.default.copyItem(at: fixture, to: repo) }.value
+        defer { try? FileManager.default.removeItem(at: repo) }
+        let host = OrganismTestHost(project: repo)
+        let store = CodeOrganismStore(host: host)
+        await store.build(root: repo)?.value
+        XCTAssertNil(store.state.error)
+        let snapshot = try XCTUnwrap(store.state.currentSnapshotId)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let state = try XCTUnwrap(String(data: encoder.encode(store.state), encoding: .utf8))
+        let before = bridge.messages.count
+        let script = """
+        const require = (ok, label) => { if (!ok) throw new Error(label); };
+        const payload = {root, snapshot: {views: [{id: 'modules', nodes: [{id: 'm:', kind: 'root', name: 'Orders'}], edges: []}],
+            coverage: {}, metrics: {}, deploymentHints: [], scannedAt: new Date().toISOString()}};
+        window.showArchitecture(payload);
+        document.querySelector('[data-arch-view="organism"]').click();
+        const state = JSON.parse(json);
+        window.setOrganismState(root, state);
+        const view = document.getElementById('arch-organism');
+        const body = view.querySelector('.organism-inspector-body');
+        const route = name => body.querySelector('[data-route-subject="' + name + '"]');
+        const control = name => body.querySelector('[data-route-control="' + name + '"]');
+        const marker = name => view.querySelector('[data-route-marker="' + name + '"]');
+        const group = state.model.anatomy.organGroups.find(g => g.name === 'orders');
+        const outline = () => body.querySelector('[data-organ-id="' + group.id + '"]');
+        const overview = () => view.querySelector('.organism-inspector-head-actions button:last-child').click();
+        const visible = el => {
+            const b = el.getBoundingClientRect();
+            return el.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2));
+        };
+        for (const theme of ['light', 'dark']) {
+            document.documentElement.dataset.theme = theme;
+            window.MVArchitecture.organism.setTheme();
+            require(outline(), 'Orders is selectable');
+            outline().click();
+            require(route('orders.rejected'), 'Unmatched publication listed on organ');
+            body.querySelector('[data-organism-control="open-cutaway"]').click();
+            view.querySelector('.organism-cut-cell[title="services/orders/main.go"]').click();
+            require(route('orders.created').textContent.includes('submit'), 'Sender in file cell');
+            route('orders.created').click();
+            require(body.textContent.includes('Possible delivery') && body.textContent.includes('exact subject') &&
+                !body.textContent.includes('0x34'), 'Static routes carry no example values');
+            const location = () => marker('transport').style.transform;
+            const original = location();
+            require(visible(marker('transport')) && visible(marker('contracts')), theme + ' two reachable map markers');
+            control('contracts').click();
+            require(!marker('contracts') && location() === original, 'Remove joint in place');
+            control('contracts').click();
+            require(location() === original && marker('possible'), 'Restore joint without moving route');
+            for (const layer of ['transport', 'contracts']) {
+                marker(layer).click();
+                body.querySelector('[data-route-layer="' + layer + '"]').click();
+            }
+            require(visible(marker('possible')), 'Receiver hit area');
+            marker('possible').click();
+            require(document.activeElement.dataset.routeSource === 'services/risk/main.go:11', 'Map to registration');
+            control('example').click();
+            for (const value of ['Supplied input', 'ID: "42"', 'Cents: 1500', '[]byte(order.ID)', '0x34 0x32 · 2 bytes',
+                'Cents is omitted', 'Assumed delivery', 'Derived receiver string · "42"', 'ledger.Record(string(msg.Data))',
+                'approve(msg)', 'Reuses message data', 'No known subscriber']) {
+                require(body.textContent.includes(value), 'Missing ' + value);
+            }
+            const addresses = Array.from(body.querySelectorAll('[data-route-source]'), el => el.dataset.routeSource);
+            for (const address of ['services/orders/main.go:14', 'packages/types/order.go:5', 'packages/subjects/subjects.go:4',
+                'services/risk/main.go:11', 'services/risk/main.go:14', 'services/risk/main.go:15',
+                'services/risk/ledger/book.go:5', 'services/risk/main.go:16', 'services/risk/main.go:19', 'services/risk/main.go:20']) {
+                require(addresses.includes(address), 'Missing source ' + address);
+            }
+            body.querySelector('[data-route-source="packages/types/order.go:5"]').click();
+            window.leaveArchitectureView();
+            window.showArchitecture(payload);
+            require(body.textContent.includes('Derived receiver string'), 'Return to the same example');
+            control('example').click();
+            require(!body.textContent.includes('0x34'), 'Clear example');
+            route('risk.approved').click();
+            require(body.textContent.includes('No known subscriber') && body.textContent.includes('risk.approved'), 'Terminal route');
+            overview();
+            require(!marker('transport') && !marker('contracts'), 'Clear overlays');
+            outline().click();
+            route('orders.rejected').click();
+            require(body.textContent.includes('No known subscriber'), 'Unmatched rejection');
+            overview();
+            const risk = state.model.anatomy.organGroups.find(g => g.name === 'risk');
+            body.querySelector('[data-organ-id="' + risk.id + '"]').click();
+            body.querySelector('[data-organism-control="open-cutaway"]').click();
+            const plane = view.querySelector('.organism-cutaway');
+            plane.querySelector('.organism-cut-cell[title="services/risk/main.go"]').click();
+            require(route('orders.created').textContent.includes('onOrderCreated') &&
+                route('risk.approved').textContent.includes('approve'), 'Both directions in Risk');
+            route('orders.created').click();
+            require(body.querySelector('[data-route-source="services/risk/main.go:11"]'), 'Registration from Risk');
+            body.querySelector('.organism-organ-back').click();
+            require(body.querySelector('[data-organ-id="' + risk.id + '"]'), 'Return to Risk');
+            overview();
+        }
+        return true;
+        """
+        let result: Bool = try await withCheckedThrowingContinuation { continuation in
+            web.callAsyncJavaScript(script, arguments: ["root": repo.path, "json": state], in: nil, in: .page) { result in
+                continuation.resume(with: result.map { $0 as? Bool ?? false })
+            }
+        }
+        XCTAssertTrue(result)
+        let opens = bridge.messages.dropFirst(before).compactMap { $0["payload"] as? [String: Any] }
+            .filter { ($0["action"] as? String) == "organismOpenSource" }
+        XCTAssertEqual(opens.count, 10)
+        for (i, message) in opens.enumerated() {
+            XCTAssertEqual(message["snapshotId"] as? String, snapshot)
+            XCTAssertEqual(message["path"] as? String, i % 5 == 4 ? "packages/types/order.go" : "services/orders/main.go")
+            XCTAssertEqual(message["line"] as? Int, i % 5 == 4 ? 5 : 15)
+        }
     }
 }

@@ -2362,3 +2362,75 @@ html[data-theme="light"] .organism-cutaway {
     outline: 2px solid var(--edge);
     outline-offset: 2px;
 }
+
+/* Projected bus route. Direction and eligibility remain legible without motion or color. */
+.organism-route-map {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    --route-ink: #9ef4ff;
+    --route-paper: #0b2738;
+    --route-joint: #ffd08c;
+}
+html[data-theme="light"] .organism-route-map {
+    --route-ink: #005f75;
+    --route-paper: #f8ffff;
+    --route-joint: #8a4700;
+}
+.organism-route-line, .organism-route-label {
+    position: absolute;
+    top: 0;
+    left: 0;
+    color: var(--route-ink);
+}
+.organism-route-line {
+    border-top: 3px solid;
+    transform-origin: left center;
+    filter: drop-shadow(0 0 2px var(--route-paper));
+}
+.organism-route-line.is-possible { border-top-style: dashed; }
+.organism-route-line::after {
+    position: absolute;
+    content: "";
+    top: -7px;
+    right: 14%;
+    border: 6px solid transparent;
+    border-right: none;
+    border-left: 10px solid currentColor;
+}
+.organism-route-line.is-contracts { border: none; color: var(--route-joint); }
+.organism-route-line.is-contracts::after {
+    width: 10px;
+    height: 10px;
+    right: 50%;
+    background: var(--route-paper);
+    border: 2px solid;
+    transform: rotate(45deg);
+}
+.organism-route-label {
+    z-index: 1;
+    max-width: min(210px, 45%);
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    font: 600 calc(11px * var(--ui-scale, 1)) system-ui;
+    background: var(--route-paper);
+    padding: 4px 7px;
+    border: 1px solid;
+    border-radius: 6px;
+    pointer-events: auto;
+    cursor: pointer;
+}
+.organism-route-label.is-possible { border-style: dashed; }
+.organism-route-label.is-contracts { color: var(--route-joint); }
+.organism-route-label:is(:hover, :focus-visible) { outline: 2px solid; }
+.organism-message-route, .organism-route-section { overflow-wrap: anywhere; }
+.organism-route-section .organism-hit-title { white-space: normal; }
+.organism-wire-value {
+    margin: 0;
+    padding: 6px;
+    color: var(--text-primary);
+    background: var(--bg-primary);
+    font: 600 12px/1.5 ui-monospace, monospace;
+    border-radius: 5px;
+}

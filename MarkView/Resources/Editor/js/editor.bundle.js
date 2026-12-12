@@ -12750,6 +12750,47 @@ window.MVPanels = {
       entryPointsById
     };
   }
+  function messageRoute(bus, subject, sender, idx) {
+    const subjects = bus.subjects || [];
+    const matches = (bus.deliveries || []).filter((d) => d.subjectId === subject.id && d.sourceFileId === sender.fileId && d.sourceLine === sender.line);
+    const receivers = [];
+    for (const match of matches) {
+      const listener = subjects.find((s) => s.id === (match.subscriptionId || match.subjectId));
+      const site = listener && listener.subscribers.find((s) => s.fileId === match.targetFileId && s.line === match.targetLine);
+      if (!site) continue;
+      const code = site.code || {};
+      const handler = idx.functionsById.get(code.handlerId);
+      const calls = (handler && code.calls || []).map((call) => {
+        const target = idx.functionsById.get(call.functionId);
+        const outputs = [];
+        if (target) {
+          for (const topic of subjects) {
+            for (const publication of topic.publishers) {
+              if (publication.functionId !== target.id) continue;
+              outputs.push({ topic, publication, forwarded: call.use === "forwardMessage" && !!(publication.code && publication.code.sendsParameterData) });
+            }
+          }
+        }
+        return { call, target, outputs };
+      });
+      receivers.push({ site, listener, handler, calls });
+    }
+    const id = JSON.stringify([bus.id, subject.id, sender.fileId, sender.line]);
+    return { id, bus, subject, sender, origin: idx.functionsById.get(sender.functionId), receivers };
+  }
+  function supportsOrderExample(projection) {
+    return !!projection && projection.type.split(".").pop() === "Order" && projection.sentField === "ID" && projection.fields.some((f) => f.name === "ID" && f.type === "string") && projection.fields.some((f) => f.name === "Cents" && f.type === "int64");
+  }
+  function orderExample(projection, id, cents) {
+    if (!supportsOrderExample(projection)) return null;
+    const bytes = new TextEncoder().encode(id);
+    const preview = Array.from(bytes.slice(0, 32), (b) => "0x" + b.toString(16).padStart(2, "0")).join(" ");
+    return {
+      input: "Order{ID: " + JSON.stringify(id) + ", Cents: " + cents + "}",
+      wire: (preview || "[]") + (bytes.length > 32 ? " \u2026" : "") + " \xB7 " + bytes.length + (bytes.length === 1 ? " byte" : " bytes"),
+      decoded: JSON.stringify(new TextDecoder().decode(bytes))
+    };
+  }
   function organDetail(model, idx, group) {
     const anatomy = model.anatomy || {};
     const home = new Set(group.moduleIds);
@@ -15690,6 +15731,9 @@ window.MVPanels = {
     isPathInFolder,
     indexModel,
     organDetail,
+    messageRoute,
+    supportsOrderExample,
+    orderExample,
     filterModelByFolder,
     resolveNodeTransform,
     resolveTargetPoint,
@@ -17256,6 +17300,67 @@ window.MVPanels = {
       radii: { x: rad * 0.92, y: rad * 1.12, z: rad * 0.85 }
     };
   }
+  function messageRouteLayer(host, callbacks) {
+    const layer = document.createElement("div");
+    layer.className = "organism-route-map";
+    host.append(layer);
+    let previous = null;
+    const parts = [];
+    function build(hit) {
+      const { bus, sender, subject, receivers } = hit.item;
+      function segment(from, to, kind, text, action) {
+        const line = document.createElement("div");
+        line.className = "organism-route-line is-" + kind;
+        const label = document.createElement("button");
+        label.type = "button";
+        label.className = "organism-route-label is-" + kind;
+        label.dataset.routeMarker = kind;
+        label.textContent = text;
+        label.title = text;
+        label.addEventListener("click", () => callbacks.onMessageMarker?.(action));
+        layer.append(line, label);
+        parts.push({ line, label, from, to, kind });
+      }
+      if (hit.transport) {
+        segment(sender.moduleId, null, "transport", "\u2197 " + bus.displayName + " \xB7 " + subject.subject, "transport");
+        const shown = /* @__PURE__ */ new Set();
+        for (const [index, receiver] of receivers.entries()) {
+          const id = receiver.site.moduleId;
+          if (shown.has(id)) continue;
+          shown.add(id);
+          segment(null, id, "possible", "\u21E2 " + (receiver.site.code?.callback || "Possible delivery") + " ?", index);
+        }
+      }
+      if (hit.contracts) {
+        const code = sender.code || {};
+        segment(sender.moduleId, null, "contracts", "\u25C7 " + (code.payload || "Wire expression"), "contracts");
+      }
+    }
+    function project(hit, layout, screen) {
+      if (hit?.kind !== "messageRoute" || !layout) hit = null;
+      const key = hit && [hit.id, hit.transport, hit.contracts].join("|");
+      if (key !== previous) {
+        previous = key;
+        layer.replaceChildren();
+        parts.length = 0;
+        if (hit) build(hit);
+      }
+      if (!hit) return;
+      const position = (id) => id ? layout.modulePositions[id]?.position : hit.item.bus.position;
+      for (const { from, to, line, label, kind } of parts) {
+        const a = position(from), b = position(to);
+        const start = a && screen(a), end = b && screen(b);
+        label.hidden = line.hidden = !(start && end);
+        if (label.hidden) continue;
+        const dx = end.x - start.x, dy = end.y - start.y;
+        const offset = kind === "contracts" ? 16 : -16;
+        line.style.width = Math.hypot(dx, dy) + "px";
+        line.style.transform = "translate(" + start.x + "px," + start.y + "px) rotate(" + Math.atan2(dy, dx) + "rad)";
+        label.style.transform = "translate(" + (start.x + dx / 2) + "px," + (start.y + dy / 2 + offset) + "px) translate(-50%,-50%)";
+      }
+    }
+    return { project, remove: () => layer.remove() };
+  }
   function organLabelLayer(host, callbacks) {
     const layer = document.createElement("div");
     layer.className = "organism-labels-layer";
@@ -17273,6 +17378,7 @@ window.MVPanels = {
     canvas.setAttribute("aria-label", "Code Organism biological projection");
     host.appendChild(canvas);
     const labelLayer = organLabelLayer(host, callbacks);
+    const routeLayer = messageRouteLayer(host, callbacks);
     let regionsVisible = true, shellMode = "shell";
     let model = null;
     let layout = null;
@@ -17316,6 +17422,7 @@ window.MVPanels = {
       ctx.fillRect(0, 0, w, h);
       hitTargets = [];
       labelLayer.replaceChildren();
+      if (!model) routeLayer.project(null, null, null);
       if (!model || !(model.modules || []).length) {
         ctx.fillStyle = dark ? "rgba(180,220,230,0.65)" : "rgba(20,55,68,0.65)";
         ctx.font = "13px -apple-system, sans-serif";
@@ -17334,6 +17441,7 @@ window.MVPanels = {
           y: h / 2 + panY - (p.y - bodyBounds.center.y) * scale
         };
       };
+      routeLayer.project(selection, layout, proj);
       const layerOnly = M.evaluateLayerVisibility(model, activeLayer);
       const baseVis = focusSet ? M.evaluateFocusVisibility(model, layerOnly, focusSet) : layerOnly;
       const isoVis = M.evaluateNeighborIsolation(model, neighborFocus);
@@ -17738,6 +17846,7 @@ window.MVPanels = {
       dispose: function() {
         disposed = true;
         if (ro) ro.disconnect();
+        routeLayer.remove();
         labelLayer.remove();
         if (canvas.parentElement) canvas.parentElement.removeChild(canvas);
       }
@@ -17758,6 +17867,7 @@ window.MVPanels = {
     renderer.domElement.setAttribute("aria-label", "Interactive 3D Code Organism view");
     host.appendChild(renderer.domElement);
     const labelLayer = organLabelLayer(host, callbacks);
+    const routeLayer = messageRouteLayer(host, callbacks);
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(45, 1, 0.2, 2600);
     camera.position.set(16, 18, 56);
@@ -18810,13 +18920,14 @@ window.MVPanels = {
       if (!busObjects.size) return;
       const layerFiltered = Boolean(baseLayerVisibility && baseLayerVisibility.layerFiltered);
       const transportOn = !baseLayerVisibility || !baseLayerVisibility.enabledLayers || baseLayerVisibility.enabledLayers.indexOf("transport") >= 0;
-      const selBusId = selection && selection.kind === "messageBus" ? selection.id : selection && selection.kind === "messageSubject" && selection.item ? selection.item.busId : null;
+      const selBusId = selection?.kind === "messageRoute" ? selection.item.bus.id : selection && selection.kind === "messageBus" ? selection.id : selection && selection.kind === "messageSubject" && selection.item ? selection.item.busId : null;
       let subjectModules = null;
-      if (selection && selection.kind === "messageSubject" && selection.item && selection.item.subject) {
-        subjectModules = /* @__PURE__ */ new Set();
-        (selection.item.subject.publishers || []).concat(selection.item.subject.subscribers || []).forEach(function(ep) {
-          subjectModules.add(ep.moduleId);
-        });
+      if (selection?.kind === "messageSubject" && selection.item) {
+        const subject = selection.item;
+        subjectModules = new Set([...subject.publishers || [], ...subject.subscribers || []].map((ep) => ep.moduleId));
+      } else if (selection?.kind === "messageRoute") {
+        const route = selection.item;
+        subjectModules = /* @__PURE__ */ new Set([route.sender.moduleId, ...route.receivers.map((r) => r.site.moduleId)]);
       }
       busObjects.forEach(function(entry, busId) {
         const isSel = selBusId === busId;
@@ -20361,6 +20472,11 @@ window.MVPanels = {
       }
     }
     function updateProjectedLabels() {
+      routeLayer.project(selection, layout, (pos) => {
+        tmpVec.set(pos.x, pos.y, pos.z).project(camera);
+        if (tmpVec.z < -1 || tmpVec.z > 1) return null;
+        return { x: (tmpVec.x + 1) * host.clientWidth / 2, y: (1 - tmpVec.y) * host.clientHeight / 2 };
+      });
       const hasSecurityBadges = Boolean(securityGroup.visible && securityGateObjects.size);
       const hasDiffBadges = Boolean(revisionDiff);
       if (!labelsVisible && !activeChannelFloatingLabels.length && !hasSecurityBadges && !hasDiffBadges || !model || !(model.modules || []).length) {
@@ -21491,6 +21607,7 @@ window.MVPanels = {
         glowTexture.dispose();
         renderer.dispose();
         if (renderer.domElement.parentElement) renderer.domElement.parentElement.removeChild(renderer.domElement);
+        routeLayer.remove();
         if (labelLayer.parentElement) labelLayer.parentElement.removeChild(labelLayer);
       }
     };
@@ -22838,6 +22955,20 @@ window.MVPanels = {
   function mountScene() {
     if (sceneApi) return;
     sceneApi = S.createScene(canvasHost, {
+      onMessageMarker: function(marker) {
+        if (selection?.kind !== "messageRoute") return;
+        if (typeof marker === "string") {
+          const site = selection.item.sender;
+          openSource(site.filePath, site.line, void 0, currentSnapshotId());
+        } else {
+          const row = inspectorBody.querySelector('[data-receiver="' + marker + '"]');
+          if (row instanceof HTMLDetailsElement) {
+            row.open = true;
+            row.scrollIntoView({ block: "nearest" });
+            row.querySelector("button")?.focus({ preventScroll: true });
+          }
+        }
+      },
       onSelect: function(hit) {
         if (hit && hit.kind === "organ") {
           selectOrgan(hit.id);
@@ -22976,6 +23107,7 @@ window.MVPanels = {
     ].join("|") : "empty";
     if (modelKey !== renderedModelKey) {
       renderedModelKey = modelKey;
+      if (selection && (selection.kind === "messageSubject" || selection.kind === "messageBus" || selection.kind === "messageRoute" && !selection.organId)) selection = null;
       if (cutawayId || selection && (selection.kind === "organ" || selection.organId)) {
         const id = cutawayId || (selection.kind === "organ" ? selection.id : selection.organId);
         dismissCutaway();
@@ -24416,7 +24548,7 @@ window.MVPanels = {
     inspectorBody.append(kpiGrid([
       { label: "Subjects", value: String(subjects.length), color: ps.color },
       { label: "Modules", value: String(members.length), color: ps.color },
-      { label: "Deliveries", value: M.formatCompactNumber((bus.deliveries || []).length), sub: "publisher \u2192 subscriber", color: ps.color }
+      { label: "Possible deliveries", value: M.formatCompactNumber((bus.deliveries || []).length), sub: "publisher \u2192 subscriber", color: ps.color }
     ]));
     const actions = mkEl("div", "organism-action-row");
     actions.append(mkButton("Show only what talks here", function() {
@@ -24542,8 +24674,202 @@ window.MVPanels = {
       sec.body.append(list);
       return sec.details;
     }
+    renderMessageLinks((site, topic) => site.role !== "subscribe" && topic.id === subject.id);
     inspectorBody.append(endpointSection("Publishers", publishers));
     inspectorBody.append(endpointSection("Subscribers", subscribers));
+  }
+  function openMessageRoute(bus, subject, sender, homeModuleId = sender.moduleId) {
+    const item = M.messageRoute(bus, subject, sender, visibleIdx);
+    const home = organOfModule(homeModuleId);
+    dismissCutaway();
+    if (shellMode !== "shell") setShellMode("shell", { fitAfterExit: false });
+    const hit = {
+      kind: "messageRoute",
+      id: item.id,
+      item,
+      organId: home && home.id,
+      transport: true,
+      contracts: !!(sender.code && sender.code.projection),
+      sample: null
+    };
+    selectAndInspect(hit, { focusCamera: false });
+    inspectorBody.scrollTop = 0;
+  }
+  function renderMessageLinks(accept) {
+    const buses = visibleModel && visibleModel.anatomy && visibleModel.anatomy.messageBuses || [];
+    const links = [];
+    for (const bus of buses) {
+      const listeners = /* @__PURE__ */ new Map(), incoming = /* @__PURE__ */ new Map();
+      for (const topic of bus.subjects) {
+        for (const site of topic.subscribers) {
+          if (accept(site, topic)) listeners.set(site.fileId + ":" + site.line, { topic, site });
+        }
+      }
+      if (listeners.size) {
+        for (const d of bus.deliveries || []) {
+          const listener = listeners.get(d.targetFileId + ":" + d.targetLine);
+          if (!listener) continue;
+          listener.matched = true;
+          incoming.set(d.subjectId + "|" + d.sourceFileId + ":" + d.sourceLine, listener.site);
+        }
+      }
+      for (const subject of bus.subjects) {
+        for (const sender of subject.publishers) {
+          const receiver = incoming.get(subject.id + "|" + sender.fileId + ":" + sender.line);
+          if (!accept(sender, subject) && !receiver) continue;
+          const origin = visibleIdx.functionsById.get(sender.functionId);
+          const name = origin ? origin.name : sender.role;
+          const row = hitRow(
+            receiver ? subject.subject + " \u21E2 " + (receiver.code?.callback || "Subscriber") : name + " \u2192 " + subject.subject,
+            bus.displayName,
+            receiver ? "Possible delivery \xB7 registration line " + receiver.line : (sender.code?.payload || sender.filePath) + " \xB7 line " + sender.line,
+            "",
+            () => openMessageRoute(bus, subject, sender, receiver?.moduleId)
+          );
+          row.dataset.routeSubject = subject.subject;
+          links.push(row);
+        }
+      }
+      for (const listener of listeners.values()) {
+        if (listener.matched) continue;
+        const { site, topic } = listener;
+        const item = Object.assign({ busId: bus.id, busName: bus.displayName }, topic);
+        links.push(hitRow(
+          topic.subject,
+          "Registration",
+          "No known publisher \xB7 line " + site.line,
+          "",
+          () => inspectMember(organOfModule(site.moduleId)?.id, "messageSubject", item)
+        ));
+      }
+    }
+    if (!links.length) return;
+    const section = mkSection("Follow a message", links.length, true);
+    section.body.append(...links);
+    inspectorBody.append(section.details);
+  }
+  function renderMessageRoute(hit, snapId) {
+    const route = hit.item;
+    const { bus, subject, sender, origin, receivers } = route;
+    const send = sender.code || {};
+    const projection = send.projection;
+    const example = hit.sample;
+    const ownerName = (site) => (organOfModule(site.moduleId) || visibleIdx.modulesById.get(site.moduleId) || {}).name || site.moduleId;
+    const hero = mkEl("div", "organism-hero-card organism-message-route");
+    hero.dataset.routeId = route.id;
+    hero.append(mkEl("span", "organism-kind-pill", example ? "Simulation \xB7 supplied example" : "Explore from source"));
+    hero.append(mkEl("h4", "", ownerName(sender) + " \u2192 " + bus.displayName + " \xB7 " + subject.subject));
+    const actions = mkEl("div", "organism-action-row");
+    function refresh(control) {
+      if (sceneApi) sceneApi.setSelection(hit);
+      renderInspector();
+      const next = inspectorBody.querySelector('[data-route-control="' + control + '"]');
+      if (next instanceof HTMLElement) next.focus({ preventScroll: true });
+    }
+    for (const key of ["transport", "contracts"]) {
+      const button = mkButton(key === "transport" ? "\u2192 Transport" : "\u25C7 Contracts", () => {
+        hit[key] = !hit[key];
+        refresh(key);
+      }, "arch-btn" + (hit[key] ? " on" : ""));
+      button.dataset.routeControl = key;
+      button.setAttribute("aria-pressed", String(hit[key]));
+      actions.append(button);
+    }
+    hero.append(actions);
+    if (M.supportsOrderExample(projection)) {
+      const simulate = mkButton(example ? "Return to source exploration" : 'Simulate example \xB7 ID "42", Cents 1500', () => {
+        hit.sample = example ? null : M.orderExample(projection, "42", 1500);
+        refresh("example");
+      }, "arch-btn organism-primary-btn");
+      simulate.dataset.routeControl = "example";
+      hero.append(simulate);
+    }
+    if (example) {
+      hero.append(mkEl("p", "organism-hero-summary", "Supplied input \xB7 " + example.input));
+      hero.append(mkEl("p", "organism-wire-value", send.payload + " \u2192 " + example.wire));
+      hero.append(mkEl("p", "organism-hero-summary", "Derived from ID as UTF-8. Cents is omitted from the message."));
+    }
+    inspectorBody.append(hero);
+    function source(parent, label, role, location, layer = "") {
+      if (!location) return;
+      const address = location.filePath + ":" + location.line;
+      const row = hitRow(label, role, address + " \u2197", "", () => openSource(location.filePath, location.line, void 0, snapId));
+      row.dataset.routeSource = address;
+      if (layer) row.dataset.routeLayer = layer;
+      parent.append(row);
+    }
+    function note(parent, text) {
+      parent.append(mkEl("p", "organism-hero-summary", text));
+    }
+    function section(title) {
+      const sec = mkSection(title, "", true);
+      sec.details.classList.add("organism-route-section");
+      inspectorBody.append(sec.details);
+      return sec.body;
+    }
+    function unmatched(parent) {
+      note(parent, "No known subscriber" + (isFolderFiltered ? " in this folder" : "") + ". The outgoing publication remains visible.");
+    }
+    const input = section("Sender \xB7 " + ownerName(sender));
+    if (origin) source(input, origin.name, "Function", origin.sourceLocation);
+    if (hit.transport) {
+      source(input, sender.snippet || subject.subject, sender.role, sender, "transport");
+      note(input, (send.subjectExpression || subject.symbol || "Subject") + " \u2192 " + subject.subject);
+      source(input, subject.subject, "Subject definition", send.subjectDefinition);
+    }
+    if (hit.contracts) {
+      const contract = section("\u25C7 Contracts \xB7 message boundary");
+      if (projection) {
+        source(contract, projection.parameter + " \xB7 " + projection.type, "Input type", projection.declaration);
+        for (const field of projection.fields) {
+          const sent = field.name === projection.sentField;
+          source(contract, field.name + " \xB7 " + field.type, sent ? "Used for bytes" : "Omitted", field.source);
+        }
+        note(contract, "Only " + projection.sentField + " becomes bytes. The struct stays in " + ownerName(sender) + ".");
+      } else {
+        note(contract, "Input type and field selection unresolved.");
+      }
+      source(contract, send.payload || sender.snippet || subject.subject, "Wire expression", sender, "contracts");
+      if (projection) note(contract, "[]byte \xB7 UTF-8" + (example ? " \xB7 " + example.wire : " \xB7 value unknown"));
+    }
+    if (!hit.transport && !hit.contracts) note(input, "Overlays hidden. Select Transport or Contracts to inspect the crossing.");
+    if (!receivers.length) unmatched(input);
+    for (const [index, receiver] of receivers.entries()) {
+      const { site, listener, handler, calls } = receiver;
+      const detail = site.code || {};
+      const destination = section("\u2192 " + ownerName(site) + " \xB7 " + (detail.callback || "Subscription"));
+      destination.parentElement.dataset.receiver = String(index);
+      const exact = listener.subject === subject.subject && !/[* >]/.test(subject.subject);
+      note(destination, "Possible delivery \xB7 " + (exact ? "exact subject" : "pattern") + " match to " + listener.subject + ". Source alone cannot establish receipt.");
+      if (hit.transport) {
+        source(destination, site.snippet || listener.subject, "Registration", site);
+        if (listener.id !== subject.id) source(destination, listener.subject, "Pattern definition", detail.subjectDefinition);
+      }
+      if (!handler) {
+        note(destination, "Handler unresolved.");
+        continue;
+      }
+      source(destination, handler.name, "Handler", handler.sourceLocation);
+      if (example) note(destination, "Assumed delivery for this example \xB7 received bytes = " + example.wire);
+      for (const step of calls) {
+        const { call, target, outputs } = step;
+        source(destination, call.expression, "Call site", call.source);
+        if (call.use === "stringFromData") {
+          note(destination, example ? "Derived receiver string \xB7 " + example.decoded : "Message bytes \u2192 string \xB7 value unknown");
+        }
+        if (target) source(destination, target.name, "Definition", target.sourceLocation);
+        else note(destination, "Target unresolved.");
+        for (const output of outputs) {
+          const { topic, publication } = output;
+          source(destination, publication.snippet || topic.subject, publication.role, publication);
+          if (output.forwarded) note(destination, "Reuses message data" + (example ? " \xB7 " + example.wire : ""));
+          const next = mkButton("Follow \u2192 " + topic.subject, () => openMessageRoute(bus, topic, publication), "arch-btn");
+          next.dataset.routeSubject = topic.subject;
+          destination.append(next);
+          if (!bus.deliveries.some((d) => d.subjectId === topic.id && d.sourceFileId === publication.fileId && d.sourceLine === publication.line)) unmatched(destination);
+        }
+      }
+    }
   }
   let cutawayId = null;
   function findOrgan(id) {
@@ -24686,6 +25012,7 @@ window.MVPanels = {
     function member(kind, item, name, badge, sub) {
       return hitRow(name, badge, sub, "", () => inspectMember(group.id, kind, item));
     }
+    renderMessageLinks((site) => group.moduleIds.includes(site.moduleId));
     section("Manifests", detail.manifests, (file) => member("file", file, file.name, "File", file.filePath));
     section("Modules", detail.modules, (mod) => member("module", mod, mod.name, mod.primaryLanguage, mod.modulePath));
     section("Cells", detail.cells, (file) => member("file", file, file.name, "File", file.filePath), "No files identified.", false);
@@ -24735,7 +25062,7 @@ window.MVPanels = {
         list.append(hitRow(
           bus.displayName || bus.id,
           countLabel((bus.subjects || []).length, "subject", "subjects"),
-          countLabel((bus.moduleIds || []).length, "module", "modules") + " \xB7 " + countLabel((bus.deliveries || []).length, "delivery", "deliveries"),
+          countLabel((bus.moduleIds || []).length, "module", "modules") + " \xB7 " + countLabel((bus.deliveries || []).length, "possible delivery", "possible deliveries"),
           ps.color,
           function() {
             selectAndInspect({ kind: "messageBus", id: bus.id, item: bus }, { focusCamera: true });
@@ -24975,6 +25302,8 @@ window.MVPanels = {
       renderOrganInspector(selection.item);
     } else if (selection.kind === "organPort") {
       renderOrganPort(selection.item, snapId);
+    } else if (selection.kind === "messageRoute") {
+      renderMessageRoute(selection, snapId);
     } else if (selection.kind === "module") {
       renderModuleInspector(selection.item, snapId);
     } else if (selection.kind === "messageBus") {
@@ -25948,6 +26277,7 @@ window.MVPanels = {
       else if (sceneApi && sceneApi.focusFile) sceneApi.focusFile(file.id);
     }, "arch-btn"));
     inspectorBody.append(actions);
+    renderMessageLinks((site) => site.fileId === file.id);
     const stFileDiff = currentState();
     const activeFileDiffObj = stFileDiff && stFileDiff.revisionDiff;
     if (activeFileDiffObj) {
@@ -26105,6 +26435,7 @@ window.MVPanels = {
       }, "arch-btn"));
     }
     inspectorBody.append(actions);
+    renderMessageLinks((site) => site.functionId === fn.id || site.code?.handlerId === fn.id);
     const stFnDiff = currentState();
     const activeFnDiff = stFnDiff && stFnDiff.revisionDiff;
     if (activeFnDiff) {

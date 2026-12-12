@@ -18,6 +18,7 @@ public struct OrganismMessageEndpoint: Codable, Equatable, Hashable, Sendable {
     public var line: Int
     public var functionId: String?
     public var snippet: String
+    public var code: OrganismMessageCode?
 
     public init(
         role: OrganismMessageRole,
@@ -63,10 +64,11 @@ public struct OrganismMessageSubject: Codable, Equatable, Hashable, Sendable {
     }
 }
 
-/// One file-to-file delivery over the bus: a line that sends on a subject and a line that listens on a
+/// One possible file-to-file delivery over the bus: a line that sends on a subject and a line that listens on a
 /// subject matching it.
 public struct OrganismMessageDelivery: Codable, Equatable, Hashable, Sendable {
     public var subjectId: String
+    public var subscriptionId: String?
     public var subject: String
     public var role: OrganismMessageRole
     public var sourceModuleId: String
@@ -80,6 +82,7 @@ public struct OrganismMessageDelivery: Codable, Equatable, Hashable, Sendable {
 
     public init(
         subjectId: String,
+        subscriptionId: String? = nil,
         subject: String,
         role: OrganismMessageRole,
         sourceModuleId: String,
@@ -92,6 +95,7 @@ public struct OrganismMessageDelivery: Codable, Equatable, Hashable, Sendable {
         targetLine: Int
     ) {
         self.subjectId = subjectId
+        self.subscriptionId = subscriptionId
         self.subject = subject
         self.role = role
         self.sourceModuleId = sourceModuleId
@@ -151,7 +155,7 @@ public enum OrganismMessagingAnalyzer {
 
     static let technologies: [Technology] = [
         Technology(id: "nats", displayName: "NATS", tokens: [
-            "nats-io/nats", "nats.Connect(", "from 'nats'", "from \"nats\"", "require('nats')", "require(\"nats\")",
+            "nats-io/nats", "nats://", "nats.Connect(", "from 'nats'", "from \"nats\"", "require('nats')", "require(\"nats\")",
             "import nats", "async_nats", "nats::", "jetstream.JetStream", "*nats.Conn", "nats.Msg",
         ]),
         Technology(id: "kafka", displayName: "Kafka", tokens: [
@@ -291,18 +295,20 @@ public enum OrganismMessagingAnalyzer {
             var seen = Set<String>()
         }
         var drafts: [String: [String: SubjectDraft]] = [:]
+        let routeIndex = OrganismMessageCodeIndex(model: model, files: files)
         for occ in occurrences {
             let tech = fileTechnology[occ.file.filePath] ?? moduleTechnology[occ.file.moduleId] ?? dominant
             var draft = drafts[tech]?[occ.pattern] ?? SubjectDraft()
             let key = "\(occ.role.rawValue)|\(occ.file.filePath)|\(occ.line)"
             guard draft.seen.insert(key).inserted else { continue }
             if draft.symbol == nil { draft.symbol = occ.symbol }
-            let endpoint = OrganismMessageEndpoint(
+            var endpoint = OrganismMessageEndpoint(
                 role: occ.role, moduleId: occ.file.moduleId, fileId: occ.file.id, filePath: occ.file.filePath,
                 line: occ.line,
                 functionId: enclosingFunctionId(in: functionsByFile[occ.file.filePath] ?? [], line: occ.line),
                 snippet: occ.snippet
             )
+            endpoint.code = routeIndex.evidence(for: endpoint, symbol: occ.symbol.flatMap { symbols[$0] })
             if occ.role == .subscribe { draft.subscribers.append(endpoint) } else { draft.publishers.append(endpoint) }
             drafts[tech, default: [:]][occ.pattern] = draft
         }
@@ -376,10 +382,11 @@ public enum OrganismMessagingAnalyzer {
                 for pub in sentSubject.publishers {
                     for sub in listenedSubject.subscribers {
                         if pub.filePath == sub.filePath && pub.line == sub.line { continue }
-                        let key = "\(sentSubject.id)|\(pub.filePath)|\(pub.functionId ?? "")|\(sub.filePath)|\(sub.functionId ?? "")"
+                        let key = "\(sentSubject.id)|\(pub.fileId):\(pub.line)|\(listenedSubject.id)|\(sub.fileId):\(sub.line)"
                         guard seen.insert(key).inserted else { continue }
                         deliveries.append(OrganismMessageDelivery(
-                            subjectId: sentSubject.id, subject: sentSubject.subject, role: pub.role,
+                            subjectId: sentSubject.id, subscriptionId: listenedSubject.id,
+                            subject: sentSubject.subject, role: pub.role,
                             sourceModuleId: pub.moduleId, targetModuleId: sub.moduleId,
                             sourceFileId: pub.fileId, targetFileId: sub.fileId,
                             sourceFunctionId: pub.functionId, targetFunctionId: sub.functionId,

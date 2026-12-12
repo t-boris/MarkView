@@ -1044,6 +1044,35 @@ const tradingLayout = {
 const tIdx = O.indexModel(tradingModel);
 const tAll = O.evaluateLayerVisibility(tradingModel, 'all');
 
+// The legacy bus still has a match without evidence of a callback or a specific payload.
+const sourceBus = structuredClone(tradingModel.anatomy.messageBuses[0]);
+const created = sourceBus.subjects[0];
+const send = created.publishers[0];
+const firstRoute = O.messageRoute(sourceBus, created, send, tIdx);
+check(firstRoute.receivers.length === 1 && !firstRoute.receivers[0].handler && !firstRoute.receivers[0].calls.length,
+    'A registration does not imply a handler in an older snapshot');
+const alternate = O.messageRoute(sourceBus, created, { ...send, line: 37 }, tIdx);
+check(!alternate.receivers.length && alternate.id !== firstRoute.id,
+    'Different sends in the same function have different identities and retain only their own match evidence');
+const wildcard = { id: 'listener', subject: 'orders.*', subscribers: created.subscribers, publishers: [] };
+sourceBus.subjects.push(wildcard);
+sourceBus.deliveries[0].subscriptionId = wildcard.id;
+check(O.messageRoute(sourceBus, created, send, tIdx).receivers[0].listener.subject === 'orders.*',
+    'A pattern match retains the actual subscription even if another topic has the same subscriber file');
+
+const projection = { type: 'types.Order', sentField: 'ID', fields: [{name: 'ID', type: 'string'}, {name: 'Cents', type: 'int64'}] };
+const sample = O.orderExample(projection, '42', 1500);
+check(sample.wire === '0x34 0x32 · 2 bytes' && sample.decoded === '"42"' && sample.input.includes('Cents: 1500'),
+    'Order bytes are produced from the supplied ID only');
+const other = O.orderExample(projection, 'é7', 0);
+check(other.wire === '0xc3 0xa9 0x37 · 3 bytes' && other.decoded === '"é7"' && other.input.includes('Cents: 0'),
+    'Byte length and decoding use UTF-8, not the number of characters or the amount');
+check(O.orderExample(projection, '', 1500).decoded === '""' && O.orderExample(projection, '42', 0).wire === sample.wire &&
+      O.orderExample(projection, 'a'.repeat(100), 50).wire.endsWith('… · 100 bytes'),
+    'Empty input, a different omitted amount and a bounded preview preserve the wire meaning');
+check(!O.orderExample(null, '42', 1500) && !O.orderExample({...projection, sentField: 'Ref'}, '42', 1500),
+    'An absent or different source projection cannot reuse the example');
+
 // Active set: only what is marked stays, each element with the shells that hold it.
 const activeFocus = O.focusFromEntries(tradingModel, tIdx, [{ kind: 'file', id: 'f:risk' }, { kind: 'module', id: 'm:store' }]);
 const activeVis = O.evaluateFocusVisibility(tradingModel, tAll, activeFocus);

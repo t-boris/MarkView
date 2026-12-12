@@ -919,6 +919,57 @@
         };
     }
 
+    // Follow only the analyzer's matches. Registration is not execution, and a publisher
+    // in the same file as a handler is relevant only through a resolved call.
+    function messageRoute(bus, subject, sender, idx) {
+        const subjects = bus.subjects || [];
+        const matches = (bus.deliveries || []).filter(d => d.subjectId === subject.id &&
+            d.sourceFileId === sender.fileId && d.sourceLine === sender.line);
+        const receivers = [];
+        for (const match of matches) {
+            const listener = subjects.find(s => s.id === (match.subscriptionId || match.subjectId));
+            const site = listener && listener.subscribers.find(s => s.fileId === match.targetFileId && s.line === match.targetLine);
+            if (!site) continue;
+            const code = site.code || {};
+            const handler = idx.functionsById.get(code.handlerId);
+            const calls = (handler && code.calls || []).map(call => {
+                const target = idx.functionsById.get(call.functionId);
+                const outputs = [];
+                if (target) {
+                    for (const topic of subjects) {
+                        for (const publication of topic.publishers) {
+                            if (publication.functionId !== target.id) continue;
+                            outputs.push({ topic, publication, forwarded: call.use === 'forwardMessage' &&
+                                !!(publication.code && publication.code.sendsParameterData) });
+                        }
+                    }
+                }
+                return { call, target, outputs };
+            });
+            receivers.push({ site, listener, handler, calls });
+        }
+        const id = JSON.stringify([bus.id, subject.id, sender.fileId, sender.line]);
+        return { id, bus, subject, sender, origin: idx.functionsById.get(sender.functionId), receivers };
+    }
+
+    // The supplied example is optional. Never inject these inputs into source exploration.
+    function supportsOrderExample(projection) {
+        return !!projection && projection.type.split('.').pop() === 'Order' && projection.sentField === 'ID' &&
+            projection.fields.some(f => f.name === 'ID' && f.type === 'string') &&
+            projection.fields.some(f => f.name === 'Cents' && f.type === 'int64');
+    }
+
+    function orderExample(projection, id, cents) {
+        if (!supportsOrderExample(projection)) return null;
+        const bytes = new TextEncoder().encode(id);
+        const preview = Array.from(bytes.slice(0, 32), b => '0x' + b.toString(16).padStart(2, '0')).join(' ');
+        return {
+            input: 'Order{ID: ' + JSON.stringify(id) + ', Cents: ' + cents + '}',
+            wire: (preview || '[]') + (bytes.length > 32 ? ' …' : '') + ' · ' + bytes.length + (bytes.length === 1 ? ' byte' : ' bytes'),
+            decoded: JSON.stringify(new TextDecoder().decode(bytes))
+        };
+    }
+
     /**
      * Project the selected snapshot into both the inspector and the cutaway. Only member
      * modules contribute cells. A crossing references the peer without adopting its files.
@@ -4279,6 +4330,7 @@
         isPathInFolder: isPathInFolder,
         indexModel: indexModel,
         organDetail: organDetail,
+        messageRoute, supportsOrderExample, orderExample,
         filterModelByFolder: filterModelByFolder,
         resolveNodeTransform: resolveNodeTransform,
         resolveTargetPoint: resolveTargetPoint,

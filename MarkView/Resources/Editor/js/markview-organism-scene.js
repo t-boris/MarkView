@@ -662,6 +662,71 @@
         };
     }
 
+    // Project the selected crossing onto the existing module positions in either renderer.
+    // The two source buttons share an anchor, with separate hit areas on either side.
+    function messageRouteLayer(host, callbacks) {
+        const layer = document.createElement('div');
+        layer.className = 'organism-route-map';
+        host.append(layer);
+        let previous = null;
+        const parts = [];
+        function build(hit) {
+            const { bus, sender, subject, receivers } = hit.item;
+            function segment(from, to, kind, text, action) {
+                const line = document.createElement('div');
+                line.className = 'organism-route-line is-' + kind;
+                const label = document.createElement('button');
+                label.type = 'button';
+                label.className = 'organism-route-label is-' + kind;
+                label.dataset.routeMarker = kind;
+                label.textContent = text;
+                label.title = text;
+                label.addEventListener('click', () => callbacks.onMessageMarker?.(action));
+                layer.append(line, label);
+                parts.push({ line, label, from, to, kind });
+            }
+            if (hit.transport) {
+                segment(sender.moduleId, null, 'transport', '↗ ' + bus.displayName + ' · ' + subject.subject, 'transport');
+                const shown = new Set();
+                for (const [index, receiver] of receivers.entries()) {
+                    const id = receiver.site.moduleId;
+                    if (shown.has(id)) continue;
+                    shown.add(id);
+                    segment(null, id, 'possible', '⇢ ' + (receiver.site.code?.callback || 'Possible delivery') + ' ?', index);
+                }
+            }
+            if (hit.contracts) {
+                const code = sender.code || {};
+                segment(sender.moduleId, null, 'contracts', '◇ ' + (code.payload || 'Wire expression'), 'contracts');
+            }
+        }
+
+        function project(hit, layout, screen) {
+            if (hit?.kind !== 'messageRoute' || !layout) hit = null;
+            const key = hit && [hit.id, hit.transport, hit.contracts].join('|');
+            if (key !== previous) {
+                previous = key;
+                layer.replaceChildren();
+                parts.length = 0;
+                if (hit) build(hit);
+            }
+            if (!hit) return;
+            const position = id => id ? layout.modulePositions[id]?.position : hit.item.bus.position;
+            for (const { from, to, line, label, kind } of parts) {
+                const a = position(from), b = position(to);
+                const start = a && screen(a), end = b && screen(b);
+                label.hidden = line.hidden = !(start && end);
+                if (label.hidden) continue;
+                const dx = end.x - start.x, dy = end.y - start.y;
+                const offset = kind === 'contracts' ? 16 : -16;
+                line.style.width = Math.hypot(dx, dy) + 'px';
+                line.style.transform = 'translate(' + start.x + 'px,' + start.y + 'px) rotate(' + Math.atan2(dy, dx) + 'rad)';
+                label.style.transform = 'translate(' + (start.x + dx / 2) + 'px,' + (start.y + dy / 2 + offset) + 'px) translate(-50%,-50%)';
+            }
+        }
+        return { project, remove: () => layer.remove() };
+    }
+
     /** @param {HTMLElement} host @param {any} callbacks */
     function organLabelLayer(host, callbacks) {
         const layer = document.createElement('div');
@@ -688,6 +753,7 @@
         canvas.setAttribute('aria-label', 'Code Organism biological projection');
         host.appendChild(canvas);
         const labelLayer = organLabelLayer(host, callbacks);
+        const routeLayer = messageRouteLayer(host, callbacks);
         let regionsVisible = true, shellMode = 'shell';
 
         /** @type {any} */ let model = null;
@@ -734,6 +800,7 @@
 
             hitTargets = [];
             labelLayer.replaceChildren();
+            if (!model) routeLayer.project(null, null, null);
             if (!model || !(model.modules || []).length) {
                 ctx.fillStyle = dark ? 'rgba(180,220,230,0.65)' : 'rgba(20,55,68,0.65)';
                 ctx.font = '13px -apple-system, sans-serif';
@@ -754,6 +821,7 @@
                 };
             };
 
+            routeLayer.project(selection, layout, proj);
             const layerOnly = M.evaluateLayerVisibility(model, activeLayer);
             const baseVis = focusSet ? M.evaluateFocusVisibility(model, layerOnly, focusSet) : layerOnly;
             const isoVis = M.evaluateNeighborIsolation(model, neighborFocus);
@@ -1118,6 +1186,7 @@
             dispose: function () {
                 disposed = true;
                 if (ro) ro.disconnect();
+                routeLayer.remove();
                 labelLayer.remove();
                 if (canvas.parentElement) canvas.parentElement.removeChild(canvas);
             }
@@ -1127,7 +1196,7 @@
     /**
      * Create the full Three.js Living Biological Anatomy 3D Scene (DEC-012, DEC-013, DEC-014, DEC-017).
      * @param {HTMLElement} host
-     * @param {{ onSelect?: (hit: any) => void, onEnterInside?: (moduleId: string, mod: any) => void, onDrillDeeper?: (hit: any) => void, onCameraChange?: (cam: any) => void, onVitalTick?: (step: any) => void }} callbacks
+     * @param {{ onSelect?: (hit: any) => void, onMessageMarker?: (marker: string|number) => void, onEnterInside?: (moduleId: string, mod: any) => void, onDrillDeeper?: (hit: any) => void, onCameraChange?: (cam: any) => void, onVitalTick?: (step: any) => void }} callbacks
      */
     function createScene(host, callbacks) {
         const THREE = window['MVThree'];
@@ -1148,6 +1217,7 @@
 
         // Projected 2D labels overlay (pointer-events: none so clicks pass straight through).
         const labelLayer = organLabelLayer(host, callbacks);
+        const routeLayer = messageRouteLayer(host, callbacks);
 
         const scene = new THREE.Scene();
         const camera = new THREE.PerspectiveCamera(45, 1, 0.2, 2600);
@@ -2372,14 +2442,16 @@
             const layerFiltered = Boolean(baseLayerVisibility && baseLayerVisibility.layerFiltered);
             const transportOn = !baseLayerVisibility || !baseLayerVisibility.enabledLayers ||
                 baseLayerVisibility.enabledLayers.indexOf('transport') >= 0;
-            const selBusId = selection && selection.kind === 'messageBus' ? selection.id
+            const selBusId = selection?.kind === 'messageRoute' ? selection.item.bus.id
+                : selection && selection.kind === 'messageBus' ? selection.id
                 : (selection && selection.kind === 'messageSubject' && selection.item ? selection.item.busId : null);
             /** @type {Set<string>|null} */ let subjectModules = null;
-            if (selection && selection.kind === 'messageSubject' && selection.item && selection.item.subject) {
-                subjectModules = new Set();
-                (selection.item.subject.publishers || []).concat(selection.item.subject.subscribers || []).forEach(function (/** @type {any} */ ep) {
-                    /** @type {Set<string>} */ (subjectModules).add(ep.moduleId);
-                });
+            if (selection?.kind === 'messageSubject' && selection.item) {
+                const subject = selection.item;
+                subjectModules = new Set([...(subject.publishers || []), ...(subject.subscribers || [])].map(ep => ep.moduleId));
+            } else if (selection?.kind === 'messageRoute') {
+                const route = selection.item;
+                subjectModules = new Set([route.sender.moduleId, ...route.receivers.map(r => r.site.moduleId)]);
             }
             busObjects.forEach(function (entry, busId) {
                 const isSel = selBusId === busId;
@@ -4188,6 +4260,11 @@
          * Project 3D organ, selected cell, and external exchange badges onto the 2D HTML overlay layer.
          */
         function updateProjectedLabels() {
+            routeLayer.project(selection, layout, pos => {
+                tmpVec.set(pos.x, pos.y, pos.z).project(camera);
+                if (tmpVec.z < -1 || tmpVec.z > 1) return null;
+                return { x: (tmpVec.x + 1) * host.clientWidth / 2, y: (1 - tmpVec.y) * host.clientHeight / 2 };
+            });
             const hasSecurityBadges = Boolean(securityGroup.visible && securityGateObjects.size);
             const hasDiffBadges = Boolean(revisionDiff);
             if ((!labelsVisible && !activeChannelFloatingLabels.length && !hasSecurityBadges && !hasDiffBadges) || !model || !(model.modules || []).length) {
@@ -5438,6 +5515,7 @@
                 glowTexture.dispose();
                 renderer.dispose();
                 if (renderer.domElement.parentElement) renderer.domElement.parentElement.removeChild(renderer.domElement);
+                routeLayer.remove();
                 if (labelLayer.parentElement) labelLayer.parentElement.removeChild(labelLayer);
             }
         };
