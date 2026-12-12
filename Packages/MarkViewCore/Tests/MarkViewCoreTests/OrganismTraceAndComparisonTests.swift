@@ -910,7 +910,8 @@ final class OrganismTraceAndComparisonTests: XCTestCase {
                                             otlpAttr("order.cents", int: 1500)]
             ]
             let span = makeSpan(spanId: "0000000000000001", name: "submit", baseNs: 1, startMs: 0, endMs: 10,
-                                attributes: [otlpAttr("legacy.span", int: 0)], events: [event])
+                                attributes: [otlpAttr("legacy.span", int: 0), otlpAttr("markview.step.key", string: "submit"),
+                                             otlpAttr("markview.attempt", int: 1)], events: [event])
             try writeJSON(makeOTLPPayload(serviceName: "orders", spans: [span]), to: bundle.appendingPathComponent("spans.json"))
             return try OrganismTraceImporter.importRecording(bundleURL: bundle, repoRoot: repo)
         }
@@ -971,6 +972,36 @@ final class OrganismTraceAndComparisonTests: XCTestCase {
         XCTAssertEqual(event.attributes["order.cents"], "1500")
         XCTAssertFalse(bindings.contains { $0.attribute == "order.cents" })
         XCTAssertFalse(String(decoding: try encoder.encode(modern), as: UTF8.self).contains("private-marker"))
+        let reloaded = try XCTUnwrap(OrganismTraceImporter.loadRecording(id: "old", in: repo))
+        func compareCrossing(_ candidate: OrganismImportedRecording) throws -> OrganismMessageComparison {
+            try XCTUnwrap(OrganismComparisonEngine.compare(reloaded, candidate).pairs.first?.crossings.first)
+        }
+        let crossing = try compareCrossing(modern)
+        let results = Dictionary(uniqueKeysWithValues: crossing.fields.map { ($0.name, $0.result) })
+        XCTAssertEqual(results, ["id": .unchanged, "address": .unavailable, "auth": .unavailable,
+                                 "count": .unavailable, "text": .unavailable, "wire": .unavailable])
+        var changedValue = modern
+        changedValue.spans[0].events[0].attributes["order.key"] = ""
+        XCTAssertEqual(try compareCrossing(changedValue).fields.first { $0.name == "id" }?.result, .changed)
+        let divergence = try XCTUnwrap(OrganismComparisonEngine.compare(reloaded, changedValue).divergences.first)
+        XCTAssertEqual(divergence.kind, .payloadChanged)
+        XCTAssertEqual(divergence.eventIdA, crossing.eventIdA)
+        XCTAssertEqual(divergence.eventIdB, crossing.eventIdB)
+        XCTAssertEqual(divergence.offsetMs, 2, accuracy: 0.000001)
+        changedValue.spans[0].events[0].attributes.removeValue(forKey: "order.key")
+        XCTAssertEqual(try compareCrossing(changedValue).fields.first { $0.name == "id" }?.result, .unavailable)
+        var conflicting = modern
+        if let index = conflicting.spans[0].events[0].bindings?.firstIndex(where: { $0.field == "id" }) {
+            conflicting.spans[0].events[0].bindings?[index].status = .conflict
+        }
+        XCTAssertEqual(try compareCrossing(conflicting).fields.first { $0.name == "id" }?.result, .unavailable)
+        var repeated = modern
+        repeated.spans[0].events.append(event)
+        XCTAssertEqual(try OrganismComparisonEngine.compare(reloaded, repeated).pairs.first?.crossings, [])
+        repeated.spans[0].events[1].kind = .messageReceive
+        XCTAssertEqual(try compareCrossing(repeated), crossing)
+        repeated.spans[0].events[0].destination = "another.topic"
+        XCTAssertEqual(try OrganismComparisonEngine.compare(reloaded, repeated).pairs.first?.crossings, [])
         XCTAssertEqual(try load([rule, changed(["field": "amount"])]).bindings?.map(\.status), [.conflict, .conflict])
         _ = try load([changed(["attribute": "order.key"])])
         func newClaims() throws -> [OrganismPayloadBinding] {
@@ -1577,6 +1608,8 @@ final class OrganismTraceAndComparisonTests: XCTestCase {
         XCTAssertTrue(retryUnpaired.isRetryAttempt)
         XCTAssertEqual(retryUnpaired.startOffsetMs, 145.0, accuracy: 0.01)
         XCTAssertEqual(retryUnpaired.endOffsetMs, 190.0, accuracy: 0.01)
+        XCTAssertEqual(retryUnpaired.durationMs, 45.0, accuracy: 0.01)
+        XCTAssertEqual(retryUnpaired.statusCode, .ok)
         XCTAssertEqual(retryUnpaired.resolution.filePath, "internal/adapter/gateway.go")
 
         // Explicit wait in onlyInB with exact timing
@@ -1590,6 +1623,8 @@ final class OrganismTraceAndComparisonTests: XCTestCase {
         XCTAssertEqual(statusDiv.offsetMs, 50.0, accuracy: 0.01)
         XCTAssertEqual(statusDiv.resolution.filePath, "internal/adapter/gateway.go")
         XCTAssertEqual(statusDiv.resolution.label, "Gateway.Charge")
+        XCTAssertEqual(comparison.divergences.first?.kind, .timingMismatch)
+        XCTAssertFalse(comparison.divergences.contains { $0.stepKey == "duplicate.step" || $0.summary.contains("unkeyed.debug") })
 
         let retryDiv = try XCTUnwrap(comparison.divergences.first { $0.kind == .retryAdded })
         XCTAssertEqual(retryDiv.offsetMs, 145.0, accuracy: 0.01)

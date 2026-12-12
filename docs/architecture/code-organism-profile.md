@@ -385,6 +385,21 @@ Consequences verified by `REQ-006`:
 - **Reordered parallel steps**: parallel branches with distinct `markview.step.key` values remain accurately paired even when their start order reverses between Run A and Run B.
 - **Extra retry**: an extra retry attempt (`attempt = 2`) present only in Run B never collides with `attempt = 1`; it renders as a separate unpaired occurrence at its exact recorded elapsed interval on the shared axis.
 
+### 5.4 Paired message crossings (Atlas REQ-021)
+
+Within a paired step and attempt, a message crossing pairs when each span
+has exactly one event with the same direction and known destination.
+Repeated events with the same direction and destination remain individually
+inspectable. Event order, elapsed time and message IDs from independent runs
+do not establish a pair.
+
+The inspector shows each crossing's event, span status and delivery evidence.
+Field bindings are resolved independently under §4.8. The comparison uses
+captured representations and any types known on both sides. A missing,
+redacted or disputed value leaves the comparison unavailable. Unpaired spans
+with missing or ambiguous keys are shown at their recorded times without
+claiming a confirmed route difference.
+
 ---
 
 ## 6. Trace-to-Source Mapping Precedence (`DEC-008`, `REQ-004`)

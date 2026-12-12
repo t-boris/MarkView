@@ -14,8 +14,28 @@ public enum OrganismDivergenceKind: String, Codable, Equatable, Hashable, Sendab
     case retryAdded
     case waitAdded
     case statusMismatch
+    case timingMismatch
+    case payloadChanged
     case onlyInA
     case onlyInB
+}
+
+/// Matched message events inside a uniquely paired step. Evidence stays on each recording's event.
+public struct OrganismMessageComparison: Codable, Equatable, Hashable, Sendable {
+    public struct Field: Codable, Equatable, Hashable, Sendable {
+        public enum Result: String, Codable, Sendable {
+            case unchanged, changed, unavailable
+        }
+
+        public var name: String
+        public var result: Result
+    }
+
+    public var eventIdA: String
+    public var eventIdB: String
+    public var offsetMsA: Double
+    public var offsetMsB: Double
+    public var fields: [Field]
 }
 
 /// Uniquely paired span occurrence across Run A and Run B matched by `(stepKey, attemptNumber)`.
@@ -40,6 +60,7 @@ public struct OrganismSpanComparisonPair: Identifiable, Codable, Equatable, Hash
     public var statusMatches: Bool
     public var isWaitingInterval: Bool
     public var resolution: OrganismSpanResolution
+    public var crossings: [OrganismMessageComparison]
 
     public init(
         id: String,
@@ -61,7 +82,8 @@ public struct OrganismSpanComparisonPair: Identifiable, Codable, Equatable, Hash
         statusB: OrganismSpanStatusCode,
         statusMatches: Bool,
         isWaitingInterval: Bool,
-        resolution: OrganismSpanResolution
+        resolution: OrganismSpanResolution,
+        crossings: [OrganismMessageComparison] = []
     ) {
         self.id = id
         self.stepKey = stepKey
@@ -83,6 +105,7 @@ public struct OrganismSpanComparisonPair: Identifiable, Codable, Equatable, Hash
         self.statusMatches = statusMatches
         self.isWaitingInterval = isWaitingInterval
         self.resolution = resolution
+        self.crossings = crossings
     }
 }
 
@@ -152,6 +175,8 @@ public struct OrganismComparisonDivergence: Identifiable, Codable, Equatable, Ha
     public var attemptNumber: Int?
     public var spanKeyA: String?
     public var spanKeyB: String?
+    public var eventIdA: String?
+    public var eventIdB: String?
     public var summary: String
     public var resolution: OrganismSpanResolution
 
@@ -165,6 +190,8 @@ public struct OrganismComparisonDivergence: Identifiable, Codable, Equatable, Ha
         attemptNumber: Int? = nil,
         spanKeyA: String? = nil,
         spanKeyB: String? = nil,
+        eventIdA: String? = nil,
+        eventIdB: String? = nil,
         summary: String,
         resolution: OrganismSpanResolution
     ) {
@@ -177,6 +204,8 @@ public struct OrganismComparisonDivergence: Identifiable, Codable, Equatable, Ha
         self.attemptNumber = attemptNumber
         self.spanKeyA = spanKeyA
         self.spanKeyB = spanKeyB
+        self.eventIdA = eventIdA
+        self.eventIdB = eventIdB
         self.summary = summary
         self.resolution = resolution
     }
@@ -286,7 +315,8 @@ public enum OrganismComparisonEngine {
                         statusB: counterpart.statusCode,
                         statusMatches: span.statusCode == counterpart.statusCode,
                         isWaitingInterval: span.isWaitingInterval || counterpart.isWaitingInterval,
-                        resolution: resolution
+                        resolution: resolution,
+                        crossings: compareMessages(span, counterpart)
                     )
                 )
             } else if listA.count > 1 || listB.count > 1 {
@@ -331,28 +361,10 @@ public enum OrganismComparisonEngine {
         // Collect chronological divergence entries with source resolutions for drill-down navigation.
         var divergences: [OrganismComparisonDivergence] = []
 
-        for pair in pairs where !pair.statusMatches {
-            divergences.append(
-                OrganismComparisonDivergence(
-                    id: "div:status:\(pair.id)",
-                    kind: .statusMismatch,
-                    offsetMs: min(pair.startOffsetMsA, pair.startOffsetMsB),
-                    durationMs: max(pair.durationMsA, pair.durationMsB),
-                    run: "both",
-                    stepKey: pair.stepKey,
-                    attemptNumber: pair.attemptNumber,
-                    spanKeyA: pair.spanKeyA,
-                    spanKeyB: pair.spanKeyB,
-                    summary: "\(pair.stepKey) (attempt \(pair.attemptNumber)) status diverged: A=\(pair.statusA.rawValue), B=\(pair.statusB.rawValue)",
-                    resolution: pair.resolution
-                )
-            )
+        for pair in pairs {
+            divergences.append(contentsOf: pairDivergences(pair))
         }
-
-        for item in onlyInA {
-            divergences.append(makeDivergence(for: item))
-        }
-        for item in onlyInB {
+        for item in onlyInA + onlyInB where item.reason == .noCounterpart {
             divergences.append(makeDivergence(for: item))
         }
 
@@ -376,6 +388,92 @@ public enum OrganismComparisonEngine {
     }
 
     // MARK: - Helpers
+
+    private struct CrossingKey: Hashable {
+        let kind: OrganismSpanEventKind
+        let destination: String
+    }
+
+    private static func compareMessages(
+        _ spanA: OrganismImportedSpan, _ spanB: OrganismImportedSpan
+    ) -> [OrganismMessageComparison] {
+        func messages(_ span: OrganismImportedSpan) -> [CrossingKey: [(id: String, event: OrganismSpanEvent)]] {
+            var result: [CrossingKey: [(String, OrganismSpanEvent)]] = [:]
+            for (index, event) in span.events.enumerated() {
+                guard event.kind == .messageSend || event.kind == .messageReceive,
+                      let destination = event.destination, !destination.isEmpty else { continue }
+                let key = CrossingKey(kind: event.kind, destination: destination)
+                let id = event.occurrenceId ?? OrganismPlaybackEngine.eventId(span.spanKey, index)
+                result[key, default: []].append((id, event))
+            }
+            return result
+        }
+
+        let eventsA = messages(spanA)
+        let eventsB = messages(spanB)
+        return eventsA.compactMap { key, events -> OrganismMessageComparison? in
+            guard events.count == 1, let a = events.first,
+                  let other = eventsB[key], other.count == 1, let b = other.first else { return nil }
+            let bindingsA = Dictionary(grouping: a.event.bindings ?? [], by: \.field)
+            let bindingsB = Dictionary(grouping: b.event.bindings ?? [], by: \.field)
+            let fields = Set(bindingsA.keys).union(bindingsB.keys).sorted().map { field in
+                OrganismMessageComparison.Field(name: field, result: compareField(
+                    capturedValue(bindingsA[field], event: a.event, span: spanA),
+                    capturedValue(bindingsB[field], event: b.event, span: spanB)
+                ))
+            }
+            return OrganismMessageComparison(
+                eventIdA: a.id, eventIdB: b.id, offsetMsA: a.event.offsetMs, offsetMsB: b.event.offsetMs, fields: fields
+            )
+        }.sorted { ($0.offsetMsA, $0.eventIdA) < ($1.offsetMsA, $1.eventIdA) }
+    }
+
+    private typealias CapturedValue = (raw: String, type: String?)
+
+    private static func capturedValue(
+        _ bindings: [OrganismPayloadBinding]?, event: OrganismSpanEvent, span: OrganismImportedSpan
+    ) -> CapturedValue? {
+        guard let bindings, bindings.count == 1, let binding = bindings.first,
+              binding.status == .captured, binding.annotation != nil || !binding.mappings.isEmpty else { return nil }
+        let attributes = binding.scope == "span" ? span.attributes : event.attributes
+        guard let value = attributes[binding.attribute], value != "[REDACTED]" else { return nil }
+        return (value, binding.valueType)
+    }
+
+    private static func compareField(_ a: CapturedValue?, _ b: CapturedValue?) -> OrganismMessageComparison.Field.Result {
+        guard let a, let b else { return .unavailable }
+        let typesDiffer = a.type != nil && b.type != nil && a.type != b.type
+        return a.raw.utf8.elementsEqual(b.raw.utf8) && !typesDiffer ? .unchanged : .changed
+    }
+
+    private static func pairDivergences(_ pair: OrganismSpanComparisonPair) -> [OrganismComparisonDivergence] {
+        func entry(
+            _ kind: OrganismDivergenceKind, _ offset: Double, _ summary: String, crossing: OrganismMessageComparison? = nil
+        ) -> OrganismComparisonDivergence {
+            OrganismComparisonDivergence(
+                id: "div:\(kind.rawValue):\(pair.id):\(crossing?.eventIdA ?? "")",
+                kind: kind, offsetMs: offset, durationMs: max(pair.durationMsA, pair.durationMsB),
+                run: "both", stepKey: pair.stepKey, attemptNumber: pair.attemptNumber,
+                spanKeyA: pair.spanKeyA, spanKeyB: pair.spanKeyB, eventIdA: crossing?.eventIdA, eventIdB: crossing?.eventIdB,
+                summary: "\(pair.stepKey) (attempt \(pair.attemptNumber)) · \(summary)", resolution: pair.resolution
+            )
+        }
+
+        let start = min(pair.startOffsetMsA, pair.startOffsetMsB)
+        var result: [OrganismComparisonDivergence] = []
+        if !pair.statusMatches {
+            result.append(entry(.statusMismatch, start, "Status: A=\(pair.statusA.rawValue), B=\(pair.statusB.rawValue)"))
+        }
+        if pair.startDeltaMs != 0 || pair.durationDeltaMs != 0 {
+            let offset = pair.startDeltaMs != 0 ? start : min(pair.endOffsetMsA, pair.endOffsetMsB)
+            result.append(entry(.timingMismatch, offset, "Elapsed timing differs"))
+        }
+        for crossing in pair.crossings where crossing.fields.contains(where: { $0.result == .changed }) {
+            result.append(entry(.payloadChanged, min(crossing.offsetMsA, crossing.offsetMsB),
+                                "Captured payload differs", crossing: crossing))
+        }
+        return result
+    }
 
     private static func compositeKey(for span: OrganismImportedSpan) -> CompositeKey? {
         guard let stepKey = span.stepKey?.trimmingCharacters(in: .whitespacesAndNewlines),

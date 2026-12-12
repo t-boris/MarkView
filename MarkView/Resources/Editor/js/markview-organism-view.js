@@ -292,6 +292,7 @@
     precisionStrip.setAttribute('aria-label', 'Language analysis precision');
     const statusPill = mkEl('div', 'organism-status');
     statusPill.setAttribute('role', 'status');
+    statusPill.setAttribute('role', 'status');
     statusPill.setAttribute('aria-live', 'polite');
     metaBar.append(folderBanner, precisionStrip, statusPill);
 
@@ -1564,7 +1565,7 @@
             },
             onSelect: function (hit) {
                 if (hit?.kind === 'span' && hit.item?.kind?.startsWith('message') && hit.item.offsetMs != null) {
-                    chooseRecordedEvent(hit.id, hit.side);
+                    chooseRecordedOccurrence(hit.id, hit.side);
                     return;
                 }
                 if (hit && hit.kind === 'organ') {
@@ -2200,8 +2201,7 @@
         deleteRecBtn.hidden = !activeRecId;
         deleteRecBtn.disabled = busy;
 
-        // Compare With selector: strictly ONLY eligible recordings sharing identical snapshotId (REQ-006)!
-        const eligible = M.eligibleComparisonPairs(recordings, snapId, activeRecId);
+        const otherRecordings = recordings.filter(r => r.recordingId !== activeRecId);
         const cmpBId = st.comparison && st.comparison.recordingB ? st.comparison.recordingB.recordingId : '';
         cmpSelect.textContent = '';
         const cmpNone = /** @type {HTMLOptionElement} */ (document.createElement('option'));
@@ -2209,22 +2209,23 @@
         if (!activeRecId) {
             cmpNone.textContent = 'Select a trace first';
             cmpSelect.title = 'Choose an active recording first to compare two traces on this snapshot';
-        } else if (!eligible.length) {
-            cmpNone.textContent = 'No matching trace on snapshot';
-            cmpSelect.title = 'Two-trace comparison requires both recordings to reference the exact same source snapshot identity';
+        } else if (!otherRecordings.length) {
+            cmpNone.textContent = 'No second recording';
+            cmpSelect.title = 'Import another recording to compare';
         } else {
             cmpNone.textContent = 'Single trace (no compare)';
             cmpSelect.title = 'Compare with another recording on this exact source snapshot';
         }
         cmpSelect.append(cmpNone);
-        eligible.forEach(function (r) {
+        otherRecordings.forEach(function (r) {
             const opt = /** @type {HTMLOptionElement} */ (document.createElement('option'));
             opt.value = r.recordingId;
-            opt.textContent = r.name + ' (' + M.formatMs(r.durationMs) + ')';
+            opt.textContent = r.name + ' (' + M.formatMs(r.durationMs) + ')' +
+                (r.snapshotId !== st.activeRecording?.snapshotId ? ' [different source snapshot]' : '');
             if (r.recordingId === cmpBId) opt.selected = true;
             cmpSelect.append(opt);
         });
-        cmpSelect.disabled = busy || !activeRecId || !eligible.length;
+        cmpSelect.disabled = busy || !activeRecId || !otherRecordings.length;
 
         syncSecondaryBarVisibility();
 
@@ -2255,6 +2256,7 @@
         });
 
         // Status / error readout
+        statusPill.title = st.error || '';
         if (st.error) {
             statusPill.textContent = st.error;
             statusPill.className = 'organism-status is-error';
@@ -2729,7 +2731,7 @@
         return Number.isFinite(ms) ? Number(ms.toFixed(6)) + ' ms' : 'Unknown time';
     }
 
-    function chooseRecordedEvent(id, side) {
+    function chooseRecordedOccurrence(id, side) {
         if (currentState()?.comparison && side && side !== selection?.side) {
             selection = { kind: 'span', id, side };
             syncScenario(true);
@@ -2740,7 +2742,14 @@
         chooseScenarioRow(id);
     }
 
-    function recordedFacts(card, row) {
+    function appendRecordedMetadata(card, entries) {
+        const meta = mkSection('Metadata', entries.length, false);
+        meta.details.dataset.recordedMetadata = '';
+        for (const item of entries) meta.body.append(factRow(item.label, item.value + (item.type ? ' · ' + item.type : '')));
+        card.append(meta.details);
+    }
+
+    function recordedFacts(card, row, pairedCrossing) {
         if (row.gap) {
             card.append(factRow('Unobserved interval', recordedTime(row.offsetMs) + ' → ' + recordedTime(row.gap.endOffsetMs)));
             if (row.gap.parentSpanKey) card.append(factRow('Within span', row.gap.parentSpanKey));
@@ -2754,24 +2763,73 @@
         if (span.attemptNumber) card.append(factRow('Attempt', String(span.attemptNumber)));
         if (span.retryOfSpanKey) card.append(factRow('Retry of', span.retryOfSpanKey));
         if (span.parentSpanId) card.append(factRow('Parent', span.traceId + ':' + span.parentSpanId));
-        if (!row.event) return;
+        if (!row.event || pairedCrossing) return;
         card.append(factRow('Operation', span.name), factRow('Message ID', row.event.messageId || 'Unavailable'));
         for (const link of row.delivery) {
             card.append(factRow('Delivery · ' + link.causalKind,
                 recordedTime(link.sendOffsetMs) + ' → ' + recordedTime(link.receiveOffsetMs)));
         }
         if (!row.before.length && !row.after.length) card.append(factRow('Payload', 'Unavailable · metadata only'));
-        const meta = mkSection('Metadata', row.metadata.length, false);
-        meta.details.dataset.recordedMetadata = '';
-        for (const item of row.metadata) meta.body.append(factRow(item.label, item.value + (item.type ? ' · ' + item.type : '')));
-        card.append(meta.details);
+        appendRecordedMetadata(card, row.metadata);
+    }
+
+    function matchingSpanPair(cmp, spanKey, side) {
+        return cmp?.pairs.find(pair => pair['spanKey' + side] === spanKey);
+    }
+
+    function pairedCrossing(row, cmp) {
+        const pair = matchingSpanPair(cmp, row.span.spanKey, row.side);
+        const crossing = pair?.crossings?.find(match => match['eventId' + row.side] === row.id);
+        if (!crossing) return null;
+        const card = mkEl('section', 'organism-recording-pair');
+        card.dataset.pairedCrossing = '';
+        card.append(mkEl('h5', '', 'Paired crossing'));
+        for (const side of ['A', 'B']) {
+            const recording = cmp['recording' + side];
+            const span = recording.spans.find(item => item.spanKey === pair['spanKey' + side]);
+            const eventId = crossing['eventId' + side];
+            const event = span?.events.find((item, index) =>
+                (item.occurrenceId || span.spanKey + ':event:' + index) === eventId);
+            if (!event) continue;
+            const { fields, metadata } = M.capturedMessage(span, event);
+            const run = mkEl('div', 'organism-recording-side');
+            run.dataset.comparisonSide = side;
+            run.append(mkButton('Run ' + side + ' · ' + recording.name, () => chooseRecordedOccurrence(eventId, side), 'arch-btn'),
+                factRow('Elapsed', recordedTime(event.offsetMs)), factRow('Span status', span.statusCode),
+                factRow('Occurrence', eventId), factRow('Message ID', event.messageId || 'Unavailable'));
+            const sent = event.kind === 'messageSend';
+            const links = (recording.messageLinks || []).filter(link => (sent ? link.sendEventId : link.receiveEventId) === eventId);
+            run.append(factRow('Crossing', links.length ? 'Observed delivery · ' + links.map(link => link.causalKind).join(', ') :
+                sent ? 'Observed send · no confirmed receive' : 'Observed receipt · source send unresolved'));
+            if (!fields.length) run.append(factRow('Payload', 'Unavailable · metadata only'));
+            for (const { name, result } of crossing.fields) {
+                const claims = fields.filter(field => field.expression === name);
+                const field = mkSection(name, claims.length ? M.previewValue(claims[0]) : 'Unavailable', true);
+                field.details.dataset.payloadField = name;
+                field.details.dataset.capture = claims[0]?.status || 'unavailable';
+                for (const claim of claims) {
+                    field.body.append(factRow('Capture', claim.status), factRow('Type', claim.type));
+                    for (const reason of claim.evidence) field.body.append(factRow('Binding', reason));
+                }
+                if (!claims.length) field.body.append(factRow('Capture', 'Unavailable'), factRow('Binding', 'No binding evidence'));
+                field.body.append(factRow('Comparison', result === 'changed' ? 'Value changed' :
+                    result === 'unchanged' ? 'Same recorded value' : 'Insufficient evidence'));
+                field.details.dataset.payloadComparison = result;
+                run.append(field.details);
+            }
+            appendRecordedMetadata(run, metadata);
+            card.append(run);
+        }
+        return card;
     }
 
     function renderScenarioStep(row) {
         const card = mkEl('section', 'organism-scenario-detail');
         card.dataset.scenarioSelected = row.id;
         card.append(mkEl('h4', '', row.kind + ' · ' + row.label), factRow('Evidence', row.origin));
-        if (row.span || row.gap) recordedFacts(card, row);
+        const comparison = currentState()?.comparison;
+        const paired = comparison && row.event ? pairedCrossing(row, comparison) : null;
+        if (row.span || row.gap) recordedFacts(card, row, paired);
         if (!row.gap) card.append(factRow('Participants', (row.from || 'Unknown origin') + (row.to ? ' → ' + row.to : '')),
             factRow('Mechanism', row.mechanism || row.kind));
         if (row.outcome) card.append(factRow('Outcome', row.outcome));
@@ -2788,7 +2846,9 @@
         if (row.source) card.append(factButton(M.fact('Open source', row.source, row.precision || 'line',
             row.observed ? 'Observation' : 'Source code'), scenario.snapshot));
         else if (!row.span && !row.gap) card.append(factRow('Source precision', row.precision || 'No unique source address'));
-        const stages = row.gap || row.span && !row.event ? [] : [['Before', row.before], ['After', row.after]];
+        if (paired) card.append(paired);
+        else if (comparison && row.event) card.append(factRow('Crossing comparison', 'No unique event with the same direction and destination in the paired step'));
+        const stages = paired || row.gap || row.span && !row.event ? [] : [['Before', row.before], ['After', row.after]];
         for (const [label, values] of stages) {
             const detail = mkSection(label, values?.length || 'Unavailable', true);
             for (const item of values || []) {
@@ -2937,6 +2997,7 @@
                 bar.type = 'button';
                 bar.className = classes.join(' ');
                 bar.dataset.spanKey = span.spanKey;
+                bar.dataset.recordingSide = laneKind;
                 bar.dataset.startMs = String(span.startOffsetMs || 0);
                 bar.dataset.endMs = String(span.endOffsetMs || 0);
                 placeBar(bar, span.startOffsetMs || 0, span.endOffsetMs || 0);
@@ -2952,23 +3013,13 @@
                     (span.statusCode === 'error' ? ' — ERROR: ' + (span.statusMessage || '') : '') +
                     (!target.mapped ? ' — Observed (unmapped)' : '') + ' · ' + boundary;
                 bar.setAttribute('aria-label', bar.title);
-                bar.addEventListener('click', function () {
-                    pausePlayback();
-                    seekTo(span.startOffsetMs || 0);
-                    selection = { kind: 'span', id: span.spanKey, side: laneKind, item: span };
-                    syncScenarioFromMap(selection);
-                    if (sceneApi) sceneApi.setSelection(selection);
-                    if (inspectorCollapsed) setInspectorCollapsed(false);
-                    inspectorMode = 'inspect';
-                    syncInspectorHeader();
-                    renderInspector();
-                });
+                bar.addEventListener('click', () => chooseRecordedOccurrence(span.spanKey, laneKind));
                 track.append(bar);
 
                 (span.events || []).forEach(function (ev, i) {
                     if (ev.kind !== 'messageSend' && ev.kind !== 'messageReceive') return;
                     const id = ev.occurrenceId || span.spanKey + ':event:' + i;
-                    const tick = mkButton(ev.kind === 'messageSend' ? '↗' : '↘', () => chooseRecordedEvent(id, laneKind),
+                    const tick = mkButton(ev.kind === 'messageSend' ? '↗' : '↘', () => chooseRecordedOccurrence(id, laneKind),
                         'organism-msg-tick ' + (ev.kind === 'messageSend' ? 'is-send' : 'is-recv'));
                     tick.dataset.messageEvent = id;
                     tick.style.left = Math.max(0, Math.min(99.5, ((ev.offsetMs || 0) / spanDenom) * 100)) + '%';
@@ -3024,21 +3075,31 @@
 
             const unmappedA = (cmp.recordingA.spans || []).filter(function (s) { return !M.spanTargetInfo(s).mapped; });
             const unmappedB = (cmp.recordingB.spans || []).filter(function (s) { return !M.spanTargetInfo(s).mapped; });
-            if (unmappedA.length || unmappedB.length) {
-                const unTrack = createLane('Observed (unmapped)', 'is-unmapped-lane');
-                populateSpanTrack(unTrack, cmp.recordingA, 'A', false);
-                populateSpanTrack(unTrack, cmp.recordingB, 'B', false);
+            if (unmappedA.length) {
+                populateSpanTrack(createLane('● Run A · unmapped', 'is-run-a'), cmp.recordingA, 'A', false, onlyAKeys);
+            }
+            if (unmappedB.length) {
+                populateSpanTrack(createLane('◆ Run B · unmapped', 'is-run-b'), cmp.recordingB, 'B', false, onlyBKeys);
             }
 
             tlSummaryBadges.append(mkEl('span', 'organism-tl-pill is-shared', (cmp.pairs || []).length + ' paired'));
             if ((cmp.onlyInA || []).length) {
-                tlSummaryBadges.append(mkEl('span', 'organism-tl-pill is-run-a', cmp.onlyInA.length + ' only A'));
+                tlSummaryBadges.append(mkEl('span', 'organism-tl-pill is-run-a', cmp.onlyInA.length + ' unpaired A'));
             }
             if ((cmp.onlyInB || []).length) {
-                tlSummaryBadges.append(mkEl('span', 'organism-tl-pill is-run-b', cmp.onlyInB.length + ' only B'));
+                tlSummaryBadges.append(mkEl('span', 'organism-tl-pill is-run-b', cmp.onlyInB.length + ' unpaired B'));
+            }
+            const unpairedCount = onlyAKeys.size + onlyBKeys.size;
+            if (unpairedCount) {
+                const button = mkButton(unpairedCount + ' unpaired', () => {
+                    pausePlayback();
+                    selectAndInspect({ kind: 'unpaired', id: 'unpaired', item: cmp }, { focusCamera: false });
+                }, 'organism-tl-pill', 'Inspect unpaired occurrences and their recorded outcomes');
+                button.dataset.unpairedOccurrences = '';
+                tlSummaryBadges.append(button);
             }
             if (divergences.length) {
-                const jumpDivBtn = mkButton('✦ ' + divergences.length + ' divergences', function () {
+                const jumpDivBtn = mkButton('✦ First divergence', function () {
                     const first = divergences[0];
                     if (!first) return;
                     pausePlayback();
@@ -3049,7 +3110,7 @@
                     inspectorMode = 'inspect';
                     syncInspectorHeader();
                     renderInspector();
-                }, 'organism-tl-pill is-divergence', 'Jump to first divergence point');
+                }, 'organism-tl-pill is-divergence', 'Jump to first supported divergence');
                 tlSummaryBadges.append(jumpDivBtn);
             }
         } else if (rec) {
@@ -3125,16 +3186,16 @@
 
         const activeKeys = new Set();
         if (evaluatedComparison) {
-            evaluatedComparison.runA.activeSpans.forEach(function (s) { activeKeys.add(s.spanKey); });
-            evaluatedComparison.runB.activeSpans.forEach(function (s) { activeKeys.add(s.spanKey); });
+            evaluatedComparison.runA.activeSpans.forEach(function (s) { activeKeys.add('A:' + s.spanKey); });
+            evaluatedComparison.runB.activeSpans.forEach(function (s) { activeKeys.add('B:' + s.spanKey); });
         } else if (evaluatedPlayback) {
-            evaluatedPlayback.activeSpans.forEach(function (s) { activeKeys.add(s.spanKey); });
+            evaluatedPlayback.activeSpans.forEach(function (s) { activeKeys.add('single:' + s.spanKey); });
         }
         const activeBoundaries = new Set();
         const bars = tlTracks.querySelectorAll('.organism-span-bar');
         for (let i = 0; i < bars.length; i++) {
             const bar = /** @type {HTMLElement} */ (bars[i]);
-            const active = activeKeys.has(bar.dataset.spanKey || '');
+            const active = activeKeys.has(bar.dataset.recordingSide + ':' + bar.dataset.spanKey);
             bar.classList.toggle('is-active', active);
             if (active && bar.dataset.parentSpan && bar.dataset.boundaryLabel) activeBoundaries.add(bar.dataset.boundaryLabel);
         }
@@ -5817,6 +5878,8 @@
             return;
         } else if (selection.kind === 'divergence') {
             renderDivergenceInspector(selection.item, snapId);
+        } else if (selection.kind === 'unpaired' && currentState()?.comparison) {
+            renderUnpairedOccurrences(currentState().comparison);
         } else {
             renderOverviewInspector();
         }
@@ -7708,10 +7771,19 @@
         if (span.stepKey) inspectorBody.append(factRow('Step key', span.stepKey));
         if (span.attemptNumber) inspectorBody.append(factRow('Attempt #', String(span.attemptNumber)));
         inspectorBody.append(factRow('Timing', M.formatMs(span.startOffsetMs) + ' → ' + M.formatMs(span.endOffsetMs) + ' (' + M.formatMs(span.durationMs) + ')'));
+        inspectorBody.append(factRow('Span status', span.statusCode || 'Unknown'));
         if (span.isWaitingInterval) inspectorBody.append(factRow('Wait kind', span.waitKind || 'recorded wait'));
         if (span.isRetryAttempt) inspectorBody.append(factRow('Retry of', span.retryOfSpanKey || 'explicitly linked'));
         if (span.statusCode === 'error') inspectorBody.append(factRow('Error', span.statusMessage || 'error'));
         inspectorBody.append(factRow('Mapping status', target.mapped ? ('Mapped (' + target.precision + ' via ' + target.source + ')') : 'Observed (unmapped — no unique target)'));
+        const pair = matchingSpanPair(st.comparison, span.spanKey, side);
+        if (pair) {
+            const other = side === 'B' ? 'A' : 'B';
+            inspectorBody.append(mkButton('Inspect paired step in Run ' + other,
+                () => chooseRecordedOccurrence(pair['spanKey' + other], other), 'arch-btn'),
+            factRow('Elapsed difference (B − A)', 'start ' + recordedTime(pair.startDeltaMs) +
+                ' · duration ' + recordedTime(pair.durationDeltaMs)));
+        }
 
         if (target.mapped) inspectorBody.append(exploreButton({ label: target.label, fnId: target.functionId,
             source: target.filePath ? { filePath: target.filePath, line: target.line || 1 } : null,
@@ -7733,7 +7805,7 @@
             inspectorBody.append(mkEl('h5', '', 'Recorded Events (' + evs.length + ')'));
             evs.forEach(function (ev, i) {
                 const line = ev.kind === 'messageSend' || ev.kind === 'messageReceive' ?
-                    mkButton('', () => chooseRecordedEvent(ev.occurrenceId || span.spanKey + ':event:' + i, side),
+                    mkButton('', () => chooseRecordedOccurrence(ev.occurrenceId || span.spanKey + ':event:' + i, side),
                         'arch-btn organism-event-row') : mkEl('div', 'organism-event-row');
                 const icon = ev.kind === 'messageSend' ? '↗ Send' : ev.kind === 'messageReceive' ? '↘ Receive' : ev.kind;
                 line.textContent = icon + ' · ' + (ev.name || '') + (ev.destination ? ' [' + ev.destination + ']' : '') + ' @ ' + M.formatMs(ev.offsetMs);
@@ -7753,7 +7825,7 @@
         inspectorBody.append(mkEl('span', 'organism-kind-pill is-divergence', '✦ Divergence Point · ' + (div.kind || 'diff')));
         inspectorBody.append(mkEl('h4', '', div.summary || div.stepKey || 'Divergence'));
         inspectorBody.append(factRow('Elapsed offset', M.formatMs(div.offsetMs)));
-        if (div.side) inspectorBody.append(factRow('Side', div.side));
+        if (div.run) inspectorBody.append(factRow('Run', div.run === 'both' ? 'A and B' : div.run));
         if (div.stepKey) inspectorBody.append(factRow('Step key', div.stepKey));
         if (div.attemptNumber) inspectorBody.append(factRow('Attempt #', String(div.attemptNumber)));
 
@@ -7765,17 +7837,29 @@
             }, 'arch-btn organism-primary-btn'));
         }
 
-        if (div.spanKeyA) {
-            inspectorBody.append(mkButton('Inspect Run A Span', function () {
-                selection = { kind: 'span', id: div.spanKeyA, side: 'A', item: { spanKey: div.spanKeyA } };
-                renderInspector();
-            }, 'arch-link'));
+        for (const side of ['A', 'B']) {
+            const event = div['eventId' + side];
+            const id = event || div['spanKey' + side];
+            if (id) inspectorBody.append(mkButton('Inspect Run ' + side + (event ? ' Crossing' : ' Span'),
+                () => chooseRecordedOccurrence(id, side), 'arch-link'));
         }
-        if (div.spanKeyB) {
-            inspectorBody.append(mkButton('Inspect Run B Span', function () {
-                selection = { kind: 'span', id: div.spanKeyB, side: 'B', item: { spanKey: div.spanKeyB } };
-                renderInspector();
-            }, 'arch-link'));
+    }
+
+    function renderUnpairedOccurrences(cmp) {
+        inspectorBody.append(mkEl('h4', '', 'Unpaired occurrences'));
+        const reasons = { missingFields: 'Missing step key or attempt', ambiguousKey: 'Ambiguous step key and attempt',
+            noCounterpart: 'No counterpart with this key and attempt' };
+        for (const side of ['A', 'B']) {
+            const items = cmp['onlyIn' + side] || [];
+            const section = mkSection('Run ' + side + ' · ' + cmp['recording' + side].name, items.length, true);
+            for (const item of items) {
+                const label = item.name + (item.attemptNumber ? ' · attempt ' + item.attemptNumber : '');
+                const button = mkButton(label, () => chooseRecordedOccurrence(item.spanKey, side), 'arch-btn');
+                button.dataset.unpairedSpan = item.spanKey;
+                section.body.append(button, factRow(reasons[item.reason], recordedTime(item.startOffsetMs) +
+                    ' · ' + recordedTime(item.durationMs) + ' duration · ' + item.statusCode));
+            }
+            inspectorBody.append(section.details);
         }
     }
 

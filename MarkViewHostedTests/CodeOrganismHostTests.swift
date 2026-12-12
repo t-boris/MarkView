@@ -2143,16 +2143,17 @@ extension EditorHostTests {
         let captured = try XCTUnwrap(store.state.currentSnapshotId)
         XCTAssertTrue(captured.hasPrefix("local:"))
         XCTAssertEqual(store.state.model?.boundaries?.document.snapshotId, captured)
-        let base: Int64 = 1_733_800_000_000_000_000
         let trace = "11111111111111111111111111111111"
         let parent = "aaaa000000000001"
         let bundleParent = FileManager.default.temporaryDirectory.appendingPathComponent("mv-orders-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: bundleParent) }
         func importRun(_ name: String, key: String, annotated: Bool) async throws {
+            let base: Int64 = annotated ? 1_733_900_000_000_000_000 : 1_733_800_000_000_000_000
             let attr = OrganismHostFixture.strAttr
             var fields = [
                 attr("messaging.destination.name", "orders.created"), attr("markview.message.id", "publish-42"),
                 attr(key, "42"), OrganismHostFixture.intAttr("order.cents", 1500),
+                attr(annotated ? "order.version" : "legacy.version", annotated ? "v2" : "v1"),
                 attr("document.body", "private-body-marker"), attr("http.request.header.authorization", "credential-marker")
             ]
             if annotated {
@@ -2161,16 +2162,18 @@ extension EditorHostTests {
                 fields.append(attr("markview.payload.field.absent", "price"))
                 fields.append(attr("markview.payload.field.note", "note"))
                 fields.append(attr("note", "test"))
+                fields.append(attr("markview.payload.field.order.version", "version"))
             }
             let events: [[String: Any]] = [
                 ["name": "markview.message.send", "timeUnixNano": String(base + 45_000_000), "attributes": fields],
                 ["name": "markview.message.send", "timeUnixNano": String(base + 46_000_000),
                  "attributes": [attr("messaging.destination.name", "audit"), attr("markview.message.id", "audit-1")]]
             ]
-            let spans = [
+            var spans = [
                 OrganismHostFixture.makeSpan(traceId: trace, spanId: parent, name: "submit",
-                    startNs: base, endNs: base + 80_000_000,
+                    startNs: base, endNs: base + 80_000_000, statusCode: annotated ? 0 : 1,
                     attributes: [attr("code.file.path", "services/orders/main.go"),
+                                 attr("markview.step.key", "submit"), OrganismHostFixture.intAttr("markview.attempt", 1),
                                  attr("code.function.name", "submit"), OrganismHostFixture.intAttr("code.line.number", 15)],
                     events: events),
                 OrganismHostFixture.makeSpan(traceId: trace, spanId: "aaaa000000000002", parentSpanId: parent, name: "Encode",
@@ -2187,6 +2190,13 @@ extension EditorHostTests {
                     links: [["traceId": trace, "spanId": "aaaa000000000003",
                              "attributes": [["key": "markview.retry", "value": ["boolValue": true]]]]])
             ]
+            if annotated {
+                spans.append(OrganismHostFixture.makeSpan(traceId: trace, spanId: "aaaa000000000006", parentSpanId: parent,
+                    name: "Retry once more", startNs: base + 76_000_000, endNs: base + 79_000_000, statusCode: 2,
+                    attributes: [attr("markview.step.key", "publish.retry"), OrganismHostFixture.intAttr("markview.attempt", 3)],
+                    links: [["traceId": trace, "spanId": "aaaa000000000005",
+                             "attributes": [OrganismHostFixture.boolAttr("markview.retry", true)]]]))
+            }
             let bundle = try OrganismHostFixture.writeBundle(in: bundleParent, name: name, manifest: [
                 "schemaVersion": 1, "gitCommit": commit, "recordingId": name, "name": name,
                 "recordingStartUnixNano": String(base), "sourceMode": "local-edits", "sourceSnapshotId": captured
@@ -2194,13 +2204,15 @@ extension EditorHostTests {
                                           "scopeSpans": [["spans": spans]]]]])
             await store.importTrace(bundleURL: bundle, root: repo)?.value
             XCTAssertNil(store.state.error)
-            XCTAssertEqual(store.state.activeRecording?.spans.count, 5)
+            XCTAssertEqual(store.state.activeRecording?.spans.count, annotated ? 6 : 5)
         }
         try await importRun("orders", key: "legacy.order_id", annotated: false)
         XCTAssertEqual(store.state.activeRecording?.spans.first?.events.first?.bindings, [])
         let mappings: [[String: String]] = [
             ["snapshotId": captured, "service": "orders", "operation": "submit", "direction": "send",
              "destination": "orders.created", "attribute": "legacy.order_id", "field": "id"],
+            ["snapshotId": captured, "service": "orders", "operation": "submit", "direction": "send",
+             "destination": "orders.created", "attribute": "legacy.version", "field": "version"],
             ["snapshotId": captured, "service": "orders", "operation": "submit", "direction": "send",
              "destination": "orders.created", "attribute": "note", "field": "memo"]
         ]
@@ -2314,6 +2326,104 @@ extension EditorHostTests {
             return 'source';
             """)
         XCTAssertEqual(explored, "source")
+        let separate = try OrganismHostFixture.writeBundle(in: bundleParent, name: "committed", manifest: [
+            "schemaVersion": 1, "gitCommit": commit, "recordingId": "committed", "sourceSnapshotId": savedCommit
+        ], spans: ["resourceSpans": [["scopeSpans": [["spans": [OrganismHostFixture.makeSpan(
+            traceId: trace, spanId: parent, name: "submit", startNs: 1, endNs: 2
+        )]]]]]])
+        await restored.importTrace(bundleURL: separate, root: repo)?.value
+        XCTAssertNil(restored.state.error)
+        await restored.selectRecording(recordingId: "orders", root: repo)?.value
+        func selectComparison(_ other: String) async throws {
+            let start = bridge.messages.count
+            _ = try await page(restored.state, """
+                const picker = view.querySelector('#organism-compare-select');
+                const option = Array.from(picker.options).find(o => o.value === kind);
+                must(option && (kind !== 'committed' || option.textContent.includes('different source snapshot')), 'Compare option');
+                picker.value = kind;
+                picker.dispatchEvent(new Event('change', { bubbles: true }));
+                return 'requested';
+                """, kind: other)
+            for _ in 0..<50 {
+                let payload = bridge.messages.dropFirst(start).compactMap { $0["payload"] as? [String: Any] }
+                    .first { $0["action"] as? String == "organismCompare" }
+                if let payload, case .organismCompare(let a, let b) = XRayCommand.parse("organismCompare", payload: payload) {
+                    XCTAssertEqual(a, "orders")
+                    XCTAssertEqual(b, other)
+                    await restored.compareRecordings(recordingIdA: a, recordingIdB: b, root: repo)?.value
+                    return
+                }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            XCTFail("Missing organismCompare request")
+        }
+        try await selectComparison("committed")
+        XCTAssertNil(restored.state.comparison)
+        XCTAssertEqual(restored.state.activeRecording?.recordingId, "orders")
+        _ = try await page(restored.state, """
+            must(view.querySelector('.organism-status.is-error')?.textContent.includes('different source snapshots'),
+                'Incompatible snapshot explanation');
+            must(!view.querySelector('.is-run-b'), 'Incompatible run must remain separate');
+            return 'explained';
+            """)
+        try await selectComparison("modern")
+        XCTAssertNil(restored.state.error)
+        let compare = try XCTUnwrap(restored.state.comparison)
+        XCTAssertEqual(compare.pairs.count, 1)
+        XCTAssertEqual(compare.divergences.map(\.kind), [.statusMismatch, .payloadChanged, .retryAdded])
+        XCTAssertEqual(compare.onlyInB.first { $0.attemptNumber == 3 }?.durationMs, 3)
+        let compared = try await page(restored.state, """
+            const button = text => Array.from(body.querySelectorAll('button')).find(b => b.textContent.includes(text));
+            const occurrence = () => view.querySelector('[data-scenario-row][aria-current="true"]');
+            const current = () => body.querySelector('[data-scenario-selected]');
+            const side = s => body.querySelector('[data-comparison-side="' + s + '"]');
+            const field = (s, key) => side(s)?.querySelector('[data-payload-field="' + key + '"]');
+            for (const theme of ['light','dark']) {
+                document.documentElement.dataset.theme = theme;
+                window.MVArchitecture.organism.setTheme();
+                const lane = s => view.querySelector('.organism-lane.is-run-' + s);
+                must(lane('a').textContent.includes('Run A: orders') && lane('b').textContent.includes('Run B: modern') &&
+                    getComputedStyle(lane('a').querySelector('.organism-span-bar')).borderTopStyle === 'solid' &&
+                    getComputedStyle(lane('b').querySelector('.organism-span-bar')).borderTopStyle === 'dashed', 'Text and patterns');
+                view.querySelector('[title="Jump to first supported divergence"]').click();
+                must(body.textContent.includes('statusMismatch') && body.textContent.includes('0 ms'), 'First observed divergence');
+                button('Inspect Run A Span').click();
+                must(current().textContent.includes('submit') && occurrence().textContent.includes('submit'), 'Run A sequence');
+                lane('a').querySelector('[data-message-event]').click();
+                must(side('A').textContent.includes('45 ms') && side('B').textContent.includes('45 ms') &&
+                    side('A').textContent.includes('ok') && side('B').textContent.includes('unset') &&
+                    side('A').textContent.includes('no confirmed receive') && side('B').textContent.includes('no confirmed receive'),
+                    'Independent statuses and recording starts');
+                must(field('A','id').dataset.payloadComparison === 'unchanged' && field('A','id').textContent.includes('Project mapping') &&
+                    field('B','id').textContent.includes('Producer annotation') && field('B','id').textContent.includes('42'), 'Two bindings');
+                must(field('A','version').dataset.payloadComparison === 'changed' && field('A','version').textContent.includes('v1') &&
+                    field('B','version').textContent.includes('v2'), 'Actual changed field');
+                must(['body', 'price', 'memo', 'note'].every(name => field('A', name).dataset.payloadComparison === 'unavailable' &&
+                    field('B', name).dataset.payloadComparison === 'unavailable') &&
+                    field('B','memo').dataset.capture === 'conflict' && field('B','body').dataset.capture === 'redacted', 'Inconclusive evidence');
+                must(side('A').querySelector('[data-recorded-metadata]').textContent.includes('order.cents') &&
+                    side('B').querySelector('[data-recorded-metadata]').textContent.includes('order.cents') &&
+                    !json.includes('private-body-marker') && !json.includes('credential-marker'), 'Metadata and privacy');
+                side('B').querySelector('button').click();
+                must(view.querySelector('.organism-scenario-title').textContent.includes('modern') &&
+                    occurrence().dataset.operation === 'Send' && button('Open Snapshot Source'), 'Run B occurrence and mapped participant');
+                side('A').querySelector('button').click();
+                must(view.querySelector('.organism-scenario-title').textContent.includes('orders') &&
+                    occurrence().dataset.operation === 'Send' && button('Open Snapshot Source'), 'Return to Run A participant');
+                lane('b').querySelectorAll('[data-message-event]')[1].click();
+                must(side('A').textContent.includes('Unavailable · metadata only') && side('B').textContent.includes('Unavailable · metadata only') &&
+                    !body.querySelector('[data-payload-comparison="changed"]'), 'Empty paired crossing');
+                view.querySelector('[data-unpaired-occurrences]').click();
+                must(body.textContent.includes('Missing step key or attempt') && body.textContent.includes('Retry once more · attempt 3') &&
+                    body.textContent.includes('76 ms · 3 ms duration · error'), 'Unpaired coverage, retry interval and status');
+                button('Retry once more').click();
+                must(current().textContent.includes('76 ms → 79 ms') && occurrence().textContent.includes('Retry once more'),
+                    'Retry in its own sequence');
+                must(view.querySelector('[data-organism-control="compare-revision-select"]'), 'Separate structural comparison');
+            }
+            return 'compared';
+            """)
+        XCTAssertEqual(compared, "compared")
         // Even an explicit subsequent revision of this same snapshot's rules cannot
         // reclassify the imported occurrence. Leaving playback restores the newer edit.
         await store.selectSnapshot(snapshotId: captured, root: repo)?.value

@@ -468,5 +468,6 @@
         return text.length > 180 ? text.slice(0, 180) + '… · ' + text.length + ' characters' : text;
     }
 
-    Object.assign(O, { scenarioGraph: graph, addOccurrence: add, entrySignature, sourceScenario, recordedScenario, previewValue });
+    Object.assign(O, { scenarioGraph: graph, addOccurrence: add, entrySignature, sourceScenario, recordedScenario,
+        capturedMessage, previewValue });
 })(window["MVOrganism"]);

@@ -1780,6 +1780,23 @@ html[data-theme="light"] .organism-lane.is-run-b .organism-lane-label { color: #
     background: transparent;
     color: var(--text-secondary);
 }
+.organism-span-bar.lane-B.is-unmapped { border-style: dashed; }
+
+.organism-recording-pair,
+.organism-recording-side {
+    display: grid;
+    gap: 6px;
+    min-width: 0;
+}
+
+.organism-recording-side {
+    padding: 8px;
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+}
+
+.organism-recording-side[data-comparison-side="B"] { border-style: dashed; }
+
 .organism-span-bar.is-active {
     box-shadow: 0 0 0 1.5px var(--accent-primary, #38e8d5);
     filter: brightness(1.18);
