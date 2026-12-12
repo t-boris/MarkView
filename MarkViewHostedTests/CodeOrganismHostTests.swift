@@ -1693,6 +1693,159 @@ extension EditorHostTests {
                 cell.click();
                 require(body.textContent.includes('Local type · Preview') && body.textContent.includes('label: Label'), 'Local type and fields');
                 get('[data-full-anatomy]').click();
+                // Exercise the same keydown handlers as the packaged inspector, without a map hit.
+                const media = window.matchMedia;
+                window.matchMedia = query => query.includes('prefers-reduced-motion') ?
+                    { matches: theme === 'dark' } : media.call(window, query);
+                try {
+                    const press = (key, element = document.activeElement) => {
+                        element.focus();
+                        require(document.activeElement === element, 'Focus ' + key + ' on ' + element.className);
+                        element.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+                    };
+                    const activate = (element, name) => {
+                        require(element, 'Keyboard target ' + name);
+                        press('Enter', element);
+                    };
+                    const outline = () => press('o', view.querySelector('[data-organism-control="outline"]'));
+                    const list = selector => Array.from(body.querySelectorAll(selector));
+                    const note = () => view.querySelector('.organism-navigation-note');
+                    const scope = folderScope => window.setOrganismState(root, { ...JSON.parse(json), folderScope });
+                    outline();
+                    press('ArrowDown');
+                    require(document.activeElement.dataset.organId, 'Arrow from group summary to organ');
+                    const home = list('[data-organ-id]').find(element => element.textContent.includes('checkout'));
+                    activate(home, 'checkout');
+                    const homeId = home.dataset.organId;
+                    const port = get('[data-member-kind="organPort"]');
+                    activate(port, 'port');
+                    const portId = port.dataset.memberId;
+                    require(get('[data-port-id]')?.dataset.portId === portId, 'Organ port selected');
+                    press('Escape');
+                    require(document.activeElement.dataset.memberId === portId &&
+                        get('[data-organ-id]')?.dataset.organId === homeId, 'Return to the port in its organ');
+                    press('Escape');
+                    require(document.activeElement.dataset.organId === homeId, 'Return to outline');
+                    const aggregate = list('[data-route-count]').find(el => el.dataset.routeCount === '4' && el.textContent.includes('NATS'));
+                    activate(aggregate, 'aggregate');
+                    require(list('[data-system-site="transport"]').length === 4, 'Named aggregate members');
+                    press('Escape');
+                    activate(get('[data-system-view="transport"]'), 'transport');
+                    activate(row('HTTP', '/inventory'), 'HTTP');
+                    activate(row('interface', 'OrderRequest'), 'contract');
+                    require(get('[data-selected-site="contracts"]'), 'Contract via keyboard');
+                    press('Escape');
+                    require(get('[data-selected-site="transport"]') && document.activeElement.textContent.includes('OrderRequest'),
+                        'Back to carrier and invoking control');
+                    activate(get('[data-explore-source]'), 'scenario');
+                    press('t');
+                    const firstStep = document.activeElement;
+                    require(firstStep.dataset.scenarioRow, 'Timeline shortcut');
+                    press('ArrowDown');
+                    const step = document.activeElement.dataset.scenarioRow;
+                    require(step && firstStep.dataset.scenarioRow !== step, 'Next row by keyboard');
+                    press('Enter');
+                    require(get('[data-scenario-selected]')?.dataset.scenarioSelected === step &&
+                        view.querySelector('.organism-step-direction').textContent.includes('→') &&
+                        view.querySelector('[data-scenario-control="play"]').textContent === 'Play', 'Paused direction and selection');
+                    press('Escape');
+                    require(document.activeElement.dataset.scenarioRow === step &&
+                        firstStep.getAttribute('aria-current') === 'true', 'Back to current timeline');
+                    press('Enter');
+                    scope('packages/shared');
+                    require(!get('[data-scenario-selected]') && !note().hidden && note().textContent.includes('scenario step'),
+                        'Filtering the active step does not select another row');
+                    scope(null);
+                    require(get('[data-scenario-selected]')?.dataset.scenarioSelected === step, 'Restore the previous timeline occurrence');
+                    view.querySelector('[data-scenario-control="close"]').click();
+                    outline();
+                    activate(list('[data-organ-id]').find(el => el.dataset.organId === homeId), 'home for focus');
+                    const camera = () => JSON.stringify(window.MVArchitecture.organism.getStats().camera);
+                    const beforeFocus = camera();
+                    press('/');
+                    const field = document.activeElement;
+                    require(field.classList.contains('organism-search-input'), 'Search shortcut');
+                    field.value = 'send';
+                    field.dispatchEvent(new Event('input'));
+                    press('ArrowDown');
+                    require(document.activeElement.classList.contains('organism-search-hit'), 'Reach results');
+                    press('Enter');
+                    const context = () => get('.organism-focus-homes')?.textContent.includes('checkout') &&
+                        get('[data-continuations]')?.textContent.includes('inventory') &&
+                        Array.from(view.querySelectorAll('.organism-label[data-organ-id]')).some(el =>
+                            !el.hidden && el.dataset.organId === homeId) &&
+                        Array.from(view.querySelectorAll('[data-system-marker]')).some(el => el.title.includes('to inventory'));
+                    require(context(), 'Search keeps the outline and named continuation');
+                    // Fit is synchronous even in an offscreen WebView without animation frames.
+                    view.querySelector('[data-organism-control="fit-all"]').click();
+                    require(camera() !== beforeFocus, 'Camera actually moved during focus');
+                    const tool = name => view.querySelector('[data-organism-control="' + name + '"]');
+                    tool('active-mark').click();
+                    tool('focus-clear').click();
+                    require(camera() === beforeFocus && get('[data-organ-id]')?.dataset.organId === homeId, 'Search restores camera and selection');
+                    tool('active-only').click();
+                    require(context(), 'Active set keeps the outline and continuation');
+                    view.querySelector('[data-organism-control="fit-all"]').click();
+                    require(camera() !== beforeFocus, 'Active camera is framed on the subset');
+                    tool('active-only').click();
+                    require(camera() === beforeFocus && get('[data-organ-id]')?.dataset.organId === homeId, 'Active restores camera and selection');
+                    tool('active-clear').click();
+
+                    activate(get('[data-member-kind="organPort"]'), 'port before scope');
+                    const selectedPort = get('[data-port-id]').dataset.portId;
+                    scope('services');
+                    require(get('[data-port-id]')?.dataset.portId === selectedPort, 'Filter keeps exact port');
+                    scope('packages/contracts');
+                    require(!get('[data-port-id]') && !note().hidden && note().textContent.includes('packages/contracts'),
+                        'Unavailable selection is explained');
+                    scope(null);
+                    require(note().hidden && get('[data-port-id]')?.dataset.portId === selectedPort, 'Restore port by ID');
+                    const earlier = JSON.parse(json);
+                    earlier.model.snapshotId = earlier.currentSnapshotId = 'prior-snapshot';
+                    earlier.model.sourceKind = 'committed';
+                    window.setOrganismState(root, earlier);
+                    require(get('[data-port-id]')?.dataset.portId === selectedPort, 'Retain port on historical snapshot');
+                    scope('packages/shared');
+                    require(body.textContent.includes('No recording selected'), 'No recording still allows navigation');
+                    outline();
+                    activate(get('[data-system-view="transport"]'), 'empty transport');
+                    require(body.textContent.includes('No recognized transport'), 'Explain absent transport');
+                    const partial = JSON.parse(json);
+                    partial.folderScope = 'packages/shared';
+                    for (const file of partial.model.files) {
+                        file.precision = 'filesOnly';
+                        file.isParsed = false;
+                    }
+                    partial.model.functions = [];
+                    window.setOrganismState(root, partial);
+                    outline();
+                    const moduleRow = get('[data-module-id]');
+                    activate(moduleRow.closest('details').querySelector('summary'), 'modules');
+                    activate(moduleRow, 'module with partial analysis');
+                    require(body.textContent.includes('File precision'), 'Module gives actual coverage');
+                    activate(get('.organism-file-name'), 'file with partial analysis');
+                    require(body.textContent.includes('File precision') && body.textContent.includes('normalize.go'), 'File precision');
+                    activate(list('button').find(b => b.textContent === 'Open Source ↗'), 'partial source');
+                    const dense = JSON.parse(json);
+                    const ports = dense.model.anatomy.sites.ports;
+                    const request = ports.find(p => p.mechanism === 'HTTP' && p.direction === 'outbound');
+                    for (let i = 0; i < 75; ++i) ports.push({ ...request, destination: '/sample/' + i });
+                    window.setOrganismState(root, dense);
+                    outline();
+                    activate(get('[data-system-view="transport"]'), 'dense transport');
+                    activate(get('[data-show-more]'), 'second page');
+                    const member = document.activeElement.dataset.siteId;
+                    require(member && list('[data-system-site="transport"]').length > 60, 'Focus on the next page of routes');
+                    press('Enter');
+                    require(get('[data-selected-site="transport"]'), 'Open a route beyond the first page');
+                    press('Escape');
+                    require(document.activeElement.dataset.siteId === member, 'Return to the same route beyond the first page');
+                    scope(null);
+                    outline();
+                    view.querySelector('.organism-inspector-head-actions button[title*="overview"]').click();
+                } finally {
+                    window.matchMedia = media;
+                }
             }
             return "passed";
         } catch (error) {
@@ -1710,7 +1863,8 @@ extension EditorHostTests {
             .filter { ($0["action"] as? String) == "organismOpenSource" }
         let expected = [("services/inventory/Bridge.swift", 9), ("services/inventory/Bridge.swift", 2),
                         ("services/inventory/receive.ts", 4), ("packages/contracts/order.ts", 1), ("services/checkout/send.ts", 6),
-                        ("services/checkout/send.ts", 7), ("packages/shared/normalize.go", 3), ("services/inventory/event.go", 7)]
+                        ("services/checkout/send.ts", 7), ("packages/shared/normalize.go", 3), ("services/inventory/event.go", 7),
+                        ("packages/shared/normalize.go", 1)]
         XCTAssertEqual(opens.count, expected.count * 2)
         for (i, message) in opens.enumerated() {
             let site = expected[i % expected.count]

@@ -1498,6 +1498,34 @@ check(branches.some(b => b.entries.length > 1 && b.entries.every(e => e.points.l
 const shopCell = anatomyOf(shop, shop.anatomy.organGroups.find(g => g.name === 'orders'));
 check(shopCell.cells.some(c => c.roles.some(r => r.name === 'Local type · References' && r.label === 'Local')),
     'Local type references remain selectable at cell scale');
+// Rebuild selected cards against the current snapshot, never the old object or a name match.
+const historicalShop = structuredClone(shop);
+historicalShop.snapshotId = 'earlier';
+historicalShop.functions.find(f => f.id === 'fn:submit').sourceLocation.line = 41;
+const rebind = (address, model = historicalShop) => O.resolveSelection(model, O.indexModel(model), address);
+const goTo = (kind, item, organId) => O.selectionAddress({ kind, id: item.id, item, organId });
+const orderHome = shop.anatomy.organGroups.find(g => g.name === 'orders');
+const submitAddress = goTo('function', shop.functions.find(fn => fn.id === 'fn:submit'), orderHome.id);
+check(rebind(submitAddress).item.sourceLocation.line === 41, 'The same function ID gets the new source line');
+const unrelated = structuredClone(historicalShop);
+Object.assign(unrelated.functions.find(fn => fn.id === 'fn:submit'), { id: 'fn:other', moduleId: 'm:risk' });
+check(!rebind(submitAddress, unrelated), 'A function with the same name in another organ cannot take over selection');
+for (const [kind, item] of [['organ', orderHome], ['atlasCell', shopCell.cells[0]], ['atlasRole', shopCell.roles[0]],
+    ['organPort', shopCell.ports[0]], ['systemView', systems.views[0]], ['systemSite', contract],
+    ['systemBundle', branches.find(b => b.entries.length > 1)]]) {
+    const next = rebind(goTo(kind, item, orderHome.id), { ...structuredClone(shop), snapshotId: 'earlier' });
+    check(next?.item !== item && next?.item.id === item.id, kind + ' selection is recovered by ID from a new model');
+}
+const scopedShop = O.filterModelByFolder(shop, null, 'services/risk').model;
+check(!rebind(goTo('organPort', shopCell.ports[0], orderHome.id), scopedShop) && !rebind(submitAddress, scopedShop),
+    'No stale port or function address after folder filtering');
+const selectedPublication = O.messageRoute(atlasBus, atlasTopic, atlasTopic.publishers[0], O.indexModel(shop));
+const routeAddress = goTo('messageRoute', selectedPublication, orderHome.id);
+check(rebind(routeAddress)?.item.sender !== selectedPublication.sender && !rebind(routeAddress, scopedShop),
+    'A route needs the bus, subject and exact publisher');
+const reverseFocus = O.systemBundles(systems, layersOn, http, { 'm:risk': true });
+check(reverseFocus.some(b => b.emphasis && b.hidden === 'orders' && b.from === null && b.to === 'm:risk'),
+    'A hidden incoming continuation retains its origin and direction');
 const multiRequest = structuredClone(shop);
 multiRequest.anatomy.sites.ports.push(
     { mechanism: 'HTTP', operation: 'GET', direction: 'outbound', source: { ...ship, line: 14 }, destination: '/other' },

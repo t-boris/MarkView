@@ -167,7 +167,9 @@
             if (file) cell.files.add(file);
             const site = fact(label, source, precision);
             const sourceId = JSON.stringify([model.snapshotId, site.filePath, site.line, site.endLine, site.moduleId]);
-            const id = JSON.stringify([cell.id, sourceId, name, label, direction]);
+            // The citation belongs to one snapshot. The role can survive a revision
+            // when the same cell and exact site still perform this operation.
+            const id = JSON.stringify([cell.id, site.filePath, site.line, site.moduleId, name, label, direction]);
             const entry = { id, name, label, sourceId, site, facts: [site, ...facts], direction, cellId: cell.id };
             roles.push(entry);
             cell.roles.push(entry);
@@ -966,5 +968,68 @@
             Number(b.emphasis) - Number(a.emphasis) || Number(!!b.observed) - Number(!!a.observed) || b.entries.length - a.entries.length);
     }
 
-    Object.assign(O, { siteKey, systemIndex, systemBundles, deliveryRule, matchReason, boundaryOrigin, boundaryImpact, recordedBoundaries, atlasCounts, observation, atlasAnatomy, routeFacts, edgeFacts, fact, symbol, messageFacts, messageEvidence });
+    // Keep only addresses while the selected item is outside the current scope.
+    // Recreate its content from the current index, including every source link.
+    function selectionAddress(hit) {
+        if (!hit) return null;
+        const { kind, id, organId, item, side } = hit;
+        const address = { kind, id, organId, side };
+        if (kind === 'messageSubject') address.busId = item.busId;
+        if (kind === 'messageRoute') Object.assign(address, {
+            busId: item.bus.id, topic: item.subject.id, line: item.sender.line, fileId: item.sender.fileId,
+            transport: hit.transport, contracts: hit.contracts
+        });
+        if (kind === 'systemSite') address.routeId = item.route?.id;
+        if (kind === 'systemBundle') address.layer = item.layer;
+        if (kind === 'shellInterface') Object.assign(address, { moduleId: item.moduleId, fileId: item.fileId });
+        return address;
+    }
+
+    function resolveSelection(model, idx, address, visibility = null) {
+        if (!model || !address) return null;
+        const { kind, id } = address;
+        const anatomy = model.anatomy || {};
+        const byId = list => list?.find(item => item.id === id);
+        const indexed = { module: idx.modulesById, file: idx.filesById, function: idx.functionsById,
+            vessel: idx.vesselsById, fileDependency: idx.fileDepsById, entryPoint: idx.entryPointsById };
+        const home = address.organId && anatomy.organGroups?.find(group => group.id === address.organId);
+        let item = indexed[kind]?.get(id);
+        if (kind === 'organ') item = byId(anatomy.organGroups);
+        if (kind === 'externalExchange') item = byId(anatomy.externalExchanges);
+        if (kind === 'securityControl') item = byId(anatomy.security?.controls);
+        if (kind === 'securityBoundary') item = anatomy.security?.boundaryAssessments?.find(a => a.exchangeId === id);
+        if (kind === 'messageBus') item = byId(anatomy.messageBuses);
+        if (kind === 'shellInterface') item = byId(O.collectUnitInterfaces(model, idx,
+            address.fileId ? 'file' : 'module', address.fileId || address.moduleId));
+        if (kind === 'messageSubject' || kind === 'messageRoute') {
+            const bus = anatomy.messageBuses?.find(b => b.id === address.busId);
+            if (!bus) return null;
+            if (kind === 'messageSubject') {
+                const subject = byId(bus.subjects);
+                if (subject) item = { ...subject, busId: bus.id, busName: bus.displayName };
+            } else {
+                const topic = bus.subjects.find(t => t.id === address.topic);
+                const sender = topic?.publishers.find(p => p.fileId === address.fileId && p.line === address.line);
+                if (sender) item = O.messageRoute(bus, topic, sender, idx);
+            }
+        }
+        if (home && ['organPort', 'atlasCell', 'atlasRole', 'atlasJob'].includes(kind)) {
+            const detail = atlasAnatomy(model, idx, home);
+            item = byId({ organPort: detail.ports, atlasCell: detail.cells, atlasRole: detail.roles, atlasJob: detail.jobs }[kind]);
+        }
+        if (kind === 'systemView') item = byId(systemIndex(model, idx).views);
+        if (kind === 'systemSite') {
+            item = systemIndex(model, idx).byId.get(id);
+            const route = item?.routes?.find(r => r.id === address.routeId);
+            if (route) item = { ...item, route };
+        }
+        if (kind === 'systemBundle') item = byId(systemBundles(systemIndex(model, idx), new Set([address.layer]), null, visibility));
+        if (['outline', 'systemIndex', 'backbone'].includes(kind)) item = { id };
+        if (!item) return null;
+        const mod = kind === 'module' ? item.id : item.moduleId;
+        const organId = home && (!mod || home.moduleIds.includes(mod)) ? home.id : null;
+        return { ...address, organId, item };
+    }
+
+    Object.assign(O, { selectionAddress, resolveSelection, siteKey, systemIndex, systemBundles, deliveryRule, matchReason, boundaryOrigin, boundaryImpact, recordedBoundaries, atlasCounts, observation, atlasAnatomy, routeFacts, edgeFacts, fact, symbol, messageFacts, messageEvidence });
 })(window["MVOrganism"]);

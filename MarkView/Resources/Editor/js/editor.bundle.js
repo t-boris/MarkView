@@ -18713,7 +18713,7 @@ window.MVPanels = {
       if (file) cell.files.add(file);
       const site = fact(label, source, precision);
       const sourceId = JSON.stringify([model.snapshotId, site.filePath, site.line, site.endLine, site.moduleId]);
-      const id = JSON.stringify([cell.id, sourceId, name, label, direction]);
+      const id = JSON.stringify([cell.id, site.filePath, site.line, site.moduleId, name, label, direction]);
       const entry = { id, name, label, sourceId, site, facts: [site, ...facts], direction, cellId: cell.id };
       roles.push(entry);
       cell.roles.push(entry);
@@ -19618,7 +19618,80 @@ window.MVPanels = {
     }
     return Array.from(bundles.values()).sort((a, b) => Number(b.emphasis) - Number(a.emphasis) || Number(!!b.observed) - Number(!!a.observed) || b.entries.length - a.entries.length);
   }
-  Object.assign(O, { siteKey, systemIndex, systemBundles, deliveryRule, matchReason, boundaryOrigin, boundaryImpact, recordedBoundaries, atlasCounts, observation, atlasAnatomy, routeFacts, edgeFacts, fact, symbol, messageFacts, messageEvidence });
+  function selectionAddress(hit) {
+    if (!hit) return null;
+    const { kind, id, organId, item, side } = hit;
+    const address = { kind, id, organId, side };
+    if (kind === "messageSubject") address.busId = item.busId;
+    if (kind === "messageRoute") Object.assign(address, {
+      busId: item.bus.id,
+      topic: item.subject.id,
+      line: item.sender.line,
+      fileId: item.sender.fileId,
+      transport: hit.transport,
+      contracts: hit.contracts
+    });
+    if (kind === "systemSite") address.routeId = item.route?.id;
+    if (kind === "systemBundle") address.layer = item.layer;
+    if (kind === "shellInterface") Object.assign(address, { moduleId: item.moduleId, fileId: item.fileId });
+    return address;
+  }
+  function resolveSelection(model, idx, address, visibility = null) {
+    if (!model || !address) return null;
+    const { kind, id } = address;
+    const anatomy = model.anatomy || {};
+    const byId = (list) => list?.find((item2) => item2.id === id);
+    const indexed = {
+      module: idx.modulesById,
+      file: idx.filesById,
+      function: idx.functionsById,
+      vessel: idx.vesselsById,
+      fileDependency: idx.fileDepsById,
+      entryPoint: idx.entryPointsById
+    };
+    const home = address.organId && anatomy.organGroups?.find((group) => group.id === address.organId);
+    let item = indexed[kind]?.get(id);
+    if (kind === "organ") item = byId(anatomy.organGroups);
+    if (kind === "externalExchange") item = byId(anatomy.externalExchanges);
+    if (kind === "securityControl") item = byId(anatomy.security?.controls);
+    if (kind === "securityBoundary") item = anatomy.security?.boundaryAssessments?.find((a) => a.exchangeId === id);
+    if (kind === "messageBus") item = byId(anatomy.messageBuses);
+    if (kind === "shellInterface") item = byId(O.collectUnitInterfaces(
+      model,
+      idx,
+      address.fileId ? "file" : "module",
+      address.fileId || address.moduleId
+    ));
+    if (kind === "messageSubject" || kind === "messageRoute") {
+      const bus = anatomy.messageBuses?.find((b) => b.id === address.busId);
+      if (!bus) return null;
+      if (kind === "messageSubject") {
+        const subject = byId(bus.subjects);
+        if (subject) item = { ...subject, busId: bus.id, busName: bus.displayName };
+      } else {
+        const topic = bus.subjects.find((t) => t.id === address.topic);
+        const sender = topic?.publishers.find((p) => p.fileId === address.fileId && p.line === address.line);
+        if (sender) item = O.messageRoute(bus, topic, sender, idx);
+      }
+    }
+    if (home && ["organPort", "atlasCell", "atlasRole", "atlasJob"].includes(kind)) {
+      const detail = atlasAnatomy(model, idx, home);
+      item = byId({ organPort: detail.ports, atlasCell: detail.cells, atlasRole: detail.roles, atlasJob: detail.jobs }[kind]);
+    }
+    if (kind === "systemView") item = byId(systemIndex(model, idx).views);
+    if (kind === "systemSite") {
+      item = systemIndex(model, idx).byId.get(id);
+      const route = item?.routes?.find((r) => r.id === address.routeId);
+      if (route) item = { ...item, route };
+    }
+    if (kind === "systemBundle") item = byId(systemBundles(systemIndex(model, idx), /* @__PURE__ */ new Set([address.layer]), null, visibility));
+    if (["outline", "systemIndex", "backbone"].includes(kind)) item = { id };
+    if (!item) return null;
+    const mod = kind === "module" ? item.id : item.moduleId;
+    const organId = home && (!mod || home.moduleIds.includes(mod)) ? home.id : null;
+    return { ...address, organId, item };
+  }
+  Object.assign(O, { selectionAddress, resolveSelection, siteKey, systemIndex, systemBundles, deliveryRule, matchReason, boundaryOrigin, boundaryImpact, recordedBoundaries, atlasCounts, observation, atlasAnatomy, routeFacts, edgeFacts, fact, symbol, messageFacts, messageEvidence });
 })(window["MVOrganism"]);
 ;
 (function(S, M) {
@@ -20175,7 +20248,8 @@ window.MVPanels = {
         const continuation = hidden ? (bundle.from ? " \xB7 to " : " \xB7 from ") + hidden : (!bundle.from || !bundle.to) && !["protection", "state"].includes(bundle.layer) ? " \xB7 " + (!bundle.from ? start : end) : "";
         const origin = bundle.observed === void 0 ? "" : bundle.observed ? "Reached \xB7 " : "Code \xB7 ";
         if (bundle.observed !== void 0) label.dataset.reached = String(bundle.observed);
-        label.textContent = icons[row.layer] + " " + origin + (row.check ? row.mechanism + " \xB7 " : "") + name + continuation;
+        const text = (row.check ? row.mechanism + " \xB7 " : "") + name;
+        label.textContent = icons[row.layer] + " " + origin + (hidden ? (bundle.from ? "to " : "from ") + hidden + " \xB7 " + text : text + continuation);
         label.title = row.check ? origin + row.mechanism + " \xB7 " + name + " \xB7 " + M.siteKey(row.check.source) : start + direction + end + " \xB7 " + name + continuation;
         label.setAttribute("aria-label", label.title);
         label.addEventListener("click", () => callbacks.onSystemMarker(bundle));
@@ -20470,7 +20544,7 @@ window.MVPanels = {
         }
         ctx.restore();
       });
-      const shells = regionsVisible && shellMode === "shell" && !focusSet && !playback && !comparison ? (anatomy && anatomy.regions || []).filter((region) => region.kind === "organ" && region.moduleIds.some((id) => !baseVis.layerFiltered || baseVis.moduleActive[id])) : [];
+      const shells = regionsVisible && shellMode === "shell" && (focusSet || !playback && !comparison) ? (anatomy && anatomy.regions || []).filter((region) => region.kind === "organ" && region.moduleIds.some((id) => !baseVis.layerFiltered || baseVis.moduleActive[id])) : [];
       (model.modules || []).forEach(function(mod) {
         if (baseVis.layerFiltered && !baseVis.moduleActive[mod.id]) return;
         const tf = M.resolveNodeTransform(mod, "module", model, layout, idx);
@@ -20494,7 +20568,7 @@ window.MVPanels = {
         ctx.lineWidth = isSel ? 2.5 : 1.2;
         ctx.stroke();
         hitTargets.push({ x: pt.x, y: pt.y, r, hit: { kind: "module", id: mod.id, item: mod } });
-        if (!shells.length && labelsVisible && emph > 0.25) {
+        if ((!shells.length || focusSet) && labelsVisible && emph > 0.25) {
           ctx.fillStyle = dark ? "#e4f7f5" : "#0f2d38";
           ctx.font = "11px -apple-system, sans-serif";
           ctx.textAlign = "center";
@@ -20514,14 +20588,16 @@ window.MVPanels = {
         ctx.lineWidth = selected ? 3 : 1;
         ctx.beginPath();
         ctx.arc(pt.x, pt.y, r, 0, Math.PI * 2);
-        ctx.fill();
+        if (!focusSet) {
+          ctx.fill();
+          hitTargets.push({ x: pt.x, y: pt.y, r, hit: { kind: "organ", id: region.id } });
+        }
         ctx.stroke();
-        hitTargets.push({ x: pt.x, y: pt.y, r, hit: { kind: "organ", id: region.id } });
         if (!labelsVisible) return;
         const chip = document.createElement("span");
         chip.className = "organism-label is-region is-region-organ";
         chip.dataset.organId = region.id;
-        chip.textContent = region.name + " \xB7 " + region.moduleIds.length + " \xB7 " + region.origin;
+        chip.textContent = region.name + " \xB7 " + (focusSet ? region.moduleIds.filter((id) => baseVis.moduleActive[id]).length + "/" : "") + region.moduleIds.length + " \xB7 " + region.origin;
         chip.style.transform = "translate(" + pt.x + "px," + (pt.y - r * 0.72) + "px) translate(-50%,-100%)";
         labelLayer.append(chip);
       });
@@ -20740,7 +20816,14 @@ window.MVPanels = {
       },
       focusVessel: function() {
       },
-      setCamera: function() {
+      getCamera: () => ({ panX, panY, zoom }),
+      setCamera: function(cam) {
+        if (cam?.zoom > 0) {
+          panX = cam.panX;
+          panY = cam.panY;
+          zoom = cam.zoom;
+          draw();
+        }
       },
       fitCamera: function() {
         panX = 0;
@@ -20762,6 +20845,7 @@ window.MVPanels = {
       getStats: function() {
         return {
           webglAvailable: false,
+          camera: { panX, panY, zoom },
           drawCalls: 0,
           fps: 60,
           visibleModules: model ? (model.modules || []).length : 0,
@@ -21826,6 +21910,9 @@ window.MVPanels = {
     function showOrganShells() {
       return regionsVisible && shellMode === "shell" && !focusSet && !revisionDiff && !playbackState && !comparisonState;
     }
+    function showFocusedOutlines() {
+      return regionsVisible && shellMode === "shell" && !!focusSet;
+    }
     function syncRegionHullVisibility() {
       regionHulls.forEach(function(hull) {
         let visibleMembers = 0;
@@ -21838,7 +21925,15 @@ window.MVPanels = {
           hull.mesh.visible = regionsVisible && visibleMembers >= 2;
           return;
         }
-        hull.mesh.visible = showOrganShells() && visibleMembers > 0;
+        const outline = showFocusedOutlines();
+        hull.mesh.visible = (showOrganShells() || outline) && visibleMembers > 0;
+        const material = hull.mesh.material;
+        if (material.wireframe !== outline) {
+          material.wireframe = material.transparent = outline;
+          material.opacity = outline ? 0.16 : 1;
+          material.depthWrite = !outline;
+          material.needsUpdate = true;
+        }
         const selected = selection && selection.kind === "organ" && selection.id === hull.region.id;
         hull.mesh.material.color.set(selected ? "#ffaf42" : isDarkTheme() ? "#3cabb5" : "#287c93");
         hull.mesh.material.emissive.set(selected ? "#713b0c" : "#0c3544");
@@ -23635,7 +23730,7 @@ window.MVPanels = {
               return Boolean(e && e.mesh.visible);
             });
             const organ = region.kind === "organ";
-            if (organ && !showOrganShells()) return;
+            if (organ && !showOrganShells() && !showFocusedOutlines()) return;
             if (!members.length) return;
             const c = region.center || { x: 0, y: 0, z: 0 };
             const r = Number(region.radius) || 0;
@@ -23643,7 +23738,7 @@ window.MVPanels = {
             const selected = selection && selection.kind === "organ" && selection.id === region.id;
             if (!organ && (px < 22 || px > Math.min(w, h) * 0.75)) return;
             placeLabel(
-              region.name + " \xB7 " + members.length + (organ ? " \xB7 " + region.origin : ""),
+              region.name + " \xB7 " + members.length + (organ && focusSet ? "/" + region.moduleIds.length : "") + (organ ? " \xB7 " + region.origin : ""),
               { x: c.x, y: c.y + r * (organ ? 0.72 : region.isRing ? 1.6 : 1.02), z: c.z },
               "is-region is-region-" + region.kind + (selected ? " is-selected" : ""),
               dark ? region.colorDark : region.colorLight,
@@ -24012,12 +24107,12 @@ window.MVPanels = {
     });
     controls.addEventListener("end", function() {
       if (suppressCameraNotify || !callbacks.onCameraChange) return;
-      callbacks.onCameraChange({
-        position: { x: round3(camera.position.x), y: round3(camera.position.y), z: round3(camera.position.z) },
-        target: { x: round3(controls.target.x), y: round3(controls.target.y), z: round3(controls.target.z) },
-        fov: round3(camera.fov)
-      });
+      callbacks.onCameraChange(getCamera());
     });
+    function getCamera() {
+      const point = (p) => ({ x: round3(p.x), y: round3(p.y), z: round3(p.z) });
+      return { position: point(camera.position), target: point(controls.target), fov: round3(camera.fov) };
+    }
     function round3(n) {
       return Math.round(n * 1e3) / 1e3;
     }
@@ -24090,7 +24185,7 @@ window.MVPanels = {
       const goalX = cx + dist * 0.14;
       const goalY = cy + dist * 0.16;
       const goalZ = cz + dist * 0.98;
-      if (animated) {
+      if (animated && !prefersReducedMotion()) {
         cameraEase.goalTarget.set(cx, cy, cz);
         cameraEase.goalPos.set(goalX, goalY, goalZ);
         cameraEase.active = true;
@@ -24100,8 +24195,10 @@ window.MVPanels = {
         controls.target.set(cx, cy, cz);
         camera.position.set(goalX, goalY, goalZ);
         controls.update();
+        camera.updateMatrixWorld();
         suppressCameraNotify = false;
         updateLOD(true);
+        updateProjectedLabels();
       }
     }
     function fitCamera() {
@@ -24144,7 +24241,7 @@ window.MVPanels = {
       }
       cancelCameraEase();
       suppressCameraNotify = true;
-      camera.position.set(Number(cam.position.x) || 0, Number(cam.position.y) || 20, Number(cam.position.z) || 52);
+      camera.position.set(Number(cam.position.x ?? 0), Number(cam.position.y ?? 20), Number(cam.position.z ?? 52));
       controls.target.set(Number(cam.target.x) || 0, Number(cam.target.y) || 0, Number(cam.target.z) || 0);
       if (cam.fov && Number(cam.fov) >= 20 && Number(cam.fov) <= 95) {
         camera.fov = Number(cam.fov);
@@ -24277,7 +24374,7 @@ window.MVPanels = {
       lastFrameMs = nowMs;
       fpsSmooth = fpsSmooth * 0.9 + 1e3 / dtMs * 0.1;
       if (cameraEase.active) {
-        const k = Math.min(1, dtSec * 5.5);
+        const k = prefersReducedMotion() ? 1 : Math.min(1, dtSec * 5.5);
         controls.target.lerp(cameraEase.goalTarget, k);
         camera.position.lerp(cameraEase.goalPos, k);
         if (controls.target.distanceToSquared(cameraEase.goalTarget) < 0.04 && camera.position.distanceToSquared(cameraEase.goalPos) < 0.08) {
@@ -24471,6 +24568,7 @@ window.MVPanels = {
       },
       focusFile,
       focusVessel,
+      getCamera,
       setCamera,
       fitCamera,
       setTheme: applyTheme2,
@@ -24480,6 +24578,7 @@ window.MVPanels = {
       getStats: function() {
         return {
           webglAvailable: true,
+          camera: getCamera(),
           drawCalls: renderer.info && renderer.info.render ? renderer.info.render.calls : 0,
           fps: Math.round(fpsSmooth),
           visibleModules: Array.from(organMeshes.values()).filter(function(entry) {
@@ -25131,7 +25230,13 @@ window.MVPanels = {
   const inspectorTitleRow = mkEl("div", "organism-inspector-title-row");
   const inspectorTitle = mkEl("h4", "", "System Inspector");
   const inspectorHeadActions = mkEl("div", "organism-inspector-head-actions");
+  const outlineBtn = mkButton("Outline", openOutline, "arch-btn organism-btn-xs", "Browse organs, systems and routes (O)");
+  outlineBtn.dataset.organismControl = "outline";
+  outlineBtn.setAttribute("aria-keyshortcuts", "O");
   const inspectorBackBtn = mkButton("\u2190 Overview", function() {
+    missingSelection = null;
+    stepSelected = false;
+    navigation.length = 0;
     dismissCutaway();
     selection = null;
     if (sceneApi) sceneApi.setSelection(null);
@@ -25143,7 +25248,7 @@ window.MVPanels = {
     setNeighborFocus(null);
   }, "arch-btn organism-btn-xs organism-iso-badge", "Show all nodes again");
   inspectorClearIsoBtn.hidden = true;
-  inspectorHeadActions.append(inspectorClearIsoBtn, inspectorBackBtn);
+  inspectorHeadActions.append(inspectorClearIsoBtn, outlineBtn, inspectorBackBtn);
   inspectorTitleRow.append(inspectorTitle, inspectorHeadActions);
   const searchBar = mkEl("div", "organism-search-bar");
   const searchInput = (
@@ -25160,7 +25265,10 @@ window.MVPanels = {
   searchClearBtn.hidden = true;
   searchBar.append(searchInput, searchClearBtn);
   const inspectorBody = mkEl("div", "organism-inspector-body");
-  inspectorHead.append(inspectorTitleRow, searchBar);
+  const navigationNote = mkEl("div", "organism-navigation-note");
+  navigationNote.setAttribute("role", "status");
+  navigationNote.hidden = true;
+  inspectorHead.append(inspectorTitleRow, searchBar, navigationNote);
   inspector.append(inspectorHead, inspectorBody);
   workspace.append(stageWrap, resizer, inspector);
   const scenarioPane = mkEl("section", "organism-scenario");
@@ -25248,6 +25356,10 @@ window.MVPanels = {
   let identityCollapsed = false;
   let inspectorMode = "inspect";
   let selection = null;
+  let missingSelection = null;
+  let focusReturn = null;
+  const navigation = [];
+  let revealed = /* @__PURE__ */ new Map();
   let includeTestsAndDocs = false;
   const ALL_FILTER_LAYER_IDS = M.FILTERABLE_LAYER_IDS && M.FILTERABLE_LAYER_IDS.slice() || ["interface", "core", "transport", "data", "runtime", "foundation", "types", "external", "security"];
   let activeLayers = new Set(ALL_FILTER_LAYER_IDS);
@@ -25306,6 +25418,8 @@ window.MVPanels = {
   let scenarioModel = null;
   let scenarioRecord = null;
   let scenarioStep = null, scenarioPlay = null, scenarioTimer = 0;
+  let stepSelected = false;
+  let pendingStep = null;
   const collapsedCalls = /* @__PURE__ */ new Set();
   let playbackMs = 0;
   let playbackDurationMs = 0;
@@ -25417,14 +25531,7 @@ window.MVPanels = {
       }
       syncShellModeUI();
     }
-    const solo = soloLayerId();
-    if (solo === "security") {
-      if (selection && selection.kind !== "securityBoundary" && selection.kind !== "securityControl") {
-        selection = null;
-        if (sceneApi) sceneApi.setSelection(null);
-      }
-      if (inspectorCollapsed) setInspectorCollapsed(false);
-    }
+    if (soloLayerId() === "security" && inspectorCollapsed) setInspectorCollapsed(false);
     if (sceneApi) {
       sceneApi.setAtlasLayer(currentLayerFilterArg(), { autoZoom: !opts || opts.autoZoom !== false });
     }
@@ -25770,6 +25877,9 @@ window.MVPanels = {
     renderInspector();
   }
   function selectAndInspect(hit, opts) {
+    missingSelection = null;
+    stepSelected = Boolean(opts?.fromScenario);
+    revealed = /* @__PURE__ */ new Map();
     selection = hit;
     if (!opts?.fromScenario) syncScenarioFromMap(hit);
     moduleFileFilter = "";
@@ -25936,6 +26046,9 @@ window.MVPanels = {
           selectOrgan(hit.id);
           return;
         }
+        missingSelection = null;
+        stepSelected = false;
+        navigation.length = 0;
         selection = hit;
         syncScenarioFromMap(hit);
         if (hit) searchListOpen = false;
@@ -25967,7 +26080,7 @@ window.MVPanels = {
       },
       onCameraChange: function(cam) {
         const snapId = currentSnapshotId();
-        if (!snapId || !cam) return;
+        if (!snapId || !cam || focusReturn) return;
         if (cameraDebounceTimer) window.clearTimeout(cameraDebounceTimer);
         cameraDebounceTimer = window.setTimeout(function() {
           cameraDebounceTimer = 0;
@@ -26003,17 +26116,28 @@ window.MVPanels = {
     const st = currentState();
     const rawModel = st && st.model;
     const rawLayout = st && st.layout;
+    const changedSnapshot = visibleModel && rawModel && visibleModel.snapshotId !== rawModel.snapshotId;
+    if (changedSnapshot) {
+      contentSearch = null;
+      if (searchQuery.trim().length >= 2) {
+        contentSearchPending = searchQuery.trim();
+        A.post("organismSearchContent", { query: contentSearchPending });
+      }
+    }
     const folderScope = st && st.folderScope || null;
     const filtered = M.filterModelByFolder(rawModel, rawLayout, folderScope);
     const arrangeKey = rawModel ? [
-      rawModel.snapshotId || "",
-      rawModel.boundaries?.token || "",
-      rawModel.createdAt || "",
-      (rawModel.modules || []).length,
-      (rawModel.files || []).length,
-      (rawModel.moduleVessels || []).length,
-      rawLayout ? rawLayout.updatedAt || "" : "",
-      filtered.folderPath || "",
+      rawModel.snapshotId,
+      rawModel.sourceKind,
+      rawModel.boundaries?.token,
+      rawModel.createdAt,
+      rawModel.modules?.length,
+      rawModel.files?.length,
+      rawModel.functions?.length,
+      rawModel.moduleVessels?.length,
+      rawModel.anatomy?.sites?.ports?.length,
+      rawLayout?.updatedAt,
+      filtered.folderPath,
       arrangeMode
     ].join("|") : "";
     if (!arrangeCache || arrangeCacheKey !== arrangeKey) {
@@ -26057,12 +26181,7 @@ window.MVPanels = {
     if (!sceneApi) return;
     const anatomy = visibleModel && visibleModel.anatomy;
     const modelKey = visibleModel ? [
-      visibleModel.snapshotId || "",
-      visibleModel.boundaries?.token || "",
-      visibleModel.createdAt || "",
-      visibleModel.sourceKind || "",
-      activeFolderScope || "",
-      arrangeMode,
+      arrangeKey,
       (visibleModel.modules || []).length,
       (visibleModel.files || []).length,
       (visibleModel.functions || []).length,
@@ -26072,16 +26191,32 @@ window.MVPanels = {
     ].join("|") : "empty";
     if (modelKey !== renderedModelKey) {
       renderedModelKey = modelKey;
-      if (selection?.kind === "systemSite" || selection?.kind === "systemView" || selection?.kind === "systemBundle") {
-        const item = visibleModel && (selection.kind === "systemSite" ? participation().byId.get(selection.id) : participation().views.find((view) => view.id === selection.id));
-        selection = item ? { kind: selection.kind, item, id: item.id } : null;
+      navigation.length = 0;
+      revealed.clear();
+      const previousCut = cutawayId || missingSelection?.cut;
+      dismissCutaway();
+      if (!["span", "error", "scenarioStep"].includes(selection?.kind)) {
+        const address = missingSelection?.address || M.selectionAddress(selection);
+        if (address) {
+          const name = missingSelection?.name || selectionName();
+          selection = M.resolveSelection(
+            visibleModel,
+            visibleIdx,
+            address,
+            address.kind === "systemBundle" && visibleModel ? systemVisibility() : null
+          );
+          missingSelection = selection ? null : { address, name, cut: previousCut };
+        }
       }
-      if (selection && (selection.kind === "messageSubject" || selection.kind === "messageBus" || selection.kind === "messageRoute" && !selection.organId)) selection = null;
-      if (cutawayId || selection && (selection.kind === "organ" || selection.organId)) {
-        const id = cutawayId || (selection.kind === "organ" ? selection.id : selection.organId);
-        dismissCutaway();
-        const group = findOrgan(id);
-        selection = group ? { kind: "organ", id, item: group } : null;
+      const group = previousCut && findOrgan(previousCut);
+      if (selection && group) openCutaway(group, true);
+      if (insideFunctionId && !visibleIdx.functionsById.has(insideFunctionId)) {
+        insideFunctionId = null;
+        drillLevel = "file";
+      }
+      if (insideFileId && !visibleIdx.filesById.has(insideFileId)) {
+        insideFileId = insideFunctionId = null;
+        drillLevel = "module";
       }
       if (shellMode === "inside" && (!insideModuleId || !visibleIdx || !visibleIdx.modulesById.has(insideModuleId))) {
         shellMode = "shell";
@@ -26733,7 +26868,8 @@ window.MVPanels = {
   function resetScenario() {
     pauseScenario();
     scenario = null;
-    scenarioStep = null;
+    scenarioStep = pendingStep = null;
+    stepSelected = false;
     scenarioModel = null;
     scenarioRecord = null;
     collapsedCalls.clear();
@@ -26754,17 +26890,24 @@ window.MVPanels = {
     }
     if (!force && scenarioModel === visibleModel && scenarioRecord === rec) return;
     pauseScenario();
-    const before = scenario?.byId.get(scenarioStep);
+    const before = scenario?.byId.get(scenarioStep) || pendingStep;
+    pendingStep = null;
     const previousModel = scenarioModel;
+    const previousRecording = scenarioRecord?.recordingId;
     scenarioModel = visibleModel;
     scenarioRecord = rec;
     collapsedCalls.clear();
     if (rec) {
       const side = st?.comparison ? rec === st.comparison.recordingA ? "A" : "B" : "single";
       scenario = M.recordedScenario(st.model, rec, side);
-      scenarioStep = scenario.byId.has(selection?.id) ? selection.id : scenario.initial;
-      if (["span", "error", "scenarioStep"].includes(selection?.kind)) {
-        const row = scenario.byId.get(scenarioStep);
+      const picked = ["span", "error", "scenarioStep"].includes(selection?.kind);
+      const sameRun = previousRecording === rec.recordingId;
+      const wanted = picked ? selection.id : sameRun && before?.id;
+      const available = (force || !previousRecording || sameRun) && scenario.byId.has(wanted);
+      scenarioStep = available ? wanted : scenario.initial;
+      if (picked) {
+        const row = available && scenario.byId.get(wanted);
+        missingSelection = row ? null : { name: "recorded step \xB7 " + wanted };
         selection = row ? stepHit(row) : null;
         sceneApi?.setSelection(selection);
       }
@@ -26791,8 +26934,24 @@ window.MVPanels = {
       const simulation = plan && fixture && plan.run(fixture);
       scenario = simulation && !simulation.errors.size ? simulation : M.sourceScenario(visibleModel, visibleIdx, index, seed);
       scenario.plan = plan;
-      const matching = !force && before && scenario.rows.filter((row) => row.kind === before.kind && row.label === before.label && row.fnId === before.fnId && row.source?.filePath === before.source?.filePath);
-      scenarioStep = matching?.length === 1 ? matching[0].id : scenario.initial;
+      const candidates = !force && !previousRecording && before && scenario.rows.filter((row) => row.kind === before.kind && row.label === before.label && row.fnId === before.fnId && row.moduleId === before.moduleId && row.source?.filePath === before.source?.filePath);
+      const exact = candidates && candidates.find((row) => row.id === before.id && row.source?.line === before.source?.line && row.entryId === before.entryId);
+      const matched = exact || candidates?.length === 1 && (before.fnId || before.source?.filePath || before.moduleId) && candidates[0];
+      scenarioStep = matched ? matched.id : scenario.initial;
+      if (candidates && !matched) {
+        const { id, kind, label, source, moduleId, fnId, entryId } = before;
+        pendingStep = {
+          id,
+          kind,
+          label,
+          moduleId,
+          fnId,
+          entryId,
+          source: source && { filePath: source.filePath, line: source.line }
+        };
+        if (stepSelected) missingSelection = { name: "scenario step \xB7 " + label };
+        scenarioStep = null;
+      }
     }
     renderScenario();
   }
@@ -26991,10 +27150,19 @@ window.MVPanels = {
       button.setAttribute("aria-current", String(row.id === scenarioStep));
       columns.get(row.lane).append(button);
     }
-    scenarioPane.append(header, hint, sheet);
+    const direction = mkEl("div", "organism-step-direction");
+    direction.setAttribute("aria-live", "polite");
+    scenarioPane.append(header, hint, direction, sheet);
     updateScenarioControls();
   }
   function updateScenarioControls() {
+    const direction = scenarioPane.querySelector(".organism-step-direction");
+    const row = scenario?.byId.get(scenarioStep);
+    if (direction) {
+      const parents = row?.parents.map((id) => scenario.byId.get(id)?.label).filter(Boolean) || [];
+      const origin = row?.from && row?.to ? row.from + " \u2192 " + row.to + " \xB7 " : parents.length ? parents.join(" + ") + " \u2192 " : "";
+      direction.textContent = row ? "Current \xB7 " + origin + row.kind + " \xB7 " + row.label : "No selected step \xB7 choose a row in this snapshot.";
+    }
     for (const button of scenarioPane.querySelectorAll("[data-scenario-row]")) {
       button.setAttribute("aria-current", String(button.getAttribute("data-scenario-row") === scenarioStep));
     }
@@ -27022,6 +27190,7 @@ window.MVPanels = {
     const row = scenario?.byId.get(id);
     if (!row) return;
     if (!playing) pauseScenario();
+    pendingStep = null;
     scenarioStep = id;
     updateScenarioControls();
     if (row.span || row.gap) {
@@ -27737,6 +27906,8 @@ window.MVPanels = {
   }
   function setContentSearch(rootPath, result) {
     if (normRoot(rootPath) !== normRoot(payload && payload.root)) return;
+    if (result?.snapshotId && result.snapshotId !== currentSnapshotId()) return;
+    if (result?.query && result.query.toLowerCase() !== searchQuery.trim().toLowerCase()) return;
     contentSearch = result ? {
       query: String(result.query || ""),
       hits: Array.isArray(result.hits) ? result.hits : [],
@@ -27744,7 +27915,13 @@ window.MVPanels = {
       error: result.error ? String(result.error) : null
     } : null;
     if (contentSearch && contentSearchPending.toLowerCase() === contentSearch.query.toLowerCase()) contentSearchPending = "";
-    if (searchQuery.trim()) recomputeSearch(true);
+    if (searchQuery.trim()) {
+      const focused = document.activeElement;
+      const inResults = inspectorBody.contains(focused);
+      const index = inResults && controlsIn(inspectorBody).indexOf(focused);
+      recomputeSearch(searchListOpen);
+      if (inResults) controlsIn(inspectorBody)[index]?.focus();
+    }
   }
   function signalGraph() {
     if (signalGraphModel !== visibleModel) {
@@ -27845,13 +28022,20 @@ window.MVPanels = {
     } else if (layer === "pinned" && pinnedFocus) {
       focus = pinnedFocus.focus;
     } else if (layer === "active") {
-      focus = M.focusFromEntries(visibleModel, visibleIdx, Array.from(activeEntries.values()));
+      focus = M.focusFromEntries(visibleModel, visibleIdx, Array.from(activeEntries.values()).filter(entryItem));
+      if (M.focusIsEmpty(focus)) focus = null;
     }
     atlasFocus = focus;
-    if (overlays.size) projectSystems();
+    if (layer === "search" || layer === "active") enterFocus();
     if (sceneApi) {
       sceneApi.setLit(lit);
       sceneApi.setFocus(focus, { autoZoom: Boolean(opts && opts.autoZoom) });
+    }
+    if (focusReturn && !searchQuery.trim() && !activeOnly) {
+      const saved = focusReturn;
+      focusReturn = null;
+      navigation.length = 0;
+      restoreView(saved, true);
     }
     syncFocusBanner();
   }
@@ -27933,7 +28117,8 @@ window.MVPanels = {
     } else if (layer === "pinned" && pinnedFocus) {
       text = pinnedFocus.label;
     } else if (layer === "active") {
-      text = "Active only: " + countLabel(activeEntries.size, "element", "elements");
+      const missing = Array.from(activeEntries.values()).filter((entry) => !entryItem(entry)).length;
+      text = "Active only: " + countLabel(activeEntries.size, "element", "elements") + (missing ? " \xB7 " + missing + " unavailable in this scope" : "") + (missing === activeEntries.size ? " \xB7 showing full anatomy" : "");
     }
     focusBannerText.textContent = text;
   }
@@ -28269,15 +28454,31 @@ window.MVPanels = {
       M.evaluateNeighborIsolation(visibleModel, neighborFocus)
     ).moduleActive;
   }
+  let continuations = [];
   function projectSystems() {
     if (!sceneApi) return;
     const state2 = currentState();
     renderLegend(!!state2?.comparison, !!state2?.activeRecording);
-    const show = visibleModel && overlays.size && selection?.kind !== "messageRoute";
+    const focused = atlasFocus && ["active", "search", "pinned"].includes(currentFocusLayer());
     const selected = selection?.kind === "systemSite" ? selection.item : null;
-    sceneApi.setSystems(show ? M.systemBundles(participation(), overlays, selected, systemVisibility(), overlays.has("protection") ? reachedChecks() : null) : []);
+    const layers = new Set(overlays);
+    if (focused) {
+      layers.add("transport");
+      layers.add("exchange");
+    }
+    const bundles = visibleModel && layers.size ? M.systemBundles(
+      participation(),
+      layers,
+      selected,
+      systemVisibility(),
+      overlays.has("protection") ? reachedChecks() : null
+    ) : [];
+    const beyond = (b) => focused && (b.hidden || (!b.from || !b.to) && ["transport", "exchange"].includes(b.layer));
+    continuations = bundles.filter(beyond);
+    sceneApi.setSystems(selection?.kind === "messageRoute" ? [] : bundles.filter((b) => overlays.has(b.layer) || beyond(b)));
   }
   function fullAnatomy() {
+    clearNavigation();
     overlays.clear();
     dismissCutaway();
     selection = null;
@@ -28353,7 +28554,7 @@ window.MVPanels = {
     inspectorBody.append(section.details);
     const roles = mkSection("Module roles", Object.keys(M.SYSTEM_PALETTE).length, false);
     for (const [id, role] of Object.entries(M.SYSTEM_PALETTE)) {
-      const modules = visibleModel.modules.filter((m) => visibleModel.anatomy.organs[m.id]?.system === id);
+      const modules = visibleModel.modules.filter((m) => visibleModel.anatomy?.organs?.[m.id]?.system === id);
       const item = mkSection(role.label, modules.length, false);
       item.details.dataset.moduleRole = id;
       for (const mod of modules) item.body.append(hitRow(
@@ -28380,24 +28581,31 @@ window.MVPanels = {
       () => showSite(entry)
     );
     row.dataset.systemSite = entry.layer;
+    row.dataset.siteId = entry.id;
     row.dataset.mechanism = entry.mechanism;
     return row;
   }
+  function pagedRows(body, title, entries, makeRow) {
+    let next = 0;
+    function page(limit) {
+      const end = Math.min(entries.length, limit);
+      while (next < end) body.append(makeRow(entries[next++]));
+      if (next >= entries.length) return;
+      const btn = mkButton("Show more \xB7 " + (entries.length - next) + " remaining", () => {
+        const first = next;
+        btn.remove();
+        page(first + 60);
+        revealed.set(title, next);
+        body.children[first]?.focus();
+      });
+      btn.dataset.showMore = title;
+      body.append(btn);
+    }
+    page(revealed.get(title) || 60);
+  }
   function systemRows(title, entries, open = true) {
     const section = mkSection(title, entries.length, open);
-    let next = 0;
-    function more() {
-      const end = Math.min(entries.length, next + 60);
-      while (next < end) section.body.append(siteRow(entries[next++]));
-      if (next < entries.length) {
-        const btn = mkButton("Show more \xB7 " + (entries.length - next) + " remaining", () => {
-          btn.remove();
-          more();
-        });
-        section.body.append(btn);
-      }
-    }
-    more();
+    pagedRows(section.body, title, entries, (entry) => siteRow(entry));
     if (!entries.length) section.body.append(mkEl("p", "arch-muted", "No supported operations in this scope."));
     inspectorBody.append(section.details);
   }
@@ -28409,6 +28617,12 @@ window.MVPanels = {
       mkEl("p", "organism-hero-summary", view.question),
       factRow("Organ count", String(view.groups.length))
     );
+    if (view.id === "transport" && !view.entries.length) {
+      summary.append(
+        mkEl("p", "organism-hit-sub", "No recognized transport in this scope. The code may use unsupported mechanisms."),
+        mkButton("Browse organs and source files", openOutline)
+      );
+    }
     if (view.entries.length > 40) summary.append(mkEl(
       "p",
       "arch-muted",
@@ -29421,7 +29635,7 @@ window.MVPanels = {
   function directionLabel(direction) {
     return direction === "inbound" ? "\u2198 In" : direction === "outbound" ? "\u2197 Out" : "\u2195 In / out";
   }
-  function openCutaway(group) {
+  function openCutaway(group, rebuilding = false) {
     const detail = M.atlasAnatomy(visibleModel, visibleIdx, group);
     cutawayId = group.id;
     const header = mkEl("header", "organism-section-head");
@@ -29479,6 +29693,7 @@ window.MVPanels = {
     cutaway.replaceChildren(header, membrane);
     cutaway.hidden = false;
     cutaway.scrollTop = 0;
+    if (rebuilding) return;
     selectOrgan(group.id);
     close.focus();
   }
@@ -29756,7 +29971,10 @@ window.MVPanels = {
       inspectorBody.append(sec.details);
     }
     function member(kind, item, name, badge, sub) {
-      return hitRow(name, badge, sub, "", () => inspectMember(group.id, kind, item));
+      const row = hitRow(name, badge, sub, "", () => inspectMember(group.id, kind, item));
+      row.dataset.memberKind = kind;
+      row.dataset.memberId = item.id;
+      return row;
     }
     renderMessageLinks((site) => group.moduleIds.includes(site.moduleId));
     section("Manifests", detail.manifests, (file) => member("file", file, file.name, "File", file.filePath));
@@ -29881,7 +30099,8 @@ window.MVPanels = {
   function syncInspectorHeader() {
     mappingsBtn.setAttribute("aria-pressed", String(inspectorMode === "mappings"));
     mappingsBtn.classList.toggle("on", inspectorMode === "mappings");
-    inspectorTitle.textContent = inspectorMode === "mappings" ? "Trace-to-Source Mappings" : "System Inspector";
+    outlineBtn.hidden = !visibleModel || inspectorMode === "mappings";
+    inspectorTitle.textContent = inspectorMode === "mappings" ? "Trace-to-Source Mappings" : selection?.kind === "outline" ? "Anatomy" : "System Inspector";
     inspectorBackBtn.hidden = inspectorMode === "mappings" || !selection;
     inspectorClearIsoBtn.hidden = !neighborFocus;
     searchBar.hidden = inspectorMode === "mappings";
@@ -30028,7 +30247,44 @@ window.MVPanels = {
       inspectorBody.append(sec.details);
     }
   }
+  function renderFocusContext() {
+    if (!atlasFocus || !visibleModel || !["active", "search", "pinned"].includes(currentFocusLayer())) return;
+    const homes = participation().homes;
+    const groups = new Set(Array.from(atlasFocus.moduleIds, (id) => homes.get(id)).filter(Boolean));
+    const label = Array.from(groups, (group) => group.name).join(", ");
+    if (label) inspectorBody.append(mkEl("div", "organism-hit-sub organism-focus-homes", "Within \xB7 " + label));
+    if (currentFocusLayer() === "active") {
+      const active2 = mkSection("Active elements", activeEntries.size, !selection);
+      for (const entry of activeEntries.values()) {
+        const item = entryItem(entry);
+        if (item) active2.body.append(hitRow(
+          entryName(entry),
+          entry.kind,
+          item.filePath || item.modulePath || "",
+          "",
+          () => selectAndInspect({ ...entry, item }, { focusCamera: true })
+        ));
+        else active2.body.append(mkEl("p", "arch-muted", entry.id + " \xB7 unavailable in this scope"));
+      }
+      inspectorBody.append(active2.details);
+    }
+    const links = (visibleModel.moduleVessels || []).filter((v) => atlasFocus.moduleIds.has(v.sourceModuleId) !== atlasFocus.moduleIds.has(v.targetModuleId));
+    if (!continuations.length && !links.length) return;
+    const section = mkSection("Beyond focus", continuations.length + links.length, !searchListOpen && !selection);
+    section.details.dataset.continuations = "";
+    for (const bundle of continuations) section.body.append(bundleRow(bundle));
+    const name = (id) => homes.get(id)?.name || visibleIdx.modulesById.get(id)?.name || id;
+    for (const link of links) section.body.append(hitRow(
+      name(link.sourceModuleId) + " \u2192 " + name(link.targetModuleId),
+      "Dependency",
+      "Static reference",
+      "",
+      () => inspectMember(null, "vessel", link)
+    ));
+    inspectorBody.append(section.details);
+  }
   function renderInspector() {
+    syncNavigationNote();
     projectSystems();
     if (!selection && cutawayId) dismissCutaway();
     if (cutawayId) {
@@ -30056,6 +30312,12 @@ window.MVPanels = {
     }
     if (searchQuery.trim() && visibleModel && (searchListOpen || !selection)) {
       renderSearchResults();
+      renderFocusContext();
+      return;
+    }
+    renderFocusContext();
+    if (selection?.kind === "outline" && visibleModel) {
+      renderOutline();
       return;
     }
     if (visibleModel?.anatomy && (overlays.size || selection?.kind?.startsWith("system")) && selection?.kind !== "messageRoute") {
@@ -30209,6 +30471,11 @@ window.MVPanels = {
       review.dataset.boundary = "review";
       inspectorBody.append(review);
     }
+    if (!st.activeRecording && !st.comparison) hero.append(mkEl(
+      "p",
+      "organism-hit-sub",
+      "No recording selected \xB7 timing and delivery are unknown. Explore from source or import a trace."
+    ));
     renderAtlasCounts();
     const signalSteps = signalStepsSection();
     if (signalSteps) inspectorBody.append(signalSteps);
@@ -30591,6 +30858,7 @@ window.MVPanels = {
     hero.append(head);
     hero.append(mkEl("h4", "", mod.name));
     hero.append(mkEl("div", "arch-path", mod.modulePath || mod.id));
+    if (!fns.length) hero.append(mkEl("p", "organism-hit-sub", files.length ? "File precision \xB7 no functions resolved in this module." : "Module precision \xB7 no indexed files."));
     if (oa && oa.anatomicalZone) {
       hero.append(mkEl("div", "organism-hit-sub", M.zoneDisplayLabel(oa.anatomicalZone)));
     }
@@ -30613,7 +30881,7 @@ window.MVPanels = {
     insideBtn.dataset.organismControl = "inspector-enter-inside";
     actionRow.append(insideBtn);
     if (isInsideHere) {
-      const outlineBtn = mkButton(showSoloShell ? "\u25C9 Shell Outline" : "\u25EF Shell Outline", function() {
+      const outlineBtn2 = mkButton(showSoloShell ? "\u25C9 Shell Outline" : "\u25EF Shell Outline", function() {
         showSoloShell = !showSoloShell;
         syncShellModeUI();
         if (sceneApi && typeof sceneApi.setShellMode === "function") {
@@ -30621,7 +30889,7 @@ window.MVPanels = {
         }
         renderInspector();
       }, "arch-btn" + (showSoloShell ? " on" : ""), "Toggle translucent outer shell contour around this module while keeping interior clickable");
-      actionRow.append(outlineBtn);
+      actionRow.append(outlineBtn2);
     } else {
       const peelBtn = mkButton(isPeelHere ? "\u25EF Show Shell" : "\u2298 Peel Shell", function() {
         setShellMode(isPeelHere ? "shell" : "peel");
@@ -31087,6 +31355,11 @@ window.MVPanels = {
     hero.append(head);
     hero.append(mkEl("h4", "", file.name));
     hero.append(mkEl("div", "arch-path", file.filePath));
+    if (file.precision !== "filesAndFunctions") hero.append(mkEl(
+      "p",
+      "organism-hit-sub",
+      "File precision \xB7 function roles and execution are unknown."
+    ));
     hero.append(exploreButton({ label: file.name, source: file.sourceLocation, moduleId: file.moduleId, precision: "file" }));
     inspectorBody.append(hero);
     inspectorBody.append(kpiGrid([
@@ -32577,6 +32850,286 @@ window.MVPanels = {
     wrap.append(input);
     return { wrap, input };
   }
+  function selectionName() {
+    const item = selection?.item;
+    return item?.filePath || item?.name || item?.title || item?.label || item?.subject?.subject || selection?.kind;
+  }
+  function clearNavigation() {
+    missingSelection = focusReturn = null;
+    revealed.clear();
+    stepSelected = false;
+    navigation.length = 0;
+  }
+  function bookmark() {
+    return {
+      address: M.selectionAddress(selection),
+      name: selectionName(),
+      cut: cutawayId,
+      camera: sceneApi?.getCamera(),
+      snapshot: visibleModel?.snapshotId,
+      arrangement: arrangeMode,
+      shellMode,
+      drillLevel,
+      insideModuleId,
+      insideFileId,
+      insideFunctionId,
+      showSoloShell,
+      layers: new Set(activeLayers),
+      overlays: new Set(overlays),
+      scroll: inspectorBody.scrollTop,
+      revealed: new Map(revealed),
+      step: scenarioStep,
+      stepSelected,
+      recording: scenarioRecord?.recordingId,
+      list: searchListOpen
+    };
+  }
+  function restoreView(saved, keepNewSelection = false) {
+    const same = saved.snapshot === visibleModel?.snapshotId;
+    if (same && (!saved.insideModuleId || visibleIdx.modulesById.has(saved.insideModuleId)) && (!saved.insideFileId || visibleIdx.filesById.has(saved.insideFileId)) && (!saved.insideFunctionId || visibleIdx.functionsById.has(saved.insideFunctionId))) {
+      ({ shellMode, drillLevel, insideModuleId, insideFileId, insideFunctionId, showSoloShell } = saved);
+      sceneApi?.setShellMode(shellMode, insideModuleId, showSoloShell, currentDrillTarget());
+      syncShellModeUI();
+    }
+    activeLayers = saved.layers;
+    syncAtlasButtonsUI();
+    sceneApi?.setAtlasLayer(currentLayerFilterArg(), { autoZoom: false });
+    overlays.clear();
+    saved.overlays.forEach((layer) => overlays.add(layer));
+    if (!keepNewSelection || saved.address) {
+      revealed = same ? saved.revealed : /* @__PURE__ */ new Map();
+      dismissCutaway();
+      selection = M.resolveSelection(
+        visibleModel,
+        visibleIdx,
+        saved.address,
+        saved.address?.kind === "systemBundle" ? systemVisibility() : null
+      );
+      missingSelection = !selection && saved.address ? { address: saved.address, name: saved.name, cut: saved.cut } : null;
+      if (selection && findOrgan(saved.cut)) openCutaway(findOrgan(saved.cut), true);
+    }
+    if (same && scenario?.byId.has(saved.step) && saved.recording === scenarioRecord?.recordingId) {
+      const row = scenario.byId.get(saved.step);
+      if (["span", "error", "scenarioStep"].includes(saved.address?.kind)) {
+        selection = stepHit(row);
+        missingSelection = null;
+      }
+      pauseScenario();
+      scenarioStep = saved.step;
+      stepSelected = saved.stepSelected;
+      if (row.span || row.gap) seekTo(row.offsetMs);
+      updateScenarioControls();
+    }
+    searchListOpen = !!searchQuery && saved.list;
+    sceneApi?.setSelection(selection);
+    if (same && saved.arrangement === arrangeMode && saved.camera) sceneApi?.setCamera(saved.camera);
+    syncInspectorHeader();
+  }
+  function enterFocus() {
+    if (focusReturn) return;
+    focusReturn = bookmark();
+    navigation.length = 0;
+    dismissCutaway();
+    if (shellMode !== "shell") setShellMode("shell", { fitAfterExit: false });
+  }
+  function syncNavigationNote() {
+    let text = "";
+    if (missingSelection) {
+      const scope = isFolderFiltered ? "folder \u201C" + activeFolderScope + "\u201D" : "this snapshot";
+      text = "Selection unavailable in " + scope + " \xB7 " + missingSelection.name + ". No matching ID. Restore the previous scope or choose another item.";
+    } else if (selection && visibleModel && (!isAllLayersEnabled() || atlasFocus || neighborFocus)) {
+      const item = selection.item;
+      const ids = selection.kind === "organ" ? item.moduleIds : selection.kind === "module" ? [selection.id] : item?.points?.map((p) => p.moduleId) || [item?.moduleId || item?.sender?.moduleId || item?.target?.item?.moduleId].filter(Boolean);
+      const shown = ids.length && systemVisibility();
+      if (shown && !ids.some((id) => shown[id])) text = "Selection outside the current filter \xB7 " + selectionName() + ". Clear the filter to see it on the map.";
+    }
+    navigationNote.hidden = !text;
+    navigationNote.textContent = text;
+  }
+  function openOutline() {
+    if (!visibleModel) return;
+    dismissCutaway();
+    inspectMember(null, "outline", { id: "outline" });
+    focusFirst(inspectorBody);
+  }
+  function bundleRow(bundle) {
+    const count = bundle.entries.length;
+    const row = hitRow(
+      bundle.start + " \u2192 " + bundle.end,
+      countLabel(count, "route", "routes"),
+      bundle.entries[0].mechanism + (bundle.hidden ? " \xB7 outside focus \xB7 " + bundle.hidden : ""),
+      "",
+      () => {
+        overlays.add(bundle.layer);
+        if (count === 1) showSite(bundle.entries[0]);
+        else inspectMember(null, "systemBundle", bundle);
+      }
+    );
+    row.dataset.routeCount = String(count);
+    return row;
+  }
+  function renderOutline() {
+    const tree = mkEl("nav", "organism-outline");
+    tree.setAttribute("aria-label", "Anatomy outline");
+    tree.append(mkEl("p", "organism-hit-sub", "\u2191 \u2193 Move \xB7 Enter Open \xB7 Esc Back \xB7 / Search \xB7 T Timeline"));
+    if (scenario) tree.append(mkButton("Timeline \xB7 " + scenarioRows().length + " steps", focusTimeline));
+    const groups = visibleModel.anatomy?.organGroups || [];
+    const organs = mkSection("Organs", groups.length);
+    pagedRows(organs.body, "Organs", groups, (group) => {
+      const row = hitRow(
+        group.name,
+        countLabel(group.moduleIds.length, "module", "modules"),
+        (group.paths || []).join(" \xB7 "),
+        "",
+        () => selectOrgan(group.id)
+      );
+      row.dataset.organId = group.id;
+      return row;
+    });
+    if (groups.length) tree.append(organs.details);
+    const index = participation();
+    const systems = mkSection("Systems", index.views.length);
+    for (const view of index.views) {
+      const row = hitRow(view.title, String(view.entries.length), view.question, "", () => showSystem(view));
+      row.dataset.systemView = view.id;
+      systems.body.append(row);
+    }
+    tree.append(systems.details);
+    const routes = M.systemBundles(index, /* @__PURE__ */ new Set(["transport"]), null, systemVisibility());
+    const section = mkSection("Transport routes", routes.reduce((sum, b) => sum + b.entries.length, 0));
+    if (routes.length) {
+      pagedRows(section.body, "Transport routes", routes, bundleRow);
+    } else section.body.append(mkEl("p", "arch-muted", "No recognized transport in this scope. Browse modules and files below."));
+    tree.append(section.details);
+    const modules = mkSection("Source modules", visibleModel.modules.length, !groups.length);
+    pagedRows(modules.body, "Source modules", visibleModel.modules, (mod) => {
+      const files = visibleIdx.filesByModule.get(mod.id) || [];
+      const row = hitRow(
+        mod.modulePath || mod.name,
+        countLabel(files.length, "file", "files"),
+        files.length ? mod.name : "Module only",
+        "",
+        () => inspectMember(null, "module", mod)
+      );
+      row.dataset.moduleId = mod.id;
+      return row;
+    });
+    tree.append(modules.details);
+    inspectorBody.append(tree);
+  }
+  function controlsIn(panel) {
+    return Array.from(panel.querySelectorAll("button:enabled, summary")).filter((el) => !el.closest("[hidden]") && el.getClientRects().length);
+  }
+  function focusFirst(panel) {
+    const first = controlsIn(panel)[0];
+    if (first) first.focus();
+    else outlineBtn.focus();
+  }
+  function focusTimeline() {
+    if (!scenario) return;
+    pauseScenario();
+    pausePlayback();
+    const row = scenarioPane.querySelector('[aria-current="true"]') || scenarioPane.querySelector("[data-scenario-row]");
+    if (row instanceof HTMLElement) row.focus();
+  }
+  function goBack() {
+    const saved = navigation.pop();
+    if (!saved) return false;
+    restoreView(saved);
+    syncFocusBar();
+    renderInspector();
+    const panel = saved.panel;
+    const sections = panel.querySelectorAll("details");
+    saved.expanded.forEach((open, i) => {
+      if (sections[i]) sections[i].open = open;
+    });
+    inspectorBody.scrollTop = saved.scroll;
+    const previous = controlsIn(panel)[saved.index];
+    if (previous) previous.focus();
+    else if (saved.origin?.isConnected) saved.origin.focus();
+    else focusFirst(inspectorBody);
+    return true;
+  }
+  function navigateKey(ev, target) {
+    const panel = [inspectorBody, cutaway, scenarioPane].find((el) => el.contains(target));
+    if (ev.key === "Escape") {
+      if (goBack()) return true;
+      if (searchQuery) {
+        clearSearch();
+        searchInput.focus();
+        return true;
+      }
+      if (signal || neighborFocus) return false;
+      if (activeOnly) {
+        setActiveOnly(false);
+        activeOnlyBtn.focus();
+        return true;
+      }
+      if (cutawayId) {
+        closeCutaway();
+        return true;
+      }
+      if (selection && shellMode !== "inside") {
+        inspectorBackBtn.click();
+        outlineBtn.focus();
+        return true;
+      }
+      return false;
+    }
+    if (ev.key === "/") {
+      if (inspectorMode === "mappings") {
+        inspectorMode = "inspect";
+        syncInspectorHeader();
+        renderInspector();
+      }
+      if (inspectorCollapsed) setInspectorCollapsed(false);
+      searchInput.focus();
+      return true;
+    }
+    if (ev.key.toLowerCase() === "t" && scenario) {
+      focusTimeline();
+      return true;
+    }
+    const outline = ev.key.toLowerCase() === "o";
+    const activate = ev.key === "Enter" || ev.key === " ";
+    if (panel && ["Home", "End", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(ev.key)) {
+      const controls = controlsIn(panel);
+      const index = controls.indexOf(target);
+      const details = target.closest("details");
+      if (ev.key === "ArrowLeft" && details) {
+        details.open = false;
+        details.querySelector("summary")?.focus();
+      } else if (ev.key === "ArrowRight" && target.tagName === "SUMMARY" && !details?.open) {
+        details.open = true;
+      } else {
+        const delta = ev.key === "ArrowDown" || ev.key === "ArrowRight" ? 1 : -1;
+        const next = ev.key === "Home" ? 0 : ev.key === "End" ? controls.length - 1 : index + delta;
+        controls[next]?.focus();
+      }
+      return true;
+    }
+    if (!outline && !(activate && (panel || target === outlineBtn) && target?.matches("button, summary"))) return false;
+    const source = panel || inspectorBody;
+    const saved = {
+      ...bookmark(),
+      origin: panel ? null : target,
+      panel: source,
+      index: controlsIn(source).indexOf(target),
+      expanded: Array.from(source.querySelectorAll("details"), (d) => d.open)
+    };
+    const before = selection;
+    if (outline) openOutline();
+    else target.click();
+    if (selection !== before || cutawayId !== saved.cut || scenarioStep !== saved.step || saved.list !== searchListOpen) {
+      navigation.push(saved);
+      if (navigation.length > 48) navigation.shift();
+      if (!cutawayId || cutawayId === saved.cut) focusFirst(inspectorBody);
+    } else if (!target.isConnected && !root.contains(document.activeElement)) {
+      const replacement = controlsIn(source)[saved.index];
+      replacement?.focus();
+    }
+    return true;
+  }
   searchInput.addEventListener("input", function() {
     searchQuery = searchInput.value;
     searchClearBtn.hidden = !searchQuery;
@@ -32584,7 +33137,11 @@ window.MVPanels = {
     searchChanged();
   });
   searchInput.addEventListener("keydown", function(ev) {
-    if (ev.key === "Escape" && searchQuery) {
+    if ((ev.key === "ArrowDown" || ev.key === "Enter") && searchQuery) {
+      ev.preventDefault();
+      focusFirst(inspectorBody);
+    } else if (ev.key === "Escape" && searchQuery) {
+      ev.preventDefault();
       clearSearch();
       ev.stopPropagation();
     }
@@ -32604,18 +33161,17 @@ window.MVPanels = {
   });
   window.addEventListener("keydown", function(ev) {
     if (!active || !sceneApi) return;
-    const target = (
-      /** @type {HTMLElement|null} */
-      ev.target
-    );
+    const target = ev.target instanceof HTMLElement ? ev.target : document.body;
     if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) {
       return;
     }
-    if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
-    if (cutawayId) {
-      if (ev.key === "Escape") closeCutaway();
+    if (target !== document.body && !root.contains(target)) return;
+    if (ev.defaultPrevented || ev.metaKey || ev.ctrlKey || ev.altKey || target.closest("dialog")) return;
+    if (navigateKey(ev, target)) {
+      ev.preventDefault();
       return;
     }
+    if (cutawayId || target.closest("button, summary") && (ev.key === "Enter" || ev.key === " ")) return;
     if (ev.key === "ArrowLeft") {
       ev.preventDefault();
       sceneApi.panBy(-1, 0);
@@ -32767,6 +33323,7 @@ window.MVPanels = {
   function beginSnapshot() {
   }
   function reset() {
+    clearNavigation();
     overlays.clear();
     dismissCutaway();
     pausePlayback();
@@ -32864,7 +33421,7 @@ window.MVPanels = {
     syncTimelineStructure();
     const previousScenario = scenario;
     syncScenario();
-    if (scenario && scenario !== previousScenario && !scenarioRecord) chooseScenarioRow(scenarioStep);
+    if (scenario && scenario !== previousScenario && !scenarioRecord && scenarioStep && (!previousScenario || previousScenario.mode === "Recorded run" || stepSelected)) chooseScenarioRow(scenarioStep);
     syncInspectorHeader();
     syncFocusBar();
     renderInspector();

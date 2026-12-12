@@ -2745,3 +2745,45 @@ button.organism-evidence-action:is(:hover, :focus-visible) {
 .organism-simulation [aria-invalid="true"] { border-color: var(--error-color, #ce5949); }
 .organism-simulation-warning { color: var(--text-primary); font-weight: 600; }
 .organism-simulation-memory { overflow-wrap: anywhere; }
+
+/* The keyboard path remains visible with a narrow inspector and a paused timeline. */
+.organism-inspector-title-row, .organism-inspector-head-actions {
+    flex-wrap: wrap;
+}
+.organism-outline {
+    display: grid;
+    gap: 8px;
+    min-width: 0;
+}
+.organism-navigation-note, .organism-step-direction, .organism-focus-homes {
+    overflow-wrap: anywhere;
+    font-size: calc(12px * var(--ui-scale, 1));
+    line-height: 1.4;
+    color: var(--text-primary);
+    padding-inline-start: 8px;
+    border-inline-start: 3px solid currentColor;
+}
+.organism-navigation-note {
+    max-height: 5.6em;
+    overflow: auto;
+}
+.organism-step-direction {
+    margin-block: 5px;
+    font-weight: 600;
+    max-height: 2.8em;
+    overflow: auto;
+}
+#arch-organism :is(button, summary, input, select):focus-visible {
+    outline: 2px solid var(--text-primary);
+    outline-offset: -2px;
+}
+.organism-scenario-row[aria-current="true"]::before {
+    content: '▶ ';
+}
+@media (prefers-reduced-motion: reduce) {
+    #arch-organism *, #arch-organism *::after, #arch-organism *::before {
+        transition: none !important;
+        animation: none !important;
+        scroll-behavior: auto !important;
+    }
+}

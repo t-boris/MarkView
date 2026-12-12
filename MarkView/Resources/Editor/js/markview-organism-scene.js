@@ -696,7 +696,10 @@
                     ' · ' + (!bundle.from ? start : end) : '';
                 const origin = bundle.observed === undefined ? '' : bundle.observed ? 'Reached · ' : 'Code · ';
                 if (bundle.observed !== undefined) label.dataset.reached = String(bundle.observed);
-                label.textContent = icons[row.layer] + ' ' + origin + (row.check ? row.mechanism + ' · ' : '') + name + continuation;
+                const text = (row.check ? row.mechanism + ' · ' : '') + name;
+                // Keep the far endpoint readable when the operation label is truncated.
+                label.textContent = icons[row.layer] + ' ' + origin +
+                    (hidden ? (bundle.from ? 'to ' : 'from ') + hidden + ' · ' + text : text + continuation);
                 label.title = row.check ? origin + row.mechanism + ' · ' + name + ' · ' + M.siteKey(row.check.source) :
                     start + direction + end + ' · ' + name + continuation;
                 label.setAttribute('aria-label', label.title);
@@ -1020,7 +1023,7 @@
                 ctx.restore();
             });
 
-            const shells = regionsVisible && shellMode === 'shell' && !focusSet && !playback && !comparison
+            const shells = regionsVisible && shellMode === 'shell' && (focusSet || !playback && !comparison)
                 ? ((anatomy && anatomy.regions) || []).filter(region => region.kind === 'organ' &&
                     region.moduleIds.some(id => !baseVis.layerFiltered || baseVis.moduleActive[id])) : [];
             // 5. Organs colored by architecture layer (hidden completely when excluded by filter)
@@ -1048,7 +1051,7 @@
                 ctx.stroke();
                 hitTargets.push({ x: pt.x, y: pt.y, r: r, hit: { kind: 'module', id: mod.id, item: mod } });
 
-                if (!shells.length && labelsVisible && emph > 0.25) {
+                if ((!shells.length || focusSet) && labelsVisible && emph > 0.25) {
                     ctx.fillStyle = dark ? '#e4f7f5' : '#0f2d38';
                     ctx.font = '11px -apple-system, sans-serif';
                     ctx.textAlign = 'center';
@@ -1070,14 +1073,17 @@
                 ctx.lineWidth = selected ? 3 : 1;
                 ctx.beginPath();
                 ctx.arc(pt.x, pt.y, r, 0, Math.PI * 2);
-                ctx.fill();
+                if (!focusSet) {
+                    ctx.fill();
+                    hitTargets.push({ x: pt.x, y: pt.y, r, hit: { kind: 'organ', id: region.id } });
+                }
                 ctx.stroke();
-                hitTargets.push({ x: pt.x, y: pt.y, r, hit: { kind: 'organ', id: region.id } });
                 if (!labelsVisible) return;
                 const chip = document.createElement('span');
                 chip.className = 'organism-label is-region is-region-organ';
                 chip.dataset.organId = region.id;
-                chip.textContent = region.name + ' · ' + region.moduleIds.length + ' · ' + region.origin;
+                chip.textContent = region.name + ' · ' + (focusSet ? region.moduleIds.filter(id => baseVis.moduleActive[id]).length + '/' : '') +
+                    region.moduleIds.length + ' · ' + region.origin;
                 chip.style.transform = 'translate(' + pt.x + 'px,' + (pt.y - r * 0.72) + 'px) translate(-50%,-100%)';
                 labelLayer.append(chip);
             });
@@ -1249,7 +1255,10 @@
             setRevisionDiff: function () { draw(); },
             focusFile: function () {},
             focusVessel: function () {},
-            setCamera: function () {},
+            getCamera: () => ({ panX, panY, zoom }),
+            setCamera: function (cam) {
+                if (cam?.zoom > 0) { panX = cam.panX; panY = cam.panY; zoom = cam.zoom; draw(); }
+            },
             fitCamera: function () { panX = 0; panY = 0; zoom = 1; draw(); },
             setTheme: function () { draw(); },
             pause: function () {},
@@ -1258,6 +1267,7 @@
             getStats: function () {
                 return {
                     webglAvailable: false,
+                    camera: { panX, panY, zoom },
                     drawCalls: 0,
                     fps: 60,
                     visibleModules: model ? (model.modules || []).length : 0,
@@ -2501,6 +2511,10 @@
             return regionsVisible && shellMode === 'shell' && !focusSet && !revisionDiff && !playbackState && !comparisonState;
         }
 
+        function showFocusedOutlines() {
+            return regionsVisible && shellMode === 'shell' && !!focusSet;
+        }
+
         function syncRegionHullVisibility() {
             regionHulls.forEach(function (hull) {
                 let visibleMembers = 0;
@@ -2513,7 +2527,15 @@
                     hull.mesh.visible = regionsVisible && visibleMembers >= 2;
                     return;
                 }
-                hull.mesh.visible = showOrganShells() && visibleMembers > 0;
+                const outline = showFocusedOutlines();
+                hull.mesh.visible = (showOrganShells() || outline) && visibleMembers > 0;
+                const material = hull.mesh.material;
+                if (material.wireframe !== outline) {
+                    material.wireframe = material.transparent = outline;
+                    material.opacity = outline ? 0.16 : 1;
+                    material.depthWrite = !outline;
+                    material.needsUpdate = true;
+                }
                 const selected = selection && selection.kind === 'organ' && selection.id === hull.region.id;
                 hull.mesh.material.color.set(selected ? '#ffaf42' : (isDarkTheme() ? '#3cabb5' : '#287c93'));
                 hull.mesh.material.emissive.set(selected ? '#713b0c' : '#0c3544');
@@ -4602,7 +4624,7 @@
                             return Boolean(e && e.mesh.visible);
                         });
                         const organ = region.kind === 'organ';
-                        if (organ && !showOrganShells()) return;
+                        if (organ && !showOrganShells() && !showFocusedOutlines()) return;
                         if (!members.length) return;
                         const c = region.center || { x: 0, y: 0, z: 0 };
                         const r = Number(region.radius) || 0;
@@ -4610,7 +4632,8 @@
                         const selected = selection && selection.kind === 'organ' && selection.id === region.id;
                         if (!organ && (px < 22 || px > Math.min(w, h) * 0.75)) return;
                         placeLabel(
-                            region.name + ' · ' + members.length + (organ ? ' · ' + region.origin : ''),
+                            region.name + ' · ' + members.length + (organ && focusSet ? '/' + region.moduleIds.length : '') +
+                                (organ ? ' · ' + region.origin : ''),
                             { x: c.x, y: c.y + r * (organ ? 0.72 : region.isRing ? 1.6 : 1.02), z: c.z },
                             'is-region is-region-' + region.kind + (selected ? ' is-selected' : ''),
                             dark ? region.colorDark : region.colorLight,
@@ -5007,12 +5030,13 @@
 
         controls.addEventListener('end', function () {
             if (suppressCameraNotify || !callbacks.onCameraChange) return;
-            callbacks.onCameraChange({
-                position: { x: round3(camera.position.x), y: round3(camera.position.y), z: round3(camera.position.z) },
-                target: { x: round3(controls.target.x), y: round3(controls.target.y), z: round3(controls.target.z) },
-                fov: round3(camera.fov)
-            });
+            callbacks.onCameraChange(getCamera());
         });
+
+        function getCamera() {
+            const point = p => ({ x: round3(p.x), y: round3(p.y), z: round3(p.z) });
+            return { position: point(camera.position), target: point(controls.target), fov: round3(camera.fov) };
+        }
 
         /** @param {number} n */
         function round3(n) { return Math.round(n * 1000) / 1000; }
@@ -5099,7 +5123,7 @@
             const goalY = cy + dist * 0.16;
             const goalZ = cz + dist * 0.98;
 
-            if (animated) {
+            if (animated && !prefersReducedMotion()) {
                 cameraEase.goalTarget.set(cx, cy, cz);
                 cameraEase.goalPos.set(goalX, goalY, goalZ);
                 cameraEase.active = true;
@@ -5109,8 +5133,10 @@
                 controls.target.set(cx, cy, cz);
                 camera.position.set(goalX, goalY, goalZ);
                 controls.update();
+                camera.updateMatrixWorld();
                 suppressCameraNotify = false;
                 updateLOD(true);
+                updateProjectedLabels();
             }
         }
 
@@ -5174,7 +5200,7 @@
             }
             cancelCameraEase();
             suppressCameraNotify = true;
-            camera.position.set(Number(cam.position.x) || 0, Number(cam.position.y) || 20, Number(cam.position.z) || 52);
+            camera.position.set(Number(cam.position.x ?? 0), Number(cam.position.y ?? 20), Number(cam.position.z ?? 52));
             controls.target.set(Number(cam.target.x) || 0, Number(cam.target.y) || 0, Number(cam.target.z) || 0);
             if (cam.fov && Number(cam.fov) >= 20 && Number(cam.fov) <= 95) {
                 camera.fov = Number(cam.fov);
@@ -5338,7 +5364,7 @@
             fpsSmooth = fpsSmooth * 0.9 + (1000 / dtMs) * 0.1;
 
             if (cameraEase.active) {
-                const k = Math.min(1, dtSec * 5.5);
+                const k = prefersReducedMotion() ? 1 : Math.min(1, dtSec * 5.5);
                 controls.target.lerp(cameraEase.goalTarget, k);
                 camera.position.lerp(cameraEase.goalPos, k);
                 if (controls.target.distanceToSquared(cameraEase.goalTarget) < 0.04 &&
@@ -5534,6 +5560,7 @@
             },
             focusFile: focusFile,
             focusVessel: focusVessel,
+            getCamera: getCamera,
             setCamera: setCamera,
             fitCamera: fitCamera,
             setTheme: applyTheme,
@@ -5543,6 +5570,7 @@
             getStats: function () {
                 return {
                     webglAvailable: true,
+                    camera: getCamera(),
                     drawCalls: renderer.info && renderer.info.render ? renderer.info.render.calls : 0,
                     fps: Math.round(fpsSmooth),
                     visibleModules: Array.from(organMeshes.values()).filter(function (entry) { return entry.mesh.visible; }).length,
