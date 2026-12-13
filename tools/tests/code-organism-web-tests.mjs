@@ -17,6 +17,31 @@ vm.runInThisContext(
     { filename: 'markview-organism-focus.js' }
 );
 
+vm.runInThisContext(
+    readFileSync(new URL('MarkView/Resources/Editor/js/markview-organism-execution.js', root), 'utf8'),
+    { filename: 'markview-organism-execution.js' }
+);
+
+vm.runInThisContext(
+    readFileSync(new URL('MarkView/Resources/Editor/js/markview-organism-exchange.js', root), 'utf8'),
+    { filename: 'markview-organism-exchange.js' }
+);
+
+vm.runInThisContext(
+    readFileSync(new URL('MarkView/Resources/Editor/js/markview-organism-atlas.js', root), 'utf8'),
+    { filename: 'markview-organism-atlas.js' }
+);
+
+vm.runInThisContext(
+    readFileSync(new URL('MarkView/Resources/Editor/js/markview-organism-scenario.js', root), 'utf8'),
+    { filename: 'markview-organism-scenario.js' }
+);
+
+vm.runInThisContext(
+    readFileSync(new URL('MarkView/Resources/Editor/js/markview-organism-simulation.js', root), 'utf8'),
+    { filename: 'markview-organism-simulation.js' }
+);
+
 const O = windowObj.MVOrganism;
 assert.ok(O, 'window.MVOrganism must be exported');
 
@@ -1044,6 +1069,35 @@ const tradingLayout = {
 const tIdx = O.indexModel(tradingModel);
 const tAll = O.evaluateLayerVisibility(tradingModel, 'all');
 
+// The legacy bus still has a match without evidence of a callback or a specific payload.
+const sourceBus = structuredClone(tradingModel.anatomy.messageBuses[0]);
+const created = sourceBus.subjects[0];
+const send = created.publishers[0];
+const firstRoute = O.messageRoute(sourceBus, created, send, tIdx);
+check(firstRoute.receivers.length === 1 && !firstRoute.receivers[0].handler && !firstRoute.receivers[0].calls.length,
+    'A registration does not imply a handler in an older snapshot');
+const alternate = O.messageRoute(sourceBus, created, { ...send, line: 37 }, tIdx);
+check(!alternate.receivers.length && alternate.id !== firstRoute.id,
+    'Different sends in the same function have different identities and retain only their own match evidence');
+const wildcard = { id: 'listener', subject: 'orders.*', subscribers: created.subscribers, publishers: [] };
+sourceBus.subjects.push(wildcard);
+sourceBus.deliveries[0].subscriptionId = wildcard.id;
+check(O.messageRoute(sourceBus, created, send, tIdx).receivers[0].listener.subject === 'orders.*',
+    'A pattern match retains the actual subscription even if another topic has the same subscriber file');
+
+const projection = { type: 'types.Order', sentField: 'ID', fields: [{name: 'ID', type: 'string'}, {name: 'Cents', type: 'int64'}] };
+const sample = O.orderExample(projection, '42', 1500);
+check(sample.wire === '0x34 0x32 · 2 bytes' && sample.decoded === '"42"' && sample.input.includes('Cents: 1500'),
+    'Order bytes are produced from the supplied ID only');
+const other = O.orderExample(projection, 'é7', 0);
+check(other.wire === '0xc3 0xa9 0x37 · 3 bytes' && other.decoded === '"é7"' && other.input.includes('Cents: 0'),
+    'Byte length and decoding use UTF-8, not the number of characters or the amount');
+check(O.orderExample(projection, '', 1500).decoded === '""' && O.orderExample(projection, '42', 0).wire === sample.wire &&
+      O.orderExample(projection, 'a'.repeat(100), 50).wire.endsWith('… · 100 bytes'),
+    'Empty input, a different omitted amount and a bounded preview preserve the wire meaning');
+check(!O.orderExample(null, '42', 1500) && !O.orderExample({...projection, sentField: 'Ref'}, '42', 1500),
+    'An absent or different source projection cannot reuse the example');
+
 // Active set: only what is marked stays, each element with the shells that hold it.
 const activeFocus = O.focusFromEntries(tradingModel, tIdx, [{ kind: 'file', id: 'f:risk' }, { kind: 'module', id: 'm:store' }]);
 const activeVis = O.evaluateFocusVisibility(tradingModel, tAll, activeFocus);
@@ -1143,6 +1197,27 @@ const organsArr = O.arrangeLayout(tradingModel, tradingLayout, 'organs');
 check(organsArr.layout === tradingLayout && organsArr.model.anatomy.regions.length === 4 &&
       organsArr.model.anatomy.regions.some(r => r.kind === 'organ' && r.name === 'risk' && r.moduleIds.length === 2),
     'The organ arrangement is the layout of the app, with one named region per organ');
+const atlasOrders = O.organDetail(tradingModel, tIdx, tradingModel.anatomy.organGroups[1]);
+const atlasRisk = O.organDetail(tradingModel, tIdx, tradingModel.anatomy.organGroups[2]);
+check(atlasOrders.files.map(f => f.id).join() === 'f:orders,f:orders-util' &&
+      atlasOrders.modules.length === 1 && !atlasOrders.links.length &&
+      atlasOrders.neighbors.map(g => g.name).sort().join() === 'api,pkg,risk',
+    'A single module owns only its own file cells. The store and common types have one shared neighbor identity.');
+check(atlasOrders.ports.some(p => p.direction === 'outbound' && p.site?.line === 31) &&
+      atlasOrders.ports.some(p => p.direction === 'inbound' && p.target.id === 'v:api-orders') &&
+      atlasOrders.dependencies[0]?.id === 'v:orders-types' &&
+      !atlasOrders.ports.some(p => p.target.id === 'v:orders-types'),
+    'The membrane separates subscriptions, calls and publications from static imports');
+check(atlasRisk.files.length === 2 && atlasRisk.links.some(l => l.item === tIdx.fileDepsById.get('d:risk-ledger')) &&
+      atlasRisk.links.some(l => l.item === tIdx.vesselsById.get('v:risk-ledger')) &&
+      atlasRisk.ports.length === 1 && atlasRisk.ports[0].direction === 'inbound' &&
+      atlasRisk.ports[0].site.filePath === 'services/risk/check.go' && atlasRisk.ports[0].site.line === 9,
+    'Internal file and module links remain selectable without becoming boundary ports');
+const scopedRisk = O.filterModelByFolder(tradingModel, tradingLayout, 'services/risk/ledger').model;
+const ledger = O.organDetail(scopedRisk, O.indexModel(scopedRisk), scopedRisk.anatomy.organGroups[0]);
+check(scopedRisk.anatomy.organGroups[0].id === 'organ:services/risk' &&
+      ledger.files.length === 1 && !ledger.ports.length && !ledger.links.length && !ledger.neighbors.length,
+    'An isolated member retains its home and cannot expose ports of hidden modules');
 const bySystem = arrangedPositions('systems');
 check(nothingOverlaps(bySystem.pos) && bySystem.out.model.anatomy.noBody === true &&
       dist3(bySystem.pos['m:orders'].position, bySystem.pos['m:risk'].position) <
@@ -1179,5 +1254,839 @@ check(typesOnly.moduleActive['m:types'] === true && typesOnly.moduleActive['m:st
 const busMembersT = O.busMembers(tradingModel.anatomy.messageBuses[0]);
 check(busMembersT.find(m => m.moduleId === 'm:orders').publishes === 1 && busMembersT.find(m => m.moduleId === 'm:risk').subscribes === 1,
     'A bus lists who publishes and who subscribes');
+
+// Atlas cells own functions. A file, a site and an observed occurrence each have their own counting key.
+const atlas = structuredClone(tradingModel);
+for (const f of atlas.files) {
+    f.isParsed = f.id !== 'f:types';
+    f.precision = f.isParsed ? 'filesAndFunctions' : 'filesOnly';
+}
+for (const fn of atlas.functions) {
+    fn.filePath = atlas.files.find(f => f.id === fn.fileId).filePath;
+    fn.sourceLocation = { filePath: fn.filePath, line: 10, endLine: 16 };
+}
+const mainPath = 'services/risk/check.go', ledgerPath = 'services/risk/ledger/book.go';
+const listener = atlas.functions.find(fn => fn.id === 'fn:onOrder');
+const writer = atlas.functions.find(fn => fn.id === 'fn:record');
+listener.directCalls = [{ expression: 'ledger.RecordExposure(string(msg.Data))', use: 'stringFromData',
+    functionId: writer.id, source: { filePath: mainPath, line: 12 } }];
+writer.mutations = [{ name: 'exposure', expression: 'exposure[id]++', declaration: { filePath: ledgerPath, line: 3 },
+    source: { filePath: ledgerPath, line: 12 } }];
+writer.isPublicInterface = true;
+const atlasBus = atlas.anatomy.messageBuses[0], atlasTopic = atlasBus.subjects[0];
+atlasTopic.subscribers[0].code = { callback: listener.name, handlerId: listener.id, calls: listener.directCalls };
+const resultSite = { ...atlasTopic.subscribers[0], role: 'publish', line: 15, code: { payload: 'msg.Data' } };
+atlasBus.subjects.push({ id: 'approved', subject: 'risk.approved', publishers: [resultSite], subscribers: [] });
+atlasBus.subjects.push({ id: 'status', subject: 'risk.status', publishers: [{ ...resultSite, role: 'request', line: 16 }], subscribers: [] });
+const riskGroup = atlas.anatomy.organGroups.find(g => g.name === 'risk');
+const anatomyOf = (m, g) => O.atlasAnatomy(m, O.indexModel(m), g);
+const interior = anatomyOf(atlas, riskGroup);
+const handlerCell = interior.cells.find(c => c.name === listener.name);
+check(handlerCell.files.length === 2 && handlerCell.functions.length === 2 && handlerCell.home === riskGroup.id &&
+    handlerCell.triggers.some(t => t.name === 'Registration') && handlerCell.roles.some(r => r.name === 'Public method'),
+    'A handler, its registration and a called state writer form one behavioral cell across files');
+check(new Set(handlerCell.roles.map(r => r.direction).filter(Boolean)).size === 3 &&
+    handlerCell.roles.some(r => r.direction === 'bidirectional' && r.site.line === 16),
+    'Inbound, outbound and request/reply sites stay individually selectable');
+const outputRoles = handlerCell.roles.filter(r => r.site.line === 15);
+check(outputRoles.length === 2 && outputRoles[0].id !== outputRoles[1].id && outputRoles[0].sourceId === outputRoles[1].sourceId &&
+    outputRoles[0].facts.some(f => f.precision === 'unresolved'), 'Two roles share an expression with an unresolved other end');
+const job = handlerCell.jobs[0];
+check(job.name === 'Update exposure' && job.steps[0].fn.id === listener.id && job.fn.id === writer.id &&
+    job.facts.some(f => f.origin === 'Heuristic') && job.change.source.line === 12,
+    'A suggested job exposes its reason, transformations, call and mutation');
+check(interior.proposals.some(p => p.title === 'Merge candidate' && p.before.length === 2 && p.after.length === 1 && p.reason),
+    'A cross-package state update can propose one result with the previous and suggested members');
+const renamed = anatomyOf(atlas, { ...riskGroup, name: 'Safeguards' });
+check(renamed.cells.map(c => c.id).join() === interior.cells.map(c => c.id).join() &&
+    renamed.roles.map(r => r.sourceId).join() === interior.roles.map(r => r.sourceId).join(), 'Display names do not define home or source identity');
+const split = structuredClone(atlas);
+const otherFn = { ...structuredClone(writer), id: 'fn:other', name: 'Stock', qualifiedName: 'Stock',
+    moduleId: listener.moduleId, fileId: listener.fileId, filePath: mainPath, sourceLocation: { filePath: mainPath, line: 22, endLine: 30 },
+    mutations: [{ name: 'stock', expression: 'stock[id]++', declaration: { filePath: mainPath, line: 2 }, source: { filePath: mainPath, line: 23 } }] };
+split.functions.push(otherFn);
+split.anatomy.messageBuses[0].subjects.push({ id: 'stock', subject: 'stock.changed', subscribers: [],
+    publishers: [{ ...resultSite, line: 24, functionId: otherFn.id }] });
+check(anatomyOf(split, riskGroup).proposals.some(p => p.title === 'Split candidate' && p.before.length === 1 &&
+    p.after.some(x => x.includes('Stock')) && p.after.some(x => x.includes(listener.name)) && p.reason),
+    'Independent entries, state and outputs can suggest a split, retaining the shared source path');
+const ambiguous = structuredClone(atlas);
+ambiguous.anatomy.messageBuses[0].subjects[0].subscribers[0].code = { callback: 'handle',
+    handlerCandidateIds: ['fn:onOrder', 'fn:record'] };
+const possible = anatomyOf(ambiguous, riskGroup).roles.find(r => r.name === 'Registration');
+check(possible.facts.some(f => f.precision === 'ambiguous') &&
+    [mainPath, ledgerPath].every(path => possible.facts.some(f => f.precision === 'function' && f.filePath === path)),
+    'Ambiguity keeps both declarations available without choosing a handler');
+const layersGroup = { id: 'layers', name: 'X', moduleIds: ['m:risk', 'm:ledger'], paths: ['Models/X', 'Views/X'] };
+const layersModel = structuredClone(atlas);
+layersGroup.moduleIds.forEach((id, i) => { layersModel.modules.find(m => m.id === id).modulePath = layersGroup.paths[i]; });
+const contributions = anatomyOf(layersModel, layersGroup);
+check(layersGroup.paths.every((path, i) => contributions.evidence.some(f => f.moduleId === layersGroup.moduleIds[i] && f.label.includes(path))) &&
+    contributions.evidence.some(f => f.label.includes('exposure')), 'Each mirrored path explains its module and the state behind the responsibility');
+
+const metricMap = (m, group, vis, recording) => Object.fromEntries(O.atlasCounts(m, group?.id, vis, recording).map(x => [x.name, x]));
+const totals = metricMap(atlas);
+check(totals.Files.total === 7 && totals.Lines.total === 840 && totals.Functions.total === 5 && totals.Functions.unknown &&
+    totals['Files with limited analysis'].rows[0].id === 'f:types', 'Count each source once and identify the unparsed file');
+const riskMetrics = metricMap(atlas, riskGroup);
+check(riskMetrics.Files.total === 2 && riskMetrics.Lines.total === 240 && riskMetrics['Inbound dependencies'].total === 1 &&
+    riskMetrics['Outbound dependencies'].total === 0, 'Only owned files contribute size and internal dependencies do not count as neighbors');
+const ordersMetrics = metricMap(atlas, atlas.anatomy.organGroups[1]);
+check(ordersMetrics['Outbound dependencies'].total === 2 && ordersMetrics['Outbound dependencies'].rows.find(r => r.id === 'organ:pkg')
+    .facts.some(f => f.moduleId === 'm:types') && ordersMetrics['Boundary contracts'].rows.every(r => !r.title.includes('types')),
+    'Two shared references to a neighbor yield a single dependency and no type-only contract');
+for (let i = 1; i < 10; ++i) {
+    atlasTopic.publishers.push({ ...atlasTopic.publishers[0], line: 31 + i });
+    atlasBus.deliveries.push({ ...atlasBus.deliveries[0], sourceLine: 31 + i });
+}
+const repeated = metricMap(atlas, riskGroup);
+check(repeated['Event consumers'].total === 1 && repeated['Inbound dependencies'].total === 1 &&
+    repeated['Event consumers'].rows[0].facts.some(f => f.line === 40), 'Ten sends have one consumer and all the source sites');
+const focusMetrics = metricMap(atlas, null, O.evaluateFocusVisibility(atlas, tAll, nameSearch.focus));
+check(focusMetrics.Functions.visible === 1 && focusMetrics.Functions.total === 5 && focusMetrics.Lines.visible === 120 &&
+    focusMetrics.Files.total === 7, 'Active visibility and the snapshot total use the same participant lists');
+const singleRun = { snapshotId: atlas.snapshotId, spans: [{ spanKey: 'a', resolution: { moduleId: 'm:risk', source: 'projectServiceOnly',
+    status: 'mapped', precision: 'module' }, events: [{ kind: 'messageReceive', offsetMs: 5 }, { kind: 'exception' }] }] };
+const traffic = metricMap(atlas, riskGroup, null, singleRun)['Recorded message events'];
+check(traffic.total === 1 && traffic.rows[0].facts.map(f => f.origin).join() === 'Recorded observation,Project rule' &&
+    metricMap({ ...atlas, snapshotId: 'other' }, riskGroup, null, singleRun)['Recorded message events'].unknown,
+    'Observation and mapping rule are separate and recordings on other snapshots never count as traffic');
+check(Object.values(repeated).every(m => m.total === m.rows.reduce((n, row) => n + row.weight, 0) &&
+    m.rows.every(row => row.facts.length > 0)), 'Each counter reconciles with its inspectable participants');
+
+const sharing = structuredClone(atlas);
+const helper = { ...structuredClone(listener), id: 'fn:log', name: 'Log', qualifiedName: 'Log',
+    directCalls: [], sourceLocation: { filePath: mainPath, line: 41, endLine: 44 } };
+const logCall = { functionId: helper.id, source: { filePath: mainPath, line: 36 }, expression: 'Log()' };
+sharing.functions.find(f => f.id === listener.id).directCalls.push(logCall);
+sharing.functions.push(helper, { ...helper, id: 'fn:audit', name: 'Audit', qualifiedName: 'Audit', directCalls: [logCall],
+    sourceLocation: { filePath: mainPath, line: 35, endLine: 39 } });
+const sharedCells = anatomyOf(sharing, riskGroup).cells;
+check(sharedCells.filter(c => c.functions.some(f => f.id === helper.id)).length === 1 &&
+    !sharedCells.find(c => c.name === listener.name).functions.some(f => f.id === 'fn:audit' || f.id === helper.id),
+    'Calling a common helper gives it one home without joining the callers');
+const api = structuredClone(atlas);
+const submission = api.functions.find(f => f.id === 'fn:submit');
+submission.directCalls = Array.from({ length: 10 }, (_, i) => ({ expression: 'store.SaveOrder(order)', functionId: 'fn:save',
+    source: { filePath: submission.filePath, line: 60 + i } }));
+const directCounts = metricMap(api, api.anatomy.organGroups[1]);
+const neighbor = directCounts['Outbound dependencies'].rows.find(r => r.id === 'organ:pkg');
+check(directCounts['Outbound dependencies'].total === 2 &&
+    new Set(neighbor.facts.filter(f => f.label === 'store.SaveOrder(order)').map(f => f.line)).size === 10 &&
+    directCounts['Boundary contracts'].rows.filter(r => r.title.includes('SaveOrder')).length === 1,
+    'Ten direct calls to the same method retain all ten lines, one contract and one neighbor');
+const schemaPath = 'pkg/types/order.go';
+api.anatomy.messageBuses[0].subjects[0].publishers[0].code = {
+    subjectDefinition: { filePath: schemaPath, line: 3 },
+    projection: { type: 'Order', declaration: { filePath: schemaPath, line: 4 }, sentField: 'ID',
+        fields: [{ name: 'ID', type: 'string', source: { filePath: schemaPath, line: 5 } },
+            { name: 'Cents', type: 'int64', source: { filePath: schemaPath, line: 6 } }] }
+};
+const sharedSchema = anatomyOf(api, api.anatomy.organGroups[3]);
+check(sharedSchema.files.filter(file => file.filePath === schemaPath).length === 1 &&
+    ['Sent field', 'Omitted field', 'Input type', 'Subject definition'].every(name =>
+        sharedSchema.roles.some(r => r.name === name && r.site.filePath === schemaPath)),
+    'A declaration file links back to all assigned roles, including fields that never cross the boundary');
+const fileOnly = anatomyOf(atlas, atlas.anatomy.organGroups[3]).roles.find(r => r.name === 'File');
+check(fileOnly.site.precision === 'file' && !fileOnly.site.line && fileOnly.site.filePath === schemaPath &&
+    interior.roles.some(r => r.site.precision === 'module' && !r.site.filePath),
+    'File and module evidence cannot invent a line or a declaration');
+const fileObs = O.observation({ spanKey: 'r', resolution: { status: 'mapped', precision: 'file', fileId: 'f:types', line: 1 } }, tIdx);
+check(fileObs[1].precision === 'file' && !fileObs[1].line, 'An imprecise recording does not promote a file to a precise line');
+
+// The editor receives the resolver's preview without modifying the current model.
+const curated = structuredClone(atlas);
+const [, nextOrders, nextRisk] = curated.anatomy.organGroups;
+nextOrders.moduleIds.push('m:ledger');
+nextOrders.projectDefined = true;
+nextRisk.moduleIds = ['m:risk'];
+nextRisk.projectDefined = true;
+curated.anatomy.organs['m:ledger'].groupId = nextOrders.id;
+curated.boundaries = { assignedMembers: ['m:ledger'], document: { rules: [{ members: ['m:ledger'], target: nextOrders.id }] },
+    inferredHomes: { 'm:ledger': 'risk', 'm:risk': 'risk', 'm:orders': 'orders' }, reviews: [] };
+const changes = O.boundaryImpact(atlas, curated.anatomy.organGroups);
+check(changes.members.length === 2 && changes.connections.some(row =>
+    row.title.includes('RecordExposure') && row.before === 'Internal · risk' && row.after === 'risk → orders'),
+    'Moving a member previews both memberships and the named internal call becoming a crossing');
+check(riskGroup.moduleIds.length === 2 && O.boundaryOrigin(riskGroup) === 'Inferred', 'Preview preserves the current map');
+const updatedRisk = anatomyOf(curated, nextRisk), updatedOrders = anatomyOf(curated, nextOrders);
+check(!updatedRisk.files.some(f => f.filePath === ledgerPath) && updatedOrders.files.filter(f => f.filePath === ledgerPath).length === 1 &&
+    updatedOrders.evidence.some(site => site.moduleId === 'm:ledger' && site.origin === 'Project rule'),
+    'The file moves to exactly one list and discloses its rule');
+check(updatedRisk.ports.some(p => p.direction === 'outbound' && p.title.includes('orders')) &&
+    updatedOrders.ports.some(p => p.direction === 'inbound' && p.title.includes('risk')) &&
+    !updatedRisk.links.some(link => link.id === 'v:risk-ledger'), 'Former internal vessel is on the two updated membranes');
+check(metricMap(curated, nextOrders).Files.total === 3 && metricMap(curated, nextRisk).Files.total === 1 &&
+    metricMap(curated, nextRisk)['Outbound dependencies'].rows.some(row => row.id === nextOrders.id),
+    'Counts disclose the same files and new peer');
+const afterMap = O.arrangeLayout(curated, tradingLayout, 'organs').model.anatomy.regions;
+check(afterMap.find(r => r.id === nextOrders.id).moduleIds.includes('m:ledger') &&
+    afterMap.find(r => r.id === nextOrders.id).origin === 'Project-defined' &&
+    afterMap.find(r => r.id === 'organ:pkg').origin === 'Inferred', 'Map regions have new homes and per-organ provenance');
+const storedRun = { snapshotId: atlas.snapshotId, spans: [
+    { spanKey: 'a', spanId: '1', traceId: 't', resolution: { status: 'mapped', moduleId: 'm:risk' } },
+    { spanKey: 'b', spanId: '2', traceId: 't', parentSpanId: '1', resolution: { status: 'mapped', moduleId: 'm:ledger' } },
+    { spanKey: 'c', spanId: '3', traceId: 't', parentSpanId: '2', resolution: { status: 'unmapped' } }
+] };
+check(O.recordedBoundaries(atlas, storedRun).get('b') === 'Internal · risk (Inferred)' &&
+    O.recordedBoundaries(curated, storedRun).get('b') === 'Crossing · risk (Project-defined) → orders (Project-defined)',
+    'Recorded call classification comes only from the bound group identities');
+check(O.recordedBoundaries(atlas, storedRun).get('c').includes('Unresolved') &&
+    !O.recordedBoundaries(atlas, { ...storedRun, snapshotId: 'different' }).size,
+    'No classification for absent endpoints or a different snapshot');
+const fused = structuredClone(curated.anatomy.organGroups);
+fused[1].moduleIds.push(...fused.splice(2, 1)[0].moduleIds);
+check(O.boundaryImpact(curated, fused).connections.some(row =>
+    row.title.includes('orders.created') && row.after === 'Internal · orders'), 'A merge previews a matched message becoming internal');
+
+// Stable participation, bundles and typed edges are independent of the layout and timeline.
+const shop = structuredClone(atlas);
+const ship = { filePath: 'services/orders/submit.go', line: 12 };
+const incoming = { filePath: mainPath, line: 2 };
+const schema = { filePath: 'pkg/types/order.go', line: 3 };
+shop.anatomy.sites = {
+    ports: [
+        { mechanism: 'HTTP', operation: 'POST', direction: 'outbound', source: ship, destination: '/stock', inputType: 'Reserve' },
+        { mechanism: 'HTTP', operation: 'POST', direction: 'inbound', source: incoming, destination: '/stock', handler: listener.name },
+        { mechanism: 'HTTP', operation: 'GET', direction: 'inbound', source: { ...incoming, line: 3 }, destination: '/stock' },
+        { mechanism: 'Bridge', operation: 'Send', direction: 'outbound', source: { ...ship, line: 13 }, destination: 'send' },
+        { mechanism: 'Bridge', operation: 'Register', direction: 'inbound', source: { ...incoming, line: 4 }, destination: 'send' },
+        { mechanism: 'NATS', operation: 'Open bus connection', direction: 'provider', source: { ...ship, line: 20 } }
+    ],
+    declarations: [
+        { name: 'Reserve', kind: 'interface', source: schema, members: [], uses: [
+            { role: 'Signature', source: { ...ship, line: 10 } }, { role: 'Signature', source: listener.sourceLocation }] },
+        { name: 'Local', kind: 'struct', isPrivate: true, source: { ...ship, line: 2 }, members: [],
+            uses: [{ role: 'References', source: { ...ship, line: 6 } }] },
+        { name: 'Mention', kind: 'struct', source: { ...schema, line: 4 }, members: [],
+            uses: [{ role: 'References', source: { ...ship, line: 9 } }] }
+    ]
+};
+const shopBefore = JSON.stringify(shop);
+const systems = O.systemIndex(shop);
+{
+    const before = structuredClone(shop);
+    const submit = before.functions.find(f => f.id === 'fn:submit');
+    const sibling = { ...submit, name: 'Audit', qualifiedName: 'Audit', id: 'fn:audit',
+        sourceLocation: { ...ship, line: 40, endLine: 43 } };
+    before.functions.push(sibling);
+    sibling.directCalls = [{ expression: 'submit()', functionId: submit.id, source: { ...ship, line: 41 } }];
+    const moved = structuredClone(before);
+    const [, orders, risk] = moved.anatomy.organGroups;
+    orders.projectDefined = risk.projectDefined = true;
+    risk.functionIds = [submit.id];
+    moved.boundaries = { inferredHomes: {}, assignedMembers: [submit.id], reviews: [] };
+    const preview = O.boundaryImpact(before, moved.anatomy.organGroups);
+    check(preview.members.length === 2 && preview.members.every(row => (row.before + row.after).includes(submit.name)) &&
+        preview.connections.some(row => row.title.includes('Audit') && row.after === 'orders → risk') &&
+        preview.connections.some(row => row.title.includes('POST /stock') && row.after === 'Internal · risk'),
+        'Moving only SubmitOrder previews a same-module call and indexed HTTP crossing');
+    const from = anatomyOf(moved, orders), to = anatomyOf(moved, risk);
+    const hasFn = (detail, id) => detail.cells.some(cell => cell.functions.some(f => f.id === id));
+    check(hasFn(from, sibling.id) && !hasFn(from, submit.id) && hasFn(to, submit.id) && !hasFn(to, sibling.id) &&
+        from.ports.some(p => p.direction === 'outbound' && p.title.includes('Audit')) &&
+        to.ports.some(p => p.direction === 'inbound' && p.title.includes('Audit')) &&
+        to.ports.some(p => p.title.includes('orders.created') && p.direction === 'outbound'),
+        'Two cells from the same file have separate homes and ports');
+    const groupMetrics = [orders, risk].map(g => metricMap(moved, g));
+    check(!groupMetrics[0].Functions.rows.some(r => r.id === submit.id) &&
+        groupMetrics[1].Functions.rows.some(r => r.id === submit.id) &&
+        groupMetrics[0].Lines.total === 233 && groupMetrics[1].Lines.total === 247 &&
+        metricMap(moved).Lines.total === metricMap(before).Lines.total,
+        'Only the seven source lines of the pinned function change ownership');
+    const arranged = O.arrangeLayout(moved, tradingLayout, 'organs');
+    check(arranged.layout.functionPositions[submit.id].position.x > 18 && !tradingLayout.functionPositions[submit.id] &&
+        O.systemIndex(moved).rows.find(e => e.label === 'POST /stock' && e.layer === 'transport').points[0].home.id === risk.id,
+        'The function marker and transport participant both move without changing the original layout');
+    const record = { snapshotId: moved.snapshotId, spans: [sibling, submit].map((fn, i) => ({
+        traceId: 't', spanId: String(i), spanKey: 't:' + i, parentSpanId: i ? '0' : null,
+        resolution: { status: 'mapped', moduleId: fn.moduleId, functionId: fn.id, fileId: fn.fileId }
+    })) };
+    check(O.recordedBoundaries(before, record).get('t:1').startsWith('Internal · orders') &&
+        O.recordedBoundaries(moved, record).get('t:1').startsWith('Crossing · orders'),
+        'Recordings resolve the same pair of cells with their own frozen function homes');
+    const attempts = [{ id: 'other', source: ship }, { id: 'first', entryId: 'send', source: ship },
+        { id: 'retry', entryId: 'send', source: ship }];
+    check(O.mapOccurrences(attempts, { kind: 'systemSite', id: 'send', item: { site: ship } })
+        .map(row => row.id).join() === 'first,retry' &&
+        O.mapOccurrences(attempts, { kind: 'span', id: 'retry' })[0].id === 'retry',
+        'A shared port offers each occurrence, while a selected retry keeps its identity');
+}
+check(systems.views.length === 6 && systems.views[0].roles.has('Provider') && systems.views[0].roles.has('Sender') &&
+    systems.views[0].gaps.length > 0, 'System index distinguishes infrastructure, use sites and gaps');
+const http = systems.rows.find(e => e.layer === 'transport' && e.label === 'POST /stock');
+check(http.points.length === 3 && http.points[2].source.filePath === mainPath &&
+    http.points.every(p => ![4, 13].includes(p.source.line)), 'A matched HTTP operation keeps its handler and excludes bridge ports');
+check(systems.rows.find(e => e.label === 'GET /stock').gap.includes('Sender'), 'Same path with a different method stays unmatched');
+const contract = http.joints[0];
+const portChanges = O.boundaryImpact(shop, fused).connections;
+check(['HTTP · POST /stock', 'Bridge · send'].every(label => portChanges.some(change =>
+    change.title.includes(label) && change.before === 'orders → risk' && change.after === 'Internal · orders')),
+    'Boundary previews include indexed HTTP and bridge routes that become internal');
+for (const group of [null, ...shop.anatomy.organGroups.slice(1, 4)]) {
+    const joints = metricMap(shop, group)['Boundary contracts'].rows.filter(row => row.title.endsWith('· Reserve'));
+    check(joints.length === 1 && [schema, ship, incoming].every(site =>
+        joints[0].facts.some(f => f.filePath === site.filePath && f.line === site.line)),
+        'Reserve counts once and discloses definition and participants in ' + (group?.name || 'the repository'));
+}
+check(contract.routes[0] === http && contract.points[0].source.filePath === schema.filePath &&
+    systems.bySite.get(O.siteKey(ship)).some(p => p.entry === contract), 'Typed intersection connects the HTTP expression to the shared definition');
+check(systems.locals.length === 2 && !systems.rows.some(e => ['Local','Mention'].includes(e.label)),
+    'Neither a private shape nor an ordinary reference produces a joint');
+const privateArgument = structuredClone(shop);
+privateArgument.anatomy.sites.ports = [];
+privateArgument.anatomy.sites.declarations[0].uses.length = 1;
+check(!O.systemIndex(privateArgument).rows.some(e => e.layer === 'contracts' && e.label === 'Reserve'),
+    'A type named in a private helper signature needs boundary evidence before it becomes a joint');
+const layersOn = new Set(['transport', 'contracts']);
+const projected = O.systemBundles(systems, layersOn, contract);
+const marked = projected.filter(b => b.emphasis);
+check(marked.length === 2 && marked.every(b => b.from === 'm:orders' && b.to === 'm:risk') &&
+    new Set(marked.map(b => b.layer)).size === 2, 'Both selections occupy the same directed segment');
+const focused = O.systemBundles(systems, layersOn, http, { 'm:orders': true });
+check(focused.some(b => b.emphasis && b.hidden === 'risk' && b.to === null), 'An edge names a hidden continuation');
+layersOn.delete('contracts');
+check(O.systemBundles(systems, layersOn, http).filter(b => b.emphasis).length === 1 &&
+    JSON.stringify(shop) === shopBefore, 'Removing Contracts preserves the selected transport and leaves anatomy and execution unchanged');
+check(O.deliveryRule({ technology: 'nats' }, { code: { queueGroup: 'workers' } }).includes('one eligible') &&
+    O.deliveryRule({ technology: 'kafka' }, {}).includes('unknown'), 'Competing members and unknown routing are distinct');
+const branches = O.systemBundles(systems, layersOn, null);
+check(branches.some(b => b.entries.length > 1 && b.entries.every(e => e.points.length)),
+    'An aggregate retains each individual route and its ports');
+const shopCell = anatomyOf(shop, shop.anatomy.organGroups.find(g => g.name === 'orders'));
+check(shopCell.cells.some(c => c.roles.some(r => r.name === 'Local type · References' && r.label === 'Local')),
+    'Local type references remain selectable at cell scale');
+// Rebuild selected cards against the current snapshot, never the old object or a name match.
+const historicalShop = structuredClone(shop);
+historicalShop.snapshotId = 'earlier';
+historicalShop.functions.find(f => f.id === 'fn:submit').sourceLocation.line = 41;
+const rebind = (address, model = historicalShop) => O.resolveSelection(model, O.indexModel(model), address);
+const goTo = (kind, item, organId) => O.selectionAddress({ kind, id: item.id, item, organId });
+const orderHome = shop.anatomy.organGroups.find(g => g.name === 'orders');
+const submitAddress = goTo('function', shop.functions.find(fn => fn.id === 'fn:submit'), orderHome.id);
+check(rebind(submitAddress).item.sourceLocation.line === 41, 'The same function ID gets the new source line');
+const unrelated = structuredClone(historicalShop);
+Object.assign(unrelated.functions.find(fn => fn.id === 'fn:submit'), { id: 'fn:other', moduleId: 'm:risk' });
+check(!rebind(submitAddress, unrelated), 'A function with the same name in another organ cannot take over selection');
+for (const [kind, item] of [['organ', orderHome], ['atlasCell', shopCell.cells[0]], ['atlasRole', shopCell.roles[0]],
+    ['organPort', shopCell.ports[0]], ['systemView', systems.views[0]], ['systemSite', contract],
+    ['systemBundle', branches.find(b => b.entries.length > 1)]]) {
+    const next = rebind(goTo(kind, item, orderHome.id), { ...structuredClone(shop), snapshotId: 'earlier' });
+    check(next?.item !== item && next?.item.id === item.id, kind + ' selection is recovered by ID from a new model');
+}
+const scopedShop = O.filterModelByFolder(shop, null, 'services/risk').model;
+check(!rebind(goTo('organPort', shopCell.ports[0], orderHome.id), scopedShop) && !rebind(submitAddress, scopedShop),
+    'No stale port or function address after folder filtering');
+const selectedPublication = O.messageRoute(atlasBus, atlasTopic, atlasTopic.publishers[0], O.indexModel(shop));
+const routeAddress = goTo('messageRoute', selectedPublication, orderHome.id);
+check(rebind(routeAddress)?.item.sender !== selectedPublication.sender && !rebind(routeAddress, scopedShop),
+    'A route needs the bus, subject and exact publisher');
+const reverseFocus = O.systemBundles(systems, layersOn, http, { 'm:risk': true });
+check(reverseFocus.some(b => b.emphasis && b.hidden === 'orders' && b.from === null && b.to === 'm:risk'),
+    'A hidden incoming continuation retains its origin and direction');
+const multiRequest = structuredClone(shop);
+multiRequest.anatomy.sites.ports.push(
+    { mechanism: 'HTTP', operation: 'GET', direction: 'outbound', source: { ...ship, line: 14 }, destination: '/other' },
+    { mechanism: 'HTTP', operation: 'Read response', direction: 'response', source: { ...ship, line: 15 } },
+    { mechanism: 'HTTP', operation: 'Encode JSON response', direction: 'response', source: { ...incoming, line: 13 } }
+);
+const requests = O.systemIndex(multiRequest).rows.filter(e => e.layer === 'transport' && e.mechanism === 'HTTP');
+check(requests.find(e => e.label === 'POST /stock').reply[0]?.source.filePath === mainPath &&
+    !requests.some(e => e.reply.some(r => r.operation === 'Read response')),
+    'Two client requests cannot claim the same response read. The registered handler retains its write');
+const unanswered = structuredClone(shop);
+unanswered.anatomy.messageBuses[0].deliveries = [];
+const unmatched = O.systemIndex(unanswered).rows.filter(r => r.bus);
+check(unmatched.every(r => r.layer === 'transport' && (!r.sender || !r.site)) &&
+    unmatched.some(r => r.gap === 'No known subscriber') && unmatched.some(r => r.gap === 'No known publisher'),
+    'One-sided subjects keep both ports without inventing a joint or delivery');
+
+// Executable paths and row-version evidence in the editor's actual projections.
+const parallelGraph = {
+    nodes: ['start','left','right','join'].map((id,i) => ({ id, title:id,
+        kind: ['fork','action','action','join'][i], explanation: 'Wait for both',
+        sources: [{ path: mainPath, line: i + 1, endLine: i + 1 }] })),
+    edges: ['left','right'].flatMap(id => [
+        { id, from: 'start', to: id, kind: 'parallel', label: 'Fork', sources: [{ path: mainPath, line: 1 }] },
+        { id: id + '-end', from: id, to: 'join', kind: 'next', label: id + ' completed', sources: [{ path: mainPath, line: 4 }] }
+    ])
+};
+parallelGraph.edges.push({ id:'again', from:'join', to:'start', kind:'return', label:'Retry', sources:[{ path:mainPath, line:5 }] });
+const actions = O.processActions(parallelGraph);
+check(new Set(actions.filter(a => a.kind === 'action').map(a => a.lane)).size === 2 &&
+    actions.filter(a => a.kind === 'action').every(a => a.lane === a.label), 'Parallel process lanes retain their own identity through a task');
+check(actions.some(a => a.kind === 'Join' && a.basis.includes('left completed') && a.basis.includes('right completed')) &&
+    actions.some(a => a.kind === 'Return / repeat'), 'The process join cites both incoming edges and an explicit retry stays repeatable');
+parallelGraph.edges[3].sources = [];
+check(!O.processActions(parallelGraph).some(a => a.kind === 'Join'), 'Missing transition evidence cannot order branches');
+const shared = structuredClone(shop);
+const relation = { kind: 'Database', name: 'sales.orders', declarations: [ship], accesses: [
+    { role: 'Write', operation: 'INSERT', source: { ...ship, line: 21 }, key: 'order_id=42' },
+    { role: 'Read', operation: 'SELECT', source: { ...incoming, line: 22 }, key: 'order_id=42', functionId: listener.id },
+    { role: 'Read', operation: 'SELECT', source: { ...incoming, line: 23 }, key: 'order_id=17', functionId: listener.id }
+]};
+shared.anatomy.sites.behavior = { resources: [relation], triggers: [
+    { kind: 'Timer', label: 'setInterval', source: incoming, target: listener.id }
+]};
+const execution = O.systemIndex(shared);
+const read42 = execution.rows.find(e => e.access?.role === 'Read' && e.access.key.endsWith('42'));
+const storageLinks = O.systemBundles(execution, new Set(['state']), { ...read42, back: ['handler'] });
+check(read42.resource.entries.length === 3 && read42.points[0].role === 'Resource' &&
+    read42.resource.declaration.home.name === 'orders' && execution.triggers.get(listener.id)[0].mechanism === 'Timer' &&
+    storageLinks.some(b => b.emphasis && b.from === 'm:orders' && b.to === 'm:risk'), 'Reads lead from owner to reader and a timer triggers the reader independently');
+check(execution.paths.get(listener.id).actions.filter(a => a.entry).length === 2 &&
+    !execution.paths.get(listener.id).actions.some(a => a.entry?.access.role === 'Write'),
+    'The writer is not in the reader path just because they share a table');
+const stateInput = { table: 'sales.orders', namespace: 'shop', role: 'Write', committed: true,
+    version: 'v1', key: 'order_id=42', id: 'w1', end: 20 };
+const amended = { ...stateInput, version: 'v2', id: 'w2' };
+const later = { ...amended, role: 'Read', committed: false, id: 'r', origin: 'Simulated', start: 21 };
+const correlate = (fields, rows = [stateInput, amended]) => O.versionLinks([...rows, { ...later, ...fields }])[0];
+check(correlate({}).writer === amended && correlate({ version: 'v1' }).writer === stateInput &&
+    correlate({}).reason.includes('Simulated · w2 → r'), 'A committed version identifies its own source, even when another write has the same key');
+for (const fields of [{ key:'order_id=17' }, { version:'' }, { version:'unknown' }, { key:'' }, { namespace:'elsewhere' }, { table:'invoices' },
+    { start:19 }, { failed:true }, { writer:'w1' }]) {
+    check(!correlate(fields).writer, 'No version continuation for ' + JSON.stringify(fields));
+}
+check(!correlate({}, [{ ...amended, committed:false }]).writer &&
+    !correlate({}, [{ ...amended, failed:true }]).writer &&
+    correlate({}, [amended, { ...amended, id:'other' }]).reason.includes('Ambiguous'),
+    'Uncommitted, failed or ambiguous writes stay unresolved');
+const capture = (access, spanKey, version) => ({
+    spanKey, codeLineNumber: access.source.line, resolution: { status:'mapped', filePath:access.source.filePath },
+    startOffsetMs: access.role === 'Read' ? 10 : 0, endOffsetMs: access.role === 'Read' ? 12 : 4,
+    attributes: { 'db.collection.name':relation.name, 'db.namespace':'shop', 'db.operation.name':access.operation,
+        'markview.state.version':version, 'markview.state.key':access.key,
+        'markview.state.committed':String(access.role === 'Write') }
+});
+const runRows = { snapshotId:'s', spans:relation.accesses.map((op,i) => capture(op, 'span' + i, 'version')) };
+const bound = O.observedAccesses(relation, runRows, 's');
+check(bound.length === 3 && O.versionLinks(bound).filter(link => link.writer).length === 1 &&
+    O.versionLinks(bound)[0].reason.includes('span0 → span1') && O.observedAccesses(relation, runRows, 'other').length === 0,
+    'Observed provenance comes only from the active snapshot and names both operation occurrences');
+runRows.spans[1].attributes['markview.state.key'] = 'order_id=17';
+runRows.spans[2].codeLineNumber = 4242;
+check(!O.versionLinks(O.observedAccesses(relation, runRows, 's')).some(link => link.writer),
+    'Conflicting keys and unsupported lines do not supply version evidence');
+
+// Physical ports, local checks and evidence from one instrumented occurrence.
+const ingress = structuredClone(shop);
+const riskAt = line => ({ filePath: mainPath, line });
+const guardSite = { kind: 'Authentication', rule: 'authenticate', condition: 'authenticate(request)',
+    entry: listener.sourceLocation, source: riskAt(11), functionId: listener.id,
+    rejection: { role: 'HTTP 401', source: riskAt(12) }, continuation: { role: 'fetch', source: riskAt(13) } };
+ingress.anatomy.sites.checks = [guardSite];
+ingress.anatomy.sites.ports.push(
+    { mechanism: 'HTTP', direction: 'outbound', operation: 'GET', source: riskAt(13), destination: 'https://quotes.example', binding: 'response' },
+    { mechanism: 'HTTP', direction: 'response', operation: 'Read response', source: riskAt(14), response: 'JSON · quote', binding: 'response' },
+    { mechanism: 'HTTP', direction: 'outbound', operation: 'GET', source: riskAt(15), destination: 'https://other.example', binding: 'other' },
+    { mechanism: 'HTTP', direction: 'response', operation: 'Encode JSON response', source: riskAt(16), response: 'JSON' }
+);
+ingress.anatomy.security = { controls: [{ title:'requireAuth', evidence:[riskAt(3)] }] };
+const portIndex = O.systemIndex(ingress);
+const exchanges = portIndex.exchange.entries;
+const pricePort = exchanges.find(e => e.label === 'In · POST /stock');
+const quoteExit = exchanges.find(e => e.peer === 'https://quotes.example');
+const otherExit = exchanges.find(e => e.peer === 'https://other.example');
+const [predicate] = pricePort.gates;
+check(pricePort.boundary.participant.id === listener.id && pricePort.boundary.replies.length === 1 &&
+    pricePort.boundary.replies[0].points[0].source.line === 16, 'Server response pairs with its local registered handler');
+check(quoteExit.boundary.opaque && quoteExit.boundary.replies.length === 1 &&
+    quoteExit.boundary.replies[0].boundary.initiator === 'risk' && quoteExit.boundary.replies[0].boundary.request === quoteExit &&
+    quoteExit.boundary.replies[0].boundary.format === 'JSON · quote' && !otherExit.boundary.replies.length,
+    'Only the client binding named by a response gets the reply and its local origin');
+check(predicate.check.rejection.source.line === 12 && predicate.next === quoteExit && quoteExit.gates[0] === predicate &&
+    !otherExit.gates && !exchanges.find(e => e.label === 'In · GET /stock').gates?.length,
+    'Checks guard the precise handler and continuation, never a neighboring port');
+check(portIndex.rows.filter(e => e.layer === 'protection').length === 1 &&
+    portIndex.exchange.inputs.get(listener.id).includes(pricePort), 'No checks inferred from module hints, source entry retained');
+const physical = O.systemBundles(portIndex, new Set(['exchange']), quoteExit);
+check(physical.some(b => b.emphasis && b.from === listener.moduleId && !b.to && b.end === quoteExit.peer) &&
+    physical.some(b => !b.from && b.to === listener.moduleId && b.start === quoteExit.peer),
+    'Separate arrows to and from an opaque endpoint do not lead to local declarations');
+check(anatomyOf(ingress, riskGroup).ports.some(port => port.target.item === pricePort) &&
+    anatomyOf(ingress, riskGroup).cells.some(cell => cell.roles.some(r => r.name === 'Authentication · Check' && r.site.line === 11)),
+    'Cutaway exposes the operation and check at their two distinct sites');
+const guardSpan = { spanKey:'recording:1', attributes:{'markview.guard.rule':'authenticate'}, codeLineNumber:11,
+    resolution:{ ...riskAt(11), status:'mapped', functionId:listener.id } };
+const guardRun = {snapshotId:'snapshot', spans:[guardSpan, { ...guardSpan, spanKey:'recording:2' },
+    { ...guardSpan, attributes:{} }, { ...guardSpan, codeLineNumber:10 },
+    { ...guardSpan, resolution:{ ...guardSpan.resolution, functionId:'other' } },
+    { ...guardSpan, attributes:{'markview.guard.rule':'authorize'} }]};
+const reached = O.guardHits(portIndex, guardRun, 'snapshot');
+check(reached.size === 1 && reached.get(predicate.id).length === 2 &&
+    !O.guardHits(portIndex, guardRun, 'other').size, 'Only explicit matching predicate spans survive source and snapshot checks');
+check(O.systemBundles(portIndex, new Set(['protection']), predicate, null, reached).every(b =>
+    b.observed && b.emphasis && b.from === listener.moduleId && !b.to), 'The recorded marker belongs to the actual check');
+check(execution.exchange.entries.filter(e => e.mechanism === 'Database' && e.boundary.request).length === 2,
+    'SQL reads expose their return contracts independently of a particular database row');
+
+// Two top-level callbacks have no enclosing function ID. Their brace ranges
+// still give each reply and exit a unique parent.
+const inlinePorts = structuredClone(ingress);
+inlinePorts.anatomy.sites.ports = [
+    { mechanism:'HTTP', operation:'POST', direction:'inbound', destination:'/save', source:riskAt(1), inlineHandler:true, handlerEndLine:6 },
+    { mechanism:'HTTP', operation:'Send status', direction:'response', source:riskAt(3), response:'HTTP 401' },
+    { mechanism:'HTTP', operation:'Encode JSON response', direction:'response', source:riskAt(5), response:'JSON · saved' },
+    { mechanism:'HTTP', operation:'GET', direction:'inbound', destination:'/peek', source:riskAt(7), inlineHandler:true, handlerEndLine:9 },
+    { mechanism:'HTTP', operation:'Encode JSON response', direction:'response', source:riskAt(8), response:'JSON · preview' }
+];
+inlinePorts.anatomy.sites.checks = [{...guardSite, functionId:null, source:riskAt(2), entry:riskAt(1),
+    rejection:{role:'HTTP 401', source:riskAt(3)}, continuation:{role:'res.json', source:riskAt(5)}}];
+const inlineIndex = O.systemIndex(inlinePorts);
+const inboundPorts = inlineIndex.exchange.entries.filter(e => e.mechanism === 'HTTP' && e.boundary.direction === 'inbound');
+check(inboundPorts.length === 2 && inboundPorts[0].boundary.replies.length === 2 &&
+    inboundPorts[1].boundary.replies[0].boundary.format === 'JSON · preview' && !inboundPorts[1].gates.length,
+    'Top-level inline callbacks keep separate checks and responses');
+check(inboundPorts[0].boundary.path.actions[0].entry.next.points[0].source.line === 5 &&
+    inboundPorts[0].gates[0].protects.includes(inboundPorts[0].boundary.replies[1]),
+    'Exploring an inline receptor leads to its check and source-supported continuation');
+const aConnection = exchanges.find(e => e.boundary.operation === 'Open bus connection');
+const logicalHub = aConnection?.boundary.hub;
+check(aConnection?.peer.includes('External broker') && logicalHub?.id === ingress.anatomy.messageBuses[0].id &&
+    portIndex.exchange.brokers.get(logicalHub.id).includes(aConnection), 'External broker and project bus have separate identities and a connection site');
+const staticOnly = structuredClone(ingress);
+delete staticOnly.anatomy.sites.checks;
+check(!O.systemIndex(staticOnly).rows.some(e => e.layer === 'protection'),
+    'Earlier snapshots with generic module hints cannot acquire a guard marker');
+
+const scenarioFile = { id: 'file:scenario', filePath: 'scenario.ts', moduleId: 'mod:scenario' };
+const spot = line => ({ filePath: scenarioFile.filePath, line });
+const scenarioFn = { id: 'fn:entry', fileId: scenarioFile.id, name: 'entry', sourceLocation: { ...spot(1), endLine: 9 } };
+const workerFn = { id: 'fn:worker', fileId: scenarioFile.id, name: 'worker', sourceLocation: { ...spot(11), endLine: 13 } };
+const scenarioModule = { id: scenarioFile.moduleId, name: 'Service' };
+const scenarioIndex = {
+    byId: new Map(), signatures: new Map(), homes: new Map(), bySite: new Map(), paths: new Map(), rows: [],
+    exchange: { inputs: new Map(), callers: new Map() }
+};
+const scenarioIdx = {
+    modulesById: new Map([[scenarioModule.id, scenarioModule]]),
+    functionsById: new Map([[scenarioFn.id, scenarioFn], [workerFn.id, workerFn]]),
+    functionsByFile: new Map([[scenarioFile.id, [scenarioFn, workerFn]]])
+};
+const scenarioModel = { snapshotId: 'commit:example', gitRevision: 'example', files: [scenarioFile], anatomy: { sites: { scenario: {
+    bodies: {
+        [scenarioFn.id]: [
+            { kind: 'Decision', source: spot(2), expression: 'ready' },
+            { kind: 'Operation', source: spot(3), expression: 'worker()', target: workerFn.id },
+            { kind: 'Operation', source: spot(4), expression: 'worker()', target: workerFn.id },
+            { kind: 'Else', source: spot(5) },
+            { kind: 'Return', source: spot(6), expression: '0', supportedExpression: true },
+            { kind: 'End', source: spot(7) },
+            { kind: 'Return', source: spot(8), expression: 'receiver.work()', candidates: [workerFn.id], dynamic: true }
+        ],
+        [workerFn.id]: [{ kind: 'Return', source: spot(12), expression: 'true', supportedExpression: true }]
+    }
+} } } };
+const explored = O.sourceScenario(scenarioModel, scenarioIdx, scenarioIndex,
+    { fnId: scenarioFn.id, label: scenarioFn.name, source: spot(2) });
+const decisionStep = explored.byId.get(explored.initial);
+const alternatives = explored.children.get(decisionStep.id).map(id => explored.byId.get(id));
+check(decisionStep.kind === 'Decision' && alternatives.length === 2 && alternatives.every(row => row.kind === 'Alternative') &&
+    alternatives[0].lane !== alternatives[1].lane, 'Both conditional alternatives share the exact decision and have separate lanes');
+const scenarioVisits = explored.rows.filter(row => row.kind === 'Entry' && row.fnId === workerFn.id);
+check(scenarioVisits.length === 3 && new Set(scenarioVisits.map(row => row.id)).size === 3, 'Two calls and an eligible candidate have distinct occurrences');
+const dispatchStep = explored.rows.find(row => row.kind === 'Dispatch');
+check(explored.children.get(dispatchStep.id).map(id => explored.byId.get(id).kind).join() === 'Call,Gap',
+    'Candidate dispatch preserves the unresolved remainder');
+check(explored.rows.every(row => !row.span && !row.observed && [row.before, row.after].flat().every(v => v?.representation === undefined)),
+    'Source occurrences have expressions without runtime values or spans');
+check(!explored.rows.some(row => row.source.line === 8 && row.parents.includes(
+    explored.rows.find(candidate => candidate.source.line === 6).id)), 'Early return cannot cause the later call');
+const coarseEntry = { id: 'trigger:scenario', label: 'Local input', points: [{ source: spot(1) }],
+    boundary: { direction: 'inbound', participant: scenarioFn } };
+scenarioIndex.byModule = new Map([[scenarioModule.id, [{ entry: coarseEntry, point: coarseEntry.points[0] }]]]);
+const coarse = O.sourceScenario(scenarioModel, scenarioIdx, scenarioIndex,
+    { label: scenarioModule.name, moduleId: scenarioModule.id, precision: 'module' });
+check(coarse.byId.get(coarse.initial).precision === 'module' &&
+    coarse.rows.some(row => row.kind === 'Entry site' && row.entryId === coarseEntry.id) &&
+    coarse.rows.some(row => row.kind === 'Decision'), 'Module precision keeps a known entry and its supported control path');
+const observed = O.recordedScenario(scenarioModel, { name: 'Example', spans: [
+    { spanKey: 't:p', traceId: 't', spanId: 'p', name: 'parent' },
+    { spanKey: 't:a', traceId: 't', spanId: 'a', parentSpanId: 'p', name: 'worker' },
+    { spanKey: 't:b', traceId: 't', spanId: 'b', parentSpanId: 'p', name: 'worker', retryOfSpanKey: 't:a', statusCode: 'error' }
+] });
+check(observed.byId.get('t:b').parents.join(',') === 't:p,t:a' && observed.byId.get('t:b').kind === 'Error' &&
+    observed.byId.get('t:a').lane !== observed.byId.get('t:b').lane, 'Recorded relationships and sibling lane identities remain explicit');
+check(O.previewValue({ representation: '' }) === '""' && O.previewValue({ representation: 0 }) === '0' &&
+    O.previewValue({ status: 'empty' }) === 'Empty result' && O.previewValue({}) === 'Unavailable' &&
+    O.previewValue({ status: 'error' }) === 'Error' && O.previewValue({ redacted: true, representation: 'hidden' }) === 'Redacted' &&
+    O.previewValue({ representation: 'a'.repeat(400) }).length < 220, 'Value previews preserve distinct unavailable, redacted, empty and error states');
+
+// Independently timed messages share the native event ID with the map, including
+// simultaneous messages at one port. Only explicit importer links join them.
+{
+    const timelineRun = structuredClone(recordingB);
+    const publish = timelineRun.spans[0].events[0];
+    publish.occurrenceId = 'publish';
+    publish.attributes = { bytes: 'NDI=', cents: '1500', id: '42', absent: '[REDACTED]', fake: 'secret', text: '', number: '0' };
+    const bound = (field, status = 'captured', valueType = 'string') =>
+        ({ field, scope: 'event', attribute: field, valueType, status, annotation: 'markview.payload.field.' + field });
+    publish.bindings = [bound('bytes', 'captured', 'bytes'), bound('absent', 'redacted'), bound('fake', 'conflict'),
+        bound('unknown', 'unavailable'), bound('text'), bound('number', 'captured', 'int64')];
+    const received = timelineRun.spans.find(s => s.spanKey === 't1:s5').events[0];
+    received.occurrenceId = 'consume';
+    received.bindings = [{ ...bound('id'), annotation: null, mappings: [{ snapshotId: timelineRun.snapshotId,
+        service: 'ledger', operation: 'LedgerCommit', direction: 'receive' }] }];
+    received.attributes = { id: '42' };
+    timelineRun.messageLinks[0].sendEventId = 'publish';
+    timelineRun.messageLinks[0].receiveEventId = 'consume';
+    const playback = O.recordedScenario({ ...scenarioModel, snapshotId: timelineRun.snapshotId }, timelineRun);
+    const publication = playback.byId.get('publish'), receipt = playback.byId.get('consume');
+    check(publication.offsetMs === 30 && receipt.offsetMs === 90 && receipt.parents.includes('publish') &&
+        playback.children.get('publish').includes('consume') && publication.delivery[0].causalKind === 'spanLink',
+        'Recorded event edges connect only the linked send and receipt at their exact offsets');
+    check(playback.rows.every((r, i) => !i || r.offsetMs >= playback.rows[i-1].offsetMs) &&
+        playback.rows.some(r => r.kind === 'Send' && r.outcome === 'No confirmed receive') &&
+        playback.rows.some(r => r.kind === 'Receive' && r.outcome.includes('unresolved')) &&
+        playback.byId.get('gap-1').gap.durationMs === 70 && playback.byId.get('t1:s6').precision === 'none',
+        'Unconfirmed sends, unlinked receipts, gaps and observed unmapped operations remain separate');
+    check(publication.after[0].representation === '0x34 0x32 · 2 bytes' &&
+        publication.after[0].evidence[0].includes('Producer annotation') && publication.metadata.some(f => f.label === 'event.cents') &&
+        receipt.before[0].representation === '42' && receipt.before[0].evidence[0].includes('Project mapping'),
+        'Wire bytes, attribute origin, mapping evidence and unbound metadata are independent at either end');
+    check(publication.after.slice(1).map(O.previewValue).join('|') === 'Redacted|Conflict · unavailable|Unavailable|""|0' &&
+        !publication.after[2].representation, 'A conflict, missing capture, suppressed attribute, empty string and zero stay distinct');
+    const early = O.evaluatePlayback(timelineRun, 60), arrived = O.evaluatePlayback(timelineRun, 90);
+    check(!early.messageEvents.find(event => event.id === 'consume').active &&
+        arrived.messageEvents.find(event => event.id === 'consume').active, 'A receipt marker cannot precede the recorded arrival');
+    const singleScope = (precision, ids) => O.evaluatePlayback({ durationMs: 200, spans: [{
+        ...timelineRun.spans[0], events: [], resolution: { status: 'mapped', precision, moduleId: 'm', ...ids }
+    }] }, 1);
+    check(Object.keys(singleScope('module', {}).targetHighlights).join() === 'module:m' &&
+        Object.keys(singleScope('file', { fileId: 'f' }).targetHighlights).join() === 'file:f' &&
+        Object.keys(singleScope('function', { fileId: 'f', functionId: 'fn' }).targetHighlights).join() === 'function:fn',
+        'Playback highlights exactly the mapped scope');
+    timelineRun.playbackTimestamps = [0, 1.000001, 1.000002, 10];
+    check(O.nextEventTime(O.evaluatePlayback(timelineRun, 0).eventTimestamps, 1.000001) === 1.000002,
+        'Next event uses the native transition list without rounding adjacent nanoseconds');
+}
+
+// Use the same syntax and site indexes as the shipping timeline. These tests
+// run without DOM or a native bridge and reject any attempt to contact a peer.
+function simulated(body, args = [], sites = {}, anatomy = {}, other = {}) {
+    const model = { ...scenarioModel, modules: [scenarioModule], functions: [scenarioFn, workerFn],
+        anatomy: { ...anatomy, sites: { ...sites, scenario: {
+            bodies: { [scenarioFn.id]: body, [workerFn.id]: other.body || [] },
+            arguments: { [scenarioFn.id]: args, [workerFn.id]: other.args || [] }
+        } } } };
+    const idx = O.indexModel(model);
+    return O.simulationPlan(model, idx, O.systemIndex(model, idx), { label: 'Run', fnId: scenarioFn.id });
+}
+function configure(path, n, mode, raw = 'null') {
+    return { ...path.fixture, choices: new Map(path.fixture.choices).set(path.controls[n].id, { mode, raw }) };
+}
+const tokenAt = (line, expression, kind = 'Operation', binding = undefined) => ({ kind, source: spot(line), expression, binding });
+const guarded = simulated(scenarioModel.anatomy.sites.scenario.bodies[scenarioFn.id], [{ name: 'ready', type: 'boolean' }]);
+const denied = guarded.run(guarded.defaults);
+check(denied.rows.at(-1).after[0].representation === '0' && !denied.controls.length &&
+    denied.rows[1].origin.startsWith('Derived'), 'A known input selects the supported branch without an assumption');
+const paused = guarded.run({ ...guarded.defaults, input: '{"ready":true}' });
+check(paused.rows.at(-1).kind === 'Gap' && paused.rows.filter(r => r.kind === 'Call').length === 2, 'Pause at unsupported dispatch');
+const suppliedResult = guarded.run(configure(paused, 0, 'Modeled result', 'false'));
+check(suppliedResult.rows.at(-1).after[0].representation === 'false' &&
+    suppliedResult.rows.at(-2).origin.includes('assumption'), 'Modeled dispatch result continues to the return');
+const opaquePlan = simulated([tokenAt(2, 'arg.private', 'Return')], [{ name: 'arg', type: 'Unknown' }]);
+check(opaquePlan.run(opaquePlan.defaults).errors.has('input') &&
+    opaquePlan.run({ ...opaquePlan.defaults, opaque: true, input: '{"arg":{"private":9}}' }).rows.at(-1).kind === 'Gap',
+    'Explicit opaque input cannot supply a field to the evaluator');
+const mixed = simulated([tokenAt(2, 'known', 'Transform', 'amount'), tokenAt(3, 'opaque.secret', 'Return')],
+    [{ name: 'known', type: 'int' }, { name: 'opaque', type: 'Context' }]);
+const mixedArgs = { ...mixed.defaults, input: '{"known":7,"opaque":{"secret":1}}' };
+const mixedPath = mixed.run({ ...mixedArgs, opaque: true });
+check(mixed.run(mixedArgs).errors.has('input') && mixedPath.rows[1].after[0].representation === '7' &&
+    mixedPath.rows.at(-1).kind === 'Gap', 'Explicit opacity is scoped to unknown parameters beside a typed argument');
+check(mixed.run({ ...mixedArgs, opaque: true, input: '{"known":false}' }).errors.get('input').includes('known'),
+    'Opting into an opaque context never bypasses known field validation');
+const arithmetic = simulated([tokenAt(2, 'units * 2', 'Transform', 'fee'), tokenAt(3, 'fee + 1', 'Return')],
+    [{ name: 'units', type: 'uint8' }]);
+check(arithmetic.run({ ...arithmetic.defaults, input: '{"units":4}' }).rows.at(-1).after[0].representation === '9' &&
+    arithmetic.run({ ...arithmetic.defaults, input: '{"units":-1}' }).errors.get('input').includes('units'),
+    'Typed scalar arguments propagate through supported assignments and arithmetic');
+
+const previousFetch = globalThis.fetch;
+let externalRequests = 0;
+globalThis.fetch = () => { externalRequests++; throw new Error('Unexpected network operation'); };
+try {
+    const get = (line, binding) => ({ source: spot(line), mechanism: 'HTTP', direction: 'outbound',
+        operation: 'GET', destination: 'https://example.invalid', binding });
+    const retryPlan = simulated([tokenAt(2, 'await fetch()', 'Operation', 'first'), tokenAt(3, '(!first.ok)', 'Decision'),
+        tokenAt(4, 'await fetch()', 'Operation', 'second'), tokenAt(5, 'second.status', 'Return'),
+        tokenAt(6, '', 'End'), tokenAt(7, 'first.status', 'Return')], [], { ports: [get(2, 'first'), get(4, 'second')] });
+    const ok = retryPlan.run(retryPlan.defaults);
+    const retry = retryPlan.run(configure(ok, 0, 'HTTP 500', '{}'));
+    check(ok.controls.length === 1 && retry.controls.length === 2 && retry.rows.at(-1).after[0].representation === '200',
+        'Only a source retry on the failing response reaches the second call');
+    const fail = retryPlan.run(configure(retry, 1, 'Timeout'));
+    check(fail.rows.at(-1).kind === 'Error' && fail.rows.at(-1).label.includes('Timeout') &&
+        fail.rows.filter(r => r.kind === 'Send').length === 2, 'The second attempt has independent choices');
+    check(retryPlan.run(configure(fail, 0, 'HTTP 200', '{}')).rows.length === ok.rows.length &&
+        retryPlan.run(configure(fail, 0, 'Network error')).rows.filter(r => r.kind === 'Send').length === 1 && !externalRequests,
+        'Replacing an earlier result removes the retry. Network failures end this path without any fetch');
+} finally { globalThis.fetch = previousFetch; }
+
+const database = { kind: 'Database', name: 'orders', client: 'shop', declarations: [], accesses: [2, 3, 4].map(line => ({
+    role: line === 4 ? 'Write' : 'Read', operation: line === 4 ? 'UPDATE' : 'SELECT', source: spot(line),
+    functionId: scenarioFn.id, key: line === 2 ? 'id=17' : 'id=42'
+})) };
+const lookup = simulated([tokenAt(2, 'await shop.query()', 'Operation', 'row'), tokenAt(3, '(row === null)', 'Decision'),
+    tokenAt(4, '0', 'Return'), tokenAt(5, '', 'End'), tokenAt(6, 'row.total', 'Return')], [],
+    { behavior: { resources: [{ ...database, accesses: database.accesses.slice(0, 1) }] } });
+const missingRow = lookup.run(configure(lookup.run(lookup.defaults), 0, 'Empty result'));
+const foundRow = lookup.run(configure(missingRow, 0, 'Row', '{"total":17}'));
+check(missingRow.rows.at(-1).after[0].representation === '0' && foundRow.rows.at(-1).after[0].representation === '17' &&
+    foundRow.controls.length === 1, 'An assigned row or empty SQL result selects its own continuation');
+const localPlan = simulated([tokenAt(2, 'shop.query()'), tokenAt(3, 'shop.query()'), tokenAt(4, 'shop.exec()'),
+    tokenAt(5, 'fs.writeFileSync()'), tokenAt(6, 'child_process.spawn()')], [], {
+    behavior: { resources: [database] },
+    ports: [{ mechanism: 'File', source: spot(5), operation: 'fs.writeFileSync', direction: 'outbound', destination: 'File' },
+        { mechanism: 'Process', source: spot(6), operation: 'spawn', direction: 'outbound', destination: 'fixture' }]
+});
+const emptyRead = localPlan.run(configure(localPlan.run(localPlan.defaults), 0, 'Empty result'));
+const rowRead = localPlan.run(configure(emptyRead, 1, 'Row', '{"total":0}'));
+check(rowRead.rows[1].after[0].status === 'empty' && rowRead.rows[2].after[0].representation === '{"total":0}' &&
+    rowRead.controls.length === 5, 'SQL reads of 17 and 42 have independent empty and zero-valued results');
+check(rowRead.rows.slice(3, 6).map(r => r.mechanism).join() === 'Database,File,Process' &&
+    rowRead.rows.slice(3, 6).every(r => r.origin.includes('assumption')), 'SQL updates, files and processes are modeled outcomes');
+check(localPlan.run(configure(rowRead, 3, 'Error')).rows.at(-1).mechanism === 'File', 'A failed file operation stops before launch');
+
+const simulationPublisher = { ...spot(2), role: 'publish', fileId: scenarioFile.id, functionId: scenarioFn.id,
+    code: { payload: '[]byte(order.ID)', projection: { type: 'types.Order', parameter: 'order', sentField: 'ID',
+        fields: [{ name: 'ID', type: 'string' }, { name: 'Cents', type: 'int64' }] } } };
+const registrations = [14, 15, 16].map((line, i) => ({ ...spot(line), fileId: scenarioFile.id, role: 'subscribe',
+    code: { handlerId: workerFn.id, callback: 'worker', queueGroup: i ? 'jobs' : undefined } }));
+const busFixture = { id: 'events', displayName: 'Events', subjects: [{ id: 'order', subject: 'order.created',
+    publishers: [simulationPublisher], subscribers: registrations }], deliveries: registrations.map(r => ({ subjectId: 'order',
+    sourceFileId: scenarioFile.id, sourceLine: 2, targetFileId: r.fileId, targetLine: r.line })) };
+const memoryResource = { kind: 'Memory', name: 'exposure', declarations: [spot(10)], accesses: [
+    { role: 'Write', source: spot(12), operation: 'exposure[id]++', key: 'id', functionId: workerFn.id }] };
+const deliveries = simulated([tokenAt(2, 'nc.Publish()')], [], { behavior: { resources: [memoryResource] } },
+    { messageBuses: [busFixture] }, { args: [{ name: 'msg', type: 'Msg' }], body: [
+        tokenAt(11, 'string(msg.Data)', 'Transform', 'id'), tokenAt(12, 'exposure[id]++')] });
+const noDelivery = deliveries.run(deliveries.defaults);
+const ordered = deliveries.run(configure(noDelivery, 0, 'Delivery order', '[3,1]'));
+const writes = ordered.rows.filter(r => r.kind === 'Write');
+check(!noDelivery.rows.some(r => r.kind === 'Receive') && ordered.rows.filter(r => r.kind === 'Receive')
+    .map(r => r.source.line).join() === '16,14', 'Order is explicit across an independent listener and one competing receiver');
+check(ordered.rows[1].after[0].representation === '0x34 0x32 · 2 bytes' && writes[0].before[0].representation === 'Missing' &&
+    writes[0].frame.exposure['42'] === 1 && writes[1].frame.exposure['42'] === 2 && !ordered.rows[0].frame.exposure,
+    'Wire bytes come from the ID and each write preserves all earlier frames');
+assert.deepStrictEqual(deliveries.run(ordered.fixture).rows, ordered.rows);
+check(deliveries.run(configure(ordered, 0, 'Delivery order', '[2,3]')).errors.size === 1 &&
+    deliveries.run(configure(ordered, 0, 'Delivery order', '[1,1]')).errors.size === 1,
+    'Do not duplicate a receiver or deliver to two members of one queue group');
+check(deliveries.run({ ...ordered.fixture, input: '{"order":{"ID":"42","Cents":"1500"}}' }).errors.get('input').includes('order.Cents'),
+    'A typed order identifies its invalid field');
+
+{
+    const actions = [{ kind: 'Wait', label: 'await worker', source: spot(3) }];
+    const condition = 'status == "approved"';
+    const body = [tokenAt(2, condition, 'Decision'),
+        { ...tokenAt(3, 'await worker()'), target: workerFn.id }, tokenAt(4, '', 'End')];
+    const model = structuredClone(scenarioModel);
+    model.anatomy.sites.scenario.bodies[scenarioFn.id] = body;
+    const source = O.sourceScenario(model, scenarioIdx, {
+        ...scenarioIndex, paths: new Map([[scenarioFn.id, { actions }]])
+    }, { label: 'Load', fnId: scenarioFn.id });
+    check(source.rows.filter(r => r.kind === 'Alternative').map(r => r.label).join('|') ===
+        'True · status == "approved"|False · status == "approved"', 'Both alternatives retain the predicate literal');
+    const plan = simulated(body.slice(1, 2), [], { behavior: { paths: { [scenarioFn.id]: actions } } });
+    for (const path of [source, plan.run(plan.defaults)]) {
+        const call = path.rows.find(r => r.kind === 'Call'), wait = path.rows.find(r => r.kind === 'Wait');
+        const resume = path.rows.find(r => r.kind === 'Resume');
+        check(wait?.parents[0] === call.id && wait.source.line === 3 && resume.parents.includes(wait.id) &&
+            resume.parents.some(id => path.byId.get(id).kind === 'Return'),
+            path.mode + ' requires both the await and a successful return before resuming');
+    }
+    check(!explored.rows.some(r => r.kind === 'Wait'), 'Unawaited direct calls introduce no wait');
+}
+
+{
+    const call = line => tokenAt(line, 'http.Get(url)', 'Operation', 'resp, err');
+    const plan = simulated([call(2), tokenAt(3, 'err != nil', 'Decision'), call(4), tokenAt(5, 'err != nil', 'Decision'),
+        tokenAt(6, '0', 'Return'), tokenAt(7, '', 'End'), tokenAt(8, '', 'End'), tokenAt(9, 'resp.StatusCode', 'Return')],
+        [], { ports: [2, 4].map(line => ({ source: spot(line), mechanism: 'HTTP', direction: 'outbound',
+            operation: 'GET', destination: 'https://example.invalid', binding: 'resp' })) });
+    const ok = plan.run(plan.defaults);
+    const status = plan.run(configure(ok, 0, 'HTTP 500', '{}'));
+    check(ok.controls.length === 1 && status.controls.length === 1 && status.rows.at(-1).after[0].representation === '500',
+        'Go HTTP returns a response and nil error even for an unsuccessful HTTP status');
+    for (const mode of ['Timeout', 'Network error']) {
+        const retry = plan.run(configure(ok, 0, mode));
+        const failed = plan.run(configure(retry, 1, mode));
+        check(retry.controls.length === 2 && retry.rows.some(r => r.kind === 'Error' && r.label.startsWith(mode)) &&
+            retry.rows.filter(r => r.kind === 'Decision').map(r => r.label).join() === 'True · err != nil,False · err != nil' &&
+            retry.rows.at(-1).after[0].representation === '200', mode + ' follows the explicit Go retry and clears err on success');
+        check(failed.rows.filter(r => r.kind === 'Send').length === 2 && failed.rows.at(-1).after[0].representation === '0',
+            'The second ' + mode + ' takes the source failure return without another attempt');
+    }
+}
+
+{
+    const publish = [tokenAt(2, 'nc.Publish()'), tokenAt(3, '9', 'Return')];
+    const listeners = simulated(publish, [], {}, { messageBuses: [busFixture] }, { body: [
+        tokenAt(11, 'opaque()', 'Operation', 'result'), tokenAt(12, 'result', 'Return')] });
+    const gaps = listeners.run(configure(listeners.run(listeners.defaults), 0, 'Delivery order', '[1,2]'));
+    check(gaps.controls.length === 3 && gaps.rows.filter(r => r.kind === 'Gap').length === 2,
+        'An unknown output in one receiver leaves independent receiver choices available');
+    const resolved = listeners.run(configure(gaps, 2, 'Modeled result', '77'));
+    const requests = simulated(publish, [], { ports: [{ mechanism: 'HTTP', direction: 'outbound', source: spot(11),
+        operation: 'GET', destination: 'https://example.invalid' }] }, { messageBuses: [busFixture] }, { body: [
+        tokenAt(11, 'await fetch()', 'Operation', 'response'), tokenAt(12, 'response.status', 'Return')] });
+    const successes = requests.run(configure(requests.run(requests.defaults), 0, 'Delivery order', '[1,2]'));
+    const timeout = requests.run(configure(successes, 1, 'Timeout'));
+    for (const [path, kind, value] of [[resolved, 'Gap', '77'], [timeout, 'Error', '200']]) {
+        const [first, second] = path.rows.filter(r => r.kind === 'Receive' && r.mechanism !== 'HTTP');
+        const publisher = path.rows.at(-1);
+        check(first.lane !== second.lane && first.parents[0] === second.parents[0] &&
+            path.rows.some(r => r.lane === first.lane && r.kind === kind) &&
+            path.rows.some(r => r.lane === second.lane && r.kind === 'Return' && r.after[0].representation === value) &&
+            publisher.parents[0] === first.parents[0] && publisher.after[0].representation === '9',
+            'An independent receiver and the publisher continue after a sibling ' + kind);
+    }
+    const invalid = listeners.run(configure(gaps, 1, 'Modeled result', '{'));
+    check(invalid.errors.size === 1 && invalid.rows.at(-1).lane !== 'main',
+        'Invalid assumptions still invalidate the whole simulation');
+}
+
+const separateBrokers = structuredClone(shop);
+const brokerSites = separateBrokers.anatomy.sites.ports.filter(p => p.direction === 'provider');
+brokerSites[0].destination = 'east.local:4222';
+const westSite = { ...brokerSites[0], source: riskAt(6), destination: 'west.local:4222' };
+separateBrokers.anatomy.sites.ports.push(westSite);
+const splitBus = separateBrokers.anatomy.messageBuses[0];
+splitBus.deliveries = [];
+splitBus.subjects[0].publishers[0].code = { connection: brokerSites[0].source, broker: brokerSites[0].destination };
+Object.assign(splitBus.subjects[0].subscribers[0].code, { connection: westSite.source, broker: westSite.destination });
+const routedBus = O.systemIndex(separateBrokers).exchange;
+const linkedPeers = routedBus.entries.filter(e => e.boundary.connections?.length);
+check(routedBus.brokers.get(splitBus.id).length === 2 && linkedPeers.length === 2 &&
+    linkedPeers.every(e => e.boundary.connections.length === 1 && e.boundary.connections[0].peer === e.peer) &&
+    new Set(linkedPeers.map(e => e.peer)).size === 2,
+    'Each NATS operation opens only its own broker site, and an unbound receiver inherits no project connection');
+
+const ipc = structuredClone(shop);
+ipc.anatomy.sites.returns = { [listener.id]: [riskAt(14), riskAt(15)] };
+ipc.anatomy.sites.scenario = { bodies: { [listener.id]: [
+    { kind: 'Return', expression: 'order.id', supportedExpression: true, source: riskAt(14) }
+] } };
+ipc.anatomy.sites.ports = [
+    { mechanism: 'IPC', operation: 'invoke', direction: 'outbound', destination: 'receipt', source: ship, request: 'order' },
+    { mechanism: 'IPC', operation: 'handle', direction: 'inbound', destination: 'receipt', source: incoming, handler: listener.name },
+    { mechanism: 'IPC', operation: 'send', direction: 'outbound', destination: 'receipt', source: { ...ship, line: 13 } },
+    { mechanism: 'IPC', operation: 'on', direction: 'inbound', destination: 'receipt', source: riskAt(5), handler: listener.name }
+];
+const ipcIndex = O.systemIndex(ipc);
+const ipcLinks = ipcIndex.rows.filter(e => e.layer === 'transport' && e.mechanism === 'IPC');
+const ipcCall = ipcLinks.find(e => e.send?.operation === 'invoke');
+const ipcEvent = ipcLinks.find(e => e.send?.operation === 'send');
+check(ipcLinks.length === 2 && ipcCall.receive.operation === 'handle' && ipcCall.reply.map(p => p.source.line).join() === '14,15' &&
+    ipcEvent.receive.operation === 'on' && !ipcEvent.reply.length, 'IPC handler returns belong to invoke, never to one-way send on the same channel');
+const ipcRequest = ipcCall.exchanges[0];
+check(ipcRequest.boundary.requestKind && ipcRequest.boundary.format === 'order' && ipcRequest.boundary.replies.length === 2 &&
+    ipcRequest.boundary.replies[0].boundary.format === 'order.id · format unknown' &&
+    ipcRequest.boundary.replies[1].boundary.format === 'IPC result · format unknown' &&
+    ipcRequest.boundary.replies.every(e => e.boundary.direction === 'outbound' && e.boundary.request === ipcRequest) &&
+    !ipcEvent.exchanges[0].boundary.replies.length, 'The IPC exchange exposes separate request and return operations');
 
 console.log(checks + ' code-organism web checks passed (100k LOC LOD: ' + lodMs.toFixed(2) + ' ms)');

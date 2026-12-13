@@ -1,3 +1,408 @@
+# Code Organism Atlas · navigation (2026-12-12)
+
+REQ-022 covers the outline, inspector, map focus and timeline. DEC-001
+and DEC-002 remain accepted. F-001 and F-002 remain resolved. No related
+open GitHub issue was found.
+
+- [x] Make the outline, aggregate members and scenario steps keyboard accessible.
+- [x] Preserve the containing organ, route direction and context during focus.
+- [x] Rebind exact identities and explain gaps in coverage or lost selection.
+- [x] Check the packaged editor, including partial analysis and both themes.
+
+536c6bb9 (7.53.0) implements REQ-022. Atlas remains in progress.
+In both WKWebView themes the keyboard reached the checkout port, four
+NATS routes, HTTP, OrderRequest and a timeline step. Esc returned to the
+invoking control, including a route beyond the first 60 of a list with
+75 additional test routes. Search and Active set retained an outline
+and a continuation to inventory. Fit moved the camera and clearing each
+focus restored its earlier coordinates. The dark run simulated reduced
+motion. A temporarily excluded step and port were recovered by ID.
+A same-named function with another ID failed to resolve as expected.
+
+The shared package has no transport. The test removes its function index
+and checks that the editor reports file precision and opens normalize.go
+at line 1 in the original snapshot. The layout cache now tracks changes
+to analysis coverage. The empty-transport check uses packages/shared
+because packages/contracts contains a gRPC definition.
+
+All six hosted tests passed (build/atlas/navigation/host-final.log), as
+did 260 Core tests, 11 pure suites and 241 web checks. The final Debug
+build is in build/atlas/navigation/debug-final.log. Both builds matched
+the JS, CSS and bridge contract. Architecture lint passed. SwiftLint and
+editor diagnostic counts stayed at baseline. No production Swift changed.
+
+# Code Organism Atlas · recorded run comparison (2026-12-12)
+
+REQ-021 extends the existing step and attempt pairing with per-run message
+evidence on a shared elapsed axis. DEC-004 and DEC-006 remain accepted,
+and F-002 remains resolved. No linked or related open GitHub issue was found.
+be17a11d (7.52.0) implements the remaining REQ-016 and REQ-021 criteria.
+
+- [x] Compare independent bindings for a unique send or receive on each side.
+- [x] Retain ambiguous steps, individual retry intervals and recorded outcomes.
+- [x] Add run-specific field evidence, comparison navigation and snapshot errors.
+- [x] Verify the packaged editor and update the requirement checks.
+
+In both WKWebView themes, Run A used the project mapping for id and Run B
+used its producer annotation. Both captured 42. The paired version
+changed from v1 to v2. Missing, redacted and conflicting fields remained
+unavailable for comparison. Cents stayed in each run's metadata. The
+independent recording starts both aligned the selected send at 45 ms.
+Run B's extra attempt was visible at 76 ms for 3 ms with an error outcome.
+Different snapshot identities produced an explanation. Selecting either
+side restored its own sequence, and the structural revision test passed.
+
+Six hosted tests passed (build/atlas/comparison/host-final.log), along
+with 260 Core tests, 11 pure suites and 229 editor checks. The Debug and
+HostedTests 7.52.0 resources matched the source bundle. The build log is
+build/atlas/comparison/debug-checked.log. Architecture lint passed.
+SwiftLint and editor type counts stayed at baseline. The changed Core
+source had zero unused imports.
+
+# Code Organism Atlas · snapshot replay (2026-12-12)
+
+c34445f9 (7.51.0) implements REQ-020 on `feat/code-organism-atlas`.
+REQ-016 covers single-run values and REQ-021 includes the shared profile.
+The paired comparison checks remain open. DEC-005 and DEC-006 are accepted.
+F-001 and F-002 remain resolved. No related open GitHub issue was found.
+
+- [x] Define event annotations and snapshot-specific project mappings in profile §4.8.
+- [x] Connect playback identities and intervals to the common timeline and map.
+- [x] Verify field evidence, missing receipts, gaps and source navigation after edits.
+
+The packaged editor opened two synthetic local OTLP recordings with one
+project mapping table. In light and dark themes the first showed id 42 via
+legacy.order_id and the second showed it via the order.key annotation.
+The inspector kept cents in metadata, showed both conflicting claims on
+note and distinguished a redacted body from a missing price. Neither
+synthetic privacy marker occurred in the hosted log. Both runs showed
+Internal · Orders (Project-defined) after format moved to Risk. All four
+source requests used the captured format.go at line 4. The resolved file
+matched the captured edit. Selecting the sends at 45 and 46 ms left both
+without a receive despite the static subscriber. The separate gap,
+unmapped error, explicit backoff and retry remained selectable. Switching
+to source exploration cleared recorded evidence.
+
+All five hosted tests passed (build/atlas/replay/host2.log), along with
+260 Core tests, 11 pure suites, 229 editor checks and architecture lint.
+The clean Debug build is in build/atlas/replay/compiler-final.log. Both
+application bundles matched the editor JS, CSS and bridge contract.
+SwiftLint and editor type counts stayed at baseline. The five changed
+production Swift files had zero unused imports. Core tests also rejected
+missing and damaged captures and ambiguous delivery candidates.
+
+# Code Organism Atlas · controlled simulation (2026-12-12)
+
+99920a31 (7.50.0) on `feat/code-organism-atlas` implements REQ-019 and
+the remaining rewind criterion of REQ-017. Both records are implemented.
+DEC-004 stays accepted. The recording decisions and resolved findings
+are unchanged. No open Atlas issue or linked REQ-019 issue was found.
+
+- [x] Carry ordered parameters, assignments and assigned SQL reads in the snapshot.
+- [x] Model boundaries and ordered deliveries without invoking project code.
+- [x] Retain a state frame for every occurrence and verify the packaged timeline.
+
+Both WKWebView themes identified invalid `input.sku` and `Quote.price`.
+The HTTP 200 fixture returned price 19. Changing the response to timeout
+removed the response read and client reply, kept the SKU and produced no
+retry. Choosing the first rejection reached HTTP 400 before the request.
+For order 42 the write changed a missing key to 1. Back and forward
+restored the original frames. Initial 5 became 6. Disabling delivery
+removed the write. Two SELECTs, a transaction, cache and file operations,
+process arguments, launch and streams used local fixtures. Web tests
+compared every occurrence of a repeated two-listener delivery and rejected
+two members of the same competing group.
+
+The evaluator handles selected source forms, safe numeric inputs and
+simple record fields. Unsupported code can take a modeled result or end
+with unknown output. The evaluation limit is 400 occurrences.
+
+Debug and HostedTests resources matched the branch. All five hosted tests
+passed (`build/atlas/simulation/host4.log`), as did 258 Core tests, 11 pure
+suites, three changed suites including 222 web checks, architecture lint
+and the SwiftLint and editor type ratchets. The import check found no
+unused imports in the three changed production Swift files. Atlas stays
+in progress. PR, merge and release belong to the feature delivery step.
+
+# Code Organism Atlas · causal timeline and source exploration (2026-12-12)
+
+The scenario timeline and source exploration are in 1ae3273d (7.49.0) on
+`feat/code-organism-atlas`. REQ-018 is implemented. REQ-016 and REQ-017
+record the covered criteria. DEC-004 remains accepted. DEC-006 and F-002
+continue to specify recorded value binding. GitHub searches found the
+closed predecessor #509 and no linked Atlas issue.
+
+- [x] Index decisions, alternatives, calls and limitations from the selected snapshot.
+- [x] Connect the shared occurrence timeline to anatomy and snapshot source.
+- [x] Verify working files, historical source and all three timeline adapters.
+
+In both WKWebView themes, the `/price` port and internal authentication site
+opened the supported conditions. The validation decision branched to its
+HTTP 400 exit and to the remaining checks. Returning from source preserved
+the occurrence and marker. The same decision opened line 12 in working code
+and line 10 in the commit. `Promise.all` exposed two lanes and the fulfillment
+join. Nested calls collapsed and expanded. Go dispatch exposed both local
+candidates plus an unresolved receiver. The Orders example showed derived
+bytes and a receiver string on the shared timeline. Three recorded reads
+retained distinct occurrences.
+
+The source analyzer uses recognized control forms and direct calls. Dynamic
+interface candidates use compatible signatures within the Go package.
+Unsupported operations end at the first known limitation. The Orders
+example supplies the simulation evidence. General state rewind and recorded
+payload binding remain open.
+
+Debug and HostedTests 7.49.0 used identical editor JavaScript, CSS and bridge
+contracts. Five hosted tests, 256 Core tests, 11 pure suites and 204 editor
+checks passed. The architecture, SwiftLint, editor types and changed-file
+imports checks passed against their baselines. Logs live in
+`build/atlas/scenario/`.
+
+# Code Organism Atlas · exchange and protection (2026-12-12)
+
+REQ-008, REQ-014 and REQ-015 are implemented in d99ba88c (7.48.0) on
+`feat/code-organism-atlas`. The Atlas feature remains in progress.
+DEC-002 keeps both layers on the ordinary map. DEC-004 separates code and
+observations. The six decisions remain accepted and both findings resolved.
+No linked GitHub issue was found. The earlier Code Organism issue #509 is closed.
+
+- [x] Bind receptors, exits and replies to source sites and local participants.
+- [x] Distinguish project routing from an external broker and stop at opaque peers.
+- [x] Show check sites and exits within the correct handler, plus coverage gaps.
+- [x] Check the packaged editor with a partial recording in both themes.
+- [x] Run the build and regression suites.
+
+The [pricing fixture](../Tests/Fixtures/OrganismExecution/services/pricing/quote.ts)
+opens the handler on line 9. The membrane and the cell show shape, identity and
+access checks on lines 10, 13 and 16. Rejection leads to HTTP 400, 401 or 403.
+Accepting all three leads to the local call on line 19. The external service
+ends the route. Its reply is read on line 20. The server replies on line 21.
+The client call leads back to the original port. The preview handler has no
+recognized check despite its neighbor. The imported recording has one explicit
+check span ending in 0006 for authenticate. The two other markers retain their
+source labels. A span alone cannot prove the predicate result.
+
+Both themes opened lines 9, 14, 19, 1, 20, 4, 21 and 13 on the bound commit,
+including both local contract declarations. UI, process, file, Swift bridge,
+gRPC and NATS cards were exercised. The Orders subscription opens the Risk
+handler. The project hub leads to the broker connection sites. Static analysis
+covers the supported expressions and early exits. No external services ran.
+
+Initial tests caught two missed member calls and a duplicate publication role.
+The parser now recognizes the status and process name. The cell reuses the
+existing message role. The final editor package was regenerated after adding
+the optional declaration to the port model.
+
+All five hosted tests passed in `build/atlas/ports/host-final.log`. The two
+app bundles match the editor JS, CSS and bridge contract. Clean Debug, 255
+Core tests, 11 pure suites, three changed suites including 196 web checks,
+architecture lint and diff checks passed. SwiftLint and editor diagnostics
+match their baselines. There are no unused imports in the three changed
+production Swift files. Logs are under `build/atlas/ports/`.
+
+# Code Organism Atlas · control and state (2026-12-12)
+
+REQ-011 and REQ-013 are implemented on `feat/code-organism-atlas`.
+DEC-002 keeps overlays on the organ layout. DEC-004 separates possible transfers,
+modeled outcomes and observations. No new decision or unresolved finding.
+GitHub has no linked Atlas issue. The earlier Code Organism issue #509 is closed.
+
+- [x] Bind saved process edges to matching sources. Show trigger, handler, calls,
+  decisions, deferred work, independent lanes, supported joins and returns.
+- [x] Index resource owners, access sites and timer triggers. Follow Record to exposure.
+- [x] Separate shared-table topology from evidence about a committed row version.
+- [x] Check source navigation and both themes in the packaged editor, then run repository checks.
+
+Evidence for 66f7fde0 (7.47.0) on `feat/code-organism-atlas`
+
+- [Execution fixture](../Tests/Fixtures/OrganismExecution) in the packaged editor,
+  light and dark. In **Control and execution**, select the saved graph or the
+  registration for `/check`. The two tasks have separate lanes. The successful
+  join names the required fulfillments. The decision, return, timer, insert and
+  first read opened lines 3, 12, 3, 6 and 9 of their own files in the same commit.
+  The nested operation stayed highlighted on the map after navigation.
+- In [Orders](../Tests/Fixtures/OrganismOrders), the callback led to
+  `onOrderCreated`, `ledger.Record` and the selected **Write → exposure** marker.
+  The mutation opened `services/risk/ledger/book.go:6`. Going back restored the handler.
+- In **State and data**, the timer and reader remain separate from both writers.
+  In the model and in the imported five-span OTLP fixture, version v2 of row 42
+  selected the update. In the recording this was span 0002 → 0004 (suffixes).
+  The read of 17 and the final read without a version have no continuation.
+  Giving both writes v2 made the simulated version ambiguous. Selecting the
+  second read of 42 displayed its own span ending in 0005.
+- The initial navigation test exposed a lost marker when the inspector retained
+  a return path. Map selection now uses the operation ID. The occurrence ID was
+  hidden in collapsed evidence and is now visible directly on the span card.
+  All five hosted tests passed in `build/atlas/execution/host4.log`.
+- Clean Debug and final incremental build, 250 Core tests, 11 pure suites,
+  3 changed suites including 183 web checks, architecture lint and diff checks
+  passed. SwiftLint and editor diagnostics matched their baselines. No unused
+  imports in six changed sources. Both builds matched the bundled JS, CSS and
+  bridge contract. Logs are under `build/atlas/execution/`.
+- Coverage is source-based for supported Go and JS/TS forms. The SQL example
+  uses literal statements and matching client and table names. The test uses
+  local input and a synthetic recording. It does not execute a database or bus.
+  REQ-008 still includes protection markers outside this step.
+
+# Code Organism Atlas · system participation (2026-12-12)
+
+Stage 2, REQ-007 through REQ-010 and REQ-012. DEC-002 keeps the organ layout stable.
+DEC-003 distinguishes structural support, contracts and cell-local types. DEC-004
+separates candidate routes from observations. No linked Atlas issues were found.
+
+- [x] Index operation sites and structural uses in the analyzed snapshot.
+- [x] Explain individual subscriptions, patterns, consumer groups and unresolved routes.
+- [x] Overlay systems in place and open crossings and joints independently.
+- [x] Check typed bridge handlers, RPC direction and ambiguous response evidence.
+- [x] Exercise the shipping editor, fixture and repository checks.
+
+Evidence for 7b49a7fe (7.46.0) on `feat/code-organism-atlas`
+
+- Open **Systems** in the [shop fixture](../Tests/Fixtures/OrganismSystems) for the six views.
+  The nine primary roles and the original Systems arrangement remain available. **Full anatomy**
+  clears focus and overlays. The legend returns to an active view. In the checkout cutaway the
+  send cell participates in Transport and owns uses of the local Preview type.
+- The POST /inventory crossing and OrderRequest joint have separate hit targets on the same
+  segment. Switching layers keeps the projected crossing in place. The bridge resolves the
+  Swift payload by messageType. IPC and the queue name their handlers. The gRPC client consumes
+  Result. Only the service signature is available. A read in a function with two HTTP requests
+  stays unassigned. The Foundation Backbone links Normalize to its two callers.
+- The four NATS routes comprise three candidates for stock.new and one for stock.old.
+  The independent wildcard receives its own branch. The exact jobs.fast group admits one
+  eligible member. Dynamic expressions stay unresolved. In the playback test only the linked
+  receipt has a message link. The other event shares its destination without a causal link.
+- REQ-007, REQ-009, REQ-010 and REQ-012 are implemented. REQ-008 criteria 1 and 3 through 5
+  are covered. Criterion 2 also needs the remaining state and protection work. DEC-002 through
+  DEC-004 remain accepted, F-001 and F-002 remain resolved and Atlas is in progress. GitHub
+  searches for Atlas and Organism found only the predecessor #509, already closed.
+- The packaged WKWebView test exercised light and dark themes and checked 16 source requests
+  against eight exact paths and lines in one snapshot. All five selected app tests passed
+  (`build/atlas/systems/host8.log`). Both app bundles matched the editor JS, CSS and bridge contract.
+  Clean Debug, 245 Core tests, 11 pure suites and 3 changed suites passed, including 165 web checks.
+  The analyzer exceeded the file limit by two lines before the call index moved to the channel
+  cache. Architecture lint then passed with 1,985 lines in the analyzer. SwiftLint and editor
+  diagnostics stayed at baseline. Seven changed Swift sources had zero unused imports.
+
+# Code Organism Atlas · boundary editor (2026-12-12)
+
+Stage 2, REQ-002. DEC-001 separates membership from source identity. DEC-005 and
+the resolution of F-001 require the selected snapshot's own rules.
+
+- [x] Resolve project rules by exact member identity and expose missing or ambiguous references.
+- [x] Preview membership and crossings before a change, repair or removal.
+- [x] Exercise reopen, capture, revision and recording isolation and compare source bytes.
+- [x] Check the packaged editor and repository suites and record the results.
+
+Evidence for a03fae19 (7.45.0) on `feat/code-organism-atlas`
+
+- The editor moves whole modules. Preview covers rename, split, merge, move and shared extraction.
+  On the Orders fixture the Risk card changed from two modules and two files to one of each.
+  Moving ledger to Orders exposed the crossing port. Removing the move restored the original groups.
+  Both results survived opening another store. The original source files stayed byte-identical.
+- The editor left a missing format path unassigned. With two possible matches the replacement
+  control started empty. Choosing alpha, previewing and applying assigned only alpha after reopen.
+  A second window's stale preview could not overwrite a newer edit.
+- A commit without rules showed all boundaries as inferred. A move saved against that commit
+  stayed separate from live rules and a local capture. Playback of two related Orders spans
+  showed “Internal · Orders (Project-defined)” on both map and timeline after the format module
+  moved to Risk. A later edit to the capture itself also left the imported call unchanged.
+  Leaving playback restored the capture's updated membership.
+- All 5 focused hosted tests passed, including the two bridge tests. Both themes ran in WKWebView.
+  The bundled editor, styles and bridge contract in Debug and HostedTests matched a03fae19.
+  A clean Debug build, 240 Core tests, 11 pure suites, 3 changed suites including 151 web checks
+  and architecture lint passed. SwiftLint and editor type diagnostics stayed at baseline.
+  The analyzer reported zero unused imports in the nine changed Swift sources.
+- REQ-002 is implemented. REQ-020 criteria 3 through 6 cover the historical boundaries.
+  DEC-005 remains accepted and F-001 resolved. Atlas stays in progress.
+
+No linked Atlas issues. The predecessor #509 is closed.
+
+# Code Organism Atlas · behavioral cells and counts (2026-12-12)
+
+Stage 2, REQ-001 and REQ-004 through REQ-006. DEC-001 separates home, role and source.
+DEC-004 distinguishes static evidence, simulation inputs and observations.
+
+- [x] Preserve direct calls, ambiguous candidates, public interfaces and supported state effects.
+- [x] Explain inferred boundaries and open multi-file cells, individual roles and cooperating operations.
+- [x] Disclose unique participants, coverage and filtered totals in repository and organ summaries.
+- [x] Exercise the Risk cutaway, evidence and return from source in the shipping editor and run repository checks.
+
+Evidence for 120083e3 (7.44.0) on `feat/code-organism-atlas`
+
+- In both themes WKWebView selected registration at Risk line 11, handler at 14, publication at
+  20 and the write at ledger line 6. The cell lists both files. Returning from source restored
+  the selected role or operation group and cutaway. All 18 source requests used the selected snapshot.
+- The Risk consumer disclosure linked to both ends. Folder scope showed 2 of 10 files and
+  retained all ten contributions. The model counted ten direct calls as one dependency on
+  that neighbor and kept all sites. Ten sends to one handler produced one event consumer.
+- The first hosted run used a stale generated bundle. Rebuilding it from the editor inputs
+  fixed the missing inspector. Final Debug and HostedTests bundles and styles matched the
+  checkout. All 3 focused hosted tests, 238 package tests, 11 pure suites and 142 changed
+  web checks passed. SwiftLint and editor type diagnostics stayed at baseline. The 9 Swift
+  source files had zero unused imports.
+- REQ-001, REQ-004, REQ-005 and REQ-006 are implemented. DEC-001 through DEC-006 remain
+  accepted and F-001 and F-002 remain resolved. Atlas stays in progress. The display-name
+  check changes the model name without changing the source. Saved project edits belong
+  to REQ-002. The state check covers direct Go map mutations and makes no claim of execution.
+
+No linked issues. GitHub search found only the closed predecessor for Code Organism.
+
+# Code Organism Atlas · NATS route (2026-12-12)
+
+Stage 1, SRC-003. DEC-002 keeps both overlays on the same organ layout. DEC-003 separates
+the input type from the message. DEC-004 distinguishes source matches from example values.
+
+- [x] Retain subject definitions, publish expressions, callback registrations and direct calls in the snapshot.
+- [x] Follow the route from Orders to Risk and onward from the handler. Keep unmatched publications visible.
+- [x] Combine Transport and Contracts in place with one source address and an explicit example input.
+- [x] Exercise the analyzer and the shipping WKWebView, run repository checks and record partial acceptance.
+
+Evidence for 6683f961 (7.43.0) on `feat/code-organism-atlas`
+
+- The package and the hosted editor read the same Go project under `Tests/Fixtures/OrganismOrders`.
+  In both themes the registration marker focuses Risk line 11. The handler, conversion, ledger
+  declaration, approve call and outgoing publication have their own addresses. Both Risk interfaces
+  are reachable from its file cell. The inspector keeps risk.approved and orders.rejected visible.
+- Ten source requests from WKWebView used the active snapshot. Eight from the two map markers
+  and matching inspector rows selected `services/orders/main.go:15`. Two selected the Cents
+  declaration at `packages/types/order.go:5`. Removing and restoring Contracts kept Transport in place.
+- Source exploration shows a possible delivery. The explicit example assumes delivery, derives
+  `0x34 0x32` from the supplied string and displays the decoded string “42”. Cents stays in Orders.
+  An alternative ID, a different amount, an ambiguous callback, a mutation before publish and
+  a second registration in the same function exercise the limits of that inference.
+- Debug built successfully. All 234 package tests, 11 pure suites, 121 changed web checks and
+  3 app-hosted tests passed. The editor type and SwiftLint checks stayed at baseline.
+  The 3 changed Core source files had zero unused imports. Debug and HostedTests packaged
+  the same JavaScript and CSS as the branch.
+- REQ-004, REQ-008, REQ-010, REQ-012 and REQ-016 remain partially implemented. The accepted
+  decisions and the resolution of F-001 and F-002 are unchanged. The general simulator and
+  observation of recorded payloads are outside this route.
+
+GitHub search found no Atlas issue. The earlier Code Organism issue #509 is closed.
+
+# Code Organism Atlas · selectable organs (2026-12-12)
+
+Stage 1 of the four stages in the Atlas overview, following SRC-005 and DEC-001.
+This step covers REQ-003 and the membership evidence it needs from REQ-001 and REQ-004.
+
+- [x] Carry stable organ identity, responsibility, membership and supporting paths in the selected snapshot.
+- [x] Share one card between the overview shell, label and outline, including singletons.
+- [x] Open a cutaway with file cells, internal connections and membrane ports. Restore the organ on close.
+- [x] Exercise both themes in the shipping editor and run the repository checks.
+
+Evidence for 5ae537df (7.42.0) on `feat/code-organism-atlas`:
+
+- The shipping WKWebView passed 56 checks on the server singleton and the two-module internal group.
+  Both themes exercise surface picking over a member, the label and outline, every card row, the cutaway,
+  the source handoff and return to the same X-Ray, then the selected organ and overview.
+- An early hit before the first animation frame missed the restored organ. Updating world matrices when
+  building shells and restoring the camera fixed that case. All three focused app-hosted tests passed.
+- Debug built successfully. All 231 package tests, 11 pure suites and the changed suite passed
+  (114 Organism web checks). SwiftLint and editor diagnostics stayed at baseline. The four changed
+  Swift source files had zero unused-import warnings.
+- Atlas remains in progress. File cells preserve the available source precision. The broader behavioral
+  cell analysis, curation and scenario work belong to the remaining stages. No Atlas GitHub issue was linked.
+
 # Code Organism: systems, organs, message bus, Active set, signal propagation (2026-12-10)
 
 Goal from Boris (2026-12-10, `/goal`): a serious rework of the Organism view in X-Ray. Branch `feat/code-organism-systems-signals`.

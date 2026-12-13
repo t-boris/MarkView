@@ -270,6 +270,14 @@ public struct OrganismOrganAnatomy: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+/// Facts behind an inferred boundary, tied to the files and entry points in this snapshot.
+public struct OrganismBoundaryEvidence: Codable, Equatable, Hashable, Sendable {
+    public var fileIds: [String]
+    public var manifestPaths: [String]
+    public var entryPointIds: [String]
+    public var responsibility: String
+}
+
 /// An organ: the modules of one component (a service, an application, a package family). Its parts stay
 /// together in space whatever system each of them belongs to.
 public struct OrganismOrganGroup: Codable, Equatable, Hashable, Sendable {
@@ -278,9 +286,15 @@ public struct OrganismOrganGroup: Codable, Equatable, Hashable, Sendable {
     /// Repository folder the organ covers; several folders when layers of one feature were joined.
     public var paths: [String]
     public var moduleIds: [String]
+    /// Explicit cell members. Other functions follow their source module.
+    public var functionIds: [String]?
     public var loc: Int
     public var center: OrganismVec3
     public var radius: Double
+    /// Absent on snapshots made before the Atlas.
+    public var evidence: OrganismBoundaryEvidence?
+    public var projectDefined: Bool?
+    public var shared: Bool?
 
     public init(
         id: String,
@@ -618,6 +632,7 @@ public struct OrganismAnatomy: Codable, Equatable, Sendable {
     public var security: OrganismSecurityPosture?
     public var organGroups: [OrganismOrganGroup]?
     public var messageBuses: [OrganismMessageBus]?
+    public var sites: OrganismSystemSites?
 
     public init(
         profile: OrganismBodyProfile,

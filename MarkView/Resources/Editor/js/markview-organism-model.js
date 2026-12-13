@@ -919,6 +919,189 @@
         };
     }
 
+    // Follow only the analyzer's matches. Registration is not execution, and a publisher
+    // in the same file as a handler is relevant only through a resolved call.
+    function messageRoute(bus, subject, sender, idx) {
+        const subjects = bus.subjects || [];
+        const matches = (bus.deliveries || []).filter(d => d.subjectId === subject.id &&
+            d.sourceFileId === sender.fileId && d.sourceLine === sender.line);
+        const receivers = [];
+        for (const match of matches) {
+            const listener = subjects.find(s => s.id === (match.subscriptionId || match.subjectId));
+            const site = listener && listener.subscribers.find(s => s.fileId === match.targetFileId && s.line === match.targetLine);
+            if (!site) continue;
+            const code = site.code || {};
+            const handler = idx.functionsById.get(code.handlerId);
+            const calls = (handler && code.calls || []).map(call => {
+                const target = idx.functionsById.get(call.functionId);
+                const outputs = [];
+                if (target) {
+                    for (const topic of subjects) {
+                        for (const publication of topic.publishers) {
+                            if (publication.functionId !== target.id) continue;
+                            outputs.push({ topic, publication, forwarded: call.use === 'forwardMessage' &&
+                                !!(publication.code && publication.code.sendsParameterData) });
+                        }
+                    }
+                }
+                return { call, target, outputs };
+            });
+            receivers.push({ site, listener, handler, calls });
+        }
+        const id = JSON.stringify([bus.id, subject.id, sender.fileId, sender.line]);
+        return { id, bus, subject, sender, origin: idx.functionsById.get(sender.functionId), receivers };
+    }
+
+    // The supplied example is optional. Never inject these inputs into source exploration.
+    function supportsOrderExample(projection) {
+        return !!projection && projection.type.split('.').pop() === 'Order' && projection.sentField === 'ID' &&
+            projection.fields.some(f => f.name === 'ID' && f.type === 'string') &&
+            projection.fields.some(f => f.name === 'Cents' && f.type === 'int64');
+    }
+
+    function orderExample(projection, id, cents) {
+        if (!supportsOrderExample(projection)) return null;
+        const bytes = new TextEncoder().encode(id);
+        const preview = Array.from(bytes.slice(0, 32), b => '0x' + b.toString(16).padStart(2, '0')).join(' ');
+        return {
+            input: 'Order{ID: ' + JSON.stringify(id) + ', Cents: ' + cents + '}',
+            wire: (preview || '[]') + (bytes.length > 32 ? ' …' : '') + ' · ' + bytes.length + (bytes.length === 1 ? ' byte' : ' bytes'),
+            decoded: JSON.stringify(new TextDecoder().decode(bytes))
+        };
+    }
+
+    function organOwners(groups) {
+        const owner = new Map();
+        for (const group of groups) {
+            for (const id of group.moduleIds) owner.set(id, group);
+            for (const id of group.functionIds || []) owner.set(id, group);
+        }
+        return owner;
+    }
+
+    // Preserve physical source addresses. Only an explicit function identity or
+    // a unique enclosing function can put a site in a different organ.
+    function memberAt(idx) {
+        const paths = new Map(Array.from(idx.filesById.values(), file => [file.filePath, file]));
+        return site => {
+            if (!site) return null;
+            const id = site.code?.handlerId || site.functionId;
+            if (idx.functionsById.has(id)) return id;
+            const file = idx.filesById.get(site.fileId) || paths.get(site.filePath);
+            if (file && site.line) {
+                const matches = (idx.functionsByFile.get(file.id) || []).filter(fn =>
+                    fn.sourceLocation?.line <= site.line && site.line <= (fn.sourceLocation.endLine || fn.sourceLocation.line));
+                if (matches.length === 1) return matches[0].id;
+            }
+            return file?.moduleId || site.moduleId;
+        };
+    }
+
+    /**
+     * Project the selected snapshot into both the inspector and the cutaway. Only member
+     * modules contribute cells. A crossing references the peer without adopting its files.
+     * @param {any} model @param {any} idx @param {any} group
+     */
+    function organDetail(model, idx, group) {
+        const anatomy = model.anatomy || {};
+        const home = new Set(group.moduleIds);
+        const modules = group.moduleIds.map(id => idx.modulesById.get(id)).filter(Boolean);
+        const groups = anatomy.organGroups || [];
+        const owner = organOwners(groups);
+        const at = memberAt(idx);
+        const local = id => owner.has(id) && idx.functionsById.has(id) ? owner.get(id).id === group.id :
+            home.has(idx.functionsById.get(id)?.moduleId || id);
+        const functions = Array.from(idx.functionsById.values()).filter(fn => local(fn.id));
+        const sources = new Map(modules.flatMap(mod => idx.filesByModule.get(mod.id) || []).map(f => [f.id, f]));
+        for (const fn of functions) if (idx.filesById.has(fn.fileId)) sources.set(fn.fileId, idx.filesById.get(fn.fileId));
+        const files = Array.from(sources.values());
+        const fileIds = new Set(files.map(file => file.id));
+        const manifests = new Set((group.evidence && group.evidence.manifestPaths) || []);
+        const entries = Array.from(idx.entryPointsById.values()).filter(ep => local(at(ep)));
+        const channels = anatomyChannelMap(model);
+        const peers = new Set();
+        const links = [], ports = [], state = [], dependencies = [];
+        const vesselPairs = new Set();
+
+        function link(kind, item, from, to) {
+            links.push({ kind, id: item.id, item, title: from + ' → ' + to });
+        }
+        function port(direction, title, kind, item, site) {
+            const id = JSON.stringify([kind, item.id, direction, site && site.fileId, site && site.line, site && site.role]);
+            ports.push({ id, title, direction, site, target: { kind, id: item.id, item } });
+        }
+        entries.forEach(ep => port('inbound', ep.name, 'entryPoint', ep, ep));
+        (model.fileDependencies || []).forEach(dep => {
+            if (fileIds.has(dep.sourceFileId) && fileIds.has(dep.targetFileId)) {
+                link('fileDependency', dep, idx.filesById.get(dep.sourceFileId).name, idx.filesById.get(dep.targetFileId).name);
+            }
+        });
+        (model.moduleVessels || []).forEach(v => {
+            const out = home.has(v.sourceModuleId), incoming = home.has(v.targetModuleId);
+            if (!out && !incoming) return;
+            const from = idx.modulesById.get(v.sourceModuleId), to = idx.modulesById.get(v.targetModuleId);
+            if (!from || !to) return;
+            if (out && incoming) {
+                link('vessel', v, from.modulePath, to.modulePath);
+                return;
+            }
+            const other = out ? to : from;
+            const peer = owner.get(other.id);
+            if (peer) peers.add(peer);
+            const ch = resolveVesselChannel(v, model, channels);
+            const info = classifyChannelInfo(v, ch);
+            const title = info.badgeLabel + ' · ' + (peer ? peer.name : other.modulePath);
+            if (info.isStaticImport) {
+                dependencies.push({ kind: 'vessel', id: v.id, item: v, title: from.modulePath + ' → ' + to.modulePath });
+            } else {
+                vesselPairs.add(JSON.stringify([v.sourceModuleId, v.targetModuleId]));
+                port(ch && ch.isBidirectional ? 'bidirectional' : (out ? 'outbound' : 'inbound'), title, 'vessel', v);
+            }
+        });
+        // A resolved call may have only an import in the aggregate vessel scanner.
+        for (const source of idx.functionsById.values()) for (const call of source.directCalls || []) {
+            const target = idx.functionsById.get(call.functionId);
+            if (!target || local(source.id) === local(target.id)) continue;
+            const out = local(source.id);
+            const other = out ? target : source;
+            const peer = owner.get(other.id) || owner.get(other.moduleId);
+            if (peer) peers.add(peer);
+            if (!owner.has(source.id) && !owner.has(target.id) &&
+                vesselPairs.has(JSON.stringify([source.moduleId, target.moduleId]))) continue;
+            port(out ? 'outbound' : 'inbound', source.name + ' → ' + target.name + (peer ? ' · ' + peer.name : ''),
+                'function', target, call.source);
+        }
+        (anatomy.externalExchanges || []).forEach(ex => {
+            if (!(ex.connectedModuleIds || []).some(id => home.has(id))) return;
+            if (ex.peerKind === 'database' || ex.peerKind === 'filesystem') state.push(ex);
+            port(ex.direction, ex.peerName, 'externalExchange', ex);
+        });
+        (anatomy.messageBuses || []).forEach(bus => {
+            // A matched subject can establish a possible neighbor without an import or a recorded delivery.
+            (bus.deliveries || []).forEach(route => {
+                const from = route.sourceFunctionId || route.sourceModuleId;
+                const to = route.targetFunctionId || route.targetModuleId;
+                const out = local(from);
+                if (out === local(to)) return;
+                const peer = owner.get(out ? to : from) || owner.get(out ? route.targetModuleId : route.sourceModuleId);
+                if (peer) peers.add(peer);
+            });
+            (bus.subjects || []).forEach(subject => {
+                const target = Object.assign({ busId: bus.id, busName: bus.displayName }, subject);
+                (subject.publishers || []).concat(subject.subscribers || []).forEach(site => {
+                    if (!local(at(site))) return;
+                    const direction = site.role === 'request' ? 'bidirectional' : site.role === 'subscribe' ? 'inbound' : 'outbound';
+                    port(direction, site.role + ' · ' + subject.subject, 'messageSubject', target, site);
+                });
+            });
+        });
+        return {
+            modules, files, functions, links, ports, dependencies, state, neighbors: Array.from(peers),
+            manifests: files.filter(file => manifests.has(file.filePath)),
+            entries
+        };
+    }
+
     /**
      * Filter an organism model to a folder scope while preserving exact saved
      * repository coordinates in `layout` (REQ-002, REQ-003, DEC-011).
@@ -1027,10 +1210,17 @@
                     connectedModuleIds: (ex.connectedModuleIds || []).filter(function (id) { return keptModuleIds.has(id); })
                 });
             });
+            const keptEntries = new Set(keptModules.flatMap(m => m.entryPoints.map(ep => ep.id)));
             const keptGroups = (rawAnatomy.organGroups || []).map(function (group) {
-                return Object.assign({}, group, {
-                    moduleIds: (group.moduleIds || []).filter(function (id) { return keptModuleIds.has(id); })
+                const moduleIds = (group.moduleIds || []).filter(id => keptModuleIds.has(id));
+                // Keep identity and placement. The full group's summary may refer to an excluded entry.
+                const evidence = group.evidence && Object.assign({}, group.evidence, {
+                    fileIds: group.evidence.fileIds.filter(id => keptFileIds.has(id)),
+                    manifestPaths: group.evidence.manifestPaths.filter(path => isPathInFolder(path, normalizedFolder)),
+                    entryPointIds: group.evidence.entryPointIds.filter(id => keptEntries.has(id)),
+                    responsibility: null
                 });
+                return Object.assign({}, group, { moduleIds, evidence });
             }).filter(function (group) { return group.moduleIds.length > 0; });
             const keptBuses = (rawAnatomy.messageBuses || []).map(function (bus) {
                 /** @param {any} ep */
@@ -1403,12 +1593,14 @@
      */
     function collectEventTimestamps(recording) {
         if (!recording) return [];
+        if (recording.playbackTimestamps?.length) return recording.playbackTimestamps[0] > 0 ?
+            [0, ...recording.playbackTimestamps] : recording.playbackTimestamps;
         /** @type {Set<number>} */
         const stamps = new Set();
         stamps.add(0);
         const add = function (v) {
             if (typeof v === 'number' && Number.isFinite(v) && v >= 0) {
-                stamps.add(Math.round(v * 1000) / 1000);
+                stamps.add(v);
             }
         };
         add(recording.durationMs);
@@ -1438,7 +1630,7 @@
         if (!timestamps || !timestamps.length) return currentMs || 0;
         const cur = Number(currentMs) || 0;
         for (let i = 0; i < timestamps.length; i++) {
-            if (timestamps[i] > cur + 0.0005) return timestamps[i];
+            if (timestamps[i] > cur + 1e-9) return timestamps[i];
         }
         return timestamps[timestamps.length - 1];
     }
@@ -1453,7 +1645,7 @@
         if (!timestamps || !timestamps.length) return 0;
         const cur = Number(currentMs) || 0;
         for (let i = timestamps.length - 1; i >= 0; i--) {
-            if (timestamps[i] < cur - 0.0005) return timestamps[i];
+            if (timestamps[i] < cur - 1e-9) return timestamps[i];
         }
         return timestamps[0];
     }
@@ -1468,8 +1660,8 @@
     function isIntervalActive(start, end, t) {
         const s = Number(start) || 0;
         const e = Math.max(s, Number(end) || 0);
-        if (e === s) return Math.abs(t - s) <= 0.001;
-        return t >= s - 0.0001 && t <= e + 0.0001;
+        if (e === s) return Math.abs(t - s) <= 1e-9;
+        return t >= s - 1e-9 && t < e - 1e-9;
     }
 
     /**
@@ -1563,9 +1755,9 @@
             (span.events || []).forEach(function (ev, evIdx) {
                 if (ev.kind === 'messageSend' || ev.kind === 'messageReceive') {
                     const offset = Number(ev.offsetMs) || 0;
-                    const eventActive = Math.abs(t - offset) <= 45 || (offset <= t && t <= (span.endOffsetMs || offset));
+                    const eventActive = offset <= t && t <= Math.max(offset + 45, span.endOffsetMs || offset);
                     messageEvents.push({
-                        id: span.spanKey + ':ev:' + evIdx,
+                        id: ev.occurrenceId || span.spanKey + ':event:' + evIdx,
                         spanKey: span.spanKey,
                         kind: ev.kind,
                         name: ev.name || ev.kind,
@@ -1573,7 +1765,7 @@
                         messageId: ev.messageId || null,
                         destination: ev.destination || null,
                         target: target,
-                        occurred: offset <= t + 0.0001,
+                        occurred: offset <= t,
                         active: eventActive
                     });
                 }
@@ -1625,12 +1817,6 @@
                 waitBucket.waitCount += 1;
                 waitBucket.wait = Math.min(1, waitBucket.wait + 0.85);
                 waitBucket.spanKeys.push(span.spanKey);
-                if (target.moduleId && target.targetId !== 'module:' + target.moduleId) {
-                    const modWait = ensureHighlight('module:' + target.moduleId, {
-                        moduleId: target.moduleId, fileId: null, functionId: null, precision: 'module'
-                    });
-                    modWait.wait = Math.max(modWait.wait, 0.45);
-                }
             } else {
                 activeMappedSpans.push(spanEntry);
                 const bucket = ensureHighlight(target.targetId, target);
@@ -1638,20 +1824,6 @@
                 bucket.excite = Math.min(1, bucket.excite + 0.9);
                 bucket.spanKeys.push(span.spanKey);
                 if (isRetry) bucket.retryCount += 1;
-
-                // Propagate subtle glow to enclosing file & organ so the whole hierarchy pulses organically.
-                if (target.fileId && target.targetId !== 'file:' + target.fileId) {
-                    const fileBucket = ensureHighlight('file:' + target.fileId, {
-                        moduleId: target.moduleId, fileId: target.fileId, functionId: null, precision: 'file'
-                    });
-                    fileBucket.excite = Math.max(fileBucket.excite, 0.55);
-                }
-                if (target.moduleId && target.targetId !== 'module:' + target.moduleId) {
-                    const modBucket = ensureHighlight('module:' + target.moduleId, {
-                        moduleId: target.moduleId, fileId: null, functionId: null, precision: 'module'
-                    });
-                    modBucket.excite = Math.max(modBucket.excite, 0.38);
-                }
             }
 
             // Parent -> child causal pulse between mapped cells/organs (REQ-005).
@@ -1712,8 +1884,8 @@
             const sendT = Number(link.sendOffsetMs) || 0;
             const recvT = Math.max(sendT, Number(link.receiveOffsetMs) || sendT);
             const active = recvT > sendT
-                ? (t >= sendT - 0.0001 && t <= recvT + 0.0001)
-                : (Math.abs(t - sendT) <= 35);
+                ? (t >= sendT && t < recvT)
+                : (Math.abs(t - sendT) <= 1e-9);
             const progress = recvT > sendT ? Math.max(0, Math.min(1, (t - sendT) / (recvT - sendT))) : 1;
 
             const pair = {
@@ -4188,6 +4360,10 @@
         normalizePath: normalizePath,
         isPathInFolder: isPathInFolder,
         indexModel: indexModel,
+        organOwners: organOwners,
+        memberAt: memberAt,
+        organDetail: organDetail,
+        messageRoute, supportsOrderExample, orderExample,
         filterModelByFolder: filterModelByFolder,
         resolveNodeTransform: resolveNodeTransform,
         resolveTargetPoint: resolveTargetPoint,

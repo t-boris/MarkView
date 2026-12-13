@@ -916,13 +916,31 @@
         if (mode === 'organs' || !anatomy || !ARRANGE_MODES.some(function (m) { return m.id === mode; })) {
             const organRegions = ((anatomy && anatomy.organGroups) || []).map(function (/** @type {any} */ g) {
                 return {
-                    id: g.id, kind: 'organ', name: g.name, moduleIds: g.moduleIds || [],
+                    id: g.id, kind: 'organ', name: g.name, origin: O.boundaryOrigin(g), moduleIds: g.moduleIds || [],
                     center: g.center || { x: 0, y: 0, z: 0 }, radius: Number(g.radius) || 0,
                     colorDark: '#e8f1fb', colorLight: '#1e293b'
                 };
             });
             const organModel = anatomy ? Object.assign({}, model, { anatomy: Object.assign({}, anatomy, { regions: organRegions }) }) : model;
-            return { model: organModel, layout: layout, mode: 'organs' };
+            // A pinned cell may share a file with a sibling in another organ.
+            // Move only its function markers, keeping the source layout intact.
+            const pins = organRegions.length && anatomy.organGroups.filter(group => group.functionIds?.length);
+            if (!pins?.length) return { model: organModel, layout, mode: 'organs' };
+            const functionPositions = { ...layout.functionPositions };
+            for (const group of pins) {
+                const center = group.center || layout.modulePositions[group.moduleIds[0]]?.position;
+                if (!center) continue;
+                const radius = (group.radius || 1) * 0.45;
+                for (const [i, id] of group.functionIds.entries()) {
+                    const angle = i * 2.399963;
+                    const y = (2 * i + 1) / group.functionIds.length - 1;
+                    const ring = radius * Math.sqrt(1 - y * y);
+                    functionPositions[id] = { radius: functionPositions[id]?.radius || 0.12,
+                        position: { x: center.x + ring * Math.cos(angle), y: center.y + y * radius,
+                            z: center.z + ring * Math.sin(angle) } };
+                }
+            }
+            return { model: organModel, layout: { ...layout, functionPositions }, mode: 'organs' };
         }
 
         const arranged = arrangeModules(model, layout, mode);

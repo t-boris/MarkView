@@ -563,7 +563,7 @@ struct EditorView: NSViewRepresentable {
                             guard !Task.isCancelled else { return }
                             self.bridge.showArchitecture(json, in: webView)
                             self.bridge.setProcessState(store.processes.state, root: store.rootPath, in: webView)
-                            self.bridge.setOrganismState(store.organism.state, root: store.rootPath, in: webView)
+                            self.bridge.setOrganismState(store.organism.editorState, root: store.rootPath, in: webView)
                         }
                     }
                 // Analysis progress changes with every file the assistant reads: send it
@@ -586,7 +586,7 @@ struct EditorView: NSViewRepresentable {
                     .debounce(for: .milliseconds(16), scheduler: DispatchQueue.main)
                     .sink { [weak self, weak store, weak webView] _ in
                         guard let self, let store, let webView else { return }
-                        self.bridge.setOrganismState(store.organism.state, root: store.rootPath, in: webView)
+                        self.bridge.setOrganismState(store.organism.editorState, root: store.rootPath, in: webView)
                     }
                 let organismSearchChanges = store.organism.$contentSearchRevision
                     .dropFirst()

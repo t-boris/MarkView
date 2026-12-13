@@ -188,6 +188,11 @@ private enum OrganismHostFixture {
 
 extension EditorHostTests {
     func testOrganismCommandsParseAndRejectMalformedPayloads() {
+        let invalid: [String: Any] = ["snapshotId": "live:workspace", "token": UUID().uuidString,
+                                     "kind": "move", "source": "orders", "members": [3], "target": "risk"]
+        XCTAssertNil(XRayCommand.parse("organismBoundaryPreview", payload: invalid))
+        XCTAssertNil(XRayCommand.parse("organismBoundaryApply", payload: ["snapshotId": "a", "token": "../rules"]))
+
         XCTAssertEqual(
             XRayCommand.parse("organismBuild", payload: [:]),
             .organismBuild(mode: nil, gitRevision: nil, includeTestsAndDocs: false)
@@ -385,6 +390,11 @@ extension EditorHostTests {
         let scopedModel = try XCTUnwrap(folderStore.state.model)
         let scopedLayout = try XCTUnwrap(folderStore.state.layout)
         XCTAssertEqual(folderStore.state.folderScope, "internal")
+        let editor = folderStore.editorState
+        XCTAssertEqual(editor.model?.files.map(\.id), model1.files.map(\.id))
+        XCTAssertEqual(editor.model?.snapshotId, scopedModel.snapshotId)
+        XCTAssertEqual(editor.folderScope, "internal")
+        XCTAssertEqual(editor.layout, scopedLayout)
         XCTAssertFalse(scopedModel.modules.contains { $0.modulePath == "cmd/server" })
         XCTAssertFalse(scopedModel.modules.contains { $0.modulePath == "scripts" })
         XCTAssertTrue(scopedModel.modules.contains { $0.modulePath == "internal/payment" })
@@ -855,9 +865,105 @@ extension EditorHostTests {
         } catch (e) {
             focus.errors.push('threw: ' + String(e && e.stack || e));
         }
+        // Aim the saved camera through an actual member. The shell must win the same ray.
+        const atlasChecks = [];
+        const requireAtlas = (ok, message) => {
+            if (!ok) throw new Error(message);
+            atlasChecks.push(message);
+        };
+        const card = () => section.querySelector('.organism-hero-card[data-organ-id]');
+        const groups = orgState.model.anatomy.organGroups;
+        const single = groups.find(g => g.moduleIds.length === 1 && g.moduleIds.includes('mod:cmd/server'));
+        const multi = groups.find(g => g.moduleIds.includes('mod:internal/payment'));
+        const overview = () => { if (!overviewBackBtn.hidden) overviewBackBtn.click(); };
+        const byId = (selector, id) => Array.from(section.querySelectorAll(selector)).find(el => !el.hidden && el.dataset.organId === id);
+        const canvas = section.querySelector('canvas');
+        const reachable = el => {
+            const box = el.getBoundingClientRect();
+            const top = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+            return !!top && el.contains(top);
+        };
+        // Synthetic pointer IDs have no OS capture. Leave raycasting and the selection handlers intact.
+        canvas.setPointerCapture = () => {};
+        canvas.releasePointerCapture = () => {};
+        labelsBtn.click();
+        try {
+            for (const theme of ['light', 'dark']) {
+                document.documentElement.dataset.theme = theme;
+                window.MVArchitecture.organism.setTheme();
+                for (const group of [single, multi]) {
+                    overview();
+                    const label = theme + ' ' + group.name;
+                    const target = orgState.layout.modulePositions[group.moduleIds[0]].position;
+                    orgState.layout.camera = { target, position: { x: target.x, y: target.y || 0.001, z: target.z + group.radius * 5 + 12 }, fov: 50 };
+                    orgState.model.snapshotId = label;
+                    window.setOrganismState(rootPath, orgState);
+                    const row = byId('.organism-search-hit[data-organ-id]', group.id);
+                    row.click();
+                    const summary = card().textContent;
+                    requireAtlas(card().dataset.organId === group.id, label + ' outline');
+                    const sections = Array.from(inspBody.querySelectorAll('.organism-section-title'), el => el.textContent);
+                    requireAtlas(['Modules', 'Cells', 'Inputs and entry points', 'Outputs', 'State', 'Neighbors'].every(t => sections.includes(t))
+                        && summary.includes('Inferred') && summary.includes(group.paths[0]), label + ' inspector');
+                    const members = () => inspBody.querySelectorAll('.organism-section .organism-search-hit');
+                    const count = members().length;
+                    for (let i = 0; i < count; i++) {
+                        members()[i].click();
+                        inspBody.querySelector('.organism-organ-back').click();
+                        if (card()?.dataset.organId !== group.id) throw new Error(label + ' return from row ' + i);
+                    }
+                    requireAtlas(count >= group.moduleIds.length + 1, label + ' inspect members and return');
+                    overview();
+                    const rect = canvas.getBoundingClientRect();
+                    const point = { clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2, bubbles: true, pointerId: 1, pointerType: 'mouse' };
+                    canvas.dispatchEvent(new PointerEvent('pointerdown', point));
+                    canvas.dispatchEvent(new PointerEvent('pointerup', point));
+                    requireAtlas(card()?.dataset.organId === group.id && card().textContent === summary, label + ' surface');
+                    const chip = byId('.organism-label[data-organ-id]', group.id);
+                    requireAtlas(chip && reachable(chip), label + ' label hit area');
+                    overview();
+                    chip.click();
+                    requireAtlas(card()?.dataset.organId === group.id && card().textContent === summary, label + ' label');
+                    control('open-cutaway').click();
+                    const plane = section.querySelector('.organism-cutaway');
+                    const cell = plane.querySelector('.organism-cut-cell');
+                    requireAtlas(reachable(cell), label + ' cell hit area');
+                    cell.click();
+                    requireAtlas(!plane.hidden && cell.getAttribute('aria-pressed') === 'true' &&
+                        inspBody.querySelector('.organism-hero-card h4')?.textContent === cell.textContent, label + ' cell');
+                    const sourceButton = Array.from(inspBody.querySelectorAll('button')).find(b => b.textContent.includes('Open Source'));
+                    sourceButton.click();
+                    window.leaveArchitectureView();
+                    window.showArchitecture(snapPayload);
+                    requireAtlas(!plane.hidden && inspBody.querySelector('.organism-hero-card h4')?.textContent === cell.textContent,
+                        label + ' return from source');
+                    inspBody.querySelector('.organism-organ-back').click();
+                    requireAtlas(card()?.dataset.organId === group.id && !plane.hidden, label + ' source and cell breadcrumb');
+                    if (group === multi) {
+                        const connection = plane.querySelector('[data-pick-kind="fileDependency"]');
+                        requireAtlas(reachable(connection), label + ' connection hit area');
+                        connection.click();
+                        requireAtlas(inspBody.querySelectorAll('.organism-endpoint-btn').length === 2 &&
+                            connection.getAttribute('aria-pressed') === 'true', label + ' internal connection');
+                    } else {
+                        const port = plane.querySelector('.organism-rim-port');
+                        requireAtlas(reachable(port), label + ' port hit area');
+                        port.click();
+                        requireAtlas(inspBody.querySelector('[data-port-id]')?.dataset.portId === port.dataset.pickId, label + ' port');
+                    }
+                    plane.querySelector('[data-organism-control="close-cutaway"]').click();
+                    requireAtlas(plane.hidden && card()?.dataset.organId === group.id && card().textContent === summary, label + ' restore');
+                    overview();
+                    requireAtlas(!!byId('.organism-search-hit[data-organ-id]', group.id), label + ' back to overview');
+                }
+            }
+        } catch (e) {
+            focus.errors.push('Atlas after ' + atlasChecks.at(-1) + ': ' + String(e) + ' ' + e.stack);
+        }
         window.removeEventListener('error', onPageError);
 
         return JSON.stringify({
+            atlasChecks,
             focus,
             visible,
             hasCanvas,
@@ -918,6 +1024,8 @@ extension EditorHostTests {
         XCTAssertEqual(report["hasCanvas"] as? Bool, true, "Organism mounted rendering canvas: \(jsonText)")
         XCTAssertGreaterThanOrEqual(report["langPills"] as? Int ?? 0, 2, "Language precision pills rendered: \(jsonText)")
         XCTAssertGreaterThanOrEqual(report["atlasLayers"] as? Int ?? 0, 7, "Engineering layer buttons rendered: \(jsonText)")
+
+        XCTAssertEqual((report["atlasChecks"] as? [String])?.count, 56, "Both themes and both group sizes")
 
         // Focus bar, driven in the page as a person would.
         let focus = try XCTUnwrap(report["focus"] as? [String: Any], "focus report: \(jsonText)")
@@ -1003,5 +1111,1596 @@ extension EditorHostTests {
             hasOpenSource(),
             "WebViewBridge received organismOpenSource from shipping editor: \(bridge.messages)"
         )
+        try await checkMessageRoute(web: web, bridge: bridge)
+        try await checkSystemOverlays(web: web, bridge: bridge)
+        try await checkExecution(web: web, bridge: bridge)
+    }
+
+    @MainActor
+    private func checkExecution(web: WKWebView, bridge: ArchitectureBridgeRecorder) async throws {
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Tests/Fixtures/OrganismExecution")
+        let repo = FileManager.default.temporaryDirectory.appendingPathComponent("mv-execution-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: repo) }
+        let (sha, scenario) = try await Task.detached {
+            try FileManager.default.copyItem(at: fixture, to: repo)
+            try OrganismHostFixture.git(["init", "-q"], in: repo)
+            try OrganismHostFixture.git(["add", "."], in: repo)
+            try OrganismHostFixture.git(["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "Fixture"], in: repo)
+            let path = "services/worker/tasks.ts"
+            let site = ProcessGraph.Source(path: path, line: 4, endLine: 4)
+            let nodes = ["start", "quote", "reserve", "wait"].map { id in
+                ProcessGraph.Node(id: id, kind: id == "start" ? .fork : id == "wait" ? .join : .action,
+                                  title: id, explanation: "Promise.all", input: "", output: "", sources: [site])
+            }
+            let edges = ["quote", "reserve"].flatMap { id in
+                [ProcessGraph.Edge(id: id, from: "start", to: id, kind: .parallel, label: "Start", sources: [site]),
+                 ProcessGraph.Edge(id: id + "-done", from: id, to: "wait", label: "Fulfilled", sources: [site])]
+            }
+            let graph = ProcessGraph(title: "Saved check", question: "What can run together?", takeaway: "Both", nodes: nodes, edges: edges)
+            let inspected = try ProcessGraphSource.inspect(graph, root: repo, allowedPaths: [path])
+            return (try OrganismHostFixture.git(["rev-parse", "HEAD"], in: repo),
+                    ProcessScenario(graph: graph, signatures: inspected.signatures, sourceHashes: inspected.hashes))
+        }.value
+        var snapshot = ArchitectureSnapshot(views: [], coverage: [:], deploymentHints: [], scannedAt: Date())
+        snapshot.processGraphs = [scenario]
+        let host = OrganismTestHost(project: repo, snapshot: snapshot)
+        let store = CodeOrganismStore(host: host)
+        await store.build(mode: "commit", gitRevision: sha, root: repo)?.value
+        XCTAssertNil(store.state.error)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let json = try XCTUnwrap(String(data: encoder.encode(store.editorState), encoding: .utf8))
+        let base: Int64 = 1_700_000_000_000_000_000
+        let trace = "0123456789abcdef0123456789abcdef"
+        let operations = [("INSERT", 6, "42", "v1"), ("UPDATE", 10, "42", "v2"),
+                          ("SELECT", 9, "17", "v2"), ("SELECT", 10, "42", "v2"), ("SELECT", 10, "42", "")]
+        var spans = operations.enumerated().map { i, op in
+            let start = base + Int64(i) * 10_000_000
+            let path = i < 2 ? "services/orders/write.ts" : "services/worker/read.ts"
+            return OrganismHostFixture.makeSpan(traceId: trace, spanId: "aaaa00000000000\(i + 1)",
+                name: op.0, startNs: start, endNs: start + 5_000_000, attributes: [
+                    OrganismHostFixture.strAttr("code.file.path", path),
+                    OrganismHostFixture.intAttr("code.line.number", op.1),
+                    OrganismHostFixture.strAttr("db.namespace", "shop"),
+                    OrganismHostFixture.strAttr("db.collection.name", "sales.orders"),
+                    OrganismHostFixture.strAttr("db.operation.name", op.0),
+                    OrganismHostFixture.strAttr("markview.state.key", "order_id=" + op.2),
+                    OrganismHostFixture.strAttr("markview.state.version", op.3),
+                    OrganismHostFixture.boolAttr("markview.state.committed", i < 2)
+                ])
+        }
+        spans.append(OrganismHostFixture.makeSpan(traceId: trace, spanId: "aaaa000000000006",
+            name: "Identity check", startNs: base + 60_000_000, endNs: base + 65_000_000, attributes: [
+                OrganismHostFixture.strAttr("code.file.path", "services/pricing/quote.ts"),
+                OrganismHostFixture.intAttr("code.line.number", 13),
+                OrganismHostFixture.strAttr("markview.guard.rule", "authenticate")
+            ]))
+        let bundle = try OrganismHostFixture.writeBundle(in: repo, name: "run", manifest: [
+            "schemaVersion": 1, "gitCommit": sha, "recordingId": "rows", "name": "Row history"
+        ], spans: ["resourceSpans": [["resource": ["attributes": [OrganismHostFixture.strAttr("service.name", "fixture")]],
+                                      "scopeSpans": [["spans": spans]]]]])
+        await store.importTrace(bundleURL: bundle, root: repo)?.value
+        XCTAssertNil(store.state.error)
+        let recorded = try XCTUnwrap(String(data: encoder.encode(store.editorState), encoding: .utf8))
+        let before = bridge.messages.count
+        let script = """
+        try {
+            const require = (ok, label) => { if (!ok) throw new Error(label); };
+            window.showArchitecture({root, snapshot: {views: [{id: 'modules', nodes: [{id: 'm:', kind: 'root', name: 'Execution'}], edges: []}],
+                coverage: {}, metrics: {}, deploymentHints: [], scannedAt: new Date().toISOString()}});
+            document.querySelector('[data-arch-view="organism"]').click();
+            const view = document.getElementById('arch-organism');
+            const body = view.querySelector('.organism-inspector-body');
+            const get = selector => body.querySelector(selector);
+            const all = selector => Array.from(body.querySelectorAll(selector));
+            const choose = layer => {
+                view.querySelector('[data-organism-control="system-index"]').click();
+                get('[data-system-view="' + layer + '"]').click();
+            };
+            const open = (kind, name) => {
+                const row = all('[data-system-site][data-mechanism="' + kind + '"]').find(el => el.textContent.includes(name));
+                require(row, kind + ' · ' + name);
+                row.click();
+            };
+            for (const theme of ['light', 'dark']) {
+                document.documentElement.dataset.theme = theme;
+                window.MVArchitecture.organism.setTheme();
+                window.setOrganismState(root, JSON.parse(json));
+                choose('control');
+                open('ProcessGraph', 'Saved check');
+                require(all('[data-control-lane]').length === 2 && get('[data-control-action="Join"]').textContent.includes('Fulfilled'), 'Graph lanes');
+                choose('control');
+                open('Registration', '/check');
+                get('[data-follow-operation="check"]').click();
+                const lanes = all('[data-control-lane]');
+                require(lanes.length === 3 && lanes[0].getBoundingClientRect().left !== lanes[1].getBoundingClientRect().left, 'Separate lanes');
+                require(get('[data-control-action="Join"]').textContent.includes('every input') &&
+                    get('[data-control-action="Wait"]') && get('[data-control-action="Resume"]') &&
+                    get('[data-control-action="Enqueue"]') && body.textContent.includes('Otherwise'), 'Control operations');
+                get('[data-control-action="Decision"] button').click();
+                get('[data-follow-operation="quote"]').click();
+                require(view.querySelector('[data-system-marker="control"].is-current')?.textContent.includes('quote'), 'Nested call stays selected');
+                get('[data-control-action="Return"] button').click();
+                get('.organism-path-back').click();
+                require(get('[data-control-action="Join"]'), 'Return to handler');
+                choose('state');
+                open('Database', 'sales.orders');
+                require(all('[data-access="Read"]').length === 2 && all('[data-access="Write"]').length === 2 &&
+                    body.textContent.includes('COMMIT') && body.textContent.includes('Owner · orders'), 'Shared, owned table');
+                get('[data-state-operation="INSERT"]').click();
+                get('[data-state-operation="SELECT"]').click();
+                get('[data-follow-operation*="setInterval"]').click();
+                get('[data-system-point="Registration"]').click();
+                get('.organism-path-back').click();
+                all('button').find(el => el.textContent === 'Model row versions').click();
+                const fields = all('[data-version-input]');
+                require(get('[data-row-key="order_id=42"]').textContent.includes('Version unknown'), 'Unknown version');
+                ['v1','v2','v2','v2'].forEach((v,i) => { fields[i].value = v; });
+                fields[3].dispatchEvent(new Event('input', {bubbles:true}));
+                require(all('[data-causal-writer]').length === 1 && get('[data-causal-writer]').dataset.rowKey === 'order_id=42' &&
+                    get('[data-causal-writer]').textContent.includes('Simulated') && get('[data-causal-writer]').textContent.includes('UPDATE'), 'Version choice');
+                fields[0].value = 'v2';
+                fields[0].dispatchEvent(new Event('input', {bubbles:true}));
+                require(!get('[data-causal-writer]') && body.textContent.includes('Ambiguous committed version'), 'Competing writes');
+                choose('state');
+                open('File', 'last-order.txt');
+                require(get('[data-access="Subscribe"]') && get('[data-access="Write"]') && get('[data-access="Read"]'), 'File directions');
+                choose('exchange');
+                open('UI', 'click');
+                require(body.textContent.includes('refreshQuote') && body.textContent.includes('DOM event'), 'UI receptor');
+                choose('exchange');
+                open('Process', 'spawn');
+                require(body.textContent.includes('quote') && body.textContent.includes('Launch arguments'), 'Process exit');
+                choose('exchange');
+                open('File', 'fs.watch');
+                require(body.textContent.includes('reload') &&
+                    get('[data-exchange-direction="inbound"]').textContent.includes('last-order.txt'), 'File event');
+                choose('exchange');
+                open('HTTP', 'In · GET /preview');
+                require(get('[data-port-checks="0"]')?.textContent.includes('No check located') &&
+                    !get('[data-guard-rule]'), 'Unrelated helper does not protect preview');
+                choose('exchange');
+                open('HTTP', 'In · POST /price');
+                const guardRows = () => all('[data-guard-rule]');
+                require(get('[data-exchange-direction="inbound"]')?.textContent.includes('pricing · price') &&
+                    guardRows().map(el => el.dataset.guardRule).join() === 'validatePayload,authenticate,authorize', 'Price guards');
+                require(['HTTP 400','HTTP 401','HTTP 403'].every((status, i) => guardRows()[i].textContent.includes(status)), 'Denials');
+                get('[data-system-point="Handler"]').click();
+                get('[data-rejection="authenticate"]').click();
+                get('[data-follow-operation="price"]').click();
+                require(get('[data-control-action="Send"]'), 'Explore handler');
+                get('.organism-path-back').click();
+                get('[data-follow-operation^="validatePayload"]').click();
+                get('[data-follow-operation^="authenticate"]').click();
+                get('[data-follow-operation^="authorize"]').click();
+                require(get('[data-guard-rule="authorize"]') && body.textContent.includes('Protected operations'), 'Accepted path');
+                get('[data-follow-operation*="quotes.example"]').click();
+                const exit = get('[data-exchange-direction="outbound"]');
+                require(exit && ['quotes.example','JSON.stringify(input)','QuoteRequest','opaque','pricing'].every(v =>
+                    exit.textContent.includes(v)), 'Opaque HTTP endpoint');
+                get('[data-system-point="outbound"]').click();
+                get('[data-exchange-type="QuoteRequest"]').click();
+                get('[data-follow-operation^="In · Response"]').click();
+                require(get('[data-exchange-direction="inbound"]')?.textContent.includes('JSON · quote: Quote'), 'Returned quote');
+                get('[data-system-point="inbound"]').click();
+                get('[data-exchange-type="Quote"]').click();
+                get('.organism-path-back').click();
+                get('[data-follow-operation="In · POST /price"]').click();
+                require(get('[data-port-checks="3"]'), 'Trace exit back to entry');
+                const replies = all('[data-follow-operation="Out · Response · POST /price"]');
+                require(replies.length === 4 && replies[3].textContent.includes('quote'), 'Three exits and the successful reply');
+                replies[3].click();
+                require(get('[data-exchange-direction="outbound"]')?.textContent.includes('HTTP client'), 'Server reply to initiator');
+                get('[data-system-point="outbound"]').click();
+                choose('protection');
+                const pricing = all('.organism-search-hit').find(item =>
+                    item.textContent.includes('pricing') && item.textContent.includes('Organ'));
+                pricing.click();
+                get('[data-organism-control="open-cutaway"]').click();
+                const port = Array.from(view.querySelectorAll('[data-pick-kind="organPort"]'))
+                    .find(el => el.textContent.includes('HTTP · POST /price'));
+                require(port, 'Pricing membrane');
+                port.click();
+                require(get('[data-port-id]') && get('[data-port-checks="3"]'), 'Membrane port checks');
+                const cell = Array.from(view.querySelectorAll('[data-cell-systems]')).find(el =>
+                    el.textContent === 'price' && el.dataset.participating?.includes('Protection'));
+                require(cell, 'Pricing cell with protection');
+                cell.click();
+                open('Authentication', 'authenticate');
+                get('[data-system-point="Check"]').click();
+                get('[data-full-anatomy]').click();
+                window.setOrganismState(root, JSON.parse(recorded));
+                choose('state');
+                open('Database', 'sales.orders');
+                const link = get('[data-causal-writer]');
+                require(all('[data-causal-writer]').length === 1 && link.dataset.causalWriter.endsWith('0002') &&
+                    link.textContent.includes('Observed · span attributes') && link.textContent.includes('0004') &&
+                    all('[data-row-key="order_id=42"]').length === 2 && body.textContent.includes('Version unknown'), 'Observed provenance');
+                choose('control');
+                const occurrences = all('[data-occurrence]');
+                require(new Set(occurrences.map(el => el.dataset.occurrence)).size === 6, 'Repeated calls stay distinct');
+                occurrences[4].click();
+                require(body.textContent.includes('SELECT') && body.textContent.includes('0005'), 'Selected occurrence');
+                choose('protection');
+                require(body.textContent.includes('1 of 3 sites'), 'Reached count');
+                const hits = Array.from(view.querySelectorAll('[data-reached="true"]'));
+                require(hits.length === 1 && hits[0].textContent.includes('Authentication') &&
+                    view.querySelectorAll('[data-reached="false"]').length === 2, 'Recorded and source markers');
+                hits[0].click();
+                require(get('[data-guard-origin="recorded"]') && get('[data-guard-span]'), 'Reached marker opens evidence');
+                get('[data-guard-span]').click();
+                require(body.textContent.includes('0006') && get('[data-system-site="protection"]'), 'Span to guard');
+                choose('exchange');
+                open('HTTP', 'In · POST /price');
+                require(all('[data-guard-origin="code"]').length === 2 && all('[data-guard-origin="recorded"]').length === 1 &&
+                    get('[data-guard-origin="recorded"]').dataset.guardRule === 'authenticate', 'Code guards remain visible as context');
+                choose('control');
+                get('[data-full-anatomy]').click();
+            }
+            return 'passed';
+        } catch (error) { return String(error) + ' · ' + error.stack; }
+        """
+        let result: String = try await withCheckedThrowingContinuation { continuation in
+            web.callAsyncJavaScript(script, arguments: ["root": repo.path, "json": json, "recorded": recorded], in: nil, in: .page) { result in
+                continuation.resume(with: result.map { $0 as? String ?? "No result" })
+            }
+        }
+        XCTAssertEqual(result, "passed")
+        let opens = bridge.messages.dropFirst(before).compactMap { $0["payload"] as? [String: Any] }
+            .filter { ($0["action"] as? String) == "organismOpenSource" }
+        let expected = [("worker/tasks.ts", 3), ("worker/tasks.ts", 12), ("orders/write.ts", 6), ("worker/read.ts", 9), ("worker/read.ts", 3),
+                        ("pricing/quote.ts", 9), ("pricing/quote.ts", 14), ("pricing/quote.ts", 19), ("pricing/quote.ts", 1),
+                        ("pricing/quote.ts", 20), ("pricing/quote.ts", 4),
+                        ("pricing/quote.ts", 21), ("pricing/quote.ts", 13)]
+        XCTAssertEqual(opens.count, 2 * expected.count)
+        for (index, message) in opens.enumerated() {
+            let site = expected[index % expected.count]
+            XCTAssertEqual(message["snapshotId"] as? String, store.state.currentSnapshotId)
+            XCTAssertEqual(message["path"] as? String, "services/" + site.0)
+            XCTAssertEqual(message["line"] as? Int, site.1)
+        }
+        try await checkScenarioTimeline(web: web, bridge: bridge, store: store, repo: repo, commit: json, recorded: recorded)
+    }
+
+    @MainActor
+    private func checkScenarioTimeline(web: WKWebView, bridge: ArchitectureBridgeRecorder, store: CodeOrganismStore,
+                                       repo: URL, commit: String, recorded: String) async throws {
+        let path = "services/pricing/quote.ts"
+        try await Task.detached {
+            let file = repo.appendingPathComponent(path)
+            let source = try String(contentsOf: file, encoding: .utf8)
+            try ("// Working copy\n\n" + source).write(to: file, atomically: true, encoding: .utf8)
+        }.value
+        await store.build(mode: "live", gitRevision: nil, root: repo)?.value
+        XCTAssertNil(store.state.error)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let live = try XCTUnwrap(String(data: encoder.encode(store.editorState), encoding: .utf8))
+        let liveId = store.state.currentSnapshotId
+        let before = bridge.messages.count
+        let script = """
+        try {
+            const require = (ok, label) => { if (!ok) throw new Error(label); };
+            const view = document.getElementById('arch-organism');
+            const body = view.querySelector('.organism-inspector-body');
+            const at = sel => view.querySelector(sel);
+            const control = id => at('[data-scenario-control="' + id + '"]');
+            const rows = (kind = '') => Array.from(view.querySelectorAll('[data-scenario-row]' +
+                (kind ? '[data-operation="' + kind + '"]' : '')));
+            const row = (kind, label) => rows(kind).find(el => el.textContent.includes(label));
+            const active = () => at('[data-scenario-row][aria-current="true"]');
+            const selected = () => body.querySelector('[data-scenario-selected]');
+            const payload = {root, snapshot: {views: [{id: 'modules', nodes: [{id: 'm:', kind: 'root', name: 'Execution'}],
+                edges: []}], coverage: {}, metrics: {}, deploymentHints: [], scannedAt: new Date().toISOString()}};
+            const choose = layer => {
+                at('[data-organism-control="system-index"]').click();
+                body.querySelector('[data-system-view="' + layer + '"]').click();
+            };
+            const open = (kind, label) => Array.from(body.querySelectorAll('[data-system-site][data-mechanism="' + kind + '"]'))
+                .find(el => el.textContent.includes(label)).click();
+            const model = JSON.parse(commit).model;
+            const engine = window.MVOrganism;
+            const idx = engine.indexModel(model);
+            const index = engine.systemIndex(model, idx);
+            const simulate = name => {
+                const fnId = model.functions.find(fn => fn.name === name).id;
+                const plan = engine.simulationPlan(model, idx, index, {fnId, label: name});
+                return plan.run(plan.defaults).rows;
+            };
+            const effects = name => simulate(name).map(r => r.mechanism).filter(Boolean).join();
+            require(effects('refresh') === 'Database,Database,Cache,File', 'Two independent reads and modeled local writes');
+            require(effects('store') === 'Database,Database,Database', 'Modeled BEGIN, INSERT and COMMIT');
+            require(effects('refreshQuote') === 'CLI,Process,Stream', 'Modeled arguments, launch and stream');
+            require(effects('reload') === 'File', 'Modeled file read');
+            for (const theme of ['light', 'dark']) {
+                document.documentElement.dataset.theme = theme;
+                window.MVArchitecture.organism.setTheme();
+                window.setOrganismState(root, JSON.parse(live));
+                choose('exchange');
+                open('HTTP', 'In · POST /price');
+                body.querySelector('[data-explore-source]').click();
+                require(at('.organism-scenario-title').textContent.includes('Live local code'), 'Live source path');
+                const decision = row('Decision', 'validatePayload');
+                decision.click();
+                const id = decision.dataset.scenarioRow;
+                require(selected()?.dataset.scenarioSelected === id, 'Decision remains selected');
+                const causes = selected().querySelector('[data-scenario-direction="causes"]');
+                const effects = selected().querySelector('[data-scenario-direction="consequences"]');
+                require(causes.querySelectorAll('button').length === 1 && effects.querySelectorAll('button').length === 2,
+                    'Independent causes and alternatives');
+                selected().querySelector('[data-atlas-source$=":12"]').click();
+                window.leaveArchitectureView();
+                window.showArchitecture(payload);
+                const guard = at('[data-system-marker="protection"].is-current');
+                require(selected()?.dataset.scenarioSelected === id && guard?.textContent.includes('validatePayload'),
+                    'Return from source preserves the occurrence and map marker');
+                selected().querySelector('[data-scenario-direction="consequences"] button').click();
+                require(selected().textContent.includes('True') && active().closest('[data-scenario-lane]') !== decision.closest('[data-scenario-lane]'),
+                    'True alternative has its own lane');
+                selected().querySelector('[data-scenario-direction="consequences"] button').click();
+                require(selected().textContent.includes('HTTP 400'), 'Terminal boundary result');
+                selected().querySelector('[data-scenario-direction="causes"] button').click();
+                selected().querySelector('[data-scenario-direction="causes"] button').click();
+                require(active().dataset.scenarioRow === id, 'Return to the decision');
+                selected().querySelector('[data-scenario-direction="consequences"] button:last-child').click();
+                require(selected().textContent.includes('False'), 'False alternative');
+                control('previous').click();
+                control('next').click();
+                require(active().textContent.includes('False'), 'Occurrence-based navigation');
+                control('play').click();
+                require(control('play').textContent === 'Pause', 'Play');
+                control('play').click();
+                require(control('play').textContent === 'Play', 'Pause');
+                decision.click();
+                window.setOrganismState(root, JSON.parse(commit));
+                require(active()?.textContent.includes('validatePayload') && !at('.organism-scenario-title').textContent.includes('Live local code'),
+                    'Selected route rebound to commit');
+                selected().querySelector('[data-atlas-source$=":10"]').click();
+                control('close').click();
+
+                choose('exchange');
+                open('HTTP', 'In · POST /price');
+                body.querySelector('[data-explore-source]').click();
+                control('simulate').click();
+                const dialog = () => at('.organism-simulation[open]');
+                const args = () => dialog().querySelector('[data-simulation-field="input"]');
+                const edit = (el, value, action = 'input') => {
+                    el.value = value;
+                    el.dispatchEvent(new Event(action));
+                };
+                const outcome = label => dialog().querySelector('[data-simulation-choice*="' + label + '"]');
+                const run = () => dialog().querySelector('[data-simulation-run]');
+                edit(args(), '{"input":{"sku":1}}');
+                require(run().disabled && dialog().textContent.includes('input.sku'), 'Field-specific error');
+                edit(args(), '{"input":{"sku":"A"}}');
+                for (const test of ['validatePayload', 'authenticate', 'authorize']) edit(outcome(test), 'False', 'change');
+                const payloadField = () => outcome('quotes.example').closest('.organism-simulation-choice').querySelector('textarea');
+                const quoteField = payloadField();
+                edit(quoteField, '{"price":false}');
+                require(run().disabled && dialog().textContent.includes('Quote.price'), 'Invalid response field');
+                edit(quoteField, '{"price":19}');
+                require(payloadField() === quoteField && !run().disabled, 'Editing a response keeps the active field');
+                run().click();
+                require(!dialog() && row('Receive', 'HTTP 200') && !rows('Error').length, 'Modeled quote');
+                row('Boundary exit', 'Encode JSON').click();
+                require(selected().textContent.includes('"price":19'), 'Quote sent to caller');
+                control('simulate').click();
+                require(args().value.includes('"A"') && payloadField().value.includes('19'), 'Edit preserves earlier inputs');
+                edit(outcome('quotes.example'), 'Timeout', 'change');
+                run().click();
+                require(row('Error', 'Timeout') && rows('Send').length === 1 && !rows('Boundary exit').length &&
+                    !rows('Receive').length, 'Timeout drops the old continuation without a retry');
+                control('simulate').click();
+                edit(outcome('validatePayload'), 'True', 'change');
+                run().click();
+                row('Boundary exit', 'Send status').click();
+                require(!rows('Send').length && selected().textContent.includes('400'), 'Rejected input does not call pricing');
+                control('explore').click();
+                require(rows('Alternative').length && !rows('Error').length, 'Source exploration has no fixture outcomes');
+                control('close').click();
+
+                choose('protection');
+                open('Authentication', 'authenticate');
+                body.querySelector('[data-explore-source]').click();
+                require(active().textContent.includes('Decision') && active().textContent.includes('authenticate'),
+                    'An internal operation opens its own decision');
+                control('close').click();
+
+                choose('control');
+                open('Registration', '/check');
+                body.querySelector('[data-explore-source]').click();
+                require(row('Join', 'Successful fulfillment') && row('Call', 'quote') && row('Call', 'reserve'), 'Parallel call lanes');
+                require(row('Call', 'quote').closest('[data-scenario-lane]') !== row('Call', 'reserve').closest('[data-scenario-lane]'), 'Independent lanes');
+                row('Call', 'quote').click();
+                selected().querySelector('[data-collapse-call]').click();
+                require(!row('Entry', 'quote'), 'Collapsed internal call');
+                selected().querySelector('[data-collapse-call]').click();
+                require(row('Entry', 'quote'), 'Expanded internal call');
+                control('close').click();
+
+                choose('control');
+                open('Public method', 'Run');
+                body.querySelector('[data-explore-source]').click();
+                row('Dispatch', 'worker.Apply').click();
+                const candidates = selected().querySelector('[data-scenario-direction="consequences"]').textContent;
+                require(candidates.includes('Local.Apply') && candidates.includes('Remote.Apply') &&
+                    candidates.includes('unresolved') && !candidates.includes('Unrelated'), 'Dynamic dispatch evidence');
+                control('close').click();
+                window.setOrganismState(root, JSON.parse(recorded));
+                require(at('.organism-scenario-title').textContent.includes('Recorded run'), 'Recorded occurrence adapter');
+                const repeats = rows('Span').filter(el => el.textContent.includes('SELECT'));
+                require(repeats.length === 3 && new Set(repeats.map(el => el.dataset.scenarioRow)).size === 3, 'Recorded repeats');
+                repeats[2].click();
+                require(selected().dataset.scenarioSelected.endsWith('0005') && at('.organism-inspector-body').textContent.includes('Timing'),
+                    'Occurrence selection uses the recorded span');
+            }
+            return 'passed';
+        } catch (error) { return String(error) + ' · ' + error.stack; }
+        """
+        let result: String = try await withCheckedThrowingContinuation { continuation in
+            web.callAsyncJavaScript(script, arguments: ["root": repo.path, "live": live, "commit": commit, "recorded": recorded],
+                                    in: nil, in: .page) { result in
+                continuation.resume(with: result.map { $0 as? String ?? "No result" })
+            }
+        }
+        XCTAssertEqual(result, "passed")
+        let opens = bridge.messages.dropFirst(before).compactMap { $0["payload"] as? [String: Any] }
+            .filter { ($0["action"] as? String) == "organismOpenSource" }
+        let commitId = (try JSONSerialization.jsonObject(with: Data(commit.utf8)) as? [String: Any])?["currentSnapshotId"] as? String
+        XCTAssertEqual(opens.count, 4)
+        for (i, message) in opens.enumerated() {
+            XCTAssertEqual(message["path"] as? String, path)
+            XCTAssertEqual(message["line"] as? Int, i.isMultiple(of: 2) ? 12 : 10)
+            XCTAssertEqual(message["snapshotId"] as? String, i.isMultiple(of: 2) ? liveId : commitId)
+        }
+    }
+
+    @MainActor
+    private func checkSystemOverlays(web: WKWebView, bridge: ArchitectureBridgeRecorder) async throws {
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Tests/Fixtures/OrganismSystems")
+        let repo = FileManager.default.temporaryDirectory.appendingPathComponent("mv-systems-\(UUID().uuidString)")
+        try await Task.detached { try FileManager.default.copyItem(at: fixture, to: repo) }.value
+        defer { try? FileManager.default.removeItem(at: repo) }
+        let host = OrganismTestHost(project: repo)
+        let store = CodeOrganismStore(host: host)
+        await store.build(root: repo)?.value
+        XCTAssertNil(store.state.error)
+        let snapshot = try XCTUnwrap(store.state.currentSnapshotId)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let state = try XCTUnwrap(String(data: encoder.encode(store.state), encoding: .utf8))
+        let before = bridge.messages.count
+        let script = """
+        try {
+            const require = (ok, label) => { if (!ok) throw new Error(label); };
+            window.showArchitecture({root, snapshot: {views: [{id: 'modules', nodes: [{id: 'm:', kind: 'root', name: 'Shop'}], edges: []}],
+                coverage: {}, metrics: {}, deploymentHints: [], scannedAt: new Date().toISOString()}});
+            document.querySelector('[data-arch-view="organism"]').click();
+            window.setOrganismState(root, JSON.parse(json));
+            const view = document.getElementById('arch-organism');
+            const body = view.querySelector('.organism-inspector-body');
+            const get = selector => body.querySelector(selector);
+            const marker = layer => view.querySelector('[data-system-marker="' + layer + '"].is-current');
+            const row = (kind, text) => Array.from(body.querySelectorAll('[data-mechanism="' + kind + '"][data-system-site]'))
+                .find(button => button.textContent.includes(text));
+            const tap = element => {
+                require(element && !element.hidden, 'Projected button');
+                const b = element.getBoundingClientRect();
+                require(element.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)), 'Hit ' + element.title);
+                element.click();
+            };
+            const index = () => view.querySelector('[data-organism-control="system-index"]').click();
+            const transport = () => { index(); get('[data-system-view="transport"]').click(); };
+            for (const theme of ['light', 'dark']) {
+                document.documentElement.dataset.theme = theme;
+                window.MVArchitecture.organism.setTheme();
+                index();
+                require(body.querySelectorAll('[data-system-view]').length === 6, 'Six views');
+                require(body.querySelectorAll('[data-module-role]').length === 9, 'Nine roles');
+                require(view.querySelector('.organism-arrange-select option[value="systems"]'), 'Systems arrangement');
+                get('[data-system-view="transport"]').click();
+                require(row('Bridge','addOrder') && row('IPC','receipt') && row('Queue','jobs') &&
+                    row('gRPC','Stock/Reserve') && row('Direct call','Normalize'), 'All mechanisms');
+                const bundle = Array.from(view.querySelectorAll('[data-system-marker="transport"]'))
+                    .find(button => button.textContent.includes('4 × NATS'));
+                require(bundle, 'Four NATS candidates bundled');
+                bundle.click();
+                require(body.querySelectorAll('[data-system-site="transport"]').length === 4, 'Each port pair in bundle');
+                view.querySelector('[data-map-system="transport"]').click();
+                row('Bridge', 'addOrder').click();
+                require(get('[data-system-point="Registration"]') && get('[data-system-point="Handler"]') &&
+                    body.textContent.includes('AddOrder') && !body.textContent.includes('Encode JSON response'), 'Bridge only');
+                get('[data-system-point="Handler"]').click();
+                row('struct', 'AddOrder').click();
+                require(body.textContent.includes('sku: String'), 'Swift bridge declaration');
+                get('[data-system-point="Definition"]').click();
+                transport();
+                row('IPC', 'receipt').click();
+                require(get('[data-system-point="Handler"]').textContent.includes('show') &&
+                    body.textContent.includes('Process boundary'), 'IPC endpoint');
+                transport();
+                row('Queue', 'jobs').click();
+                require(get('[data-system-point="Handler"]').textContent.includes('work') &&
+                    body.textContent.includes('Routing rule unknown'), 'Queue endpoint');
+                transport();
+                index();
+                get('[data-system-view="exchange"]').click();
+                row('gRPC', 'Out · shop.Stock/Reserve').click();
+                require(['opaque','SKU','Protobuf','Result'].every(s => body.textContent.includes(s)), 'External signature');
+                get('[data-follow-operation^="In · Response"]').click();
+                require(get('[data-exchange-direction="inbound"]').textContent.includes('Result'), 'RPC reply');
+                index();
+                get('[data-system-view="exchange"]').click();
+                row('Bridge', 'addOrder').click();
+                require(body.textContent.includes('Inline handler') && body.textContent.includes('AddOrder'), 'Bridge entry');
+                transport();
+                row('gRPC', 'Stock/Reserve').click();
+                require(['SKU', 'Result', 'Unary', 'Implementation unknown'].every(s => body.textContent.includes(s)), 'RPC signature and gap');
+                row('message', 'Result').click();
+                require(get('[data-system-point="Consumes"]').textContent.includes('worker') &&
+                    body.textContent.includes('Producer unknown'), 'RPC client consumes the reply');
+                get('[data-overlay="contracts"]').click();
+                require(!marker('contracts') && get('[data-selected-site="transport"][data-mechanism="gRPC"]'),
+                    'Removing the reply joint retains its RPC');
+                transport();
+                row('Direct call', 'Normalize').click();
+                require(get('[data-system-point="Callee"]') && body.textContent.includes('Return'), 'Direct call and return');
+                transport();
+                row('HTTP', '/inventory').click();
+                require(body.textContent.includes('JSON.stringify(order)') && body.textContent.includes('Encode JSON response'), 'HTTP request and response');
+                get('[data-system-point="Response"]').click();
+                const location = () => marker('transport').style.transform;
+                const original = location();
+                get('[data-overlay="contracts"]').click();
+                require(location() === original && marker('contracts'), 'Add contracts without moving HTTP');
+                tap(marker('contracts'));
+                require(get('[data-selected-site="contracts"]') && body.textContent.includes('sku: string') &&
+                    body.textContent.includes('count: number') && body.textContent.includes('Static dependency'), 'HTTP joint');
+                get('[data-system-point="Definition"]').click();
+                get('[data-system-point="Consumes"]').click();
+                tap(marker('transport'));
+                require(get('[data-selected-site="transport"]') && get('[data-mechanism="HTTP"]'), 'Transport selection');
+                get('[data-system-point="Sender"]').click();
+                get('[data-overlay="contracts"]').click();
+                require(!marker('contracts') && location() === original && get('[data-selected-site="transport"]'), 'Retained crossing');
+                transport();
+                row('NATS','stock.new').click();
+                get('[data-system-topic="stock.new"]').click();
+                const routing = get('[data-routing]').textContent;
+                for (const phrase of ['Publisher', 'Independent subscription', 'Exact subject', 'Pattern', 'stock.*',
+                    'Competing group jobs.fast', 'audit', 'reserve', 'backfill']) require(routing.includes(phrase), 'Missing ' + phrase);
+                index();
+                get('[data-system-view="structure"]').click();
+                require(!row('interface', 'Footnote'), 'Type mention alone does not make a joint');
+                get('[data-system-backbone]').click();
+                require(body.textContent.includes('Foundation Backbone'), 'Backbone');
+                row('Shared function', 'Normalize').click();
+                require(body.querySelectorAll('[data-system-point="Uses"]').length === 2, 'Dependent organs');
+                get('[data-system-point="Definition"]').click();
+                get('[data-system-point="Uses"]').click();
+                get('[data-full-anatomy]').click();
+                require(!view.querySelector('[data-system-marker]') && get('[data-organ-id]'), 'Restored anatomy');
+                transport();
+                const checkout = Array.from(body.querySelectorAll('.organism-search-hit'))
+                    .find(item => item.textContent.includes('checkout') && item.textContent.includes('Organ'));
+                checkout.click();
+                get('[data-organism-control="open-cutaway"]').click();
+                const cell = Array.from(view.querySelectorAll('[data-cell-systems]'))
+                    .find(item => item.textContent === 'send' && item.dataset.participating?.includes('Transport'));
+                require(cell, 'Participating cell in checkout');
+                cell.click();
+                require(body.textContent.includes('Local type · Preview') && body.textContent.includes('label: Label'), 'Local type and fields');
+                get('[data-full-anatomy]').click();
+                // Exercise the same keydown handlers as the packaged inspector, without a map hit.
+                const media = window.matchMedia;
+                window.matchMedia = query => query.includes('prefers-reduced-motion') ?
+                    { matches: theme === 'dark' } : media.call(window, query);
+                try {
+                    const press = (key, element = document.activeElement) => {
+                        element.focus();
+                        require(document.activeElement === element, 'Focus ' + key + ' on ' + element.className);
+                        element.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+                    };
+                    const activate = (element, name) => {
+                        require(element, 'Keyboard target ' + name);
+                        press('Enter', element);
+                    };
+                    const outline = () => press('o', view.querySelector('[data-organism-control="outline"]'));
+                    const list = selector => Array.from(body.querySelectorAll(selector));
+                    const note = () => view.querySelector('.organism-navigation-note');
+                    const scope = folderScope => window.setOrganismState(root, { ...JSON.parse(json), folderScope });
+                    outline();
+                    press('ArrowDown');
+                    require(document.activeElement.dataset.organId, 'Arrow from group summary to organ');
+                    const home = list('[data-organ-id]').find(element => element.textContent.includes('checkout'));
+                    activate(home, 'checkout');
+                    const homeId = home.dataset.organId;
+                    const port = get('[data-member-kind="organPort"]');
+                    activate(port, 'port');
+                    const portId = port.dataset.memberId;
+                    require(get('[data-port-id]')?.dataset.portId === portId, 'Organ port selected');
+                    press('Escape');
+                    require(document.activeElement.dataset.memberId === portId &&
+                        get('[data-organ-id]')?.dataset.organId === homeId, 'Return to the port in its organ');
+                    press('Escape');
+                    require(document.activeElement.dataset.organId === homeId, 'Return to outline');
+                    const aggregate = list('[data-route-count]').find(el => el.dataset.routeCount === '4' && el.textContent.includes('NATS'));
+                    activate(aggregate, 'aggregate');
+                    require(list('[data-system-site="transport"]').length === 4, 'Named aggregate members');
+                    press('Escape');
+                    activate(get('[data-system-view="transport"]'), 'transport');
+                    activate(row('HTTP', '/inventory'), 'HTTP');
+                    activate(row('interface', 'OrderRequest'), 'contract');
+                    require(get('[data-selected-site="contracts"]'), 'Contract via keyboard');
+                    press('Escape');
+                    require(get('[data-selected-site="transport"]') && document.activeElement.textContent.includes('OrderRequest'),
+                        'Back to carrier and invoking control');
+                    activate(get('[data-explore-source]'), 'scenario');
+                    press('t');
+                    const firstStep = document.activeElement;
+                    require(firstStep.dataset.scenarioRow, 'Timeline shortcut');
+                    press('ArrowDown');
+                    const step = document.activeElement.dataset.scenarioRow;
+                    require(step && firstStep.dataset.scenarioRow !== step, 'Next row by keyboard');
+                    press('Enter');
+                    require(get('[data-scenario-selected]')?.dataset.scenarioSelected === step &&
+                        view.querySelector('.organism-step-direction').textContent.includes('→') &&
+                        view.querySelector('[data-scenario-control="play"]').textContent === 'Play', 'Paused direction and selection');
+                    press('Escape');
+                    require(document.activeElement.dataset.scenarioRow === step &&
+                        firstStep.getAttribute('aria-current') === 'true', 'Back to current timeline');
+                    press('Enter');
+                    scope('packages/shared');
+                    require(!get('[data-scenario-selected]') && !note().hidden && note().textContent.includes('scenario step'),
+                        'Filtering the active step does not select another row');
+                    scope(null);
+                    require(get('[data-scenario-selected]')?.dataset.scenarioSelected === step, 'Restore the previous timeline occurrence');
+                    view.querySelector('[data-scenario-control="close"]').click();
+                    outline();
+                    activate(list('[data-organ-id]').find(el => el.dataset.organId === homeId), 'home for focus');
+                    const camera = () => JSON.stringify(window.MVArchitecture.organism.getStats().camera);
+                    const beforeFocus = camera();
+                    press('/');
+                    const field = document.activeElement;
+                    require(field.classList.contains('organism-search-input'), 'Search shortcut');
+                    field.value = 'send';
+                    field.dispatchEvent(new Event('input'));
+                    press('ArrowDown');
+                    require(document.activeElement.classList.contains('organism-search-hit'), 'Reach results');
+                    press('Enter');
+                    const context = () => get('.organism-focus-homes')?.textContent.includes('checkout') &&
+                        get('[data-continuations]')?.textContent.includes('inventory') &&
+                        Array.from(view.querySelectorAll('.organism-label[data-organ-id]')).some(el =>
+                            !el.hidden && el.dataset.organId === homeId) &&
+                        Array.from(view.querySelectorAll('[data-system-marker]')).some(el => el.title.includes('to inventory'));
+                    require(context(), 'Search keeps the outline and named continuation');
+                    // Fit is synchronous even in an offscreen WebView without animation frames.
+                    view.querySelector('[data-organism-control="fit-all"]').click();
+                    require(camera() !== beforeFocus, 'Camera actually moved during focus');
+                    const tool = name => view.querySelector('[data-organism-control="' + name + '"]');
+                    tool('active-mark').click();
+                    tool('focus-clear').click();
+                    require(camera() === beforeFocus && get('[data-organ-id]')?.dataset.organId === homeId, 'Search restores camera and selection');
+                    tool('active-only').click();
+                    require(context(), 'Active set keeps the outline and continuation');
+                    view.querySelector('[data-organism-control="fit-all"]').click();
+                    require(camera() !== beforeFocus, 'Active camera is framed on the subset');
+                    tool('active-only').click();
+                    require(camera() === beforeFocus && get('[data-organ-id]')?.dataset.organId === homeId, 'Active restores camera and selection');
+                    tool('active-clear').click();
+
+                    activate(get('[data-member-kind="organPort"]'), 'port before scope');
+                    const selectedPort = get('[data-port-id]').dataset.portId;
+                    scope('services');
+                    require(get('[data-port-id]')?.dataset.portId === selectedPort, 'Filter keeps exact port');
+                    scope('packages/contracts');
+                    require(!get('[data-port-id]') && !note().hidden && note().textContent.includes('packages/contracts'),
+                        'Unavailable selection is explained');
+                    scope(null);
+                    require(note().hidden && get('[data-port-id]')?.dataset.portId === selectedPort, 'Restore port by ID');
+                    const earlier = JSON.parse(json);
+                    earlier.model.snapshotId = earlier.currentSnapshotId = 'prior-snapshot';
+                    earlier.model.sourceKind = 'committed';
+                    window.setOrganismState(root, earlier);
+                    require(get('[data-port-id]')?.dataset.portId === selectedPort, 'Retain port on historical snapshot');
+                    scope('packages/shared');
+                    require(body.textContent.includes('No recording selected'), 'No recording still allows navigation');
+                    outline();
+                    activate(get('[data-system-view="transport"]'), 'empty transport');
+                    require(body.textContent.includes('No recognized transport'), 'Explain absent transport');
+                    const partial = JSON.parse(json);
+                    partial.folderScope = 'packages/shared';
+                    for (const file of partial.model.files) {
+                        file.precision = 'filesOnly';
+                        file.isParsed = false;
+                    }
+                    partial.model.functions = [];
+                    window.setOrganismState(root, partial);
+                    outline();
+                    const moduleRow = get('[data-module-id]');
+                    activate(moduleRow.closest('details').querySelector('summary'), 'modules');
+                    activate(moduleRow, 'module with partial analysis');
+                    require(body.textContent.includes('File precision'), 'Module gives actual coverage');
+                    activate(get('.organism-file-name'), 'file with partial analysis');
+                    require(body.textContent.includes('File precision') && body.textContent.includes('normalize.go'), 'File precision');
+                    activate(list('button').find(b => b.textContent === 'Open Source ↗'), 'partial source');
+                    const dense = JSON.parse(json);
+                    const ports = dense.model.anatomy.sites.ports;
+                    const request = ports.find(p => p.mechanism === 'HTTP' && p.direction === 'outbound');
+                    for (let i = 0; i < 75; ++i) ports.push({ ...request, destination: '/sample/' + i });
+                    window.setOrganismState(root, dense);
+                    outline();
+                    activate(get('[data-system-view="transport"]'), 'dense transport');
+                    activate(get('[data-show-more]'), 'second page');
+                    const member = document.activeElement.dataset.siteId;
+                    require(member && list('[data-system-site="transport"]').length > 60, 'Focus on the next page of routes');
+                    press('Enter');
+                    require(get('[data-selected-site="transport"]'), 'Open a route beyond the first page');
+                    press('Escape');
+                    require(document.activeElement.dataset.siteId === member, 'Return to the same route beyond the first page');
+                    scope(null);
+                    outline();
+                    view.querySelector('.organism-inspector-head-actions button[title*="overview"]').click();
+                } finally {
+                    window.matchMedia = media;
+                }
+            }
+            return "passed";
+        } catch (error) {
+            return String(error) + " · " + error.stack;
+        }
+        """
+        let result: String = try await withCheckedThrowingContinuation { continuation in
+            web.callAsyncJavaScript(script, arguments: ["root": repo.path, "json": state], in: nil, in: .page) { result in
+                continuation.resume(with: result.map { $0 as? String ?? "Missing systems result" })
+            }
+        }
+        XCTAssertEqual(result, "passed")
+        guard result == "passed" else { return }
+        let opens = bridge.messages.dropFirst(before).compactMap { $0["payload"] as? [String: Any] }
+            .filter { ($0["action"] as? String) == "organismOpenSource" }
+        let expected = [("services/inventory/Bridge.swift", 9), ("services/inventory/Bridge.swift", 2),
+                        ("services/inventory/receive.ts", 4), ("packages/contracts/order.ts", 1), ("services/checkout/send.ts", 6),
+                        ("services/checkout/send.ts", 7), ("packages/shared/normalize.go", 3), ("services/inventory/event.go", 7),
+                        ("packages/shared/normalize.go", 1)]
+        XCTAssertEqual(opens.count, expected.count * 2)
+        for (i, message) in opens.enumerated() {
+            let site = expected[i % expected.count]
+            XCTAssertEqual(message["snapshotId"] as? String, snapshot)
+            XCTAssertEqual(message["path"] as? String, site.0)
+            XCTAssertEqual(message["line"] as? Int, site.1)
+        }
+    }
+
+    @MainActor
+    private func checkMessageRoute(web: WKWebView, bridge: ArchitectureBridgeRecorder) async throws {
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Tests/Fixtures/OrganismOrders")
+        let repo = FileManager.default.temporaryDirectory.appendingPathComponent("mv-route-\(UUID().uuidString)")
+        try await Task.detached { try FileManager.default.copyItem(at: fixture, to: repo) }.value
+        defer { try? FileManager.default.removeItem(at: repo) }
+        let host = OrganismTestHost(project: repo)
+        let store = CodeOrganismStore(host: host)
+        await store.build(root: repo)?.value
+        XCTAssertNil(store.state.error)
+        let snapshot = try XCTUnwrap(store.state.currentSnapshotId)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let state = try XCTUnwrap(String(data: encoder.encode(store.state), encoding: .utf8))
+        let before = bridge.messages.count
+        let script = """
+        try {
+        const require = (ok, label) => { if (!ok) throw new Error(label); };
+        const payload = {root, snapshot: {views: [{id: 'modules', nodes: [{id: 'm:', kind: 'root', name: 'Orders'}], edges: []}],
+            coverage: {}, metrics: {}, deploymentHints: [], scannedAt: new Date().toISOString()}};
+        window.showArchitecture(payload);
+        document.querySelector('[data-arch-view="organism"]').click();
+        const state = JSON.parse(json);
+        window.setOrganismState(root, state);
+        const view = document.getElementById('arch-organism');
+        const body = view.querySelector('.organism-inspector-body');
+        const route = name => body.querySelector('[data-route-subject="' + name + '"]');
+        const control = name => body.querySelector('[data-route-control="' + name + '"]');
+        const marker = name => view.querySelector('[data-route-marker="' + name + '"]');
+        const group = state.model.anatomy.organGroups.find(g => g.name === 'orders');
+        const outline = () => body.querySelector('[data-organ-id="' + group.id + '"]');
+        const overview = () => view.querySelector('.organism-inspector-head-actions button:last-child').click();
+        const visible = el => {
+            const b = el.getBoundingClientRect();
+            return el.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2));
+        };
+        const details = async el => {
+            const ready = new Promise(resolve => el.addEventListener('toggle', resolve, { once: true }));
+            el.open = true;
+            await ready;
+        };
+        for (const theme of ['light', 'dark']) {
+            document.documentElement.dataset.theme = theme;
+            window.MVArchitecture.organism.setTheme();
+            require(outline(), 'Orders is selectable');
+            outline().click();
+            require(route('orders.rejected'), 'Unmatched publication listed on organ');
+            body.querySelector('[data-organism-control="open-cutaway"]').click();
+            view.querySelector('.organism-cut-cell[title="services/orders/main.go"]').click();
+            require(route('orders.created').textContent.includes('submit'), 'Sender in file cell');
+            route('orders.created').click();
+            require(body.textContent.includes('Possible delivery') && body.textContent.includes('exact subject') &&
+                !body.textContent.includes('0x34'), 'Static routes carry no example values');
+            const location = () => marker('transport').style.transform;
+            const original = location();
+            require(visible(marker('transport')) && visible(marker('contracts')), theme + ' two reachable map markers');
+            control('contracts').click();
+            require(!marker('contracts') && location() === original, 'Remove joint in place');
+            control('contracts').click();
+            require(location() === original && marker('possible'), 'Restore joint without moving route');
+            for (const layer of ['transport', 'contracts']) {
+                marker(layer).click();
+                body.querySelector('[data-route-layer="' + layer + '"]').click();
+            }
+            require(visible(marker('possible')), 'Receiver hit area');
+            marker('possible').click();
+            require(document.activeElement.dataset.routeSource === 'services/risk/main.go:11', 'Map to registration');
+            control('example').click();
+            const timeline = view.querySelector('.organism-scenario');
+            require(timeline.querySelector('.organism-scenario-title').textContent.includes('Simulation') &&
+                Array.from(timeline.querySelectorAll('[data-operation="Transform"]')).some(el => el.textContent.includes('Message bytes → string')),
+                'The modeled example shares the causal timeline');
+            for (const value of ['Supplied input', 'ID: "42"', 'Cents: 1500', '[]byte(order.ID)', '0x34 0x32 · 2 bytes',
+                'Cents is omitted', 'Assumed delivery', 'Derived receiver string · "42"', 'ledger.Record(string(msg.Data))',
+                'approve(msg)', 'Reuses message data', 'No known subscriber']) {
+                require(body.textContent.includes(value), 'Missing ' + value);
+            }
+            const exampleWhy = body.querySelector('[data-atlas-why]');
+            await details(exampleWhy);
+            require(exampleWhy.textContent.includes('Simulation input') && exampleWhy.textContent.includes('Heuristic') &&
+                exampleWhy.textContent.includes('Source code'), 'Independent evidence labels');
+            const addresses = Array.from(body.querySelectorAll('[data-route-source]'), el => el.dataset.routeSource);
+            for (const address of ['services/orders/main.go:14', 'packages/types/order.go:5', 'packages/subjects/subjects.go:4',
+                'services/risk/main.go:11', 'services/risk/main.go:14', 'services/risk/main.go:15',
+                'services/risk/ledger/book.go:5', 'services/risk/main.go:16', 'services/risk/main.go:19', 'services/risk/main.go:20']) {
+                require(addresses.includes(address), 'Missing source ' + address);
+            }
+            body.querySelector('[data-route-source="packages/types/order.go:5"]').click();
+            window.leaveArchitectureView();
+            window.showArchitecture(payload);
+            require(body.textContent.includes('Derived receiver string'), 'Return to the same example');
+            control('example').click();
+            require(!body.textContent.includes('0x34'), 'Clear example');
+            control('example').click();
+            const step = name => timeline.querySelector('[data-scenario-control="' + name + '"]');
+            const write = () => timeline.querySelector('[data-operation="Write"]');
+            const frameText = () => body.querySelector('[data-simulation-memory]').textContent;
+            require(write() && write().textContent.includes('exposure'), 'Modeled ledger write');
+            write().click();
+            require(frameText().includes('"42":1') && body.textContent.includes('Missing → 1'), 'Default update');
+            step('previous').click();
+            require(frameText().includes('Missing') && !frameText().includes('"42":1'), 'Rewind restores missing counter');
+            step('next').click();
+            require(frameText().includes('"42":1'), 'Forward navigation has no duplicate effect');
+            step('simulate').click();
+            const field = name => view.querySelector('dialog[open] [data-simulation-field="' + name + '"]');
+            const run = () => view.querySelector('dialog[open] [data-simulation-run]');
+            field('memory').value = '{"exposure":{"42":5}}';
+            run().click();
+            write().click();
+            require(frameText().includes('"42":6'), 'Supplied memory');
+            step('simulate').click();
+            const delivery = view.querySelector('dialog[open] [data-simulation-choice*="orders.created"]');
+            delivery.value = 'No delivery';
+            delivery.dispatchEvent(new Event('change'));
+            run().click();
+            require(!write() && !timeline.querySelector('[data-operation="Receive"]'), 'Delivery disabled');
+            step('close').click();
+            overview();
+            outline().click();
+            route('orders.created').click();
+            route('risk.approved').click();
+            require(body.textContent.includes('No known subscriber') && body.textContent.includes('risk.approved'), 'Terminal route');
+            overview();
+            require(!marker('transport') && !marker('contracts'), 'Clear overlays');
+            outline().click();
+            route('orders.rejected').click();
+            require(body.textContent.includes('No known subscriber'), 'Unmatched rejection');
+            overview();
+            const metric = name => body.querySelector('[data-metric="' + name + '"]');
+            const participants = () => Array.from(body.querySelectorAll('.organism-count-disclosure [data-participant]'),
+                row => row.dataset.participant);
+            require(body.textContent.includes('Tests and docs excluded') && body.textContent.includes('Partial analysis'),
+                'Coverage and file-only precision');
+            metric('Lines').click();
+            require(participants().length === state.model.files.length &&
+                new Set(participants()).size === state.model.files.length, 'One contribution per file');
+            const riskFiles = state.model.files.filter(f => f.filePath.startsWith('services/risk/'));
+            const risk = state.model.anatomy.organGroups.find(g => g.name === 'risk');
+            body.querySelector('[data-organ-id="' + risk.id + '"]').click();
+            metric('Files').click();
+            require(participants().length === 2 && riskFiles.every(f => participants().includes(f.id)),
+                'Risk owns its two files despite multiple roles');
+            metric('Lines').click();
+            require(metric('Lines').querySelector('.organism-kpi-val').textContent ===
+                String(riskFiles.reduce((n, f) => n + f.loc, 0)), 'Risk sums unique file lines');
+            const consumers = metric('Event consumers');
+            await details(consumers.parentElement.parentElement);
+            await details(consumers);
+            const consumer = consumers.querySelector('[data-participant]');
+            require(consumer?.textContent.includes('orders.created'), 'Resolved event consumer');
+            await details(consumer);
+            require(consumer.textContent.includes('services/orders/main.go:15') &&
+                consumer.textContent.includes('services/risk/main.go:11'), 'Counter exposes sender and receiver');
+            body.querySelector('[data-organism-control="open-cutaway"]').click();
+            const plane = view.querySelector('.organism-cutaway');
+            const riskFile = () => plane.querySelector('.organism-cut-cell[title="services/risk/main.go"]');
+            const role = name => body.querySelector('[data-atlas-role="' + name + '"]');
+            for (const [name, line] of [['Registration', 11], ['Input handler', 14], ['Publication', 20]]) {
+                riskFile().click();
+                require(role(name), 'File role ' + name);
+                role(name).click();
+                const address = 'services/risk/main.go:' + line;
+                const selected = () => body.querySelector('[data-selected-role="' + name + '"]');
+                require(selected()?.querySelector('[data-atlas-source]')?.dataset.atlasSource.split('–')[0] === address,
+                    name + ' selection');
+                const why = body.querySelector('[data-atlas-why]');
+                await details(why);
+                require(why.textContent.includes('Source code') && why.textContent.includes(address), 'Site evidence');
+                if (line === 11) require(why.textContent.includes('services/orders/main.go:15') &&
+                    why.textContent.includes('services/risk/main.go:14'), 'Registration links both sides');
+                if (line === 20) require(role('Wire contract') && why.textContent.includes('unresolved'), 'Publication and wire roles');
+                selected().querySelector('[data-atlas-source]').click();
+                window.leaveArchitectureView();
+                window.showArchitecture(payload);
+                require(!plane.hidden && selected(), 'Return to ' + name);
+            }
+            body.querySelector('.organism-cell-back').click();
+            const cell = () => body.querySelector('[data-atlas-cell]');
+            require(cell()?.textContent.includes('services/risk/ledger/book.go') &&
+                cell().textContent.includes('services/risk/main.go') && role('Registration') && role('Publication') &&
+                role('Public method') && role('Mutation'), 'Multi-file membrane, method and state');
+            body.querySelector('[data-atlas-job="Update exposure"]').click();
+            const job = () => body.querySelector('[data-selected-job="Update exposure"]');
+            require(job() && body.textContent.includes('onOrderCreated') && body.textContent.includes('Record') &&
+                body.textContent.includes('Message bytes → string') && body.textContent.includes('exposure[id]++'),
+                'Functions, conversion and write');
+            body.querySelector('[data-atlas-source="services/risk/ledger/book.go:6"]').click();
+            window.leaveArchitectureView();
+            window.showArchitecture(payload);
+            require(!plane.hidden && job(), 'Restore group and Risk cutaway');
+            body.querySelector('.organism-cell-back').click();
+            require(cell()?.textContent.includes('onOrderCreated'), 'Restore behavioral cell');
+            riskFile().click();
+            require(route('orders.created').textContent.includes('onOrderCreated') &&
+                route('risk.approved').textContent.includes('approve'), 'Both directions in Risk');
+            route('orders.created').click();
+            require(body.querySelector('[data-route-source="services/risk/main.go:11"]'), 'Registration from Risk');
+            body.querySelector('.organism-organ-back').click();
+            require(body.querySelector('[data-organ-id="' + risk.id + '"]'), 'Return to Risk');
+            view.querySelector('[data-organism-control="system-index"]').click();
+            body.querySelector('[data-system-view="control"]').click();
+            body.querySelector('[data-system-site][data-mechanism="Callback"]').click();
+            require(body.textContent.includes('Possible invocation'), 'Registration alone is not an invocation');
+            const follow = name => body.querySelector('[data-follow-operation="' + name + '"]').click();
+            follow('onOrderCreated');
+            require(body.textContent.includes('ledger.Record') && body.textContent.includes('Inside cell'), 'Control reaches the Risk cell');
+            follow('Record');
+            follow('exposure');
+            const memory = view.querySelector('[data-system-marker="state"].is-current');
+            require(memory?.textContent.includes('Write → exposure') && !memory.hidden, 'State marker stays selected');
+            require(body.textContent.includes('Process memory') && body.textContent.includes('Owner · risk') &&
+                !body.textContent.includes('Database'), 'Process-local exposure');
+            body.querySelector('[data-state-operation="exposure[id]++"]').click();
+            window.leaveArchitectureView();
+            window.showArchitecture(payload);
+            body.querySelector('.organism-path-back').click();
+            body.querySelector('.organism-path-back').click();
+            require(body.querySelector('[data-follow-operation="Record"]'), 'Back to handler');
+            view.querySelector('[data-organism-control="system-index"]').click();
+            body.querySelector('[data-system-view="exchange"]').click();
+            Array.from(body.querySelectorAll('[data-system-site="exchange"]')).find(el =>
+                el.textContent.includes('subscribe · orders.created')).click();
+            require(body.textContent.includes('onOrderCreated') && body.textContent.includes('External broker') &&
+                body.textContent.includes('localhost:4222'), 'Risk broker entry');
+            body.querySelector('[data-project-bus]').click();
+            require(body.textContent.includes('Project bus') && body.textContent.includes('External broker connections'), 'Logical hub');
+            body.querySelector('[data-full-anatomy]').click();
+        }
+        window.setOrganismState(root, { ...state, folderScope: 'services/risk' });
+        const files = body.querySelector('[data-metric="Files"]');
+        require(files.querySelector('.organism-kpi-val').textContent === '2 / ' + state.model.files.length,
+            'Folder keeps the repository denominator');
+        files.click();
+        const rows = Array.from(body.querySelectorAll('.organism-count-disclosure [data-participant]'));
+        require(rows.length === state.model.files.length && rows.filter(r => r.textContent.includes('Visible')).length === 2,
+            'Filtered list accounts for every file');
+        return "passed";
+        } catch (error) {
+            return String(error) + " · " + error.stack;
+        }
+        """
+        let result: String = try await withCheckedThrowingContinuation { continuation in
+            web.callAsyncJavaScript(script, arguments: ["root": repo.path, "json": state], in: nil, in: .page) { result in
+                continuation.resume(with: result.map { $0 as? String ?? "Missing route result" })
+            }
+        }
+        XCTAssertEqual(result, "passed")
+        guard result == "passed" else { return }
+        let opens = bridge.messages.dropFirst(before).compactMap { $0["payload"] as? [String: Any] }
+            .filter { ($0["action"] as? String) == "organismOpenSource" }
+        let expected = Array(repeating: ("services/orders/main.go", 15), count: 4) + [
+            ("packages/types/order.go", 5), ("services/risk/main.go", 11), ("services/risk/main.go", 14),
+            ("services/risk/main.go", 20), ("services/risk/ledger/book.go", 6), ("services/risk/ledger/book.go", 6)
+        ]
+        XCTAssertEqual(opens.count, expected.count * 2)
+        for (i, message) in opens.enumerated() {
+            let site = expected[i % expected.count]
+            XCTAssertEqual(message["snapshotId"] as? String, snapshot)
+            XCTAssertEqual(message["path"] as? String, site.0)
+            XCTAssertEqual(message["line"] as? Int, site.1)
+        }
+        try await checkProjectBoundaries(web: web, bridge: bridge, repo: repo, store: store)
+    }
+
+    @MainActor
+    private func checkProjectBoundaries(
+        web: WKWebView, bridge: ArchitectureBridgeRecorder, repo: URL, store: CodeOrganismStore
+    ) async throws {
+        let risk = "organ:services/risk", orders = "organ:services/orders", ledger = "mod:services/risk/ledger"
+        let files = try XCTUnwrap(store.state.model?.files)
+        func originals() throws -> [Data] { try files.map { try Data(contentsOf: repo.appendingPathComponent($0.filePath)) } }
+        let before = try originals()
+        let host = OrganismTestHost(project: repo)
+        func page(_ state: CodeOrganismStore.State, _ code: String, kind: String = "") async throws -> String {
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            let json = try XCTUnwrap(String(data: encoder.encode(state), encoding: .utf8))
+            let script = """
+            const st = JSON.parse(json);
+            window.setOrganismState(root, st);
+            const view = document.getElementById('arch-organism');
+            const body = view.querySelector('.organism-inspector-body');
+            const control = key => body.querySelector('[data-boundary="' + key + '"]');
+            const overview = () => view.querySelector('.organism-inspector-head-actions button:last-child').click();
+            const open = () => {
+                overview();
+                body.querySelector('[data-organ-id="' + risk + '"]').click();
+            };
+            const must = (value, label) => { if (!value) throw new Error(label); };
+            \(code)
+            """
+            return try await withCheckedThrowingContinuation { continuation in
+                web.callAsyncJavaScript(script, arguments: ["root": repo.path, "json": json, "kind": kind,
+                    "risk": risk, "orders": orders, "ledger": ledger], in: nil, in: .page) { result in
+                    continuation.resume(with: result.map { $0 as? String ?? "Missing result" })
+                }
+            }
+        }
+        func receive(_ action: String, since start: Int) async throws {
+            for _ in 0..<50 {
+                let payloads = bridge.messages.dropFirst(start).compactMap { $0["payload"] as? [String: Any] }
+                if let payload = payloads.last(where: { $0["action"] as? String == action }) {
+                    switch XRayCommand.parse(action, payload: payload) {
+                    case .organismBoundaryPreview(let snap, let token, let edit):
+                        await store.changeBoundary(snapshotId: snap, token: token, edit: edit, root: repo)?.value
+                    case .organismBoundaryApply(let snap, let token):
+                        await store.changeBoundary(snapshotId: snap, token: token, root: repo)?.value
+                    default: XCTFail("Invalid boundary request")
+                    }
+                    XCTAssertNil(store.state.error)
+                    return
+                }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            XCTFail("Missing request for \(action)")
+        }
+        let original = try XCTUnwrap(store.state.model?.anatomy?.organGroups)
+        for kind in ["rename", "split", "merge", "share", "move", "remove"] {
+            let initial = store.state.model
+            let start = bridge.messages.count
+            let sent = try await page(store.state, """
+                document.documentElement.dataset.theme = ['split','move','rename'].includes(kind) ? 'light' : 'dark';
+                open();
+                control('edit').click();
+                if (kind === 'remove') control('remove').click();
+                else {
+                    const select = control('kind');
+                    select.value = kind;
+                    select.dispatchEvent(new Event('change'));
+                    if (control('name')) control('name').value = 'Exposure';
+                    if (control('target')) control('target').value = orders;
+                    if (['split','share','move'].includes(kind)) {
+                        body.querySelector('input[value="' + ledger + '"]').click();
+                    }
+                    control('preview').click();
+                }
+                return 'sent';
+                """, kind: kind)
+            XCTAssertEqual(sent, "sent")
+            try await receive("organismBoundaryPreview", since: start)
+            XCTAssertEqual(store.state.model, initial)
+            let preview = try XCTUnwrap(store.state.boundaryPreview)
+            XCTAssertEqual(preview.groups.flatMap(\.moduleIds).sorted(), initial?.modules.map(\.id).sorted())
+            let summary = try await page(store.state, """
+                const panel = body.querySelector('.organism-boundary-result');
+                must(panel.textContent.includes('Before') && panel.textContent.includes('After'), 'No preview');
+                must(panel.textContent.includes('services/risk/ledger'), 'No ledger');
+                must(panel.querySelectorAll('details')[1].querySelector('.organism-boundary-rule'), 'No connections');
+                if (kind === 'move' || kind === 'remove') {
+                    must(panel.textContent.includes('Internal · risk') && panel.textContent.includes('risk → orders'), 'No reclassification');
+                    control('apply').click();
+                } else control('cancel').click();
+                return 'ok';
+                """, kind: kind)
+            XCTAssertEqual(summary, "ok")
+            guard kind == "move" || kind == "remove" else {
+                XCTAssertFalse(FileManager.default.fileExists(atPath: ProjectPaths.organismBoundariesFolder(repo).path))
+                continue
+            }
+            try await receive("organismBoundaryApply", since: start)
+            XCTAssertEqual(store.state.model?.anatomy?.organGroups, preview.groups)
+            let reopened = CodeOrganismStore(host: host)
+            await reopened.build(root: repo)?.value
+            XCTAssertNil(reopened.state.error)
+            let model = try XCTUnwrap(reopened.state.model)
+            let groups = try XCTUnwrap(model.anatomy?.organGroups)
+            XCTAssertEqual(groups.flatMap(\.moduleIds).sorted(), model.modules.map(\.id).sorted())
+            XCTAssertEqual(model.anatomy?.organs[ledger]?.groupId, kind == "move" ? orders : risk)
+            if kind == "remove" { XCTAssertEqual(groups, original) }
+            let rendered = try await page(reopened.state, """
+                open();
+                const moved = kind === 'move';
+                const hero = body.querySelector('.organism-hero-card');
+                must(hero.textContent.includes(moved ? 'Project-defined' : 'Inferred'), 'Wrong origin');
+                const count = name => Number(body.querySelector('[data-metric="' + name + '"] .organism-kpi-val').textContent);
+                must(count('Modules') === (moved ? 1 : 2) && count('Files') === (moved ? 1 : 2), 'Stale counts');
+                const outputs = Array.from(body.querySelectorAll('details')).find(el => el.querySelector('summary').textContent.includes('Outputs'));
+                must(outputs.textContent.includes('orders') === moved, 'Wrong crossing port');
+                const group = st.model.anatomy.organGroups.find(g => g.id === risk);
+                must(group.moduleIds.includes(ledger) !== moved, 'Wrong membership');
+                return 'ok';
+                """, kind: kind)
+            XCTAssertEqual(rendered, "ok")
+        }
+        XCTAssertEqual(try originals(), before)
+
+        // Save a commit-specific assignment, capture a different working tree organization,
+        // then move an Orders cell to Risk. The two historical views must stay independent.
+        let format = "mod:services/orders/format"
+        let commit = try await Task.detached {
+            let f = repo.appendingPathComponent("services/orders/format/format.go")
+            try AtomicFile.write("package format\nfunc Encode() {}\n", to: f)
+            try OrganismHostFixture.git(["init", "-q"], in: repo)
+            try OrganismHostFixture.git(["add", "services", "packages", "go.mod"], in: repo)
+            try OrganismHostFixture.git(["-c", "user.name=Test", "-c", "user.email=test@example.com",
+                                         "commit", "-q", "-m", "Fixture"], in: repo)
+            return try OrganismHostFixture.git(["rev-parse", "HEAD"], in: repo)
+        }.value
+        func apply(_ edit: OrganismBoundaryRules.Edit) async throws {
+            let model = try XCTUnwrap(store.state.model)
+            let token = try XCTUnwrap(model.boundaries?.token)
+            await store.changeBoundary(snapshotId: model.snapshotId, token: token, edit: edit, root: repo)?.value
+            let preview = try XCTUnwrap(store.state.boundaryPreview)
+            await store.changeBoundary(snapshotId: model.snapshotId, token: preview.token, root: repo)?.value
+            XCTAssertNil(store.state.error)
+        }
+        await store.build(mode: "commit", gitRevision: commit, root: repo)?.value
+        let inferred = try XCTUnwrap(store.state.model?.anatomy?.organGroups)
+        XCTAssertTrue(inferred.allSatisfy { $0.projectDefined == false })
+        try await apply(.init(kind: .move, source: risk, target: orders, members: [ledger]))
+        let savedCommit = try XCTUnwrap(store.state.currentSnapshotId)
+        await store.build(root: repo)?.value
+        XCTAssertEqual(store.state.model?.anatomy?.organs[ledger]?.groupId, risk)
+        try await apply(.init(kind: .rename, source: orders, name: "Orders"))
+        let formatPath = "services/orders/format/format.go"
+        let localText = "package format\n\n// Captured edit\nfunc Encode() {}\nfunc Inspect() {}\n"
+        try AtomicFile.write(localText, to: repo.appendingPathComponent(formatPath))
+        await store.captureLocalSnapshot(root: repo)?.value
+        let captured = try XCTUnwrap(store.state.currentSnapshotId)
+        XCTAssertTrue(captured.hasPrefix("local:"))
+        XCTAssertEqual(store.state.model?.boundaries?.document.snapshotId, captured)
+        let trace = "11111111111111111111111111111111"
+        let parent = "aaaa000000000001"
+        let bundleParent = FileManager.default.temporaryDirectory.appendingPathComponent("mv-orders-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: bundleParent) }
+        func importRun(_ name: String, key: String, annotated: Bool) async throws {
+            let base: Int64 = annotated ? 1_733_900_000_000_000_000 : 1_733_800_000_000_000_000
+            let attr = OrganismHostFixture.strAttr
+            var fields = [
+                attr("messaging.destination.name", "orders.created"), attr("markview.message.id", "publish-42"),
+                attr(key, "42"), OrganismHostFixture.intAttr("order.cents", 1500),
+                attr(annotated ? "order.version" : "legacy.version", annotated ? "v2" : "v1"),
+                attr("document.body", "private-body-marker"), attr("http.request.header.authorization", "credential-marker")
+            ]
+            if annotated {
+                fields.append(attr("markview.payload.field." + key, "id"))
+                fields.append(attr("markview.payload.field.document.body", "body"))
+                fields.append(attr("markview.payload.field.absent", "price"))
+                fields.append(attr("markview.payload.field.note", "note"))
+                fields.append(attr("note", "test"))
+                fields.append(attr("markview.payload.field.order.version", "version"))
+            }
+            let events: [[String: Any]] = [
+                ["name": "markview.message.send", "timeUnixNano": String(base + 45_000_000), "attributes": fields],
+                ["name": "markview.message.send", "timeUnixNano": String(base + 46_000_000),
+                 "attributes": [attr("messaging.destination.name", "audit"), attr("markview.message.id", "audit-1")]]
+            ]
+            var spans = [
+                OrganismHostFixture.makeSpan(traceId: trace, spanId: parent, name: "submit",
+                    startNs: base, endNs: base + 80_000_000, statusCode: annotated ? 0 : 1,
+                    attributes: [attr("code.file.path", "services/orders/main.go"),
+                                 attr("markview.step.key", "submit"), OrganismHostFixture.intAttr("markview.attempt", 1),
+                                 attr("code.function.name", "submit"), OrganismHostFixture.intAttr("code.line.number", 15)],
+                    events: events),
+                OrganismHostFixture.makeSpan(traceId: trace, spanId: "aaaa000000000002", parentSpanId: parent, name: "Encode",
+                    startNs: base + 10_000_000, endNs: base + 40_000_000,
+                    attributes: [attr("code.file.path", formatPath), attr("code.function.name", "Encode")]),
+                OrganismHostFixture.makeSpan(traceId: trace, spanId: "aaaa000000000003", parentSpanId: parent, name: "Opaque",
+                    startNs: base + 50_000_000, endNs: base + 54_000_000, statusCode: 2),
+                OrganismHostFixture.makeSpan(traceId: trace, spanId: "aaaa000000000004", parentSpanId: parent, name: "markview.wait",
+                    startNs: base + 54_000_000, endNs: base + 62_000_000,
+                    attributes: [attr("markview.wait.kind", "retry_backoff")]),
+                OrganismHostFixture.makeSpan(traceId: trace, spanId: "aaaa000000000005", parentSpanId: parent, name: "Opaque",
+                    startNs: base + 62_000_000, endNs: base + 76_000_000,
+                    attributes: [OrganismHostFixture.intAttr("markview.attempt", 2)],
+                    links: [["traceId": trace, "spanId": "aaaa000000000003",
+                             "attributes": [["key": "markview.retry", "value": ["boolValue": true]]]]])
+            ]
+            if annotated {
+                spans.append(OrganismHostFixture.makeSpan(traceId: trace, spanId: "aaaa000000000006", parentSpanId: parent,
+                    name: "Retry once more", startNs: base + 76_000_000, endNs: base + 79_000_000, statusCode: 2,
+                    attributes: [attr("markview.step.key", "publish.retry"), OrganismHostFixture.intAttr("markview.attempt", 3)],
+                    links: [["traceId": trace, "spanId": "aaaa000000000005",
+                             "attributes": [OrganismHostFixture.boolAttr("markview.retry", true)]]]))
+            }
+            let bundle = try OrganismHostFixture.writeBundle(in: bundleParent, name: name, manifest: [
+                "schemaVersion": 1, "gitCommit": commit, "recordingId": name, "name": name,
+                "recordingStartUnixNano": String(base), "sourceMode": "local-edits", "sourceSnapshotId": captured
+            ], spans: ["resourceSpans": [["resource": ["attributes": [attr("service.name", "orders")]],
+                                          "scopeSpans": [["spans": spans]]]]])
+            await store.importTrace(bundleURL: bundle, root: repo)?.value
+            XCTAssertNil(store.state.error)
+            XCTAssertEqual(store.state.activeRecording?.spans.count, annotated ? 6 : 5)
+        }
+        try await importRun("orders", key: "legacy.order_id", annotated: false)
+        XCTAssertEqual(store.state.activeRecording?.spans.first?.events.first?.bindings, [])
+        let mappings: [[String: String]] = [
+            ["snapshotId": captured, "service": "orders", "operation": "submit", "direction": "send",
+             "destination": "orders.created", "attribute": "legacy.order_id", "field": "id"],
+            ["snapshotId": captured, "service": "orders", "operation": "submit", "direction": "send",
+             "destination": "orders.created", "attribute": "legacy.version", "field": "version"],
+            ["snapshotId": captured, "service": "orders", "operation": "submit", "direction": "send",
+             "destination": "orders.created", "attribute": "note", "field": "memo"]
+        ]
+        // The same source can be imported twice with different project boundaries.
+        await store.selectRecording(recordingId: nil, root: repo)?.value
+        let encode = try XCTUnwrap(store.state.model?.functions.first { $0.name == "Encode" })
+        let moveStart = bridge.messages.count
+        _ = try await page(store.state, """
+            overview();
+            body.querySelector('[data-organ-id="' + orders + '"]').click();
+            control('edit').click();
+            control('kind').value = 'cell';
+            control('kind').dispatchEvent(new Event('change'));
+            control('target').value = risk;
+            const choice = name => Array.from(body.querySelectorAll('input[data-cell]')).find(el => el.dataset.cell.includes(name));
+            must(choice('Inspect') && choice('Encode'), 'Individual cells from one file');
+            choice('Encode').click();
+            control('preview').click();
+            return 'sent';
+            """)
+        try await receive("organismBoundaryPreview", since: moveStart)
+        _ = try await page(store.state, """
+            must(body.querySelector('.organism-boundary-result').textContent.includes('Encode'), 'Named cell preview');
+            control('apply').click();
+            return 'apply';
+            """)
+        try await receive("organismBoundaryApply", since: moveStart)
+        let assignment = try XCTUnwrap(store.state.model?.boundaries?.document.rules.last)
+        XCTAssertEqual(assignment.members, [encode.id])
+        _ = try await page(store.state, """
+            const names = id => {
+                overview();
+                body.querySelector('[data-organ-id="' + id + '"]').click();
+                return Array.from(body.querySelectorAll('[data-member-kind="atlasCell"]')).map(el => el.textContent).join(' ');
+            };
+            const left = names(orders), right = names(risk);
+            must(left.includes('Inspect') && !left.includes('Encode') && right.includes('Encode') &&
+                !right.includes('Inspect'), 'A single cell changes home');
+            return 'moved';
+            """)
+        try await importRun("modern", key: "order.key", annotated: true)
+        await store.selectRecording(recordingId: nil, root: repo)?.value
+        try await apply(.init(kind: .remove, ruleId: assignment.id))
+        try AtomicFile.write("package format\nfunc Encode() { /* newer */ }\n", to: repo.appendingPathComponent(formatPath))
+        await store.build(root: repo)?.value
+        try await apply(.init(kind: .move, source: orders, target: risk, members: [format]))
+        let restored = CodeOrganismStore(host: host)
+        await restored.build(root: repo)?.value
+        XCTAssertEqual(restored.state.model?.anatomy?.organs[format]?.groupId, risk)
+        await restored.selectSnapshot(snapshotId: savedCommit, root: repo)?.value
+        XCTAssertEqual(restored.state.model?.anatomy?.organs[ledger]?.groupId, orders)
+        XCTAssertEqual(restored.state.model?.anatomy?.organs[format]?.groupId, orders)
+        XCTAssertEqual(restored.state.model?.anatomy?.organGroups?.first { $0.id == orders }?.name, "orders")
+        func install(_ rules: [[String: String]]) throws {
+            let data = try JSONSerialization.data(withJSONObject: ["schemaVersion": 1, "payloadMappings": rules])
+            try AtomicFile.write(data, to: ProjectPaths.organismMappingsFile(repo))
+        }
+        try install(mappings)
+        await restored.selectRecording(recordingId: "orders", root: repo)?.value
+        XCTAssertEqual(restored.state.currentSnapshotId, captured)
+        XCTAssertEqual(restored.state.model?.anatomy?.organs[ledger]?.groupId, risk)
+        XCTAssertEqual(restored.state.model?.anatomy?.organs[format]?.groupId, orders)
+        XCTAssertEqual(restored.state.model?.boundaries?.document.rules.count, 1)
+        let beforeOpens = bridge.messages.count
+        for run in ["orders", "modern"] {
+            if run == "modern" {
+                await restored.selectRecording(recordingId: run, root: repo)?.value
+            }
+            let replay = try await page(restored.state, """
+                const row = op => view.querySelector('[data-scenario-row][data-operation="' + op + '"]');
+                const current = () => body.querySelector('[data-scenario-selected]');
+                const field = key => body.querySelector('[data-payload-field="' + key + '"]');
+                const modern = st.activeRecording.recordingId === 'modern';
+                for (const theme of ['light','dark']) {
+                    document.documentElement.dataset.theme = theme;
+                    const child = Array.from(view.querySelectorAll('.organism-span-bar')).find(b => b.textContent.includes('Encode'));
+                    must(child?.textContent.includes(modern ? 'Crossing · Orders (Project-defined) → risk (Project-defined)' :
+                        'Internal · Orders (Project-defined)'), 'Wrong timeline boundary');
+                    child.click();
+                    const map = view.querySelector('.organism-call-boundary');
+                    must(!map.hidden && map.textContent === child.dataset.boundaryLabel, 'Wrong map boundary');
+                    must(body.textContent.includes(map.textContent), 'Different selection boundary');
+                    const selected = view.querySelector('[data-scenario-row][aria-current="true"]');
+                    must(selected.textContent.includes(map.textContent) && current().textContent.includes('10 ms → 40 ms'),
+                        'Wrong common timeline selection');
+                    Array.from(body.querySelectorAll('button')).find(b => b.textContent === 'Open Snapshot Source').click();
+                    overview();
+                    body.querySelector('[data-organ-id="' + orders + '"]').click();
+                    const sender = Array.from(body.querySelectorAll('[data-member-kind="atlasCell"]')).find(
+                        el => el.textContent.includes('orders.created'));
+                    must(sender, 'Sender cell');
+                    sender.click();
+                    const picker = view.querySelector('[data-occurrences]');
+                    const audit = Array.from(picker?.options || []).find(o => o.text.includes('audit'));
+                    must(audit && picker.options.length >= 2, 'All occurrences of the selected cell');
+                    picker.value = audit.value;
+                    picker.dispatchEvent(new Event('change'));
+                    must(current().textContent.includes('46 ms') && current().textContent.includes('audit'), 'Individual send selection');
+                    row('Send').click();
+                    must(current().textContent.includes('45 ms') && current().textContent.includes('No confirmed receive') &&
+                        !row('Receive') && current().textContent.includes('orders.created'), 'Missing receive invented');
+                    must(field('id')?.dataset.capture === 'captured' && field('id').textContent.includes('42') &&
+                        field('id').textContent.includes(modern ? 'Producer annotation' : 'Project mapping'), 'Field binding');
+                    const metadata = body.querySelector('[data-recorded-metadata]').textContent;
+                    must(metadata.includes('order.cents') && metadata.includes('1500') && !field('order.cents') &&
+                        !json.includes('private-body-marker') && !json.includes('credential-marker'), 'Unbound data and privacy');
+                    if (modern) {
+                        must(field('body')?.dataset.capture === 'redacted' && field('price')?.dataset.capture === 'unavailable',
+                            'Missing and redacted values');
+                        must(field('memo')?.dataset.capture === 'conflict' && field('note')?.dataset.capture === 'conflict',
+                            'Both claims remain visible');
+                    }
+                    view.querySelector('[aria-label="Step to next event"]').click();
+                    must(current().textContent.includes('audit-1') && current().textContent.includes('46 ms'), 'Next event');
+                    view.querySelector('[aria-label="Step to previous event"]').click();
+                    must(field('id') && current().textContent.includes('45 ms'), 'Back to captured ID');
+                    view.querySelectorAll('[data-message-event]')[1].click();
+                    must(current().textContent.includes('46 ms') && current().textContent.includes('audit-1') &&
+                        current().textContent.includes('Unavailable · metadata only') && !field('id'), 'Metadata-only tick');
+                    view.querySelector('.organism-gap-bar').click();
+                    must(current().textContent.includes('Unobserved interval') && !body.querySelector('[data-explore-source]'),
+                        'Gap must not invent source');
+                    row('Error').click();
+                    must(current().textContent.includes('Observed · no unique source') &&
+                        current().textContent.includes('50 ms → 54 ms') && current().textContent.includes('0003'), 'Unmapped error');
+                    row('Wait').click();
+                    must(current().textContent.includes('54 ms → 62 ms') && current().textContent.includes('retry_backoff'), 'Wait');
+                    row('Retry').click();
+                    must(current().textContent.includes('62 ms → 76 ms') && current().textContent.includes('0003') &&
+                        current().textContent.includes('0005') && row('Retry').textContent.includes('Attempt 2'), 'Retry');
+                }
+                return 'ok';
+                """)
+            XCTAssertEqual(replay, "ok")
+        }
+        let opens = bridge.messages.dropFirst(beforeOpens).compactMap { $0["payload"] as? [String: Any] }
+            .filter { ($0["action"] as? String) == "organismOpenSource" }
+        XCTAssertEqual(opens.count, 4)
+        for request in opens {
+            XCTAssertEqual(request["snapshotId"] as? String, captured)
+            XCTAssertEqual(request["path"] as? String, formatPath)
+            XCTAssertEqual(request["line"] as? Int, 4)
+        }
+        let url = await restored.resolveSourceURL(snapshotId: captured, path: formatPath, root: repo)
+        XCTAssertEqual(try String(contentsOf: XCTUnwrap(url), encoding: .utf8), localText)
+        let modeChange = try await page(restored.state, """
+            view.querySelector('[data-scenario-row][data-operation="Send"]').click();
+            body.querySelector('[data-explore-source]').click();
+            return 'requested';
+            """)
+        XCTAssertEqual(modeChange, "requested")
+        XCTAssertTrue(bridge.messages.dropFirst(beforeOpens).contains {
+            ($0["payload"] as? [String: Any])?["action"] as? String == "organismSelectRecording"
+        })
+        await restored.selectRecording(recordingId: nil, root: repo)?.value
+        let explored = try await page(restored.state, """
+            must(view.querySelector('.organism-scenario-title').textContent.includes('Explore from source'),
+                'Mode switch to source');
+            must(!view.querySelector('[data-message-event]') && !body.querySelector('[data-payload-field]') &&
+                !view.querySelector('.organism-scenario').textContent.includes('Observation gap'), 'Recorded evidence leaked');
+            view.querySelector('[data-scenario-control="close"]').click();
+            return 'source';
+            """)
+        XCTAssertEqual(explored, "source")
+        let separate = try OrganismHostFixture.writeBundle(in: bundleParent, name: "committed", manifest: [
+            "schemaVersion": 1, "gitCommit": commit, "recordingId": "committed", "sourceSnapshotId": savedCommit
+        ], spans: ["resourceSpans": [["scopeSpans": [["spans": [OrganismHostFixture.makeSpan(
+            traceId: trace, spanId: parent, name: "submit", startNs: 1, endNs: 2
+        )]]]]]])
+        await restored.importTrace(bundleURL: separate, root: repo)?.value
+        XCTAssertNil(restored.state.error)
+        await restored.selectRecording(recordingId: "orders", root: repo)?.value
+        func selectComparison(_ other: String) async throws {
+            let start = bridge.messages.count
+            _ = try await page(restored.state, """
+                const picker = view.querySelector('#organism-compare-select');
+                const option = Array.from(picker.options).find(o => o.value === kind);
+                must(option && (kind !== 'committed' || option.textContent.includes('different source snapshot')), 'Compare option');
+                picker.value = kind;
+                picker.dispatchEvent(new Event('change', { bubbles: true }));
+                return 'requested';
+                """, kind: other)
+            for _ in 0..<50 {
+                let payload = bridge.messages.dropFirst(start).compactMap { $0["payload"] as? [String: Any] }
+                    .first { $0["action"] as? String == "organismCompare" }
+                if let payload, case .organismCompare(let a, let b) = XRayCommand.parse("organismCompare", payload: payload) {
+                    XCTAssertEqual(a, "orders")
+                    XCTAssertEqual(b, other)
+                    await restored.compareRecordings(recordingIdA: a, recordingIdB: b, root: repo)?.value
+                    return
+                }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            XCTFail("Missing organismCompare request")
+        }
+        try await selectComparison("committed")
+        XCTAssertNil(restored.state.comparison)
+        XCTAssertEqual(restored.state.activeRecording?.recordingId, "orders")
+        _ = try await page(restored.state, """
+            must(view.querySelector('.organism-status.is-error')?.textContent.includes('different source snapshots'),
+                'Incompatible snapshot explanation');
+            must(!view.querySelector('.is-run-b'), 'Incompatible run must remain separate');
+            return 'explained';
+            """)
+        try await selectComparison("modern")
+        XCTAssertNil(restored.state.error)
+        let compare = try XCTUnwrap(restored.state.comparison)
+        XCTAssertEqual(compare.placementB?.groups.first { $0.id == risk }?.functionIds, [encode.id])
+        XCTAssertEqual(compare.pairs.count, 1)
+        XCTAssertEqual(compare.divergences.map(\.kind), [.statusMismatch, .payloadChanged, .retryAdded])
+        XCTAssertEqual(compare.onlyInB.first { $0.attemptNumber == 3 }?.durationMs, 3)
+        let compared = try await page(restored.state, """
+            const button = text => Array.from(body.querySelectorAll('button')).find(b => b.textContent.includes(text));
+            const occurrence = () => view.querySelector('[data-scenario-row][aria-current="true"]');
+            const current = () => body.querySelector('[data-scenario-selected]');
+            const side = s => body.querySelector('[data-comparison-side="' + s + '"]');
+            const field = (s, key) => side(s)?.querySelector('[data-payload-field="' + key + '"]');
+            for (const theme of ['light','dark']) {
+                document.documentElement.dataset.theme = theme;
+                window.MVArchitecture.organism.setTheme();
+                const lane = s => view.querySelector('.organism-lane.is-run-' + s);
+                for (const s of ['b', 'a']) {
+                    const bar = Array.from(lane(s).querySelectorAll('.organism-span-bar')).find(b => b.textContent.includes('Encode'));
+                    bar.click();
+                    const boundary = bar.dataset.boundaryLabel;
+                    must(boundary.startsWith(s === 'b' ? 'Crossing · Orders' : 'Internal · Orders') &&
+                        occurrence().textContent.includes(boundary) &&
+                        view.querySelector('.organism-call-boundary').textContent === boundary,
+                        'Run-specific boundary in the track, timeline and map');
+                }
+                must(lane('a').textContent.includes('Run A: orders') && lane('b').textContent.includes('Run B: modern') &&
+                    getComputedStyle(lane('a').querySelector('.organism-span-bar')).borderTopStyle === 'solid' &&
+                    getComputedStyle(lane('b').querySelector('.organism-span-bar')).borderTopStyle === 'dashed', 'Text and patterns');
+                view.querySelector('[title="Jump to first supported divergence"]').click();
+                must(body.textContent.includes('statusMismatch') && body.textContent.includes('0 ms'), 'First observed divergence');
+                button('Inspect Run A Span').click();
+                must(current().textContent.includes('submit') && occurrence().textContent.includes('submit'), 'Run A sequence');
+                lane('a').querySelector('[data-message-event]').click();
+                must(side('A').textContent.includes('45 ms') && side('B').textContent.includes('45 ms') &&
+                    side('A').textContent.includes('ok') && side('B').textContent.includes('unset') &&
+                    side('A').textContent.includes('no confirmed receive') && side('B').textContent.includes('no confirmed receive'),
+                    'Independent statuses and recording starts');
+                must(field('A','id').dataset.payloadComparison === 'unchanged' && field('A','id').textContent.includes('Project mapping') &&
+                    field('B','id').textContent.includes('Producer annotation') && field('B','id').textContent.includes('42'), 'Two bindings');
+                must(field('A','version').dataset.payloadComparison === 'changed' && field('A','version').textContent.includes('v1') &&
+                    field('B','version').textContent.includes('v2'), 'Actual changed field');
+                must(['body', 'price', 'memo', 'note'].every(name => field('A', name).dataset.payloadComparison === 'unavailable' &&
+                    field('B', name).dataset.payloadComparison === 'unavailable') &&
+                    field('B','memo').dataset.capture === 'conflict' && field('B','body').dataset.capture === 'redacted', 'Inconclusive evidence');
+                must(side('A').querySelector('[data-recorded-metadata]').textContent.includes('order.cents') &&
+                    side('B').querySelector('[data-recorded-metadata]').textContent.includes('order.cents') &&
+                    !json.includes('private-body-marker') && !json.includes('credential-marker'), 'Metadata and privacy');
+                side('B').querySelector('button').click();
+                must(view.querySelector('.organism-scenario-title').textContent.includes('modern') &&
+                    occurrence().dataset.operation === 'Send' && button('Open Snapshot Source'), 'Run B occurrence and mapped participant');
+                side('A').querySelector('button').click();
+                must(view.querySelector('.organism-scenario-title').textContent.includes('orders') &&
+                    occurrence().dataset.operation === 'Send' && button('Open Snapshot Source'), 'Return to Run A participant');
+                lane('b').querySelectorAll('[data-message-event]')[1].click();
+                must(side('A').textContent.includes('Unavailable · metadata only') && side('B').textContent.includes('Unavailable · metadata only') &&
+                    !body.querySelector('[data-payload-comparison="changed"]'), 'Empty paired crossing');
+                view.querySelector('[data-unpaired-occurrences]').click();
+                must(body.textContent.includes('Missing step key or attempt') && body.textContent.includes('Retry once more · attempt 3') &&
+                    body.textContent.includes('76 ms · 3 ms duration · error'), 'Unpaired coverage, retry interval and status');
+                button('Retry once more').click();
+                must(current().textContent.includes('76 ms → 79 ms') && occurrence().textContent.includes('Retry once more'),
+                    'Retry in its own sequence');
+                must(view.querySelector('[data-organism-control="compare-revision-select"]'), 'Separate structural comparison');
+            }
+            return 'compared';
+            """)
+        XCTAssertEqual(compared, "compared")
+        // Even an explicit subsequent revision of this same snapshot's rules cannot
+        // reclassify the imported occurrence. Leaving playback restores the newer edit.
+        await store.selectSnapshot(snapshotId: captured, root: repo)?.value
+        try await apply(.init(kind: .move, source: orders, target: risk, members: [format]))
+        XCTAssertEqual(store.state.model?.anatomy?.organs[format]?.groupId, risk)
+        await store.selectRecording(recordingId: "orders", root: repo)?.value
+        XCTAssertEqual(store.state.model?.anatomy?.organs[format]?.groupId, orders)
+        await store.selectRecording(recordingId: nil, root: repo)?.value
+        XCTAssertEqual(store.state.model?.anatomy?.organs[format]?.groupId, risk)
+
+        // Two windows opened the same live model. A stale preview cannot replace the winner.
+        await store.build(root: repo)?.value
+        await restored.build(root: repo)?.value
+        let stale = try XCTUnwrap(restored.state.model)
+        await restored.changeBoundary(snapshotId: stale.snapshotId, token: try XCTUnwrap(stale.boundaries?.token),
+            edit: .init(kind: .rename, source: risk, name: "Other"), root: repo)?.value
+        let oldPreview = try XCTUnwrap(restored.state.boundaryPreview)
+        try await apply(.init(kind: .rename, source: risk, name: "Risk"))
+        await restored.changeBoundary(snapshotId: stale.snapshotId, token: oldPreview.token, root: repo)?.value
+        XCTAssertNotNil(restored.state.error)
+        await restored.build(root: repo)?.value
+        XCTAssertEqual(restored.state.model?.anatomy?.organGroups?.first { $0.id == risk }?.name, "Risk")
+        XCTAssertEqual(try originals(), before)
+
+        // Lose the source path and offer two plausible moves. Neither can be
+        // assigned until the user chooses a replacement and applies the preview.
+        let replacement = "mod:services/alpha/format", other = "mod:services/beta/format"
+        try await Task.detached {
+            let old = repo.appendingPathComponent("services/orders/format/format.go")
+            for service in ["alpha", "beta"] {
+                try AtomicFile.write(try Data(contentsOf: old), to: repo.appendingPathComponent("services/\(service)/format/format.go"))
+            }
+            try FileManager.default.removeItem(at: old)
+        }.value
+        await store.build(root: repo)?.value
+        XCTAssertEqual(store.state.model?.boundaries?.reviews.first?.candidates, [replacement, other])
+        let start = bridge.messages.count
+        let review = try await page(store.state, """
+            overview();
+            control('review').click();
+            const list = control('replacement');
+            must(control('repair').disabled && !list.value, 'No implicit choice');
+            must(Array.from(list.options).filter(o => o.text.startsWith('Candidate')).length === 2, 'No alternatives');
+            list.value = 'mod:services/alpha/format';
+            list.dispatchEvent(new Event('change'));
+            control('repair').click();
+            return 'ok';
+            """)
+        XCTAssertEqual(review, "ok")
+        try await receive("organismBoundaryPreview", since: start)
+        XCTAssertNotEqual(store.state.model?.anatomy?.organs[replacement]?.groupId, risk)
+        let confirmation = try await page(store.state, """
+            must(body.textContent.includes('services/alpha/format'), 'Missing replacement');
+            control('apply').click();
+            return 'ok';
+            """)
+        XCTAssertEqual(confirmation, "ok")
+        try await receive("organismBoundaryApply", since: start)
+        await restored.build(root: repo)?.value
+        XCTAssertEqual(restored.state.model?.boundaries?.reviews.count, 0)
+        XCTAssertEqual(restored.state.model?.anatomy?.organs[replacement]?.groupId, risk)
+        XCTAssertNotEqual(restored.state.model?.anatomy?.organs[other]?.groupId, risk)
+        XCTAssertEqual(try originals(), before)
     }
 }

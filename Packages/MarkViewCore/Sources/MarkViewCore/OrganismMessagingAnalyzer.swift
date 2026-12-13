@@ -18,6 +18,7 @@ public struct OrganismMessageEndpoint: Codable, Equatable, Hashable, Sendable {
     public var line: Int
     public var functionId: String?
     public var snippet: String
+    public var code: OrganismMessageCode?
 
     public init(
         role: OrganismMessageRole,
@@ -45,6 +46,8 @@ public struct OrganismMessageSubject: Codable, Equatable, Hashable, Sendable {
     public var subject: String
     /// Name of the constant or helper function that defines the subject, when there is one.
     public var symbol: String?
+    /// Unresolved expressions are searchable but can never join two endpoints.
+    public var unresolved: Bool?
     public var publishers: [OrganismMessageEndpoint]
     public var subscribers: [OrganismMessageEndpoint]
 
@@ -63,10 +66,11 @@ public struct OrganismMessageSubject: Codable, Equatable, Hashable, Sendable {
     }
 }
 
-/// One file-to-file delivery over the bus: a line that sends on a subject and a line that listens on a
+/// One possible file-to-file delivery over the bus: a line that sends on a subject and a line that listens on a
 /// subject matching it.
 public struct OrganismMessageDelivery: Codable, Equatable, Hashable, Sendable {
     public var subjectId: String
+    public var subscriptionId: String?
     public var subject: String
     public var role: OrganismMessageRole
     public var sourceModuleId: String
@@ -80,6 +84,7 @@ public struct OrganismMessageDelivery: Codable, Equatable, Hashable, Sendable {
 
     public init(
         subjectId: String,
+        subscriptionId: String? = nil,
         subject: String,
         role: OrganismMessageRole,
         sourceModuleId: String,
@@ -92,6 +97,7 @@ public struct OrganismMessageDelivery: Codable, Equatable, Hashable, Sendable {
         targetLine: Int
     ) {
         self.subjectId = subjectId
+        self.subscriptionId = subscriptionId
         self.subject = subject
         self.role = role
         self.sourceModuleId = sourceModuleId
@@ -151,7 +157,7 @@ public enum OrganismMessagingAnalyzer {
 
     static let technologies: [Technology] = [
         Technology(id: "nats", displayName: "NATS", tokens: [
-            "nats-io/nats", "nats.Connect(", "from 'nats'", "from \"nats\"", "require('nats')", "require(\"nats\")",
+            "nats-io/nats", "nats://", "nats.Connect(", "from 'nats'", "from \"nats\"", "require('nats')", "require(\"nats\")",
             "import nats", "async_nats", "nats::", "jetstream.JetStream", "*nats.Conn", "nats.Msg",
         ]),
         Technology(id: "kafka", displayName: "Kafka", tokens: [
@@ -176,13 +182,15 @@ public enum OrganismMessagingAnalyzer {
     struct SubjectSymbol {
         let name: String
         let pattern: String
+        let moduleId: String
         let filePath: String
         let line: Int
+        let helper: Bool
     }
 
     private struct Occurrence {
         let pattern: String
-        let symbol: String?
+        let symbol: SubjectSymbol?
         let file: OrganismFile
         let line: Int
         let role: OrganismMessageRole
@@ -198,7 +206,8 @@ public enum OrganismMessagingAnalyzer {
     /// `analyze`, plus the modules made to define the subjects: the bus plumbing of the codebase.
     static func analyzeWithDefinitions(
         model: OrganismProgramModel,
-        files: [String: String]
+        files: [String: String],
+        code: OrganismMessageCodeIndex? = nil
     ) -> (buses: [OrganismMessageBus], subjectModuleIds: Set<String>) {
         let sortedFiles = model.files.sorted { $0.filePath < $1.filePath }
 
@@ -232,6 +241,7 @@ public enum OrganismMessagingAnalyzer {
             linesByFile[file.filePath] = RevisionFileContent.normalizedLines(text)
         }
         let symbols = collectSubjectSymbols(files: sortedFiles, linesByFile: linesByFile, texts: files)
+        let routeIndex = code ?? OrganismMessageCodeIndex(model: model, files: files)
 
         // 3. Every line that uses a subject, with what it does.
         var functionsByFile: [String: [OrganismFunction]] = [:]
@@ -246,11 +256,19 @@ public enum OrganismMessagingAnalyzer {
             guard let lines = linesByFile[file.filePath], let text = files[file.filePath] else { continue }
             let inMessagingFile = fileTechnology[file.filePath] != nil
             var symbolHits = symbols.isEmpty ? [:] : scanSymbolHits(in: text, hashes: symbolHashes, symbols: symbols)
-            if symbolHits.isEmpty && !inMessagingFile { continue }
+            let technology = fileTechnology[file.filePath] ?? moduleTechnology[file.moduleId] ?? (symbolHits.isEmpty ? nil : dominant)
+            let nats = file.language == "go" && technology == "nats"
+            if symbolHits.isEmpty && !inMessagingFile && !nats { continue }
 
             var candidateLines = Set(symbolHits.keys)
             if inMessagingFile {
                 for (idx, rawLine) in lines.enumerated() where rawLine.utf8.contains(where: { $0 == 0x22 || $0 == 0x27 || $0 == 0x60 }) {
+                    candidateLines.insert(idx)
+                }
+            }
+            let codeLines = nats ? StaticDependencyTracer.stripCommentsAndStrings(text, language: .go) : []
+            if nats {
+                for (idx, line) in codeLines.enumerated() where OrganismTextScan.containsAny(line, [".Publish(", ".Subscribe(", ".QueueSubscribe(", ".Request("]) {
                     candidateLines.insert(idx)
                 }
             }
@@ -260,11 +278,38 @@ public enum OrganismMessagingAnalyzer {
                 let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
                 if trimmed.isEmpty || isCommentLine(trimmed) { continue }
 
-                var found: [(pattern: String, symbol: String?, token: String)] = []
+                // For a direct NATS operation only the first argument is a subject.
+                // A dotted group name or a payload literal must never become a topic.
+                if nats, let call = trimmed.firstMatch(of: #/\.(Publish|Subscribe|QueueSubscribe|Request)\(\s*([^,]+),/#) {
+                    guard codeLines.indices.contains(idx), codeLines[idx].contains("." + call.1 + "(") else { continue }
+                    let expression = call.2.trimmingCharacters(in: .whitespaces)
+                    let role: OrganismMessageRole = call.1 == "Publish" ? .publish : call.1 == "Request" ? .request : .subscribe
+                    let literal = expression.wholeMatch(of: #/["`]([\w.*>/-]+)["`]/#).map { String($0.1) }
+                    let symbol = routeIndex.subject(expression, file: file, line: idx + 1, symbols: symbols)
+                    occurrences.append(Occurrence(
+                        pattern: literal ?? symbol?.pattern ?? "Dynamic · " + String(expression.prefix(80)),
+                        symbol: symbol, file: file, line: idx + 1, role: role, snippet: String(trimmed.prefix(256))
+                    ))
+                    continue
+                }
+                // The operation above already accounts for NATS assignments. Do not
+                // promote a local variable's initializer to a second publication.
+                if nats, trimmed.contains("="), !trimmed.contains("FilterSubject") { continue }
+                var found: [(pattern: String, symbol: SubjectSymbol?, token: String)] = []
                 for ident in symbolHits.removeValue(forKey: idx) ?? [] {
-                    guard let sym = symbols[ident] else { continue }
+                    let sym: SubjectSymbol
+                    if nats {
+                        guard codeLines.indices.contains(idx) else { continue }
+                        let refs = codeLines[idx].matches(of: #/\b(?:\w+\.)?(\w+)\b/#).filter { $0.1 == ident }
+                        guard refs.count == 1, let ref = refs.first,
+                              let resolved = routeIndex.subject(String(ref.0), file: file, line: idx + 1, symbols: symbols) else { continue }
+                        sym = resolved
+                    } else {
+                        guard let options = symbols[ident], options.count == 1, let unique = options.first else { continue }
+                        sym = unique
+                    }
                     if sym.filePath == file.filePath && sym.line == idx + 1 { continue }
-                    found.append((sym.pattern, sym.name, ident))
+                    found.append((sym.pattern, sym, ident))
                 }
                 if found.isEmpty, inMessagingFile {
                     for literal in stringLiterals(in: trimmed) {
@@ -296,13 +341,14 @@ public enum OrganismMessagingAnalyzer {
             var draft = drafts[tech]?[occ.pattern] ?? SubjectDraft()
             let key = "\(occ.role.rawValue)|\(occ.file.filePath)|\(occ.line)"
             guard draft.seen.insert(key).inserted else { continue }
-            if draft.symbol == nil { draft.symbol = occ.symbol }
-            let endpoint = OrganismMessageEndpoint(
+            if draft.symbol == nil { draft.symbol = occ.symbol?.name }
+            var endpoint = OrganismMessageEndpoint(
                 role: occ.role, moduleId: occ.file.moduleId, fileId: occ.file.id, filePath: occ.file.filePath,
                 line: occ.line,
                 functionId: enclosingFunctionId(in: functionsByFile[occ.file.filePath] ?? [], line: occ.line),
                 snippet: occ.snippet
             )
+            endpoint.code = routeIndex.evidence(for: endpoint, symbol: occ.symbol)
             if occ.role == .subscribe { draft.subscribers.append(endpoint) } else { draft.publishers.append(endpoint) }
             drafts[tech, default: [:]][occ.pattern] = draft
         }
@@ -312,12 +358,14 @@ public enum OrganismMessagingAnalyzer {
             guard let techDrafts = drafts[tech.id], !techDrafts.isEmpty else { continue }
             let subjects = techDrafts.keys.sorted().map { pattern -> OrganismMessageSubject in
                 let draft = techDrafts[pattern]!
-                return OrganismMessageSubject(
+                var topic = OrganismMessageSubject(
                     id: "subject:\(tech.id):\(pattern)", subject: pattern, symbol: draft.symbol,
                     publishers: draft.publishers, subscribers: draft.subscribers
                 )
+                if pattern.hasPrefix("Dynamic · ") { topic.unresolved = true }
+                return topic
             }
-            let deliveries = buildDeliveries(subjects: subjects)
+            let deliveries = buildDeliveries(subjects: subjects, technology: tech.id)
             var moduleIds = Set<String>()
             for subject in subjects {
                 for ep in subject.publishers { moduleIds.insert(ep.moduleId) }
@@ -328,15 +376,13 @@ public enum OrganismMessagingAnalyzer {
                 subjects: subjects, deliveries: deliveries, moduleIds: moduleIds.sorted()
             ))
         }
-        let moduleByFilePath = Dictionary(sortedFiles.map { ($0.filePath, $0.moduleId) }, uniquingKeysWith: { first, _ in first })
         // A module is bus plumbing when defining subjects is much of what it holds: three or more subjects, in at
         // least a third of its files. A service that keeps a few subject constants beside its logic is not.
         var definitionsPerModule: [String: Int] = [:]
         var definingFilesPerModule: [String: Set<String>] = [:]
-        for symbol in symbols.values {
-            guard let moduleId = moduleByFilePath[symbol.filePath] else { continue }
-            definitionsPerModule[moduleId, default: 0] += 1
-            definingFilesPerModule[moduleId, default: []].insert(symbol.filePath)
+        for symbol in symbols.values.joined() {
+            definitionsPerModule[symbol.moduleId, default: 0] += 1
+            definingFilesPerModule[symbol.moduleId, default: []].insert(symbol.filePath)
         }
         var filesPerModule: [String: Int] = [:]
         for file in model.files { filesPerModule[file.moduleId, default: 0] += 1 }
@@ -354,6 +400,7 @@ public enum OrganismMessagingAnalyzer {
     /// token (in a sent subject it stands for a value known only at run time) and `>` is one or more trailing tokens.
     public static func subjectMatches(sent: String, listened: String) -> Bool {
         if sent == listened { return true }
+        if listened.split(separator: ".").dropLast().contains(">") { return false }
         let s = sent.split(separator: ".", omittingEmptySubsequences: false)
         let l = listened.split(separator: ".", omittingEmptySubsequences: false)
         var i = 0
@@ -367,19 +414,23 @@ public enum OrganismMessagingAnalyzer {
         return s.count == l.count
     }
 
-    private static func buildDeliveries(subjects: [OrganismMessageSubject]) -> [OrganismMessageDelivery] {
+    private static func buildDeliveries(subjects: [OrganismMessageSubject], technology: String) -> [OrganismMessageDelivery] {
         var deliveries: [OrganismMessageDelivery] = []
         var seen = Set<String>()
-        let listening = subjects.filter { !$0.subscribers.isEmpty }
-        for sentSubject in subjects where !sentSubject.publishers.isEmpty {
-            for listenedSubject in listening where subjectMatches(sent: sentSubject.subject, listened: listenedSubject.subject) {
+        let listening = subjects.filter { !$0.subscribers.isEmpty && $0.unresolved != true }
+        for sentSubject in subjects where !sentSubject.publishers.isEmpty && sentSubject.unresolved != true {
+            for listenedSubject in listening {
+                guard sentSubject.subject == listenedSubject.subject ||
+                    (technology == "nats" && subjectMatches(sent: sentSubject.subject, listened: listenedSubject.subject)) else { continue }
                 for pub in sentSubject.publishers {
                     for sub in listenedSubject.subscribers {
                         if pub.filePath == sub.filePath && pub.line == sub.line { continue }
-                        let key = "\(sentSubject.id)|\(pub.filePath)|\(pub.functionId ?? "")|\(sub.filePath)|\(sub.functionId ?? "")"
+                        if let source = pub.code?.broker, let target = sub.code?.broker, source != target { continue }
+                        let key = "\(sentSubject.id)|\(pub.fileId):\(pub.line)|\(listenedSubject.id)|\(sub.fileId):\(sub.line)"
                         guard seen.insert(key).inserted else { continue }
                         deliveries.append(OrganismMessageDelivery(
-                            subjectId: sentSubject.id, subject: sentSubject.subject, role: pub.role,
+                            subjectId: sentSubject.id, subscriptionId: listenedSubject.id,
+                            subject: sentSubject.subject, role: pub.role,
                             sourceModuleId: pub.moduleId, targetModuleId: sub.moduleId,
                             sourceFileId: pub.fileId, targetFileId: sub.fileId,
                             sourceFunctionId: pub.functionId, targetFunctionId: sub.functionId,
@@ -431,12 +482,12 @@ public enum OrganismMessagingAnalyzer {
         }
     }
 
-    static func collectSubjectSymbols(files: [OrganismFile], linesByFile: [String: [String]], texts: [String: String]) -> [String: SubjectSymbol] {
-        var symbols: [String: SubjectSymbol] = [:]
+    static func collectSubjectSymbols(files: [OrganismFile], linesByFile: [String: [String]], texts: [String: String]) -> [String: [SubjectSymbol]] {
+        var symbols: [String: [SubjectSymbol]] = [:]
         guard let constantRegex, let functionRegex, let returnLiteralRegex else { return symbols }
 
-        func record(_ name: String, _ rawValue: String, file: OrganismFile, line: Int, pathHinted: Bool) {
-            guard name.count >= 6, symbols[name] == nil else { return }
+        func record(_ name: String, _ rawValue: String, file: OrganismFile, line: Int, pathHinted: Bool, helper: Bool = false) {
+            guard name.count >= 6 else { return }
             let pattern = normalizeSubjectPattern(rawValue)
             let lowerName = name.lowercased()
             let nameHinted = subjectNameHints.contains { lowerName.contains($0) }
@@ -445,7 +496,8 @@ public enum OrganismMessagingAnalyzer {
             let exported = name.first?.isUppercase == true
             guard nameHinted || (pathHinted && exported) else { return }
             guard looksLikeSubject(pattern, requireDots: lowerName.contains("topic") || lowerName.contains("queue") ? 0 : 1) else { return }
-            symbols[name] = SubjectSymbol(name: name, pattern: pattern, filePath: file.filePath, line: line)
+            symbols[name, default: []].append(SubjectSymbol(name: name, pattern: pattern, moduleId: file.moduleId,
+                                                          filePath: file.filePath, line: line, helper: helper))
         }
 
         for file in files {
@@ -455,12 +507,33 @@ public enum OrganismMessagingAnalyzer {
             if !pathHinted {
                 guard let text = texts[file.filePath], namesSubjectHint(text) else { continue }
             }
+            // Only package constants have a stable Go subject value. Track depth
+            // on masked source so strings and comments cannot introduce scopes.
+            let go = file.language == "go"
+            let code = go ? StaticDependencyTracer.stripCommentsAndStrings(texts[file.filePath] ?? "", language: .go) : []
+            var depth = 0, constants = false
             for (idx, line) in lines.enumerated() {
+                if go {
+                    guard code.indices.contains(idx) else { continue }
+                    let syntax = code[idx]
+                    let top = depth == 0
+                    for character in syntax where character == "{" || character == "}" { depth += character == "{" ? 1 : -1 }
+                    guard top, line.utf8.count < 400 else { continue }
+                    if syntax.contains(#/^\s*const\s*\(/#) { constants = true; continue }
+                    if syntax.contains(#/^\s*\)/#) { constants = false; continue }
+                    guard constants || syntax.contains(#/^\s*(?:const|func)\s+\w/#) else { continue }
+                    if !syntax.contains(#/^\s*func\s+\w/#) {
+                        guard let value = line.wholeMatch(of: #/\s*(?:const\s+)?(\w+)(?:\s+string)?\s*=\s*["`]([\w.*>-]+)["`]\s*(?://.*)?/#),
+                              syntax.contains(value.1) else { continue }
+                        record(String(value.1), String(value.2), file: file, line: idx + 1, pathHinted: pathHinted)
+                        continue
+                    }
+                }
                 guard line.utf8.count < 400 else { continue }
                 // Cheap gate before any regular expression: this loop sees every line of the repository.
                 guard pathHinted || namesSubjectHint(line) else { continue }
                 let hasQuote = line.contains("\"") || line.contains("'") || line.contains("`")
-                if hasQuote, line.contains("=") {
+                if !go, hasQuote, line.contains("=") {
                     let range = NSRange(line.startIndex..., in: line)
                     if let match = constantRegex.firstMatch(in: line, range: range),
                        let nameRange = Range(match.range(at: 1), in: line),
@@ -476,6 +549,14 @@ public enum OrganismMessagingAnalyzer {
                     let name = String(line[nameRange])
                     for bodyIdx in idx...min(lines.count - 1, idx + 3) {
                         let body = lines[bodyIdx]
+                        if go {
+                            // Only a direct, unconditional return belongs to a
+                            // helper. Stop before another function or branch.
+                            guard code.indices.contains(bodyIdx) else { break }
+                            let statement = bodyIdx == idx ? code[bodyIdx].drop(while: { $0 != "{" }).dropFirst() : code[bodyIdx][...]
+                            if statement.allSatisfy(\.isWhitespace) { continue }
+                            guard statement.contains(#/^\s*return\b/#) else { break }
+                        }
                         guard body.contains("return") else { continue }
                         let bodyRange = NSRange(body.startIndex..., in: body)
                         if let ret = returnLiteralRegex.firstMatch(in: body, range: bodyRange),
@@ -491,7 +572,7 @@ public enum OrganismMessagingAnalyzer {
                                     }
                                 }
                             }
-                            record(name, value, file: file, line: idx + 1, pathHinted: pathHinted)
+                            record(name, value, file: file, line: idx + 1, pathHinted: pathHinted, helper: true)
                         }
                         break
                     }
@@ -675,7 +756,7 @@ public enum OrganismMessagingAnalyzer {
 
     /// Finds uses of the known subject symbols in a whole file: zero-based line index to symbol names. It hashes
     /// identifiers in place and builds a string only on a hash match, because it runs over every file.
-    static func scanSymbolHits(in text: String, hashes: Set<UInt64>, symbols: [String: SubjectSymbol]) -> [Int: [String]] {
+    static func scanSymbolHits(in text: String, hashes: Set<UInt64>, symbols: [String: [SubjectSymbol]]) -> [Int: [String]] {
         var hits: [Int: [String]] = [:]
         let bytes = Array(text.utf8)
         var line = 0

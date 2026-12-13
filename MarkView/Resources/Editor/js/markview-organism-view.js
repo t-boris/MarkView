@@ -292,6 +292,7 @@
     precisionStrip.setAttribute('aria-label', 'Language analysis precision');
     const statusPill = mkEl('div', 'organism-status');
     statusPill.setAttribute('role', 'status');
+    statusPill.setAttribute('role', 'status');
     statusPill.setAttribute('aria-live', 'polite');
     metaBar.append(folderBanner, precisionStrip, statusPill);
 
@@ -312,13 +313,17 @@
         opt.title = mode.title;
         arrangeSelect.append(opt);
     });
-    const regionsBtn = mkButton('Group outlines', function () {
+    const regionsBtn = mkButton('Groups', function () {
         regionsVisible = !regionsVisible;
         if (sceneApi) sceneApi.setRegionsVisible(regionsVisible);
         syncFocusBar();
-    }, 'arch-btn on', 'Show or hide the outline and name of each group of modules (organs, systems or clusters)');
+    }, 'arch-btn on', 'Toggle organ shells and group names. Turn off to pick the modules underneath.');
     regionsBtn.dataset.organismControl = 'region-outlines';
-    arrangeGroup.append(arrangeSelect, regionsBtn);
+    const systemsBtn = mkButton('Systems', () => {
+        if (visibleModel?.anatomy) inspectMember(null, 'systemIndex', { id: 'systems' });
+    }, 'arch-btn', 'Show the system index and overlays without rearranging the map');
+    systemsBtn.dataset.organismControl = 'system-index';
+    arrangeGroup.append(arrangeSelect, regionsBtn, systemsBtn);
 
     const activeGroup = mkEl('div', 'organism-focus-group');
     activeGroup.append(mkEl('span', 'organism-focus-label', 'Active'));
@@ -388,6 +393,8 @@
     // 4. Main Split Workspace: 3D Living Biological Stage + Resizable Inspector Drawer
     const workspace = mkEl('div', 'organism-workspace');
     const stageWrap = mkEl('div', 'organism-stage-wrap');
+    const callBoundary = mkEl('div', 'organism-call-boundary');
+    callBoundary.hidden = true;
     const canvasHost = mkEl('div', 'organism-canvas-host');
 
     // Floating System Profile Card (top-left glass overlay, collapsible)
@@ -597,7 +604,10 @@
     }, 'organism-nav-btn', 'Stop hiding the rest of the organism');
     focusBannerClearBtn.dataset.organismControl = 'focus-clear';
     focusBanner.append(focusBannerText, focusBannerClearBtn);
-    stageWrap.append(canvasHost, identityCard, insideBanner, diffBanner, focusBanner, navHud, emptyOverlay, legendBar);
+    const cutaway = mkEl('section', 'organism-cutaway');
+    cutaway.hidden = true;
+    cutaway.setAttribute('aria-label', 'Organ cutaway');
+    stageWrap.append(canvasHost, identityCard, insideBanner, diffBanner, focusBanner, navHud, emptyOverlay, legendBar, cutaway, callBoundary);
 
     const resizer = mkEl('div', 'mv-resizer organism-resizer');
     const inspector = mkEl('aside', 'organism-inspector');
@@ -606,7 +616,14 @@
     const inspectorTitleRow = mkEl('div', 'organism-inspector-title-row');
     const inspectorTitle = mkEl('h4', '', 'System Inspector');
     const inspectorHeadActions = mkEl('div', 'organism-inspector-head-actions');
+    const outlineBtn = mkButton('Outline', openOutline, 'arch-btn organism-btn-xs', 'Browse organs, systems and routes (O)');
+    outlineBtn.dataset.organismControl = 'outline';
+    outlineBtn.setAttribute('aria-keyshortcuts', 'O');
     const inspectorBackBtn = mkButton('← Overview', function () {
+        missingSelection = null;
+        stepSelected = false;
+        navigation.length = 0;
+        dismissCutaway();
         selection = null;
         if (sceneApi) sceneApi.setSelection(null);
         syncInspectorHeader();
@@ -617,7 +634,7 @@
         setNeighborFocus(null);
     }, 'arch-btn organism-btn-xs organism-iso-badge', 'Show all nodes again');
     inspectorClearIsoBtn.hidden = true;
-    inspectorHeadActions.append(inspectorClearIsoBtn, inspectorBackBtn);
+    inspectorHeadActions.append(inspectorClearIsoBtn, outlineBtn, inspectorBackBtn);
     inspectorTitleRow.append(inspectorTitle, inspectorHeadActions);
 
     const searchBar = mkEl('div', 'organism-search-bar');
@@ -633,12 +650,19 @@
     searchBar.append(searchInput, searchClearBtn);
 
     const inspectorBody = mkEl('div', 'organism-inspector-body');
-    inspectorHead.append(inspectorTitleRow, searchBar);
+    const navigationNote = mkEl('div', 'organism-navigation-note');
+    navigationNote.setAttribute('role', 'status');
+    navigationNote.hidden = true;
+    inspectorHead.append(inspectorTitleRow, searchBar, navigationNote);
     inspector.append(inspectorHead, inspectorBody);
 
     workspace.append(stageWrap, resizer, inspector);
 
-    // 5. Bottom OTLP Playback & Comparison Timeline Bar (preserved 100%)
+    const scenarioPane = mkEl('section', 'organism-scenario');
+    scenarioPane.hidden = true;
+    scenarioPane.setAttribute('aria-label', 'Causal scenario timeline');
+
+    // 5. Elapsed time is available for recordings and comparison.
     const timelineWrap = mkEl('section', 'organism-timeline');
     timelineWrap.setAttribute('aria-label', 'Execution playback and comparison timeline');
     timelineWrap.hidden = true;
@@ -646,13 +670,13 @@
     const tlControls = mkEl('div', 'organism-tl-controls');
     const resetPlayBtn = mkButton('⏮', function () {
         pausePlayback();
-        seekTo(0);
+        seekRecording(0);
     }, 'arch-btn organism-icon-btn', 'Reset playback to t = 0 ms');
     resetPlayBtn.setAttribute('aria-label', 'Reset playback to start');
 
     const prevEventBtn = mkButton('⏪', function () {
         pausePlayback();
-        seekTo(M.prevEventTime(currentEventTimestamps(), playbackMs));
+        seekRecording(M.prevEventTime(currentEventTimestamps(), playbackMs));
     }, 'arch-btn organism-icon-btn', 'Step to previous recorded event');
     prevEventBtn.setAttribute('aria-label', 'Step to previous event');
 
@@ -663,7 +687,7 @@
 
     const nextEventBtn = mkButton('⏭', function () {
         pausePlayback();
-        seekTo(M.nextEventTime(currentEventTimestamps(), playbackMs));
+        seekRecording(M.nextEventTime(currentEventTimestamps(), playbackMs));
     }, 'arch-btn organism-icon-btn', 'Step to next recorded event');
     nextEventBtn.setAttribute('aria-label', 'Step to next event');
 
@@ -708,7 +732,7 @@
 
     timelineWrap.append(tlControls, tlTracksWrap);
 
-    root.append(topBar, secondaryBar, metaBar, focusBar, workspace, timelineWrap);
+    root.append(topBar, secondaryBar, metaBar, focusBar, workspace, scenarioPane, timelineWrap);
 
     // ------------------------------------------------------------------ View state
 
@@ -723,6 +747,11 @@
     let identityCollapsed = false;
     /** @type {'inspect'|'mappings'} */ let inspectorMode = 'inspect';
     /** @type {any} */ let selection = null;
+    /** @type {any} */ let missingSelection = null;
+    /** @type {any} */ let focusReturn = null;
+    /** @type {any[]} */ const navigation = [];
+    // The page depth belongs to the current card and its keyboard return point.
+    let revealed = new Map();
 
     // Architecture & Interactive Workbench state
     let includeTestsAndDocs = false;
@@ -785,6 +814,15 @@
     let isFolderFiltered = false;
     /** @type {string|null} */ let activeFolderScope = null;
 
+    /** @type {any} */ let scenario = null;
+    /** @type {any} */ let scenarioRequest = null;
+    /** @type {any} */ let scenarioModel = null;
+    /** @type {any} */ let scenarioRecord = null;
+    let scenarioStep = null, scenarioPlay = null, scenarioTimer = 0;
+    let stepSelected = false;
+    /** @type {any} */ let pendingStep = null;
+    const collapsedCalls = new Set();
+
     // OTLP Playback state
     let playbackMs = 0;
     let playbackDurationMs = 0;
@@ -827,8 +865,32 @@
     }
     setInspectorCollapsed(inspectorCollapsed);
 
+    const alternatePlacements = new WeakMap();
+    function stateForSide(side) {
+        const st = payload?.organismState;
+        const placement = side === 'B' && st?.comparison?.placementB;
+        if (!placement) return st || null;
+        if (!alternatePlacements.has(st)) {
+            const anatomy = st.model.anatomy;
+            const organs = { ...anatomy.organs };
+            for (const group of placement.groups) for (const id of group.moduleIds) {
+                organs[id] = { ...organs[id], groupId: group.id };
+            }
+            const model = { ...st.model, boundaries: placement.boundaries,
+                anatomy: { ...anatomy, organs, organGroups: placement.groups } };
+            alternatePlacements.set(st, { ...st, model, layout: placement.layout });
+        }
+        return alternatePlacements.get(st);
+    }
+
+    function comparisonSide() {
+        const cmp = payload?.organismState?.comparison;
+        if (!cmp) return 'single';
+        return selection?.side || (scenarioRecord?.recordingId === cmp.recordingB.recordingId ? 'B' : 'A');
+    }
+
     function currentState() {
-        return (payload && payload.organismState) || null;
+        return stateForSide(comparisonSide());
     }
 
     /** @param {any} st */
@@ -921,14 +983,7 @@
             }
             syncShellModeUI();
         }
-        const solo = soloLayerId();
-        if (solo === 'security') {
-            if (selection && selection.kind !== 'securityBoundary' && selection.kind !== 'securityControl') {
-                selection = null;
-                if (sceneApi) sceneApi.setSelection(null);
-            }
-            if (inspectorCollapsed) setInspectorCollapsed(false);
-        }
+        if (soloLayerId() === 'security' && inspectorCollapsed) setInspectorCollapsed(false);
         if (sceneApi) {
             sceneApi.setAtlasLayer(currentLayerFilterArg(), { autoZoom: !opts || opts.autoZoom !== false });
         }
@@ -1174,6 +1229,7 @@
      * @param {{ showSoloShell?: boolean, openInspector?: boolean }=} opts
      */
     function enterDrillLevel(level, ids, opts) {
+        dismissCutaway();
         if (!visibleModel || !visibleIdx || level === 'system') {
             setShellMode('shell', { fitAfterExit: true });
             return;
@@ -1259,6 +1315,11 @@
      */
     function drillIntoHit(hit) {
         if (!hit || !visibleIdx) return;
+        if (hit.kind === 'organ') {
+            const group = findOrgan(hit.id);
+            if (group) openCutaway(group);
+            return;
+        }
         if (hit.kind === 'removedModule' || hit.kind === 'removedFile' || hit.kind === 'removedFunction') {
             selectAndInspect(hit, { focusCamera: false });
             return;
@@ -1289,6 +1350,11 @@
      * @param {{ moduleId?: string, fileId?: string, functionId?: string, showSoloShell?: boolean, fitAfterExit?: boolean, openInspector?: boolean }=} opts
      */
     function setShellMode(nextMode, opts) {
+        if (nextMode === 'inside' && selection && selection.kind === 'organ') {
+            openCutaway(selection.item);
+            return;
+        }
+        dismissCutaway();
         const prevMode = shellMode;
         if (nextMode === 'inside') {
             if (opts && opts.functionId) {
@@ -1347,10 +1413,14 @@
     /**
      * Select an item, focus the 3D camera onto it, clear active search, and open the Inspector.
      * @param {{ kind: string, id: string, item: any, side?: string|null }} hit
-     * @param {{ focusCamera?: boolean, stimulate?: boolean }=} opts
+     * @param {{ focusCamera?: boolean, stimulate?: boolean, fromScenario?: boolean }=} opts
      */
     function selectAndInspect(hit, opts) {
+        missingSelection = null;
+        stepSelected = Boolean(opts?.fromScenario);
+        revealed = new Map();
         selection = hit;
+        if (!opts?.fromScenario) syncScenarioFromMap(hit);
         moduleFileFilter = '';
         // The search stays: what it isolated remains on screen while one of its results is inspected.
         searchListOpen = false;
@@ -1358,9 +1428,9 @@
         if (inspectorCollapsed) setInspectorCollapsed(false);
 
         // Ensure a jumped-to module or external exchange isn't hidden by an active layer filter (DEC-022)
-        if (hit && hit.kind === 'module' && hit.id) {
+        if (!cutawayId && hit && hit.kind === 'module' && hit.id) {
             ensureModuleLayerVisible(hit.id);
-        } else if (hit && (hit.kind === 'file' || hit.kind === 'function') && hit.item && hit.item.moduleId) {
+        } else if (!cutawayId && hit && (hit.kind === 'file' || hit.kind === 'function') && hit.item && hit.item.moduleId) {
             ensureModuleLayerVisible(hit.item.moduleId);
         } else if (hit && hit.kind === 'externalExchange' && !isAllLayersEnabled() && !activeLayers.has('external')) {
             activeLayers.add('external');
@@ -1407,7 +1477,7 @@
             if (switchedInsideTarget && typeof sceneApi.setShellMode === 'function') {
                 sceneApi.setShellMode('inside', insideModuleId, showSoloShell, currentDrillTarget());
             }
-            if (!opts || opts.focusCamera !== false) {
+            if (!cutawayId && (!opts || opts.focusCamera !== false)) {
                 if (shellMode === 'inside' && switchedInsideTarget && typeof sceneApi.focusDrillTarget === 'function') {
                     sceneApi.focusDrillTarget();
                 } else if (hit.kind === 'shellInterface' && sceneApi.focusShellInterface) sceneApi.focusShellInterface(hit.id);
@@ -1511,8 +1581,38 @@
     function mountScene() {
         if (sceneApi) return;
         sceneApi = S.createScene(canvasHost, {
+            onSystemMarker: function (bundle) {
+                if (bundle.entries.length === 1) showSite(bundle.entries[0]);
+                else inspectMember(null, 'systemBundle', bundle);
+            },
+            onMessageMarker: function (marker) {
+                if (selection?.kind !== 'messageRoute') return;
+                if (typeof marker === 'string') {
+                    const site = selection.item.sender;
+                    openSource(site.filePath, site.line, undefined, currentSnapshotId());
+                } else {
+                    const row = inspectorBody.querySelector('[data-receiver="' + marker + '"]');
+                    if (row instanceof HTMLDetailsElement) {
+                        row.open = true;
+                        row.scrollIntoView({ block: 'nearest' });
+                        row.querySelector('button')?.focus({ preventScroll: true });
+                    }
+                }
+            },
             onSelect: function (hit) {
+                if (hit?.kind === 'span' && hit.item?.kind?.startsWith('message') && hit.item.offsetMs != null) {
+                    chooseRecordedOccurrence(hit.id, hit.side);
+                    return;
+                }
+                if (hit && hit.kind === 'organ') {
+                    selectOrgan(hit.id);
+                    return;
+                }
+                missingSelection = null;
+                stepSelected = false;
+                navigation.length = 0;
                 selection = hit;
+                syncScenarioFromMap(hit);
                 if (hit) searchListOpen = false;
                 if (inspectorMode === 'mappings' && hit) inspectorMode = 'inspect';
                 if (hit && inspectorCollapsed) setInspectorCollapsed(false);
@@ -1543,7 +1643,7 @@
             },
             onCameraChange: function (cam) {
                 const snapId = currentSnapshotId();
-                if (!snapId || !cam) return;
+                if (!snapId || !cam || focusReturn) return;
                 if (cameraDebounceTimer) window.clearTimeout(cameraDebounceTimer);
                 cameraDebounceTimer = window.setTimeout(function () {
                     cameraDebounceTimer = 0;
@@ -1580,12 +1680,22 @@
         const st = currentState();
         const rawModel = st && st.model;
         const rawLayout = st && st.layout;
+        const changedSnapshot = visibleModel && rawModel && visibleModel.snapshotId !== rawModel.snapshotId;
+        if (changedSnapshot) {
+            contentSearch = null;
+            if (searchQuery.trim().length >= 2) {
+                contentSearchPending = searchQuery.trim();
+                A.post('organismSearchContent', { query: contentSearchPending });
+            }
+        }
         const folderScope = (st && st.folderScope) || null;
         const filtered = M.filterModelByFolder(rawModel, rawLayout, folderScope);
         // Arranging is a layout of its own: do it once per model and mode, not on every state push.
         const arrangeKey = rawModel
-            ? [rawModel.snapshotId || '', rawModel.createdAt || '', (rawModel.modules || []).length, (rawModel.files || []).length,
-                (rawModel.moduleVessels || []).length, rawLayout ? (rawLayout.updatedAt || '') : '', filtered.folderPath || '', arrangeMode].join('|')
+            ? [rawModel.snapshotId, rawModel.sourceKind, rawModel.boundaries?.token, rawModel.createdAt,
+                rawModel.modules?.length, rawModel.files?.length, rawModel.functions?.length,
+                rawModel.moduleVessels?.length, rawModel.anatomy?.sites?.ports?.length,
+                rawLayout?.updatedAt, filtered.folderPath, arrangeMode].join('|')
             : '';
         if (!arrangeCache || arrangeCacheKey !== arrangeKey) {
             arrangeCache = M.arrangeLayout(filtered.model, filtered.layout, arrangeMode);
@@ -1632,11 +1742,7 @@
         const anatomy = visibleModel && visibleModel.anatomy;
         const modelKey = visibleModel
             ? [
-                visibleModel.snapshotId || '',
-                visibleModel.createdAt || '',
-                visibleModel.sourceKind || '',
-                activeFolderScope || '',
-                arrangeMode,
+                arrangeKey,
                 (visibleModel.modules || []).length,
                 (visibleModel.files || []).length,
                 (visibleModel.functions || []).length,
@@ -1648,6 +1754,29 @@
 
         if (modelKey !== renderedModelKey) {
             renderedModelKey = modelKey;
+            navigation.length = 0;
+            revealed.clear();
+            const previousCut = cutawayId || missingSelection?.cut;
+            dismissCutaway();
+            if (!['span', 'error', 'scenarioStep'].includes(selection?.kind)) {
+                const address = missingSelection?.address || M.selectionAddress(selection);
+                if (address) {
+                    const name = missingSelection?.name || selectionName();
+                    selection = M.resolveSelection(visibleModel, visibleIdx, address,
+                        address.kind === 'systemBundle' && visibleModel ? systemVisibility() : null);
+                    missingSelection = selection ? null : { address, name, cut: previousCut };
+                }
+            }
+            const group = previousCut && findOrgan(previousCut);
+            if (selection && group) openCutaway(group, true);
+            if (insideFunctionId && !visibleIdx.functionsById.has(insideFunctionId)) {
+                insideFunctionId = null;
+                drillLevel = 'file';
+            }
+            if (insideFileId && !visibleIdx.filesById.has(insideFileId)) {
+                insideFileId = insideFunctionId = null;
+                drillLevel = 'module';
+            }
             if (shellMode === 'inside' && (!insideModuleId || !visibleIdx || !visibleIdx.modulesById.has(insideModuleId))) {
                 shellMode = 'shell';
                 drillLevel = 'system';
@@ -1727,7 +1856,7 @@
             idSummary.hidden = !idSummary.textContent;
         } else {
             idArchetype.textContent = 'Code Organism';
-            idComplexity.textContent = (visibleModel.modules || []).length + ' organs · ' + (visibleModel.files || []).length + ' files';
+            idComplexity.textContent = (visibleModel.modules || []).length + ' modules · ' + (visibleModel.files || []).length + ' files';
             idComplexity.hidden = false;
             idComplexity.className = 'organism-complexity-badge is-mid';
             idSummary.textContent = 'Legacy snapshot loaded — refresh in Live Local Code mode for full anatomical profiling.';
@@ -2126,8 +2255,7 @@
         deleteRecBtn.hidden = !activeRecId;
         deleteRecBtn.disabled = busy;
 
-        // Compare With selector: strictly ONLY eligible recordings sharing identical snapshotId (REQ-006)!
-        const eligible = M.eligibleComparisonPairs(recordings, snapId, activeRecId);
+        const otherRecordings = recordings.filter(r => r.recordingId !== activeRecId);
         const cmpBId = st.comparison && st.comparison.recordingB ? st.comparison.recordingB.recordingId : '';
         cmpSelect.textContent = '';
         const cmpNone = /** @type {HTMLOptionElement} */ (document.createElement('option'));
@@ -2135,22 +2263,23 @@
         if (!activeRecId) {
             cmpNone.textContent = 'Select a trace first';
             cmpSelect.title = 'Choose an active recording first to compare two traces on this snapshot';
-        } else if (!eligible.length) {
-            cmpNone.textContent = 'No matching trace on snapshot';
-            cmpSelect.title = 'Two-trace comparison requires both recordings to reference the exact same source snapshot identity';
+        } else if (!otherRecordings.length) {
+            cmpNone.textContent = 'No second recording';
+            cmpSelect.title = 'Import another recording to compare';
         } else {
             cmpNone.textContent = 'Single trace (no compare)';
             cmpSelect.title = 'Compare with another recording on this exact source snapshot';
         }
         cmpSelect.append(cmpNone);
-        eligible.forEach(function (r) {
+        otherRecordings.forEach(function (r) {
             const opt = /** @type {HTMLOptionElement} */ (document.createElement('option'));
             opt.value = r.recordingId;
-            opt.textContent = r.name + ' (' + M.formatMs(r.durationMs) + ')';
+            opt.textContent = r.name + ' (' + M.formatMs(r.durationMs) + ')' +
+                (r.snapshotId !== st.activeRecording?.snapshotId ? ' [different source snapshot]' : '');
             if (r.recordingId === cmpBId) opt.selected = true;
             cmpSelect.append(opt);
         });
-        cmpSelect.disabled = busy || !activeRecId || !eligible.length;
+        cmpSelect.disabled = busy || !activeRecId || !otherRecordings.length;
 
         syncSecondaryBarVisibility();
 
@@ -2181,6 +2310,7 @@
         });
 
         // Status / error readout
+        statusPill.title = st.error || '';
         if (st.error) {
             statusPill.textContent = st.error;
             statusPill.className = 'organism-status is-error';
@@ -2225,6 +2355,19 @@
             legendBar.append(item);
         }
 
+        if (overlays.size && selection?.kind !== 'messageRoute' && visibleModel) {
+            for (const view of participation().views) {
+                const active = view.layers.filter(layer => overlays.has(layer));
+                if (!active.length) continue;
+                const btn = mkButton(active.map(layer => layerNames[layer]).join(' · '),
+                    () => inspectMember(null, 'systemView', view), 'arch-btn organism-btn-xs');
+                btn.dataset.mapSystem = view.id;
+                legendBar.append(btn);
+            }
+            addItem('', '···', 'Static support');
+            addItem('', '→', 'Possible route');
+            return;
+        }
         const stLegend = currentState();
         if (stLegend && stLegend.revisionDiff) {
             addItem('', '+', 'Added', dark ? M.DIFF_STATUS_META.added.colorDark : M.DIFF_STATUS_META.added.colorLight);
@@ -2268,6 +2411,601 @@
         addItem('is-port', '↘/↗', 'External I/O');
     }
 
+    // Both source and recorded scenarios use occurrence IDs; elapsed tracks are
+    // an additional view of a recording.
+    function exploreButton(start) {
+        const button = mkButton('Explore from source', () => {
+            const loc = start.source;
+            const fn = start.fnId ? visibleIdx.functionsById.get(start.fnId) : loc && start.precision !== 'file' &&
+                visibleModel.functions.find(f => f.filePath === loc.filePath && f.sourceLocation.line <= loc.line &&
+                    (f.sourceLocation.endLine || f.sourceLocation.line) >= loc.line);
+            const tokens = fn && visibleModel.anatomy?.sites?.scenario?.bodies?.[fn.id];
+            const site = loc && tokens?.find(token => token.source.line === loc.line);
+            openScenario(fn ? { ...start, fnId: fn.id, anchor: site && { expression: site.expression, kind: site.kind } } : start);
+        }, 'arch-btn');
+        button.dataset.exploreSource = '';
+        return button;
+    }
+
+    function startAt(entry) {
+        return { label: entry.label, entryId: entry.id, signature: M.entrySignature(entry),
+            source: entry.points[0]?.source };
+    }
+
+    function openScenario(start, example = null) {
+        const st = currentState();
+        scenarioRequest = { start, example, snapshot: visibleModel?.snapshotId };
+        if (st?.activeRecording || st?.comparison) A.post('organismSelectRecording', {});
+        else {
+            syncScenario(true);
+            if (selection?.kind === 'messageRoute') renderInspector();
+            else chooseScenarioRow(scenarioStep);
+        }
+    }
+
+    function resetScenario() {
+        pauseScenario();
+        scenario = null;
+        scenarioStep = pendingStep = null;
+        stepSelected = false;
+        scenarioModel = null;
+        scenarioRecord = null;
+        collapsedCalls.clear();
+        scenarioPane.replaceChildren();
+        scenarioPane.hidden = true;
+    }
+
+    function syncScenario(force = false) {
+        if (!visibleModel || !visibleIdx || currentState()?.loading || currentState()?.building) return;
+        const st = currentState();
+        const rec = st?.comparison ? (comparisonSide() === 'B' ? st.comparison.recordingB : st.comparison.recordingA) :
+            st?.activeRecording;
+        if (st?.comparison?.placementB && st.model.boundaries?.token !== visibleModel.boundaries?.token) {
+            syncSceneData();
+        }
+        if (!rec && !scenarioRequest) {
+            if (scenarioRecord && ['span', 'error', 'scenarioStep'].includes(selection?.kind)) {
+                selection = null;
+                sceneApi?.setSelection(null);
+            }
+            if (scenario) resetScenario();
+            return;
+        }
+        if (!force && scenarioModel === visibleModel && scenarioRecord === rec) return;
+        pauseScenario();
+        const before = scenario?.byId.get(scenarioStep) || pendingStep;
+        pendingStep = null;
+        const previousModel = scenarioModel;
+        const previousRecording = scenarioRecord?.recordingId;
+        scenarioModel = visibleModel;
+        scenarioRecord = rec;
+        collapsedCalls.clear();
+        if (rec) {
+            const side = st?.comparison ? (rec === st.comparison.recordingA ? 'A' : 'B') : 'single';
+            scenario = M.recordedScenario(st.model, rec, side);
+            const picked = ['span', 'error', 'scenarioStep'].includes(selection?.kind);
+            const sameRun = previousRecording === rec.recordingId;
+            const wanted = picked ? selection.id : sameRun && before?.id;
+            const available = (force || !previousRecording || sameRun) && scenario.byId.has(wanted);
+            scenarioStep = available ? wanted : scenario.initial;
+            if (picked) {
+                const row = available && scenario.byId.get(wanted);
+                missingSelection = row ? null : { name: 'recorded step · ' + wanted };
+                selection = row ? stepHit(row) : null;
+                sceneApi?.setSelection(selection);
+            }
+        } else {
+            const { start, example, snapshot } = scenarioRequest;
+            const isNewSnapshot = visibleModel.snapshotId !== snapshot || previousModel && previousModel !== visibleModel;
+            const seed = { ...start };
+            const index = participation();
+            if (start.entryId && !index.byId.has(start.entryId) && index.signatures.get(start.signature)?.length !== 1) {
+                seed.source = null;
+                seed.precision = 'none';
+            } else if (start.fnId && isNewSnapshot && !start.entryId) {
+                const fn = visibleIdx.functionsById.get(start.fnId);
+                const tokens = visibleModel.anatomy?.sites?.scenario?.bodies?.[start.fnId];
+                const matches = start.anchor && tokens?.filter(token =>
+                    token.expression === start.anchor.expression && token.kind === start.anchor.kind);
+                seed.source = matches?.length === 1 ? matches[0].source : fn?.sourceLocation;
+            } else if (isNewSnapshot && !start.entryId && !start.topic && !start.fnId) {
+                const file = visibleModel.files.find(f => f.filePath === start.source?.filePath);
+                seed.source = file?.sourceLocation;
+                seed.precision = file ? 'file' : seed.moduleId ? 'module' : 'none';
+            }
+            const plan = M.simulationPlan(visibleModel, visibleIdx, index, seed);
+            const fixture = visibleModel.snapshotId === snapshot && (scenarioRequest.fixture || example && plan?.defaults);
+            const simulation = plan && fixture && plan.run(fixture);
+            scenario = simulation && !simulation.errors.size ? simulation : M.sourceScenario(visibleModel, visibleIdx, index, seed);
+            scenario.plan = plan;
+            // Display ordinals can be reused for unrelated steps. Across revisions
+            // require the same source owner and a unique operation in that file.
+            const candidates = !force && !previousRecording && before && scenario.rows.filter(row =>
+                row.kind === before.kind && row.label === before.label && row.fnId === before.fnId &&
+                row.moduleId === before.moduleId && row.source?.filePath === before.source?.filePath);
+            const exact = candidates && candidates.find(row => row.id === before.id &&
+                row.source?.line === before.source?.line && row.entryId === before.entryId);
+            const matched = exact || (candidates?.length === 1 && (before.fnId || before.source?.filePath || before.moduleId) && candidates[0]);
+            scenarioStep = matched ? matched.id : scenario.initial;
+            if (candidates && !matched) {
+                const { id, kind, label, source, moduleId, fnId, entryId } = before;
+                pendingStep = { id, kind, label, moduleId, fnId, entryId,
+                    source: source && { filePath: source.filePath, line: source.line } };
+                if (stepSelected) missingSelection = { name: 'scenario step · ' + label };
+                scenarioStep = null;
+            }
+        }
+        renderScenario();
+    }
+
+    function pauseScenario() {
+        if (scenarioTimer) window.clearInterval(scenarioTimer);
+        scenarioTimer = 0;
+        if (scenarioPlay) scenarioPlay.textContent = 'Play';
+    }
+
+    function scenarioRows() {
+        return scenario?.rows.filter(row => !row.groups.some(id => collapsedCalls.has(id))) || [];
+    }
+
+    function scenarioNeighbor(delta) {
+        const rows = scenarioRows(), index = rows.findIndex(row => row.id === scenarioStep);
+        return rows[index + delta];
+    }
+
+    function editSimulation(plan) {
+        pauseScenario();
+        const active = scenario;
+        const saved = scenario.fixture || plan.defaults;
+        const choices = new Map(saved.choices);
+        const dialog = document.createElement('dialog');
+        dialog.className = 'organism-simulation';
+        dialog.setAttribute('aria-label', 'Simulate ' + plan.fn.name);
+        const panel = mkEl('div', 'organism-simulation-panel');
+        const outcomes = mkEl('div', 'organism-simulation-choices');
+        const summary = mkEl('span', 'arch-muted');
+        summary.setAttribute('role', 'status');
+        function field(title, name, text, rows) {
+            const label = document.createElement('label');
+            const area = document.createElement('textarea');
+            area.dataset.simulationField = name;
+            area.spellcheck = false;
+            area.rows = rows;
+            area.maxLength = 16384;
+            area.value = text;
+            label.append(mkEl('strong', '', title), area);
+            return { label, area };
+        }
+        const types = plan.inputs.map(arg => arg.name + ' · ' + arg.type).join(', ');
+        const input = field('Arguments' + (types ? ' · ' + types : ''), 'input', saved.input, 2);
+        const memory = field('Initial memory · named maps', 'memory', saved.memory, 1);
+        const opaque = document.createElement('input');
+        opaque.type = 'checkbox';
+        opaque.checked = saved.opaque;
+        opaque.dataset.simulationField = 'opaque';
+        const toggle = document.createElement('label');
+        toggle.className = 'organism-simulation-toggle';
+        const untyped = plan.unresolved.map(arg => arg.name).join(', ');
+        toggle.append(opaque, 'Opaque input' + (untyped ? ' for ' + untyped : '') + ' · do not propagate these fields');
+        const run = mkButton('Run simulation', () => {
+            const preview = refresh();
+            if (preview.errors.size || scenario !== active) return;
+            dialog.close();
+            scenarioRequest.fixture = preview.fixture;
+            scenarioRequest.snapshot = visibleModel.snapshotId;
+            scenarioRequest.example = null;
+            scenario = preview;
+            scenario.plan = plan;
+            collapsedCalls.clear();
+            scenarioStep = preview.initial;
+            renderScenario();
+            chooseScenarioRow(scenarioStep);
+        }, 'arch-btn organism-primary-btn');
+        run.dataset.simulationRun = '';
+        function refresh(editing = null) {
+            const fixture = { input: input.area.value, memory: memory.area.value, opaque: opaque.checked, choices };
+            const preview = plan.run(fixture);
+            input.area.setAttribute('aria-invalid', String(preview.errors.has('input')));
+            memory.area.setAttribute('aria-invalid', String(preview.errors.has('memory')));
+            // Keep the active text area and selection while updating dependent choices.
+            const keep = editing ? preview.controls.findIndex(item => item.id === editing.id) + 1 : 0;
+            while (outcomes.childElementCount > keep) outcomes.lastElementChild.remove();
+            if (keep) editing.area.setAttribute('aria-invalid', String(preview.errors.has(editing.id)));
+            for (const item of preview.controls.slice(keep)) {
+                const group = mkEl('div', 'organism-simulation-choice');
+                const title = document.createElement('label');
+                const select = document.createElement('select');
+                select.dataset.simulationChoice = item.label;
+                for (const mode of item.options) select.add(new Option(mode, mode, false, item.mode === mode));
+                title.append(mkEl('strong', '', item.label), select);
+                group.append(title, mkEl('span', 'arch-muted', M.siteKey(item.source)));
+                const response = field(item.hint || 'Result · JSON', 'response', item.raw, 1);
+                if (['Row', 'HTTP 200', 'HTTP 500', 'Success', 'Read value', 'Delivery order', 'Modeled result'].includes(item.mode)) {
+                    group.append(response.label);
+                    response.area.setAttribute('aria-invalid', String(preview.errors.has(item.id)));
+                }
+                const change = () => choices.set(item.id, { mode: select.value, raw: response.area.value });
+                select.addEventListener('change', () => {
+                    change();
+                    refresh();
+                    const next = outcomes.querySelectorAll('select')[preview.controls.indexOf(item)];
+                    next?.focus({ preventScroll: true });
+                });
+                response.area.addEventListener('input', () => {
+                    change();
+                    refresh({ id: item.id, area: response.area });
+                });
+                outcomes.append(group);
+            }
+            const last = preview.rows.at(-1);
+            summary.textContent = preview.errors.values().next().value ||
+                (preview.rows.length + ' steps · ' + (last?.outcome || last?.label));
+            summary.classList.toggle('organism-simulation-warning', !!preview.errors.size);
+            run.disabled = !!preview.errors.size;
+            return preview;
+        }
+        for (const element of [input.area, memory.area, opaque]) element.addEventListener('input', () => refresh());
+        const actions = mkEl('div', 'organism-action-row');
+        actions.append(mkButton('Cancel', () => dialog.close()), run);
+        panel.append(mkEl('h3', '', 'Simulate · ' + plan.fn.name),
+            mkEl('p', 'arch-muted', 'All entries are assumptions. JSON values stay in this view. No external operations run.'),
+            input.label);
+        if (plan.opaqueOnly || untyped) panel.append(toggle);
+        if (plan.memory.length) panel.append(memory.label, mkEl('span', 'arch-muted', plan.memory.join(', ')));
+        panel.append(mkEl('h4', '', 'Boundary and branch assumptions'), outcomes);
+        const footer = mkEl('div', 'organism-simulation-footer');
+        footer.append(summary, actions);
+        dialog.append(panel, footer);
+        dialog.addEventListener('close', () => dialog.remove(), { once: true });
+        scenarioPane.append(dialog);
+        refresh();
+        dialog.showModal();
+    }
+
+    function renderScenario() {
+        scenarioPane.replaceChildren();
+        scenarioPane.hidden = !scenario;
+        if (!scenario) return;
+        const header = mkEl('div', 'organism-scenario-header');
+        const title = mkEl('div', 'organism-scenario-title');
+        title.append(mkEl('strong', '', scenario.mode + ' · ' + scenario.label),
+            mkEl('span', 'arch-muted', scenario.revision));
+        const control = (name, id, action) => {
+            const button = mkButton(name, action, 'arch-btn');
+            button.dataset.scenarioControl = id;
+            return button;
+        };
+        const prev = control('Previous', 'previous', () => chooseScenarioRow(scenarioNeighbor(-1)?.id));
+        const next = control('Next', 'next', () => chooseScenarioRow(scenarioNeighbor(1)?.id));
+        scenarioPlay = control(scenarioTimer ? 'Pause' : 'Play', 'play', () => {
+            if (scenarioTimer) { pauseScenario(); return; }
+            pausePlayback();
+            if (!scenarioNeighbor(1)) chooseScenarioRow(scenarioRows()[0]?.id);
+            scenarioTimer = window.setInterval(() => {
+                const step = scenarioNeighbor(1);
+                if (!step) { pauseScenario(); return; }
+                chooseScenarioRow(step.id, true);
+            }, 700);
+            scenarioPlay.textContent = 'Pause';
+        });
+        header.append(title, prev, scenarioPlay, next);
+        if (scenario.plan) header.append(control(scenario.fixture ? 'Edit simulation' : 'Simulate', 'simulate',
+            () => editSimulation(scenario.plan)));
+        if (scenario.fixture) header.append(control('Explore from source', 'explore', () => openScenario(scenarioRequest.start)));
+        if (!scenarioRecord) header.append(control('Close', 'close', () => {
+            scenarioRequest = null;
+            resetScenario();
+            renderInspector();
+        }));
+        const hint = mkEl('div', 'organism-scenario-hint',
+            scenario.fixture ? 'Simulation only · supplied assumptions and derived values. No external effects.' :
+                'Rows follow display order. Branches show possible or observed causal links.');
+        const sheet = mkEl('div', 'organism-scenario-lanes');
+        const columns = new Map();
+        for (const row of scenarioRows()) {
+            if (!columns.has(row.lane)) {
+                const column = mkEl('div', 'organism-scenario-lane');
+                column.dataset.scenarioLane = row.lane;
+                column.append(mkEl('strong', '', scenario.lanes.get(row.lane)));
+                columns.set(row.lane, column);
+                sheet.append(column);
+            }
+            const title = scenarioRecord ? [recordedTime(row.offsetMs), row.kind, row.label,
+                row.span?.attemptNumber && 'Attempt ' + row.span.attemptNumber,
+                row.boundary, row.event && row.outcome].filter(Boolean).join(' · ') : row.kind + ' · ' + row.label;
+            const button = mkButton(title, () => chooseScenarioRow(row.id), 'arch-btn organism-scenario-row');
+            button.dataset.scenarioRow = row.id;
+            button.dataset.operation = row.kind;
+            button.setAttribute('aria-current', String(row.id === scenarioStep));
+            columns.get(row.lane).append(button);
+        }
+        const direction = mkEl('div', 'organism-step-direction');
+        direction.setAttribute('aria-live', 'polite');
+        scenarioPane.append(header, hint, direction, sheet);
+        updateScenarioControls();
+    }
+
+    function updateScenarioControls() {
+        const picker = scenarioPane.querySelector('[data-occurrences]');
+        if (picker instanceof HTMLSelectElement) {
+            picker.value = scenarioStep;
+            if (!picker.value) picker.remove();
+        }
+        const direction = scenarioPane.querySelector('.organism-step-direction');
+        const row = scenario?.byId.get(scenarioStep);
+        if (direction) {
+            const parents = row?.parents.map(id => scenario.byId.get(id)?.label).filter(Boolean) || [];
+            const origin = row?.from && row?.to ? row.from + ' → ' + row.to + ' · ' :
+                parents.length ? parents.join(' + ') + ' → ' : '';
+            direction.textContent = row ? 'Current · ' + origin + row.kind + ' · ' + row.label :
+                'No selected step · choose a row in this snapshot.';
+        }
+        for (const button of scenarioPane.querySelectorAll('[data-scenario-row]')) {
+            button.setAttribute('aria-current', String(button.getAttribute('data-scenario-row') === scenarioStep));
+        }
+        for (const [id, delta] of [['previous', -1], ['next', 1]]) {
+            const button = scenarioPane.querySelector('[data-scenario-control="' + id + '"]');
+            if (button instanceof HTMLButtonElement) button.disabled = !scenarioNeighbor(Number(delta));
+        }
+    }
+
+    function stepHit(row) {
+        if (row.span) return { kind: 'span', id: row.id, item: row.span, side: row.side };
+        if (row.gap) return { kind: 'scenarioStep', id: row.id, item: row };
+        const entry = row.entryId && participation().byId.get(row.entryId);
+        if (entry) return { kind: 'systemSite', id: entry.id, item: entry, organId: entry.points[0]?.home?.id };
+        const cut = cutawayId && findOrgan(cutawayId);
+        if (cut && row.source) {
+            const detail = M.atlasAnatomy(visibleModel, visibleIdx, cut);
+            const cell = detail.cells.find(c => c.fn?.id === row.fnId || c.roles.some(r =>
+                r.site.filePath === row.source.filePath && r.site.line === row.source.line));
+            if (cell) return { kind: 'atlasCell', id: cell.id, item: cell, organId: cut.id };
+        }
+        const item = visibleIdx.functionsById.get(row.fnId) ||
+            visibleModel.files.find(f => f.filePath === row.source?.filePath) || visibleIdx.modulesById.get(row.moduleId);
+        const kind = item === visibleIdx.functionsById.get(row.fnId) ? 'function' :
+            item === visibleIdx.modulesById.get(row.moduleId) ? 'module' : 'file';
+        return item ? { kind, id: item.id, item } : { kind: 'scenarioStep', id: row.id, item: row };
+    }
+
+    function chooseScenarioRow(id, playing = false) {
+        const row = scenario?.byId.get(id);
+        if (!row) return;
+        if (!playing) pauseScenario();
+        pendingStep = null;
+        scenarioStep = id;
+        updateScenarioControls();
+        if (row.span || row.gap) {
+            pausePlayback();
+            seekTo(row.offsetMs);
+        }
+        const hit = stepHit(row);
+        if (hit.kind === 'systemSite') overlays.add(hit.item.layer);
+        const moduleId = hit.item?.moduleId || hit.item?.points?.[0]?.moduleId ||
+            (row.span && M.spanTargetInfo(row.span).moduleId);
+        if (cutawayId && moduleId && organOfModule(moduleId, row.fnId)?.id !== cutawayId) dismissCutaway();
+        selectAndInspect(hit, { focusCamera: true, fromScenario: true });
+        const pinned = row.fnId && participation().homes.get(row.fnId);
+        if (pinned && !cutawayId) {
+            sceneApi?.focusModule(pinned.moduleIds[0]);
+        } else if (row.span && !cutawayId && row.span.resolution?.fileId && visibleIdx.filesById.has(row.span.resolution.fileId)) {
+            sceneApi?.focusFile(row.span.resolution.fileId);
+        } else if (moduleId && !cutawayId && (hit.kind === 'systemSite' || hit.kind === 'span')) sceneApi?.focusModule(moduleId);
+        inspectorBody.scrollTop = 0;
+        for (const button of scenarioPane.querySelectorAll('[data-scenario-row][aria-current="true"]')) {
+            button.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        }
+    }
+
+    function syncScenarioFromMap(hit) {
+        if (!scenario || !hit) return;
+        if (hit.kind === 'span' && currentState()?.comparison && scenarioRecord &&
+            scenarioRecord.recordingId !== currentState().comparison['recording' + hit.side]?.recordingId) {
+            syncScenario(true);
+        }
+        const choices = M.mapOccurrences(scenario.rows, hit);
+        scenarioPane.querySelector('[data-occurrences]')?.remove();
+        if (!choices.length) return;
+        const selected = choices.find(row => row.id === scenarioStep) || choices[0];
+        pauseScenario();
+        if (scenarioRecord) {
+            pausePlayback();
+            seekTo(selected.offsetMs);
+        }
+        for (const group of selected.groups) collapsedCalls.delete(group);
+        scenarioStep = selected.id;
+        renderScenario();
+        if (choices.length > 1) {
+            const picker = document.createElement('select');
+            picker.className = 'organism-select';
+            picker.dataset.occurrences = '';
+            picker.setAttribute('aria-label', 'Occurrences at this site');
+            for (const [i, row] of choices.entries()) {
+                const label = [String(i + 1) + ' of ' + choices.length, row.kind, row.label,
+                    scenario.lanes.get(row.lane), scenarioRecord && recordedTime(row.offsetMs)].filter(Boolean).join(' · ');
+                picker.add(new Option(label, row.id, false, row.id === scenarioStep));
+            }
+            picker.addEventListener('change', () => {
+                const row = scenario.byId.get(picker.value);
+                if (row.groups.some(group => collapsedCalls.has(group))) {
+                    for (const group of row.groups) collapsedCalls.delete(group);
+                    renderScenario();
+                }
+                chooseScenarioRow(row.id);
+            });
+            scenarioPane.querySelector('.organism-scenario-header').append(picker);
+        }
+        scenarioPane.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+
+    function recordedTime(ms) {
+        return Number.isFinite(ms) ? Number(ms.toFixed(6)) + ' ms' : 'Unknown time';
+    }
+
+    function chooseRecordedOccurrence(id, side) {
+        if (currentState()?.comparison && side && side !== selection?.side) {
+            selection = { kind: 'span', id, side };
+            syncScenario(true);
+        }
+        const row = scenario?.byId.get(id);
+        if (!row) return;
+        if (row.groups.some(group => collapsedCalls.delete(group))) renderScenario();
+        chooseScenarioRow(id);
+    }
+
+    function appendRecordedMetadata(card, entries) {
+        const meta = mkSection('Metadata', entries.length, false);
+        meta.details.dataset.recordedMetadata = '';
+        for (const item of entries) meta.body.append(factRow(item.label, item.value + (item.type ? ' · ' + item.type : '')));
+        card.append(meta.details);
+    }
+
+    function recordedFacts(card, row, pairedCrossing) {
+        if (row.gap) {
+            card.append(factRow('Unobserved interval', recordedTime(row.offsetMs) + ' → ' + recordedTime(row.gap.endOffsetMs)));
+            if (row.gap.parentSpanKey) card.append(factRow('Within span', row.gap.parentSpanKey));
+            return;
+        }
+        const span = row.span;
+        card.append(factRow('Elapsed', row.event ? recordedTime(row.offsetMs) :
+            recordedTime(row.offsetMs) + ' → ' + recordedTime(span.endOffsetMs)),
+            factRow('Span', span.spanKey), factRow('Span status', span.statusCode || 'Unknown'),
+            factRow('Source precision', row.precision === 'none' ? 'Observed · no unique source' : row.precision));
+        if (span.attemptNumber) card.append(factRow('Attempt', String(span.attemptNumber)));
+        if (span.retryOfSpanKey) card.append(factRow('Retry of', span.retryOfSpanKey));
+        if (span.parentSpanId) card.append(factRow('Parent', span.traceId + ':' + span.parentSpanId));
+        if (!row.event || pairedCrossing) return;
+        card.append(factRow('Operation', span.name), factRow('Message ID', row.event.messageId || 'Unavailable'));
+        for (const link of row.delivery) {
+            card.append(factRow('Delivery · ' + link.causalKind,
+                recordedTime(link.sendOffsetMs) + ' → ' + recordedTime(link.receiveOffsetMs)));
+        }
+        if (!row.before.length && !row.after.length) card.append(factRow('Payload', 'Unavailable · metadata only'));
+        appendRecordedMetadata(card, row.metadata);
+    }
+
+    function matchingSpanPair(cmp, spanKey, side) {
+        return cmp?.pairs.find(pair => pair['spanKey' + side] === spanKey);
+    }
+
+    function pairedCrossing(row, cmp) {
+        const pair = matchingSpanPair(cmp, row.span.spanKey, row.side);
+        const crossing = pair?.crossings?.find(match => match['eventId' + row.side] === row.id);
+        if (!crossing) return null;
+        const card = mkEl('section', 'organism-recording-pair');
+        card.dataset.pairedCrossing = '';
+        card.append(mkEl('h5', '', 'Paired crossing'));
+        for (const side of ['A', 'B']) {
+            const recording = cmp['recording' + side];
+            const span = recording.spans.find(item => item.spanKey === pair['spanKey' + side]);
+            const eventId = crossing['eventId' + side];
+            const event = span?.events.find((item, index) =>
+                (item.occurrenceId || span.spanKey + ':event:' + index) === eventId);
+            if (!event) continue;
+            const { fields, metadata } = M.capturedMessage(span, event);
+            const run = mkEl('div', 'organism-recording-side');
+            run.dataset.comparisonSide = side;
+            run.append(mkButton('Run ' + side + ' · ' + recording.name, () => chooseRecordedOccurrence(eventId, side), 'arch-btn'),
+                factRow('Elapsed', recordedTime(event.offsetMs)), factRow('Span status', span.statusCode),
+                factRow('Occurrence', eventId), factRow('Message ID', event.messageId || 'Unavailable'));
+            const sent = event.kind === 'messageSend';
+            const links = (recording.messageLinks || []).filter(link => (sent ? link.sendEventId : link.receiveEventId) === eventId);
+            run.append(factRow('Crossing', links.length ? 'Observed delivery · ' + links.map(link => link.causalKind).join(', ') :
+                sent ? 'Observed send · no confirmed receive' : 'Observed receipt · source send unresolved'));
+            if (!fields.length) run.append(factRow('Payload', 'Unavailable · metadata only'));
+            for (const { name, result } of crossing.fields) {
+                const claims = fields.filter(field => field.expression === name);
+                const field = mkSection(name, claims.length ? M.previewValue(claims[0]) : 'Unavailable', true);
+                field.details.dataset.payloadField = name;
+                field.details.dataset.capture = claims[0]?.status || 'unavailable';
+                for (const claim of claims) {
+                    field.body.append(factRow('Capture', claim.status), factRow('Type', claim.type));
+                    for (const reason of claim.evidence) field.body.append(factRow('Binding', reason));
+                }
+                if (!claims.length) field.body.append(factRow('Capture', 'Unavailable'), factRow('Binding', 'No binding evidence'));
+                field.body.append(factRow('Comparison', result === 'changed' ? 'Value changed' :
+                    result === 'unchanged' ? 'Same recorded value' : 'Insufficient evidence'));
+                field.details.dataset.payloadComparison = result;
+                run.append(field.details);
+            }
+            appendRecordedMetadata(run, metadata);
+            card.append(run);
+        }
+        return card;
+    }
+
+    function renderScenarioStep(row) {
+        const card = mkEl('section', 'organism-scenario-detail');
+        card.dataset.scenarioSelected = row.id;
+        card.append(mkEl('h4', '', row.kind + ' · ' + row.label), factRow('Evidence', row.origin));
+        const comparison = currentState()?.comparison;
+        const paired = comparison && row.event ? pairedCrossing(row, comparison) : null;
+        if (row.span || row.gap) recordedFacts(card, row, paired);
+        if (!row.gap) card.append(factRow('Participants', (row.from || 'Unknown origin') + (row.to ? ' → ' + row.to : '')),
+            factRow('Mechanism', row.mechanism || row.kind));
+        if (row.outcome) card.append(factRow('Outcome', row.outcome));
+        if (row.state) card.append(factRow('State', row.state));
+        if (row.frame) {
+            const memory = mkEl('div', 'organism-simulation-memory');
+            memory.dataset.simulationMemory = '';
+            memory.append(factRow('Memory after step', M.previewValue({ representation: JSON.stringify(row.frame) })));
+            const next = scenario.rows[scenario.rows.indexOf(row) + 1];
+            if (next?.state && next.before?.length) memory.append(factRow('Before next write',
+                next.before[0].expression + ' · ' + M.previewValue(next.before[0])));
+            card.append(memory);
+        }
+        if (row.source) card.append(factButton(M.fact('Open source', row.source, row.precision || 'line',
+            row.observed ? 'Observation' : 'Source code'), scenario.snapshot));
+        else if (!row.span && !row.gap) card.append(factRow('Source precision', row.precision || 'No unique source address'));
+        if (paired) card.append(paired);
+        else if (comparison && row.event) card.append(factRow('Crossing comparison', 'No unique event with the same direction and destination in the paired step'));
+        const stages = paired || row.gap || row.span && !row.event ? [] : [['Before', row.before], ['After', row.after]];
+        for (const [label, values] of stages) {
+            const detail = mkSection(label, values?.length || 'Unavailable', true);
+            for (const item of values || []) {
+                const field = mkSection(item.expression || item.type || 'Value', M.previewValue(item), !!row.event);
+                if (row.event) {
+                    field.details.dataset.payloadField = item.expression;
+                    field.details.dataset.capture = item.status;
+                    field.body.append(factRow('Capture', item.status));
+                    for (const reason of item.evidence) field.body.append(factRow('Binding', reason));
+                }
+                if (item.type) field.body.append(factRow('Type', item.type));
+                if (item.destination) field.body.append(factRow('Destination', item.destination));
+                field.body.append(factRow('Origin', item.origin));
+                if (item.note) field.body.append(factRow('Fields', item.note));
+                detail.body.append(field.details);
+            }
+            card.append(detail.details);
+        }
+        for (const [label, ids] of [['Causes', row.parents], ['Consequences', scenario.children.get(row.id) || []]]) {
+            const list = mkSection(label, ids.length || 'None linked', false);
+            list.details.dataset.scenarioDirection = label.toLowerCase();
+            for (const id of ids) {
+                const target = scenario.byId.get(id);
+                if (target) list.body.append(mkButton(target.kind + ' · ' + target.label, () => {
+                    for (const group of target.groups) collapsedCalls.delete(group);
+                    renderScenario();
+                    chooseScenarioRow(id);
+                }, 'arch-btn'));
+            }
+            card.append(list.details);
+        }
+        if (scenario.rows.some(step => step.groups.includes(row.id))) {
+            const collapsed = collapsedCalls.has(row.id);
+            const button = mkButton(collapsed ? 'Expand call' : 'Collapse call', () => {
+                if (collapsed) collapsedCalls.delete(row.id);
+                else collapsedCalls.add(row.id);
+                renderScenario();
+                renderInspector();
+                inspectorBody.querySelector('[data-collapse-call]')?.focus({ preventScroll: true });
+            }, 'arch-btn');
+            button.dataset.collapseCall = '';
+            card.append(button);
+        }
+        inspectorBody.append(card);
+    }
+
     // ------------------------------------------------------------------ Playback & Comparison Timeline
 
     function syncTimelineStructure() {
@@ -2278,6 +3016,8 @@
         if (!cmp && !rec) {
             pausePlayback();
             timelineWrap.hidden = true;
+            tlTracks.replaceChildren();
+            tlSummaryBadges.replaceChildren();
             evaluatedPlayback = null;
             evaluatedComparison = null;
             renderedTimelineKey = '';
@@ -2289,9 +3029,9 @@
         const nextDur = cmp
             ? Math.max(Number(cmp.totalDurationMs) || 0, Number(cmp.recordingA && cmp.recordingA.durationMs) || 0, Number(cmp.recordingB && cmp.recordingB.durationMs) || 0)
             : Math.max(0, Number(rec.durationMs) || 0);
-        const tlKey = cmp
+        const tlKey = (st.model?.boundaries?.token || '') + (cmp
             ? ('cmp|' + (cmp.snapshotId || '') + '|' + cmp.recordingA.recordingId + '|' + cmp.recordingB.recordingId + '|' + nextDur)
-            : ('rec|' + rec.recordingId + '|' + rec.importedAt + '|' + nextDur);
+            : ('rec|' + rec.recordingId + '|' + rec.importedAt + '|' + nextDur));
 
         if (tlKey !== renderedTimelineKey) {
             pausePlayback();
@@ -2350,6 +3090,7 @@
          */
         function populateSpanTrack(track, recording, laneKind, mappedOnly, unpairedKeys) {
             const spans = (recording && recording.spans) || [];
+            const boundaries = M.recordedBoundaries(stateForSide(laneKind).model, recording);
             spans.forEach(function (span) {
                 const target = M.spanTargetInfo(span);
                 if (mappedOnly && !target.mapped) return;
@@ -2367,36 +3108,35 @@
                 bar.type = 'button';
                 bar.className = classes.join(' ');
                 bar.dataset.spanKey = span.spanKey;
+                bar.dataset.recordingSide = laneKind;
                 bar.dataset.startMs = String(span.startOffsetMs || 0);
                 bar.dataset.endMs = String(span.endOffsetMs || 0);
                 placeBar(bar, span.startOffsetMs || 0, span.endOffsetMs || 0);
                 const prefix = span.isWaitingInterval ? '⏳ ' : (span.isRetryAttempt ? '↻#' + (span.attemptNumber || 2) + ' ' : '');
-                bar.textContent = prefix + (span.name || span.spanKey);
+                const boundary = boundaries.get(span.spanKey) || '';
+                bar.dataset.boundaryLabel = boundary;
+                if (span.parentSpanId) bar.dataset.parentSpan = span.parentSpanId;
+                bar.textContent = prefix + (span.name || span.spanKey) + ' · ' + boundary;
                 bar.title = (span.serviceName ? span.serviceName + ' · ' : '') + (span.name || '') +
                     ' [' + M.formatMs(span.startOffsetMs) + ' → ' + M.formatMs(span.endOffsetMs) + ', ' + M.formatMs(span.durationMs) + ']' +
                     (span.isWaitingInterval ? ' (wait: ' + (span.waitKind || 'recorded') + ')' : '') +
                     (span.isRetryAttempt ? ' (retry attempt #' + (span.attemptNumber || 2) + ')' : '') +
                     (span.statusCode === 'error' ? ' — ERROR: ' + (span.statusMessage || '') : '') +
-                    (!target.mapped ? ' — Observed (unmapped)' : '');
-                bar.addEventListener('click', function () {
-                    pausePlayback();
-                    seekTo(span.startOffsetMs || 0);
-                    selection = { kind: 'span', id: span.spanKey, side: laneKind, item: span };
-                    if (sceneApi) sceneApi.setSelection(selection);
-                    if (inspectorCollapsed) setInspectorCollapsed(false);
-                    inspectorMode = 'inspect';
-                    syncInspectorHeader();
-                    renderInspector();
-                });
+                    (!target.mapped ? ' — Observed (unmapped)' : '') + ' · ' + boundary;
+                bar.setAttribute('aria-label', bar.title);
+                bar.addEventListener('click', () => chooseRecordedOccurrence(span.spanKey, laneKind));
                 track.append(bar);
 
-                (span.events || []).forEach(function (ev) {
+                (span.events || []).forEach(function (ev, i) {
                     if (ev.kind !== 'messageSend' && ev.kind !== 'messageReceive') return;
-                    const tick = mkEl('span', 'organism-msg-tick ' + (ev.kind === 'messageSend' ? 'is-send' : 'is-recv'),
-                        ev.kind === 'messageSend' ? '↗' : '↘');
+                    const id = ev.occurrenceId || span.spanKey + ':event:' + i;
+                    const tick = mkButton(ev.kind === 'messageSend' ? '↗' : '↘', () => chooseRecordedOccurrence(id, laneKind),
+                        'organism-msg-tick ' + (ev.kind === 'messageSend' ? 'is-send' : 'is-recv'));
+                    tick.dataset.messageEvent = id;
                     tick.style.left = Math.max(0, Math.min(99.5, ((ev.offsetMs || 0) / spanDenom) * 100)) + '%';
                     tick.title = (ev.kind === 'messageSend' ? 'Message Send' : 'Message Receive') +
                         (ev.destination ? ' (' + ev.destination + ')' : '') + ' @ ' + M.formatMs(ev.offsetMs);
+                    tick.setAttribute('aria-label', tick.title);
                     track.append(tick);
                 });
             });
@@ -2446,21 +3186,31 @@
 
             const unmappedA = (cmp.recordingA.spans || []).filter(function (s) { return !M.spanTargetInfo(s).mapped; });
             const unmappedB = (cmp.recordingB.spans || []).filter(function (s) { return !M.spanTargetInfo(s).mapped; });
-            if (unmappedA.length || unmappedB.length) {
-                const unTrack = createLane('Observed (unmapped)', 'is-unmapped-lane');
-                populateSpanTrack(unTrack, cmp.recordingA, 'A', false);
-                populateSpanTrack(unTrack, cmp.recordingB, 'B', false);
+            if (unmappedA.length) {
+                populateSpanTrack(createLane('● Run A · unmapped', 'is-run-a'), cmp.recordingA, 'A', false, onlyAKeys);
+            }
+            if (unmappedB.length) {
+                populateSpanTrack(createLane('◆ Run B · unmapped', 'is-run-b'), cmp.recordingB, 'B', false, onlyBKeys);
             }
 
             tlSummaryBadges.append(mkEl('span', 'organism-tl-pill is-shared', (cmp.pairs || []).length + ' paired'));
             if ((cmp.onlyInA || []).length) {
-                tlSummaryBadges.append(mkEl('span', 'organism-tl-pill is-run-a', cmp.onlyInA.length + ' only A'));
+                tlSummaryBadges.append(mkEl('span', 'organism-tl-pill is-run-a', cmp.onlyInA.length + ' unpaired A'));
             }
             if ((cmp.onlyInB || []).length) {
-                tlSummaryBadges.append(mkEl('span', 'organism-tl-pill is-run-b', cmp.onlyInB.length + ' only B'));
+                tlSummaryBadges.append(mkEl('span', 'organism-tl-pill is-run-b', cmp.onlyInB.length + ' unpaired B'));
+            }
+            const unpairedCount = onlyAKeys.size + onlyBKeys.size;
+            if (unpairedCount) {
+                const button = mkButton(unpairedCount + ' unpaired', () => {
+                    pausePlayback();
+                    selectAndInspect({ kind: 'unpaired', id: 'unpaired', item: cmp }, { focusCamera: false });
+                }, 'organism-tl-pill', 'Inspect unpaired occurrences and their recorded outcomes');
+                button.dataset.unpairedOccurrences = '';
+                tlSummaryBadges.append(button);
             }
             if (divergences.length) {
-                const jumpDivBtn = mkButton('✦ ' + divergences.length + ' divergences', function () {
+                const jumpDivBtn = mkButton('✦ First divergence', function () {
                     const first = divergences[0];
                     if (!first) return;
                     pausePlayback();
@@ -2471,7 +3221,7 @@
                     inspectorMode = 'inspect';
                     syncInspectorHeader();
                     renderInspector();
-                }, 'organism-tl-pill is-divergence', 'Jump to first divergence point');
+                }, 'organism-tl-pill is-divergence', 'Jump to first supported divergence');
                 tlSummaryBadges.append(jumpDivBtn);
             }
         } else if (rec) {
@@ -2487,8 +3237,8 @@
             const gaps = rec.observationGaps || [];
             if (gaps.length) {
                 const gapTrack = createLane('Unobserved Gaps', 'is-gap-lane');
-                gaps.forEach(function (gap) {
-                    const gEl = mkEl('div', 'organism-gap-bar', gap.reason || 'Unobserved gap');
+                gaps.forEach(function (gap, i) {
+                    const gEl = mkButton('Observation gap', () => chooseScenarioRow(gap.id || 'gap-' + i), 'organism-gap-bar');
                     placeBar(gEl, gap.startOffsetMs || 0, gap.endOffsetMs || 0);
                     gEl.title = 'Unobserved gap: ' + M.formatMs(gap.startOffsetMs) + ' → ' + M.formatMs(gap.endOffsetMs) +
                         (gap.reason ? ' (' + gap.reason + ')' : '');
@@ -2503,6 +3253,7 @@
                     pausePlayback();
                     seekTo(firstErr.startOffsetMs || 0);
                     selection = { kind: 'span', id: firstErr.spanKey, side: 'single', item: firstErr };
+                    syncScenarioFromMap(selection);
                     if (sceneApi) sceneApi.setSelection(selection);
                     if (inspectorCollapsed) setInspectorCollapsed(false);
                     inspectorMode = 'inspect';
@@ -2546,17 +3297,26 @@
 
         const activeKeys = new Set();
         if (evaluatedComparison) {
-            evaluatedComparison.runA.activeSpans.forEach(function (s) { activeKeys.add(s.spanKey); });
-            evaluatedComparison.runB.activeSpans.forEach(function (s) { activeKeys.add(s.spanKey); });
+            evaluatedComparison.runA.activeSpans.forEach(function (s) { activeKeys.add('A:' + s.spanKey); });
+            evaluatedComparison.runB.activeSpans.forEach(function (s) { activeKeys.add('B:' + s.spanKey); });
         } else if (evaluatedPlayback) {
-            evaluatedPlayback.activeSpans.forEach(function (s) { activeKeys.add(s.spanKey); });
+            evaluatedPlayback.activeSpans.forEach(function (s) { activeKeys.add('single:' + s.spanKey); });
         }
+        const activeBoundaries = new Set();
         const bars = tlTracks.querySelectorAll('.organism-span-bar');
         for (let i = 0; i < bars.length; i++) {
             const bar = /** @type {HTMLElement} */ (bars[i]);
-            bar.classList.toggle('is-active', activeKeys.has(bar.dataset.spanKey || ''));
+            const active = activeKeys.has(bar.dataset.recordingSide + ':' + bar.dataset.spanKey);
+            bar.classList.toggle('is-active', active);
+            if (active && bar.dataset.parentSpan && bar.dataset.boundaryLabel) activeBoundaries.add(bar.dataset.boundaryLabel);
         }
 
+        if (!['span', 'error'].includes(selection?.kind) || isPlaying && cmp) {
+            const calls = Array.from(activeBoundaries);
+            const title = calls.slice(0, 2).join('  /  ') + (calls.length > 2 ? ' +' + (calls.length - 2) : '');
+            callBoundary.hidden = !title;
+            if (callBoundary.textContent !== title) callBoundary.textContent = title;
+        }
         if (sceneApi) {
             sceneApi.setPlaybackState(evaluatedPlayback, evaluatedComparison);
         }
@@ -2567,8 +3327,26 @@
         applyTimelineInstant(ms);
     }
 
+    // The elapsed controls and the occurrence sheet share the same inspector.
+    // Explicit row picks can distinguish simultaneous events at identical times.
+    function seekRecording(ms) {
+        seekTo(ms);
+        if (!scenarioRecord || currentState()?.comparison) return;
+        if (!isPlaying) pauseScenario();
+        const row = scenario.rows.findLast(r => r.offsetMs <= playbackMs &&
+            (r.event || (r.span || r.gap).endOffsetMs >= playbackMs));
+        if (!row || row.id === scenarioStep && selection?.id === row.id) return;
+        for (const group of row.groups) {
+            if (collapsedCalls.delete(group)) renderScenario();
+        }
+        scenarioStep = row.id;
+        updateScenarioControls();
+        selectAndInspect(stepHit(row), { focusCamera: false, fromScenario: true });
+    }
+
     function startPlayback() {
         if (isPlaying || (!evaluatedPlayback && !evaluatedComparison)) return;
+        pauseScenario();
         if (playbackMs >= playbackDurationMs - 0.5) playbackMs = 0;
         isPlaying = true;
         playPauseBtn.textContent = 'Pause';
@@ -2579,11 +3357,11 @@
             playLastTickMs = now;
             const next = playbackMs + dt * playbackSpeed;
             if (next >= playbackDurationMs) {
-                applyTimelineInstant(playbackDurationMs);
+                seekRecording(playbackDurationMs);
                 pausePlayback();
                 return;
             }
-            applyTimelineInstant(next);
+            seekRecording(next);
             playRafId = requestAnimationFrame(step);
         };
         playRafId = requestAnimationFrame(step);
@@ -2807,6 +3585,8 @@
      */
     function setContentSearch(rootPath, result) {
         if (normRoot(rootPath) !== normRoot(payload && payload.root)) return;
+        if (result?.snapshotId && result.snapshotId !== currentSnapshotId()) return;
+        if (result?.query && result.query.toLowerCase() !== searchQuery.trim().toLowerCase()) return;
         contentSearch = result
             ? {
                 query: String(result.query || ''),
@@ -2816,7 +3596,13 @@
             }
             : null;
         if (contentSearch && contentSearchPending.toLowerCase() === contentSearch.query.toLowerCase()) contentSearchPending = '';
-        if (searchQuery.trim()) recomputeSearch(true);
+        if (searchQuery.trim()) {
+            const focused = document.activeElement;
+            const inResults = inspectorBody.contains(focused);
+            const index = inResults && controlsIn(inspectorBody).indexOf(focused);
+            recomputeSearch(searchListOpen);
+            if (inResults) controlsIn(inspectorBody)[index]?.focus();
+        }
     }
 
     // ---- Signal: what an element reaches, one step after another
@@ -2912,6 +3698,8 @@
     }
 
     /** @param {{ autoZoom?: boolean }=} opts */
+    /** @type {any} */ let atlasFocus = null;
+
     function applyFocus(opts) {
         const layer = currentFocusLayer();
         /** @type {any} */ let focus = null;
@@ -2931,11 +3719,20 @@
         } else if (layer === 'pinned' && pinnedFocus) {
             focus = pinnedFocus.focus;
         } else if (layer === 'active') {
-            focus = M.focusFromEntries(visibleModel, visibleIdx, Array.from(activeEntries.values()));
+            focus = M.focusFromEntries(visibleModel, visibleIdx, Array.from(activeEntries.values()).filter(entryItem));
+            if (M.focusIsEmpty(focus)) focus = null;
         }
+        atlasFocus = focus;
+        if (layer === 'search' || layer === 'active') enterFocus();
         if (sceneApi) {
             sceneApi.setLit(lit);
             sceneApi.setFocus(focus, { autoZoom: Boolean(opts && opts.autoZoom) });
+        }
+        if (focusReturn && !searchQuery.trim() && !activeOnly) {
+            const saved = focusReturn;
+            focusReturn = null;
+            navigation.length = 0;
+            restoreView(saved, true);
         }
         syncFocusBanner();
     }
@@ -3019,7 +3816,10 @@
         } else if (layer === 'pinned' && pinnedFocus) {
             text = pinnedFocus.label;
         } else if (layer === 'active') {
-            text = 'Active only: ' + countLabel(activeEntries.size, 'element', 'elements');
+            const missing = Array.from(activeEntries.values()).filter(entry => !entryItem(entry)).length;
+            text = 'Active only: ' + countLabel(activeEntries.size, 'element', 'elements') +
+                (missing ? ' · ' + missing + ' unavailable in this scope' : '') +
+                (missing === activeEntries.size ? ' · showing full anatomy' : '');
         }
         focusBannerText.textContent = text;
     }
@@ -3096,18 +3896,21 @@
         return btn;
     }
 
-    /** The organ (group of modules of one component) a module belongs to. @param {string} moduleId */
-    function organOfModule(moduleId) {
+    /** @param {string} moduleId @param {string=} functionId */
+    function organOfModule(moduleId, functionId) {
         const anatomy = visibleModel && visibleModel.anatomy;
+        const pinned = functionId && anatomy?.organGroups?.find(g => g.functionIds?.includes(functionId));
+        if (pinned) return pinned;
         const organ = anatomy && anatomy.organs && anatomy.organs[moduleId];
         if (!organ || !organ.groupId) return null;
-        return (anatomy.organGroups || []).find(function (/** @type {any} */ g) { return g.id === organ.groupId; }) || null;
+        return findOrgan(organ.groupId);
     }
 
     /** @param {any} group */
     function pinOrgan(group) {
         const focus = M.emptyFocus();
         (group.moduleIds || []).forEach(function (/** @type {string} */ id) { M.addToFocus(focus, visibleIdx, 'module', id); });
+        for (const id of group.functionIds || []) M.addToFocus(focus, visibleIdx, 'function', id);
         pinFocus('Organ ' + group.name + ': ' + countLabel((group.moduleIds || []).length, 'module', 'modules'), focus);
     }
 
@@ -3141,10 +3944,10 @@
         }
         if (entry.kind === 'module') {
             const group = organOfModule(entry.id);
-            if (group && (group.moduleIds || []).length > 1) {
+            if (group) {
                 row.append(mkButton('Organ: ' + group.name, function () {
-                    pinOrgan(group);
-                }, 'arch-btn', 'Show only the ' + group.moduleIds.length + ' modules of this organ, whatever system each belongs to'));
+                    selectOrgan(group.id);
+                }, 'arch-btn', 'Inspect the home organ'));
             }
         }
         return row;
@@ -3189,7 +3992,7 @@
         const hero = mkEl('div', 'organism-hero-card');
         hero.style.borderLeftColor = ps.color;
         const head = mkEl('div', 'organism-sel-head');
-        const pill = mkEl('span', 'organism-kind-pill', 'Message bus');
+        const pill = mkEl('span', 'organism-kind-pill', 'Project bus · logical routes');
         pill.style.borderColor = ps.color;
         pill.style.color = ps.color;
         head.append(pill);
@@ -3199,12 +4002,17 @@
             'Publishers and subscribers share only a subject name, so no import shows these links. Each spoke joins a module that publishes or subscribes here.'));
         inspectorBody.append(hero);
 
+        const brokers = participation().exchange.brokers.get(bus.id) || [];
+        if (brokers.length) systemRows('External broker connections', brokers);
+        else inspectorBody.append(mkEl('p', 'arch-muted', 'External broker address unknown. This hub groups project routes.'));
         const subjects = bus.subjects || [];
+        whyHere(subjects.flatMap(topic => [...topic.publishers, ...topic.subscribers]
+            .flatMap(site => M.messageFacts(site, topic, visibleIdx))));
         const members = M.busMembers(bus).filter(function (/** @type {any} */ m) { return visibleIdx.modulesById.has(m.moduleId); });
         inspectorBody.append(kpiGrid([
             { label: 'Subjects', value: String(subjects.length), color: ps.color },
             { label: 'Modules', value: String(members.length), color: ps.color },
-            { label: 'Deliveries', value: M.formatCompactNumber((bus.deliveries || []).length), sub: 'publisher → subscriber', color: ps.color }
+            { label: 'Possible deliveries', value: M.formatCompactNumber((bus.deliveries || []).length), sub: 'publisher → subscriber', color: ps.color }
         ]));
 
         const actions = mkEl('div', 'organism-action-row');
@@ -3282,6 +4090,12 @@
 
         const publishers = subject.publishers || [];
         const subscribers = subject.subscribers || [];
+        const bus = (visibleModel.anatomy?.messageBuses || []).find(b => b.id === subject.busId);
+        if (bus) {
+            hero.append(exploreButton({ label: subject.subject, topic: subject.id, busId: bus.id, busName: bus.displayName }));
+            renderSubjectLinks(bus, subject, snapId);
+        }
+        if (bus) whyHere([...publishers, ...subscribers].flatMap(site => M.messageEvidence(bus, subject, site, visibleIdx)));
         const actions = mkEl('div', 'organism-action-row');
         actions.append(mkButton('Show only its code', function () {
             const focus = M.emptyFocus();
@@ -3332,8 +4146,1573 @@
             sec.body.append(list);
             return sec.details;
         }
+        renderMessageLinks((site, topic) => site.role !== 'subscribe' && topic.id === subject.id);
         inspectorBody.append(endpointSection('Publishers', publishers));
         inspectorBody.append(endpointSection('Subscribers', subscribers));
+    }
+
+    const overlays = new Set();
+    const layerNames = { transport: '→ Transport', control: '⇢ Control', foundation: '⊥ Foundation',
+        contracts: '◇ Contracts', state: '▣ State', exchange: '↗ External', protection: '⬡ Protection' };
+    const participation = () => M.systemIndex(visibleModel, visibleIdx);
+    function systemVisibility() {
+        if (isAllLayersEnabled() && !atlasFocus && !neighborFocus) return null;
+        const layers = M.evaluateLayerVisibility(visibleModel, currentLayerFilterArg());
+        return M.combineVisibility(M.evaluateFocusVisibility(visibleModel, layers, atlasFocus),
+            M.evaluateNeighborIsolation(visibleModel, neighborFocus)).moduleActive;
+    }
+
+    let continuations = [];
+    function projectSystems() {
+        if (!sceneApi) return;
+        const state = currentState();
+        renderLegend(!!state?.comparison, !!state?.activeRecording);
+        const focused = atlasFocus && ['active', 'search', 'pinned'].includes(currentFocusLayer());
+        const selected = selection?.kind === 'systemSite' ? selection.item : null;
+        const layers = new Set(overlays);
+        if (focused) { layers.add('transport'); layers.add('exchange'); }
+        const bundles = visibleModel && layers.size ? M.systemBundles(participation(), layers, selected,
+            systemVisibility(), overlays.has('protection') ? reachedChecks() : null) : [];
+        const beyond = b => focused && (b.hidden || (!b.from || !b.to) && ['transport', 'exchange'].includes(b.layer));
+        continuations = bundles.filter(beyond);
+        sceneApi.setSystems(selection?.kind === 'messageRoute' ? [] : bundles.filter(b => overlays.has(b.layer) || beyond(b)));
+    }
+
+    function fullAnatomy() {
+        clearNavigation();
+        overlays.clear();
+        dismissCutaway();
+        selection = null;
+        inspectorMode = 'inspect';
+        if (signal) stopSignal();
+        if (searchQuery) clearSearch();
+        if (pinnedFocus) clearPinnedFocus();
+        if (activeOnly) setActiveOnly(false);
+        if (neighborFocus) setNeighborFocus(null);
+        if (shellMode !== 'shell') setShellMode('shell');
+        setArrangeMode('organs');
+        setShowStaticImports(true);
+        setShowBackbone(true);
+        regionsVisible = true;
+        sceneApi?.setRegionsVisible(true);
+        sceneApi?.setSelection(null);
+        setAllLayersEnabled(true);
+        syncFocusBar();
+    }
+
+    function showSystem(view) {
+        for (const layer of view.layers) overlays.add(layer);
+        inspectMember(null, 'systemView', view);
+    }
+
+    function showSite(entry) {
+        overlays.add(entry.layer);
+        const home = selection?.kind === 'organ' ? selection.id : selection?.organId;
+        const parent = selection?.kind === 'systemSite' ? selection.item : null;
+        const item = entry.routes?.includes(parent) ? { ...entry, route: parent } : entry;
+        if (cutawayId) dismissCutaway();
+        inspectMember(home || null, 'systemSite', item);
+    }
+
+    function layerButton(layer) {
+        const on = overlays.has(layer);
+        const btn = mkButton(layerNames[layer], () => {
+            if (on) overlays.delete(layer);
+            else overlays.add(layer);
+            const item = selection?.kind === 'systemSite' && selection.item;
+            const crossing = item && (item.route || item.routes?.[0]);
+            if (layer === 'contracts' && on && crossing && overlays.has('transport')) showSite(crossing);
+            else renderInspector();
+            inspectorBody.querySelector('[data-overlay="' + layer + '"]')?.focus({ preventScroll: true });
+        }, 'arch-btn' + (on ? ' on' : ''));
+        btn.dataset.overlay = layer;
+        btn.setAttribute('aria-pressed', String(on));
+        return btn;
+    }
+
+    function systemLegend() {
+        const controls = mkEl('div', 'organism-system-legend');
+        controls.setAttribute('aria-label', 'System overlays on this layout');
+        const index = mkButton('System index', () => inspectMember(null, 'systemIndex', { id: 'systems' }), 'arch-btn');
+        index.dataset.systemIndex = '';
+        const all = mkButton('Full anatomy', fullAnatomy, 'arch-btn');
+        all.dataset.fullAnatomy = '';
+        controls.append(index, all);
+        for (const layer of Object.keys(layerNames)) controls.append(layerButton(layer));
+        inspectorBody.append(controls);
+    }
+
+    function systemList() {
+        const index = participation();
+        const section = mkSection('System index', index.views.length, true);
+        for (const view of index.views) {
+            const organs = view.groups.map(group => group.name).join(', ');
+            const row = hitRow(view.title, view.entries.length + ' links',
+                view.question + ' ' + (organs || 'No supported participants.'), '', () => showSystem(view));
+            row.dataset.systemView = view.id;
+            section.body.append(row);
+        }
+        inspectorBody.append(section.details);
+        const roles = mkSection('Module roles', Object.keys(M.SYSTEM_PALETTE).length, false);
+        for (const [id, role] of Object.entries(M.SYSTEM_PALETTE)) {
+            const modules = visibleModel.modules.filter(m => visibleModel.anatomy?.organs?.[m.id]?.system === id);
+            const item = mkSection(role.label, modules.length, false);
+            item.details.dataset.moduleRole = id;
+            for (const mod of modules) item.body.append(hitRow(mod.name, role.label, mod.modulePath, '',
+                () => inspectMember(null, 'module', mod)));
+            if (!modules.length) item.body.append(mkEl('p', 'arch-muted', 'No module with this primary role.'));
+            roles.body.append(item.details);
+        }
+        inspectorBody.append(roles.details);
+    }
+
+    function siteRow(entry, focus = null) {
+        const points = entry.points.slice(0, 2);
+        const joins = ['contracts', 'foundation'].includes(entry.layer) ? ' — ' : ' → ';
+        const description = entry.boundary ? entry.peer + ' · ' + points[0].home?.name + ' · ' + M.siteKey(points[0].source) :
+            entry.actions ? points[0].home?.name + ' · ' + points[0].source.filePath :
+            points.map(p => p.role + ' · ' + p.home?.name + ' · ' + p.source.line).join(joins);
+        const row = hitRow(entry.label, entry.mechanism,
+            (focus ? layerNames[entry.layer] + ' · ' + focus.role + ' · ' : '') +
+            (entry.trigger ? entry.trigger + ' · ' : '') + description + (entry.gap ? ' · ' + entry.gap : ''), '', () => showSite(entry));
+        row.dataset.systemSite = entry.layer;
+        row.dataset.siteId = entry.id;
+        row.dataset.mechanism = entry.mechanism;
+        return row;
+    }
+
+    function pagedRows(body, title, entries, makeRow) {
+        let next = 0;
+        function page(limit) {
+            const end = Math.min(entries.length, limit);
+            while (next < end) body.append(makeRow(entries[next++]));
+            if (next >= entries.length) return;
+            const btn = mkButton('Show more · ' + (entries.length - next) + ' remaining', () => {
+                const first = next;
+                btn.remove();
+                page(first + 60);
+                revealed.set(title, next);
+                body.children[first]?.focus();
+            });
+            btn.dataset.showMore = title;
+            body.append(btn);
+        }
+        page(revealed.get(title) || 60);
+    }
+
+    function systemRows(title, entries, open = true) {
+        const section = mkSection(title, entries.length, open);
+        pagedRows(section.body, title, entries, entry => siteRow(entry));
+        if (!entries.length) section.body.append(mkEl('p', 'arch-muted', 'No supported operations in this scope.'));
+        inspectorBody.append(section.details);
+    }
+
+    function renderSystem(view) {
+        const summary = mkEl('div', 'organism-hero-card organism-system-card');
+        summary.dataset.systemOverview = view.id;
+        summary.append(mkEl('h4', '', view.title), mkEl('p', 'organism-hero-summary', view.question),
+            factRow('Organ count', String(view.groups.length)));
+        if (view.id === 'transport' && !view.entries.length) {
+            summary.append(mkEl('p', 'organism-hit-sub', 'No recognized transport in this scope. The code may use unsupported mechanisms.'),
+                mkButton('Browse organs and source files', openOutline));
+        }
+        if (view.entries.length > 40) summary.append(mkEl('p', 'arch-muted',
+            'The map prioritizes the selected route and larger bundles. All operations are listed below.'));
+        for (const [role, points] of view.roles) summary.append(factRow(role, String(points.length)));
+        summary.append(factRow('External endpoints', view.external.map(e => e.peer).join(', ') || 'None resolved'),
+            factRow('Gaps', String(view.gaps.length) + ' known · static coverage is partial'));
+        if (view.id === 'protection') {
+            const reached = reachedChecks();
+            summary.append(mkEl('p', 'arch-muted', 'Checks require a recognized predicate and an explicit exit in the local body. Select a port for its coverage.'));
+            if (reached) summary.append(factRow('Reached in this recording', reached.size + ' of ' + view.entries.length +
+                ' sites · other checks are code context'));
+        }
+        if (view.id === 'structure') {
+            const spine = mkButton('Foundation Backbone', () => inspectMember(null, 'backbone', { id: 'backbone:spine' }), 'arch-btn');
+            spine.dataset.systemBackbone = '';
+            summary.append(spine);
+        }
+        inspectorBody.append(summary);
+        if (view.id === 'control') {
+            controlLegend();
+            renderOccurrences(currentState()?.activeRecording);
+        }
+        const section = mkSection('Participating organs', view.groups.length, true);
+        for (const group of view.groups) section.body.append(hitRow(group.name, 'Organ',
+            (group.paths || []).join(', '), '', () => selectOrgan(group.id)));
+        inspectorBody.append(section.details);
+        for (const layer of view.layers) systemRows(layerNames[layer], view.entries.filter(e => e.layer === layer));
+        if (view.gaps.length) systemRows('Unresolved ends', view.gaps, false);
+    }
+
+    function renderSubjectLinks(bus, topic, snapId) {
+        const branches = participation().rows.filter(e => e.layer === 'transport' && e.bus?.id === bus.id &&
+            (e.subject.id === topic.id || e.listener?.id === topic.id));
+        const note = (body, text) => body.append(mkEl('p', 'organism-hero-summary', text));
+        const section = mkSection('Routing evidence', branches.length, true);
+        section.details.dataset.routing = topic.subject;
+        note(section.body, 'Source candidates only. Observed receipt requires linked delivery evidence in a recording.');
+        for (const branch of branches) {
+            const { sender, subject, site, listener } = branch;
+            const block = mkEl('div', 'organism-hero-card organism-system-card');
+            if (sender) block.append(factButton(M.fact('Publisher · ' + (sender.code?.subjectExpression || subject.subject) +
+                ' → ' + subject.subject, sender), snapId));
+            if (listener) note(block, M.matchReason(subject, listener));
+            if (branch.gap) note(block, branch.gap);
+            if (site) {
+                block.append(factButton(M.fact('Registration · ' + (site.code?.subjectExpression || (listener || subject).subject), site), snapId));
+                note(block, M.deliveryRule(bus, site));
+                const fn = visibleIdx.functionsById.get(site.code?.handlerId);
+                if (fn) block.append(factButton(M.fact('Handler · ' + fn.name, fn.sourceLocation, 'function'), snapId));
+                else note(block, 'Handler unresolved · ' + (site.code?.callback || 'unknown'));
+            }
+            block.append(siteRow(branch));
+            section.body.append(block);
+        }
+        inspectorBody.append(section.details);
+    }
+
+    function controlLegend() {
+        const legend = mkEl('div', 'organism-flow-block');
+        legend.append(factRow('→ Direct call', 'A call site leads to a function. A return leads back to its caller.'),
+            factRow('⇢ Deferred work', 'Registration or enqueue enables later execution. Separate lanes imply no order.'),
+            factRow('↳ Causal parent', 'A recorded parent span identifies the parent of this occurrence.'));
+        inspectorBody.append(legend);
+    }
+
+    function followOperation(entry, title) {
+        const button = mkButton(title, () => {
+            const previous = selection?.kind === 'systemSite' ? selection.item :
+                selection?.kind === 'organPort' ? selection.item.target.item : null;
+            const back = [...previous?.back || [], previous?.id].filter(Boolean).slice(-24);
+            showSite({ ...entry, back });
+        });
+        button.dataset.followOperation = entry.label;
+        return button;
+    }
+
+    function renderOccurrences(recording, fn = null) {
+        if (!recording || recording.snapshotId !== currentSnapshotId()) return;
+        const spans = recording.spans.filter(s => !fn || s.resolution?.functionId === fn.id);
+        if (!spans.length) return;
+        const section = mkSection('Recorded occurrences · ' + recording.name, spans.length, true);
+        section.body.append(mkEl('p', 'arch-muted', 'Each span is a separate occurrence. Siblings have no implied order.'));
+        let cursor = 0;
+        function page() {
+            const limit = Math.min(spans.length, cursor + 40);
+            while (cursor < limit) {
+                const span = spans[cursor++];
+                const parent = span.parentSpanId ? span.traceId + ':' + span.parentSpanId : 'unknown';
+                const row = hitRow(span.name, span.isRetryAttempt ? 'Retry ' + (span.attemptNumber || '') :
+                    span.isWaitingInterval ? 'Wait' : 'Span', span.spanKey + ' · ↳ Parent ' + parent, '', () => {
+                        pausePlayback();
+                        seekTo(span.startOffsetMs);
+                        inspectMember(null, 'span', { ...span, id: span.spanKey });
+                    });
+                row.dataset.occurrence = span.spanKey;
+                row.classList.add('organism-flow-lane');
+                section.body.append(row);
+            }
+            if (cursor < spans.length) {
+                const button = mkButton('More occurrences', () => { button.remove(); page(); });
+                section.body.append(button);
+            }
+        }
+        page();
+        inspectorBody.append(section.details);
+    }
+
+    function renderControl(entry, snapId) {
+        const index = participation();
+        const section = mkSection('Control path', 'Source', true);
+        const body = section.body;
+        body.classList.add('organism-flow-block');
+        const handler = visibleIdx.functionsById.get(entry.handlerId);
+        const isCall = entry.mechanism === 'Dispatch';
+        if (entry.trigger) body.append(factRow('Trigger', entry.trigger));
+        if (handler) {
+            const kind = isCall ? 'Call' : entry.mechanism === 'Enqueue' ? 'Possible worker' : 'Possible invocation';
+            const link = index.paths.get(handler.id);
+            if (link) body.append(followOperation(link, kind + ' → ' + handler.name));
+            else body.append(factButton(M.fact(kind + ' · ' + handler.name, handler.sourceLocation), snapId));
+            if (isCall && entry.returns?.length) body.append(factRow('Returns to', entry.caller.name));
+        }
+        if (entry.fn) {
+            body.append(factButton(M.symbol(entry.fn), snapId));
+            upstream(body, entry.fn);
+            for (const item of entry.exchanges || []) if (item.boundary.direction === 'outbound') {
+                body.append(followOperation(item, 'Output → ' + item.label));
+            }
+            const group = organOfModule(entry.fn.moduleId, entry.fn.id);
+            const cell = group && M.atlasAnatomy(visibleModel, visibleIdx, group).cells
+                .find(c => c.functions.some(f => f.id === entry.fn.id));
+            if (cell) body.append(mkButton('Inside cell · ' + cell.name, () => inspectMember(group.id, 'atlasCell', cell)),
+                mkButton('Organ · ' + group.name, () => selectOrgan(group.id)));
+            for (const trigger of index.triggers.get(entry.fn.id) || []) body.append(siteRow(trigger));
+        }
+        const lanes = new Map();
+        let grid;
+        for (const action of entry.actions || []) {
+            const { source, kind, target, condition, basis, lane } = action;
+            const block = mkEl('div', 'organism-flow-block');
+            block.dataset.controlAction = kind;
+            if (lane && !lanes.has(lane)) {
+                if (!grid) {
+                    grid = mkEl('div', 'organism-flow-lanes');
+                    body.append(grid);
+                }
+                const column = mkEl('div', 'organism-flow-lane');
+                column.dataset.controlLane = lane;
+                column.append(mkEl('strong', '', 'Lane ' + lane));
+                grid.append(column);
+                lanes.set(lane, column);
+            }
+            if (!lane) grid = null;
+            (lanes.get(lane) || body).append(block);
+            if (condition) block.append(mkEl('span', 'arch-muted', condition));
+            const label = kind + ' · ' + action.label;
+            if (source) block.append(factButton(M.fact(label, source, 'line',
+                entry.mechanism === 'ProcessGraph' ? 'ProcessGraph' : 'Source code'), snapId));
+            else block.append(mkEl('strong', '', label + ' · external'));
+            for (const cite of action.evidence || []) block.append(factButton(M.fact('ProcessGraph · ' + kind, cite), snapId));
+            if (basis) block.append(mkEl('span', 'arch-muted', basis));
+            if (action.entry) {
+                const icon = action.entry.check ? '⬡ ' : '▣ ';
+                block.append(followOperation(action.entry, icon + action.entry.label + ' · ' + kind));
+            }
+            const fn = visibleIdx.functionsById.get(target);
+            if (fn) {
+                const verb = fn.id === entry.fn?.id ? '↻ Repeat' : kind === 'Call' ? '→ Enter' : '⇢ Execute';
+                const path = index.paths.get(fn.id);
+                if (path) block.append(followOperation(path, verb + ' · ' + fn.name));
+                else block.append(factButton(M.fact(verb + ' · ' + fn.name, fn.sourceLocation, 'function'), snapId));
+                if (kind === 'Call') {
+                    for (const loc of visibleModel.anatomy.sites.returns[fn.id] || []) {
+                        block.append(factButton(M.fact('↩ Return to ' + entry.fn.name, loc), snapId));
+                    }
+                }
+            } else if (kind === 'Enqueue' || kind === 'Send') {
+                const peers = index.bySite.get(M.siteKey(source)) || [];
+                const routes = peers.filter(p => p.entry.layer === 'transport');
+                for (const p of routes) block.append(siteRow(p.entry));
+                if (!routes.length) block.append(mkEl('span', 'arch-muted', 'Execution target unknown'));
+            } else if (kind === 'Task' || kind === 'Call') block.append(mkEl('span', 'arch-muted', 'Implementation unknown'));
+        }
+        if (body.childElementCount) inspectorBody.append(section.details);
+        if (entry.fn) renderOccurrences(currentState()?.activeRecording, entry.fn);
+    }
+
+    function renderStateResource(entry, snapId) {
+        const { resource } = entry;
+        const section = mkSection(resource.name, resource.kind === 'Memory' ? 'Process memory' : resource.kind, true);
+        const body = section.body;
+        body.classList.add('organism-flow-block');
+        if (resource.client) body.append(factRow('SQL client', resource.client));
+        const owner = resource.declaration;
+        if (owner) body.append(factButton(M.fact('Owner · ' + owner.home?.name + ' · ' + resource.name, owner.source), snapId));
+        else body.append(mkEl('p', 'arch-muted', entry.gap));
+        const index = participation();
+        for (const member of resource.entries) {
+            const { access } = member;
+            const op = member.points.find(p => p.role === access.role);
+            const fn = visibleIdx.functionsById.get(access.functionId);
+            const actor = op.home?.name + (fn ? ' · ' + fn.name : '');
+            const line = mkEl('div', 'organism-flow-block organism-flow-lane');
+            line.dataset.access = access.role;
+            const direction = access.role === 'Write' ? actor + ' → ' + resource.name : resource.name + ' → ' + actor;
+            line.append(mkEl('strong', '', direction));
+            for (const timer of index.triggers.get(access.functionId) || []) {
+                line.append(followOperation(timer, timer.mechanism + ' trigger · ' + timer.label));
+            }
+            const button = factButton(M.fact(access.role + ' · ' + op.label, access.source), snapId);
+            button.dataset.stateOperation = access.operation;
+            line.append(button);
+            for (const site of access.transaction || []) line.append(factButton(M.fact('Transaction · ' + site.role, site.source), snapId));
+            if (resource.kind === 'Database' && !access.transaction) line.append(mkEl('span', 'arch-muted', 'Transaction unknown'));
+            const path = index.paths.get(access.handler || access.functionId);
+            if (path) line.append(followOperation(path, 'Control → ' + path.label));
+            body.append(line);
+        }
+        inspectorBody.append(section.details);
+        if (resource.kind === 'Database') renderRowEvidence(resource, snapId);
+    }
+
+    function renderRowEvidence(resource, snapId) {
+        const section = mkSection('Row versions', 'Evidence', true);
+        const body = section.body;
+        body.classList.add('organism-flow-block');
+        body.append(mkEl('p', 'arch-muted',
+            'Shared table only. A read needs the same row and a unique committed version. SQL alone cannot confirm a commit.'));
+        inspectorBody.append(section.details);
+        function results(destination, operations) {
+            destination.replaceChildren();
+            for (const result of M.versionLinks(operations)) {
+                const { read, writer } = result;
+                const row = mkEl('div', 'organism-flow-block organism-flow-lane');
+                row.dataset.rowKey = read.key || 'unknown';
+                if (writer) row.dataset.causalWriter = writer.id;
+                row.append(mkEl('strong', '', (read.key || 'Unknown key') + ' · ' + result.candidates + ' writes'),
+                    mkEl('span', '', (writer ? 'Continuation · ' : 'No continuation · ') + result.reason));
+                for (const op of [writer, read].filter(Boolean)) {
+                    row.append(factButton(M.fact(op.role + ' · ' + op.id, op.access.source, 'line', op.origin), snapId));
+                }
+                destination.append(row);
+            }
+        }
+        const recording = currentState()?.activeRecording;
+        if (recording) {
+            const captured = M.observedAccesses(resource, recording, snapId);
+            body.append(factRow('Recorded run', recording.name));
+            for (const op of captured) body.append(factRow(op.id, op.role + ' · ' + (op.key || 'Key unknown') +
+                ' · ' + (op.version || 'Version unknown') + (op.failed ? ' · unconfirmed' : op.committed ? ' · committed' : '')));
+            if (!captured.length) body.append(mkEl('span', 'arch-muted', 'No operation with matching source and row evidence.'));
+            const output = mkEl('div', 'organism-flow-block');
+            results(output, captured);
+            body.append(output);
+            return;
+        }
+        const form = mkEl('div', 'organism-flow-block');
+        const output = mkEl('div', 'organism-flow-block');
+        output.setAttribute('aria-live', 'polite');
+        const fields = [];
+        const simulate = mkButton('Model row versions', () => {
+            simulate.remove();
+            form.append(mkEl('span', 'arch-muted', 'Simulation inputs · assume one database and a later read. Supply each committed or read version. Blank means unknown.'));
+            for (const [i, access] of resource.accesses.entries()) {
+                const id = access.operation + ' #' + (i + 1);
+                const label = document.createElement('label');
+                label.textContent = id + ' · ' + (access.key || 'Key unknown');
+                const input = document.createElement('input');
+                input.dataset.versionInput = access.operation;
+                input.placeholder = access.role === 'Read' ? 'Read version' : 'Committed version';
+                input.maxLength = 80;
+                input.autocomplete = 'off';
+                label.append(input);
+                form.append(label);
+                fields.push({ id, access, input });
+            }
+            function update() {
+                results(output, fields.map(({ id, access, input }) => ({
+                    id, access, role: access.role, key: access.key, namespace: 'Modeled database', table: resource.name,
+                    committed: !access.transaction?.some(s => s.role === 'ROLLBACK') && !!input.value.trim(),
+                    version: input.value.trim(), origin: 'Simulated · supplied versions'
+                })));
+            }
+            form.addEventListener('input', update);
+            form.append(output);
+            update();
+        });
+        body.append(simulate, form);
+    }
+
+    function reachedChecks() {
+        const recording = currentState()?.activeRecording;
+        return recording ? M.guardHits(participation(), recording, currentSnapshotId()) : null;
+    }
+
+    function checkEvidence(body, gate, snapId, observed) {
+        const { check } = gate;
+        const block = mkEl('div', 'organism-flow-block organism-flow-lane');
+        block.dataset.guardRule = check.rule;
+        const spans = observed?.get(gate.id) || [];
+        const origin = spans.length ? 'Reached · recorded' : observed ? 'Code context · no matching span' : 'Source code';
+        block.dataset.guardOrigin = spans.length ? 'recorded' : 'code';
+        block.append(mkEl('strong', '', origin + ' · ' + check.kind),
+            factButton(M.fact('Predicate · ' + check.condition, check.source), snapId),
+            mkEl('span', 'arch-muted', 'Category inferred from the predicate name. The rejection exits this body.'));
+        for (const span of spans) {
+            const row = mkButton('Recorded check · ' + span.spanKey, () => {
+                pausePlayback();
+                seekTo(span.startOffsetMs);
+                inspectMember(null, 'span', { ...span, id: span.spanKey });
+            });
+            row.dataset.guardSpan = span.spanKey;
+            block.append(row);
+        }
+        const refusal = factButton(M.fact('Reject → ' + check.rejection.role, check.rejection.source), snapId);
+        refusal.dataset.rejection = check.rule;
+        block.append(refusal);
+        if (gate.next) block.append(followOperation(gate.next, 'Accept → ' + gate.next.label));
+        else if (check.continuation) block.append(factButton(M.fact('Accept → ' +
+            check.continuation.role, check.continuation.source), snapId));
+        else block.append(mkEl('span', 'arch-muted', 'Further operations unknown.'));
+        body.append(block);
+    }
+
+    function portChecks(entry, snapId) {
+        const gates = entry.gates || [];
+        const section = mkSection('Protection at this port', gates.length, true);
+        const observed = reachedChecks();
+        section.body.dataset.portChecks = String(gates.length);
+        const scope = !visibleModel.anatomy.sites?.checks ? 'Check analysis unavailable in this snapshot.' :
+            entry.boundary.registration && !entry.boundary.participant && !entry.boundary.inline ?
+                'The local handler could not be resolved.' :
+                'Scope limited to recognized early exits in the straight-line prefix of the local body. Middleware and indirect checks are unknown.';
+        section.body.append(mkEl('p', 'arch-muted', (gates.length ? 'Source order. ' :
+            'No check located for this operation. ') + scope));
+        for (const [i, gate] of gates.entries()) {
+            section.body.append(followOperation(gate, (i + 1) + ' · ' + gate.mechanism + ' · ' + gate.check.rule));
+            checkEvidence(section.body, gate, snapId, observed);
+        }
+        inspectorBody.append(section.details);
+    }
+
+    function upstream(body, fn) {
+        const { callers, inputs } = participation().exchange;
+        for (const port of inputs.get(fn.id) || []) body.append(followOperation(port, 'Entry → ' + port.label));
+        for (const caller of callers.get(fn.id) || []) body.append(followOperation(caller, 'Possible caller · ' + caller.label));
+    }
+
+    function renderExchange(entry, snapId) {
+        const { peer, boundary, points } = entry;
+        const { direction, format, request, replies, participant, initiator, hub, signature } = boundary;
+        const head = points[0], inbound = direction === 'inbound';
+        const local = head.home?.name || 'Local endpoint';
+        const card = mkEl('div', 'organism-hero-card organism-flow-block organism-system-card');
+        card.dataset.exchangeDirection = direction;
+        card.append(mkEl('strong', '', inbound ? peer + ' → ' + local : local + ' → ' + peer),
+            factRow(request ? 'Returned data' : 'Format', format));
+        if (boundary.requestKind || request) card.append(factRow('Initiated by', initiator || 'Unknown'));
+        if (boundary.input) card.append(factRow('Declared input', boundary.input));
+        if (boundary.declaration) {
+            const type = boundary.declaration;
+            const link = factButton(M.fact('Local declaration · ' + type.name, type.source), snapId);
+            link.dataset.exchangeType = type.name;
+            card.append(link);
+            for (const member of type.members) card.append(factButton(M.fact(member.role, member.source), snapId));
+        }
+        if (signature) card.append(factButton(M.fact(signature.pattern + ' · ' + signature.request + ' → ' +
+            signature.response, signature.source), snapId));
+        if (boundary.contract) card.append(factButton(M.fact('Contract · ' + format, boundary.contract), snapId));
+        if (boundary.responseOperation) card.append(factRow('Response operation', boundary.responseOperation));
+        if (boundary.opaque) card.append(mkEl('p', 'arch-muted',
+            'Route ends at ' + peer + '. The implementation is opaque. A response here describes the local contract.'));
+        if (request) card.append(followOperation(request, 'Request → ' + request.label));
+        for (const reply of replies) card.append(followOperation(reply, 'Response → ' + reply.boundary.format));
+        if (boundary.requestKind && !replies.length) card.append(factRow('Response', 'Return operation unknown'));
+        if (hub) {
+            card.append(mkEl('p', 'arch-muted', 'The project bus groups possible routes by subject. The external broker carries messages. A connection identifies a client endpoint. Delivery is unknown.'));
+            const button = mkButton('Project bus · ' + hub.displayName, () => inspectMember(null, 'messageBus', hub));
+            button.dataset.projectBus = hub.id;
+            card.append(button);
+            for (const connection of boundary.connections || []) {
+                card.append(followOperation(connection, 'Connection in project · ' + connection.peer));
+            }
+        }
+        if (inbound && !request) {
+            const handler = points.find(p => p.role === 'Handler');
+            card.append(factRow('First local receiver', handler ? handler.home?.name + ' · ' + handler.label :
+                local + ' · handler unknown'));
+        }
+        if (participant) {
+            const path = participation().paths.get(participant.id);
+            if (path) card.append(followOperation(path, (inbound && !request ? 'Explore from source → ' : 'Upstream · ') + participant.name));
+            else card.append(factButton(M.symbol(participant), snapId));
+            if (!inbound || request) upstream(card, participant);
+        } else if (inbound && !request) {
+            if (boundary.path) card.append(followOperation(boundary.path, 'Explore from source → ' + boundary.operation));
+            card.append(factButton(M.fact('First known site', head.source), snapId));
+        }
+        inspectorBody.append(card);
+        portChecks(entry, snapId);
+    }
+
+    function renderSite(entry, snapId) {
+        const { layer, label, points, mechanism, send, receive, bus, subject, sender, site } = entry;
+        const structural = layer === 'foundation' || layer === 'contracts';
+        const card = mkEl('div', 'organism-hero-card organism-system-card');
+        const previous = participation().byId.get(entry.back?.at(-1));
+        if (previous) inspectorBody.append(mkButton('← Back to ' + previous.label, () =>
+            showSite({ ...previous, back: entry.back.slice(0, -1) }), 'arch-btn organism-path-back'));
+        card.dataset.selectedSite = layer;
+        card.dataset.mechanism = mechanism;
+        card.append(mkEl('span', 'organism-kind-pill', layerNames[layer] + ' · ' + mechanism),
+            mkEl('h4', '', label));
+        const note = text => card.append(mkEl('p', 'organism-hero-summary', text));
+        note(structural ? 'Static dependency · potential impact of an edit' : 'Explore from source · possible operation');
+        if (!structural) card.append(exploreButton(startAt(entry)));
+        if (entry.reason) note(entry.reason);
+        if (!overlays.has(layer)) note('Overlay hidden · select ' + layerNames[layer] + ' to restore this site.');
+        if (entry.gap) note(entry.gap);
+        if (entry.decl && !points.some(p => p.role === 'Produces')) note('Producer unknown.');
+        if (entry.decl && !points.some(p => p.role === 'Consumes')) note('Consumer unknown.');
+        if (send?.inputType) note('Declared input · ' + send.inputType);
+        if (layer === 'transport' && !send && !receive && !bus && !entry.caller) note('No remote peer resolved at this site.');
+        if (entry.peer && !entry.boundary) note('External or unresolved peer · ' + entry.peer);
+        if (send || receive) {
+            if (mechanism === 'IPC') note('Process boundary · pipe, socket or process channel. Peer process identity unknown.');
+            if (mechanism === 'Queue') note('Queue boundary · producer → destination → eligible consumer. Routing rule unknown.');
+            if (mechanism === 'Bridge') note('Runtime boundary · sender → named handler');
+            if (mechanism === 'gRPC') note(receive?.pattern || send?.pattern || 'RPC pattern unknown');
+            card.append(factRow('Request', send?.request || receive?.request || 'Wire format unknown'),
+                factRow('Response', receive?.response || (entry.reply?.length ? 'Response operations below' : 'Return path and format unknown')));
+            if (send && receive) note('Candidate match by ' + mechanism + ' operation and destination.');
+            if (receive?.handler && !points.some(p => p.role === 'Handler')) note('Unresolved handler · ' + receive.handler);
+            if (receive && !receive.handler && !receive.inlineHandler && receive.direction !== 'interface') {
+                note('Receiving operation found. Handler implementation unknown.');
+            }
+        }
+        if (bus) {
+            if (sender) note((sender.code?.subjectExpression || 'Topic') + ' → ' + subject.subject);
+            if (entry.listener) note(M.matchReason(subject, entry.listener));
+            if (sender) note('Wire expression · ' + (sender.code?.payload || 'unknown') +
+                (sender.role === 'request' ? ' · reply path unknown' : ' · one-way publication'));
+            if (site) {
+                note(M.deliveryRule(bus, site));
+                if (!points.some(p => p.role === 'Handler')) note('Handler unresolved · ' + (site.code?.callback || 'unknown'));
+            }
+            note('Receipt unknown. A topic match cannot identify a delivered message.');
+            const topic = mkButton('Topic · ' + subject.subject, () => inspectMember(null, 'messageSubject',
+                { ...subject, busId: bus.id, busName: bus.displayName }), 'arch-btn');
+            topic.dataset.systemTopic = subject.subject;
+            card.append(topic);
+            if (sender) card.append(mkButton('Follow a message', () => openMessageRoute(bus, subject, sender), 'arch-btn'));
+            if (sender?.code?.projection) {
+                const input = sender.code.projection;
+                note('Input · ' + input.type + ' → ' + sender.code.payload + ' · UTF-8 bytes of ' + input.sentField);
+                card.append(factButton(M.fact(input.type, input.declaration), snapId));
+                for (const field of input.fields) card.append(factButton(M.fact(field.name +
+                    (field.name === input.sentField ? ' · used' : ' · omitted'), field.source), snapId));
+            }
+        }
+        inspectorBody.append(card);
+        if (entry.boundary) renderExchange(entry, snapId);
+        if (entry.check) {
+            checkEvidence(inspectorBody, entry, snapId, reachedChecks());
+            if (entry.protects.length) systemRows('Protected operations', entry.protects);
+            else inspectorBody.append(factButton(M.fact('Local body · ' + entry.label, entry.check.entry), snapId));
+        }
+        if (layer === 'transport' && entry.exchanges?.length) {
+            systemRows('External ports', entry.exchanges);
+            for (const port of entry.exchanges) if (port.boundary.direction === 'inbound') portChecks(port, snapId);
+        }
+        if (layer === 'control') renderControl(entry, snapId);
+        if (entry.resource) renderStateResource(entry, snapId);
+        if (entry.actions || entry.resource) {
+            whyHere(points.map(p => M.fact(p.role + ' · ' + p.label, p.source)));
+            return;
+        }
+        for (const linked of new Set([entry.contract, entry.route, ...entry.routes || [], ...entry.joints || []].filter(Boolean))) {
+            inspectorBody.append(siteRow(linked));
+        }
+        if (entry.caller) inspectorBody.append(factButton(M.symbol(entry.caller), snapId));
+        const endpoints = mkSection(structural ? 'Definition and uses' : 'Operations and ports', points.length, true);
+        const facts = [];
+        const seenPeers = new Set([entry.contract, entry.route, ...entry.routes || [], ...entry.joints || []]);
+        for (const p of points) {
+            const citation = M.fact(p.role + ' · ' + p.home?.name + ' · ' + p.label, p.source);
+            facts.push(citation);
+            const action = factButton(citation, snapId);
+            action.dataset.systemPoint = p.role;
+            endpoints.body.append(action);
+            const peers = participation().bySite.get(M.siteKey(p.source)) || [];
+            for (const peer of peers) if (peer.entry.layer !== layer && !seenPeers.has(peer.entry)) {
+                seenPeers.add(peer.entry);
+                endpoints.body.append(siteRow(peer.entry, peer.point));
+            }
+        }
+        inspectorBody.append(endpoints.details);
+        for (const m of entry.decl?.members || []) {
+            const field = M.fact(m.role, m.source);
+            facts.push(field);
+            inspectorBody.append(factButton(field, snapId));
+        }
+        for (const loc of entry.returns || []) inspectorBody.append(factButton(M.fact('Return', loc), snapId));
+        for (const reply of entry.reply || []) {
+            const response = M.fact('Response · ' + reply.operation, reply.source);
+            const action = factButton(response, snapId);
+            action.dataset.systemPoint = 'Response';
+            facts.push(response);
+            inspectorBody.append(action);
+        }
+        whyHere(facts);
+    }
+
+    function cellSystems(cell) {
+        const index = participation();
+        const layers = new Set();
+        for (const role of cell.roles) {
+            for (const { entry } of index.bySite.get(M.siteKey(role.site)) || []) layers.add(entry.layer);
+        }
+        return Array.from(layers);
+    }
+
+    function systemParticipation(detail, cell = null) {
+        const index = participation();
+        const keys = new Set();
+        const members = cell ? [cell] : detail.cells;
+        for (const unit of members) {
+            for (const role of unit.roles) keys.add(M.siteKey(role.site));
+        }
+        const entries = new Map();
+        for (const key of keys) for (const { entry } of index.bySite.get(key) || []) {
+            entries.set(entry.id, entry);
+        }
+        if (entries.size) systemRows('Participating operations', Array.from(entries.values()), !!overlays.size);
+        if (!cell) return;
+        for (const local of index.locals) {
+            if (!local.points.some(p => keys.has(M.siteKey(p.source)))) continue;
+            const section = mkSection('Local type · ' + local.decl.name, local.decl.kind, true);
+            for (const p of local.points) section.body.append(factButton(M.fact(p.role, p.source), currentSnapshotId()));
+            for (const field of local.decl.members) section.body.append(factButton(M.fact(field.role, field.source), currentSnapshotId()));
+            inspectorBody.append(section.details);
+        }
+    }
+
+    // A route owns one publisher selection. Both overlays refer back to that exact endpoint.
+    function openMessageRoute(bus, subject, sender, endpoint = sender) {
+        const item = M.messageRoute(bus, subject, sender, visibleIdx);
+        const home = organOfModule(endpoint.moduleId, endpoint.code?.handlerId || endpoint.functionId);
+        dismissCutaway();
+        if (shellMode !== 'shell') setShellMode('shell', { fitAfterExit: false });
+        const hit = {
+            kind: 'messageRoute', id: item.id, item, organId: home && home.id,
+            transport: true, contracts: !!(sender.code && sender.code.projection), sample: null
+        };
+        selectAndInspect(hit, { focusCamera: false });
+        inspectorBody.scrollTop = 0;
+    }
+
+    function renderMessageLinks(accept) {
+        const buses = visibleModel && visibleModel.anatomy && visibleModel.anatomy.messageBuses || [];
+        const links = [];
+        for (const bus of buses) {
+            // Enter the same route from either side. A registration alone still has a subject
+            // inspector when no sender can be identified in this snapshot.
+            const listeners = new Map(), incoming = new Map();
+            for (const topic of bus.subjects) {
+                for (const site of topic.subscribers) {
+                    if (accept(site, topic)) listeners.set(site.fileId + ':' + site.line, { topic, site });
+                }
+            }
+            if (listeners.size) {
+                for (const d of bus.deliveries || []) {
+                    const listener = listeners.get(d.targetFileId + ':' + d.targetLine);
+                    if (!listener) continue;
+                    listener.matched = true;
+                    incoming.set(d.subjectId + '|' + d.sourceFileId + ':' + d.sourceLine, listener.site);
+                }
+            }
+            for (const subject of bus.subjects) {
+                for (const sender of subject.publishers) {
+                    const receiver = incoming.get(subject.id + '|' + sender.fileId + ':' + sender.line);
+                    if (!accept(sender, subject) && !receiver) continue;
+                    const origin = visibleIdx.functionsById.get(sender.functionId);
+                    const name = origin ? origin.name : sender.role;
+                    const row = hitRow(receiver ? subject.subject + ' ⇢ ' + (receiver.code?.callback || 'Subscriber')
+                        : name + ' → ' + subject.subject, bus.displayName,
+                        receiver ? 'Possible delivery · registration line ' + receiver.line :
+                            (sender.code?.payload || sender.filePath) + ' · line ' + sender.line, '',
+                        () => openMessageRoute(bus, subject, sender, receiver));
+                    row.dataset.routeSubject = subject.subject;
+                    links.push(row);
+                }
+            }
+            for (const listener of listeners.values()) {
+                if (listener.matched) continue;
+                const { site, topic } = listener;
+                const item = Object.assign({ busId: bus.id, busName: bus.displayName }, topic);
+                links.push(hitRow(topic.subject, 'Registration', 'No known publisher · line ' + site.line, '',
+                    () => inspectMember(organOfModule(site.moduleId, site.code?.handlerId || site.functionId)?.id, 'messageSubject', item)));
+            }
+        }
+        if (!links.length) return;
+        const section = mkSection('Follow a message', links.length, true);
+        section.body.append(...links);
+        inspectorBody.append(section.details);
+    }
+
+    function renderMessageRoute(hit, snapId) {
+        const route = hit.item;
+        const { bus, subject, sender, origin, receivers } = route;
+        const send = sender.code || {};
+        const projection = send.projection;
+        const example = hit.sample;
+        const ownerName = site => (organOfModule(site.moduleId, site.code?.handlerId || site.functionId) ||
+            visibleIdx.modulesById.get(site.moduleId) || {}).name || site.moduleId;
+        const hero = mkEl('div', 'organism-hero-card organism-message-route');
+        hero.dataset.routeId = route.id;
+        hero.append(mkEl('span', 'organism-kind-pill', example ? 'Simulation · supplied example' : 'Explore from source'));
+        hero.append(mkEl('h4', '', ownerName(sender) + ' → ' + bus.displayName + ' · ' + subject.subject));
+        const actions = mkEl('div', 'organism-action-row');
+        function refresh(control) {
+            if (sceneApi) sceneApi.setSelection(hit);
+            renderInspector();
+            const next = inspectorBody.querySelector('[data-route-control="' + control + '"]');
+            if (next instanceof HTMLElement) next.focus({ preventScroll: true });
+        }
+        for (const key of ['transport', 'contracts']) {
+            const button = mkButton(key === 'transport' ? '→ Transport' : '◇ Contracts', () => {
+                hit[key] = !hit[key];
+                refresh(key);
+            }, 'arch-btn' + (hit[key] ? ' on' : ''));
+            button.dataset.routeControl = key;
+            button.setAttribute('aria-pressed', String(hit[key]));
+            actions.append(button);
+        }
+        const start = () => {
+            const entry = participation().bySite.get(M.siteKey(sender))?.find(({ entry }) =>
+                entry.layer === 'transport' && entry.sender === sender)?.entry;
+            return entry ? startAt(entry) : { label: subject.subject, source: sender, fnId: origin?.id };
+        };
+        hero.append(actions, mkButton('Explore from source', () => openScenario(start()), 'arch-btn'));
+        if (M.supportsOrderExample(projection) && receivers.length <= 1 && !receivers.some(r => r.site.code?.queueGroup)) {
+            const simulate = mkButton(example ? 'Return to source exploration' : 'Simulate example · ID "42", Cents 1500', () => {
+                hit.sample = example ? null : M.orderExample(projection, '42', 1500);
+                openScenario(start(), hit.sample);
+                refresh('example');
+            }, 'arch-btn organism-primary-btn');
+            simulate.dataset.routeControl = 'example';
+            hero.append(simulate);
+        }
+        if (example) {
+            hero.append(mkEl('p', 'organism-hero-summary', 'Supplied input · ' + example.input));
+            hero.append(mkEl('p', 'organism-wire-value', send.payload + ' → ' + example.wire));
+            hero.append(mkEl('p', 'organism-hero-summary', 'Derived from ID as UTF-8. Cents is omitted from the message.'));
+        }
+        inspectorBody.append(hero);
+        whyHere(M.routeFacts(route, visibleIdx, example));
+
+        function source(parent, label, role, location, layer = '') {
+            if (!location) return;
+            const address = location.filePath + ':' + location.line;
+            const row = hitRow(label, role, address + ' ↗', '', () => openSource(location.filePath, location.line, undefined, snapId));
+            row.dataset.routeSource = address;
+            if (layer) row.dataset.routeLayer = layer;
+            parent.append(row);
+        }
+        function note(parent, text) {
+            parent.append(mkEl('p', 'organism-hero-summary', text));
+        }
+        function section(title) {
+            const sec = mkSection(title, '', true);
+            sec.details.classList.add('organism-route-section');
+            inspectorBody.append(sec.details);
+            return sec.body;
+        }
+        function unmatched(parent) {
+            note(parent, 'No known subscriber' + (isFolderFiltered ? ' in this folder' : '') + '. The outgoing publication remains visible.');
+        }
+        const input = section('Sender · ' + ownerName(sender));
+        if (origin) source(input, origin.name, 'Function', origin.sourceLocation);
+        if (hit.transport) {
+            source(input, sender.snippet || subject.subject, sender.role, sender, 'transport');
+            note(input, (send.subjectExpression || subject.symbol || 'Subject') + ' → ' + subject.subject);
+            source(input, subject.subject, 'Subject definition', send.subjectDefinition);
+        }
+        if (hit.contracts) {
+            const contract = section('◇ Contracts · message boundary');
+            if (projection) {
+                source(contract, projection.parameter + ' · ' + projection.type, 'Input type', projection.declaration);
+                for (const field of projection.fields) {
+                    const sent = field.name === projection.sentField;
+                    source(contract, field.name + ' · ' + field.type, sent ? 'Used for bytes' : 'Omitted', field.source);
+                }
+                note(contract, 'Only ' + projection.sentField + ' becomes bytes. The struct stays in ' + ownerName(sender) + '.');
+            } else {
+                note(contract, 'Input type and field selection unresolved.');
+            }
+            source(contract, send.payload || sender.snippet || subject.subject, 'Wire expression', sender, 'contracts');
+            if (projection) note(contract, '[]byte · UTF-8' + (example ? ' · ' + example.wire : ' · value unknown'));
+        }
+        if (!hit.transport && !hit.contracts) note(input, 'Overlays hidden. Select Transport or Contracts to inspect the crossing.');
+        if (!receivers.length) unmatched(input);
+        for (const [index, receiver] of receivers.entries()) {
+            const { site, listener, handler, calls } = receiver;
+            const detail = site.code || {};
+            const destination = section('→ ' + ownerName(site) + ' · ' + (detail.callback || 'Subscription'));
+            destination.parentElement.dataset.receiver = String(index);
+            const exact = listener.subject === subject.subject && !/[* >]/.test(subject.subject);
+            note(destination, 'Possible delivery · ' + (exact ? 'exact subject' : 'pattern') + ' match to ' + listener.subject +
+                '. Source alone cannot establish receipt.');
+            note(destination, M.deliveryRule(bus, site));
+            if (hit.transport) {
+                source(destination, site.snippet || listener.subject, 'Registration', site);
+                if (listener.id !== subject.id) source(destination, listener.subject, 'Pattern definition', detail.subjectDefinition);
+            }
+            if (!handler) {
+                note(destination, 'Handler unresolved.');
+                continue;
+            }
+            source(destination, handler.name, 'Handler', handler.sourceLocation);
+            if (example) note(destination, 'Assumed delivery for this example · received bytes = ' + example.wire);
+            for (const step of calls) {
+                const { call, target, outputs } = step;
+                source(destination, call.expression, 'Call site', call.source);
+                if (call.use === 'stringFromData') {
+                    note(destination, example ? 'Derived receiver string · ' + example.decoded : 'Message bytes → string · value unknown');
+                }
+                if (target) source(destination, target.name, 'Definition', target.sourceLocation);
+                else note(destination, 'Target unresolved.');
+                for (const output of outputs) {
+                    const { topic, publication } = output;
+                    source(destination, publication.snippet || topic.subject, publication.role, publication);
+                    if (output.forwarded) note(destination, 'Reuses message data' + (example ? ' · ' + example.wire : ''));
+                    const next = mkButton('Follow → ' + topic.subject, () => openMessageRoute(bus, topic, publication), 'arch-btn');
+                    next.dataset.routeSubject = topic.subject;
+                    destination.append(next);
+                    if (!bus.deliveries.some(d => d.subjectId === topic.id && d.sourceFileId === publication.fileId &&
+                        d.sourceLine === publication.line)) unmatched(destination);
+                }
+            }
+        }
+    }
+
+    // Keep the scene selection while the reader follows a source citation. The source
+    // bridge will resolve the path against the same snapshot, including captured edits.
+    function factButton(site, snapId) {
+        const where = site.filePath ? site.filePath + (site.line ? ':' + site.line +
+            (site.endLine > site.line ? '–' + site.endLine : '') : '') : '';
+        const module = site.moduleId && visibleIdx.modulesById.get(site.moduleId);
+        const open = site.filePath ? () => openSource(site.filePath, site.line, site.endLine, snapId)
+            : module ? () => inspectMember(selection?.organId || cutawayId, 'module', module) : null;
+        const row = open ? mkButton('', open, 'organism-evidence-action') : mkEl('div', 'organism-evidence-action');
+        row.dataset.precision = site.precision;
+        if (where) row.dataset.atlasSource = where;
+        row.append(mkEl('span', 'organism-hit-sub', site.origin + ' · ' + site.precision),
+            mkEl('strong', '', site.label || site.precision));
+        if (where) row.append(mkEl('span', 'arch-path', where + ' ↗'));
+        return row;
+    }
+
+    function deferredSection(title, badge, fill) {
+        const section = mkSection(title, badge, false);
+        section.details.addEventListener('toggle', function load() {
+            if (!section.details.open) return;
+            section.details.removeEventListener('toggle', load);
+            fill(section.body);
+        });
+        return section.details;
+    }
+
+    function evidenceRows(parent, facts, snapId) {
+        const seen = new Set();
+        for (const site of facts) {
+            const key = JSON.stringify(site);
+            if (seen.has(key)) continue;
+            seen.add(key);
+            parent.append(factButton(site, snapId));
+        }
+        if (!seen.size) parent.append(mkEl('p', 'arch-muted', 'Unknown · no source sites in this snapshot.'));
+    }
+
+    function whyHere(facts, parent = inspectorBody) {
+        const snapId = currentSnapshotId();
+        const section = deferredSection('Why here?', '', body => evidenceRows(body, facts, snapId));
+        section.dataset.atlasWhy = '';
+        parent.append(section);
+    }
+
+    function renderAtlasCounts(groupId = null) {
+        const st = currentState(), full = st.model;
+        if (!full) return;
+        const filtered = isFolderFiltered || !isAllLayersEnabled() || atlasFocus || neighborFocus;
+        let visibility = null;
+        if (filtered) {
+            const layers = M.evaluateLayerVisibility(visibleModel, currentLayerFilterArg());
+            const focus = M.evaluateFocusVisibility(visibleModel, layers, atlasFocus);
+            visibility = M.combineVisibility(focus, M.evaluateNeighborIsolation(visibleModel, neighborFocus));
+            visibility.focus = atlasFocus;
+        }
+        const snap = full.snapshotId;
+        const selectedRecording = st.comparison ? scenarioRecord : st.activeRecording;
+        const recording = selectedRecording?.snapshotId === snap ? selectedRecording : null;
+        const metrics = M.atlasCounts(full, groupId, visibility, recording);
+        const profile = full.anatomy?.profile || {};
+        const inclusion = profile.includesTestsAndDocs || profile.excludedSummary?.startsWith('Showing all') ?
+            'Tests and docs included' : profile.includesTestsAndDocs === false ? 'Tests and docs excluded' : 'Test and doc coverage unknown';
+        const summary = mkEl('div', 'organism-count-summary');
+        summary.append(mkEl('strong', '', 'Size and coupling'),
+            mkEl('div', 'arch-path', snap + ' · ' + inclusion),
+            mkEl('div', 'organism-hit-sub', (filtered ? 'Visible / snapshot total · ' : '') +
+                'Source structure · + means the full count is unknown.'));
+        const grid = mkEl('div', 'organism-kpi-grid');
+        const disclosure = mkEl('div', 'organism-count-disclosure');
+        const list = mkSection('Boundaries and dependencies', '', false);
+        function count(metric) {
+            if (metric.name === 'Recorded message events' && !recording) return 'Unknown';
+            return (filtered ? metric.visible + ' / ' : '') + metric.total + (metric.unknown ? '+' : '');
+        }
+        function rows(body, metric) {
+            if (metric.name === 'Recorded message events') {
+                body.append(mkEl('p', 'arch-muted', recording ?
+                    'Recorded observation · ' + (recording.id || recording.name || snap) + ' · sends and receives counted separately.'
+                    : 'No recording bound to this snapshot.'));
+            }
+            if (!metric.rows.length) body.append(mkEl('p', 'arch-muted', 'None identified in this scope.'));
+            for (const row of metric.rows) {
+                const details = deferredSection(row.title, filtered ? row.visible ? 'Visible' : 'Filtered' : '',
+                    el => evidenceRows(el, row.facts, snap));
+                details.dataset.participant = row.id;
+                body.append(details);
+            }
+        }
+        for (const [i, metric] of metrics.entries()) {
+            if (i < 4) {
+                const tile = mkButton('', () => {
+                    const wasOpen = tile.getAttribute('aria-expanded') === 'true';
+                    grid.querySelectorAll('button').forEach(b => b.setAttribute('aria-expanded', 'false'));
+                    disclosure.replaceChildren();
+                    if (wasOpen) return;
+                    tile.setAttribute('aria-expanded', 'true');
+                    rows(disclosure, metric);
+                }, 'organism-kpi-tile');
+                tile.append(mkEl('span', 'organism-kpi-val', count(metric)), mkEl('span', 'organism-kpi-lbl', metric.name));
+                tile.setAttribute('aria-expanded', 'false');
+                tile.dataset.metric = metric.name;
+                grid.append(tile);
+            } else {
+                const details = deferredSection(metric.name, count(metric), body => rows(body, metric));
+                details.dataset.metric = metric.name;
+                list.body.append(details);
+            }
+        }
+        const partial = metrics.find(m => m.name === 'Files with limited analysis');
+        if (partial?.total) summary.append(mkEl('div', 'organism-hit-sub',
+            'Partial analysis · file only for ' + partial.total + '. Unrecognized functions are unknown.'));
+        summary.append(grid, disclosure, list.details);
+        inspectorBody.append(summary);
+    }
+
+    function roleRows(parent, roles, groupId) {
+        for (const r of roles) {
+            const site = r.site;
+            const address = site.filePath ? site.filePath + (site.line ? ':' + site.line : '') : site.moduleId;
+            const row = hitRow(r.label, r.name, address, '', () => inspectMember(groupId, 'atlasRole', r));
+            row.dataset.atlasRole = r.name;
+            row.dataset.sourceId = r.sourceId;
+            parent.append(row);
+        }
+    }
+
+    function jobRow(job, groupId) {
+        const row = hitRow(job.name, 'Suggested', job.reason, '', () => inspectMember(groupId, 'atlasJob', job));
+        row.dataset.atlasJob = job.name;
+        return row;
+    }
+
+    function renderCell(cell, group) {
+        const hero = mkEl('div', 'organism-hero-card');
+        hero.dataset.atlasCell = cell.id;
+        const scope = cell.functions.some(fn => fn.sourceLocation) ?
+            cell.functions.length === 1 ? 'Function' : 'Cooperating functions' : cell.files.length ? 'File' : 'Module';
+        hero.append(mkEl('span', 'organism-kind-pill', 'Suggested cell · ' + scope),
+            mkEl('h4', '', cell.name), mkEl('p', 'organism-hero-summary', cell.responsibility),
+            mkEl('div', 'arch-path', group.name + ' · ' + (cell.files.map(f => f.filePath).join(' + ') || 'Module only')));
+        inspectorBody.append(hero);
+        whyHere([M.fact('Grouped by resolved calls, registration or available declaration scope.', null, 'suggestion', 'Heuristic'),
+            ...cell.facts]);
+        systemParticipation(null, cell);
+        const trigger = cell.triggers.filter(r => r.name !== 'Public method');
+        inspectorBody.append(factRow('Trigger', (trigger.length ? trigger : cell.triggers).map(r => r.label).join(', ') || 'Unknown'));
+        if (cell.jobs.length) {
+            const jobs = mkSection('Cooperating operations', cell.jobs.length, true);
+            for (const job of cell.jobs) jobs.body.append(jobRow(job, group.id));
+            inspectorBody.append(jobs.details);
+        }
+        function roles(title, sites, open = true) {
+            const section = mkSection(title, sites.length, open);
+            roleRows(section.body, sites, group.id);
+            if (!sites.length) section.body.append(mkEl('p', 'arch-muted', 'Unknown · no supported site.'));
+            inspectorBody.append(section.details);
+        }
+        for (const [label, direction] of [['Inbound receptors', 'inbound'], ['Outbound ports', 'outbound'],
+            ['Bidirectional requests and replies', 'bidirectional']]) {
+            roles(label, cell.roles.filter(r => r.direction === direction));
+        }
+        roles('Operations and roles', cell.roles.filter(r => !r.direction && r.name !== 'Owned state'));
+        roles('Owned state', cell.roles.filter(r => r.name === 'Owned state'));
+        renderMessageLinks(site => cell.roles.some(r => r.site.filePath === site.filePath && r.site.line === site.line));
+        for (const file of cell.files) {
+            inspectorBody.append(hitRow(file.name, 'Source file', file.filePath, '', () => inspectMember(group.id, 'file', file)));
+        }
+    }
+
+    function renderCellPart(hit, group, snapId) {
+        const item = hit.item;
+        const detail = M.atlasAnatomy(visibleModel, visibleIdx, group);
+        const cell = detail.cells.find(c => c.id === item.cellId);
+        if (cell) inspectorBody.append(mkButton('← Cell · ' + cell.name, () => inspectMember(group.id, 'atlasCell', cell),
+            'arch-btn organism-cell-back'));
+        const hero = mkEl('div', 'organism-hero-card');
+        if (hit.kind === 'atlasRole') {
+            hero.dataset.selectedRole = item.name;
+            hero.append(mkEl('span', 'organism-kind-pill', item.name + (item.direction ? ' · ' + item.direction : '')),
+                mkEl('h4', '', item.label), factButton(item.site, snapId));
+            inspectorBody.append(hero);
+            hero.append(exploreButton({ label: item.label, source: item.site }));
+            whyHere(item.facts);
+            for (const { entry, point } of participation().bySite.get(M.siteKey(item.site)) || []) {
+                inspectorBody.append(siteRow(entry, point));
+            }
+            const same = detail.roles.filter(r => r.sourceId === item.sourceId && r.id !== item.id);
+            if (same.length) {
+                inspectorBody.append(mkEl('h5', '', 'Other roles at this site'));
+                roleRows(inspectorBody, same, group.id);
+            }
+            const file = detail.files.find(f => f.filePath === item.site.filePath);
+            if (file) inspectorBody.append(mkButton('All roles in ' + file.name, () => inspectMember(group.id, 'file', file)));
+            if (cell) for (const job of cell.jobs) inspectorBody.append(jobRow(job, group.id));
+            return;
+        }
+        hero.dataset.selectedJob = item.name;
+        hero.append(mkEl('span', 'organism-kind-pill', 'Suggested group · Heuristic'), mkEl('h4', '', item.name),
+            mkEl('p', 'organism-hero-summary', item.reason));
+        inspectorBody.append(hero);
+        whyHere(item.facts);
+        inspectorBody.append(mkEl('h5', '', 'Possible order · direct calls'));
+        for (const { fn, call } of item.steps) {
+            inspectorBody.append(factButton(M.symbol(fn), snapId), factButton(M.fact(call.expression, call.source), snapId));
+            if (call.use === 'stringFromData') inspectorBody.append(factRow('Conversion', 'Message bytes → string'));
+        }
+        if (item.steps.length > 1) inspectorBody.append(mkEl('p', 'arch-muted', 'Caller order is unknown.'));
+        inspectorBody.append(factButton(M.symbol(item.fn), snapId),
+            factButton(M.fact('Write · ' + item.change.expression, item.change.source), snapId),
+            mkEl('h5', '', 'State owner'), factButton(M.fact('Package map · ' + item.change.name, item.change.declaration), snapId));
+    }
+
+    // ---- Atlas organ selection. The scene and outline pass only snapshot IDs.
+    /** @type {string|null} */ let cutawayId = null;
+
+    function findOrgan(id) {
+        const anatomy = visibleModel && visibleModel.anatomy;
+        return id && anatomy && (anatomy.organGroups || []).find(group => group.id === id);
+    }
+
+    function selectOrgan(id, parentId = null) {
+        const group = findOrgan(id);
+        if (!group) return;
+        if (cutawayId && cutawayId !== id) dismissCutaway();
+        if (shellMode !== 'shell') setShellMode('shell', { fitAfterExit: false });
+        inspectMember(parentId, 'organ', group);
+    }
+
+    function inspectMember(organId, kind, item) {
+        const hit = { kind, id: item.id, item, organId };
+        selectAndInspect(hit, { focusCamera: false });
+        inspectorBody.scrollTop = 0;
+    }
+
+    function dismissCutaway() {
+        cutawayId = null;
+        cutaway.hidden = true;
+        cutaway.replaceChildren();
+    }
+
+    function closeCutaway() {
+        const id = cutawayId;
+        dismissCutaway();
+        selectOrgan(id);
+        const button = inspectorBody.querySelector('[data-organism-control="open-cutaway"]');
+        if (button instanceof HTMLElement) button.focus();
+    }
+
+    function directionLabel(direction) {
+        return direction === 'inbound' ? '↘ In' : direction === 'outbound' ? '↗ Out' : '↕ In / out';
+    }
+
+    // An orthographic section on the stage leaves the underlying orbit, zoom and layout intact.
+    // Its membrane has no picking surface. Each button targets an actual element in the model.
+    function openCutaway(group, rebuilding = false) {
+        const detail = M.atlasAnatomy(visibleModel, visibleIdx, group);
+        cutawayId = group.id;
+        const header = mkEl('header', 'organism-section-head');
+        const close = mkButton('Close cutaway', closeCutaway, 'arch-btn', 'Restore the selected organ (Esc)');
+        close.dataset.organismControl = 'close-cutaway';
+        header.append(mkButton(group.name, () => selectOrgan(group.id), 'organism-crumb-btn'), close);
+        const membrane = mkEl('div', 'organism-membrane');
+        function pick(kind, item, label, className, title) {
+            const button = mkButton(label, () => inspectMember(group.id, kind, item), className, title);
+            button.dataset.pickId = item.id;
+            button.dataset.pickKind = kind;
+            return button;
+        }
+        function rim(ports, name) {
+            if (!ports.length) return;
+            const edge = mkEl('div', 'organism-rim');
+            edge.setAttribute('aria-label', name);
+            ports.forEach(port => {
+                const label = directionLabel(port.direction) + ' · ' + port.title;
+                edge.append(pick('organPort', port, label, 'organism-rim-port', label));
+            });
+            membrane.append(edge);
+        }
+        rim(detail.ports.filter(p => p.direction !== 'outbound'), 'Inputs and bidirectional ports');
+        const tissue = mkEl('div', 'organism-tissue');
+        detail.modules.forEach(mod => {
+            const cluster = mkEl('div', 'organism-cell-cluster');
+            cluster.append(pick('module', mod, mod.modulePath, 'organism-module-name', mod.modulePath));
+            const cells = mkEl('div', 'organism-cell-grid');
+            (visibleIdx.filesByModule.get(mod.id) || []).forEach(file => {
+                cells.append(pick('file', file, file.name, 'organism-cut-cell', file.filePath));
+            });
+            cluster.append(cells);
+            tissue.append(cluster);
+        });
+        membrane.append(tissue);
+        const units = mkEl('div', 'organism-internal-links organism-behavior-list');
+        units.append(mkEl('strong', '', 'Behavioral cells'));
+        for (const cell of detail.cells) {
+            const button = pick('atlasCell', cell, cell.name, 'organism-cut-link', cell.responsibility);
+            button.dataset.cellSystems = cellSystems(cell).join(' ');
+            units.append(button);
+        }
+        membrane.append(units);
+        if (detail.links.length) {
+            const links = mkEl('div', 'organism-internal-links');
+            links.append(mkEl('strong', '', 'Internal connections'));
+            detail.links.forEach(link => {
+                const kind = link.kind === 'vessel' ? 'Modules' : 'Files';
+                links.append(pick(link.kind, link.item, kind + ' · ' + link.title, 'organism-cut-link', link.title));
+            });
+            membrane.append(links);
+        }
+        rim(detail.ports.filter(p => p.direction === 'outbound'), 'Outputs');
+        cutaway.replaceChildren(header, membrane);
+        cutaway.hidden = false;
+        cutaway.scrollTop = 0;
+        if (rebuilding) return;
+        selectOrgan(group.id);
+        close.focus();
+    }
+
+    function renderOrganPort(port, snapId) {
+        const hero = mkEl('div', 'organism-hero-card');
+        hero.dataset.portId = port.id;
+        hero.append(mkEl('span', 'organism-kind-pill', 'Membrane port · ' + port.direction));
+        hero.append(mkEl('h4', '', port.title));
+        const site = port.site;
+        if (site && site.filePath) {
+            const address = site.filePath + (site.line ? ':' + site.line : '');
+            hero.append(mkButton(address, () => openSource(site.filePath, site.line, undefined, snapId), 'arch-btn arch-path'));
+        }
+        inspectorBody.append(hero);
+        const target = port.target;
+        if (!['systemSite', 'entryPoint', 'function', 'messageSubject'].includes(target.kind)) {
+            hero.append(exploreButton({ label: port.title, source: site, moduleId: target.item.moduleId }));
+        }
+        if (target.kind === 'systemSite') renderSite(target.item, snapId);
+        else if (target.kind === 'entryPoint') renderEntryPointInspector(target.item, snapId);
+        else if (target.kind === 'externalExchange') renderExternalExchangeInspector(target.item, snapId);
+        else if (target.kind === 'function') renderFunctionInspector(target.item, snapId);
+        else if (target.kind === 'messageSubject') renderMessageSubjectInspector(target.item, snapId);
+        else renderVesselInspector(target.item, target.kind, snapId);
+    }
+
+    // The native preview already contains the resolved groups. Keep the form local,
+    // and apply only the token of the exact result currently on screen.
+    /** @type {any} */ let boundaryEditor = null;
+
+    function editBoundaries(group) {
+        const st = currentState(), model = st.model, data = model.boundaries;
+        const groups = model.anatomy.organGroups, idx = M.indexModel(model);
+        const source = groups.find(g => g.id === group.id);
+        const panel = mkEl('section', 'organism-boundaries');
+        const editor = { panel, group: group.id, token: data.token, update };
+        boundaryEditor = editor;
+        const button = (label, key, action) => {
+            const b = mkButton(label, action);
+            b.dataset.boundary = key;
+            return b;
+        };
+        const line = text => mkEl('div', 'organism-hit-sub', text);
+        const close = () => {
+            boundaryEditor = null;
+            renderInspector();
+            inspectorBody.scrollTop = 0;
+        };
+        const back = button('← ' + group.name, 'cancel', close);
+        panel.append(back, mkEl('h4', '', 'Project boundaries'), line(data.document.snapshotId),
+            line('Move a whole module or a behavioral cell. Pinned cells keep their own home and source addresses.'));
+        if (isFolderFiltered) panel.append(line('This preview includes the entire repository.'));
+        const form = mkEl('div', 'organism-boundary-form');
+        const result = mkEl('div', 'organism-boundary-result');
+        result.setAttribute('aria-live', 'polite');
+        const notice = mkEl('div', 'organism-error-text');
+        notice.setAttribute('role', 'alert');
+        const choices = (label, key, items) => {
+            const select = document.createElement('select');
+            select.className = 'organism-select';
+            select.dataset.boundary = key;
+            select.setAttribute('aria-label', label);
+            for (const [id, title] of items) select.add(new Option(title, id));
+            return select;
+        };
+        const options = [['rename', 'Rename'], ['split', 'Split into a new organ'],
+            ['merge', 'Merge into another organ'], ['move', 'Move modules'], ['cell', 'Move cells'],
+            ['share', 'Extract shared component']];
+        const kind = choices('Change', 'kind', options);
+        const fields = mkEl('div', 'organism-boundary-form');
+        const others = groups.filter(g => g.id !== group.id);
+        const describe = g => [g.id, g.name + ' · ' + g.paths.join(', ')];
+        const target = choices('Destination organ', 'target', others.map(describe));
+        const name = document.createElement('input');
+        name.className = 'organism-select';
+        name.maxLength = 100;
+        name.dataset.boundary = 'name';
+        name.setAttribute('aria-label', 'Organ name');
+        const selected = new Set();
+        const assigned = new Set(data.assignedMembers);
+        const memberList = mkEl('div', 'organism-boundary-form');
+        const cellList = mkEl('div', 'organism-boundary-form');
+        const chosenFunctions = new Set();
+        const functionLabel = fn => (fn.qualifiedName || fn.name) + ' · ' + fn.filePath;
+        const memberLabel = id => idx.functionsById.has(id) ? functionLabel(idx.functionsById.get(id)) :
+            idx.modulesById.get(id)?.modulePath || id;
+        for (const cell of M.atlasAnatomy(model, idx, source).cells) {
+            if (!cell.functions.length) continue;
+            const row = mkEl('label', 'organism-boundary-member');
+            const check = document.createElement('input');
+            check.type = 'checkbox';
+            check.value = cell.id;
+            check.dataset.cell = cell.name;
+            check.addEventListener('change', () => {
+                for (const fn of cell.functions) {
+                    if (check.checked) chosenFunctions.add(fn.id);
+                    else chosenFunctions.delete(fn.id);
+                }
+            });
+            const content = mkEl('div');
+            content.append(mkEl('strong', '', cell.name));
+            for (const fn of cell.functions) content.append(line(functionLabel(fn) +
+                (assigned.has(fn.id) ? ' · Project-defined' : ' · Follows module')));
+            row.append(check, content);
+            cellList.append(row);
+        }
+        if (!cellList.childElementCount) cellList.append(line('No function-backed cells in this organ.'));
+        for (const id of source.moduleIds) {
+            const row = mkEl('label', 'organism-boundary-member');
+            const check = document.createElement('input');
+            check.type = 'checkbox';
+            check.value = id;
+            check.addEventListener('change', () => check.checked ? selected.add(id) : selected.delete(id));
+            const content = mkEl('div');
+            const origin = assigned.has(id) ? 'Project-defined · inferred in ' : 'Inferred · ';
+            content.append(mkEl('strong', '', idx.modulesById.get(id).modulePath),
+                line(origin + data.inferredHomes[id]), line((idx.filesByModule.get(id) || []).map(f => f.name).join(', ')));
+            row.append(check, content);
+            memberList.append(row);
+        }
+        const refresh = () => {
+            fields.replaceChildren();
+            notice.textContent = '';
+            if (['rename', 'split', 'share'].includes(kind.value)) {
+                name.value = kind.value === 'rename' ? group.name : '';
+                name.placeholder = kind.value === 'share' ? 'Shared component name' : 'Organ name';
+                fields.append(name);
+            } else fields.append(line('Destination'), target);
+            if (kind.value === 'cell') fields.append(line('Choose cells'), cellList);
+            else if (['split', 'share', 'move'].includes(kind.value)) fields.append(line('Choose modules'), memberList);
+            else fields.append(line('Members · ' + [...source.moduleIds, ...(source.functionIds || [])].map(memberLabel).join(', ')));
+        };
+        kind.addEventListener('change', refresh);
+        refresh();
+        let requested = '', previous = '', waiting = false;
+        function preview(label, edit) {
+            if (waiting) return;
+            requested = label;
+            previous = currentState().boundaryPreview?.token;
+            waiting = true;
+            notice.textContent = '';
+            form.hidden = true;
+            result.replaceChildren(line('Calculating changes…'));
+            inspectorBody.scrollTop = 0;
+            A.post('organismBoundaryPreview', { snapshotId: model.snapshotId, token: data.token, ...edit });
+        }
+        const submit = button('Preview changes', 'preview', () => {
+            const action = kind.value;
+            if (['rename', 'split', 'share'].includes(action) && (!name.value.trim() ||
+                (action === 'rename' && name.value.trim() === source.name))) {
+                notice.textContent = 'Enter a new name.';
+            } else if (['merge', 'move', 'cell'].includes(action) && !target.value) {
+                notice.textContent = 'Choose another organ as the destination.';
+            } else if (action === 'cell' && !chosenFunctions.size) {
+                notice.textContent = 'Choose at least one cell.';
+            } else if (['split', 'share', 'move'].includes(action) && !selected.size) {
+                notice.textContent = 'Choose at least one module.';
+            } else if (action === 'split' && selected.size === source.moduleIds.length) {
+                notice.textContent = 'A split needs at least one module on each side.';
+            } else preview(kind.selectedOptions[0].text, { kind: action === 'cell' ? 'move' : action,
+                source: source.id, name: name.value.trim(), target: target.value,
+                members: Array.from(action === 'cell' ? chosenFunctions : selected) });
+        });
+        submit.classList.add('organism-primary-btn');
+        form.append(kind, fields, submit);
+        const rules = data.document.rules;
+        if (rules.length) form.append(mkEl('h4', '', 'Saved rules · ' + rules.length));
+        const reviews = id => data.reviews.filter(item => item.ruleId === id);
+        for (const rule of rules.slice().sort((a, b) => reviews(b.id).length - reviews(a.id).length)) {
+            const card = mkEl('div', 'organism-boundary-rule');
+            const destination = groups.find(g => g.id === rule.target)?.name || rule.name;
+            const kindLabel = rule.kind === 'move' && rule.members.some(id => id.startsWith('fn:')) ? 'cell' : rule.kind;
+            const title = options.find(o => o[0] === kindLabel)?.[1] + ' · ' + destination;
+            card.append(mkEl('strong', '', title), line(rule.kind === 'rename' ? rule.target :
+                rule.members.map(memberLabel).join(', ')));
+            for (const issue of reviews(rule.id)) {
+                const items = issue.isTarget ? groups.map(describe) : issue.reference.startsWith('fn:') ?
+                    model.functions.filter(fn => !assigned.has(fn.id)).map(fn => [fn.id, functionLabel(fn)]) :
+                    model.modules.filter(m => !assigned.has(m.id)).map(m => [m.id, m.modulePath]);
+                const score = item => Number(issue.candidates.includes(item[0]));
+                items.sort((a, b) => score(b) - score(a));
+                const select = choices('Replacement for ' + issue.reference, 'replacement',
+                    [['', 'Choose a replacement…'], ...items.map(item => [item[0], (score(item) ? 'Candidate · ' : '') + item[1]])]);
+                const fix = button('Preview replacement', 'repair', () => preview('Repair · ' + issue.reference, {
+                    kind: 'repair', ruleId: rule.id, source: issue.reference, target: select.value
+                }));
+                fix.disabled = true;
+                select.addEventListener('change', () => { fix.disabled = !select.value; });
+                card.append(line((issue.candidates.length > 1 ? 'Ambiguous' : 'Missing') + ' · ' + issue.reference), select, fix);
+            }
+            card.append(button('Remove rule…', 'remove', () => preview('Remove · ' + title, { kind: 'remove', ruleId: rule.id })));
+            form.append(card);
+        }
+        function update() {
+            const state = currentState(), change = state.boundaryPreview;
+            if (state.error) {
+                waiting = false;
+                form.hidden = false;
+                notice.textContent = state.error;
+                result.replaceChildren();
+                return;
+            }
+            if (!waiting || !change || change.token === previous) return;
+            waiting = false;
+            result.replaceChildren(mkEl('h4', '', requested));
+            const diff = M.boundaryImpact(model, change.groups);
+            const section = (title, rows) => {
+                const box = mkSection(title, rows.length, true);
+                if (!rows.length) box.body.append(line('No changes'));
+                for (const row of rows) {
+                    const card = mkEl('div', 'organism-boundary-rule');
+                    if (row.title) card.append(mkEl('strong', '', row.title));
+                    card.append(line('Before · ' + row.before), mkEl('div', '', 'After · ' + row.after));
+                    box.body.append(card);
+                }
+                result.append(box.details);
+            };
+            section('Membership', diff.members);
+            section('Connections', diff.connections);
+            result.append(line('References needing review · ' + data.reviews.length + ' → ' + change.reviews.length));
+            const apply = button('Apply', 'apply', () => {
+                apply.disabled = true;
+                A.post('organismBoundaryApply', { snapshotId: model.snapshotId, token: change.token });
+            });
+            apply.classList.add('organism-primary-btn');
+            result.append(button('Edit again', 'again', () => {
+                form.hidden = false;
+                result.replaceChildren();
+            }), apply);
+        }
+        panel.append(notice, form, result);
+        renderInspector();
+        inspectorBody.scrollTop = 0;
+        kind.focus();
+    }
+
+    function renderOrganInspector(group) {
+        const detail = M.atlasAnatomy(visibleModel, visibleIdx, group);
+        const hero = mkEl('div', 'organism-hero-card');
+        hero.dataset.organId = group.id;
+        const paths = group.paths || [];
+        const folderOnly = !detail.entries.length && !detail.manifests.length;
+        const basis = group.projectDefined ? 'Member paths' : paths.length > 1 ? 'Matching feature folders' : 'Common folder';
+        hero.append(mkEl('span', 'organism-kind-pill', 'Organ · ' + M.boundaryOrigin(group) +
+            (folderOnly && !group.projectDefined ? ' · Folder-based suggestion' : '')));
+        hero.append(mkEl('h4', '', group.name));
+        const fallback = detail.entries.length ? 'Provides entry points ' + detail.entries.map(ep => ep.name).join(', ') + '.'
+            : 'Responsibility unresolved. No entry point identified.';
+        hero.append(mkEl('p', 'organism-hero-summary', (group.evidence && group.evidence.responsibility) || fallback));
+        const messaging = detail.ports.filter(port => port.target.kind === 'messageSubject');
+        const api = detail.roles.filter(r => r.name === 'Public method');
+        if (api.length) hero.append(mkEl('p', 'organism-hero-summary', 'Public interfaces · ' +
+            api.slice(0, 3).map(r => r.label).join(', ') + (api.length > 3 ? '…' : '')));
+        if (detail.jobs.length) hero.append(mkEl('p', 'organism-hero-summary',
+            'State effects · ' + detail.jobs.map(j => j.name).join(', ')));
+        if (paths.length > 1) {
+            for (const path of paths) hero.append(factRow(path, detail.modules.filter(m =>
+                M.isPathInFolder(m.modulePath, path)).map(m => m.modulePath).join(', ') || 'Filtered'));
+        }
+        if (messaging.length) {
+            hero.append(mkEl('p', 'organism-hero-summary', 'Message interfaces · ' +
+                messaging.slice(0, 3).map(port => port.title).join(', ') + (messaging.length > 3 ? '…' : '')));
+        }
+        hero.append(mkEl('div', 'arch-path', basis + ' · ' + paths.join(' + ')));
+        hero.append(mkEl('div', 'organism-hit-sub', countLabel(detail.modules.length, 'module', 'modules') +
+            ' · ' + countLabel(detail.cells.length, 'cell', 'cells') + ' · ' + countLabel(detail.ports.length, 'port', 'ports')));
+        inspectorBody.append(hero);
+
+        const actions = mkEl('div', 'organism-action-row');
+        const toggle = mkButton(cutawayId ? 'Close cutaway' : 'Open cutaway', () => {
+            if (cutawayId) closeCutaway(); else openCutaway(group);
+        }, 'arch-btn organism-primary-btn');
+        toggle.dataset.organismControl = cutawayId ? 'close-cutaway' : 'open-cutaway';
+        actions.append(toggle, mkButton('Show only this organ', () => {
+            dismissCutaway();
+            pinOrgan(group);
+        }));
+        const st = currentState();
+        if (st.model.boundaries && !st.activeRecording && !st.comparison) {
+            const count = st.model.boundaries.reviews.length;
+            const edit = mkButton('Edit boundaries' + (count ? ' · ' + count + ' to review' : ''), () => editBoundaries(group));
+            edit.dataset.boundary = 'edit';
+            actions.append(edit);
+        }
+        inspectorBody.append(actions);
+        whyHere(detail.evidence);
+        renderAtlasCounts(group.id);
+        systemParticipation(detail);
+
+        function section(title, items, row, empty = '', open = true) {
+            if (!items.length && !empty) return;
+            const sec = mkSection(title, items.length || '', open);
+            if (!items.length) sec.body.append(mkEl('p', 'arch-muted organism-tip', empty));
+            items.forEach(item => sec.body.append(row(item)));
+            inspectorBody.append(sec.details);
+        }
+        function member(kind, item, name, badge, sub) {
+            const row = hitRow(name, badge, sub, '', () => inspectMember(group.id, kind, item));
+            row.dataset.memberKind = kind;
+            row.dataset.memberId = item.id;
+            return row;
+        }
+        const at = M.memberAt(visibleIdx);
+        const homes = M.organOwners(visibleModel.anatomy.organGroups);
+        renderMessageLinks(site => (homes.get(at(site)) || homes.get(site.moduleId))?.id === group.id);
+        section('Manifests', detail.manifests, file => member('file', file, file.name, 'File', file.filePath));
+        const assigned = new Set(st.model.boundaries?.assignedMembers || []);
+        section('Modules', detail.modules, mod => member('module', mod, mod.name, mod.primaryLanguage,
+            mod.modulePath + (assigned.has(mod.id) ? ' · Project-defined' : ' · Inferred')));
+        section('Cells', detail.cells, cell => member('atlasCell', cell, cell.name,
+            countLabel(cell.files.length, 'file', 'files'),
+            [...cellSystems(cell).filter(id => overlays.has(id)).map(id => layerNames[id]), cell.responsibility].join(' · ')),
+            'No cells identified.');
+        section('Source files', detail.files, file => member('file', file, file.name, 'File', file.filePath), '', false);
+        section('Cooperating operations', detail.jobs, job => jobRow(job, group.id));
+        for (const proposal of detail.proposals) {
+            const sec = mkSection(proposal.title, 'Heuristic', false);
+            sec.body.append(factRow('Before', proposal.before.join(' | ')), factRow('After', proposal.after.join(' | ')),
+                mkEl('p', 'organism-hero-summary', proposal.reason));
+            whyHere(proposal.facts, sec.body);
+            inspectorBody.append(sec.details);
+        }
+        function ports(title, direction) {
+            section(title, detail.ports.filter(p => p.direction === direction),
+                p => member('organPort', p, p.title, directionLabel(direction), p.site ? p.site.filePath : ''),
+                direction === 'bidirectional' ? '' : 'None identified.');
+        }
+        ports('Inputs and entry points', 'inbound');
+        ports('Outputs', 'outbound');
+        ports('Bidirectional ports', 'bidirectional');
+        const state = detail.roles.filter(r => r.name === 'Owned state');
+        section('State', [...state, ...detail.state], item => item.peerName ?
+            member('externalExchange', item, item.peerName, 'Storage', item.summary) :
+            member('atlasRole', item, item.label, 'Package map', item.site.filePath),
+            'No storage identified. In-process state is unknown.');
+        section('Neighbors', detail.neighbors, peer => hitRow(peer.name, 'Organ', peer.paths.join(', '), '',
+            () => selectOrgan(peer.id, group.id)), 'No neighboring organ identified.');
+        section('Static dependencies', detail.dependencies, dep => member(dep.kind, dep.item, dep.title, 'Import', ''), '', false);
+        section('Internal connections', detail.links, link => member(link.kind, link.item, link.title,
+            link.kind === 'vessel' ? 'Modules' : 'Files', ''), '', false);
     }
 
     /** Buses and organs of the model, at the top of the overview. */
@@ -3350,7 +5729,7 @@
                 list.append(hitRow(
                     bus.displayName || bus.id,
                     countLabel((bus.subjects || []).length, 'subject', 'subjects'),
-                    countLabel((bus.moduleIds || []).length, 'module', 'modules') + ' · ' + countLabel((bus.deliveries || []).length, 'delivery', 'deliveries'),
+                    countLabel((bus.moduleIds || []).length, 'module', 'modules') + ' · ' + countLabel((bus.deliveries || []).length, 'possible delivery', 'possible deliveries'),
                     ps.color,
                     function () { selectAndInspect({ kind: 'messageBus', id: bus.id, item: bus }, { focusCamera: true }); }
                 ));
@@ -3358,9 +5737,9 @@
             sec.body.append(list);
             inspectorBody.append(sec.details);
         }
-        const groups = (anatomy.organGroups || []).filter(function (/** @type {any} */ g) { return (g.moduleIds || []).length > 1; });
+        const groups = (anatomy.organGroups || []).filter(g => g.moduleIds.length);
         if (groups.length) {
-            const sec = mkSection('Organs', groups.length, false);
+            const sec = mkSection('Organs', groups.length, true);
             sec.body.append(mkEl('p', 'arch-muted organism-tip', 'An organ is the modules of one component. They stay together, whatever system each belongs to.'));
             const list = mkEl('div', 'organism-card-list');
             groups.slice().sort(function (/** @type {any} */ a, /** @type {any} */ b) { return (b.moduleIds || []).length - (a.moduleIds || []).length; })
@@ -3370,13 +5749,15 @@
                         const organ = anatomy.organs && anatomy.organs[id];
                         if (organ) systems.add(M.systemPalette(organ.system, dark).label);
                     });
-                    list.append(hitRow(
+                    const row = hitRow(
                         g.name,
                         countLabel((g.moduleIds || []).length, 'module', 'modules'),
-                        (g.paths || []).join(', ') + ' · ' + Array.from(systems).join(', '),
+                        M.boundaryOrigin(g) + ' · ' + (g.paths || []).join(', ') + ' · ' + Array.from(systems).join(', '),
                         '',
-                        function () { pinOrgan(g); }
-                    ));
+                        function () { selectOrgan(g.id); }
+                    );
+                    row.dataset.organId = g.id;
+                    list.append(row);
                 });
             sec.body.append(list);
             inspectorBody.append(sec.details);
@@ -3388,7 +5769,9 @@
     function syncInspectorHeader() {
         mappingsBtn.setAttribute('aria-pressed', String(inspectorMode === 'mappings'));
         mappingsBtn.classList.toggle('on', inspectorMode === 'mappings');
-        inspectorTitle.textContent = inspectorMode === 'mappings' ? 'Trace-to-Source Mappings' : 'System Inspector';
+        outlineBtn.hidden = !visibleModel || inspectorMode === 'mappings';
+        inspectorTitle.textContent = inspectorMode === 'mappings' ? 'Trace-to-Source Mappings' :
+            selection?.kind === 'outline' ? 'Anatomy' : 'System Inspector';
         inspectorBackBtn.hidden = inspectorMode === 'mappings' || !selection;
         inspectorClearIsoBtn.hidden = !neighborFocus;
         searchBar.hidden = inspectorMode === 'mappings';
@@ -3559,15 +5942,75 @@
         }
     }
 
+    function renderFocusContext() {
+        if (!atlasFocus || !visibleModel || !['active', 'search', 'pinned'].includes(currentFocusLayer())) return;
+        const homes = participation().homes;
+        const groups = new Set(Array.from(atlasFocus.moduleIds, id => homes.get(id)).filter(Boolean));
+        const label = Array.from(groups, group => group.name).join(', ');
+        if (label) inspectorBody.append(mkEl('div', 'organism-hit-sub organism-focus-homes', 'Within · ' + label));
+        if (currentFocusLayer() === 'active') {
+            const active = mkSection('Active elements', activeEntries.size, !selection);
+            for (const entry of activeEntries.values()) {
+                const item = entryItem(entry);
+                if (item) active.body.append(hitRow(entryName(entry), entry.kind, item.filePath || item.modulePath || '', '',
+                    () => selectAndInspect({ ...entry, item }, { focusCamera: true })));
+                else active.body.append(mkEl('p', 'arch-muted', entry.id + ' · unavailable in this scope'));
+            }
+            inspectorBody.append(active.details);
+        }
+        const links = (visibleModel.moduleVessels || []).filter(v =>
+            atlasFocus.moduleIds.has(v.sourceModuleId) !== atlasFocus.moduleIds.has(v.targetModuleId));
+        if (!continuations.length && !links.length) return;
+        const section = mkSection('Beyond focus', continuations.length + links.length, !searchListOpen && !selection);
+        section.details.dataset.continuations = '';
+        for (const bundle of continuations) section.body.append(bundleRow(bundle));
+        const name = id => homes.get(id)?.name || visibleIdx.modulesById.get(id)?.name || id;
+        for (const link of links) section.body.append(hitRow(name(link.sourceModuleId) + ' → ' + name(link.targetModuleId),
+            'Dependency', 'Static reference', '', () => inspectMember(null, 'vessel', link)));
+        inspectorBody.append(section.details);
+    }
+
     function renderInspector() {
+        syncNavigationNote();
+        projectSystems();
+        if (!selection && cutawayId) dismissCutaway();
+        if (cutawayId) {
+            cutaway.querySelectorAll('[data-pick-id]').forEach(button => {
+                button.setAttribute('aria-pressed', String(button.getAttribute('data-pick-id') === selection.id));
+                if (button instanceof HTMLElement && button.dataset.cellSystems) {
+                    button.dataset.participating = button.dataset.cellSystems.split(' ').filter(id => overlays.has(id))
+                        .map(id => layerNames[id]).join(' · ');
+                }
+            });
+        }
         inspectorBody.textContent = '';
+        callBoundary.hidden = true;
+        if (boundaryEditor) {
+            const st = currentState();
+            if (selection?.kind === 'organ' && selection.id === boundaryEditor.group && inspectorMode === 'inspect' &&
+                !st?.activeRecording && !st?.comparison && boundaryEditor.token === st?.model?.boundaries?.token) {
+                inspectorBody.append(boundaryEditor.panel);
+                boundaryEditor.update();
+                return;
+            }
+            boundaryEditor = null;
+        }
         if (inspectorMode === 'mappings') {
             renderMappingsEditor();
             return;
         }
         if (searchQuery.trim() && visibleModel && (searchListOpen || !selection)) {
             renderSearchResults();
+            renderFocusContext();
             return;
+        }
+        renderFocusContext();
+        if (selection?.kind === 'outline' && visibleModel) {
+            renderOutline();
+            return;
+        }
+        if (visibleModel?.anatomy && (overlays.size || selection?.kind?.startsWith('system')) && selection?.kind !== 'messageRoute') {
+            systemLegend();
         }
         if (!selection) {
             renderOverviewInspector();
@@ -3581,6 +6024,10 @@
         }
 
         const snapId = currentSnapshotId();
+        const parent = findOrgan(cutawayId || selection.organId);
+        if (parent && (selection.kind !== 'organ' || selection.id !== parent.id)) {
+            inspectorBody.append(mkButton('← ' + parent.name, () => selectOrgan(parent.id), 'arch-btn organism-organ-back'));
+        }
         // Persistent hierarchical Breadcrumbs at the top of Inspector when drilled in or inspecting Module/File/Function/Interface
         if (shellMode === 'inside' || selection.kind === 'module' || selection.kind === 'file' || selection.kind === 'function' || selection.kind === 'shellInterface') {
             let inspDrill = currentDrillTarget();
@@ -3598,7 +6045,37 @@
         }
         const focusEntry = selectionEntry();
         if (focusEntry) inspectorBody.append(focusActionRow(focusEntry));
-        if (selection.kind === 'module') {
+        const activeRow = scenario?.byId.get(scenarioStep);
+        if (activeRow && scenario.snapshot === snapId) {
+            const frame = stepHit(activeRow);
+            if (selection.id === frame.id || selection.kind === 'organPort' &&
+                selection.item.target.item.id === frame.id || selection.kind === 'atlasRole' &&
+                activeRow.source && M.siteKey(selection.item.site) === M.siteKey(activeRow.source) ||
+                selection.kind === 'messageRoute' && activeRow.source &&
+                M.siteKey(selection.item.sender) === M.siteKey(activeRow.source)) renderScenarioStep(activeRow);
+            else if (activeRow.source || activeRow.span) inspectorBody.append(mkButton('↩ Selected scenario step',
+                () => chooseScenarioRow(activeRow.id), 'arch-btn'));
+        }
+        if (selection.kind === 'systemIndex') {
+            systemList();
+        } else if (selection.kind === 'systemView') {
+            renderSystem(selection.item);
+        } else if (selection.kind === 'systemBundle') {
+            const bundle = selection.item;
+            systemRows(bundle.start + ' → ' + bundle.end, bundle.entries);
+        } else if (selection.kind === 'systemSite') {
+            renderSite(selection.item, snapId);
+        } else if (selection.kind === 'organ') {
+            renderOrganInspector(selection.item);
+        } else if (selection.kind === 'atlasCell' && parent) {
+            renderCell(selection.item, parent);
+        } else if ((selection.kind === 'atlasRole' || selection.kind === 'atlasJob') && parent) {
+            renderCellPart(selection, parent, snapId);
+        } else if (selection.kind === 'organPort') {
+            renderOrganPort(selection.item, snapId);
+        } else if (selection.kind === 'messageRoute') {
+            renderMessageRoute(selection, snapId);
+        } else if (selection.kind === 'module') {
             renderModuleInspector(selection.item, snapId);
         } else if (selection.kind === 'messageBus') {
             renderMessageBusInspector(selection.item);
@@ -3630,8 +6107,12 @@
             renderVesselInspector(selection.item, selection.kind, snapId);
         } else if (selection.kind === 'span' || selection.kind === 'error') {
             renderSpanInspector(selection.item, selection.side, snapId);
+        } else if (selection.kind === 'scenarioStep' && activeRow?.gap) {
+            return;
         } else if (selection.kind === 'divergence') {
             renderDivergenceInspector(selection.item, snapId);
+        } else if (selection.kind === 'unpaired' && currentState()?.comparison) {
+            renderUnpairedOccurrences(currentState().comparison);
         } else {
             renderOverviewInspector();
         }
@@ -3646,10 +6127,12 @@
         }
         const anatomy = visibleModel.anatomy || null;
         if (soloLayerId() === 'security' && anatomy && anatomy.security) {
+            renderAtlasCounts();
             renderSecurityOverviewInspector(anatomy.security, currentSnapshotId());
             return;
         }
         if (st && st.revisionDiff) {
+            renderAtlasCounts();
             renderRevisionDiffInspector(st.revisionDiff, currentSnapshotId());
             return;
         }
@@ -3658,11 +6141,6 @@
         const exchanges = (anatomy && anatomy.externalExchanges) || [];
         const vitalFlows = (anatomy && anatomy.vitalFlows) || [];
         const mods = visibleModel.modules || [];
-        const files = visibleModel.files || [];
-        const fns = visibleModel.functions || [];
-        const vessels = visibleModel.moduleVessels || [];
-        const totalLoc = mods.reduce(function (acc, m) { return acc + (Number(m.loc) || 0); }, 0);
-
         // Executive Hero Card
         const hero = mkEl('div', 'organism-hero-card');
         const heroTop = mkEl('div', 'organism-sel-head');
@@ -3679,17 +6157,24 @@
             hero.append(meterRow('System Complexity (' + (profile.complexityBand || 'score') + ')', profile.complexityScore, dark ? '#38e8d8' : '#0b8f82'));
         }
         inspectorBody.append(hero);
+        const reviews = st.model?.boundaries?.reviews || [];
+        if (reviews.length && !st.activeRecording && !st.comparison && anatomy?.organGroups?.length) {
+            const review = mkButton('Review boundary references · ' + reviews.length, () => {
+                const group = anatomy.organGroups[0];
+                selectOrgan(group.id);
+                editBoundaries(group);
+            });
+            review.dataset.boundary = 'review';
+            inspectorBody.append(review);
+        }
 
-        // 4-tile KPI Grid
-        inspectorBody.append(kpiGrid([
-            { label: 'Modules', value: String(mods.length), sub: vessels.length + ' channels', color: dark ? '#8b7cff' : '#5a48d6' },
-            { label: 'Files', value: M.formatCompactNumber(files.length), sub: (visibleModel.languageReports || []).length + ' langs', color: dark ? '#38e8d8' : '#0c988b' },
-            { label: 'Functions', value: M.formatCompactNumber(fns.length), sub: exchanges.length + ' ext I/O', color: dark ? '#2ee89a' : '#0f995f' },
-            { label: 'Lines', value: M.formatCompactNumber(totalLoc), sub: 'production', color: dark ? '#f5a623' : '#c27a08' }
-        ]));
+        if (!st.activeRecording && !st.comparison) hero.append(mkEl('p', 'organism-hit-sub',
+            'No recording selected · timing and delivery are unknown. Explore from source or import a trace.'));
+        renderAtlasCounts();
 
         const signalSteps = signalStepsSection();
         if (signalSteps) inspectorBody.append(signalSteps);
+        if (anatomy) systemList();
         renderGroupsOverview();
 
         // Interactive Architecture Layers Breakdown (toggle or solo directly!)
@@ -3954,6 +6439,7 @@
         hero.append(mkEl('h4', '', meta.icon + ' ' + (ex.peerName || ex.id)));
         if (ex.summary) hero.append(mkEl('p', 'organism-hero-summary', ex.summary));
         inspectorBody.append(hero);
+        whyHere(M.edgeFacts(ex, visibleIdx));
 
         // Wire / Data Format + Transport Highlight Card
         const formatCard = mkEl('div', 'organism-format-box');
@@ -3987,6 +6473,11 @@
         }, 'arch-btn organism-primary-btn'));
         inspectorBody.append(actions);
 
+        const sources = new Set((ex.evidence || []).map(M.siteKey));
+        const operations = participation().exchange.entries.filter(item => sources.has(M.siteKey(item.points[0].source)));
+        if (operations.length) systemRows('Source ports and checks', operations);
+        else inspectorBody.append(mkEl('p', 'arch-muted', 'No operation resolved at these sites. Only module-level hints are available.'));
+
         // Security Protection Card for External Boundary Interface (DEC-019, DEC-021)
         const secForEx = visibleModel && visibleModel.anatomy && visibleModel.anatomy.security;
         if (secForEx) {
@@ -3997,8 +6488,8 @@
                 const secCard = mkEl('div', 'organism-diff-card');
                 secCard.style.borderLeftColor = sCol;
                 const sTop = mkEl('div', 'organism-hit-top');
-                sTop.append(mkEl('span', 'organism-hit-title', '🛡 Boundary Protection'));
-                const sB = mkEl('span', 'organism-mini-badge', stMeta.icon + ' ' + stMeta.label);
+                sTop.append(mkEl('span', 'organism-hit-title', 'Security hints · module scope'));
+                const sB = mkEl('span', 'organism-mini-badge', 'Heuristic');
                 sB.style.borderColor = sCol;
                 sB.style.color = sCol;
                 sTop.append(sB);
@@ -4006,7 +6497,7 @@
                 if (assess.gapSummary) {
                     secCard.append(mkEl('div', 'organism-sec-gap-line', assess.gapSummary));
                 } else {
-                    secCard.append(mkEl('div', 'organism-hit-sub', 'Protected by ' + (assess.controlIds || []).length + ' verified security control(s).'));
+                    secCard.append(mkEl('div', 'organism-hit-sub', (assess.controlIds || []).length + ' module hints. Inspect a source port for check evidence.'));
                 }
                 secCard.append(mkButton('Inspect Boundary Shield', function () {
                     selectAndInspect({ kind: 'securityBoundary', id: assess.exchangeId, item: assess }, { focusCamera: true });
@@ -4108,13 +6599,17 @@
         hero.append(head);
         hero.append(mkEl('h4', '', mod.name));
         hero.append(mkEl('div', 'arch-path', mod.modulePath || mod.id));
+        if (!fns.length) hero.append(mkEl('p', 'organism-hit-sub', files.length ?
+            'File precision · no functions resolved in this module.' : 'Module precision · no indexed files.'));
         if (oa && oa.anatomicalZone) {
             hero.append(mkEl('div', 'organism-hit-sub', M.zoneDisplayLabel(oa.anatomicalZone)));
         }
         inspectorBody.append(hero);
+        whyHere([M.fact(mod.modulePath, { moduleId: mod.id }, 'module'), ...files.map(f => M.fact(f.filePath, f, 'file'))]);
 
         // Quick Action Bar: Enter Inside + Peel Shell + Center + Isolate Neighbors + Trace Signal + Open Source
         const actionRow = mkEl('div', 'organism-action-row');
+        actionRow.append(exploreButton({ label: mod.name, moduleId: mod.id, precision: 'module' }));
         const isIso = Boolean(neighborFocus && neighborFocus.kind === 'module' && neighborFocus.id === mod.id);
         const isInsideHere = shellMode === 'inside' && drillLevel === 'module' && insideModuleId === mod.id;
         const isPeelHere = shellMode === 'peel';
@@ -4633,6 +7128,9 @@
         hero.append(head);
         hero.append(mkEl('h4', '', file.name));
         hero.append(mkEl('div', 'arch-path', file.filePath));
+        if (file.precision !== 'filesAndFunctions') hero.append(mkEl('p', 'organism-hit-sub',
+            'File precision · function roles and execution are unknown.'));
+        hero.append(exploreButton({ label: file.name, source: file.sourceLocation, moduleId: file.moduleId, precision: 'file' }));
         inspectorBody.append(hero);
 
         inspectorBody.append(kpiGrid([
@@ -4655,6 +7153,24 @@
             else if (sceneApi && sceneApi.focusFile) sceneApi.focusFile(file.id);
         }, 'arch-btn'));
         inspectorBody.append(actions);
+
+        renderMessageLinks(site => site.fileId === file.id);
+        const homes = new Set([organOfModule(file.moduleId)]);
+        for (const fn of visibleIdx.functionsByFile.get(file.id) || []) homes.add(organOfModule(file.moduleId, fn.id));
+        const contributions = Array.from(homes).filter(Boolean).map(group => ({
+            group, roles: M.atlasAnatomy(visibleModel, visibleIdx, group).roles.filter(r => r.site.filePath === file.filePath)
+        }));
+        const roles = contributions.flatMap(c => c.roles);
+        whyHere([M.fact(file.filePath, file, 'file'), ...roles.flatMap(r => r.facts)]);
+        if (roles.length) {
+            const sites = mkSection('Roles in this file', roles.length, true);
+            for (const item of contributions) {
+                if (!item.roles.length) continue;
+                if (contributions.length > 1) sites.body.append(mkEl('strong', '', item.group.name));
+                roleRows(sites.body, item.roles, item.group.id);
+            }
+            inspectorBody.append(sites.details);
+        }
 
         // File Revision Diff summary (Green added / Yellow modified / Red removed functions, DEC-021)
         const stFileDiff = currentState();
@@ -4798,6 +7314,8 @@
         hero.append(mkEl('h4', '', fn.qualifiedName || fn.name));
         hero.append(mkEl('div', 'arch-path', fn.filePath + (line ? ':' + line + (endLine ? '-' + endLine : '') : '')));
         inspectorBody.append(hero);
+        whyHere([M.symbol(fn)]);
+        hero.append(exploreButton({ label: fn.qualifiedName || fn.name, fnId: fn.id, source: fn.sourceLocation }));
 
         inspectorBody.append(kpiGrid([
             { label: 'Lines', value: String(fn.loc || 0), color: lp.membrane },
@@ -4824,6 +7342,8 @@
             }, 'arch-btn'));
         }
         inspectorBody.append(actions);
+
+        renderMessageLinks(site => site.functionId === fn.id || site.code?.handlerId === fn.id);
 
         // Function Revision Diff card when comparing revisions (DEC-021)
         const stFnDiff = currentState();
@@ -4864,7 +7384,9 @@
         hero.append(mkEl('h4', '', ep.name || 'Entry point'));
         hero.append(mkEl('div', 'arch-path', (ep.filePath || '') + (ep.line ? ':' + ep.line : '')));
         inspectorBody.append(hero);
+        whyHere([M.fact(ep.name, ep)]);
         const row = mkEl('div', 'organism-action-row');
+        row.append(exploreButton({ label: ep.name, fnId: ep.functionId, source: ep, moduleId: ep.moduleId }));
         if (ep.moduleId) {
             row.append(mkButton('⚡ Trace Signal', function () {
                 stimulateTarget(ep.moduleId);
@@ -5027,7 +7549,7 @@
         if (assessment.gapSummary) {
             hero.append(mkEl('p', 'organism-sec-gap-line', assessment.gapSummary));
         } else {
-            hero.append(mkEl('p', 'organism-hero-summary', 'This external boundary is guarded by concrete security controls verified in source code.'));
+            hero.append(mkEl('p', 'organism-hero-summary', 'Module-level hints only. Check the specific port for evidence in its handler.'));
         }
         inspectorBody.append(hero);
 
@@ -5118,6 +7640,7 @@
         hero.append(mkEl('h4', '', ctrl.title));
         hero.append(mkEl('p', 'organism-hero-summary', ctrl.summary || ''));
         inspectorBody.append(hero);
+        whyHere(M.edgeFacts(ctrl, visibleIdx));
 
         const threatBox = mkEl('div', 'organism-format-box');
         threatBox.style.borderColor = col;
@@ -5172,6 +7695,7 @@
     function renderBackboneInspector() {
         if (!visibleModel || !visibleIdx) return;
         const dark = isDark();
+        systemRows('Foundation · definitions and uses', participation().rows.filter(row => row.layer === 'foundation'));
         const pal = M.systemPalette('skeletal', dark);
         const organsMap = (visibleModel.anatomy && visibleModel.anatomy.organs) || {};
         const mods = visibleModel.modules || [];
@@ -5313,6 +7837,7 @@
             pills.append(mkEl('span', 'organism-kind-pill', '⇄ Bidirectional'));
         }
         inspectorBody.append(pills);
+        whyHere(M.edgeFacts(vessel, visibleIdx, chInfo?.elements));
 
         if (kind === 'vessel' && chInfo) {
             const src = visibleIdx.modulesById.get(vessel.sourceModuleId);
@@ -5468,19 +7993,47 @@
         }
 
         const target = M.spanTargetInfo(span);
+        const recording = st.comparison ? (side === 'B' ? st.comparison.recordingB : st.comparison.recordingA) : st.activeRecording;
+        if (visibleModel?.anatomy && span.attributes?.['markview.guard.rule']) {
+            const index = participation();
+            for (const [id, spans] of M.guardHits(index, recording, snapId)) {
+                if (spans.some(hit => hit.spanKey === span.spanKey)) inspectorBody.append(siteRow(index.byId.get(id)));
+            }
+        }
+        const boundary = M.recordedBoundaries(stateForSide(side).model, recording).get(span.spanKey);
+        if (boundary) {
+            callBoundary.hidden = false;
+            callBoundary.textContent = boundary;
+            inspectorBody.append(factRow('Boundary', boundary));
+        }
         const sideLabel = side === 'A' ? 'Run A · ' : (side === 'B' ? 'Run B · ' : '');
         inspectorBody.append(mkEl('span', 'organism-kind-pill' + (span.statusCode === 'error' ? ' is-error' : ''),
             sideLabel + (span.statusCode === 'error' ? 'Recorded Error Span' : span.isWaitingInterval ? 'Waiting Interval' : 'Recorded Span')));
         inspectorBody.append(mkEl('h4', '', span.name || span.spanKey || 'Span'));
+        inspectorBody.append(factRow('Occurrence', span.spanKey));
+        if (span.parentSpanId) inspectorBody.append(factRow('↳ Parent', span.traceId + ':' + span.parentSpanId));
+        whyHere(M.observation(span, visibleIdx));
         if (span.serviceName) inspectorBody.append(factRow('Service', span.serviceName));
         if (span.stepKey) inspectorBody.append(factRow('Step key', span.stepKey));
         if (span.attemptNumber) inspectorBody.append(factRow('Attempt #', String(span.attemptNumber)));
         inspectorBody.append(factRow('Timing', M.formatMs(span.startOffsetMs) + ' → ' + M.formatMs(span.endOffsetMs) + ' (' + M.formatMs(span.durationMs) + ')'));
+        inspectorBody.append(factRow('Span status', span.statusCode || 'Unknown'));
         if (span.isWaitingInterval) inspectorBody.append(factRow('Wait kind', span.waitKind || 'recorded wait'));
         if (span.isRetryAttempt) inspectorBody.append(factRow('Retry of', span.retryOfSpanKey || 'explicitly linked'));
         if (span.statusCode === 'error') inspectorBody.append(factRow('Error', span.statusMessage || 'error'));
         inspectorBody.append(factRow('Mapping status', target.mapped ? ('Mapped (' + target.precision + ' via ' + target.source + ')') : 'Observed (unmapped — no unique target)'));
+        const pair = matchingSpanPair(st.comparison, span.spanKey, side);
+        if (pair) {
+            const other = side === 'B' ? 'A' : 'B';
+            inspectorBody.append(mkButton('Inspect paired step in Run ' + other,
+                () => chooseRecordedOccurrence(pair['spanKey' + other], other), 'arch-btn'),
+            factRow('Elapsed difference (B − A)', 'start ' + recordedTime(pair.startDeltaMs) +
+                ' · duration ' + recordedTime(pair.durationDeltaMs)));
+        }
 
+        if (target.mapped) inspectorBody.append(exploreButton({ label: target.label, fnId: target.functionId,
+            source: target.filePath ? { filePath: target.filePath, line: target.line || 1 } : null,
+            moduleId: target.moduleId, precision: target.precision }));
         if (target.filePath) {
             inspectorBody.append(mkEl('div', 'arch-path', target.filePath + (target.line ? ':' + target.line : '')));
             inspectorBody.append(mkButton('Open Snapshot Source', function () {
@@ -5496,8 +8049,10 @@
         const evs = span.events || [];
         if (evs.length) {
             inspectorBody.append(mkEl('h5', '', 'Recorded Events (' + evs.length + ')'));
-            evs.forEach(function (ev) {
-                const line = mkEl('div', 'organism-event-row');
+            evs.forEach(function (ev, i) {
+                const line = ev.kind === 'messageSend' || ev.kind === 'messageReceive' ?
+                    mkButton('', () => chooseRecordedOccurrence(ev.occurrenceId || span.spanKey + ':event:' + i, side),
+                        'arch-btn organism-event-row') : mkEl('div', 'organism-event-row');
                 const icon = ev.kind === 'messageSend' ? '↗ Send' : ev.kind === 'messageReceive' ? '↘ Receive' : ev.kind;
                 line.textContent = icon + ' · ' + (ev.name || '') + (ev.destination ? ' [' + ev.destination + ']' : '') + ' @ ' + M.formatMs(ev.offsetMs);
                 inspectorBody.append(line);
@@ -5516,7 +8071,7 @@
         inspectorBody.append(mkEl('span', 'organism-kind-pill is-divergence', '✦ Divergence Point · ' + (div.kind || 'diff')));
         inspectorBody.append(mkEl('h4', '', div.summary || div.stepKey || 'Divergence'));
         inspectorBody.append(factRow('Elapsed offset', M.formatMs(div.offsetMs)));
-        if (div.side) inspectorBody.append(factRow('Side', div.side));
+        if (div.run) inspectorBody.append(factRow('Run', div.run === 'both' ? 'A and B' : div.run));
         if (div.stepKey) inspectorBody.append(factRow('Step key', div.stepKey));
         if (div.attemptNumber) inspectorBody.append(factRow('Attempt #', String(div.attemptNumber)));
 
@@ -5528,17 +8083,29 @@
             }, 'arch-btn organism-primary-btn'));
         }
 
-        if (div.spanKeyA) {
-            inspectorBody.append(mkButton('Inspect Run A Span', function () {
-                selection = { kind: 'span', id: div.spanKeyA, side: 'A', item: { spanKey: div.spanKeyA } };
-                renderInspector();
-            }, 'arch-link'));
+        for (const side of ['A', 'B']) {
+            const event = div['eventId' + side];
+            const id = event || div['spanKey' + side];
+            if (id) inspectorBody.append(mkButton('Inspect Run ' + side + (event ? ' Crossing' : ' Span'),
+                () => chooseRecordedOccurrence(id, side), 'arch-link'));
         }
-        if (div.spanKeyB) {
-            inspectorBody.append(mkButton('Inspect Run B Span', function () {
-                selection = { kind: 'span', id: div.spanKeyB, side: 'B', item: { spanKey: div.spanKeyB } };
-                renderInspector();
-            }, 'arch-link'));
+    }
+
+    function renderUnpairedOccurrences(cmp) {
+        inspectorBody.append(mkEl('h4', '', 'Unpaired occurrences'));
+        const reasons = { missingFields: 'Missing step key or attempt', ambiguousKey: 'Ambiguous step key and attempt',
+            noCounterpart: 'No counterpart with this key and attempt' };
+        for (const side of ['A', 'B']) {
+            const items = cmp['onlyIn' + side] || [];
+            const section = mkSection('Run ' + side + ' · ' + cmp['recording' + side].name, items.length, true);
+            for (const item of items) {
+                const label = item.name + (item.attemptNumber ? ' · attempt ' + item.attemptNumber : '');
+                const button = mkButton(label, () => chooseRecordedOccurrence(item.spanKey, side), 'arch-btn');
+                button.dataset.unpairedSpan = item.spanKey;
+                section.body.append(button, factRow(reasons[item.reason], recordedTime(item.startOffsetMs) +
+                    ' · ' + recordedTime(item.durationMs) + ' duration · ' + item.statusCode));
+            }
+            inspectorBody.append(section.details);
         }
     }
 
@@ -5551,6 +8118,13 @@
 
         inspectorBody.append(mkEl('p', 'arch-muted organism-mapping-note',
             'Resolution order on import: (1) service + operation rule, (2) OTLP code attributes, (3) service-only rule to one module. Imported recordings keep their import-time mappings unchanged.'));
+
+        const payloadRules = mappings.payloadMappings || [];
+        inspectorBody.append(mkEl('h5', '', 'Message fields (' + payloadRules.length + ')'),
+            mkEl('p', 'arch-muted organism-mapping-note', 'Edit payloadMappings in .dde/organism/trace-mappings.json and reopen the recording. Source mappings stay fixed.'));
+        for (const rule of payloadRules) inspectorBody.append(factRow(rule.field,
+            [rule.snapshotId, rule.service, rule.operation, rule.direction, rule.destination,
+                (rule.scope || 'event') + '.' + rule.attribute].filter(Boolean).join(' · ')));
 
         inspectorBody.append(mkEl('h5', '', 'Service + Operation Rules (' + (mappings.serviceOperations || []).length + ')'));
         (mappings.serviceOperations || []).forEach(function (rule) {
@@ -6033,7 +8607,7 @@
         const secCard = mkEl('div', 'organism-diff-card');
         secCard.style.borderLeftColor = secCol;
         const sHead = mkEl('div', 'organism-hit-top');
-        sHead.append(mkEl('span', 'organism-hit-title', '🛡 Security Protection'));
+        sHead.append(mkEl('span', 'organism-hit-title', 'Security hints · module scope'));
         const sBadge = mkEl('span', 'organism-mini-badge', secMeta ? (secMeta.icon + ' ' + secMeta.label) : 'Internal');
         sBadge.style.borderColor = secCol;
         sBadge.style.color = secCol;
@@ -6042,7 +8616,7 @@
         if (port.gapSummary) {
             secCard.append(mkEl('div', 'organism-sec-gap-line', port.gapSummary));
         } else if ((port.securityControls || []).length) {
-            secCard.append(mkEl('div', 'organism-hit-sub', 'Guarded by ' + port.securityControls.length + ' verified security control(s).'));
+            secCard.append(mkEl('div', 'organism-hit-sub', port.securityControls.length + ' module hints. Inspect the operation for check evidence.'));
         } else {
             secCard.append(mkEl('div', 'organism-hit-sub', 'Operates inside the local application trust boundary.'));
         }
@@ -6164,6 +8738,260 @@
         return { wrap: wrap, input: input };
     }
 
+    // Restore the previous view, never a DOM node or a source object from an old snapshot.
+    function selectionName() {
+        const item = selection?.item;
+        return item?.filePath || item?.name || item?.title || item?.label || item?.subject?.subject || selection?.kind;
+    }
+
+    function clearNavigation() {
+        missingSelection = focusReturn = null;
+        revealed.clear();
+        stepSelected = false;
+        navigation.length = 0;
+    }
+
+    function bookmark() {
+        return {
+            address: M.selectionAddress(selection), name: selectionName(), cut: cutawayId,
+            camera: sceneApi?.getCamera(), snapshot: visibleModel?.snapshotId, arrangement: arrangeMode,
+            shellMode, drillLevel, insideModuleId, insideFileId, insideFunctionId, showSoloShell,
+            layers: new Set(activeLayers), overlays: new Set(overlays), scroll: inspectorBody.scrollTop,
+            revealed: new Map(revealed),
+            step: scenarioStep, stepSelected, recording: scenarioRecord?.recordingId, list: searchListOpen
+        };
+    }
+
+    function restoreView(saved, keepNewSelection = false) {
+        const same = saved.snapshot === visibleModel?.snapshotId;
+        if (same && (!saved.insideModuleId || visibleIdx.modulesById.has(saved.insideModuleId)) &&
+            (!saved.insideFileId || visibleIdx.filesById.has(saved.insideFileId)) &&
+            (!saved.insideFunctionId || visibleIdx.functionsById.has(saved.insideFunctionId))) {
+            ({ shellMode, drillLevel, insideModuleId, insideFileId, insideFunctionId, showSoloShell } = saved);
+            sceneApi?.setShellMode(shellMode, insideModuleId, showSoloShell, currentDrillTarget());
+            syncShellModeUI();
+        }
+        activeLayers = saved.layers;
+        syncAtlasButtonsUI();
+        sceneApi?.setAtlasLayer(currentLayerFilterArg(), { autoZoom: false });
+        overlays.clear();
+        saved.overlays.forEach(layer => overlays.add(layer));
+        if (!keepNewSelection || saved.address) {
+            revealed = same ? saved.revealed : new Map();
+            dismissCutaway();
+            selection = M.resolveSelection(visibleModel, visibleIdx, saved.address,
+                saved.address?.kind === 'systemBundle' ? systemVisibility() : null);
+            missingSelection = !selection && saved.address ? { address: saved.address, name: saved.name, cut: saved.cut } : null;
+            if (selection && findOrgan(saved.cut)) openCutaway(findOrgan(saved.cut), true);
+        }
+        if (same && scenario?.byId.has(saved.step) && saved.recording === scenarioRecord?.recordingId) {
+            const row = scenario.byId.get(saved.step);
+            if (['span', 'error', 'scenarioStep'].includes(saved.address?.kind)) {
+                selection = stepHit(row);
+                missingSelection = null;
+            }
+            pauseScenario();
+            scenarioStep = saved.step;
+            stepSelected = saved.stepSelected;
+            if (row.span || row.gap) seekTo(row.offsetMs);
+            updateScenarioControls();
+        }
+        searchListOpen = !!searchQuery && saved.list;
+        sceneApi?.setSelection(selection);
+        if (same && saved.arrangement === arrangeMode && saved.camera) sceneApi?.setCamera(saved.camera);
+        syncInspectorHeader();
+    }
+
+    function enterFocus() {
+        if (focusReturn) return;
+        focusReturn = bookmark();
+        navigation.length = 0;
+        dismissCutaway();
+        if (shellMode !== 'shell') setShellMode('shell', { fitAfterExit: false });
+    }
+
+    function syncNavigationNote() {
+        let text = '';
+        if (missingSelection) {
+            const scope = isFolderFiltered ? 'folder “' + activeFolderScope + '”' : 'this snapshot';
+            text = 'Selection unavailable in ' + scope + ' · ' + missingSelection.name +
+                '. No matching ID. Restore the previous scope or choose another item.';
+        } else if (selection && visibleModel && (!isAllLayersEnabled() || atlasFocus || neighborFocus)) {
+            const item = selection.item;
+            const ids = selection.kind === 'organ' ? item.moduleIds :
+                selection.kind === 'module' ? [selection.id] : item?.points?.map(p => p.moduleId) ||
+                [item?.moduleId || item?.sender?.moduleId || item?.target?.item?.moduleId].filter(Boolean);
+            const shown = ids.length && systemVisibility();
+            if (shown && !ids.some(id => shown[id])) text = 'Selection outside the current filter · ' + selectionName() +
+                '. Clear the filter to see it on the map.';
+        }
+        navigationNote.hidden = !text;
+        navigationNote.textContent = text;
+    }
+
+    // The outline is an alternative to picking a projected label. Its counts use
+    // the same participants as the cards, even when the map omits crowded labels.
+    function openOutline() {
+        if (!visibleModel) return;
+        dismissCutaway();
+        inspectMember(null, 'outline', { id: 'outline' });
+        focusFirst(inspectorBody);
+    }
+
+    function bundleRow(bundle) {
+        const count = bundle.entries.length;
+        const row = hitRow(bundle.start + ' → ' + bundle.end, countLabel(count, 'route', 'routes'),
+            bundle.entries[0].mechanism + (bundle.hidden ? ' · outside focus · ' + bundle.hidden : ''), '', () => {
+                overlays.add(bundle.layer);
+                if (count === 1) showSite(bundle.entries[0]);
+                else inspectMember(null, 'systemBundle', bundle);
+            });
+        row.dataset.routeCount = String(count);
+        return row;
+    }
+
+    function renderOutline() {
+        const tree = mkEl('nav', 'organism-outline');
+        tree.setAttribute('aria-label', 'Anatomy outline');
+        tree.append(mkEl('p', 'organism-hit-sub', '↑ ↓ Move · Enter Open · Esc Back · / Search · T Timeline'));
+        if (scenario) tree.append(mkButton('Timeline · ' + scenarioRows().length + ' steps', focusTimeline));
+        const groups = visibleModel.anatomy?.organGroups || [];
+        const organs = mkSection('Organs', groups.length);
+        pagedRows(organs.body, 'Organs', groups, group => {
+            const row = hitRow(group.name, countLabel(group.moduleIds.length, 'module', 'modules'),
+                (group.paths || []).join(' · '), '', () => selectOrgan(group.id));
+            row.dataset.organId = group.id;
+            return row;
+        });
+        if (groups.length) tree.append(organs.details);
+        const index = participation();
+        const systems = mkSection('Systems', index.views.length);
+        for (const view of index.views) {
+            const row = hitRow(view.title, String(view.entries.length), view.question, '', () => showSystem(view));
+            row.dataset.systemView = view.id;
+            systems.body.append(row);
+        }
+        tree.append(systems.details);
+        const routes = M.systemBundles(index, new Set(['transport']), null, systemVisibility());
+        const section = mkSection('Transport routes', routes.reduce((sum, b) => sum + b.entries.length, 0));
+        if (routes.length) {
+            pagedRows(section.body, 'Transport routes', routes, bundleRow);
+        } else section.body.append(mkEl('p', 'arch-muted', 'No recognized transport in this scope. Browse modules and files below.'));
+        tree.append(section.details);
+        const modules = mkSection('Source modules', visibleModel.modules.length, !groups.length);
+        pagedRows(modules.body, 'Source modules', visibleModel.modules, mod => {
+            const files = visibleIdx.filesByModule.get(mod.id) || [];
+            const row = hitRow(mod.modulePath || mod.name, countLabel(files.length, 'file', 'files'),
+                files.length ? mod.name : 'Module only', '', () => inspectMember(null, 'module', mod));
+            row.dataset.moduleId = mod.id;
+            return row;
+        });
+        tree.append(modules.details);
+        inspectorBody.append(tree);
+    }
+
+    function controlsIn(panel) {
+        return Array.from(panel.querySelectorAll('button:enabled, summary')).filter(el =>
+            !el.closest('[hidden]') && el.getClientRects().length);
+    }
+
+    function focusFirst(panel) {
+        const first = controlsIn(panel)[0];
+        if (first) first.focus();
+        else outlineBtn.focus();
+    }
+
+    function focusTimeline() {
+        if (!scenario) return;
+        pauseScenario();
+        pausePlayback();
+        const row = scenarioPane.querySelector('[aria-current="true"]') || scenarioPane.querySelector('[data-scenario-row]');
+        if (row instanceof HTMLElement) row.focus();
+    }
+
+    function goBack() {
+        const saved = navigation.pop();
+        if (!saved) return false;
+        restoreView(saved);
+        syncFocusBar();
+        renderInspector();
+        const panel = saved.panel;
+        const sections = panel.querySelectorAll('details');
+        saved.expanded.forEach((open, i) => { if (sections[i]) sections[i].open = open; });
+        inspectorBody.scrollTop = saved.scroll;
+        const previous = controlsIn(panel)[saved.index];
+        if (previous) previous.focus();
+        else if (saved.origin?.isConnected) saved.origin.focus();
+        else focusFirst(inspectorBody);
+        return true;
+    }
+
+    // Keep arrow keys inside the current panel. Enter on a button must never
+    // fall through to the scene's Enter-to-drill handler.
+    function navigateKey(ev, target) {
+        const panel = [inspectorBody, cutaway, scenarioPane].find(el => el.contains(target));
+        if (ev.key === 'Escape') {
+            if (goBack()) return true;
+            if (searchQuery) { clearSearch(); searchInput.focus(); return true; }
+            if (signal || neighborFocus) return false;
+            if (activeOnly) { setActiveOnly(false); activeOnlyBtn.focus(); return true; }
+            if (cutawayId) { closeCutaway(); return true; }
+            if (selection && shellMode !== 'inside') {
+                inspectorBackBtn.click();
+                outlineBtn.focus();
+                return true;
+            }
+            return false;
+        }
+        if (ev.key === '/') {
+            if (inspectorMode === 'mappings') {
+                inspectorMode = 'inspect';
+                syncInspectorHeader();
+                renderInspector();
+            }
+            if (inspectorCollapsed) setInspectorCollapsed(false);
+            searchInput.focus();
+            return true;
+        }
+        if (ev.key.toLowerCase() === 't' && scenario) { focusTimeline(); return true; }
+        const outline = ev.key.toLowerCase() === 'o';
+        const activate = ev.key === 'Enter' || ev.key === ' ';
+        if (panel && ['Home', 'End', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(ev.key)) {
+            const controls = controlsIn(panel);
+            const index = controls.indexOf(target);
+            const details = target.closest('details');
+            if (ev.key === 'ArrowLeft' && details) {
+                details.open = false;
+                details.querySelector('summary')?.focus();
+            } else if (ev.key === 'ArrowRight' && target.tagName === 'SUMMARY' && !details?.open) {
+                details.open = true;
+            } else {
+                const delta = ev.key === 'ArrowDown' || ev.key === 'ArrowRight' ? 1 : -1;
+                const next = ev.key === 'Home' ? 0 : ev.key === 'End' ? controls.length - 1 : index + delta;
+                controls[next]?.focus();
+            }
+            return true;
+        }
+        if (!outline && !(activate && (panel || target === outlineBtn) && target?.matches('button, summary'))) return false;
+        const source = panel || inspectorBody;
+        const saved = {
+            ...bookmark(), origin: panel ? null : target, panel: source,
+            index: controlsIn(source).indexOf(target), expanded: Array.from(source.querySelectorAll('details'), d => d.open)
+        };
+        const before = selection;
+        if (outline) openOutline();
+        else target.click();
+        if (selection !== before || cutawayId !== saved.cut || scenarioStep !== saved.step || saved.list !== searchListOpen) {
+            navigation.push(saved);
+            if (navigation.length > 48) navigation.shift();
+            if (!cutawayId || cutawayId === saved.cut) focusFirst(inspectorBody);
+        } else if (!target.isConnected && !root.contains(document.activeElement)) {
+            const replacement = controlsIn(source)[saved.index];
+            replacement?.focus();
+        }
+        return true;
+    }
+
     // ------------------------------------------------------------------ Event listeners
 
     searchInput.addEventListener('input', function () {
@@ -6173,7 +9001,11 @@
         searchChanged();
     });
     searchInput.addEventListener('keydown', function (ev) {
-        if (ev.key === 'Escape' && searchQuery) {
+        if ((ev.key === 'ArrowDown' || ev.key === 'Enter') && searchQuery) {
+            ev.preventDefault();
+            focusFirst(inspectorBody);
+        } else if (ev.key === 'Escape' && searchQuery) {
+            ev.preventDefault();
             clearSearch();
             ev.stopPropagation();
         }
@@ -6195,11 +9027,17 @@
     // Keyboard shortcuts for smooth pan, mode toggle (H), shell peel (P), inside-only (I), fit (F), and Esc.
     window.addEventListener('keydown', function (ev) {
         if (!active || !sceneApi) return;
-        const target = /** @type {HTMLElement|null} */ (ev.target);
+        const target = ev.target instanceof HTMLElement ? ev.target : document.body;
         if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) {
             return;
         }
-        if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
+        if (target !== document.body && !root.contains(target)) return;
+        if (ev.defaultPrevented || ev.metaKey || ev.ctrlKey || ev.altKey || target.closest('dialog')) return;
+        if (navigateKey(ev, target)) {
+            ev.preventDefault();
+            return;
+        }
+        if (cutawayId || target.closest('button, summary') && (ev.key === 'Enter' || ev.key === ' ')) return;
         if (ev.key === 'ArrowLeft') {
             ev.preventDefault();
             sceneApi.panBy(-1, 0);
@@ -6354,7 +9192,7 @@
 
     scrubber.addEventListener('input', function () {
         pausePlayback();
-        seekTo(Number(scrubber.value) || 0);
+        seekRecording(Number(scrubber.value) || 0);
     });
 
     // ------------------------------------------------------------------ X-Ray lifecycle entrypoints
@@ -6364,9 +9202,15 @@
     }
 
     function reset() {
+        clearNavigation();
+        overlays.clear();
+        dismissCutaway();
         pausePlayback();
+        scenarioRequest = null;
+        resetScenario();
         selection = null;
         neighborFocus = null;
+        atlasFocus = null;
         shellMode = 'shell';
         drillLevel = 'system';
         insideModuleId = null;
@@ -6462,6 +9306,10 @@
         syncSceneData();
         renderControls();
         syncTimelineStructure();
+        const previousScenario = scenario;
+        syncScenario();
+        if (scenario && scenario !== previousScenario && !scenarioRecord && scenarioStep &&
+            (!previousScenario || previousScenario.mode === 'Recorded run' || stepSelected)) chooseScenarioRow(scenarioStep);
         syncInspectorHeader();
         syncFocusBar();
         renderInspector();
@@ -6469,6 +9317,7 @@
 
     function hide() {
         active = false;
+        pauseScenario();
         pausePlayback();
         stopSignalTimer();
         if (sceneApi) sceneApi.pause();

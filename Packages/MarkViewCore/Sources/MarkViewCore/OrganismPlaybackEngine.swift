@@ -138,7 +138,7 @@ public enum OrganismPlaybackEngine {
             where (event.kind == .messageSend || event.kind == .messageReceive) && event.offsetMs <= elapsedMs + epsilon {
                 occurredMessageEvents.append(
                     OrganismPlaybackMessageEvent(
-                        id: "\(span.spanKey):event:\(idx)",
+                        id: eventId(span.spanKey, idx),
                         spanKey: span.spanKey,
                         kind: event.kind,
                         offsetMs: event.offsetMs,
@@ -328,5 +328,93 @@ public enum OrganismPlaybackEngine {
         let span = end - start
         guard span > epsilon else { return 1.0 }
         return min(1.0, max(0.0, (elapsedMs - start) / span))
+    }
+}
+
+extension OrganismPlaybackEngine {
+    static func eventId(_ spanKey: String, _ index: Int) -> String {
+        "\(spanKey):event:\(index)"
+    }
+
+    // This projection is rebuilt for each open. In particular, a new rule may explain
+    // an old capture without modifying its source resolution or importing it again.
+    static func prepareTimeline(_ recording: inout OrganismImportedRecording, mappings: OrganismMappingTable) {
+        recording.playbackTimestamps = eventTimestamps(for: recording)
+        let rules = mappings.schemaVersion == OrganismTraceConstants.mappingTableSchemaVersion
+            ? mappings.payloadMappings.filter { $0.snapshotId == recording.snapshotId } : []
+        for i in recording.spans.indices {
+            var span = recording.spans[i]
+            let operationRules = rules.filter {
+                !$0.service.isEmpty && !$0.operation.isEmpty && $0.service == span.serviceName && $0.operation == span.name
+            }
+            let counts = Dictionary(grouping: span.events, by: \.kind).mapValues(\.count)
+            let events = span.events.enumerated().map { index, item -> OrganismSpanEvent in
+                var event = item
+                guard event.kind == .messageSend || event.kind == .messageReceive else { return event }
+                event.occurrenceId = eventId(span.spanKey, index)
+                event.bindings = bindings(for: event, span: span, rules: operationRules, unique: counts[event.kind] == 1)
+                return event
+            }
+            span.events = events
+            recording.spans[i] = span
+        }
+    }
+
+    private struct Claim: Hashable {
+        let scope: String
+        let attribute: String
+        let field: String
+    }
+
+    private static func bindings(
+        for event: OrganismSpanEvent, span: OrganismImportedSpan, rules: [OrganismPayloadMapping], unique: Bool
+    ) -> [OrganismPayloadBinding] {
+        let prefix = "markview.payload.field."
+        let direction = event.kind == .messageSend ? "send" : "receive"
+        var annotations: [Claim: String] = [:]
+        var matches: [Claim: [OrganismPayloadMapping]] = [:]
+        for (key, field) in event.attributes where key.hasPrefix(prefix) {
+            let name = String(key.dropFirst(prefix.count))
+            guard !name.isEmpty, !field.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  event.attributeTypes == nil || event.attributeTypes?[key] == "string" else { continue }
+            annotations[Claim(scope: "event", attribute: name, field: field)] = key
+        }
+        for rule in rules where rule.direction == direction {
+            let scope = rule.scope ?? "event"
+            guard scope == "event" || (scope == "span" && unique),
+                  rule.destination == nil || rule.destination == event.destination,
+                  !rule.attribute.isEmpty, !rule.field.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+            matches[Claim(scope: scope, attribute: rule.attribute, field: rule.field), default: []].append(rule)
+        }
+        // A project can retain an alias used only by older instrumentation.
+        // A rule for a missing attribute cannot contradict a captured value.
+        func present(_ claim: Claim) -> Bool {
+            let attributes = claim.scope == "span" ? span.attributes : event.attributes
+            return attributes[claim.attribute] != nil
+        }
+        let allClaims = Set(annotations.keys).union(matches.keys)
+        let captured = Set(allClaims.filter(present).map(\.field))
+        let claims = allClaims.filter { present($0) || !captured.contains($0.field) || annotations[$0] != nil }
+        let byField = Dictionary(grouping: claims, by: \.field)
+        let byAttribute = Dictionary(grouping: claims) { $0.scope + "." + $0.attribute }
+        return claims.sorted { ($0.field, $0.scope, $0.attribute) < ($1.field, $1.scope, $1.attribute) }.map { claim in
+            let onSpan = claim.scope == "span"
+            let value = (onSpan ? span.attributes : event.attributes)[claim.attribute]
+            let type = (onSpan ? span.attributeTypes : event.attributeTypes)?[claim.attribute]
+            let status: OrganismPayloadBinding.Status
+            if byField[claim.field]?.count != 1 || byAttribute[claim.scope + "." + claim.attribute]?.count != 1 {
+                status = .conflict
+            } else if claim.attribute.hasPrefix(prefix) || value == nil {
+                status = .unavailable
+            } else if value == "[REDACTED]" {
+                status = .redacted
+            } else {
+                status = .captured
+            }
+            return OrganismPayloadBinding(
+                field: claim.field, attribute: claim.attribute, scope: claim.scope,
+                annotation: annotations[claim], mappings: matches[claim] ?? [], status: status, valueType: type
+            )
+        }
     }
 }

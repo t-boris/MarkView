@@ -21,8 +21,22 @@ final class OrganismChannelScanCache {
     private var codeLinesByFile: [String: [CodeLine]] = [:]
     private var protocolElementsByFile: [String: [ProtocolElement]] = [:]
 
-    init(files: [String: String]) {
+    /// Cross-module calls resolved from concrete receivers can lack a package-qualified
+    /// call on the invocation line. Keep them separate from evidence of an import.
+    private(set) var calls: [String: [String: [OrganismChannelFlowElement]]] = [:]
+
+    init(files: [String: String], functions: [OrganismFunction]) {
         self.files = files
+        let declarations = Dictionary(uniqueKeysWithValues: functions.map { ($0.id, $0) })
+        for caller in functions {
+            for call in caller.directCalls ?? [] {
+                guard let id = call.functionId, let target = declarations[id], caller.moduleId != target.moduleId else { continue }
+                calls[caller.moduleId, default: [:]][target.moduleId, default: []].append(
+                    .init(name: target.name + "()", kind: "call", sourceFilePath: caller.filePath,
+                          targetFilePath: target.filePath, line: call.source.line, snippet: call.expression)
+                )
+            }
+        }
     }
 
     /// The lines of code of a file: no blank lines, imports or comments.

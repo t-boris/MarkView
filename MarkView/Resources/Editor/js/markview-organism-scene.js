@@ -662,6 +662,166 @@
         };
     }
 
+    // Project on the current camera in both renderers. This layer has no layout or
+    // camera setters. Every aggregate keeps the individual operation identities.
+    function systemLayer(host, callbacks) {
+        const layer = document.createElement('div');
+        layer.className = 'organism-route-map organism-system-map';
+        host.append(layer);
+        const parts = [];
+        function set(bundles) {
+            layer.replaceChildren();
+            parts.length = 0;
+            const icons = { transport: '→', control: '⇢', foundation: '⊥', contracts: '◇',
+                state: '▣', exchange: '↗', protection: '⬡' };
+            for (const bundle of bundles.slice(0, 40)) {
+                const { entries, start, end, hidden, emphasis } = bundle;
+                const row = entries[0];
+                const line = document.createElement('div');
+                const label = document.createElement('button');
+                label.type = 'button';
+                const kind = ' is-' + row.layer + (emphasis ? ' is-current' : '');
+                line.className = 'organism-route-line' + kind;
+                label.className = 'organism-route-label' + kind;
+                label.dataset.systemMarker = row.layer;
+                label.dataset.mechanism = row.mechanism;
+                const direction = ['contracts', 'foundation'].includes(row.layer) ? ' — ' : ' → ';
+                const name = row.access ? (entries.length > 1 ? entries.length + ' × ' : '') +
+                    (row.access.role === 'Write' ? 'Write → ' + row.label : row.label + ' → ' + row.access.role) :
+                    entries.length > 1 ? entries.length + ' × ' + row.mechanism :
+                    row.layer === 'transport' ? row.mechanism + ' · ' + row.label :
+                    row.layer === 'state' ? row.points[0].role + ' · ' + row.label : row.label;
+                const continuation = hidden ? (bundle.from ? ' · to ' : ' · from ') + hidden :
+                    (!bundle.from || !bundle.to) && !['protection', 'state'].includes(bundle.layer) ?
+                    ' · ' + (!bundle.from ? start : end) : '';
+                const origin = bundle.observed === undefined ? '' : bundle.observed ? 'Reached · ' : 'Code · ';
+                if (bundle.observed !== undefined) label.dataset.reached = String(bundle.observed);
+                const text = (row.check ? row.mechanism + ' · ' : '') + name;
+                // Keep the far endpoint readable when the operation label is truncated.
+                label.textContent = icons[row.layer] + ' ' + origin +
+                    (hidden ? (bundle.from ? 'to ' : 'from ') + hidden + ' · ' + text : text + continuation);
+                label.title = row.check ? origin + row.mechanism + ' · ' + name + ' · ' + M.siteKey(row.check.source) :
+                    start + direction + end + ' · ' + name + continuation;
+                label.setAttribute('aria-label', label.title);
+                label.addEventListener('click', () => callbacks.onSystemMarker(bundle));
+                layer.append(line, label);
+                parts.push({ line, label, bundle });
+            }
+        }
+        function project(layout, screen) {
+            if (!parts.length || !layout) return;
+            const width = host.clientWidth, height = host.clientHeight;
+            const projectId = (id, pin) => {
+                const p = (pin && layout.functionPositions?.[pin]?.position) || layout.modulePositions[id]?.position;
+                return p && screen(p);
+            };
+            const used = [];
+            for (const { line, label, bundle } of parts) {
+                let a = projectId(bundle.from, bundle.fromFunction), b = projectId(bundle.to, bundle.toFunction);
+                line.hidden = label.hidden = !(a || b);
+                if (label.hidden) continue;
+                const single = !bundle.to && ['protection', 'state'].includes(bundle.layer);
+                if (single) b = a;
+                if (!a) a = { x: 8, y: b.y };
+                if (!b) b = { x: width - 8, y: a.y };
+                const dx = b.x - a.x, dy = b.y - a.y;
+                line.style.width = Math.hypot(dx, dy) + 'px';
+                line.style.transform = 'translate(' + a.x + 'px,' + a.y + 'px) rotate(' + Math.atan2(dy, dx) + 'rad)';
+                const x = Math.max(104, Math.min(width - 104, a.x + dx / 2));
+                const offset = bundle.layer === 'contracts' ? 18 : -18;
+                const base = Math.max(18, Math.min(height - 18, a.y + dy / 2 + offset));
+                let y = base;
+                for (let k = 1; k < 21 && used.some(p => Math.abs(p.x - x) < 214 && Math.abs(p.y - y) < 28); k++) {
+                    y = base + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 29;
+                    if (y < 15 || y > height - 15) y = base;
+                }
+                if (used.some(p => Math.abs(p.x - x) < 214 && Math.abs(p.y - y) < 28)) {
+                    label.hidden = true;
+                    continue;
+                }
+                used.push({ x, y });
+                label.style.transform = 'translate(' + x + 'px,' + y + 'px) translate(-50%,-50%)';
+            }
+        }
+        return { set, project, remove: () => layer.remove() };
+    }
+
+    function messageRouteLayer(host, callbacks) {
+        const layer = document.createElement('div');
+        layer.className = 'organism-route-map';
+        host.append(layer);
+        let previous = null;
+        const parts = [];
+        function build(hit) {
+            const { bus, sender, subject, receivers } = hit.item;
+            function segment(from, to, kind, text, action) {
+                const line = document.createElement('div');
+                line.className = 'organism-route-line is-' + kind;
+                const label = document.createElement('button');
+                label.type = 'button';
+                label.className = 'organism-route-label is-' + kind;
+                label.dataset.routeMarker = kind;
+                label.textContent = text;
+                label.title = text;
+                label.addEventListener('click', () => callbacks.onMessageMarker?.(action));
+                layer.append(line, label);
+                parts.push({ line, label, from, to, kind });
+            }
+            if (hit.transport) {
+                segment(sender.moduleId, null, 'transport', '↗ ' + bus.displayName + ' · ' + subject.subject, 'transport');
+                const shown = new Set();
+                for (const [index, receiver] of receivers.entries()) {
+                    const id = receiver.site.moduleId;
+                    if (shown.has(id)) continue;
+                    shown.add(id);
+                    segment(null, id, 'possible', '⇢ ' + (receiver.site.code?.callback || 'Possible delivery') + ' ?', index);
+                }
+            }
+            if (hit.contracts) {
+                const code = sender.code || {};
+                segment(sender.moduleId, null, 'contracts', '◇ ' + (code.payload || 'Wire expression'), 'contracts');
+            }
+        }
+
+        function project(hit, layout, screen) {
+            if (hit?.kind !== 'messageRoute' || !layout) hit = null;
+            const key = hit && [hit.id, hit.transport, hit.contracts].join('|');
+            if (key !== previous) {
+                previous = key;
+                layer.replaceChildren();
+                parts.length = 0;
+                if (hit) build(hit);
+            }
+            if (!hit) return;
+            const position = id => id ? layout.modulePositions[id]?.position : hit.item.bus.position;
+            for (const { from, to, line, label, kind } of parts) {
+                const a = position(from), b = position(to);
+                const start = a && screen(a), end = b && screen(b);
+                label.hidden = line.hidden = !(start && end);
+                if (label.hidden) continue;
+                const dx = end.x - start.x, dy = end.y - start.y;
+                const offset = kind === 'contracts' ? 16 : -16;
+                line.style.width = Math.hypot(dx, dy) + 'px';
+                line.style.transform = 'translate(' + start.x + 'px,' + start.y + 'px) rotate(' + Math.atan2(dy, dx) + 'rad)';
+                label.style.transform = 'translate(' + (start.x + dx / 2) + 'px,' + (start.y + dy / 2 + offset) + 'px) translate(-50%,-50%)';
+            }
+        }
+        return { project, remove: () => layer.remove() };
+    }
+
+    /** @param {HTMLElement} host @param {any} callbacks */
+    function organLabelLayer(host, callbacks) {
+        const layer = document.createElement('div');
+        layer.className = 'organism-labels-layer';
+        layer.setAttribute('aria-hidden', 'true');
+        layer.addEventListener('click', function (ev) {
+            const id = ev.target instanceof HTMLElement && ev.target.dataset.organId;
+            if (id && callbacks.onSelect) callbacks.onSelect({ kind: 'organ', id });
+        });
+        host.appendChild(layer);
+        return layer;
+    }
+
     /**
      * Create a graceful 2D Canvas biological fallback when WebGL is unavailable
      * (e.g., headless WebView environments) — renders dermis silhouette, curved spine,
@@ -674,6 +834,10 @@
         canvas.className = 'organism-fallback-canvas';
         canvas.setAttribute('aria-label', 'Code Organism biological projection');
         host.appendChild(canvas);
+        const labelLayer = organLabelLayer(host, callbacks);
+        const routeLayer = messageRouteLayer(host, callbacks);
+        const systems = systemLayer(host, callbacks);
+        let regionsVisible = true, shellMode = 'shell';
 
         /** @type {any} */ let model = null;
         /** @type {any} */ let layout = null;
@@ -718,6 +882,8 @@
             ctx.fillRect(0, 0, w, h);
 
             hitTargets = [];
+            labelLayer.replaceChildren();
+            if (!model) routeLayer.project(null, null, null);
             if (!model || !(model.modules || []).length) {
                 ctx.fillStyle = dark ? 'rgba(180,220,230,0.65)' : 'rgba(20,55,68,0.65)';
                 ctx.font = '13px -apple-system, sans-serif';
@@ -738,6 +904,8 @@
                 };
             };
 
+            routeLayer.project(selection, layout, proj);
+            systems.project(layout, proj);
             const layerOnly = M.evaluateLayerVisibility(model, activeLayer);
             const baseVis = focusSet ? M.evaluateFocusVisibility(model, layerOnly, focusSet) : layerOnly;
             const isoVis = M.evaluateNeighborIsolation(model, neighborFocus);
@@ -855,6 +1023,9 @@
                 ctx.restore();
             });
 
+            const shells = regionsVisible && shellMode === 'shell' && (focusSet || !playback && !comparison)
+                ? ((anatomy && anatomy.regions) || []).filter(region => region.kind === 'organ' &&
+                    region.moduleIds.some(id => !baseVis.layerFiltered || baseVis.moduleActive[id])) : [];
             // 5. Organs colored by architecture layer (hidden completely when excluded by filter)
             (model.modules || []).forEach(function (mod) {
                 if (baseVis.layerFiltered && !baseVis.moduleActive[mod.id]) return;
@@ -880,12 +1051,41 @@
                 ctx.stroke();
                 hitTargets.push({ x: pt.x, y: pt.y, r: r, hit: { kind: 'module', id: mod.id, item: mod } });
 
-                if (labelsVisible && emph > 0.25) {
+                if ((!shells.length || focusSet) && labelsVisible && emph > 0.25) {
                     ctx.fillStyle = dark ? '#e4f7f5' : '#0f2d38';
                     ctx.font = '11px -apple-system, sans-serif';
                     ctx.textAlign = 'center';
                     ctx.fillText(mod.name, pt.x, pt.y + r + 13);
                 }
+            });
+
+            // Paint in depth order. Picking walks the same list from front to back.
+            shells.sort((a, b) => a.center.z - b.center.z).forEach(region => {
+                const pt = proj(region.center);
+                const r = Math.max(13, (region.radius + 1.6) * scale);
+                const selected = selection && selection.kind === 'organ' && selection.id === region.id;
+                ctx.globalAlpha = 1;
+                const fill = ctx.createRadialGradient(pt.x - r * 0.3, pt.y - r * 0.4, 0, pt.x, pt.y, r);
+                fill.addColorStop(0, selected ? '#ffe9a9' : '#8fe0df');
+                fill.addColorStop(1, selected ? '#ad630e' : '#18617a');
+                ctx.fillStyle = fill;
+                ctx.strokeStyle = dark ? '#a2ebef' : '#155065';
+                ctx.lineWidth = selected ? 3 : 1;
+                ctx.beginPath();
+                ctx.arc(pt.x, pt.y, r, 0, Math.PI * 2);
+                if (!focusSet) {
+                    ctx.fill();
+                    hitTargets.push({ x: pt.x, y: pt.y, r, hit: { kind: 'organ', id: region.id } });
+                }
+                ctx.stroke();
+                if (!labelsVisible) return;
+                const chip = document.createElement('span');
+                chip.className = 'organism-label is-region is-region-organ';
+                chip.dataset.organId = region.id;
+                chip.textContent = region.name + ' · ' + (focusSet ? region.moduleIds.filter(id => baseVis.moduleActive[id]).length + '/' : '') +
+                    region.moduleIds.length + ' · ' + region.origin;
+                chip.style.transform = 'translate(' + pt.x + 'px,' + (pt.y - r * 0.72) + 'px) translate(-50%,-100%)';
+                labelLayer.append(chip);
             });
 
             // 6. Vital flow or playback packets
@@ -999,10 +1199,10 @@
                 const t = hitTargets[i];
                 const dx = x - t.x;
                 const dy = y - t.y;
-                if (dx * dx + dy * dy <= t.r * t.r && t.hit && t.hit.kind === 'module') {
-                    if (callbacks.onEnterInside) callbacks.onEnterInside(t.hit.id, t.hit.item);
-                    return;
-                }
+                if (dx * dx + dy * dy > t.r * t.r || !t.hit) continue;
+                if (t.hit.kind === 'organ' && callbacks.onDrillDeeper) callbacks.onDrillDeeper(t.hit);
+                else if (t.hit.kind === 'module' && callbacks.onEnterInside) callbacks.onEnterInside(t.hit.id, t.hit.item);
+                return;
             }
         });
 
@@ -1013,6 +1213,7 @@
             setData: function (nextModel, nextLayout) {
                 model = nextModel; layout = nextLayout; idx = M.indexModel(model); draw();
             },
+            setSystems: function (bundles) { systems.set(bundles); draw(); },
             setSelection: function (sel) { selection = sel; draw(); },
             setPlaybackState: function (pb, cmp) { playback = pb; comparison = cmp; draw(); },
             setLabelsVisible: function (vis) { labelsVisible = Boolean(vis); draw(); },
@@ -1021,9 +1222,9 @@
             setFocus: function (/** @type {any} */ focus) { focusSet = focus || null; draw(); },
             setLit: function () {},
             setActiveMarks: function () {},
-            setRegionsVisible: function () {},
+            setRegionsVisible: function (vis) { regionsVisible = !!vis; draw(); },
             focusMessageBus: function () {},
-            setShellMode: function () { draw(); },
+            setShellMode: function (mode) { shellMode = mode; draw(); },
             setShowStaticImports: function () { draw(); },
             setShowBackbone: function () { draw(); },
             setInteractionMode: function () {},
@@ -1054,7 +1255,10 @@
             setRevisionDiff: function () { draw(); },
             focusFile: function () {},
             focusVessel: function () {},
-            setCamera: function () {},
+            getCamera: () => ({ panX, panY, zoom }),
+            setCamera: function (cam) {
+                if (cam?.zoom > 0) { panX = cam.panX; panY = cam.panY; zoom = cam.zoom; draw(); }
+            },
             fitCamera: function () { panX = 0; panY = 0; zoom = 1; draw(); },
             setTheme: function () { draw(); },
             pause: function () {},
@@ -1063,6 +1267,7 @@
             getStats: function () {
                 return {
                     webglAvailable: false,
+                    camera: { panX, panY, zoom },
                     drawCalls: 0,
                     fps: 60,
                     visibleModules: model ? (model.modules || []).length : 0,
@@ -1073,6 +1278,9 @@
             dispose: function () {
                 disposed = true;
                 if (ro) ro.disconnect();
+                routeLayer.remove();
+                systems.remove();
+                labelLayer.remove();
                 if (canvas.parentElement) canvas.parentElement.removeChild(canvas);
             }
         };
@@ -1081,7 +1289,7 @@
     /**
      * Create the full Three.js Living Biological Anatomy 3D Scene (DEC-012, DEC-013, DEC-014, DEC-017).
      * @param {HTMLElement} host
-     * @param {{ onSelect?: (hit: any) => void, onEnterInside?: (moduleId: string, mod: any) => void, onDrillDeeper?: (hit: any) => void, onCameraChange?: (cam: any) => void, onVitalTick?: (step: any) => void }} callbacks
+     * @param {{ onSelect?: (hit: any) => void, onMessageMarker?: (marker: string|number) => void, onEnterInside?: (moduleId: string, mod: any) => void, onDrillDeeper?: (hit: any) => void, onCameraChange?: (cam: any) => void, onVitalTick?: (step: any) => void }} callbacks
      */
     function createScene(host, callbacks) {
         const THREE = window['MVThree'];
@@ -1101,10 +1309,9 @@
         host.appendChild(renderer.domElement);
 
         // Projected 2D labels overlay (pointer-events: none so clicks pass straight through).
-        const labelLayer = document.createElement('div');
-        labelLayer.className = 'organism-labels-layer';
-        labelLayer.setAttribute('aria-hidden', 'true');
-        host.appendChild(labelLayer);
+        const labelLayer = organLabelLayer(host, callbacks);
+        const routeLayer = messageRouteLayer(host, callbacks);
+        const systems = systemLayer(host, callbacks);
 
         const scene = new THREE.Scene();
         const camera = new THREE.PerspectiveCamera(45, 1, 0.2, 2600);
@@ -1380,7 +1587,7 @@
         /** @type {Map<string, { bus: any, pos: { x: number, y: number, z: number }, radius: number, hub: any, ring: any, spokes: Map<string, any> }>} */
         const busObjects = new Map();
         /** @type {any[]} */ const busPickables = [];
-        /** Faint hulls that hold the modules of one organ (or one cluster of another arrangement) together. */
+        /** Only an organ owns a selectable surface. Other arrangements retain their translucent hulls. */
         /** @type {Array<{ region: any, mesh: any }>} */ const regionHulls = [];
         let regionsVisible = true;
         /** @type {any} */ let baseLayerVisibility = M.evaluateLayerVisibility(null, 'all');
@@ -1528,6 +1735,7 @@
                 entry.mat.uniforms.uDark.value = dark ? 1.0 : 0.0;
             });
             applyDiffTintToOrgans();
+            syncRegionHullVisibility();
             refreshVesselTheme();
             refreshExternalTheme();
             refreshSecurityTheme();
@@ -2270,16 +2478,15 @@
 
         /** @param {boolean} dark */
         function buildRegionHulls(dark) {
-            clearGroup(regionGroup, false);
-            regionHulls.length = 0;
             const regions = (model && model.anatomy && model.anatomy.regions) || [];
             regions.forEach(function (/** @type {any} */ region) {
-                if (region.isRing || region.kind === 'linked' || (region.moduleIds || []).length < 2) return;
+                const organ = region.kind === 'organ';
+                if (region.isRing || region.kind === 'linked' || (!organ && (region.moduleIds || []).length < 2)) return;
                 const radius = Number(region.radius) || 0;
                 if (radius <= 0) return;
                 const mesh = new THREE.Mesh(
                     new THREE.SphereGeometry(1, 28, 18),
-                    new THREE.MeshBasicMaterial({
+                    organ ? new THREE.MeshPhongMaterial({ shininess: 38 }) : new THREE.MeshBasicMaterial({
                         color: dark ? region.colorDark : region.colorLight,
                         transparent: true,
                         opacity: region.kind === 'system' ? 0.07 : 0.045,
@@ -2291,12 +2498,23 @@
                 mesh.position.set(c.x, c.y, c.z);
                 mesh.scale.setScalar(radius + 1.6);
                 mesh.renderOrder = 0;
+                mesh.userData.regionId = region.id;
                 regionGroup.add(mesh);
                 regionHulls.push({ region: region, mesh: mesh });
             });
+            // A restored snapshot can receive clicks before WebKit schedules its first frame.
+            regionGroup.updateWorldMatrix(true, true);
         }
 
-        /** A hull stays while at least two of its modules are visible. */
+        // Search, Peel and playback need to expose the participating modules.
+        function showOrganShells() {
+            return regionsVisible && shellMode === 'shell' && !focusSet && !revisionDiff && !playbackState && !comparisonState;
+        }
+
+        function showFocusedOutlines() {
+            return regionsVisible && shellMode === 'shell' && !!focusSet;
+        }
+
         function syncRegionHullVisibility() {
             regionHulls.forEach(function (hull) {
                 let visibleMembers = 0;
@@ -2305,7 +2523,22 @@
                     const entry = organMeshes.get(ids[i]);
                     if (entry && entry.mesh.visible) visibleMembers += 1;
                 }
-                hull.mesh.visible = regionsVisible && visibleMembers >= 2;
+                if (hull.region.kind !== 'organ') {
+                    hull.mesh.visible = regionsVisible && visibleMembers >= 2;
+                    return;
+                }
+                const outline = showFocusedOutlines();
+                hull.mesh.visible = (showOrganShells() || outline) && visibleMembers > 0;
+                const material = hull.mesh.material;
+                if (material.wireframe !== outline) {
+                    material.wireframe = material.transparent = outline;
+                    material.opacity = outline ? 0.16 : 1;
+                    material.depthWrite = !outline;
+                    material.needsUpdate = true;
+                }
+                const selected = selection && selection.kind === 'organ' && selection.id === hull.region.id;
+                hull.mesh.material.color.set(selected ? '#ffaf42' : (isDarkTheme() ? '#3cabb5' : '#287c93'));
+                hull.mesh.material.emissive.set(selected ? '#713b0c' : '#0c3544');
             });
         }
 
@@ -2315,14 +2548,16 @@
             const layerFiltered = Boolean(baseLayerVisibility && baseLayerVisibility.layerFiltered);
             const transportOn = !baseLayerVisibility || !baseLayerVisibility.enabledLayers ||
                 baseLayerVisibility.enabledLayers.indexOf('transport') >= 0;
-            const selBusId = selection && selection.kind === 'messageBus' ? selection.id
+            const selBusId = selection?.kind === 'messageRoute' ? selection.item.bus.id
+                : selection && selection.kind === 'messageBus' ? selection.id
                 : (selection && selection.kind === 'messageSubject' && selection.item ? selection.item.busId : null);
             /** @type {Set<string>|null} */ let subjectModules = null;
-            if (selection && selection.kind === 'messageSubject' && selection.item && selection.item.subject) {
-                subjectModules = new Set();
-                (selection.item.subject.publishers || []).concat(selection.item.subject.subscribers || []).forEach(function (/** @type {any} */ ep) {
-                    /** @type {Set<string>} */ (subjectModules).add(ep.moduleId);
-                });
+            if (selection?.kind === 'messageSubject' && selection.item) {
+                const subject = selection.item;
+                subjectModules = new Set([...(subject.publishers || []), ...(subject.subscribers || [])].map(ep => ep.moduleId));
+            } else if (selection?.kind === 'messageRoute') {
+                const route = selection.item;
+                subjectModules = new Set([route.sender.moduleId, ...route.receivers.map(r => r.site.moduleId)]);
             }
             busObjects.forEach(function (entry, busId) {
                 const isSel = selBusId === busId;
@@ -2373,6 +2608,8 @@
             refreshInstancedBounds(portInstanced);
             lastLodSignature = '';
 
+            clearGroup(regionGroup, false);
+            regionHulls.length = 0;
             if (!model) return;
             const dark = isDarkTheme();
             const anatomy = model.anatomy || null;
@@ -3827,7 +4064,9 @@
                         pt.position.z
                     );
                     marker.scale.setScalar(isSend ? 0.72 : 0.62);
+                    marker.userData = { hitKind: 'span', id: ev.id, side: lane, item: ev };
                     overlayGroup.add(marker);
+                    overlayPickables.push(marker);
                 });
             }
 
@@ -4129,6 +4368,13 @@
          * Project 3D organ, selected cell, and external exchange badges onto the 2D HTML overlay layer.
          */
         function updateProjectedLabels() {
+            const screenPoint = pos => {
+                tmpVec.set(pos.x, pos.y, pos.z).project(camera);
+                if (tmpVec.z < -1 || tmpVec.z > 1) return null;
+                return { x: (tmpVec.x + 1) * host.clientWidth / 2, y: (1 - tmpVec.y) * host.clientHeight / 2 };
+            };
+            routeLayer.project(selection, layout, screenPoint);
+            systems.project(layout, screenPoint);
             const hasSecurityBadges = Boolean(securityGroup.visible && securityGateObjects.size);
             const hasDiffBadges = Boolean(revisionDiff);
             if ((!labelsVisible && !activeChannelFloatingLabels.length && !hasSecurityBadges && !hasDiffBadges) || !model || !(model.modules || []).length) {
@@ -4152,7 +4398,7 @@
              * @param {{ x: number, y: number, z: number }} pos
              * @param {string} extraClass
              * @param {string=} borderColor
-             * @param {{ declutter?: boolean, sub?: string, tall?: boolean }=} opts
+             * @param {{ declutter?: boolean, sub?: string, tall?: boolean, organId?: string }=} opts
              * @returns {boolean} whether the label was placed
              */
             function placeLabel(text, pos, extraClass, borderColor, opts) {
@@ -4183,6 +4429,7 @@
                 }
                 chip.className = 'organism-label' + (extraClass ? ' ' + extraClass : '');
                 chip.textContent = text;
+                if (opts && opts.organId) chip.dataset.organId = opts.organId; else delete chip.dataset.organId;
                 if (sub) chip.dataset.sub = sub; else delete chip.dataset.sub;
                 chip.style.borderColor = borderColor || '';
                 chip.style.transform = 'translate3d(' + Math.round(sx) + 'px,' + Math.round(sy) + 'px,0) translate(-50%,-100%)';
@@ -4345,14 +4592,14 @@
                 /** @type {Map<string, string>} */ const organNameOf = new Map();
                 const regions = (model.anatomy && model.anatomy.regions) || [];
                 regions.forEach(function (/** @type {any} */ region) {
-                    if (region.kind !== 'organ' || (region.moduleIds || []).length < 2) return;
+                    if (region.kind !== 'organ') return;
                     region.moduleIds.forEach(function (/** @type {string} */ id) { organNameOf.set(id, region.name); });
                 });
                 /** @type {Array<{ mod: any, entry: any, px: number, must: boolean, rank: number }>} */
                 const candidates = [];
                 (model.modules || []).forEach(function (mod) {
                     const entry = organMeshes.get(mod.id);
-                    if (!entry || !entry.mesh.visible) return;
+                    if (!entry || !entry.mesh.visible || (showOrganShells() && organNameOf.has(mod.id))) return;
                     const mDiff = revisionDiff ? revisionDiffIdx.byModuleId.get(mod.id) : null;
                     if (revisionDiff && mDiff && mDiff.status === 'unchanged' && selModId !== mod.id) return;
                     const emph = layerVisibility.moduleEmphasis[mod.id] !== undefined ? layerVisibility.moduleEmphasis[mod.id] : 1;
@@ -4370,24 +4617,27 @@
                 const fewVisible = candidates.length <= 40;
 
                 // 2a. Organ and cluster names: shown while the whole cluster is in view, above its modules.
-                if (!isInsideModeActive()) {
+                if (regionsVisible && !isInsideModeActive()) {
                     regions.forEach(function (/** @type {any} */ region) {
                         const members = (region.moduleIds || []).filter(function (/** @type {string} */ id) {
                             const e = organMeshes.get(id);
                             return Boolean(e && e.mesh.visible);
                         });
-                        if (members.length < 2 && region.kind === 'organ') return;
+                        const organ = region.kind === 'organ';
+                        if (organ && !showOrganShells() && !showFocusedOutlines()) return;
                         if (!members.length) return;
                         const c = region.center || { x: 0, y: 0, z: 0 };
                         const r = Number(region.radius) || 0;
                         const px = r * pxPerUnitAt(c);
-                        if (px < 22 || px > Math.min(w, h) * 0.75) return;
+                        const selected = selection && selection.kind === 'organ' && selection.id === region.id;
+                        if (!organ && (px < 22 || px > Math.min(w, h) * 0.75)) return;
                         placeLabel(
-                            region.name + ' · ' + members.length,
-                            { x: c.x, y: c.y + r * (region.isRing ? 1.6 : 1.02), z: c.z },
-                            'is-region is-region-' + region.kind,
+                            region.name + ' · ' + members.length + (organ && focusSet ? '/' + region.moduleIds.length : '') +
+                                (organ ? ' · ' + region.origin : ''),
+                            { x: c.x, y: c.y + r * (organ ? 0.72 : region.isRing ? 1.6 : 1.02), z: c.z },
+                            'is-region is-region-' + region.kind + (selected ? ' is-selected' : ''),
                             dark ? region.colorDark : region.colorLight,
-                            { declutter: true, tall: true }
+                            { declutter: !selected, tall: true, organId: organ ? region.id : undefined }
                         );
                     });
                 }
@@ -4539,6 +4789,12 @@
             const activeInside = isInsideModeActive();
             raycaster.params.Line.threshold = activeInside ? 0.65 : 0.45;
 
+            // The first visible front face wins even when a port or file projects behind it.
+            if (showOrganShells() && regionGroup.visible) {
+                const surfaces = regionHulls.filter(h => h.region.kind === 'organ' && h.mesh.visible).map(h => h.mesh);
+                const first = raycaster.intersectObjects(surfaces, false)[0];
+                if (first) return { kind: 'organ', id: first.object.userData.regionId };
+            }
             // 1. OTLP Execution markers (error spores, divergence beacons, pulses)
             if (overlayGroup.visible && overlayPickables.length) {
                 const ovHits = raycaster.intersectObjects(overlayPickables, false);
@@ -4774,12 +5030,13 @@
 
         controls.addEventListener('end', function () {
             if (suppressCameraNotify || !callbacks.onCameraChange) return;
-            callbacks.onCameraChange({
-                position: { x: round3(camera.position.x), y: round3(camera.position.y), z: round3(camera.position.z) },
-                target: { x: round3(controls.target.x), y: round3(controls.target.y), z: round3(controls.target.z) },
-                fov: round3(camera.fov)
-            });
+            callbacks.onCameraChange(getCamera());
         });
+
+        function getCamera() {
+            const point = p => ({ x: round3(p.x), y: round3(p.y), z: round3(p.z) });
+            return { position: point(camera.position), target: point(controls.target), fov: round3(camera.fov) };
+        }
 
         /** @param {number} n */
         function round3(n) { return Math.round(n * 1000) / 1000; }
@@ -4866,7 +5123,7 @@
             const goalY = cy + dist * 0.16;
             const goalZ = cz + dist * 0.98;
 
-            if (animated) {
+            if (animated && !prefersReducedMotion()) {
                 cameraEase.goalTarget.set(cx, cy, cz);
                 cameraEase.goalPos.set(goalX, goalY, goalZ);
                 cameraEase.active = true;
@@ -4876,8 +5133,10 @@
                 controls.target.set(cx, cy, cz);
                 camera.position.set(goalX, goalY, goalZ);
                 controls.update();
+                camera.updateMatrixWorld();
                 suppressCameraNotify = false;
                 updateLOD(true);
+                updateProjectedLabels();
             }
         }
 
@@ -4941,15 +5200,17 @@
             }
             cancelCameraEase();
             suppressCameraNotify = true;
-            camera.position.set(Number(cam.position.x) || 0, Number(cam.position.y) || 20, Number(cam.position.z) || 52);
+            camera.position.set(Number(cam.position.x ?? 0), Number(cam.position.y ?? 20), Number(cam.position.z ?? 52));
             controls.target.set(Number(cam.target.x) || 0, Number(cam.target.y) || 0, Number(cam.target.z) || 0);
             if (cam.fov && Number(cam.fov) >= 20 && Number(cam.fov) <= 95) {
                 camera.fov = Number(cam.fov);
                 camera.updateProjectionMatrix();
             }
             controls.update();
+            camera.updateMatrixWorld();
             suppressCameraNotify = false;
             updateLOD(true);
+            updateProjectedLabels();
         }
 
         /**
@@ -5103,7 +5364,7 @@
             fpsSmooth = fpsSmooth * 0.9 + (1000 / dtMs) * 0.1;
 
             if (cameraEase.active) {
-                const k = Math.min(1, dtSec * 5.5);
+                const k = prefersReducedMotion() ? 1 : Math.min(1, dtSec * 5.5);
                 controls.target.lerp(cameraEase.goalTarget, k);
                 camera.position.lerp(cameraEase.goalPos, k);
                 if (controls.target.distanceToSquared(cameraEase.goalTarget) < 0.04 &&
@@ -5158,14 +5419,17 @@
                 rebuildOrganismMeshes();
                 rebuildOverlay();
             },
+            setSystems: function (bundles) { systems.set(bundles); updateProjectedLabels(); },
             setSelection: function (sel) {
                 selection = sel;
                 applyLayerEmphasisToStaticMeshes();
                 updateLOD(true);
+                updateProjectedLabels();
             },
             setPlaybackState: function (pb, cmp) {
                 playbackState = pb;
                 comparisonState = cmp;
+                syncRegionHullVisibility();
                 rebuildOverlay();
                 updateLOD(false);
             },
@@ -5212,6 +5476,7 @@
             setRegionsVisible: function (/** @type {boolean} */ vis) {
                 regionsVisible = Boolean(vis);
                 syncRegionHullVisibility();
+                updateProjectedLabels();
             },
             /** @param {Set<string>} marks */
             setActiveMarks: function (marks) {
@@ -5295,6 +5560,7 @@
             },
             focusFile: focusFile,
             focusVessel: focusVessel,
+            getCamera: getCamera,
             setCamera: setCamera,
             fitCamera: fitCamera,
             setTheme: applyTheme,
@@ -5304,6 +5570,7 @@
             getStats: function () {
                 return {
                     webglAvailable: true,
+                    camera: getCamera(),
                     drawCalls: renderer.info && renderer.info.render ? renderer.info.render.calls : 0,
                     fps: Math.round(fpsSmooth),
                     visibleModules: Array.from(organMeshes.values()).filter(function (entry) { return entry.mesh.visible; }).length,
@@ -5321,6 +5588,7 @@
                 controls.dispose();
                 clearGroup(bodyGroup, false);
                 clearGroup(organGroup, false);
+                clearGroup(regionGroup, false);
                 clearGroup(securityGroup, false);
                 clearGroup(diffGhostGroup, false);
                 clearGroup(insideShellGroup, false);
@@ -5364,6 +5632,8 @@
                 glowTexture.dispose();
                 renderer.dispose();
                 if (renderer.domElement.parentElement) renderer.domElement.parentElement.removeChild(renderer.domElement);
+                routeLayer.remove();
+                systems.remove();
                 if (labelLayer.parentElement) labelLayer.parentElement.removeChild(labelLayer);
             }
         };

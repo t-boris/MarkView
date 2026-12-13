@@ -112,6 +112,7 @@ public enum OrganismAnatomyAnalyzer {
             return .doc
         }
 
+        if OrganismOrganGrouping.manifestNames.contains(fileName) { return nil }
         return configAndAssetExtensions.contains(ext) ? .config : nil
     }
 
@@ -347,7 +348,8 @@ public enum OrganismAnatomyAnalyzer {
         }
 
         // Publish/subscribe traffic: publishers and subscribers share only a subject string, so no import shows it.
-        let messaging = OrganismMessagingAnalyzer.analyzeWithDefinitions(model: model, files: normalizedFiles)
+        let code = OrganismMessageCodeIndex(model: model, files: normalizedFiles)
+        let messaging = OrganismMessagingAnalyzer.analyzeWithDefinitions(model: model, files: normalizedFiles, code: code)
         let busSubjectModuleIds = messaging.subjectModuleIds
 
         // Synthesize cross-boundary bridge & proto vessels where static imports cannot cross language boundaries.
@@ -398,7 +400,9 @@ public enum OrganismAnatomyAnalyzer {
         }
 
         let moduleById = Dictionary(uniqueKeysWithValues: model.modules.map { ($0.id, $0) })
-        let scanCache = OrganismChannelScanCache(files: normalizedFiles)
+        var enrichedModel = model
+        code.attachBehavior(to: &enrichedModel.functions)
+        let scanCache = OrganismChannelScanCache(files: normalizedFiles, functions: enrichedModel.functions)
         let channels = allVessels.sorted { $0.id < $1.id }.map { vessel in
             classifyVesselChannel(
                 vessel: vessel, sourceOrgan: organs[vessel.sourceModuleId], targetOrgan: organs[vessel.targetModuleId],
@@ -432,7 +436,7 @@ public enum OrganismAnatomyAnalyzer {
             externalExchanges[idx].transport = .messageBus
             externalExchanges[idx].dataFormat = "\(bus.subjects.count) subjects"
         }
-        let organGroups = OrganismOrganGrouping.group(modules: model.modules)
+        let organGroups = OrganismOrganGrouping.group(modules: model.modules, files: model.files)
         for group in organGroups {
             for moduleId in group.moduleIds { organs[moduleId]?.groupId = group.id }
         }
@@ -449,7 +453,6 @@ public enum OrganismAnatomyAnalyzer {
             model: model, files: normalizedFiles, externalExchanges: externalExchanges
         )
 
-        var enrichedModel = model
         enrichedModel.moduleVessels = allVessels
         enrichedModel.anatomy = OrganismAnatomy(
             profile: profile, organs: organs, channels: channels, vitalFlows: vitalFlows,
@@ -459,6 +462,8 @@ public enum OrganismAnatomyAnalyzer {
             organGroups: organGroups,
             messageBuses: messaging.buses.isEmpty ? nil : messaging.buses
         )
+        let sites = OrganismSystemSites.scan(model: enrichedModel, files: normalizedFiles, calls: code)
+        enrichedModel.anatomy?.sites = sites
         return enrichedModel
     }
 
@@ -1079,19 +1084,22 @@ public enum OrganismAnatomyAnalyzer {
             return (priority.firstIndex(of: lhs.key) ?? 99) < (priority.firstIndex(of: rhs.key) ?? 99)
         }.map(\.key)
 
-        let primary = ranked.first ?? .inProcess
-        let detected = ranked.isEmpty ? [.inProcess] : ranked
-        let signalCount = max(1, vessel.distinctLineCount)
-        let elements = extractChannelFlowElements(
+        var primary = ranked.first ?? .inProcess
+        var detected = ranked.isEmpty ? [.inProcess] : ranked
+        var signalCount = max(1, vessel.distinctLineCount)
+        var elements = extractChannelFlowElements(
             vessel: vessel, primary: primary, targetModule: targetModule,
             scan: scan, targetFunctions: targetFunctions
         )
         let runtimeKinds: Set<String> = ["call", "http", "grpc", "bridge", "ipc", "sql", "event"]
-        let hasRuntimeActivity = elements.contains { runtimeKinds.contains($0.kind) }
         let channelKind: OrganismChannelKind
-        if primary != .inProcess {
-            channelKind = .runtimeProtocol
-        } else if hasRuntimeActivity {
+        if elements.contains(where: { runtimeKinds.contains($0.kind) }) {
+            channelKind = primary == .inProcess ? .runtimeCall : .runtimeProtocol
+        } else if let calls = scan.calls[vessel.sourceModuleId]?[vessel.targetModuleId] {
+            elements = calls
+            primary = .inProcess
+            detected = [.inProcess]
+            signalCount = calls.count
             channelKind = .runtimeCall
         } else {
             channelKind = .staticImport
@@ -1385,12 +1393,12 @@ public enum OrganismAnatomyAnalyzer {
         }
 
         // 3. For runtime-protocol channels (e.g. HTTP/gRPC/SQL/IPC), also extract key endpoint/query operations in target files!
-        if primary != .inProcess && elements.count < 8 {
+        if primary != .inProcess && elements.count < 8 && elements.contains(where: { $0.kind != "typeRef" }) {
             var seenTargetFiles = Set<String>()
             for ev in vessel.evidence.prefix(6) where seenTargetFiles.insert(ev.targetFilePath).inserted {
                 for found in scan.protocolElements(of: ev.targetFilePath, primary: primary) {
                     if elements.count >= 12 { break }
-                    appendElement(found.name, kind: found.kind, src: ev.sourceFilePath, dst: ev.targetFilePath, line: found.line, snippet: found.text)
+                    appendElement(found.name, kind: found.kind, src: ev.targetFilePath, dst: ev.targetFilePath, line: found.line, snippet: found.text)
                 }
             }
         }
@@ -1539,7 +1547,7 @@ public enum OrganismAnatomyAnalyzer {
         let vesselById = Dictionary(uniqueKeysWithValues: vessels.map { ($0.id, $0) })
 
         var adjacency: [String: [OutEdge]] = [:], inCounts: [String: Int] = [:]
-        for ch in channels where ch.sourceModuleId != ch.targetModuleId {
+        for ch in channels where ch.sourceModuleId != ch.targetModuleId && ch.channelKind != .staticImport {
             adjacency[ch.sourceModuleId, default: []].append(OutEdge(targetId: ch.targetModuleId, channel: ch, vessel: vesselById[ch.vesselId]))
             inCounts[ch.targetModuleId, default: 0] += 1
         }
@@ -1641,8 +1649,7 @@ public enum OrganismAnatomyAnalyzer {
         case (.nervous, .skeletal): score += 2.0
         default: score += 1.5
         }
-        if edge.channel.channelKind == .staticImport { score -= 4.5 }
-        else if edge.channel.primaryProtocol != .inProcess { score += 3.5 }
+        if edge.channel.primaryProtocol != .inProcess { score += 3.5 }
         else if edge.channel.channelKind == .runtimeCall { score += 1.5 }
         if !usedEdges.contains(edge.channel.vesselId) { score += 2.5 }
         return score
@@ -1817,7 +1824,8 @@ public enum OrganismAnatomyAnalyzer {
         let protoNames = protocolBreakdown.prefix(4).map(\.transport.displayName)
         let busPhrase = messageBuses.isEmpty ? "" : " " + messageBuses.map { "\($0.displayName) carries \($0.subjects.count) subjects between \($0.moduleIds.count) modules." }.joined(separator: " ")
         let protoPhrase = protoNames.isEmpty ? "isolated modules" : "\(channels.count) channels over \(protoNames.joined(separator: ", "))"
-        let summary = "\(label) organized into \(modules.count) modules (\(files.count) production files) across \(systemBreakdown.count) systems, linked by \(protoPhrase).\(busPhrase)"
+        let scope = includesTestsAndDocs == false && !excludedSummary.hasPrefix("Showing all") ? "production files" : "files"
+        let summary = "\(label) organized into \(modules.count) modules (\(files.count) \(scope)) across \(systemBreakdown.count) systems, linked by \(protoPhrase).\(busPhrase)"
 
         return OrganismBodyProfile(
             archetype: archetype, archetypeLabel: label, summary: summary,

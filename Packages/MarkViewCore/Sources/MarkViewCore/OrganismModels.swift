@@ -5,7 +5,7 @@ import Foundation
 
 /// Version constants for the Code Organism analyzer, visual rules, and snapshot storage schema.
 public enum OrganismConstants {
-    public static let analyzerVersion = "2.0.0"
+    public static let analyzerVersion = "2.6.0"
     public static let visualRulesVersion = "2.0.0"
     public static let snapshotSchemaVersion = 1
 }
@@ -216,6 +216,7 @@ public struct OrganismFile: Codable, Equatable, Hashable, Sendable {
     public var precision: OrganismLanguagePrecision
     public var loc: Int
     public var isParsed: Bool
+    public var isProduction: Bool?
     public var sourceLocation: OrganismSourceLocation
 
     public init(
@@ -258,6 +259,10 @@ public struct OrganismFunction: Codable, Equatable, Hashable, Sendable {
     public var loc: Int
     public var sourceLocation: OrganismSourceLocation
     public var isEntryPoint: Bool
+    /// Optional so a saved snapshot never gains inferred details from today's working tree.
+    public var isPublicInterface: Bool?
+    public var directCalls: [OrganismMessageCode.Call]?
+    public var mutations: [OrganismStateMutation]?
 
     public init(
         id: String,
@@ -386,6 +391,7 @@ public struct OrganismProgramModel: Codable, Equatable, Sendable {
     public var moduleVessels: [OrganismModuleVessel]
     public var languageReports: [OrganismLanguageReport]
     public var anatomy: OrganismAnatomy?
+    public var boundaries: OrganismBoundaries?
 
     public init(
         snapshotId: String,

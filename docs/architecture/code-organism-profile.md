@@ -194,6 +194,14 @@ MarkView defines one language-independent OpenTelemetry profile for playback sig
   2. An explicit OTLP span link connecting the receiving span to the sending span (`{ "traceId": sendSpan.traceId, "spanId": sendSpan.spanId }`).
 - When multiple sends and receives exist across causally linked spans, matching `markview.message.id` pairs each send with its specific receive. Without recorded trace context or a span link, MarkView MUST NOT fabricate a causal edge from timestamps or attributes alone.
 
+Every send and receive keeps its own event identity. A receive with multiple
+causally possible sends needs a matching ID that selects exactly one.
+Multiple sends or receives on the same span pair also require a unique ID
+in each direction. Neither proximity in time nor event order breaks ties.
+An independent consumer span may confirm another delivery of the same send.
+When both events supply a destination, those destinations must match exactly.
+A topic cannot resolve an ambiguous ID or replace causal evidence.
+
 ### 4.3 Explicitly Linked Retry Attempts
 
 - Each retry attempt is recorded as its own span carrying an OTLP link in `links[]` pointing to the immediately preceding attempt's span:
@@ -225,12 +233,140 @@ A span is marked as errored when **either** of the following is present:
 - `events[]` contains at least one event with `name: "exception"` (standard OpenTelemetry exception event; optional `exception.type`, `exception.message`, `exception.stacktrace`).
 
 Recorded errors leave persistent, inspectable error markers on the organism after playback completes.
+Libraries sometimes include request headers or private response bodies in
+diagnostics. MarkView masks free-form status messages, exception messages
+and stack traces on import and when opening a saved run. The status code,
+exception type and timing remain available.
+
+### 4.6 Optional row version evidence for State and data
+
+Use one span per operation. Identify the statement with `code.file.path` and
+`code.line.number` (integer) on the recording's bound snapshot. The statement
+must resolve to one supported access at that line. Include the following
+attributes on both sides of a transfer. Use opaque, non-sensitive identifiers.
+
+| Attribute | Example | Meaning |
+| --- | --- | --- |
+| `db.namespace` | `shop` | Stable database identity shared by both participants |
+| `db.collection.name` | `sales.orders` | Exact table name used by the operation |
+| `db.operation.name` | `UPDATE` or `SELECT` | SQL operation at this site |
+| `markview.state.key` | `order_id=42` | Identity of the affected row, consistent with any literal key at the site |
+| `markview.state.version` | `v2` | Immutable version committed by this write or returned to this read |
+
+On a write, supply `markview.state.committed` (boolean) only when the
+commit outcome is known. A value of true confirms the version. On a read,
+an optional `markview.state.writer` names the expected `traceId:spanId`.
+A conflict blocks the link. A matching writer ID alone cannot replace version
+evidence.
+
+The inspector relates a read to one successful, confirmed write of the same
+version in that recording. A write still in progress when the read starts,
+a failed operation, competing writers of the same version or missing
+identifiers leave the continuation unresolved. The inspector names both spans
+and the matching version. The static table view remains available without
+these attributes. Its timer, transaction statements and possible consumers
+are structural evidence.
+
+### 4.7 Optional check evidence for Protection
+
+Emit a span when a predicate executes. Set `markview.guard.rule` to the
+predicate name as written at the call site, including any qualifier.
+Include `code.file.path` and integer `code.line.number` for the condition
+on the bound snapshot. Omit arguments, credentials and private data.
+
+For example, the [pricing fixture](../../Tests/Fixtures/OrganismExecution/services/pricing/quote.ts)
+uses `authenticate` on line 13 of `services/pricing/quote.ts`. The resolved
+location must match exactly one check at that line and the same function
+when the check belongs to a named function. Each matching span is available
+from the check. This records that the predicate ran. Its result remains
+unknown. A request span, a check name alone or a span at another line leaves
+the predicate in source context.
+
+### 4.8 Captured message fields (Atlas DEC-006)
+
+Choose either of the following formats. The field name is a stable,
+case-sensitive path in the transmitted message. A producer can annotate
+a single send or receive event by adding a string attribute named
+`markview.payload.field.<attribute>` whose value is the field path.
+
+```json
+{
+  "name": "markview.message.send",
+  "timeUnixNano": "1733800000020000000",
+  "attributes": [
+    { "key": "messaging.destination.name", "value": { "stringValue": "orders.created" } },
+    { "key": "markview.message.id", "value": { "stringValue": "msg-1" } },
+    { "key": "order.key", "value": { "stringValue": "42" } },
+    { "key": "markview.payload.field.order.key", "value": { "stringValue": "id" } },
+    { "key": "order.cents", "value": { "intValue": "1500" } }
+  ]
+}
+```
+
+Here `order.key` supplies `id`. The amount stays in metadata. The
+annotation has no effect on a second event, even in the same span.
+
+For an older recording, add a `payloadMappings` array alongside the
+source mappings in `.dde/organism/trace-mappings.json` (§6.1). Reopen
+the recording to apply edits to this array. Source resolutions and
+recorded organ rules stay fixed.
+
+```json
+{
+  "schemaVersion": 1,
+  "payloadMappings": [
+    {
+      "snapshotId": "commit:a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+      "service": "orders",
+      "operation": "submit",
+      "direction": "send",
+      "destination": "orders.created",
+      "attribute": "legacy.order_id",
+      "field": "id"
+    }
+  ]
+}
+```
+
+Match the entire snapshot ID (including the digest for local edits),
+resource `service.name`, enclosing span name and event direction
+(`send` or `receive`) exactly. Optional `destination` restricts the rule
+to a single topic. The attribute comes from that event. For an attribute
+on the enclosing span, add `"scope": "span"`. It qualifies only when
+there is a single event of that direction on the span. Event and span
+attributes are separate inputs. Rules have no wildcard syntax.
+
+The inspector shows both sources of evidence when they agree. Multiple
+captured attributes for one field or multiple fields for one attribute produce a
+conflict on all disputed bindings. A project rule for an absent legacy
+attribute does not compete with a present alias for the same field.
+Missing attributes, conflicts and
+redacted values cannot establish a difference. Compare a field only if
+both runs independently establish its binding and capture its value.
+The topic, message ID and unbound attributes remain metadata.
+
+Omit credentials and private document bodies at the producer. Use
+`[REDACTED]` in place of a suppressed value. MarkView also masks common
+credential, header and document body keys during import and when opening
+older recordings. A masked value stays redacted even when bound. Binary
+previews show a limited number of bytes. Original OTLP types are unknown
+for recordings stored before type information was retained.
+
+Internal recording format 2 preserves collection structure and nested types
+in JSON. Array order matters. Key/value pairs are ordered by key. A redacted
+member makes its enclosing collection unavailable. Older saved collections
+use ambiguous separators and are masked on read. This change leaves the
+input manifest at version 1 and does not rewrite existing recordings.
 
 ---
 
 ## 5. Two-Trace Comparison Fields & Pairing Rules (`DEC-010`, `REQ-006`)
 
-Two recordings bound to the same `sourceSnapshotId` share one organism geometry, one camera, and one elapsed-time axis.
+Two recordings bound to the same `sourceSnapshotId` share the source model,
+camera and elapsed-time axis. Each track uses the boundary rules frozen at
+its own import. When the rules differ, selecting an occurrence also switches
+the map to that run's grouping. Recordings that predate project boundaries
+use the grouping inferred from their source snapshot.
 
 ### 5.1 Elapsed-Time Axis Alignment
 
@@ -264,6 +400,21 @@ Given two comparable recordings **Run A** and **Run B** (same `sourceSnapshotId`
 Consequences verified by `REQ-006`:
 - **Reordered parallel steps**: parallel branches with distinct `markview.step.key` values remain accurately paired even when their start order reverses between Run A and Run B.
 - **Extra retry**: an extra retry attempt (`attempt = 2`) present only in Run B never collides with `attempt = 1`; it renders as a separate unpaired occurrence at its exact recorded elapsed interval on the shared axis.
+
+### 5.4 Paired message crossings (Atlas REQ-021)
+
+Within a paired step and attempt, a message crossing pairs when each span
+has exactly one event with the same direction and known destination.
+Repeated events with the same direction and destination remain individually
+inspectable. Event order, elapsed time and message IDs from independent runs
+do not establish a pair.
+
+The inspector shows each crossing's event, span status and delivery evidence.
+Field bindings are resolved independently under §4.8. The comparison uses
+captured representations and any types known on both sides. A missing,
+redacted or disputed value leaves the comparison unavailable. Unpaired spans
+with missing or ambiguous keys are shown at their recorded times without
+claiming a confirmed route difference.
 
 ---
 

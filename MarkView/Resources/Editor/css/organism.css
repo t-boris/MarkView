@@ -1780,6 +1780,23 @@ html[data-theme="light"] .organism-lane.is-run-b .organism-lane-label { color: #
     background: transparent;
     color: var(--text-secondary);
 }
+.organism-span-bar.lane-B.is-unmapped { border-style: dashed; }
+
+.organism-recording-pair,
+.organism-recording-side {
+    display: grid;
+    gap: 6px;
+    min-width: 0;
+}
+
+.organism-recording-side {
+    padding: 8px;
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+}
+
+.organism-recording-side[data-comparison-side="B"] { border-style: dashed; }
+
 .organism-span-bar.is-active {
     box-shadow: 0 0 0 1.5px var(--accent-primary, #38e8d5);
     filter: brightness(1.18);
@@ -1810,10 +1827,15 @@ html[data-theme="light"] .organism-lane.is-run-b .organism-lane-label { color: #
 .organism-msg-tick {
     position: absolute;
     top: 1px;
+    z-index: 2;
     transform: translateX(-50%);
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 700;
-    pointer-events: none;
+    background: #18334a;
+    padding: 1px 3px;
+    border: 0;
+    border-radius: 4px;
+    cursor: pointer;
 }
 .organism-msg-tick.is-send { color: #59f2ff; }
 .organism-msg-tick.is-recv { color: #8df7a6; }
@@ -2251,3 +2273,517 @@ html[data-theme="light"] .organism-label.is-lit {
 .organism-focus-actions { flex-wrap: wrap; }
 .organism-back-to-search { margin-bottom: 4px; }
 .organism-subject-filter { width: 100%; margin-bottom: 6px; }
+
+/* A filled organ owns its name. Recycled non-organ labels stay transparent to clicks. */
+.organism-label.is-region-organ[data-organ-id] {
+    pointer-events: auto;
+    cursor: pointer;
+    border-style: solid;
+    background: #0b2938;
+    color: #ecfcff;
+    text-transform: none;
+    letter-spacing: normal;
+}
+html[data-theme="light"] .organism-label.is-region-organ[data-organ-id] {
+    color: #113544;
+    background: #f9ffff;
+}
+.organism-label.is-region-organ:is(:hover, .is-selected) {
+    box-shadow: 0 0 0 2px #e99531;
+}
+
+/* The cut plane sits above the scene, including the overview HUD. */
+.organism-cutaway {
+    position: absolute;
+    inset: 0;
+    z-index: 8;
+    overflow: auto;
+    color: var(--text-primary);
+    background: var(--bg-primary);
+    --rim: #58c7c7;
+    --surface: #102e3a;
+    --ink: #e3f8fe;
+    --cell: #23505d;
+    --edge: #ffd090;
+}
+html[data-theme="light"] .organism-cutaway {
+    --rim: #1c7e82;
+    --surface: #e5f4f4;
+    --ink: #10384a;
+    --cell: #fff;
+    --edge: #843e00;
+}
+.organism-section-head {
+    position: sticky;
+    z-index: 1;
+    top: 0;
+    padding: 10px 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    border-bottom: 1px solid var(--border-color);
+    background: var(--bg-primary);
+}
+.organism-membrane {
+    margin: 24px clamp(12px, 5%, 48px);
+    padding: 0 16px;
+    border: 2px solid var(--rim);
+    border-radius: 40px;
+    box-shadow: inset 0 0 0 5px color-mix(in srgb, var(--rim) 15%, transparent);
+    background: var(--surface);
+    color: var(--ink);
+    font-size: calc(12px * var(--ui-scale, 1));
+}
+.organism-rim, .organism-cell-grid, .organism-internal-links {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+}
+.organism-rim:first-child { margin-top: -15px; }
+.organism-rim:last-child { margin-bottom: -15px; }
+.organism-tissue {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+    gap: 12px;
+    padding: 24px 0;
+}
+.organism-cell-cluster {
+    padding: 12px;
+    border: 1px dashed var(--rim);
+    border-radius: 22px;
+    text-align: center;
+}
+.organism-membrane button {
+    padding: 6px 12px;
+    border: 1px solid var(--rim);
+    background: var(--cell);
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+}
+.organism-membrane .organism-rim-port { border-radius: 6px; font-weight: 600; }
+.organism-membrane .organism-cut-cell {
+    border-radius: 50%;
+    min-height: 54px;
+    padding: 12px 20px;
+    background: radial-gradient(ellipse at top, var(--cell) 45%, var(--surface));
+}
+.organism-membrane .organism-module-name {
+    border-color: transparent;
+    background: transparent;
+    margin-bottom: 6px;
+    font-weight: 600;
+}
+.organism-internal-links { padding-bottom: 26px; align-items: center; }
+.organism-membrane .organism-cut-link { color: var(--edge); border-color: currentColor; border-radius: 999px; }
+.organism-membrane button:is(:hover, :focus-visible, [aria-pressed="true"]) {
+    outline: 2px solid var(--edge);
+    outline-offset: 2px;
+}
+
+/* Projected bus route. Direction and eligibility remain legible without motion or color. */
+.organism-route-map {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    --route-ink: #9ef4ff;
+    --route-paper: #0b2738;
+    --route-joint: #ffd08c;
+}
+html[data-theme="light"] .organism-route-map {
+    --route-ink: #005f75;
+    --route-paper: #f8ffff;
+    --route-joint: #8a4700;
+}
+.organism-route-line, .organism-route-label {
+    position: absolute;
+    top: 0;
+    left: 0;
+    color: var(--route-ink);
+}
+.organism-route-line {
+    border-top: 3px solid;
+    transform-origin: left center;
+    filter: drop-shadow(0 0 2px var(--route-paper));
+}
+.organism-route-line.is-possible { border-top-style: dashed; }
+.organism-route-line::after {
+    position: absolute;
+    content: "";
+    top: -7px;
+    right: 14%;
+    border: 6px solid transparent;
+    border-right: none;
+    border-left: 10px solid currentColor;
+}
+.organism-route-line.is-contracts { border: none; color: var(--route-joint); }
+.organism-route-line.is-contracts::after {
+    width: 10px;
+    height: 10px;
+    right: 50%;
+    background: var(--route-paper);
+    border: 2px solid;
+    transform: rotate(45deg);
+}
+.organism-route-label {
+    z-index: 1;
+    max-width: min(210px, 45%);
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    font: 600 calc(11px * var(--ui-scale, 1)) system-ui;
+    background: var(--route-paper);
+    padding: 4px 7px;
+    border: 1px solid;
+    border-radius: 6px;
+    pointer-events: auto;
+    cursor: pointer;
+}
+.organism-route-label.is-possible { border-style: dashed; }
+.organism-route-label.is-contracts { color: var(--route-joint); }
+.organism-route-label:is(:hover, :focus-visible) { outline: 2px solid; }
+.organism-message-route, .organism-route-section { overflow-wrap: anywhere; }
+.organism-route-section .organism-hit-title { white-space: normal; }
+.organism-wire-value {
+    margin: 0;
+    padding: 6px;
+    color: var(--text-primary);
+    background: var(--bg-primary);
+    font: 600 12px/1.5 ui-monospace, monospace;
+    border-radius: 5px;
+}
+
+/* Atlas evidence remains readable at the inspector's narrowest width. */
+.organism-count-summary, .organism-count-disclosure {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+    flex: none;
+    overflow-wrap: anywhere;
+}
+.organism-count-disclosure:empty { display: none; }
+.organism-count-summary button.organism-kpi-tile,
+.organism-evidence-action {
+    text-align: left;
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+    white-space: normal;
+    cursor: pointer;
+}
+.organism-count-summary .organism-kpi-val { white-space: normal; }
+.organism-count-summary .organism-section-title { overflow-wrap: anywhere; white-space: normal; }
+.organism-count-summary .organism-section-count { flex: none; }
+.organism-evidence-action {
+    display: grid;
+    gap: 4px;
+    width: 100%;
+    padding: 8px;
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    font: inherit;
+}
+div.organism-evidence-action { cursor: default; }
+.organism-count-summary button:is(:hover, :focus-visible, [aria-expanded="true"]),
+button.organism-evidence-action:is(:hover, :focus-visible) {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: -2px;
+}
+.organism-behavior-list { max-height: 160px; overflow: auto; padding: 6px; margin-bottom: 16px; }
+
+.organism-boundaries,
+.organism-boundary-form,
+.organism-boundary-result,
+.organism-boundary-rule {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    flex: none;
+    overflow-wrap: anywhere;
+}
+.organism-boundaries [hidden], .organism-boundary-result:empty { display: none; }
+.organism-boundaries .organism-select {
+    width: 100%;
+    min-width: 0;
+    max-width: none;
+    box-sizing: border-box;
+}
+.organism-boundary-rule, .organism-boundary-member {
+    padding: 9px;
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: 7px;
+    font-size: calc(12px * var(--ui-scale, 1));
+}
+.organism-boundary-member {
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+    cursor: pointer;
+}
+.organism-boundary-member:has(input:checked) { border-color: var(--accent-primary); }
+.organism-boundaries .arch-btn { white-space: normal; }
+.organism-call-boundary {
+    position: absolute;
+    z-index: 5;
+    bottom: 48px;
+    left: 50%;
+    transform: translateX(-50%);
+    max-width: 92%;
+    border: 1px solid var(--border-color);
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    font-size: calc(12px * var(--ui-scale, 1));
+    border-radius: 9px;
+    padding: 7px 12px;
+    overflow-wrap: anywhere;
+    pointer-events: none;
+}
+
+.organism-system-map .organism-route-line.is-contracts,
+.organism-system-map .organism-route-line.is-foundation {
+    border-top: 2px dotted var(--route-joint);
+}
+.organism-system-map .organism-route-line.is-foundation::after {
+    right: 50%;
+    top: -6px;
+    border: 1px solid var(--route-joint);
+    width: 9px;
+    height: 9px;
+    background: var(--route-paper);
+}
+.organism-system-map .organism-route-line:is(.is-control, .is-exchange) { border-top-style: dashed; }
+.organism-system-map .organism-route-line:is(.is-protection, .is-state) { border-top-style: double; }
+.organism-system-map .organism-route-label.is-current { z-index: 2; outline: 2px solid; }
+.organism-system-map .organism-route-label.is-foundation { color: var(--route-joint); border-style: dotted; }
+.organism-system-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    padding: 5px 0;
+    align-items: center;
+}
+.organism-system-legend .arch-btn { white-space: normal; height: auto; min-height: 24px; }
+.organism-system-card { overflow-wrap: anywhere; }
+.organism-system-card .organism-hit-title { white-space: normal; }
+.organism-legend [data-map-system] { pointer-events: auto; }
+.organism-cut-link[data-participating]:not([data-participating=""])::after {
+    content: attr(data-participating);
+    display: block;
+    font-size: 0.88em;
+    font-weight: 600;
+}
+
+.organism-flow-block, .organism-flow-lane {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    gap: 6px;
+    padding-block: 4px;
+    overflow-wrap: anywhere;
+}
+.organism-flow-lanes {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(120px, 1fr);
+    overflow-x: auto;
+    gap: 8px;
+}
+.organism-flow-lane {
+    padding-inline-start: 6px;
+    border-inline-start: 3px double var(--text-secondary);
+}
+.organism-flow-block .arch-btn {
+    white-space: normal;
+    height: auto;
+    min-height: 26px;
+    overflow-wrap: anywhere;
+}
+.organism-flow-block input {
+    box-sizing: border-box;
+    display: block;
+    width: 100%;
+    padding: 5px;
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+}
+
+.organism-system-map [data-reached="false"] { border-style: dashed; }
+.organism-system-map [data-reached="true"],
+.organism-flow-lane[data-guard-origin="recorded"] {
+    border-style: solid;
+    border-width: 2px;
+    font-weight: 600;
+}
+.organism-flow-lane[data-guard-origin="recorded"] { padding: 6px; }
+.organism-flow-lane[data-guard-origin="code"] { border-inline-start-style: dashed; }
+
+.organism-scenario {
+    flex: 0 0 auto;
+    border-top: 1px solid var(--border-color);
+    background: var(--bg-secondary);
+    padding: 6px 10px;
+}
+.organism-scenario-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+.organism-scenario-title {
+    flex: 1 1 240px;
+    min-width: 0;
+    display: grid;
+    overflow-wrap: anywhere;
+}
+.organism-scenario-hint {
+    margin-block: 4px;
+    color: var(--text-secondary);
+}
+.organism-scenario-lanes {
+    display: flex;
+    gap: 8px;
+    overflow: auto;
+    max-height: min(120px, 21vh);
+}
+.organism-scenario-lane {
+    flex: 0 0 clamp(145px, 24%, 260px);
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding-inline-start: 6px;
+    border-inline-start: 2px solid var(--border-color);
+}
+.organism-scenario-lane > strong,
+.organism-scenario .organism-scenario-row {
+    overflow-wrap: anywhere;
+    white-space: normal;
+    text-align: start;
+    min-height: 22px;
+    height: auto;
+}
+.organism-scenario .organism-scenario-row[aria-current="true"] {
+    border-color: var(--text-primary);
+    font-weight: 700;
+    text-decoration: underline;
+}
+.organism-scenario-detail [data-payload-field] .organism-section-count {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    max-width: 64%;
+}
+.organism-scenario-detail [data-capture="conflict"] {
+    border-inline-start: 3px solid var(--bad-text, #ce4761);
+}
+.organism-scenario-detail {
+    display: grid;
+    gap: 5px;
+    padding: 8px;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+}
+
+.organism-simulation {
+    width: min(520px, 88vw);
+    max-height: 84vh;
+    padding: 0;
+    color: var(--text-primary);
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: 10px;
+    font-size: 13px;
+}
+.organism-simulation[open] {
+    display: flex;
+    flex-direction: column;
+}
+.organism-simulation::backdrop { background: rgb(0 0 0 / 35%); }
+.organism-simulation-panel, .organism-simulation-footer,
+.organism-simulation-choices, .organism-simulation-choice,
+.organism-simulation label {
+    display: grid;
+    gap: 8px;
+    overflow-wrap: anywhere;
+    min-width: 0;
+}
+.organism-simulation-panel, .organism-simulation-footer { padding: 16px; }
+.organism-simulation-panel { overflow: auto; }
+.organism-simulation-panel :is(h3, h4, p) { margin: 0; }
+.organism-simulation h4 { margin-top: 8px; }
+.organism-simulation-footer, .organism-simulation-choice {
+    border-top: 1px solid var(--border-color);
+    padding-top: 10px;
+}
+.organism-simulation-footer .organism-action-row { justify-content: flex-end; }
+.organism-simulation label strong { white-space: pre-line; }
+.organism-simulation-choice > label:first-child, .organism-simulation .organism-simulation-toggle {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+}
+.organism-simulation :is(textarea, select) {
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    border: 1px solid var(--border-color);
+    border-radius: 5px;
+    padding: 6px;
+}
+.organism-simulation textarea {
+    box-sizing: border-box;
+    width: 100%;
+    resize: vertical;
+    font: 12px/1.5 ui-monospace, monospace;
+}
+.organism-simulation [aria-invalid="true"] { border-color: var(--error-color, #ce5949); }
+.organism-simulation-warning { color: var(--text-primary); font-weight: 600; }
+.organism-simulation-memory { overflow-wrap: anywhere; }
+
+/* The keyboard path remains visible with a narrow inspector and a paused timeline. */
+.organism-inspector-title-row, .organism-inspector-head-actions {
+    flex-wrap: wrap;
+}
+.organism-outline {
+    display: grid;
+    gap: 8px;
+    min-width: 0;
+}
+.organism-navigation-note, .organism-step-direction, .organism-focus-homes {
+    overflow-wrap: anywhere;
+    font-size: calc(12px * var(--ui-scale, 1));
+    line-height: 1.4;
+    color: var(--text-primary);
+    padding-inline-start: 8px;
+    border-inline-start: 3px solid currentColor;
+}
+.organism-navigation-note {
+    max-height: 5.6em;
+    overflow: auto;
+}
+.organism-step-direction {
+    margin-block: 5px;
+    font-weight: 600;
+    max-height: 2.8em;
+    overflow: auto;
+}
+#arch-organism :is(button, summary, input, select):focus-visible {
+    outline: 2px solid var(--text-primary);
+    outline-offset: -2px;
+}
+.organism-scenario-row[aria-current="true"]::before {
+    content: '▶ ';
+}
+@media (prefers-reduced-motion: reduce) {
+    #arch-organism *, #arch-organism *::after, #arch-organism *::before {
+        transition: none !important;
+        animation: none !important;
+        scroll-behavior: auto !important;
+    }
+}

@@ -12750,6 +12750,175 @@ window.MVPanels = {
       entryPointsById
     };
   }
+  function messageRoute(bus, subject, sender, idx) {
+    const subjects = bus.subjects || [];
+    const matches = (bus.deliveries || []).filter((d) => d.subjectId === subject.id && d.sourceFileId === sender.fileId && d.sourceLine === sender.line);
+    const receivers = [];
+    for (const match of matches) {
+      const listener = subjects.find((s) => s.id === (match.subscriptionId || match.subjectId));
+      const site = listener && listener.subscribers.find((s) => s.fileId === match.targetFileId && s.line === match.targetLine);
+      if (!site) continue;
+      const code = site.code || {};
+      const handler = idx.functionsById.get(code.handlerId);
+      const calls = (handler && code.calls || []).map((call) => {
+        const target = idx.functionsById.get(call.functionId);
+        const outputs = [];
+        if (target) {
+          for (const topic of subjects) {
+            for (const publication of topic.publishers) {
+              if (publication.functionId !== target.id) continue;
+              outputs.push({ topic, publication, forwarded: call.use === "forwardMessage" && !!(publication.code && publication.code.sendsParameterData) });
+            }
+          }
+        }
+        return { call, target, outputs };
+      });
+      receivers.push({ site, listener, handler, calls });
+    }
+    const id = JSON.stringify([bus.id, subject.id, sender.fileId, sender.line]);
+    return { id, bus, subject, sender, origin: idx.functionsById.get(sender.functionId), receivers };
+  }
+  function supportsOrderExample(projection) {
+    return !!projection && projection.type.split(".").pop() === "Order" && projection.sentField === "ID" && projection.fields.some((f) => f.name === "ID" && f.type === "string") && projection.fields.some((f) => f.name === "Cents" && f.type === "int64");
+  }
+  function orderExample(projection, id, cents) {
+    if (!supportsOrderExample(projection)) return null;
+    const bytes = new TextEncoder().encode(id);
+    const preview = Array.from(bytes.slice(0, 32), (b) => "0x" + b.toString(16).padStart(2, "0")).join(" ");
+    return {
+      input: "Order{ID: " + JSON.stringify(id) + ", Cents: " + cents + "}",
+      wire: (preview || "[]") + (bytes.length > 32 ? " \u2026" : "") + " \xB7 " + bytes.length + (bytes.length === 1 ? " byte" : " bytes"),
+      decoded: JSON.stringify(new TextDecoder().decode(bytes))
+    };
+  }
+  function organOwners(groups) {
+    const owner = /* @__PURE__ */ new Map();
+    for (const group of groups) {
+      for (const id of group.moduleIds) owner.set(id, group);
+      for (const id of group.functionIds || []) owner.set(id, group);
+    }
+    return owner;
+  }
+  function memberAt(idx) {
+    const paths = new Map(Array.from(idx.filesById.values(), (file) => [file.filePath, file]));
+    return (site) => {
+      if (!site) return null;
+      const id = site.code?.handlerId || site.functionId;
+      if (idx.functionsById.has(id)) return id;
+      const file = idx.filesById.get(site.fileId) || paths.get(site.filePath);
+      if (file && site.line) {
+        const matches = (idx.functionsByFile.get(file.id) || []).filter((fn) => fn.sourceLocation?.line <= site.line && site.line <= (fn.sourceLocation.endLine || fn.sourceLocation.line));
+        if (matches.length === 1) return matches[0].id;
+      }
+      return file?.moduleId || site.moduleId;
+    };
+  }
+  function organDetail(model, idx, group) {
+    const anatomy = model.anatomy || {};
+    const home = new Set(group.moduleIds);
+    const modules = group.moduleIds.map((id) => idx.modulesById.get(id)).filter(Boolean);
+    const groups = anatomy.organGroups || [];
+    const owner = organOwners(groups);
+    const at = memberAt(idx);
+    const local = (id) => owner.has(id) && idx.functionsById.has(id) ? owner.get(id).id === group.id : home.has(idx.functionsById.get(id)?.moduleId || id);
+    const functions = Array.from(idx.functionsById.values()).filter((fn) => local(fn.id));
+    const sources = new Map(modules.flatMap((mod) => idx.filesByModule.get(mod.id) || []).map((f) => [f.id, f]));
+    for (const fn of functions) if (idx.filesById.has(fn.fileId)) sources.set(fn.fileId, idx.filesById.get(fn.fileId));
+    const files = Array.from(sources.values());
+    const fileIds = new Set(files.map((file) => file.id));
+    const manifests = new Set(group.evidence && group.evidence.manifestPaths || []);
+    const entries = Array.from(idx.entryPointsById.values()).filter((ep) => local(at(ep)));
+    const channels = anatomyChannelMap(model);
+    const peers = /* @__PURE__ */ new Set();
+    const links = [], ports = [], state2 = [], dependencies = [];
+    const vesselPairs = /* @__PURE__ */ new Set();
+    function link(kind, item, from, to) {
+      links.push({ kind, id: item.id, item, title: from + " \u2192 " + to });
+    }
+    function port(direction, title, kind, item, site) {
+      const id = JSON.stringify([kind, item.id, direction, site && site.fileId, site && site.line, site && site.role]);
+      ports.push({ id, title, direction, site, target: { kind, id: item.id, item } });
+    }
+    entries.forEach((ep) => port("inbound", ep.name, "entryPoint", ep, ep));
+    (model.fileDependencies || []).forEach((dep) => {
+      if (fileIds.has(dep.sourceFileId) && fileIds.has(dep.targetFileId)) {
+        link("fileDependency", dep, idx.filesById.get(dep.sourceFileId).name, idx.filesById.get(dep.targetFileId).name);
+      }
+    });
+    (model.moduleVessels || []).forEach((v) => {
+      const out = home.has(v.sourceModuleId), incoming = home.has(v.targetModuleId);
+      if (!out && !incoming) return;
+      const from = idx.modulesById.get(v.sourceModuleId), to = idx.modulesById.get(v.targetModuleId);
+      if (!from || !to) return;
+      if (out && incoming) {
+        link("vessel", v, from.modulePath, to.modulePath);
+        return;
+      }
+      const other = out ? to : from;
+      const peer = owner.get(other.id);
+      if (peer) peers.add(peer);
+      const ch = resolveVesselChannel(v, model, channels);
+      const info = classifyChannelInfo(v, ch);
+      const title = info.badgeLabel + " \xB7 " + (peer ? peer.name : other.modulePath);
+      if (info.isStaticImport) {
+        dependencies.push({ kind: "vessel", id: v.id, item: v, title: from.modulePath + " \u2192 " + to.modulePath });
+      } else {
+        vesselPairs.add(JSON.stringify([v.sourceModuleId, v.targetModuleId]));
+        port(ch && ch.isBidirectional ? "bidirectional" : out ? "outbound" : "inbound", title, "vessel", v);
+      }
+    });
+    for (const source of idx.functionsById.values()) for (const call of source.directCalls || []) {
+      const target = idx.functionsById.get(call.functionId);
+      if (!target || local(source.id) === local(target.id)) continue;
+      const out = local(source.id);
+      const other = out ? target : source;
+      const peer = owner.get(other.id) || owner.get(other.moduleId);
+      if (peer) peers.add(peer);
+      if (!owner.has(source.id) && !owner.has(target.id) && vesselPairs.has(JSON.stringify([source.moduleId, target.moduleId]))) continue;
+      port(
+        out ? "outbound" : "inbound",
+        source.name + " \u2192 " + target.name + (peer ? " \xB7 " + peer.name : ""),
+        "function",
+        target,
+        call.source
+      );
+    }
+    (anatomy.externalExchanges || []).forEach((ex) => {
+      if (!(ex.connectedModuleIds || []).some((id) => home.has(id))) return;
+      if (ex.peerKind === "database" || ex.peerKind === "filesystem") state2.push(ex);
+      port(ex.direction, ex.peerName, "externalExchange", ex);
+    });
+    (anatomy.messageBuses || []).forEach((bus) => {
+      (bus.deliveries || []).forEach((route) => {
+        const from = route.sourceFunctionId || route.sourceModuleId;
+        const to = route.targetFunctionId || route.targetModuleId;
+        const out = local(from);
+        if (out === local(to)) return;
+        const peer = owner.get(out ? to : from) || owner.get(out ? route.targetModuleId : route.sourceModuleId);
+        if (peer) peers.add(peer);
+      });
+      (bus.subjects || []).forEach((subject) => {
+        const target = Object.assign({ busId: bus.id, busName: bus.displayName }, subject);
+        (subject.publishers || []).concat(subject.subscribers || []).forEach((site) => {
+          if (!local(at(site))) return;
+          const direction = site.role === "request" ? "bidirectional" : site.role === "subscribe" ? "inbound" : "outbound";
+          port(direction, site.role + " \xB7 " + subject.subject, "messageSubject", target, site);
+        });
+      });
+    });
+    return {
+      modules,
+      files,
+      functions,
+      links,
+      ports,
+      dependencies,
+      state: state2,
+      neighbors: Array.from(peers),
+      manifests: files.filter((file) => manifests.has(file.filePath)),
+      entries
+    };
+  }
   function filterModelByFolder(model, layout, folderPath) {
     const normalizedFolder = normalizePath(folderPath);
     if (!model || !normalizedFolder) {
@@ -12850,12 +13019,16 @@ window.MVPanels = {
           })
         });
       });
+      const keptEntries = new Set(keptModules.flatMap((m) => m.entryPoints.map((ep) => ep.id)));
       const keptGroups = (rawAnatomy.organGroups || []).map(function(group) {
-        return Object.assign({}, group, {
-          moduleIds: (group.moduleIds || []).filter(function(id) {
-            return keptModuleIds.has(id);
-          })
+        const moduleIds = (group.moduleIds || []).filter((id) => keptModuleIds.has(id));
+        const evidence = group.evidence && Object.assign({}, group.evidence, {
+          fileIds: group.evidence.fileIds.filter((id) => keptFileIds.has(id)),
+          manifestPaths: group.evidence.manifestPaths.filter((path) => isPathInFolder(path, normalizedFolder)),
+          entryPointIds: group.evidence.entryPointIds.filter((id) => keptEntries.has(id)),
+          responsibility: null
         });
+        return Object.assign({}, group, { moduleIds, evidence });
       }).filter(function(group) {
         return group.moduleIds.length > 0;
       });
@@ -13174,11 +13347,12 @@ window.MVPanels = {
   }
   function collectEventTimestamps(recording) {
     if (!recording) return [];
+    if (recording.playbackTimestamps?.length) return recording.playbackTimestamps[0] > 0 ? [0, ...recording.playbackTimestamps] : recording.playbackTimestamps;
     const stamps = /* @__PURE__ */ new Set();
     stamps.add(0);
     const add = function(v) {
       if (typeof v === "number" && Number.isFinite(v) && v >= 0) {
-        stamps.add(Math.round(v * 1e3) / 1e3);
+        stamps.add(v);
       }
     };
     add(recording.durationMs);
@@ -13205,7 +13379,7 @@ window.MVPanels = {
     if (!timestamps || !timestamps.length) return currentMs || 0;
     const cur = Number(currentMs) || 0;
     for (let i = 0; i < timestamps.length; i++) {
-      if (timestamps[i] > cur + 5e-4) return timestamps[i];
+      if (timestamps[i] > cur + 1e-9) return timestamps[i];
     }
     return timestamps[timestamps.length - 1];
   }
@@ -13213,15 +13387,15 @@ window.MVPanels = {
     if (!timestamps || !timestamps.length) return 0;
     const cur = Number(currentMs) || 0;
     for (let i = timestamps.length - 1; i >= 0; i--) {
-      if (timestamps[i] < cur - 5e-4) return timestamps[i];
+      if (timestamps[i] < cur - 1e-9) return timestamps[i];
     }
     return timestamps[0];
   }
   function isIntervalActive(start, end, t) {
     const s = Number(start) || 0;
     const e = Math.max(s, Number(end) || 0);
-    if (e === s) return Math.abs(t - s) <= 1e-3;
-    return t >= s - 1e-4 && t <= e + 1e-4;
+    if (e === s) return Math.abs(t - s) <= 1e-9;
+    return t >= s - 1e-9 && t < e - 1e-9;
   }
   function evaluatePlayback(recording, elapsedMs) {
     const durationMs = recording && typeof recording.durationMs === "number" ? Math.max(0, recording.durationMs) : 0;
@@ -13294,9 +13468,9 @@ window.MVPanels = {
       (span.events || []).forEach(function(ev, evIdx) {
         if (ev.kind === "messageSend" || ev.kind === "messageReceive") {
           const offset = Number(ev.offsetMs) || 0;
-          const eventActive = Math.abs(t - offset) <= 45 || offset <= t && t <= (span.endOffsetMs || offset);
+          const eventActive = offset <= t && t <= Math.max(offset + 45, span.endOffsetMs || offset);
           messageEvents.push({
-            id: span.spanKey + ":ev:" + evIdx,
+            id: ev.occurrenceId || span.spanKey + ":event:" + evIdx,
             spanKey: span.spanKey,
             kind: ev.kind,
             name: ev.name || ev.kind,
@@ -13304,7 +13478,7 @@ window.MVPanels = {
             messageId: ev.messageId || null,
             destination: ev.destination || null,
             target,
-            occurred: offset <= t + 1e-4,
+            occurred: offset <= t,
             active: eventActive
           });
         }
@@ -13349,15 +13523,6 @@ window.MVPanels = {
         waitBucket.waitCount += 1;
         waitBucket.wait = Math.min(1, waitBucket.wait + 0.85);
         waitBucket.spanKeys.push(span.spanKey);
-        if (target.moduleId && target.targetId !== "module:" + target.moduleId) {
-          const modWait = ensureHighlight("module:" + target.moduleId, {
-            moduleId: target.moduleId,
-            fileId: null,
-            functionId: null,
-            precision: "module"
-          });
-          modWait.wait = Math.max(modWait.wait, 0.45);
-        }
       } else {
         activeMappedSpans.push(spanEntry);
         const bucket = ensureHighlight(target.targetId, target);
@@ -13365,24 +13530,6 @@ window.MVPanels = {
         bucket.excite = Math.min(1, bucket.excite + 0.9);
         bucket.spanKeys.push(span.spanKey);
         if (isRetry) bucket.retryCount += 1;
-        if (target.fileId && target.targetId !== "file:" + target.fileId) {
-          const fileBucket = ensureHighlight("file:" + target.fileId, {
-            moduleId: target.moduleId,
-            fileId: target.fileId,
-            functionId: null,
-            precision: "file"
-          });
-          fileBucket.excite = Math.max(fileBucket.excite, 0.55);
-        }
-        if (target.moduleId && target.targetId !== "module:" + target.moduleId) {
-          const modBucket = ensureHighlight("module:" + target.moduleId, {
-            moduleId: target.moduleId,
-            fileId: null,
-            functionId: null,
-            precision: "module"
-          });
-          modBucket.excite = Math.max(modBucket.excite, 0.38);
-        }
       }
       if (span.parentSpanId && span.traceId) {
         const parentSpan = spanByTraceAndId.get(span.traceId + ":" + span.parentSpanId);
@@ -13436,7 +13583,7 @@ window.MVPanels = {
       const recvTarget = recvSpan ? targetBySpanKey.get(recvSpan.spanKey) : null;
       const sendT = Number(link.sendOffsetMs) || 0;
       const recvT = Math.max(sendT, Number(link.receiveOffsetMs) || sendT);
-      const active = recvT > sendT ? t >= sendT - 1e-4 && t <= recvT + 1e-4 : Math.abs(t - sendT) <= 35;
+      const active = recvT > sendT ? t >= sendT && t < recvT : Math.abs(t - sendT) <= 1e-9;
       const progress = recvT > sendT ? Math.max(0, Math.min(1, (t - sendT) / (recvT - sendT))) : 1;
       const pair = {
         id: link.id || "msg:" + link.sendSpanKey + "->" + link.receiveSpanKey,
@@ -15604,6 +15751,12 @@ window.MVPanels = {
     normalizePath,
     isPathInFolder,
     indexModel,
+    organOwners,
+    memberAt,
+    organDetail,
+    messageRoute,
+    supportsOrderExample,
+    orderExample,
     filterModelByFolder,
     resolveNodeTransform,
     resolveTargetPoint,
@@ -16483,6 +16636,7 @@ window.MVPanels = {
           id: g.id,
           kind: "organ",
           name: g.name,
+          origin: O.boundaryOrigin(g),
           moduleIds: g.moduleIds || [],
           center: g.center || { x: 0, y: 0, z: 0 },
           radius: Number(g.radius) || 0,
@@ -16491,7 +16645,28 @@ window.MVPanels = {
         };
       });
       const organModel = anatomy ? Object.assign({}, model, { anatomy: Object.assign({}, anatomy, { regions: organRegions }) }) : model;
-      return { model: organModel, layout, mode: "organs" };
+      const pins = organRegions.length && anatomy.organGroups.filter((group) => group.functionIds?.length);
+      if (!pins?.length) return { model: organModel, layout, mode: "organs" };
+      const functionPositions = { ...layout.functionPositions };
+      for (const group of pins) {
+        const center = group.center || layout.modulePositions[group.moduleIds[0]]?.position;
+        if (!center) continue;
+        const radius = (group.radius || 1) * 0.45;
+        for (const [i, id] of group.functionIds.entries()) {
+          const angle = i * 2.399963;
+          const y = (2 * i + 1) / group.functionIds.length - 1;
+          const ring = radius * Math.sqrt(1 - y * y);
+          functionPositions[id] = {
+            radius: functionPositions[id]?.radius || 0.12,
+            position: {
+              x: center.x + ring * Math.cos(angle),
+              y: center.y + y * radius,
+              z: center.z + ring * Math.sin(angle)
+            }
+          };
+        }
+      }
+      return { model: organModel, layout: { ...layout, functionPositions }, mode: "organs" };
     }
     const arranged = arrangeModules(model, layout, mode);
     const modulePositions = {};
@@ -16648,6 +16823,3068 @@ window.MVPanels = {
     busMembers
   });
 })();
+;
+(function(O) {
+  "use strict";
+  const location = (s) => ({ filePath: s.path, line: s.line, endLine: s.endLine });
+  function processActions(graph) {
+    const nodes = new Map(graph.nodes.map((n) => [n.id, n]));
+    const incoming = new Map(graph.nodes.map((n) => [n.id, []]));
+    const outgoing = new Map(graph.nodes.map((n) => [n.id, []]));
+    for (const edge of graph.edges) {
+      if (!nodes.has(edge.from) || !nodes.has(edge.to)) continue;
+      outgoing.get(edge.from).push(edge);
+      if (edge.kind !== "return") incoming.get(edge.to).push(edge);
+    }
+    const pending = new Map(graph.nodes.map((n) => [n.id, incoming.get(n.id).length]));
+    const ready = graph.nodes.filter((n) => !pending.get(n.id));
+    const lanes = /* @__PURE__ */ new Map(), actions = [];
+    for (const node of ready) {
+      const before = incoming.get(node.id);
+      const join = node.kind === "join" && before.length > 1 && node.sources.length && before.every((e) => e.sources.length && e.label);
+      const lane = before.length === 1 ? lanes.get(before[0].id) : null;
+      const source = node.sources[0] && location(node.sources[0]);
+      const kind = node.kind === "join" ? join ? "Join" : "Order unknown" : node.kind;
+      actions.push({
+        kind,
+        label: node.title,
+        source,
+        lane,
+        basis: join ? "ProcessGraph \xB7 " + before.map((e) => nodes.get(e.from).title + " \u2192 " + e.label).join(" \xB7 ") + " \xB7 " + node.explanation : node.explanation,
+        evidence: node.sources.slice(1).map(location)
+      });
+      for (const edge of outgoing.get(node.id)) {
+        const target = nodes.get(edge.to);
+        const nextLane = edge.kind === "parallel" ? edge.id : lane;
+        lanes.set(edge.id, nextLane);
+        actions.push({
+          kind: edge.kind === "return" ? "Return / repeat" : edge.kind,
+          label: node.title + " \u2192 " + target.title,
+          lane: nextLane,
+          source: edge.sources[0] && location(edge.sources[0]),
+          basis: edge.label,
+          evidence: edge.sources.slice(1).map(location)
+        });
+        if (edge.kind === "return") continue;
+        pending.set(edge.to, pending.get(edge.to) - 1);
+        if (!pending.get(edge.to)) ready.push(target);
+      }
+    }
+    return actions;
+  }
+  function indexBehavior(model, idx, sites, files, add, point, enclosing) {
+    const behavior = sites.behavior || {};
+    const paths = /* @__PURE__ */ new Map(), accesses = /* @__PURE__ */ new Map(), triggers = /* @__PURE__ */ new Map();
+    const byFunction = /* @__PURE__ */ new Map();
+    const at = (loc) => loc && files.has(loc.filePath);
+    function attach(map, id, value) {
+      if (!id) return;
+      if (!map.has(id)) map.set(id, []);
+      map.get(id).push(value);
+    }
+    for (const graph of sites.processes || []) {
+      const actions = processActions(graph);
+      const points = actions.filter((a) => at(a.source)).map((a) => point(a.kind, a.source, a.label));
+      if (!points.length) continue;
+      add("control", "ProcessGraph", graph.title, points, {
+        actions,
+        reason: "Saved process \xB7 matched source hashes. Edge labels provide the order."
+      });
+    }
+    for (const trigger of behavior.triggers || []) {
+      const target = idx.functionsById.get(trigger.target);
+      if (!at(trigger.source)) continue;
+      const points = [point("Registration", trigger.source, trigger.label)];
+      if (target) points.push(point("Handler", target.sourceLocation, target.name));
+      const entry = add(
+        "control",
+        trigger.kind,
+        trigger.label,
+        points,
+        { handlerId: target?.id, gap: target ? "" : "Handler unresolved" }
+      );
+      attach(triggers, target?.id, entry);
+    }
+    for (const raw of behavior.resources || []) {
+      const members = raw.accesses.filter((a) => at(a.source));
+      if (!members.length) continue;
+      const known = raw.declarations.length === 1 && at(raw.declarations[0]);
+      const declaration = known ? point("Resource", raw.declarations[0], raw.name) : null;
+      const resource = { ...raw, accesses: members, declaration, entries: [] };
+      for (const access of members) {
+        const action = point(access.role, access.source, access.operation + (access.key ? " \xB7 " + access.key : ""));
+        const points = access.role === "Write" ? [action, declaration] : [declaration, action];
+        const entry = add("state", raw.kind, raw.name, points, {
+          access,
+          resource,
+          gap: known ? "" : raw.declarations.length > 1 ? "Owner ambiguous" : "Owner unknown in scope"
+        });
+        resource.entries.push(entry);
+        attach(accesses, access.functionId, entry);
+      }
+    }
+    for (const fn of model.functions) {
+      const actions = [...behavior.paths?.[fn.id] || []];
+      for (const call of fn.directCalls || []) {
+        if (!call.functionId || actions.some((a) => a.kind === "Call" && a.source.line === call.source.line)) continue;
+        actions.push({ kind: "Call", source: call.source, target: call.functionId, label: call.expression });
+      }
+      for (const entry of accesses.get(fn.id) || []) {
+        const { access } = entry;
+        actions.push({ kind: access.role, label: access.operation, source: access.source, entry });
+      }
+      if (actions.length) byFunction.set(fn.id, actions);
+    }
+    for (const port of sites.ports || []) {
+      if (port.direction !== "outbound" || !at(port.source)) continue;
+      const fn = enclosing(port.source);
+      attach(byFunction, fn?.id, {
+        kind: port.mechanism === "Queue" ? "Enqueue" : "Send",
+        source: port.source,
+        label: port.operation + " \xB7 " + (port.destination || "Unknown destination")
+      });
+    }
+    for (const fn of model.functions) {
+      const actions = byFunction.get(fn.id) || [];
+      if (!at(fn.sourceLocation) || !(actions.length || fn.isPublicInterface || fn.isEntryPoint || triggers.has(fn.id))) continue;
+      actions.sort((a, b) => a.source.line - b.source.line);
+      const label = fn.qualifiedName || fn.name;
+      const points = [point("Entry", fn.sourceLocation, label), ...actions.map((a) => point(a.kind, a.source, a.label))];
+      const path = add(
+        "control",
+        fn.isPublicInterface ? "Public method" : "Function",
+        label,
+        points,
+        { fn, actions, gap: actions.length ? "" : "No further supported operation" }
+      );
+      paths.set(fn.id, path);
+    }
+    return { paths, accesses, triggers };
+  }
+  function knownToken(value) {
+    return typeof value === "string" && !!value.trim() && !/^(?:unknown|unresolved|null|undefined|\?)$/i.test(value.trim());
+  }
+  function versionLinks(occurrences) {
+    const writers = /* @__PURE__ */ new Map();
+    for (const op of occurrences) {
+      if (op.role !== "Write" || !op.key) continue;
+      const id = JSON.stringify([op.namespace, op.table, op.key]);
+      if (!writers.has(id)) writers.set(id, []);
+      writers.get(id).push(op);
+    }
+    return occurrences.filter((op) => op.role === "Read").map((read) => {
+      const group = writers.get(JSON.stringify([read.namespace, read.table, read.key])) || [];
+      const missing = (reason) => ({ read, reason, candidates: group.length });
+      if (![read.namespace, read.key, read.table].every(knownToken) || read.failed) return missing("Read or resource unconfirmed");
+      if (!group.length) return missing("No write for this row");
+      if (!knownToken(read.version)) return missing("Version unknown");
+      const matches = group.filter((op) => !op.failed && op.committed && op.version === read.version);
+      if (matches.length > 1) return missing("Ambiguous committed version");
+      if (!matches.length) return missing("No matching committed version");
+      const writer = matches[0];
+      if (read.writer && read.writer !== writer.id) return missing("Conflicting writer identifier");
+      if (writer.end > read.start || read.span && (!Number.isFinite(writer.end) || !Number.isFinite(read.start))) return missing("Commit order unconfirmed");
+      return { read, writer, candidates: group.length, reason: read.origin + " \xB7 " + writer.id + " \u2192 " + read.id + " \xB7 " + read.namespace + " \xB7 " + read.table + " \xB7 " + read.key + " \xB7 committed version " + read.version };
+    });
+  }
+  function observedAccesses(resource, recording, snapshot) {
+    if (!recording || recording.snapshotId !== snapshot) return [];
+    const result = [];
+    for (const span of recording.spans || []) {
+      const a = span.attributes || {}, res = span.resolution || {};
+      if (a["db.collection.name"] !== resource.name || res.status !== "mapped") continue;
+      const matches = resource.accesses.filter((op) => op.source.filePath === res.filePath && op.source.line === span.codeLineNumber && (!res.functionId || res.functionId === op.functionId) && op.operation === a["db.operation.name"]?.toUpperCase());
+      if (matches.length !== 1) continue;
+      const access = matches[0], key = a["markview.state.key"];
+      const conflict = access.key && key !== access.key || access.transaction?.some((s) => s.role === "ROLLBACK");
+      result.push({
+        id: span.spanKey,
+        span,
+        origin: "Observed \xB7 span attributes",
+        access,
+        role: access.role,
+        namespace: a["db.namespace"],
+        table: resource.name,
+        key,
+        version: a["markview.state.version"],
+        committed: a["markview.state.committed"] === "true",
+        writer: a["markview.state.writer"],
+        failed: conflict || span.statusCode === "error" || span.events?.some((e) => e.name === "exception"),
+        start: span.startOffsetMs,
+        end: span.endOffsetMs
+      });
+    }
+    return result;
+  }
+  Object.assign(O, { indexBehavior, processActions, versionLinks, observedAccesses });
+})(window["MVOrganism"]);
+;
+(function(O) {
+  "use strict";
+  function indexExchange(model, idx, files, rows, paths, add, point, enclosing) {
+    const anatomy = model.anatomy || {}, sites = anatomy.sites || {};
+    const entries = [], gates = /* @__PURE__ */ new Map(), inputs = /* @__PURE__ */ new Map(), callers = /* @__PURE__ */ new Map();
+    const at = (loc) => loc && files.has(loc.filePath);
+    function attach(map, key, item) {
+      if (!key) return;
+      if (!map.has(key)) map.set(key, []);
+      if (!map.get(key).includes(item)) map.get(key).push(item);
+    }
+    for (const path of paths.values()) {
+      for (const action of path.actions) if (action.kind === "Call") attach(callers, action.target, path);
+    }
+    for (const check of sites.checks || []) {
+      if (!at(check.source) || !at(check.entry)) continue;
+      const fn = idx.functionsById.get(check.functionId);
+      if (check.functionId && !fn) continue;
+      const name = fn?.name || "Inline handler";
+      const gate = add(
+        "protection",
+        check.kind,
+        check.rule + " \xB7 " + name,
+        [point("Check", check.source, check.condition)],
+        { check, handlerId: fn?.id, protects: [] }
+      );
+      attach(gates, O.siteKey(check.entry), gate);
+    }
+    const resources = /* @__PURE__ */ new Map(), types = /* @__PURE__ */ new Map();
+    for (const resource of sites.behavior?.resources || []) {
+      if (resource.kind !== "File") continue;
+      for (const access of resource.accesses) attach(resources, O.siteKey(access.source), resource.name);
+    }
+    for (const type of sites.declarations || []) {
+      attach(types, type.source.filePath + "|" + type.name, type);
+    }
+    const protocol = /* @__PURE__ */ new Set(["HTTP", "gRPC", "Bridge", "Queue", "IPC"]);
+    const brokers = /* @__PURE__ */ new Map(), connections = /* @__PURE__ */ new Map();
+    const operations = /* @__PURE__ */ new Map();
+    function exchange(kind, operation, peer, direction, source, format, options = {}) {
+      if (!at(source)) return null;
+      const names = kind === "File" && resources.get(O.siteKey(source));
+      if (names?.length === 1) peer += " \xB7 " + names[0];
+      const actor = point(direction, source, operation);
+      const inbound = direction === "inbound";
+      const label = (inbound ? "In \xB7 " : "Out \xB7 ") + operation;
+      const key = JSON.stringify([kind, label, O.siteKey(source), peer]);
+      if (operations.has(key)) return operations.get(key);
+      const local = enclosing(source);
+      const handler = options.handler;
+      const participant = handler || !options.registration && local;
+      const points = [actor];
+      if (participant) points.push(point(inbound ? "Handler" : "Caller", participant.sourceLocation, participant.name));
+      if (options.inline) points.push(point("Handler", source, "Inline handler"));
+      const type = options.input || options.request && /: *(\w+)$/.exec(format || "")?.[1];
+      const declarations = type && types.get(source.filePath + "|" + type);
+      const boundary = {
+        direction,
+        operation,
+        format: format || "Format unknown",
+        participant,
+        declaration: declarations?.length === 1 ? declarations[0] : null,
+        initiator: inbound ? peer : actor.home?.name,
+        replies: [],
+        ...options
+      };
+      const entry = add("exchange", kind, label, points, {
+        peer,
+        boundary,
+        gap: options.gap || (options.registration && !participant && !options.inline ? "Handler unresolved" : "")
+      });
+      if (!entry) return null;
+      entries.push(entry);
+      operations.set(key, entry);
+      if (inbound && !options.request) {
+        attach(inputs, participant?.id, entry);
+        const start = options.inline ? source : handler?.sourceLocation;
+        if (start) entry.gates = (gates.get(O.siteKey(start)) || []).filter((g) => options.inline ? !g.check.functionId : g.check.functionId === handler.id);
+        for (const guard of entry.gates || []) guard.protects.push(entry);
+      }
+      if (options.request) options.request.boundary.replies.push(entry);
+      return entry;
+    }
+    const links = rows.filter((e) => e.layer === "transport");
+    for (const port of sites.ports || []) {
+      if (!at(port.source) || port.direction !== "provider") continue;
+      const bus = anatomy.messageBuses?.find((b) => b.technology === port.mechanism.toLowerCase());
+      const broker = exchange(
+        port.mechanism,
+        port.operation,
+        "External broker \xB7 " + (port.destination || "address unknown"),
+        "outbound",
+        port.source,
+        "Connection",
+        { hub: bus, gap: !port.destination ? "Broker address unknown" : "" }
+      );
+      if (broker && bus) {
+        attach(brokers, bus.id, broker);
+        connections.set(O.siteKey(port.source), broker);
+      }
+    }
+    function message(link, endpoint, subject, inbound) {
+      if (!endpoint) return;
+      const { bus } = link;
+      const handler = idx.functionsById.get(endpoint.code?.handlerId);
+      const operation = endpoint.role + " \xB7 " + subject.subject;
+      const format = endpoint.code?.payload || (bus.technology === "nats" ? "Message bytes" : "Message format unknown");
+      const connection = endpoint.code?.connection && connections.get(O.siteKey(endpoint.code.connection));
+      const entry = exchange(
+        bus.displayName,
+        operation,
+        "External broker \xB7 " + (endpoint.code?.broker || bus.displayName),
+        inbound ? "inbound" : "outbound",
+        endpoint,
+        format,
+        {
+          hub: bus,
+          handler,
+          registration: inbound,
+          gap: subject.unresolved ? "Dynamic subject" : "",
+          connections: connection ? [connection] : []
+        }
+      );
+      if (entry) (link.exchanges ||= []).push(entry);
+    }
+    function replies(request, link, inward) {
+      if (!request) return;
+      const { mechanism, receive, send } = link;
+      const data = request.boundary;
+      function reply(source, format, operation) {
+        exchange(
+          mechanism,
+          "Response \xB7 " + data.operation,
+          request.peer,
+          inward ? "outbound" : "inbound",
+          source,
+          format,
+          {
+            request,
+            initiator: data.initiator,
+            responseOperation: operation,
+            signature: data.signature,
+            opaque: data.opaque
+          }
+        );
+      }
+      for (const item of link.reply || []) {
+        if (inward !== (item.operation === "Read response")) reply(item.source, item.response, item.operation);
+      }
+      if (mechanism === "gRPC" && receive?.response && send) {
+        reply(send.source, receive.response + " \xB7 Protobuf", "Declared response \xB7 " + receive.pattern);
+      }
+    }
+    for (const link of links) {
+      const { send, receive, mechanism, label } = link;
+      if (link.bus) {
+        message(link, link.sender, link.subject, false);
+        message(link, link.site, link.listener || link.subject, true);
+        continue;
+      }
+      if (!send && !receive) continue;
+      const signature = receive?.direction === "interface" ? receive : null;
+      const target = idx.functionsById.get(link.receiverId);
+      const physical = protocol.has(mechanism);
+      if (receive && !signature) {
+        const peer2 = !physical ? receive.destination : mechanism === "HTTP" ? "HTTP client" : mechanism === "Queue" ? "External broker \xB7 Queue" : mechanism + " sender";
+        const ipcRequest = mechanism === "IPC" && receive.operation === "handle";
+        const request2 = exchange(
+          mechanism,
+          physical ? label : receive.operation,
+          peer2,
+          "inbound",
+          receive.source,
+          receive.request || receive.format || ipcRequest && send?.request,
+          {
+            handler: target,
+            registration: !!(physical || receive.handler || receive.inlineHandler),
+            inline: receive.inlineHandler,
+            contract: receive.contractSource,
+            transport: link,
+            input: receive.inputType,
+            route: receive.destination,
+            requestKind: mechanism === "HTTP" || ipcRequest
+          }
+        );
+        if (request2) (link.exchanges ||= []).push(request2);
+        replies(request2, link, true);
+      }
+      if (!send || receive && !signature && mechanism !== "Queue") continue;
+      const peer = mechanism === "Queue" ? "External broker \xB7 Queue" : send.destination || "Unknown peer";
+      const operation = physical ? label : send.operation;
+      const format = signature ? signature.request + " \xB7 Protobuf" : send.request || send.format;
+      const opaque = mechanism === "gRPC" || mechanism === "HTTP";
+      const request = exchange(mechanism, operation, peer, "outbound", send.source, format, {
+        signature,
+        transport: link,
+        opaque,
+        input: send.inputType,
+        requestKind: opaque,
+        gap: !send.destination ? "Destination unknown" : ""
+      });
+      if (request) (link.exchanges ||= []).push(request);
+      replies(request, link, false);
+    }
+    for (const resource of sites.behavior?.resources || []) {
+      if (resource.kind !== "Database") continue;
+      for (const access of resource.accesses) {
+        const peer = (resource.client || "Database") + " \xB7 " + resource.name;
+        const query = exchange(
+          "Database",
+          access.operation + " \xB7 " + resource.name,
+          peer,
+          "outbound",
+          access.source,
+          "SQL",
+          { opaque: true, requestKind: access.role === "Read", gap: "Hosting unknown" }
+        );
+        if (query && access.role === "Read") exchange(
+          "Database",
+          "Result \xB7 " + resource.name,
+          peer,
+          "inbound",
+          access.source,
+          "Rows \xB7 shape unknown",
+          {
+            request: query,
+            initiator: query.boundary.initiator,
+            responseOperation: "Query result",
+            opaque: true
+          }
+        );
+      }
+    }
+    const byOperation = /* @__PURE__ */ new Map();
+    for (const entry of entries) {
+      attach(byOperation, O.siteKey(entry.points[0].source), entry);
+      const { participant, transport, request } = entry.boundary;
+      if (transport?.joints) entry.joints = transport.joints;
+      if (request) continue;
+      if (!participant) {
+        if (entry.boundary.direction !== "inbound") continue;
+        const actions = (entry.gates || []).map((g) => ({ kind: "Check", label: g.check.rule, source: g.check.source, entry: g }));
+        entry.boundary.path = add(
+          "control",
+          "External input",
+          entry.label,
+          entry.points,
+          { actions, gap: actions.length ? "" : "No further supported operation" }
+        );
+        continue;
+      }
+      if (!paths.has(participant.id)) {
+        const label = participant.qualifiedName || participant.name;
+        const path2 = add(
+          "control",
+          "Function",
+          label,
+          [point("Entry", participant.sourceLocation, label)],
+          { fn: participant, actions: [], gap: "No further supported operation" }
+        );
+        if (path2) paths.set(participant.id, path2);
+      }
+      const path = paths.get(participant.id);
+      if (path) (path.exchanges ||= []).push(entry);
+    }
+    for (const chain of gates.values()) {
+      for (const [i, gate] of chain.entries()) {
+        const next = gate.check.continuation;
+        if (!next) continue;
+        const key = O.siteKey(next.source);
+        const following = chain[i + 1];
+        if (following && O.siteKey(following.check.source) === key) gate.next = following;
+        else {
+          const options = (byOperation.get(key) || []).filter((e) => e.boundary.direction === "outbound");
+          if (options.length === 1) {
+            gate.next = options[0];
+            gate.next.gates = chain;
+            for (const guard of chain) guard.protects.push(gate.next);
+          }
+        }
+      }
+    }
+    return { entries, brokers, inputs, callers };
+  }
+  function guardHits(index, recording, snapshot) {
+    const matches = /* @__PURE__ */ new Map();
+    if (!recording || recording.snapshotId !== snapshot) return matches;
+    for (const span of recording.spans || []) {
+      const rule = span.attributes?.["markview.guard.rule"], res = span.resolution;
+      if (!rule || !span.codeLineNumber || res?.status !== "mapped" || !res.filePath || res.line !== span.codeLineNumber) continue;
+      const candidates = (index.bySite.get(O.siteKey(res)) || []).filter(({ entry }) => entry.check?.rule === rule && (!entry.check.functionId || entry.check.functionId === res.functionId));
+      if (candidates.length !== 1) continue;
+      const id = candidates[0].entry.id;
+      if (!matches.has(id)) matches.set(id, []);
+      matches.get(id).push(span);
+    }
+    return matches;
+  }
+  Object.assign(O, { indexExchange, guardHits });
+})(window["MVOrganism"]);
+;
+(function(O) {
+  "use strict";
+  const sourceOrigin = "Source code \xB7 possible";
+  const observedOrigin = "Recording \xB7 observed";
+  const bodyKinds = /* @__PURE__ */ new Set(["Transform", "Return", "Operation", "Limit", "Error"]);
+  const key = (loc) => loc?.filePath + ":" + loc?.line;
+  const fnName = (fn) => fn.qualifiedName || fn.name;
+  const value = (origin, fields) => ({ origin, ...fields });
+  const sourceValue = (fields) => value(sourceOrigin, fields);
+  function graph(mode, label, model) {
+    return {
+      mode,
+      label,
+      snapshot: model.snapshotId,
+      revision: model.sourceKind === "liveWorkspace" ? "Live local code" + (model.gitRevision ? " \xB7 " + model.gitRevision.slice(0, 8) : "") : model.gitRevision ? model.gitRevision.slice(0, 12) + " \xB7 " + model.snapshotId : model.snapshotId,
+      rows: [],
+      byId: /* @__PURE__ */ new Map(),
+      children: /* @__PURE__ */ new Map(),
+      lanes: /* @__PURE__ */ new Map([["main", "Main path"]])
+    };
+  }
+  function add(path, data, parents = [], context = {}) {
+    const id = data.id || "step-" + (path.rows.length + 1);
+    const row = {
+      id,
+      parents,
+      lane: context.lane || "main",
+      groups: context.groups || [],
+      origin: path.mode === "Recorded run" ? observedOrigin : sourceOrigin,
+      ...data
+    };
+    path.rows.push(row);
+    path.byId.set(id, row);
+    for (const parent of parents) {
+      if (!path.children.has(parent)) path.children.set(parent, []);
+      path.children.get(parent).push(id);
+    }
+    return row;
+  }
+  function entrySignature(entry) {
+    if (!entry) return "";
+    return JSON.stringify([
+      entry.layer,
+      entry.mechanism,
+      entry.label,
+      entry.boundary?.direction,
+      entry.boundary?.operation,
+      entry.boundary?.destination,
+      entry.points?.[0]?.source?.filePath,
+      entry.site?.code?.callback,
+      entry.listener?.subject
+    ]);
+  }
+  function awaitLabel(token, actions) {
+    return actions.find((a) => a.kind === "Wait")?.label || (/^await\s/.test(token.expression) ? token.expression : "");
+  }
+  function sourceScenario(model, idx, index, start) {
+    const path = graph("Explore from source", start.label, model);
+    const sites = model.anatomy?.sites || {}, syntax = sites.scenario || {};
+    const files = new Map(model.files.map((file) => [file.filePath, file]));
+    const fnAt = (loc2) => (idx.functionsByFile.get(files.get(loc2?.filePath)?.id) || []).filter((fn) => fn.sourceLocation.line <= loc2.line && (fn.sourceLocation.endLine || fn.sourceLocation.line) >= loc2.line).sort((a, b) => b.sourceLocation.line - a.sourceLocation.line)[0];
+    const exits = /* @__PURE__ */ new Map();
+    for (const port of sites.ports || []) if (port.direction === "response") exits.set(key(port.source), port);
+    const sameSite = (loc2) => index.bySite.get(key(loc2)) || [];
+    const related = (loc2, test) => [...new Set(sameSite(loc2).filter(test).map((p) => p.entry))];
+    const owner = (loc2) => {
+      const file = files.get(loc2?.filePath);
+      return (index.homes.get(fnAt(loc2)?.id) || index.homes.get(file?.moduleId) || idx.modulesById.get(file?.moduleId))?.name;
+    };
+    function append(data, parents, ctx2) {
+      return add(path, { from: owner(data.source), fnId: ctx2.fn?.id, ...data }, parents, ctx2);
+    }
+    function limit(source, reason, parents, ctx2) {
+      if (path.rows.length >= 401) {
+        return [];
+      }
+      append({ kind: "Gap", label: reason, source, outcome: reason }, parents, ctx2);
+      return [];
+    }
+    function branch(row, suffix, name, ctx2) {
+      const lane = row.id + ":" + suffix;
+      path.lanes.set(lane, name);
+      return { ...ctx2, lane };
+    }
+    function enter(fn, parents, ctx2) {
+      const source = fn.sourceLocation;
+      if (path.rows.length >= 360) return limit(source, "Exploration limit reached", parents, ctx2);
+      if (ctx2.stack.includes(fn.id)) return limit(source, "Recursive continuation \xB7 further visits unresolved", parents, ctx2);
+      if (ctx2.stack.length >= 6) return limit(source, "Nested call limit reached", parents, ctx2);
+      const inner = { ...ctx2, fn, stack: [...ctx2.stack, fn.id], returns: [] };
+      const entry2 = append({ kind: "Entry", label: fnName(fn), source, precision: "function" }, parents, inner);
+      const tokens = syntax.bodies?.[fn.id];
+      if (!tokens) {
+        const line = entry2.source.line;
+        const first = (index.paths.get(fn.id)?.actions || []).find((a) => a.source && a.source.line !== line)?.source;
+        return limit(
+          first || source,
+          "Control flow unresolved at available function scope",
+          [entry2.id],
+          inner
+        );
+      }
+      const tail = walk(tokens, { index: 0 }, [entry2.id], inner);
+      if (tail.length) {
+        inner.returns.push(append({
+          kind: "Return",
+          label: "End of body",
+          source: { ...source, line: source.endLine || source.line },
+          outcome: parents.length ? "Possible return to caller" : "End of entry function"
+        }, tail, inner).id);
+      }
+      return inner.returns;
+    }
+    function invoke(label, token, parents, ctx2, target, mechanism, awaitName = "") {
+      const call = append({
+        kind: "Call",
+        label,
+        source: token.source,
+        mechanism,
+        targetId: target.id,
+        to: owner(target.sourceLocation),
+        before: [sourceValue({ expression: token.expression, destination: fnName(target) })]
+      }, parents, ctx2);
+      const wait = awaitName && append({ kind: "Wait", label: awaitName, source: token.source }, [call.id], ctx2);
+      const returns = enter(target, [call.id], { ...ctx2, groups: [...ctx2.groups, call.id] });
+      if (!returns.length) return [];
+      const continuation = append(
+        {
+          kind: "Resume",
+          label: "Return from " + fnName(target),
+          source: token.source,
+          outcome: wait ? "Continue after successful await" : "Possible return to call site"
+        },
+        wait ? [wait.id, ...returns] : returns,
+        ctx2
+      );
+      return [continuation.id];
+    }
+    function deliveries(source, routes, send, ctx2) {
+      if (!routes.length) return;
+      for (const [i, entry2] of routes.entries()) {
+        const receiver = entry2.site || entry2.receive?.source;
+        const next = branch(send, i, entry2.site?.code?.queueGroup ? "Eligible \xB7 " + entry2.site.code.queueGroup : receiver ? "Possible receiver " + (i + 1) : "Unresolved destination", ctx2);
+        if (entry2.receive?.direction === "interface") {
+          limit(receiver, "Service signature \xB7 implementation unknown", [send.id], next);
+          continue;
+        }
+        if (!receiver) {
+          const reason = entry2.gap || "External boundary \xB7 receiver unresolved";
+          limit(source, reason, [send.id], next);
+          continue;
+        }
+        const fn = idx.functionsById.get(entry2.site?.code?.handlerId || entry2.receiverId);
+        const receipt = append({
+          kind: "Receive",
+          label: "Possible receive \xB7 " + entry2.label,
+          mechanism: entry2.mechanism,
+          source: receiver,
+          entryId: entry2.id,
+          from: owner(source) || entry2.bus?.displayName,
+          to: owner(receiver),
+          before: [sourceValue({ expression: entry2.sender?.code?.payload || entry2.receive?.request })],
+          outcome: "Candidate route \xB7 " + (entry2.bus ? O.matchReason(entry2.subject, entry2.listener) : "matching mechanism and operation")
+        }, [send.id], next);
+        if (fn) enter(fn, [receipt.id], { ...next, groups: [...ctx2.groups, receipt.id] });
+        else if (entry2.receive?.inlineHandler && syntax.inline?.[receiver.filePath]?.[receiver.line]) {
+          const tail = walk(syntax.inline[receiver.filePath][receiver.line], { index: 0 }, [receipt.id], next);
+          if (tail.length) append({
+            kind: "Return",
+            label: "End of inline handler",
+            source: receiver,
+            outcome: "Possible return to entry boundary"
+          }, tail, next);
+        } else limit(receiver, entry2.gap || "Receiver body unresolved", [receipt.id], next);
+      }
+    }
+    function sendAt(source, parents, ctx2, routes) {
+      const entry2 = routes[0], port = entry2.send, sender = entry2.sender;
+      const projection = sender?.code?.projection;
+      const destination = port?.destination || entry2.subject?.subject || "Unknown destination";
+      const expression = port?.argument || sender?.code?.payload || port?.request;
+      const before = [sourceValue({ expression, type: projection?.type || port?.inputType, destination })];
+      const after = projection ? [sourceValue({ expression, type: "[]byte", destination })] : [];
+      const send = append({
+        kind: entry2.mechanism === "Queue" ? "Enqueue" : "Send",
+        label: entry2.label,
+        source,
+        entryId: entry2.id,
+        mechanism: entry2.mechanism,
+        to: destination,
+        before,
+        after,
+        outcome: "Possible send"
+      }, parents, ctx2);
+      deliveries(source, routes, send, ctx2);
+      return [send.id];
+    }
+    function operation(token, parents, ctx2) {
+      const source = token.source;
+      if (token.kind === "Error") {
+        append({
+          kind: "Error",
+          label: "Throw",
+          source,
+          outcome: "Possible error exit",
+          after: [sourceValue({ expression: token.expression })]
+        }, parents, ctx2);
+        return [];
+      }
+      if (token.kind === "Limit") return limit(source, "Source analysis limit reached", parents, ctx2);
+      const routes = related(source, (p) => p.entry.layer === "transport" && (p.point.role === "Sender" || p.point.role === "Publisher" || p.point.role === "Request"));
+      if (routes.length) return sendAt(source, parents, ctx2, routes);
+      const reply = exits.get(key(source));
+      if (reply) {
+        if (reply.operation === "Read response") {
+          return [append({
+            kind: "Receive",
+            label: reply.operation,
+            source,
+            mechanism: reply.mechanism,
+            outcome: "Possible response \xB7 content unavailable",
+            after: [sourceValue({ expression: reply.argument, type: reply.format || reply.response })]
+          }, parents, ctx2).id];
+        }
+        return finish(token, parents, ctx2, reply);
+      }
+      const state2 = related(source, (p) => p.entry.layer === "state" && ["Write", "Read"].includes(p.point.role))[0];
+      if (state2) {
+        return [append({
+          kind: state2.access?.role || "Write",
+          label: state2.access?.operation || token.expression,
+          source,
+          entryId: state2.id,
+          mechanism: state2.mechanism,
+          state: state2.label,
+          outcome: "Possible state access",
+          before: [sourceValue({ expression: state2.access?.key })]
+        }, parents, ctx2).id];
+      }
+      const actions = index.paths.get(ctx2.fn?.id)?.actions?.filter((a) => key(a.source) === key(source)) || [];
+      const tasks = actions.filter((a) => a.kind === "Task");
+      if (tasks.length) {
+        const fork = append({ kind: "Fork", label: "Promise.all", source }, parents, ctx2);
+        const done = [];
+        for (const [i, task] of tasks.entries()) {
+          const lane = branch(fork, i, task.label, ctx2);
+          const target2 = idx.functionsById.get(task.target);
+          if (target2) done.push(...invoke(task.label, token, [fork.id], lane, target2, "Deferred work"));
+          else limit(source, "Task target unresolved \xB7 " + task.label, [fork.id], lane);
+        }
+        const wait = append({ kind: "Wait", label: "await Promise.all", source }, [fork.id], ctx2);
+        if (done.length !== tasks.length) return limit(source, "Successful continuation unresolved", [wait.id], ctx2);
+        return [append({
+          kind: "Join",
+          label: "Successful fulfillment",
+          source,
+          outcome: "All inputs must fulfill. Rejection can end the wait earlier."
+        }, [wait.id, ...done], ctx2).id];
+      }
+      const deferred = actions.find((a) => a.kind === "Enqueue");
+      if (deferred) {
+        const queued = append({ kind: "Enqueue", label: deferred.label, source, mechanism: deferred.basis }, parents, ctx2);
+        const target2 = idx.functionsById.get(deferred.target);
+        const lane = branch(queued, 0, "Possible worker \xB7 " + deferred.label, ctx2);
+        if (target2) invoke(deferred.label, token, [queued.id], lane, target2, deferred.basis);
+        else limit(source, "Worker unresolved", [queued.id], lane);
+        return [queued.id];
+      }
+      const direct = ctx2.fn?.directCalls?.find((call) => key(call.source) === key(source) && call.functionId);
+      const target = idx.functionsById.get(direct?.functionId || token.target);
+      if (target) {
+        const tail = invoke(
+          direct?.expression || token.expression,
+          token,
+          parents,
+          ctx2,
+          target,
+          "Direct call",
+          awaitLabel(token, actions)
+        );
+        return token.kind === "Return" && tail.length ? finish(token, tail, ctx2) : tail;
+      }
+      if (token.dynamic || token.candidates?.length) {
+        const call = append({
+          kind: "Dispatch",
+          label: token.expression,
+          source,
+          mechanism: "Runtime-dependent call",
+          outcome: "Known candidates and unresolved target"
+        }, parents, ctx2);
+        for (const [i, id] of (token.candidates || []).entries()) {
+          const candidate = idx.functionsById.get(id);
+          if (!candidate) continue;
+          const lane = branch(call, i, "Candidate \xB7 " + fnName(candidate), ctx2);
+          invoke(fnName(candidate), token, [call.id], lane, candidate, "Candidate implementation");
+        }
+        return limit(source, "Other receivers or dispatch target unresolved", [call.id], branch(call, "unknown", "Unresolved dispatch", ctx2));
+      }
+      if (token.kind === "Transform") {
+        return [append({
+          kind: "Transform",
+          label: token.expression,
+          source,
+          after: [sourceValue({ expression: token.expression })]
+        }, parents, ctx2).id];
+      }
+      if (token.kind === "Return" && token.supportedExpression) return finish(token, parents, ctx2);
+      return limit(source, "Unsupported operation \xB7 " + (token.expression || "expression unknown"), parents, ctx2);
+    }
+    function finish(token, parents, ctx2, reply = null) {
+      const expression = reply?.argument || token.expression;
+      const row = append({
+        kind: reply ? "Boundary exit" : "Return",
+        label: reply?.operation || "Return",
+        source: token.source,
+        mechanism: reply?.mechanism,
+        outcome: reply?.format || reply?.response || "Possible return to caller or entry boundary",
+        after: [sourceValue({ expression, type: reply?.response, destination: reply ? "Request origin" : "Caller" })]
+      }, parents, ctx2);
+      ctx2.returns.push(row.id);
+      return [];
+    }
+    function walk(tokens, cursor, heads, ctx2) {
+      while (cursor.index < tokens.length) {
+        const token = tokens[cursor.index++];
+        if (token.kind === "Else" || token.kind === "End") return heads;
+        if (token.kind === "Decision") {
+          const gate = heads.length && related(token.source, (p) => p.entry.layer === "protection" && p.entry.check)[0];
+          const decision = heads.length && append({
+            kind: "Decision",
+            label: token.expression,
+            source: token.source,
+            entryId: gate?.id,
+            mechanism: gate?.mechanism,
+            outcome: "Either alternative is possible"
+          }, heads, ctx2);
+          const yes = decision && append(
+            { kind: "Alternative", label: "True \xB7 " + token.expression, source: token.source },
+            [decision.id],
+            branch(decision, "true", "True branch", ctx2)
+          );
+          const trueHeads = walk(tokens, cursor, yes ? [yes.id] : [], yes ? { ...ctx2, lane: yes.lane } : ctx2);
+          const marker = tokens[cursor.index - 1];
+          const hasElse = marker.kind === "Else";
+          const no = decision && append({
+            kind: "Alternative",
+            label: "False \xB7 " + token.expression,
+            source: hasElse ? marker.source : token.source
+          }, [decision.id], branch(decision, "false", "False branch", ctx2));
+          const falseHeads = hasElse ? walk(tokens, cursor, no ? [no.id] : [], no ? { ...ctx2, lane: no.lane } : ctx2) : no ? [no.id] : [];
+          heads = [...trueHeads, ...falseHeads];
+          if (heads.length > 1) heads = [append({
+            kind: "Merge",
+            label: "Continue after conditional",
+            source: tokens[cursor.index - 1].source,
+            outcome: "Either surviving alternative reaches this point"
+          }, heads, ctx2).id];
+        } else if (heads.length && bodyKinds.has(token.kind)) {
+          heads = path.rows.length >= 360 ? limit(token.source, "Exploration limit reached", heads, ctx2) : operation(token, heads, ctx2);
+        }
+      }
+      return heads;
+    }
+    const ctx = { fn: null, stack: [], groups: [], returns: [] };
+    const entry = start.entryId && index.byId.get(start.entryId) || start.signature && index.signatures.get(start.signature)?.length === 1 && index.signatures.get(start.signature)[0];
+    const loc = entry?.points?.[0]?.source || start.source;
+    function beginSite() {
+      const sending = entry?.sender || entry?.send || entry?.boundary?.direction === "outbound" && (entry.boundary.transport?.sender || entry.boundary.transport?.send);
+      if (sending) {
+        const first = entry.sender || sending.source || sending;
+        const routes = related(first, (p) => p.entry.layer === "transport" && (p.point.role === "Sender" || p.point.role === "Publisher" || p.point.role === "Request"));
+        sendAt(first, [], ctx, routes.length ? routes : [entry]);
+        return;
+      }
+      const fn = idx.functionsById.get(entry?.handlerId || entry?.receiverId || entry?.site?.code?.handlerId || entry?.boundary?.participant?.id || start.fnId);
+      if (entry?.fn) {
+        enter(entry.fn, [], ctx);
+        return;
+      }
+      if (entry?.boundary?.direction === "outbound" && fn) {
+        enter(fn, [], ctx);
+        return;
+      }
+      if (entry?.caller || entry?.check || entry?.access) {
+        const caller = entry.caller || fnAt(loc);
+        if (caller) {
+          enter(caller, [], ctx);
+          return;
+        }
+      }
+      if (!entry && fn) {
+        const parents = [...index.exchange.inputs.get(fn.id) || [], ...index.exchange.callers.get(fn.id) || []].slice(0, 30).map((caller) => {
+          const exact = caller.actions?.find((a) => a.target === fn.id)?.source;
+          return append({
+            kind: "Cause",
+            label: caller.label,
+            source: exact || caller.points[0]?.source,
+            mechanism: caller.mechanism,
+            outcome: "Possible source-linked entry or caller"
+          }, [], ctx).id;
+        });
+        enter(fn, parents, ctx);
+        return;
+      }
+      if (!entry && !start.topic && loc && !["file", "module"].includes(start.precision) && fnAt(loc)) {
+        enter(fnAt(loc), [], ctx);
+        return;
+      }
+      const row = append({
+        kind: "Entry",
+        label: start.label,
+        source: loc,
+        entryId: entry?.id,
+        mechanism: entry?.mechanism,
+        moduleId: start.moduleId,
+        precision: start.precision
+      }, [], ctx);
+      if (fn) enter(fn, [row.id], ctx);
+      else if (entry?.receive?.inlineHandler || entry?.boundary?.inline) {
+        const tokens = syntax.inline?.[loc.filePath]?.[loc.line];
+        if (tokens) {
+          const tail = walk(tokens, { index: 0 }, [row.id], ctx);
+          if (tail.length) append({
+            kind: "Return",
+            label: "End of inline handler",
+            source: loc,
+            outcome: "Possible return to entry boundary"
+          }, tail, ctx);
+        } else limit(loc, "Inline handler control flow unresolved", [row.id], ctx);
+      } else if (!entry && ["file", "module"].includes(start.precision)) {
+        const scope = start.precision === "file" ? files.get(loc?.filePath)?.moduleId : start.moduleId;
+        const supported = (index.byModule?.get(scope) || []).filter((p) => (start.precision === "module" || p.point.source.filePath === loc?.filePath) && (p.entry.boundary?.direction === "inbound" || p.point.role === "Entry" && p.entry.fn?.isEntryPoint));
+        const operations = [...new Set(supported.map((p) => p.entry))].slice(0, 16);
+        for (const [i, operation2] of operations.entries()) {
+          const lane = branch(row, i, "Known entry point", ctx);
+          const point = operation2.points[0];
+          const candidate = append({
+            kind: "Entry site",
+            label: operation2.label,
+            source: point.source,
+            entryId: operation2.id,
+            outcome: "Known source operation within the selected scope"
+          }, [row.id], lane);
+          const handler = operation2.fn || operation2.boundary?.participant;
+          if (handler) enter(handler, [candidate.id], lane);
+          else limit(point.source, "Handler unresolved", [candidate.id], lane);
+        }
+        if (!operations.length) limit(loc, "No executable operation resolved within the selected scope", [row.id], ctx);
+      } else limit(loc, entry?.gap || (start.entryId && !entry ? "Starting operation unavailable in this revision or scope" : "No supported continuation at available source precision"), [row.id], ctx);
+    }
+    if (start.topic) {
+      const row = append({ kind: "Entry", label: start.label, mechanism: start.busName }, [], ctx);
+      const routes = index.rows.filter((e) => e.layer === "transport" && e.bus?.id === start.busId && e.subject?.id === start.topic);
+      const publishers = /* @__PURE__ */ new Map();
+      for (const route of routes) if (route.sender) {
+        const address = key(route.sender);
+        if (!publishers.has(address)) publishers.set(address, []);
+        publishers.get(address).push(route);
+      }
+      if (publishers.size) for (const group of publishers.values()) {
+        sendAt(group[0].sender, [row.id], branch(row, key(group[0].sender), "Possible publisher", ctx), group);
+      }
+      else if (routes.length) deliveries(null, routes, row, ctx);
+      else limit(null, "No local operations known for this subject", [row.id], ctx);
+    } else beginSite();
+    path.initial = start.source && path.rows.find((row) => key(row.source) === key(start.source) && !["Entry", "Cause"].includes(row.kind))?.id || path.rows.find((row) => row.kind !== "Cause")?.id;
+    return path;
+  }
+  function attributePreview(raw, type) {
+    if (raw === "[REDACTED]") return "Redacted";
+    if (raw == null) return "Unavailable";
+    if (type !== "bytes") return previewValue({ representation: raw });
+    const data = String(raw);
+    if (!/^(?:[A-Za-z0-9+/]*)(?:={0,2})$/.test(data) || data.length % 4) return "Invalid Base64";
+    const size = data.length / 4 * 3 - (data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0);
+    const bytes = Array.from(atob(data.slice(0, 32)), (c) => "0x" + c.charCodeAt(0).toString(16).padStart(2, "0"));
+    return bytes.join(" ") + (size > bytes.length ? "\u2026" : "") + " \xB7 " + size + " bytes";
+  }
+  function capturedMessage(span, event) {
+    const fields = [], metadata = [];
+    const bound = /* @__PURE__ */ new Set();
+    for (const binding of event.bindings || []) {
+      const { scope, field, attribute, status, valueType } = binding;
+      const attributes = scope === "span" ? span.attributes : event.attributes;
+      const raw = Object.hasOwn(attributes || {}, attribute) ? attributes[attribute] : null;
+      const captured = status === "captured" && raw != null && raw !== "[REDACTED]";
+      if (captured || status === "redacted") bound.add(scope + "." + attribute);
+      const evidence = [];
+      if (binding.annotation) evidence.push("Producer annotation \xB7 " + binding.annotation + " \u2192 " + field);
+      for (const rule of binding.mappings || []) {
+        evidence.push("Project mapping \xB7 " + [
+          rule.snapshotId,
+          rule.service,
+          rule.operation,
+          rule.direction,
+          rule.destination
+        ].filter(Boolean).join(" \xB7 ") + " \xB7 " + scope + "." + attribute + " \u2192 " + field);
+      }
+      fields.push({
+        expression: field,
+        type: valueType || "Unknown type",
+        destination: event.destination,
+        origin: (captured ? "Captured attribute \xB7 " : "Attribute \xB7 ") + scope + "." + attribute,
+        evidence,
+        status,
+        redacted: status === "redacted" || raw === "[REDACTED]",
+        representation: captured ? attributePreview(raw, valueType) : void 0
+      });
+    }
+    for (const [scope, source] of [["event", event], ["span", span]]) {
+      for (const [key2, value2] of Object.entries(source.attributes || {})) {
+        if (bound.has(scope + "." + key2) || scope === "event" && key2.startsWith("markview.payload.field.")) continue;
+        const type = source.attributeTypes?.[key2];
+        metadata.push({ label: scope + "." + key2, value: attributePreview(value2, type), type });
+      }
+    }
+    return { fields, metadata };
+  }
+  function recordedScenario(model, recording, side = "single") {
+    const roots = recording.spans.filter((s) => !s.parentSpanId);
+    const path = graph("Recorded run", recording.name + (roots.length === 1 ? " \xB7 " + roots[0].name : ""), model);
+    const spans = new Map(recording.spans.map((span) => [span.spanKey, span]));
+    const boundaries = O.recordedBoundaries(model, recording);
+    const links = /* @__PURE__ */ new Map();
+    for (const link of recording.messageLinks || []) {
+      if (!link.sendEventId || !link.receiveEventId) continue;
+      for (const id of [link.sendEventId, link.receiveEventId]) {
+        if (!links.has(id)) links.set(id, []);
+        links.get(id).push(link);
+      }
+    }
+    const children = /* @__PURE__ */ new Map();
+    for (const span of spans.values()) {
+      const parent = span.traceId + ":" + span.parentSpanId;
+      if (!spans.has(parent)) continue;
+      if (!children.has(parent)) children.set(parent, []);
+      children.get(parent).push(span.spanKey);
+    }
+    for (const span of spans.values()) {
+      const parent = span.traceId + ":" + span.parentSpanId;
+      const siblings = children.get(parent) || [];
+      const lane = siblings.length > 1 ? "children:" + parent + ":" + siblings.indexOf(span.spanKey) : "main";
+      if (lane !== "main") path.lanes.set(lane, "Child " + (siblings.indexOf(span.spanKey) + 1) + " \xB7 " + spans.get(parent).name);
+      const target = O.spanTargetInfo(span);
+      const source = target.mapped && target.filePath ? { filePath: target.filePath, line: target.line || 1 } : null;
+      const parents = [.../* @__PURE__ */ new Set([parent, span.retryOfSpanKey])].filter((id) => spans.has(id));
+      const kind = span.statusCode === "error" ? "Error" : span.isWaitingInterval ? "Wait" : span.isRetryAttempt ? "Retry" : "Span";
+      const context = {
+        source,
+        moduleId: target.moduleId,
+        precision: target.precision,
+        fnId: target.functionId,
+        span,
+        side,
+        observed: true,
+        boundary: boundaries.get(span.spanKey)
+      };
+      add(path, {
+        ...context,
+        id: span.spanKey,
+        kind,
+        label: span.name,
+        from: span.serviceName,
+        offsetMs: span.startOffsetMs,
+        mechanism: span.isRetryAttempt ? "Linked retry" : kind,
+        outcome: kind === "Error" ? span.statusMessage || "Recorded error" : kind === "Wait" ? span.waitKind || "Recorded wait" : "Span ended \xB7 " + (span.statusCode || "status unknown")
+      }, parents, { lane });
+      for (const [i, event] of (span.events || []).entries()) {
+        const send = event.kind === "messageSend";
+        if (!send && event.kind !== "messageReceive") continue;
+        const id = event.occurrenceId || span.spanKey + ":event:" + i;
+        const delivery = links.get(id) || [];
+        const causes = send ? [span.spanKey] : [span.spanKey, ...delivery.map((link) => link.sendEventId)];
+        const destination = event.destination || "Unknown destination";
+        const { fields, metadata } = capturedMessage(span, event);
+        add(path, {
+          ...context,
+          id,
+          kind: send ? "Send" : "Receive",
+          label: destination,
+          from: send ? span.serviceName : destination,
+          to: send ? destination : span.serviceName,
+          mechanism: event.name,
+          offsetMs: event.offsetMs,
+          event,
+          delivery,
+          metadata,
+          before: send ? [] : fields,
+          after: send ? fields : [],
+          outcome: delivery.length ? "Observed delivery \xB7 " + delivery.map((link) => link.causalKind).join(", ") : send ? "No confirmed receive" : "Observed receipt \xB7 source send unresolved"
+        }, causes, { lane, groups: [span.spanKey] });
+      }
+    }
+    for (const [i, gap] of (recording.observationGaps || []).entries()) {
+      path.lanes.set("gaps", "Observation gaps");
+      add(
+        path,
+        {
+          id: gap.id || "gap-" + i,
+          kind: "Gap",
+          label: "Observation gap",
+          offsetMs: gap.startOffsetMs,
+          origin: "Recording \xB7 coverage gap",
+          outcome: gap.parentSpanKey ? "No child span observed" : "No span observed",
+          gap
+        },
+        [],
+        { lane: "gaps" }
+      );
+    }
+    path.rows.sort((a, b) => a.offsetMs - b.offsetMs);
+    path.initial = path.rows[0]?.id;
+    return path;
+  }
+  function previewValue(item) {
+    const raw = item.representation;
+    if (item.status === "conflict") return "Conflict \xB7 unavailable";
+    if (item.redacted) return "Redacted";
+    if (item.status === "error") return "Error" + (raw == null ? "" : " \xB7 " + String(raw).slice(0, 180));
+    if (item.status === "empty") return "Empty result";
+    if (raw == null) return "Unavailable";
+    const text = raw === "" ? '""' : String(raw);
+    return text.length > 180 ? text.slice(0, 180) + "\u2026 \xB7 " + text.length + " characters" : text;
+  }
+  Object.assign(O, {
+    scenarioGraph: graph,
+    addOccurrence: add,
+    entrySignature,
+    awaitLabel,
+    sourceScenario,
+    recordedScenario,
+    capturedMessage,
+    previewValue
+  });
+})(window["MVOrganism"]);
+;
+(function(O) {
+  "use strict";
+  const supplied = "Simulation input \xB7 assumption";
+  const derived = "Derived from source and simulation inputs";
+  const unknown = /* @__PURE__ */ Symbol("unknown");
+  const key = (source) => O.siteKey(source);
+  const own = (obj, name) => obj != null && Object.prototype.hasOwnProperty.call(obj, name);
+  const object = (x) => x !== null && typeof x === "object" && !Array.isArray(x);
+  const show = (raw) => raw === unknown || raw === void 0 ? void 0 : JSON.stringify(raw);
+  function value(expression, raw, origin = derived, type = "", destination = "") {
+    return { expression, representation: show(raw), origin, type, destination };
+  }
+  function bytes(expression, data, destination) {
+    const preview = Array.from(data.slice(0, 32), (b) => "0x" + b.toString(16).padStart(2, "0")).join(" ");
+    const size = data.length + (data.length === 1 ? " byte" : " bytes");
+    return {
+      expression,
+      type: "[]byte \xB7 UTF-8",
+      origin: derived,
+      destination,
+      representation: (preview || "[]") + (data.length > 32 ? " \u2026" : "") + " \xB7 " + size
+    };
+  }
+  const scalar = /^(?:string|bool|boolean|number|u?int(?:8|16|32|64)?|float(?:32|64)|Int|String|Bool|Double)$/;
+  function schemaFor(type, source, sites) {
+    if (scalar.test(type)) return { type };
+    const matches = (sites.declarations || []).filter((d) => d.name === type?.split(".").pop() && (d.source.filePath === source.filePath || d.uses?.some((use) => key(use.source) === key(source))));
+    if (matches.length !== 1 || !matches[0].members.length) return null;
+    const fields = [];
+    for (const member of matches[0].members) {
+      const pair = member.role.match(/^(?:let |var |readonly )?(\w+)(?:\s*:\s*|\s+)(\w+)\s*[,;]?$/);
+      if (!pair || !scalar.test(pair[2])) return null;
+      fields.push({ name: pair[1], type: pair[2] });
+    }
+    return { type, fields };
+  }
+  function seed(schema) {
+    if (schema.fields) return Object.fromEntries(schema.fields.map((field) => [field.name, seed(field)]));
+    return /^string$/i.test(schema.type) ? "" : /^bool/i.test(schema.type) ? false : 0;
+  }
+  function validate(raw, schema, path) {
+    const type = schema.type;
+    if (schema.fields) {
+      if (!object(raw)) return path + " expects " + type;
+      for (const field of schema.fields) {
+        const error = validate(own(raw, field.name) ? raw[field.name] : void 0, field, path + "." + field.name);
+        if (error) return error;
+      }
+      const extra = Object.keys(raw).find((k) => !schema.fields.some((f) => f.name === k));
+      if (extra !== void 0) return path + "." + extra + " is not a field of " + type;
+      return "";
+    }
+    const integer = type.match(/^(u?)int(\d+)?$/i);
+    const bits = integer ? Number(integer[2] || 64) : 0;
+    const ok = integer ? Number.isSafeInteger(raw) && (integer[1] ? raw >= 0 && raw < 2 ** bits : raw >= -(2 ** (bits - 1)) && raw < 2 ** (bits - 1)) : /^string$/i.test(type) ? typeof raw === "string" : /^bool/i.test(type) ? typeof raw === "boolean" : Number.isFinite(raw);
+    return ok ? "" : path + " expects " + type + (integer ? " (safe integer)" : "");
+  }
+  function evaluate(text, env, depth = 0) {
+    if (!text || depth > 12) return unknown;
+    const expr = text.trim().replace(/;$/, "");
+    const inner = (part) => evaluate(part, env, depth + 1);
+    if (/^\([^()]*\)$/.test(expr)) return inner(expr.slice(1, -1));
+    const binary = expr.match(/^([\w.]+)\s*(===?|!==?|>=?|<=?|\+|-|\*)\s*(-?[\w.]+)$/);
+    if (binary) {
+      const a = inner(binary[1]), b = inner(binary[3]), op = binary[2];
+      if (a === unknown || b === unknown) return unknown;
+      if (op.startsWith("=") || op.startsWith("!")) {
+        if (a !== null && b !== null && (typeof a === "object" || typeof b === "object")) return unknown;
+        if (op.length === 2 && typeof a !== typeof b) return unknown;
+        return op.startsWith("!") ? a !== b : a === b;
+      }
+      if (!Number.isFinite(a) || !Number.isFinite(b)) return unknown;
+      if (op === ">") return a > b;
+      if (op === "<") return a < b;
+      if (op === ">=") return a >= b;
+      if (op === "<=") return a <= b;
+      const result = op === "+" ? a + b : op === "-" ? a - b : a * b;
+      return Number.isFinite(result) && Math.abs(result) <= Number.MAX_SAFE_INTEGER ? result : unknown;
+    }
+    if (expr.startsWith("!")) {
+      const raw2 = inner(expr.slice(1));
+      return typeof raw2 === "boolean" ? !raw2 : unknown;
+    }
+    if (/^-?\d+(?:\.\d+)?$/.test(expr) && Math.abs(Number(expr)) <= Number.MAX_SAFE_INTEGER) return Number(expr);
+    if (expr === "true" || expr === "false") return expr === "true";
+    if (expr === "null" || expr === "nil") return null;
+    const conversion = expr.match(/^string\(([\w.]+)\)$/);
+    if (conversion) {
+      const data = inner(conversion[1]);
+      return data instanceof Uint8Array ? new TextDecoder().decode(data) : unknown;
+    }
+    if (!/^\w+(?:\.\w+)*$/.test(expr)) return unknown;
+    const [name, ...parts] = expr.split(".");
+    let raw = env.has(name) ? env.get(name) : unknown;
+    for (const field of parts) raw = own(raw, field) ? raw[field] : unknown;
+    return raw;
+  }
+  function simulationPlan(model, idx, index, start) {
+    const sites = model.anatomy?.sites || {}, syntax = sites.scenario || {};
+    const entry = index.byId.get(start.entryId) || index.signatures.get(start.signature)?.length === 1 && index.signatures.get(start.signature)[0];
+    const loc = entry?.points?.[0]?.source || start.source;
+    const file = model.files.find((f) => f.filePath === loc?.filePath);
+    const enclosing = (idx.functionsByFile.get(file?.id) || []).filter((fn2) => fn2.sourceLocation.line <= loc?.line && (fn2.sourceLocation.endLine || fn2.sourceLocation.line) >= loc.line).sort((a, b) => b.sourceLocation.line - a.sourceLocation.line)[0];
+    const inline = (entry?.receive?.inlineHandler || entry?.boundary?.inline) && syntax.inline?.[loc.filePath]?.[loc.line];
+    const fn = entry?.fn || entry?.caller || entry?.boundary?.participant || idx.functionsById.get(entry?.sender?.functionId || entry?.handlerId || entry?.receiverId || entry?.access?.functionId || start.fnId) || enclosing || inline && { name: start.label, id: key(loc), sourceLocation: loc };
+    if (!fn) return null;
+    const ports = new Map((sites.ports || []).map((p) => [key(p.source), p]));
+    const modules = new Map(model.files.map((f) => [f.filePath, f.moduleId]));
+    const at = (source) => (index.bySite.get(key(source)) || []).map((p) => p.entry);
+    const tokens = inline || syntax.bodies?.[fn.id];
+    const args = syntax.arguments?.[fn.id] || [];
+    const inputs = [];
+    for (const arg of args) {
+      const schema = schemaFor(arg.type, fn.sourceLocation, sites);
+      if (schema) inputs.push({ ...schema, name: arg.name });
+    }
+    const input = Object.fromEntries(inputs.map((field) => [field.name, seed(field)]));
+    for (const token of tokens || []) {
+      const projection = at(token.source).find((e) => e.sender?.code?.projection)?.sender.code.projection;
+      if (!projection || !O.supportsOrderExample(projection)) continue;
+      const name = projection.parameter;
+      if (!own(input, name)) inputs.push({ name, type: projection.type, fields: projection.fields });
+      input[name] = { ...input[name], ID: "42", Cents: 1500 };
+    }
+    const unresolved = args.filter((arg) => !own(input, arg.name));
+    const opaqueOnly = !inputs.length && (args.length > 0 || !syntax.arguments?.[fn.id]);
+    const defaults = { input: JSON.stringify(input), memory: "{}", opaque: false, choices: /* @__PURE__ */ new Map() };
+    const memory = (sites.behavior?.resources || []).filter((r) => (r.kind === "Memory" || r.kind === "Cache") && r.declarations.length === 1);
+    const counts = /* @__PURE__ */ new Map();
+    for (const r of memory) counts.set(r.name, (counts.get(r.name) || 0) + 1);
+    const names = new Map(memory.map((r) => [key(r.declarations[0]), counts.get(r.name) > 1 ? r.name + " @ " + key(r.declarations[0]) : r.name]));
+    const memoryNames = new Set(names.values());
+    return { fn, defaults, inputs, unresolved, opaqueOnly, memory: [...names.values()], run };
+    function run(config) {
+      const path = O.scenarioGraph("Simulation", start.label, model);
+      path.fixture = config;
+      path.controls = [];
+      path.errors = /* @__PURE__ */ new Map();
+      const stop = /* @__PURE__ */ Symbol("stop");
+      const branchEnd = /* @__PURE__ */ Symbol("branch end");
+      function invalid(field, reason) {
+        path.errors.set(field, reason);
+        throw stop;
+      }
+      function parse(raw, field, label) {
+        if (raw.length > 16384) invalid(field, label + " exceeds 16,384 characters");
+        try {
+          const parsed = JSON.parse(raw);
+          const pending = [[parsed, 0]];
+          while (pending.length) {
+            const [node, depth] = pending.pop();
+            if (depth > 32 || typeof node === "number" && !Number.isFinite(node)) throw new RangeError();
+            if (node && typeof node === "object") for (const child of Object.values(node)) pending.push([child, depth + 1]);
+          }
+          return parsed;
+        } catch {
+          invalid(field, label + " expects JSON (finite numbers, up to 32 levels)");
+        }
+      }
+      let frame = {};
+      function emit(ctx, source, data, parents = ctx.parents) {
+        if (path.rows.length >= 400) throw stop;
+        const moduleId = modules.get(source.filePath);
+        const row = O.addOccurrence(path, {
+          source,
+          frame,
+          fnId: ctx.fn.id,
+          moduleId,
+          from: (index.homes.get(ctx.fn.id) || index.homes.get(moduleId) || idx.modulesById.get(moduleId))?.name,
+          origin: derived,
+          ...data
+        }, parents, ctx);
+        ctx.parents = [row.id];
+        if (path.rows.length === 400) {
+          row.kind = "Gap";
+          row.outcome = row.label = "Simulation limit reached \xB7 output unknown";
+          throw stop;
+        }
+        return row;
+      }
+      function halt(ctx, token, label, kind = "Gap", extra = {}) {
+        emit(ctx, token.source, { kind, label, outcome: label, ...extra });
+        throw branchEnd;
+      }
+      function independent(work) {
+        try {
+          work();
+        } catch (error) {
+          if (error !== branchEnd) throw error;
+        }
+      }
+      function choice(ctx, token, label, options, initial = "", hint = "") {
+        const id = JSON.stringify([...ctx.address, key(token.source), token.kind]);
+        const current = config.choices.get(id) || { mode: options[0], raw: initial };
+        path.controls.push({ id, label, options, hint, source: token.source, ...current });
+        if (!options.includes(current.mode)) invalid(id, "Choose a supported outcome");
+        return { ...current, id, read: () => parse(current.raw, id, label) };
+      }
+      function modeled(ctx, token, label) {
+        const answer = choice(ctx, token, label, ["Output unknown", "Modeled result"], "null");
+        if (answer.mode === "Output unknown") halt(ctx, token, label + " \xB7 output unknown");
+        const result = answer.read();
+        emit(ctx, token.source, {
+          kind: "Model",
+          label,
+          origin: supplied,
+          after: [value(token.binding || token.expression, result, supplied)],
+          outcome: "Unsupported operation \xB7 modeled result"
+        });
+        return result;
+      }
+      function publish(ctx, token, routes) {
+        const route = routes[0], sender = route.sender?.code;
+        const projection = sender?.projection, destination = route.subject?.subject || route.send?.destination;
+        const before = [], after = [];
+        let data = unknown;
+        if (projection) {
+          const input2 = ctx.env.get(projection.parameter), field = projection.sentField;
+          if (own(input2, field) && typeof input2[field] === "string") {
+            data = new TextEncoder().encode(input2[field]);
+            const ignored = projection.fields.filter((f) => f.name !== field).map((f) => f.name);
+            before.push({
+              ...value(projection.parameter, input2, ctx.inputOrigin, projection.type, destination),
+              note: "Only " + field + " contributes." + (ignored.length ? " Omitted \xB7 " + ignored.join(", ") : "")
+            });
+          }
+        } else if (sender?.sendsParameterData) {
+          data = evaluate(sender.payload, ctx.env);
+        }
+        if (!projection && typeof sender?.payload === "string") {
+          const field = sender.payload.match(/^\[\]byte\((\w+)\)$/)?.[1];
+          const raw = evaluate(field, ctx.env);
+          if (typeof raw === "string") data = new TextEncoder().encode(raw);
+        }
+        if (data instanceof Uint8Array) after.push(bytes(sender.payload, data, destination));
+        else after.push(value(sender?.payload || token.expression, unknown, derived, "", destination));
+        const candidates = routes.filter((r) => r.site || r.receive);
+        const label = route.label;
+        let order = [];
+        if (candidates.length) {
+          const hint = candidates.map((r, i) => i + 1 + " \xB7 " + (r.site?.code?.callback || r.receive?.handler || key(r.site || r.receive.source)) + (r.site?.code?.queueGroup ? " \xB7 group " + r.site.code.queueGroup : "")).join("\n");
+          const answer = choice(
+            ctx,
+            token,
+            "Deliver " + label,
+            ["Delivery order", "No delivery"],
+            candidates.length === 1 ? "[1]" : "[]",
+            hint + "\nEnter receiver numbers in order, e.g. [2,1]. At most one per competing group."
+          );
+          order = answer.mode === "No delivery" ? [] : answer.read();
+          const seen = /* @__PURE__ */ new Set();
+          if (!Array.isArray(order) || order.length > candidates.length) invalid(answer.id, "Expected an array of receiver numbers");
+          for (const n of order) {
+            const r = candidates[n - 1];
+            if (!Number.isInteger(n) || !r) invalid(answer.id, "Unknown receiver number");
+            const group = r.site?.code?.queueGroup || n;
+            if (seen.has(group)) invalid(answer.id, "Duplicate receiver or competing group");
+            seen.add(group);
+          }
+        }
+        const send = emit(ctx, token.source, {
+          kind: "Send",
+          label,
+          entryId: route.id,
+          mechanism: route.mechanism,
+          to: destination,
+          before,
+          after,
+          origin: supplied,
+          outcome: !candidates.length ? "Modeled publish \xB7 no known subscriber" : order.length ? "Modeled delivery order " + JSON.stringify(order) : "Assumed no delivery"
+        });
+        for (const [i, n] of order.entries()) {
+          const r = candidates[n - 1], site = r.site || r.receive.source;
+          const target = idx.functionsById.get(r.site?.code?.handlerId || r.receiverId);
+          const lane = send.id + "/" + n;
+          path.lanes.set(lane, "Delivery " + (i + 1) + " \xB7 " + (target?.name || r.label));
+          const branch = { ...ctx, parents: [send.id], lane, address: [...ctx.address, key(token.source), key(site)] };
+          const received = emit(branch, site, {
+            kind: "Receive",
+            label: "Modeled receive \xB7 " + r.label,
+            mechanism: route.mechanism,
+            entryId: r.id,
+            origin: supplied,
+            before: after,
+            outcome: "Assumed delivery " + (i + 1) + " of " + order.length
+          });
+          if (!target) {
+            emit(branch, site, { kind: "Gap", label: "Receiver body unresolved", outcome: "Output unknown" });
+            continue;
+          }
+          independent(() => enter(target, branch, [r.site ? { Data: data } : data], received.id));
+        }
+        return unknown;
+      }
+      function request(ctx, token, port, transport) {
+        const label = port.operation + " " + (port.destination || "HTTP");
+        const reader = transport?.reply?.find((p) => p.operation === "Read response");
+        const responseType = reader?.response?.match(/:\s*(\w+)$/)?.[1];
+        const schema = responseType && schemaFor(responseType, reader.source, sites);
+        const answer = choice(
+          ctx,
+          token,
+          label,
+          ["HTTP 200", "Timeout", "Network error", "HTTP 500"],
+          JSON.stringify(schema ? seed(schema) : {}),
+          responseType || "Response body \xB7 JSON"
+        );
+        const raw = evaluate(port.argument, ctx.env);
+        const send = emit(ctx, token.source, {
+          kind: "Send",
+          label,
+          entryId: transport?.id,
+          mechanism: "HTTP",
+          to: port.destination,
+          outcome: "Modeled request",
+          before: [value(port.argument, raw, ctx.inputOrigin, port.inputType, port.destination)],
+          after: [value(
+            port.request,
+            port.request?.startsWith("JSON.stringify(") ? show(raw) : raw,
+            derived,
+            port.request ? "JSON" : "",
+            port.destination
+          )]
+        });
+        const pair = /^http\.(Get|Post)\(/.test(token.expression) && token.binding?.match(/^(\w+)\s*,\s*(\w+)$/);
+        function bindPair(response, error) {
+          if (pair[1] !== "_") ctx.env.set(pair[1], response);
+          if (pair[2] !== "_") ctx.env.set(pair[2], error);
+        }
+        if (!answer.mode.startsWith("HTTP ")) {
+          const reason = answer.mode + " \xB7 request failed";
+          const failure = {
+            origin: supplied,
+            entryId: send.entryId,
+            mechanism: "HTTP",
+            after: [{ status: "error", representation: answer.mode, origin: supplied, destination: pair?.[2] }]
+          };
+          if (!pair) halt(ctx, token, reason, "Error", failure);
+          bindPair(null, { error: answer.mode });
+          emit(ctx, token.source, { ...failure, kind: "Error", label: reason, outcome: reason });
+          return null;
+        }
+        const body = answer.read(), status = Number(answer.mode.slice(5));
+        if (schema && status === 200) {
+          const error = validate(body, schema, responseType);
+          if (error) invalid(answer.id, error);
+        }
+        const reply = { status, ok: status === 200, body };
+        if (pair) bindPair({ StatusCode: status, body }, null);
+        emit(ctx, token.source, {
+          kind: "Receive",
+          label: answer.mode,
+          entryId: send.entryId,
+          mechanism: "HTTP",
+          origin: supplied,
+          outcome: "Modeled response from " + port.destination,
+          after: [value("Body", body, supplied, responseType || "JSON", pair ? pair[1] : token.binding)]
+        });
+        return reply;
+      }
+      function boundary(ctx, token, port, state2, transport) {
+        const source = token.source, mechanism = state2?.mechanism || port.mechanism;
+        const access = state2?.access;
+        const operation2 = access?.operation || port.operation;
+        const peer = state2?.label || port.destination;
+        const label = [operation2, peer, access?.key].filter(Boolean).join(" \xB7 ");
+        const read = access ? access.role === "Read" : port.direction === "inbound";
+        const database = mechanism === "Database";
+        const options = database && read ? ["Row", "Empty result", "Error"] : read ? ["Read value", "Error"] : ["Success", "Error"];
+        const answer = choice(ctx, token, label, options, database ? "{}" : read ? '""' : "null");
+        const meta = { mechanism, entryId: state2?.id || transport?.id, origin: supplied };
+        if (answer.mode === "Error") halt(
+          ctx,
+          token,
+          label + " \xB7 error",
+          "Error",
+          { ...meta, after: [{ status: "error", origin: supplied }] }
+        );
+        const empty = answer.mode === "Empty result";
+        const raw = empty ? null : answer.read();
+        if (database && read && !empty && !object(raw)) invalid(answer.id, "Row expects a JSON object");
+        const item = value(token.binding || operation2, raw, supplied, answer.mode);
+        emit(ctx, source, {
+          ...meta,
+          kind: read ? "Read" : mechanism === "Process" ? "Launch" : "Write",
+          label,
+          to: peer,
+          before: [value(token.expression, unknown)],
+          after: [empty ? { ...item, status: "empty" } : item],
+          outcome: "Modeled " + answer.mode.toLowerCase() + " \xB7 isolated fixture"
+        });
+        return raw;
+      }
+      function storage(ctx, token, entry2) {
+        const { resource, access } = entry2;
+        const name = resource.declarations.length === 1 ? names.get(key(resource.declarations[0])) : void 0;
+        const index2 = evaluate(access.key, ctx.env);
+        const op = access.operation;
+        if (name === void 0 || !["string", "number"].includes(typeof index2)) return modeled(ctx, token, op);
+        const map = own(frame, name) ? frame[name] : {};
+        const exists = own(map, index2);
+        const previous = exists ? map[index2] : void 0;
+        const address = name + "[" + show(index2) + "]";
+        const before = { ...value(address, previous), representation: exists ? show(previous) : "Missing" };
+        const meta = { label: op, mechanism: entry2.mechanism, entryId: entry2.id, before: [before] };
+        if (access.role === "Read") {
+          const result = op.endsWith(".has") ? exists : exists ? previous : unknown;
+          emit(ctx, token.source, { ...meta, kind: "Read", after: [value(address, result)], outcome: "Fixture state" });
+          return result;
+        }
+        let next = unknown;
+        if (entry2.mechanism === "Memory" && /\]\s*(?:\+\+|--)$/.test(op)) {
+          const initial = exists ? previous : 0;
+          if (Number.isSafeInteger(initial)) next = initial + (op.endsWith("++") ? 1 : -1);
+          if (!Number.isSafeInteger(next)) invalid("memory", address + " requires a safe integer counter");
+        } else if (op.endsWith(".set")) {
+          const arg = token.expression.match(/\.set\(\s*\w+\s*,\s*([\w.]+)\s*\)/)?.[1];
+          next = evaluate(arg, ctx.env);
+        }
+        if (next === unknown) return modeled(ctx, token, op);
+        frame = { ...frame, [name]: { ...map, [index2]: next } };
+        emit(ctx, token.source, {
+          ...meta,
+          kind: "Write",
+          after: [value(address, next)],
+          state: address + " \xB7 " + before.representation + " \u2192 " + show(next),
+          outcome: "Updated simulation memory"
+        });
+        return next;
+      }
+      function invoke(ctx, token, target, expression, mechanism, awaitName = "") {
+        const call = expression.match(/^(?:await\s+)?[\w.]+\((.*)\)\s*;?$/);
+        const values = call?.[1] ? call[1].split(",").map((arg) => evaluate(arg, ctx.env)) : [];
+        const data = call?.[1]?.match(/^string\(([\w.]+)\)$/)?.[1];
+        const wire = data && evaluate(data, ctx.env);
+        if (wire instanceof Uint8Array) {
+          emit(ctx, token.source, {
+            kind: "Transform",
+            label: "Message bytes \u2192 string",
+            before: [bytes(data, wire, target.name)],
+            after: [value(call[1], values[0], derived, "string", target.name)]
+          });
+        }
+        const name = target.qualifiedName || target.name;
+        const row = emit(ctx, token.source, {
+          kind: "Call",
+          label: expression,
+          to: name,
+          mechanism,
+          before: values.map((raw, i) => value(syntax.arguments?.[target.id]?.[i]?.name, raw))
+        });
+        const child = { ...ctx, address: [...ctx.address, key(token.source), target.id] };
+        const wait = awaitName && emit(ctx, token.source, { kind: "Wait", label: awaitName });
+        const result = enter(target, child, values, row.id);
+        emit(
+          ctx,
+          token.source,
+          { kind: "Resume", label: "Return from " + name, after: [value(token.binding, result.output)] },
+          wait ? [wait.id, ...result.parents] : result.parents
+        );
+        return result.output;
+      }
+      function operation(ctx, token) {
+        const { source, expression } = token;
+        const entries = at(source);
+        const routes = entries.filter((e) => e.layer === "transport" && (e.sender && key(e.sender) === key(source) || e.mechanism === "Queue" && e.send && key(e.send.source) === key(source)));
+        if (routes.length) return publish(ctx, token, routes);
+        const port = ports.get(key(source));
+        const transport = entries.find((e) => e.layer === "transport" && e.send === port && port);
+        const state2 = entries.find((e) => e.access && key(e.access.source) === key(source) && e.mechanism !== "Cache") || entries.find((e) => e.access && key(e.access.source) === key(source));
+        if (state2 && ["Memory", "Cache"].includes(state2.mechanism) && !port) return storage(ctx, token, state2);
+        if (state2?.mechanism === "Database" || ["File", "CLI", "Stream", "Process"].includes(port?.mechanism)) {
+          return boundary(ctx, token, port, state2?.mechanism === "Cache" ? null : state2, transport);
+        }
+        if (port?.mechanism === "HTTP") {
+          if (port.direction === "outbound") return request(ctx, token, port, transport);
+          if (port.operation === "Read response") {
+            const response = ctx.env.get(port.binding);
+            if (!own(response, "body")) return modeled(ctx, token, "Read unbound HTTP response");
+            emit(ctx, source, {
+              kind: "Transform",
+              label: port.operation,
+              mechanism: "HTTP",
+              before: [value(port.binding, response.body, supplied, port.format)],
+              after: [value(token.binding, response.body, derived, port.response)]
+            });
+            return response.body;
+          }
+          if (port.direction === "response") {
+            const arg = expression?.match(/(?:json|send|sendStatus)\(([\w.]+)\)/)?.[1];
+            const raw = evaluate(arg, ctx.env);
+            emit(ctx, source, {
+              kind: "Boundary exit",
+              label: port.operation,
+              mechanism: "HTTP",
+              outcome: port.response,
+              after: [value(arg, raw, derived, port.response, "Request origin")]
+            });
+            ctx.finished = true;
+            return raw;
+          }
+        }
+        const tx = transactions.get(key(source));
+        if (tx) return boundary(ctx, token, tx, null, null);
+        const actions = index.paths.get(ctx.fn.id)?.actions?.filter((a) => key(a.source) === key(source)) || [];
+        const tasks = actions.filter((a) => a.kind === "Task");
+        if (tasks.length && tasks.every((task) => idx.functionsById.has(task.target))) {
+          const fork = emit(ctx, source, { kind: "Fork", label: "Promise.all" });
+          const done = [];
+          for (const [i, task] of tasks.entries()) {
+            const lane = fork.id + ":" + i;
+            path.lanes.set(lane, task.label);
+            const child = { ...ctx, lane, address: [...ctx.address, i] };
+            invoke(child, token, idx.functionsById.get(task.target), task.label + "()", "Deferred work");
+            done.push(...child.parents);
+          }
+          const wait = emit(ctx, source, { kind: "Wait", label: "await Promise.all" });
+          emit(ctx, source, { kind: "Join", label: "All tasks fulfilled" }, [wait.id, ...done]);
+          return unknown;
+        }
+        const enqueue = actions.find((a) => a.kind === "Enqueue" && idx.functionsById.has(a.target));
+        if (enqueue) {
+          const row = emit(ctx, source, { kind: "Enqueue", label: enqueue.label, mechanism: enqueue.basis });
+          const pending = { ...ctx, lane: row.id };
+          path.lanes.set(row.id, enqueue.label);
+          deferred.push(() => invoke(pending, token, idx.functionsById.get(enqueue.target), enqueue.label + "()", enqueue.basis));
+          return unknown;
+        }
+        const call = ctx.fn.directCalls?.find((c) => key(c.source) === key(source) && c.functionId);
+        const target = idx.functionsById.get(call?.functionId || token.target);
+        if (target) return invoke(ctx, token, target, call?.expression || expression, "Direct call", O.awaitLabel(token, actions));
+        if (expression === "return") return unknown;
+        const result = evaluate(expression, ctx.env);
+        if (result === unknown) return modeled(ctx, token, "Unsupported \xB7 " + (expression || "operation"));
+        if (token.kind !== "Return") emit(ctx, source, {
+          kind: "Transform",
+          label: expression,
+          after: [value(token.binding || expression, result)]
+        });
+        return result;
+      }
+      function walk(ctx, body) {
+        const stack = [];
+        let active = true;
+        for (const token of body) {
+          const { kind, source: source2, expression } = token;
+          if (kind === "End") {
+            active = stack.pop() ?? false;
+            continue;
+          }
+          if (kind === "Else") {
+            active = stack.at(-1) && !active;
+            continue;
+          }
+          if (kind === "Decision") {
+            stack.push(active);
+            if (!active) continue;
+            const raw = evaluate(expression, ctx.env);
+            const known = typeof raw === "boolean";
+            if (known) active = raw;
+            else {
+              const answer = choice(ctx, token, expression, ["Output unknown", "False", "True"]);
+              if (answer.mode === "Output unknown") halt(ctx, token, "Choose predicate \xB7 " + expression + " \xB7 output unknown");
+              active = answer.mode === "True";
+            }
+            const origin = known ? derived : supplied;
+            const gate = at(source2).find((e) => e.check);
+            emit(ctx, source2, {
+              kind: "Decision",
+              label: (active ? "True" : "False") + " \xB7 " + expression,
+              origin,
+              entryId: gate?.id,
+              mechanism: gate?.mechanism,
+              after: [value(expression, active, origin, "boolean")],
+              outcome: active ? "True branch" : "False branch"
+            });
+            continue;
+          }
+          if (!active) continue;
+          if (kind === "Limit") halt(ctx, token, "Analysis limit \xB7 output unknown");
+          if (kind === "Error") halt(ctx, token, "Throw \xB7 error exit", "Error");
+          const result = operation(ctx, token);
+          if (token.binding && !token.binding.includes(",")) ctx.env.set(token.binding, result);
+          if (ctx.finished) return result;
+          if (kind === "Return") {
+            emit(ctx, source2, {
+              kind,
+              label: "Return",
+              outcome: "Return to caller",
+              after: [value(expression, result)]
+            });
+            return result;
+          }
+        }
+        const source = ctx.fn.sourceLocation;
+        emit(ctx, { ...source, line: source.endLine || source.line }, {
+          kind: "Return",
+          label: "End of body",
+          outcome: ctx.groups.length ? "Return to caller" : "End of entry function"
+        });
+        return unknown;
+      }
+      function enter(target, parent, args2, group) {
+        const source = target.sourceLocation, env = /* @__PURE__ */ new Map();
+        const ctx = { ...parent, fn: target, groups: [...parent.groups, group], env, inputOrigin: derived };
+        if (ctx.groups.length > 8) halt(ctx, { source }, "Call depth limit \xB7 output unknown");
+        for (const [i, arg] of (syntax.arguments?.[target.id] || []).entries()) env.set(arg.name, i < args2.length ? args2[i] : unknown);
+        emit(ctx, source, { kind: "Entry", label: target.name, precision: "function" });
+        const body = syntax.bodies?.[target.id];
+        const output = body ? walk(ctx, body) : modeled(ctx, { source, kind: "Entry" }, "Unsupported body \xB7 " + target.name);
+        return { parents: ctx.parents, output };
+      }
+      const transactions = /* @__PURE__ */ new Map(), deferred = [];
+      for (const resource of sites.behavior?.resources || []) for (const access of resource.accesses) {
+        for (const tx of access.transaction || []) transactions.set(key(tx.source), {
+          operation: tx.role,
+          mechanism: "Database",
+          destination: resource.client,
+          direction: "outbound"
+        });
+      }
+      try {
+        if (opaqueOnly && !config.opaque) invalid("input", "Unknown parameter types. Choose opaque input to continue.");
+        const raw = opaqueOnly ? config.input : parse(config.input, "input", "Arguments");
+        const env = /* @__PURE__ */ new Map(), before = [];
+        if (opaqueOnly) {
+          before.push(value("Opaque input \xB7 no field propagation", raw, supplied));
+        } else {
+          if (!object(raw)) invalid("input", "Arguments expects a JSON object");
+          for (const field of inputs) {
+            const input2 = own(raw, field.name) ? raw[field.name] : void 0;
+            const error = validate(input2, field, "Arguments." + field.name);
+            if (error) invalid("input", error);
+            env.set(field.name, input2);
+            before.push(value(field.name, input2, supplied, field.type));
+          }
+          for (const name of Object.keys(raw)) {
+            if (env.has(name)) continue;
+            const arg = unresolved.find((arg2) => arg2.name === name);
+            if (!arg) invalid("input", "Unknown argument \xB7 " + name);
+            if (!config.opaque) invalid("input", name + " has an unknown type. Choose opaque input to include it.");
+            before.push(value(name + " \xB7 opaque, no field propagation", raw[name], supplied, arg.type));
+          }
+        }
+        frame = parse(config.memory, "memory", "Initial memory");
+        if (!object(frame)) invalid("memory", "Initial memory expects an object of named maps");
+        for (const [name, contents] of Object.entries(frame)) {
+          if (!memoryNames.has(name) || !object(contents)) invalid("memory", "Expected a known memory map \xB7 " + name);
+        }
+        const ctx = { fn, parents: [], address: [fn.id], env, inputOrigin: supplied, groups: [], lane: "main" };
+        before.push(value("Initial memory", frame, supplied));
+        emit(ctx, fn.sourceLocation, {
+          kind: "Entry",
+          label: fn.name,
+          origin: supplied,
+          precision: "function",
+          before,
+          outcome: opaqueOnly ? "Opaque \xB7 fields unavailable" : "Supplied arguments and initial memory"
+        });
+        independent(() => {
+          if (tokens) walk(ctx, tokens);
+          else modeled(ctx, { source: fn.sourceLocation, kind: "Entry" }, "Unsupported body \xB7 " + fn.name);
+        });
+        while (deferred.length) independent(deferred.shift());
+      } catch (error) {
+        if (error !== stop) throw error;
+      }
+      path.initial = path.rows[0]?.id;
+      return path;
+    }
+  }
+  O.simulationPlan = simulationPlan;
+})(window["MVOrganism"]);
+;
+(function(O) {
+  "use strict";
+  function unique(items, key = (item) => item.id) {
+    return Array.from(new Map(items.map((item) => [key(item), item])).values());
+  }
+  function fact(label, location, precision = "line", origin = "Source code") {
+    const loc = location || {};
+    return {
+      label,
+      origin,
+      precision,
+      filePath: loc.filePath || loc.sourceFilePath,
+      line: loc.line,
+      endLine: loc.endLine,
+      moduleId: loc.moduleId
+    };
+  }
+  function symbol(fn) {
+    return fact(fn.qualifiedName || fn.name, fn.sourceLocation, "function");
+  }
+  function targets(idx, name, id, candidates) {
+    const fn = idx.functionsById.get(id);
+    if (fn) return [symbol(fn)];
+    const choices = (candidates || []).map((key) => idx.functionsById.get(key)).filter(Boolean);
+    if (candidates?.length) {
+      return [
+        fact(name + " \xB7 multiple declarations in the resolved package", null, "ambiguous"),
+        ...choices.map(symbol)
+      ];
+    }
+    return [fact(name + " \xB7 no unique implementation in scope", null, "unresolved")];
+  }
+  function edgeFacts(item, idx, elements = []) {
+    const result = [];
+    for (const ev of item.evidence || []) {
+      result.push(fact(
+        ev.snippet || "Source site",
+        ev,
+        ev.line ? "line" : "file",
+        ev.confidence === "inferred" ? "Heuristic" : "Source code"
+      ));
+      if (ev.targetFilePath) result.push(fact("Target file", { filePath: ev.targetFilePath }, "file"));
+    }
+    for (const el of elements) {
+      if (el.sourceFilePath) result.push(fact(el.name, el, el.line ? "line" : "file", "Heuristic"));
+    }
+    if (item.peerName) result.push(fact(item.peerName + " \xB7 implementation outside the repository", null, "external"));
+    for (const id of [item.sourceModuleId, item.targetModuleId, ...item.connectedModuleIds || []]) {
+      const mod = idx.modulesById.get(id);
+      if (mod) result.push(fact(mod.modulePath, { moduleId: id }, "module"));
+    }
+    return result;
+  }
+  function messageFacts(site, topic, idx) {
+    const code = site.code || {};
+    const facts = [fact(site.role + " \xB7 " + topic.subject, site)];
+    const owner = idx.functionsById.get(site.functionId);
+    if (owner) facts.push(symbol(owner));
+    if (code.subjectDefinition) facts.push(fact(code.subjectExpression || topic.subject, code.subjectDefinition));
+    if (code.connection) facts.push(fact("Broker \xB7 " + (code.broker || "address unknown"), code.connection));
+    if (site.role === "subscribe") {
+      facts.push(...targets(idx, code.callback || "Handler", code.handlerId, code.handlerCandidateIds));
+    }
+    if (code.projection) {
+      facts.push(fact(code.projection.type, code.projection.declaration));
+      for (const field of code.projection.fields) facts.push(fact(field.name + " \xB7 " + field.type, field.source));
+    }
+    return facts;
+  }
+  function messageEvidence(bus, topic, site, idx) {
+    const facts = messageFacts(site, topic, idx);
+    const incoming = site.role === "subscribe";
+    let found = false;
+    for (const d of bus.deliveries || []) {
+      if (incoming ? (d.subscriptionId || d.subjectId) !== topic.id || d.targetFileId !== site.fileId || d.targetLine !== site.line : d.subjectId !== topic.id || d.sourceFileId !== site.fileId || d.sourceLine !== site.line) continue;
+      const peer = bus.subjects.find((t) => t.id === (incoming ? d.subjectId : d.subscriptionId || d.subjectId));
+      const other = incoming ? peer?.publishers.find((p) => p.fileId === d.sourceFileId && p.line === d.sourceLine) : peer?.subscribers.find((s) => s.fileId === d.targetFileId && s.line === d.targetLine);
+      if (!other) continue;
+      found = true;
+      facts.push(
+        fact("Possible " + (peer.id === topic.id ? "exact" : "pattern") + " subject match", null, "inference", "Heuristic"),
+        ...messageFacts(other, peer, idx)
+      );
+    }
+    if (!found) facts.push(fact("No known " + (incoming ? "publisher" : "subscriber") + " in scope", null, "unresolved"));
+    return facts;
+  }
+  function routeFacts(route, idx, sample) {
+    const facts = messageEvidence(route.bus, route.subject, route.sender, idx);
+    for (const receiver of route.receivers) {
+      for (const { call, outputs } of receiver.calls) {
+        facts.push(fact(call.expression, call.source), ...targets(idx, call.expression, call.functionId, call.candidateIds));
+        for (const { topic, publication } of outputs) facts.push(...messageFacts(publication, topic, idx));
+      }
+    }
+    if (sample) {
+      facts.push(fact(sample.input, null, "supplied", "Simulation input"));
+      if (route.receivers.length) facts.push(fact("Delivery assumed", null, "assumption", "Simulation input"));
+    }
+    return facts;
+  }
+  function combineRoles(roles) {
+    const byId = /* @__PURE__ */ new Map();
+    for (const role of roles) {
+      const previous = byId.get(role.id);
+      if (previous) previous.facts.push(...role.facts);
+      else byId.set(role.id, role);
+    }
+    return Array.from(byId.values());
+  }
+  function atlasAnatomy(model, idx, group) {
+    const detail = O.organDetail(model, idx, group);
+    const files = unique(detail.files);
+    const paths = new Map(files.map((f) => [f.filePath, f]));
+    const members = detail.functions;
+    const physical = new Set(group.moduleIds);
+    const overrides = O.organOwners(model.anatomy.organGroups || []);
+    const roots = new Map(members.map((fn) => [fn.id, fn.id]));
+    const knownCalls = /* @__PURE__ */ new Map();
+    for (const bus of model.anatomy.messageBuses || []) {
+      for (const topic of bus.subjects) for (const site of topic.subscribers) {
+        if (site.code?.handlerId && site.code.calls) knownCalls.set(site.code.handlerId, site.code.calls);
+      }
+    }
+    const callsOf = (fn) => fn.directCalls || knownCalls.get(fn.id) || [];
+    function root(id) {
+      let key = id;
+      while (roots.has(key) && roots.get(key) !== key) key = roots.get(key);
+      return key;
+    }
+    const callers = /* @__PURE__ */ new Map();
+    for (const fn of members) {
+      for (const call of callsOf(fn)) {
+        if (!roots.has(call.functionId)) continue;
+        const list = callers.get(call.functionId) || [];
+        list.push({ fn, call });
+        callers.set(call.functionId, list);
+      }
+    }
+    for (const [target, sites] of callers) {
+      if (new Set(sites.map((site) => site.fn.id)).size !== 1) continue;
+      const a = root(sites[0].fn.id), b = root(target);
+      if (a !== b && overrides.has(a) === overrides.has(b)) roots.set(b, a);
+    }
+    const cells = /* @__PURE__ */ new Map(), byFile = /* @__PURE__ */ new Map(), byFunction = /* @__PURE__ */ new Map();
+    const roles = [], jobs = [], proposals = [];
+    function makeCell(item) {
+      const id = JSON.stringify([group.id, item.id]);
+      if (!cells.has(id)) cells.set(id, {
+        id,
+        home: group.id,
+        name: item.qualifiedName || item.name,
+        functions: [],
+        files: /* @__PURE__ */ new Set(),
+        roles: [],
+        jobs: [],
+        facts: []
+      });
+      return cells.get(id);
+    }
+    for (const file of files) {
+      const functions = (idx.functionsByFile.get(file.id) || []).filter((fn) => roots.has(fn.id));
+      const fallback = makeCell(file);
+      byFile.set(file.id, fallback);
+      fallback.files.add(file);
+      for (const fn of functions) {
+        const cell = makeCell(idx.functionsById.get(root(fn.id)));
+        cell.functions.push(fn);
+        cell.files.add(file);
+        byFunction.set(fn.id, cell);
+      }
+    }
+    function role(cell, name, label, source, facts, direction = "", precision = "line") {
+      if (!cell) return;
+      const file = paths.get(source?.filePath);
+      if (file) cell.files.add(file);
+      const site = fact(label, source, precision);
+      const sourceId = JSON.stringify([model.snapshotId, site.filePath, site.line, site.endLine, site.moduleId]);
+      const id = JSON.stringify([cell.id, site.filePath, site.line, site.moduleId, name, label, direction]);
+      const entry = { id, name, label, sourceId, site, facts: [site, ...facts], direction, cellId: cell.id };
+      roles.push(entry);
+      cell.roles.push(entry);
+    }
+    function at(location, fnId) {
+      if (idx.functionsById.has(fnId)) return byFunction.get(fnId);
+      const file = paths.get(location?.filePath);
+      if (!file) return null;
+      const candidates = (idx.functionsByFile.get(file.id) || []).filter((fn) => fn.sourceLocation?.line <= location.line && location.line <= (fn.sourceLocation.endLine || fn.sourceLocation.line));
+      return candidates.length === 1 ? byFunction.get(candidates[0].id) : physical.has(file.moduleId) ? byFile.get(file.id) : null;
+    }
+    for (const fn of members) {
+      const cell = byFunction.get(fn.id);
+      const file = idx.filesById.get(fn.fileId);
+      role(
+        cell,
+        fn.isPublicInterface ? "Public method" : "Operation",
+        fn.qualifiedName || fn.name,
+        fn.sourceLocation || file,
+        [],
+        fn.isPublicInterface ? "inbound" : "",
+        fn.sourceLocation ? "function" : "file"
+      );
+      for (const call of callsOf(fn)) {
+        const target = idx.functionsById.get(call.functionId);
+        const crossing = target && byFunction.get(target.id) !== cell;
+        const facts = [symbol(fn), ...targets(idx, call.expression, call.functionId, call.candidateIds)];
+        role(cell, "Direct call", call.expression, call.source, facts, crossing ? "outbound" : "");
+        if (call.use === "stringFromData") role(cell, "Conversion", "Message bytes \u2192 string", call.source, facts);
+      }
+      for (const change of fn.mutations || []) {
+        const state2 = fact("Package map \xB7 " + change.name, change.declaration);
+        const write = fact(change.expression, change.source);
+        role(cell, "Owned state", change.name, change.declaration, [symbol(fn), write]);
+        role(cell, "Mutation", change.expression, change.source, [symbol(fn), state2]);
+        const steps = callers.get(fn.id) || [];
+        for (const site of steps) {
+          if (byFunction.get(site.fn.id) !== cell) role(
+            cell,
+            "Called by",
+            site.fn.name,
+            fn.sourceLocation,
+            [symbol(site.fn), fact(site.call.expression, site.call.source)],
+            "inbound",
+            "function"
+          );
+        }
+        const facts = [state2, symbol(fn), write];
+        for (const { fn: caller, call } of steps) facts.push(symbol(caller), fact(call.expression, call.source));
+        const reason = steps.length ? "Direct calls lead to the same package map write." : "The function writes the declared package map.";
+        const job = {
+          id: JSON.stringify([cell.id, fn.id, change.source.line]),
+          name: "Update " + change.name,
+          cellId: cell.id,
+          change,
+          fn,
+          steps,
+          reason,
+          facts: [fact(reason, null, "suggestion", "Heuristic"), ...facts]
+        };
+        cell.jobs.push(job);
+        jobs.push(job);
+      }
+    }
+    for (const entry of detail.entries) role(at(entry, entry.functionId), "Entry point", entry.name, entry, [], "inbound");
+    for (const bus of model.anatomy.messageBuses || []) {
+      for (const topic of bus.subjects) {
+        for (const site of [...topic.publishers, ...topic.subscribers]) {
+          const code = site.code || {}, handler = idx.functionsById.get(code.handlerId);
+          const definition = at(code.subjectDefinition);
+          const type = at(code.projection?.declaration);
+          if (!byFile.has(site.fileId) && !definition && !type && !byFunction.has(code.handlerId)) continue;
+          const facts = messageEvidence(bus, topic, site, idx);
+          if (definition) role(definition, "Subject definition", topic.subject, code.subjectDefinition, facts);
+          if (type) {
+            const input = code.projection;
+            role(type, "Input type", input.type, input.declaration, facts);
+            for (const field of input.fields) role(
+              type,
+              field.name === input.sentField ? "Sent field" : "Omitted field",
+              field.name,
+              field.source,
+              facts
+            );
+          }
+          if (handler && byFunction.has(handler.id)) {
+            role(
+              byFunction.get(handler.id),
+              "Input handler",
+              handler.name,
+              handler.sourceLocation,
+              facts,
+              byFile.has(site.fileId) ? "" : "inbound",
+              "function"
+            );
+          }
+          if (code.handlerId && !byFunction.has(code.handlerId)) continue;
+          if (!byFile.has(site.fileId) && !byFunction.has(code.handlerId)) continue;
+          const cell = byFunction.get(code.handlerId) || at(site, site.functionId);
+          const incoming = site.role === "subscribe", request = site.role === "request";
+          const label = bus.displayName + " \xB7 " + topic.subject;
+          role(
+            cell,
+            incoming ? "Registration" : request ? "Request / reply" : "Publication",
+            label,
+            site,
+            facts,
+            incoming ? "inbound" : request ? "bidirectional" : "outbound"
+          );
+          if (code.payload) role(cell, "Wire contract", code.payload, site, facts);
+        }
+      }
+    }
+    const systems = systemIndex(model, idx);
+    for (const entry of systems.exchange.entries) {
+      const head = entry.points[0];
+      if (head.home?.id !== group.id) continue;
+      const { operation, direction } = entry.boundary;
+      detail.ports.push({
+        id: entry.id,
+        title: entry.mechanism + " \xB7 " + operation,
+        direction,
+        site: head.source,
+        target: { kind: "systemSite", id: entry.id, item: entry }
+      });
+    }
+    for (const moduleId of /* @__PURE__ */ new Set([...group.moduleIds, ...members.map((fn) => fn.moduleId)])) {
+      for (const { entry, point } of systems.byModule.get(moduleId) || []) {
+        if (point.home?.id !== group.id || entry.bus || entry.boundary?.hub || entry.caller || entry.fn || entry.layer === "state" && (!entry.access || entry.mechanism === "Memory" && point.role !== "Read")) continue;
+        if (entry.access && point.role === "Resource") {
+          role(at(point.source), "Owned state", entry.label, point.source, [fact(entry.mechanism, point.source)]);
+          continue;
+        }
+        const direction = entry.boundary ? entry.points[0] === point ? entry.boundary.direction : "" : point.role === "Sender" ? "outbound" : ["Registration", "Handler"].includes(point.role) ? "inbound" : "";
+        role(
+          at(point.source),
+          entry.mechanism + " \xB7 " + point.role,
+          entry.label,
+          point.source,
+          [fact(entry.points[0].label, entry.points[0].source)],
+          direction
+        );
+      }
+    }
+    for (const { decl, points } of systems.locals) {
+      for (const p of points) {
+        if (!paths.has(p.source.filePath)) continue;
+        role(
+          at(p.source),
+          "Local type \xB7 " + p.role,
+          decl.name,
+          p.source,
+          [fact(decl.name, decl.source)]
+        );
+      }
+    }
+    const channels = O.anatomyChannelMap(model);
+    const inHome = new Set(group.moduleIds);
+    function interfaceRole(id, title, direction, locations, facts) {
+      if (!inHome.has(id)) return;
+      const sites = locations.filter((loc) => paths.get(loc.filePath)?.moduleId === id);
+      for (const site of sites) {
+        role(at(site), "Interface", title, site, facts, direction, site.line ? "line" : "file");
+      }
+      if (!sites.length) {
+        const mod = idx.modulesById.get(id);
+        if (mod) role(makeCell(mod), "Interface", title, { moduleId: id }, facts, direction, "module");
+      }
+    }
+    for (const vessel of model.moduleVessels || []) {
+      if (!inHome.has(vessel.sourceModuleId) && !inHome.has(vessel.targetModuleId)) continue;
+      const info = O.classifyChannelInfo(vessel, O.resolveVesselChannel(vessel, model, channels));
+      if (info.isStaticImport) continue;
+      const facts = edgeFacts(vessel, idx, info.elements);
+      const operations = info.elements.filter((el) => !["import", "typeRef"].includes(el.kind));
+      const sites = operations.length ? operations : info.elements.length ? [] : vessel.evidence || [];
+      interfaceRole(
+        vessel.sourceModuleId,
+        info.badgeLabel + " \u2192 " + idx.modulesById.get(vessel.targetModuleId)?.name,
+        info.isBidirectional ? "bidirectional" : "outbound",
+        sites.map((ev) => ({ filePath: ev.sourceFilePath, line: ev.line })),
+        facts
+      );
+      const destinations = sites.map((ev) => ({
+        filePath: ev.targetFilePath,
+        line: ev.sourceFilePath === ev.targetFilePath ? ev.line : void 0
+      }));
+      interfaceRole(
+        vessel.targetModuleId,
+        info.badgeLabel + " \u2190 " + idx.modulesById.get(vessel.sourceModuleId)?.name,
+        info.isBidirectional ? "bidirectional" : "inbound",
+        destinations,
+        facts
+      );
+    }
+    for (const ex of model.anatomy.externalExchanges || []) {
+      for (const id of ex.connectedModuleIds) interfaceRole(id, ex.peerName, ex.direction, ex.evidence || [], edgeFacts(ex, idx));
+    }
+    for (const control of model.anatomy.security?.controls || []) {
+      for (const ev of control.evidence || []) role(at(ev), "Security hint", control.title, ev, edgeFacts(control, idx));
+    }
+    for (const file of files) {
+      const fallback = byFile.get(file.id);
+      if (fallback.roles.length) continue;
+      if ((idx.functionsByFile.get(file.id) || []).length) cells.delete(fallback.id);
+      else role(fallback, "File", file.name, { filePath: file.filePath }, [], "", "file");
+    }
+    const units = Array.from(cells.values());
+    for (const cell of units) {
+      cell.roles = combineRoles(cell.roles);
+      cell.files = Array.from(cell.files);
+      const handler = cell.roles.find((r) => r.name === "Input handler");
+      if (handler) cell.name = handler.label;
+      const output = cell.roles.find((r) => r.name === "Publication" || r.name === "Request / reply");
+      cell.triggers = cell.roles.filter((r) => r.direction === "inbound" || r.direction === "bidirectional");
+      cell.responsibility = [
+        handler && "Handles " + handler.label,
+        ...cell.jobs.map((job) => job.name),
+        output && "Sends " + output.label
+      ].filter(Boolean).join(" \xB7 ") || (cell.triggers.length ? "Provides " + cell.triggers[0].label : "Responsibility unresolved at this scope.");
+      cell.facts = cell.roles.flatMap((r) => r.facts);
+      const modules = unique(cell.files.map((f) => idx.modulesById.get(f.moduleId)));
+      if (modules.length > 1 && cell.jobs.some((job) => job.steps.length)) {
+        proposals.push({
+          title: "Merge candidate",
+          before: modules.map((m) => m.modulePath),
+          after: [cell.jobs[0].name + " \xB7 " + modules.map((m) => m.modulePath).join(" + ")],
+          reason: "A direct call across packages implements one state update.",
+          facts: cell.jobs.flatMap((j) => j.facts)
+        });
+      }
+    }
+    const independent = units.filter((c) => c.jobs.length && c.triggers.length && c.roles.some((r) => r.direction === "outbound"));
+    const states = independent.map((c) => JSON.stringify(c.jobs[0].change.declaration));
+    const results = independent.map((c) => c.roles.find((r) => r.direction === "outbound").label);
+    if (independent.length > 1 && new Set(states).size === independent.length && new Set(results).size === independent.length) {
+      const describe = (c) => c.name + " \xB7 " + c.files.map((f) => f.filePath).join(", ");
+      const others = units.filter((c) => !independent.includes(c));
+      proposals.push({
+        title: "Split candidate",
+        before: [group.name + " \xB7 " + units.map(describe).join(", ")],
+        after: [...independent.map(describe), ...others.length ? ["Remaining \xB7 " + others.map(describe).join(", ")] : []],
+        reason: "Separate entry points, state owners and results.",
+        facts: independent.flatMap((c) => c.facts)
+      });
+    }
+    const assigned = new Set(model.boundaries?.assignedMembers || []);
+    const evidence = group.projectDefined ? [
+      fact("Project boundary \xB7 " + group.name, null, "organ", "Project rule"),
+      ...detail.modules.map((m) => fact(
+        m.modulePath + " \xB7 inferred in " + model.boundaries?.inferredHomes[m.id],
+        { moduleId: m.id },
+        "module",
+        assigned.has(m.id) ? "Project rule" : "Heuristic"
+      ))
+    ] : (group.paths || []).flatMap((path) => detail.modules.filter((m) => O.isPathInFolder(m.modulePath, path)).map((m) => fact(path + " \u2192 " + m.modulePath, { moduleId: m.id }, "module", "Heuristic")));
+    for (const fn of members) if (assigned.has(fn.id)) {
+      evidence.push(fact("Cell \xB7 " + fn.name, fn.sourceLocation, "function", "Project rule"));
+    }
+    for (const file of detail.manifests) evidence.push(fact("Manifest", file, "file"));
+    for (const r of roles) if (r.direction || r.name === "Owned state") evidence.push(...r.facts);
+    return { ...detail, files, cells: units, roles: units.flatMap((c) => c.roles), jobs, proposals, evidence };
+  }
+  function observation(span, idx) {
+    const res = span.resolution || {};
+    const label = span.name || span.spanKey;
+    const evidence = [fact(label + " \xB7 " + span.spanKey, null, "span", "Recorded observation")];
+    const origin = (res.source || "").startsWith("project") ? "Project rule" : "Source code";
+    const fn = idx.functionsById.get(res.functionId);
+    const file = idx.filesById.get(res.fileId);
+    const site = res.precision === "module" ? { moduleId: res.moduleId } : res.precision === "file" ? { filePath: res.filePath || file?.filePath } : res.line && res.filePath ? res : fn?.sourceLocation;
+    if (res.status === "mapped") evidence.push(fact(res.label || label, site, res.precision, origin));
+    else evidence.push(fact("No unique source", null, "unresolved", "Recorded observation"));
+    return evidence;
+  }
+  function atlasCounts(model, groupId, visibility, recording) {
+    const idx = O.indexModel(model);
+    const anatomy = model.anatomy || {}, groups = anatomy.organGroups || [];
+    const owner = O.organOwners(groups);
+    const at = O.memberAt(idx);
+    const keyFor = (id) => owner.has(id) ? id : idx.functionsById.get(id)?.moduleId || id;
+    const inScope = (id) => !groupId || owner.get(keyFor(id))?.id === groupId;
+    const shown = (id) => !visibility || !!visibility.moduleActive[id];
+    const fileShown = (file2) => shown(file2.moduleId) && O.focusAllowsFile(visibility?.focus, file2);
+    const fnShown = (fn2) => shown(fn2.moduleId) && O.focusAllowsFunction(visibility?.focus, fn2);
+    const pointShown = (ep) => {
+      const fn2 = idx.functionsById.get(ep.functionId);
+      const file2 = idx.filesById.get(ep.fileId);
+      return fn2 ? fnShown(fn2) : file2 ? fileShown(file2) : shown(ep.moduleId);
+    };
+    const buckets = /* @__PURE__ */ new Map();
+    function counter(label) {
+      const rows = /* @__PURE__ */ new Map();
+      buckets.set(label, rows);
+      return (id, title, visible, facts, weight = 1) => {
+        const row = rows.get(id) || { id, title, visible: false, facts: [], weight };
+        row.visible ||= visible;
+        row.facts.push(...facts);
+        rows.set(id, row);
+      };
+    }
+    const mod = counter("Modules"), file = counter("Files"), fn = counter("Functions"), lines = counter("Lines");
+    const entry = counter("Entry points"), organ = counter("Production organs"), external = counter("External peers");
+    const mechanism = counter("Mechanisms"), unresolved = counter("Unresolved boundaries");
+    const incoming = counter("Inbound dependencies"), outgoing = counter("Outbound dependencies");
+    const contract = counter("Boundary contracts"), consumer = counter("Event consumers");
+    const partial = counter("Files with limited analysis");
+    const production = /* @__PURE__ */ new Set();
+    let unknownLines = false;
+    for (const f of idx.filesById.values()) {
+      const moved = (idx.functionsByFile.get(f.id) || []).filter((fn2) => owner.has(fn2.id));
+      if (!inScope(f.moduleId) && !moved.some((fn2) => inScope(fn2.id))) continue;
+      const visible = fileShown(f), facts = [fact(f.filePath, f, "file")];
+      file(f.id, f.filePath, visible, facts);
+      if (f.isProduction !== false) production.add(f.moduleId);
+      let loc = Number.isFinite(f.loc) ? f.loc : null;
+      if (groupId && moved.length) {
+        const allocated = /* @__PURE__ */ new Map();
+        for (const fn2 of moved) {
+          const source = fn2.sourceLocation;
+          if (!source?.line || !source.endLine || loc === null) {
+            loc = null;
+            break;
+          }
+          for (let i = source.line; i <= Math.min(source.endLine, f.loc); ++i) allocated.set(i, fn2.id);
+        }
+        if (loc !== null) loc = (inScope(f.moduleId) ? loc - allocated.size : 0) + Array.from(allocated.values()).filter(inScope).length;
+      }
+      if (loc === null) unknownLines = true;
+      lines(f.id, f.filePath + " \xB7 " + (loc ?? "unknown"), visible, facts, loc ?? 0);
+      if (!f.isParsed || f.precision !== "filesAndFunctions") partial(f.id, f.filePath + " \xB7 file only", visible, facts);
+    }
+    for (const m of idx.modulesById.values()) {
+      if (!inScope(m.id)) continue;
+      const facts = [fact(m.modulePath, { moduleId: m.id }, "module")];
+      mod(m.id, m.modulePath, shown(m.id), facts);
+      if (!owner.has(m.id)) unresolved(m.id, m.modulePath + " \xB7 missing home", shown(m.id), facts);
+    }
+    for (const ep of idx.entryPointsById.values()) {
+      if (inScope(at(ep))) entry(ep.id, ep.name + " \xB7 " + ep.filePath, pointShown(ep), [fact(ep.name, ep)]);
+    }
+    for (const f of idx.functionsById.values()) {
+      if (!inScope(f.id)) continue;
+      fn(f.id, (f.qualifiedName || f.name) + " \xB7 " + f.filePath, fnShown(f), [symbol(f)]);
+      for (const call of f.directCalls || []) {
+        if (call.functionId || /\.(?:Publish|Subscribe|Request)\(/.test(call.expression)) continue;
+        unresolved(
+          JSON.stringify([f.id, call.source.line]),
+          call.expression,
+          fnShown(f),
+          [fact(call.expression, call.source), ...targets(idx, call.expression, null, call.candidateIds)]
+        );
+      }
+    }
+    for (const g of groups) {
+      if (groupId && g.id !== groupId) continue;
+      const facts = g.moduleIds.map((id) => fact(idx.modulesById.get(id)?.modulePath || id, { moduleId: id }, "module"));
+      const prod = g.moduleIds.filter((id) => production.has(id));
+      if (prod.length) organ(g.id, g.name, prod.some(shown), facts);
+      if (!g.projectDefined && !g.evidence?.entryPointIds?.length && !g.evidence?.manifestPaths?.length) {
+        unresolved(g.id, g.name + " \xB7 folder suggestion", g.moduleIds.some(shown), facts);
+      }
+    }
+    for (const review of model.boundaries?.reviews || []) {
+      const rule = model.boundaries.document.rules.find((item) => item.id === review.ruleId);
+      if (groupId && rule?.target !== groupId) continue;
+      unresolved(
+        JSON.stringify([review.ruleId, review.reference]),
+        review.reference + " \xB7 needs review",
+        true,
+        [fact("Unresolved project reference", null, "unresolved", "Project rule")]
+      );
+    }
+    function dependency(a, b, visible, facts) {
+      const from = owner.get(keyFor(a)), to = owner.get(keyFor(b));
+      if (!from || !to || from.id === to.id) return false;
+      if (inScope(a)) outgoing(to.id, to.name, visible, facts);
+      if (inScope(b)) incoming(from.id, from.name, visible, facts);
+      return true;
+    }
+    const direct = /* @__PURE__ */ new Set();
+    for (const source of idx.functionsById.values()) {
+      for (const call of source.directCalls || []) {
+        const target = idx.functionsById.get(call.functionId);
+        if (!target || !inScope(source.id) && !inScope(target.id)) continue;
+        const visible = fnShown(source) && fnShown(target);
+        const facts = [symbol(source), fact(call.expression, call.source), symbol(target)];
+        if (!dependency(source.id, target.id, visible, facts)) continue;
+        const key = JSON.stringify([owner.get(keyFor(source.id)).id, target.id]);
+        direct.add(JSON.stringify([source.moduleId, target.moduleId, call.source.filePath, call.source.line]));
+        contract(key, "Call \xB7 " + target.qualifiedName, visible, facts);
+        mechanism("inProcess", O.protocolStyle("inProcess").label, visible, facts);
+      }
+    }
+    const channels = O.anatomyChannelMap(model);
+    for (const v of idx.vesselsById.values()) {
+      const a = v.sourceModuleId, b = v.targetModuleId;
+      if (!inScope(a) && !inScope(b)) continue;
+      const visible = !visibility || !!visibility.vesselActive[v.id];
+      const ch = O.resolveVesselChannel(v, model, channels);
+      const info = O.classifyChannelInfo(v, ch);
+      const facts = edgeFacts(v, idx, info.elements);
+      const crossing = dependency(a, b, visible, facts);
+      if (info.isStaticImport) continue;
+      mechanism(info.protocol, info.badgeLabel, visible, facts);
+      for (const el of info.elements) {
+        if (!crossing || ["import", "typeRef"].includes(el.kind)) continue;
+        if (direct.has(JSON.stringify([a, b, el.sourceFilePath, el.line]))) continue;
+        const key = JSON.stringify([owner.get(a).id, owner.get(b).id, info.protocol, el.name]);
+        contract(key, info.badgeLabel + " \xB7 " + el.name, visible, [fact(el.name, el), ...facts]);
+      }
+    }
+    for (const ex of anatomy.externalExchanges || []) {
+      if (!ex.connectedModuleIds.some(inScope)) continue;
+      const visible = !visibility || !!visibility.exchangeActive[ex.id];
+      const facts = edgeFacts(ex, idx);
+      external(JSON.stringify([ex.peerKind, ex.peerName]), ex.peerName, visible, facts);
+      if (ex.transport === "messageBus" && anatomy.messageBuses?.length) continue;
+      if (ex.transport) mechanism(ex.transport, O.protocolStyle(ex.transport).label, visible, facts);
+      if (ex.dataFormat && !/unknown|unspecified/i.test(ex.dataFormat)) {
+        contract(ex.id, ex.peerName + " \xB7 " + ex.dataFormat, visible, facts);
+      }
+    }
+    for (const bus of anatomy.messageBuses || []) {
+      const topics = new Map(bus.subjects.map((t) => [t.id, t]));
+      const matched = /* @__PURE__ */ new Set();
+      const key = (id, fileId, line) => JSON.stringify([id, fileId, line]);
+      for (const d of bus.deliveries || []) {
+        const topic = topics.get(d.subjectId), sub = topics.get(d.subscriptionId || d.subjectId);
+        const pub = topic?.publishers.find((p) => p.fileId === d.sourceFileId && p.line === d.sourceLine);
+        const site = sub?.subscribers.find((s) => s.fileId === d.targetFileId && s.line === d.targetLine);
+        if (!pub || !site) continue;
+        const a = keyFor(at(pub)), b = keyFor(at(site));
+        if (!inScope(a) && !inScope(b)) continue;
+        matched.add(key(topic.id, pub.fileId, pub.line));
+        matched.add(key(sub.id, site.fileId, site.line));
+        const visible = pointShown(pub) && pointShown(site);
+        const facts = [...messageFacts(pub, topic, idx), ...messageFacts(site, sub, idx)];
+        dependency(a, b, visible, facts);
+        const who = site.code?.handlerId || key(sub.id, site.fileId, site.line);
+        consumer(JSON.stringify([bus.id, topic.id, who]), topic.subject + " \u2192 " + (owner.get(b)?.name || b) + " \xB7 " + (site.code?.callback || site.filePath + ":" + site.line), visible, facts);
+      }
+      for (const t of bus.subjects) {
+        for (const site of [...t.publishers, ...t.subscribers]) {
+          if (!inScope(at(site))) continue;
+          const facts = messageFacts(site, t, idx);
+          const visible = pointShown(site), id = key(t.id, site.fileId, site.line);
+          mechanism(bus.id, bus.displayName, visible, facts);
+          contract(JSON.stringify([bus.id, t.id]), bus.displayName + " \xB7 " + t.subject, visible, facts);
+          if (!matched.has(id)) unresolved(id, t.subject + (site.role === "subscribe" ? " \xB7 unknown publisher" : " \xB7 unknown subscriber"), visible, facts);
+          if (site.role === "subscribe" && !site.code?.handlerId) {
+            unresolved("callback:" + id, t.subject + " \xB7 unresolved handler", visible, facts);
+          }
+        }
+      }
+    }
+    for (const joint of systemIndex(model, idx).rows) {
+      if (joint.layer !== "contracts" || !joint.decl) continue;
+      const participants = joint.points.filter((p) => p.role !== "References");
+      const local = participants.filter((p) => !groupId || p.home?.id === groupId);
+      if (!local.length) continue;
+      contract(
+        joint.id,
+        joint.mechanism + " \xB7 " + joint.label,
+        local.some((p) => pointShown(p)),
+        participants.map((p) => fact([p.home?.name, p.role, p.label].filter(Boolean).join(" \xB7 "), p.source))
+      );
+    }
+    const observed = counter("Recorded message events");
+    const bound = recording && recording.snapshotId === model.snapshotId;
+    let unmapped = false;
+    if (bound) for (const span of recording.spans || []) {
+      const res = span.resolution || {};
+      for (const [i, event] of (span.events || []).entries()) {
+        if (!["messageSend", "messageReceive"].includes(event.kind)) continue;
+        if (!res.moduleId) unmapped = true;
+        if (inScope(res.functionId || res.moduleId)) observed(
+          JSON.stringify([span.spanKey, i]),
+          event.kind + " \xB7 " + (event.destination || span.name) + " \xB7 " + event.offsetMs + " ms",
+          pointShown(res),
+          observation(span, idx)
+        );
+      }
+    }
+    const metrics = [];
+    for (const [name, items] of buckets) {
+      const rows = Array.from(items.values());
+      const total = rows.reduce((n, r) => n + r.weight, 0);
+      const visible = rows.reduce((n, r) => n + (r.visible ? r.weight : 0), 0);
+      const unknown = name === "Lines" && unknownLines || name === "Functions" && buckets.get("Files with limited analysis").size > 0 || name === "Production organs" && !anatomy.organGroups || name === "Recorded message events" && (!bound || groupId && unmapped) || [
+        "Inbound dependencies",
+        "Outbound dependencies",
+        "Boundary contracts",
+        "Event consumers",
+        "Entry points",
+        "External peers",
+        "Mechanisms",
+        "Unresolved boundaries"
+      ].includes(name);
+      metrics.push({ name, total, visible, rows, unknown, filtered: !!visibility });
+    }
+    return metrics;
+  }
+  function boundaryOrigin(group) {
+    return group.projectDefined ? "Project-defined" + (group.shared ? " \xB7 Shared" : "") : "Inferred";
+  }
+  function boundaryImpact(model, nextGroups) {
+    const idx = O.indexModel(model), anatomy = model.anatomy;
+    const before = O.organOwners(anatomy.organGroups), after = O.organOwners(nextGroups);
+    const members = [], connections = [], affected = /* @__PURE__ */ new Set();
+    const at = O.memberAt(idx);
+    const path = (id) => {
+      const fn = idx.functionsById.get(id);
+      return fn ? fn.filePath + " \xB7 " + (fn.qualifiedName || fn.name) : idx.modulesById.get(id)?.modulePath || id;
+    };
+    const changed = /* @__PURE__ */ new Set();
+    for (const fn of model.functions) {
+      if (!before.has(fn.id) && !after.has(fn.id)) continue;
+      const a = before.get(fn.id) || before.get(fn.moduleId);
+      const b = after.get(fn.id) || after.get(fn.moduleId);
+      if (a && b) {
+        if (a.id !== b.id || before.has(fn.id) !== after.has(fn.id)) {
+          affected.add(a.id);
+          affected.add(b.id);
+          changed.add(fn.id);
+        }
+        before.set(fn.id, a);
+        after.set(fn.id, b);
+      }
+    }
+    const endpoint = (id) => before.has(id) ? id : idx.functionsById.get(id)?.moduleId || id;
+    const label = (group) => group.name + (group.shared ? " (shared)" : "");
+    for (const mod of model.modules) {
+      const a = before.get(mod.id), b = after.get(mod.id);
+      if (a.id === b.id && label(a) === label(b) && a.projectDefined === b.projectDefined) continue;
+      affected.add(a.id);
+      affected.add(b.id);
+    }
+    for (const group of [...anatomy.organGroups, ...nextGroups]) {
+      if (!affected.has(group.id) || members.some((row) => row.id === group.id)) continue;
+      const describe = (groups) => {
+        const g = groups.find((item) => item.id === group.id);
+        if (!g) return "\u2014";
+        const owners = groups === nextGroups ? after : before;
+        const ids = /* @__PURE__ */ new Set([...g.moduleIds, ...g.functionIds || []]);
+        for (const id of changed) if (owners.get(id)?.id === g.id) ids.add(id);
+        return label(g) + " \xB7 " + boundaryOrigin(g) + " \xB7 " + Array.from(ids, path).join(", ");
+      };
+      members.push({ id: group.id, before: describe(anatomy.organGroups), after: describe(nextGroups) });
+    }
+    const seen = /* @__PURE__ */ new Set();
+    function edge(a, b, title, peer = "", direction = "") {
+      a = endpoint(a);
+      b = endpoint(b);
+      if (!before.has(a) || !after.has(a) || !peer && (!before.has(b) || !after.has(b))) return;
+      const describe = (owners) => {
+        const start = owners.get(a), end = owners.get(b);
+        if (peer) {
+          if (direction === "inbound" || direction === "subscribe") return peer + " \u2192 " + label(start);
+          if (direction === "outbound" || direction === "publish") return label(start) + " \u2192 " + peer;
+          return label(start) + " \u2194 " + peer;
+        }
+        return start.id === end.id ? "Internal \xB7 " + label(start) : label(start) + " \u2192 " + label(end);
+      };
+      const old = describe(before), next = describe(after);
+      if (old === next && before.get(a).id === after.get(a).id && (peer || before.get(b).id === after.get(b).id)) return;
+      const name = title + " \xB7 " + path(a) + (peer ? "" : " \u2192 " + path(b));
+      if (!seen.has(name)) connections.push({ title: name, before: old, after: next });
+      seen.add(name);
+    }
+    const channels = O.anatomyChannelMap(model);
+    for (const v of model.moduleVessels) {
+      const ch = O.resolveVesselChannel(v, model, channels);
+      edge(v.sourceModuleId, v.targetModuleId, O.classifyChannelInfo(v, ch).badgeLabel);
+    }
+    for (const fn of model.functions) for (const call of fn.directCalls || []) {
+      const to = idx.functionsById.get(call.functionId);
+      if (to) edge(fn.id, to.id, fn.name + " \u2192 " + to.name);
+    }
+    for (const bus of anatomy.messageBuses || []) {
+      const subjects = new Map(bus.subjects.map((t) => [t.id, t.subject]));
+      for (const route of bus.deliveries) edge(
+        route.sourceFunctionId || route.sourceModuleId,
+        route.targetFunctionId || route.targetModuleId,
+        bus.displayName + " \xB7 " + subjects.get(route.subjectId)
+      );
+      for (const t of bus.subjects) for (const site of [...t.publishers, ...t.subscribers]) {
+        edge(at(site), null, site.role + " \xB7 " + t.subject, bus.displayName, site.role);
+      }
+    }
+    for (const ex of anatomy.externalExchanges || []) {
+      for (const id of ex.connectedModuleIds) edge(id, null, ex.direction, ex.peerName, ex.direction);
+    }
+    for (const route of systemIndex(model, idx).rows) {
+      if (route.layer !== "transport" || !(route.send || route.receive)) continue;
+      const [start, ...ends] = route.points;
+      const title = route.mechanism + " \xB7 " + route.label;
+      if (route.send && route.receive) {
+        for (const end of ends) edge(at(start.source), at(end.source), title);
+      } else {
+        edge(at(start.source), null, title, route.peer || route.gap, route.send ? "outbound" : "inbound");
+      }
+    }
+    for (const ep of idx.entryPointsById.values()) edge(at(ep), null, "Entry point", ep.name, "inbound");
+    return { members, connections };
+  }
+  function mapOccurrences(rows, hit) {
+    const id = hit.kind === "organPort" && hit.item.target.kind === "systemSite" ? hit.item.target.item.id : hit.id;
+    const loc = hit.item?.site || hit.item?.sourceLocation || hit.item?.points?.[0]?.source;
+    const matches = rows.filter((row) => row.id === id || row.entryId === id || loc?.filePath && loc?.line && row.source?.filePath === loc.filePath && row.source?.line === loc.line);
+    if (!matches.length) {
+      for (const row of rows) {
+        if (row.fnId === id || hit.kind === "atlasCell" && row.source && hit.item.roles.some((role) => role.site.filePath === row.source.filePath && role.site.line === row.source.line)) matches.push(row);
+      }
+    }
+    const exact = matches.filter((row) => row.id === id);
+    const endpoints = matches.filter((row) => row.entryId === id);
+    return exact.length ? exact : endpoints.length ? endpoints : matches;
+  }
+  function recordedBoundaries(model, recording) {
+    const rows = /* @__PURE__ */ new Map();
+    if (!recording || model?.snapshotId !== recording.snapshotId) return rows;
+    const homes = O.organOwners(model.anatomy?.organGroups || []);
+    const spans = recording.spans || [];
+    const byId = new Map(spans.map((s) => [s.traceId + ":" + s.spanId, s]));
+    const home = (span) => {
+      const target = span && O.spanTargetInfo(span);
+      return target?.mapped && (homes.get(target.functionId) || homes.get(target.moduleId));
+    };
+    const name = (group) => group.name + " (" + boundaryOrigin(group) + ")";
+    for (const span of spans) {
+      const parent = span.parentSpanId && byId.get(span.traceId + ":" + span.parentSpanId);
+      const from = home(parent), to = home(span);
+      let text = to ? name(to) : "Unknown boundary";
+      if (span.parentSpanId) {
+        if (!from || !to) text = "Unresolved \xB7 " + (from ? name(from) : "?") + " \u2192 " + text;
+        else text = from.id === to.id ? "Internal \xB7 " + text : "Crossing \xB7 " + name(from) + " \u2192 " + text;
+      }
+      rows.set(span.spanKey, text);
+    }
+    return rows;
+  }
+  const systemViews = [
+    { id: "transport", title: "Transport", layers: ["transport"], question: "How can a request or message reach its next participant?" },
+    { id: "control", title: "Control and execution", layers: ["control"], question: "Which caller, registration or handler can dispatch work?" },
+    { id: "structure", title: "Foundation and contracts", layers: ["foundation", "contracts"], question: "Which components depend on a shared definition?" },
+    { id: "state", title: "State and data", layers: ["state"], question: "Where is a resource declared, read or changed?" },
+    { id: "exchange", title: "External exchange", layers: ["exchange"], question: "Which operations cross the repository boundary?" },
+    { id: "protection", title: "Protection", layers: ["protection"], question: "Where does the code check an input or protect an operation?" }
+  ];
+  function deliveryRule(bus, site) {
+    if (bus.technology === "nats") {
+      if (site.code?.queueGroup) return "Competing group " + site.code.queueGroup + " \xB7 one eligible member per message";
+      if (site.code?.independentSubscription) return "Independent subscription \xB7 separate branch";
+    }
+    return "Routing rule unknown \xB7 candidate only";
+  }
+  function matchReason(sent, listener) {
+    if (sent.id === listener.id && !/[* >]/.test(sent.subject)) return "Exact subject \xB7 " + sent.subject;
+    return "Pattern \xB7 " + sent.subject + " matches " + listener.subject + (listener.subject.includes(">") ? " \xB7 > covers trailing tokens" : " \xB7 * covers one token");
+  }
+  const siteKey = (site) => site.filePath + ":" + site.line;
+  const indexes = /* @__PURE__ */ new WeakMap();
+  function systemIndex(model, idx = O.indexModel(model)) {
+    if (indexes.has(model)) return indexes.get(model);
+    const anatomy = model.anatomy || {}, sites = anatomy.sites || {};
+    const homes = O.organOwners(anatomy.organGroups || []);
+    const files = new Map(model.files.map((file) => [file.filePath, file]));
+    const rows = [], bySite = /* @__PURE__ */ new Map(), byModule = /* @__PURE__ */ new Map(), locals = [], byId = /* @__PURE__ */ new Map();
+    const moduleAt = (loc) => files.get(loc?.filePath)?.moduleId || loc?.moduleId;
+    const at = O.memberAt(idx);
+    const owner = (loc) => homes.get(at(loc)) || homes.get(moduleAt(loc)) || idx.modulesById.get(moduleAt(loc));
+    function point(role, loc, label = role) {
+      const mod = moduleAt(loc);
+      const member = at(loc);
+      const pin = homes.has(member) && idx.functionsById.has(member) ? member : null;
+      return { role, moduleId: mod, pin, home: pin ? homes.get(pin) : homes.get(mod) || idx.modulesById.get(mod), source: loc, label };
+    }
+    function push(map, key, item) {
+      if (!map.has(key)) map.set(key, []);
+      map.get(key).push(item);
+    }
+    function add(layer, mechanism, label, points, options = {}) {
+      const active = points.filter((p) => p?.moduleId && p.source?.filePath && files.has(p.source.filePath));
+      if (!active.length) return null;
+      const id = JSON.stringify([layer, mechanism, label, options.access?.operation, options.boundary && options.peer, ...active.slice(0, 2).map((p) => siteKey(p.source))]);
+      if (byId.has(id)) return byId.get(id);
+      const entry = { id, layer, mechanism, label, points: active, ...options };
+      rows.push(entry);
+      byId.set(id, entry);
+      for (const p of active) {
+        push(bySite, siteKey(p.source), { entry, point: p });
+        push(byModule, p.moduleId, { entry, point: p });
+      }
+      return entry;
+    }
+    const uses = /* @__PURE__ */ new Map();
+    for (const fn of model.functions) {
+      for (const mutation of sites.behavior ? [] : fn.mutations || []) {
+        add("state", "Memory", mutation.name, [
+          point("Write", mutation.source, mutation.expression),
+          point("Resource", mutation.declaration, mutation.name)
+        ]);
+      }
+      for (const call of fn.directCalls || []) {
+        const target = idx.functionsById.get(call.functionId);
+        if (!target && !call.candidateIds?.length) continue;
+        const points = [point("Caller", call.source, fn.name + " \xB7 " + call.expression)];
+        if (target) {
+          points.push(point("Callee", target.sourceLocation, target.qualifiedName || target.name));
+          if (fn.moduleId !== target.moduleId || homes.has(fn.id) || homes.has(target.id)) push(uses, target.id, point("Uses", call.source, call.expression));
+        } else for (const candidate of call.candidateIds) {
+          const possible = idx.functionsById.get(candidate);
+          if (possible) points.push(point("Candidate", possible.sourceLocation, possible.name));
+        }
+        const returns = sites.returns?.[target?.id] || [];
+        const extra = {
+          handlerId: target?.id,
+          gap: !target ? "Ambiguous callee" : !returns.length ? "Return site unknown" : "",
+          returns,
+          caller: fn
+        };
+        add("control", "Dispatch", call.expression, points, extra);
+        add("transport", "Direct call", call.expression, points, extra);
+      }
+    }
+    for (const [id, consumers] of uses) {
+      const fn = idx.functionsById.get(id);
+      const provider = point("Definition", fn.sourceLocation, fn.qualifiedName || fn.name);
+      const outside = new Set(consumers.map((p) => p.home?.id).filter((id2) => id2 && id2 !== provider.home?.id));
+      const infrastructure = anatomy.organs?.[fn.moduleId]?.system === "skeletal";
+      if (outside.size > 1 || infrastructure && outside.size) {
+        add(
+          "foundation",
+          "Shared function",
+          provider.label,
+          [provider, ...consumers],
+          { reason: infrastructure ? "Resolved calls into a Foundation module from another organ." : "Resolved calls from " + outside.size + " other organs share this definition." }
+        );
+      }
+    }
+    const ports = (sites.ports || []).filter((p) => files.has(p.source.filePath));
+    const inline = /* @__PURE__ */ new Map();
+    const handlers = /* @__PURE__ */ new Map(), endpoints = /* @__PURE__ */ new Map(), responses = /* @__PURE__ */ new Map(), matched = /* @__PURE__ */ new Set();
+    const requests = /* @__PURE__ */ new Map();
+    const ipcChannel = { invoke: "request", handle: "request", send: "event", on: "event", Dial: "socket", Listen: "socket" };
+    const portKey = (p) => JSON.stringify([p.mechanism, p.destination, p.mechanism === "HTTP" ? p.operation : p.mechanism === "IPC" ? ipcChannel[p.operation] : ""]);
+    const enclosing = (loc) => (idx.functionsByFile.get(files.get(loc.filePath)?.id) || []).find((f) => f.sourceLocation?.line <= loc.line && loc.line <= (f.sourceLocation.endLine || f.sourceLocation.line));
+    for (const p of ports) if (p.inlineHandler && p.handlerEndLine) push(inline, p.source.filePath, p);
+    const scope = (loc) => {
+      const fn = enclosing(loc);
+      const body = inline.get(loc.filePath)?.find((p) => p.source.line < loc.line && loc.line <= p.handlerEndLine && (!fn || p.source.line >= fn.sourceLocation.line));
+      return body ? siteKey(body.source) : fn?.id;
+    };
+    const execution = O.indexBehavior(model, idx, sites, files, add, point, enclosing);
+    for (const fn of model.functions) push(handlers, fn.moduleId + ":" + fn.name, fn);
+    for (const port of ports) {
+      if (port.direction === "response") push(responses, scope(port.source), port);
+      else if (port.mechanism === "HTTP" && port.direction === "outbound") push(requests, scope(port.source), port);
+      else if (port.destination && ["inbound", "interface"].includes(port.direction)) push(endpoints, portKey(port), port);
+    }
+    const wires = /* @__PURE__ */ new Map();
+    function crossing(send, receive) {
+      const port = send || receive, kind = port.mechanism;
+      const title = (kind === "HTTP" ? port.operation + " " : "") + (port.destination || "Destination unknown");
+      const points = [];
+      if (send) points.push(point("Sender", send.source, send.operation + " \xB7 " + title));
+      if (receive) points.push(point(
+        receive.direction === "interface" ? "Service signature" : "Registration",
+        receive.source,
+        receive.operation + " \xB7 " + title
+      ));
+      const candidates = receive?.handler && handlers.get(moduleAt(receive.source) + ":" + receive.handler)?.filter((fn) => {
+        const lang = files.get(receive.source.filePath)?.language;
+        return files.get(fn.filePath)?.language === lang && (!["typescript", "javascript"].includes(lang) || fn.filePath === receive.source.filePath);
+      });
+      const handler = candidates?.length === 1 && candidates[0];
+      if (handler) points.push(point("Handler", handler.sourceLocation, handler.name));
+      if (receive?.inlineHandler) points.push(point("Handler", receive.source, "Inline handler"));
+      const sourceFn = send && enclosing(send.source);
+      const reply = [];
+      if (kind === "IPC" && receive?.operation === "handle" && handler) {
+        const body = sites.scenario?.bodies?.[handler.id];
+        for (const source of sites.returns?.[handler.id] || []) {
+          const value = body?.find((s) => s.kind === "Return" && s.supportedExpression && siteKey(s.source) === siteKey(source));
+          reply.push({
+            mechanism: kind,
+            operation: "Handler return",
+            source,
+            response: (value?.expression || "IPC result") + " \xB7 format unknown"
+          });
+        }
+      }
+      if (kind === "HTTP") {
+        const server = receive?.inlineHandler ? siteKey(receive.source) : handler?.id;
+        const client = send && scope(send.source);
+        if (server) reply.push(...(responses.get(server) || []).filter((p) => p.operation === "Encode JSON response" || p.operation === "Send status"));
+        if (client) {
+          const operations = requests.get(client) || [];
+          const unique2 = operations.filter((op) => op.binding === send.binding).length === 1;
+          reply.push(...(responses.get(client) || []).filter((p) => p.operation === "Read response" && p.source.line > send.source.line && (p.binding ? unique2 && p.binding === send.binding : operations.length === 1)));
+        }
+      }
+      const gap = !send ? "Sender unknown or external" : !receive ? "Receiver unknown or external" : receive.direction === "interface" ? "Implementation unknown" : receive.handler && !handler ? "Handler unresolved" : "";
+      const peer = (!receive || !send) && port.destination;
+      const entry = add("transport", kind, title, points, { send, receive, reply, gap, peer, receiverId: handler?.id });
+      if (receive) matched.add(receive);
+      if (receive?.handler || receive?.inlineHandler) add(
+        "control",
+        "Registration",
+        receive.handler || title,
+        points.slice(send ? 1 : 0),
+        { handlerId: handler?.id, trigger: title, gap: handler || receive.inlineHandler ? "" : "Handler unresolved" }
+      );
+      if (kind === "Queue" && send) add(
+        "control",
+        "Enqueue",
+        title,
+        points,
+        { handlerId: handler?.id, gap, reason: "Deferred work \xB7 queue match only. Execution requires delivery." }
+      );
+      for (const type of new Set([send?.inputType, receive?.request, receive?.response].filter(Boolean))) {
+        push(wires, type, { entry, send, receive, sourceFn });
+      }
+    }
+    for (const port of ports) {
+      if (port.direction === "provider") {
+        add("transport", port.mechanism, port.operation, [point("Provider", port.source, port.operation)]);
+      } else if (port.direction === "outbound") {
+        const matches = endpoints.get(portKey(port)) || [];
+        if (!matches.length) crossing(port, null);
+        for (const receiver of matches) crossing(port, receiver);
+      }
+    }
+    for (const port of ports) {
+      if (["inbound", "interface"].includes(port.direction) && !matched.has(port)) crossing(null, port);
+    }
+    for (const bus of anatomy.messageBuses || []) {
+      const topics = new Map(bus.subjects.map((topic) => [topic.id, topic]));
+      const deliveries = /* @__PURE__ */ new Map(), registered = /* @__PURE__ */ new Set();
+      for (const d of bus.deliveries || []) push(deliveries, d.subjectId + "|" + d.sourceFileId + ":" + d.sourceLine, d);
+      for (const subject of bus.subjects) {
+        for (const sender of subject.publishers) {
+          let branch = function(listener, site) {
+            const points = [start];
+            if (site) {
+              registered.add(site);
+              points.push(point("Registration", site, listener.subject));
+              const handler = idx.functionsById.get(site.code?.handlerId);
+              if (handler) points.push(point("Handler", handler.sourceLocation, handler.name));
+            }
+            const gap = subject.unresolved ? "Dynamic subject \xB7 unresolved" : !site ? "No known subscriber" : "";
+            const options = { bus, subject, sender, listener, site, gap };
+            const route = add("transport", bus.displayName, subject.subject, points, options);
+            if (sender.code?.payload && site && owner(site)?.id !== owner(sender)?.id) {
+              const wire = add("contracts", "Wire expression", sender.code.payload, points, { ...options, route });
+              route.contract = wire;
+            }
+          };
+          const matches = deliveries.get(subject.id + "|" + sender.fileId + ":" + sender.line) || [];
+          const start = point(sender.role === "request" ? "Request" : "Publisher", sender, subject.subject);
+          for (const d of matches) {
+            const listener = topics.get(d.subscriptionId || d.subjectId);
+            const site = listener?.subscribers.find((s) => s.fileId === d.targetFileId && s.line === d.targetLine);
+            if (site) branch(listener, site);
+          }
+          if (!matches.length) branch(null, null);
+        }
+      }
+      for (const subject of bus.subjects) for (const site of subject.subscribers) {
+        const points = [point("Registration", site, subject.subject)];
+        const handler = idx.functionsById.get(site.code?.handlerId);
+        if (handler) points.push(point("Handler", handler.sourceLocation, handler.name));
+        add(
+          "control",
+          "Callback",
+          site.code?.callback || subject.subject,
+          points,
+          { handlerId: handler?.id, trigger: subject.subject, gap: handler ? "" : "Handler unknown" }
+        );
+        if (!registered.has(site)) add(
+          "transport",
+          bus.displayName,
+          subject.subject,
+          points,
+          { bus, subject, site, gap: subject.unresolved ? "Dynamic subject \xB7 unresolved" : "No known publisher" }
+        );
+      }
+    }
+    for (const decl of sites.declarations || []) {
+      const def = point("Definition", decl.source, decl.kind + " " + decl.name);
+      if (!files.has(decl.source.filePath)) continue;
+      const bindings = wires.get(decl.name) || [];
+      const inputs = new Set(bindings.filter((w) => w.send?.inputType === decl.name && w.sourceFn).map((w) => siteKey(w.sourceFn.sourceLocation)));
+      const refs = decl.uses.filter((u) => files.has(u.source.filePath)).map((u) => {
+        let role = u.role;
+        if (role === "Signature" && files.get(u.source.filePath).language !== "protobuf") {
+          const fn = enclosing(u.source);
+          const endpoint = bySite.get(siteKey(u.source))?.some((p) => ["Handler", "Callee"].includes(p.point.role));
+          role = fn?.isPublicInterface || endpoint || inputs.has(siteKey(u.source)) ? "Consumes" : "References";
+        }
+        return point(role, u.source, u.role + " \xB7 " + decl.name);
+      });
+      const associated = bindings.filter(({ send, receive, sourceFn }) => send?.inputType === decl.name && sourceFn && refs.some((r) => siteKey(r.source) === siteKey(sourceFn.sourceLocation)) || (receive?.contractSource ? siteKey(receive.contractSource) === siteKey(decl.source) : receive?.source.filePath === decl.source.filePath && [receive.request, receive.response].includes(decl.name)));
+      const participants = [def, ...refs];
+      for (const { entry, receive } of associated) {
+        for (const p of entry.points) {
+          const role = p.role === "Sender" ? receive?.response === decl.name ? "Consumes" : "Produces" : p.role === "Handler" ? "Consumes" : "Contract endpoint";
+          participants.push(point(role, p.source, p.label));
+        }
+      }
+      const support = anatomy.organs?.[def.moduleId]?.system === "skeletal" && !decl.isPrivate && refs.some((p) => p.home?.id !== def.home?.id);
+      if (support) add(
+        "foundation",
+        "Infrastructure",
+        decl.name,
+        [def, ...refs],
+        { decl, reason: "Foundation module with a referenced declaration outside its organ." }
+      );
+      const boundary = associated.length || refs.some((p) => p.role === "Implements" || p.role === "Consumes");
+      const shared = !decl.isPrivate && boundary && participants.some((p) => p.home?.id !== def.home?.id && p.role !== "References");
+      if (shared) {
+        const joint = add("contracts", decl.kind, decl.name, unique(participants, (p) => p.role + "|" + siteKey(p.source)), {
+          decl,
+          reason: "Boundary signature, implementation, construction or explicit wire use.",
+          routes: associated.map((w) => w.entry)
+        });
+        for (const { entry } of associated) (entry.joints ||= []).push(joint);
+      } else if (!support) {
+        locals.push({ decl, points: participants });
+      }
+    }
+    const exchange = O.indexExchange(model, idx, files, rows, execution.paths, add, point, enclosing);
+    const views = systemViews.map((view) => {
+      const entries = rows.filter((row) => view.layers.includes(row.layer));
+      const points = unique(entries.flatMap((row) => row.points), (p) => p.role + "|" + siteKey(p.source));
+      const roles = /* @__PURE__ */ new Map();
+      for (const p of points) push(roles, p.role, p);
+      return {
+        ...view,
+        entries,
+        roles,
+        groups: unique(points.map((p) => p.home).filter(Boolean)),
+        external: unique(entries.filter((e) => e.peer), (e) => e.peer),
+        gaps: entries.filter((e) => e.gap)
+      };
+    });
+    const signatures = /* @__PURE__ */ new Map();
+    for (const entry of rows) push(signatures, O.entrySignature(entry), entry);
+    const result = { rows, bySite, byModule, byId, views, locals, homes, signatures, exchange, ...execution };
+    indexes.set(model, result);
+    return result;
+  }
+  function systemBundles(index, layers, selected, visible, reached = null) {
+    const bundles = /* @__PURE__ */ new Map();
+    const route = selected?.route || selected?.routes?.[0] || selected;
+    const paired = new Set([route, route?.contract, ...route?.joints || []].map((item) => item?.id));
+    for (const row of index.rows) {
+      if (!layers.has(row.layer)) continue;
+      const joint = row.layer === "contracts" || row.layer === "foundation";
+      const crossing = (row.routes?.includes(route) ? route : row.routes?.[0]) || row.route;
+      const points = crossing?.points || row.points;
+      const head = points[0];
+      const inbound = !crossing && (row.access && points.length === 1 && row.access.role !== "Write" || row.receive && !row.send || row.site && !row.sender || head.role === "inbound");
+      const ends = row.boundary ? [null] : row.actions ? [head] : joint && !crossing && points.length > 1 ? unique(points.slice(1), (p) => p.home?.id) : [inbound ? null : points[1]];
+      for (const end of ends) {
+        let a = head, b = end;
+        if (inbound) [a, b] = [end, head];
+        const shown = (p) => p && (!visible || visible[p.moduleId]);
+        if (!shown(a) && !shown(b)) continue;
+        const from = shown(a) ? a.moduleId : null, to = shown(b) ? b.moduleId : null;
+        const hidden = !from ? a?.home?.name : !to ? b?.home?.name : "";
+        const emphasis = paired.has(row.id);
+        const key = JSON.stringify([
+          row.layer,
+          a?.home?.id,
+          b?.home?.id,
+          emphasis ? row.id : row.mechanism,
+          hidden,
+          row.boundary && row.peer,
+          row.access ? [row.access.role, row.label] : row.layer === "protection" || row.layer === "state" ? siteKey(head.source) : null
+        ]);
+        if (!bundles.has(key)) bundles.set(key, {
+          id: key,
+          from,
+          to,
+          layer: row.layer,
+          emphasis,
+          entries: [],
+          fromFunction: from && a.pin,
+          toFunction: to && b.pin,
+          observed: row.check && reached ? reached.has(row.id) : void 0,
+          start: a?.home?.name || row.peer || "Unknown",
+          end: b?.home?.name || row.peer || "Unknown",
+          hidden
+        });
+        bundles.get(key).entries.push(row);
+      }
+    }
+    return Array.from(bundles.values()).sort((a, b) => Number(b.emphasis) - Number(a.emphasis) || Number(!!b.observed) - Number(!!a.observed) || b.entries.length - a.entries.length);
+  }
+  function selectionAddress(hit) {
+    if (!hit) return null;
+    const { kind, id, organId, item, side } = hit;
+    const address = { kind, id, organId, side };
+    if (kind === "messageSubject") address.busId = item.busId;
+    if (kind === "messageRoute") Object.assign(address, {
+      busId: item.bus.id,
+      topic: item.subject.id,
+      line: item.sender.line,
+      fileId: item.sender.fileId,
+      transport: hit.transport,
+      contracts: hit.contracts
+    });
+    if (kind === "systemSite") address.routeId = item.route?.id;
+    if (kind === "systemBundle") address.layer = item.layer;
+    if (kind === "shellInterface") Object.assign(address, { moduleId: item.moduleId, fileId: item.fileId });
+    return address;
+  }
+  function resolveSelection(model, idx, address, visibility = null) {
+    if (!model || !address) return null;
+    const { kind, id } = address;
+    const anatomy = model.anatomy || {};
+    const byId = (list) => list?.find((item2) => item2.id === id);
+    const indexed = {
+      module: idx.modulesById,
+      file: idx.filesById,
+      function: idx.functionsById,
+      vessel: idx.vesselsById,
+      fileDependency: idx.fileDepsById,
+      entryPoint: idx.entryPointsById
+    };
+    const home = address.organId && anatomy.organGroups?.find((group) => group.id === address.organId);
+    let item = indexed[kind]?.get(id);
+    if (kind === "organ") item = byId(anatomy.organGroups);
+    if (kind === "externalExchange") item = byId(anatomy.externalExchanges);
+    if (kind === "securityControl") item = byId(anatomy.security?.controls);
+    if (kind === "securityBoundary") item = anatomy.security?.boundaryAssessments?.find((a) => a.exchangeId === id);
+    if (kind === "messageBus") item = byId(anatomy.messageBuses);
+    if (kind === "shellInterface") item = byId(O.collectUnitInterfaces(
+      model,
+      idx,
+      address.fileId ? "file" : "module",
+      address.fileId || address.moduleId
+    ));
+    if (kind === "messageSubject" || kind === "messageRoute") {
+      const bus = anatomy.messageBuses?.find((b) => b.id === address.busId);
+      if (!bus) return null;
+      if (kind === "messageSubject") {
+        const subject = byId(bus.subjects);
+        if (subject) item = { ...subject, busId: bus.id, busName: bus.displayName };
+      } else {
+        const topic = bus.subjects.find((t) => t.id === address.topic);
+        const sender = topic?.publishers.find((p) => p.fileId === address.fileId && p.line === address.line);
+        if (sender) item = O.messageRoute(bus, topic, sender, idx);
+      }
+    }
+    if (home && ["organPort", "atlasCell", "atlasRole", "atlasJob"].includes(kind)) {
+      const detail = atlasAnatomy(model, idx, home);
+      item = byId({ organPort: detail.ports, atlasCell: detail.cells, atlasRole: detail.roles, atlasJob: detail.jobs }[kind]);
+    }
+    if (kind === "systemView") item = byId(systemIndex(model, idx).views);
+    if (kind === "systemSite") {
+      item = systemIndex(model, idx).byId.get(id);
+      const route = item?.routes?.find((r) => r.id === address.routeId);
+      if (route) item = { ...item, route };
+    }
+    if (kind === "systemBundle") item = byId(systemBundles(systemIndex(model, idx), /* @__PURE__ */ new Set([address.layer]), null, visibility));
+    if (["outline", "systemIndex", "backbone"].includes(kind)) item = { id };
+    if (!item) return null;
+    const mod = kind === "module" ? item.id : item.moduleId;
+    const organId = home && (!mod || home.moduleIds.includes(mod)) ? home.id : null;
+    return { ...address, organId, item };
+  }
+  Object.assign(O, { mapOccurrences, selectionAddress, resolveSelection, siteKey, systemIndex, systemBundles, deliveryRule, matchReason, boundaryOrigin, boundaryImpact, recordedBoundaries, atlasCounts, observation, atlasAnatomy, routeFacts, edgeFacts, fact, symbol, messageFacts, messageEvidence });
+})(window["MVOrganism"]);
 ;
 (function(S, M) {
   "use strict";
@@ -17170,11 +20407,166 @@ window.MVPanels = {
       radii: { x: rad * 0.92, y: rad * 1.12, z: rad * 0.85 }
     };
   }
+  function systemLayer(host, callbacks) {
+    const layer = document.createElement("div");
+    layer.className = "organism-route-map organism-system-map";
+    host.append(layer);
+    const parts = [];
+    function set(bundles) {
+      layer.replaceChildren();
+      parts.length = 0;
+      const icons = {
+        transport: "\u2192",
+        control: "\u21E2",
+        foundation: "\u22A5",
+        contracts: "\u25C7",
+        state: "\u25A3",
+        exchange: "\u2197",
+        protection: "\u2B21"
+      };
+      for (const bundle of bundles.slice(0, 40)) {
+        const { entries, start, end, hidden, emphasis } = bundle;
+        const row = entries[0];
+        const line = document.createElement("div");
+        const label = document.createElement("button");
+        label.type = "button";
+        const kind = " is-" + row.layer + (emphasis ? " is-current" : "");
+        line.className = "organism-route-line" + kind;
+        label.className = "organism-route-label" + kind;
+        label.dataset.systemMarker = row.layer;
+        label.dataset.mechanism = row.mechanism;
+        const direction = ["contracts", "foundation"].includes(row.layer) ? " \u2014 " : " \u2192 ";
+        const name = row.access ? (entries.length > 1 ? entries.length + " \xD7 " : "") + (row.access.role === "Write" ? "Write \u2192 " + row.label : row.label + " \u2192 " + row.access.role) : entries.length > 1 ? entries.length + " \xD7 " + row.mechanism : row.layer === "transport" ? row.mechanism + " \xB7 " + row.label : row.layer === "state" ? row.points[0].role + " \xB7 " + row.label : row.label;
+        const continuation = hidden ? (bundle.from ? " \xB7 to " : " \xB7 from ") + hidden : (!bundle.from || !bundle.to) && !["protection", "state"].includes(bundle.layer) ? " \xB7 " + (!bundle.from ? start : end) : "";
+        const origin = bundle.observed === void 0 ? "" : bundle.observed ? "Reached \xB7 " : "Code \xB7 ";
+        if (bundle.observed !== void 0) label.dataset.reached = String(bundle.observed);
+        const text = (row.check ? row.mechanism + " \xB7 " : "") + name;
+        label.textContent = icons[row.layer] + " " + origin + (hidden ? (bundle.from ? "to " : "from ") + hidden + " \xB7 " + text : text + continuation);
+        label.title = row.check ? origin + row.mechanism + " \xB7 " + name + " \xB7 " + M.siteKey(row.check.source) : start + direction + end + " \xB7 " + name + continuation;
+        label.setAttribute("aria-label", label.title);
+        label.addEventListener("click", () => callbacks.onSystemMarker(bundle));
+        layer.append(line, label);
+        parts.push({ line, label, bundle });
+      }
+    }
+    function project(layout, screen) {
+      if (!parts.length || !layout) return;
+      const width = host.clientWidth, height = host.clientHeight;
+      const projectId = (id, pin) => {
+        const p = pin && layout.functionPositions?.[pin]?.position || layout.modulePositions[id]?.position;
+        return p && screen(p);
+      };
+      const used = [];
+      for (const { line, label, bundle } of parts) {
+        let a = projectId(bundle.from, bundle.fromFunction), b = projectId(bundle.to, bundle.toFunction);
+        line.hidden = label.hidden = !(a || b);
+        if (label.hidden) continue;
+        const single = !bundle.to && ["protection", "state"].includes(bundle.layer);
+        if (single) b = a;
+        if (!a) a = { x: 8, y: b.y };
+        if (!b) b = { x: width - 8, y: a.y };
+        const dx = b.x - a.x, dy = b.y - a.y;
+        line.style.width = Math.hypot(dx, dy) + "px";
+        line.style.transform = "translate(" + a.x + "px," + a.y + "px) rotate(" + Math.atan2(dy, dx) + "rad)";
+        const x = Math.max(104, Math.min(width - 104, a.x + dx / 2));
+        const offset = bundle.layer === "contracts" ? 18 : -18;
+        const base = Math.max(18, Math.min(height - 18, a.y + dy / 2 + offset));
+        let y = base;
+        for (let k = 1; k < 21 && used.some((p) => Math.abs(p.x - x) < 214 && Math.abs(p.y - y) < 28); k++) {
+          y = base + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 29;
+          if (y < 15 || y > height - 15) y = base;
+        }
+        if (used.some((p) => Math.abs(p.x - x) < 214 && Math.abs(p.y - y) < 28)) {
+          label.hidden = true;
+          continue;
+        }
+        used.push({ x, y });
+        label.style.transform = "translate(" + x + "px," + y + "px) translate(-50%,-50%)";
+      }
+    }
+    return { set, project, remove: () => layer.remove() };
+  }
+  function messageRouteLayer(host, callbacks) {
+    const layer = document.createElement("div");
+    layer.className = "organism-route-map";
+    host.append(layer);
+    let previous = null;
+    const parts = [];
+    function build(hit) {
+      const { bus, sender, subject, receivers } = hit.item;
+      function segment(from, to, kind, text, action) {
+        const line = document.createElement("div");
+        line.className = "organism-route-line is-" + kind;
+        const label = document.createElement("button");
+        label.type = "button";
+        label.className = "organism-route-label is-" + kind;
+        label.dataset.routeMarker = kind;
+        label.textContent = text;
+        label.title = text;
+        label.addEventListener("click", () => callbacks.onMessageMarker?.(action));
+        layer.append(line, label);
+        parts.push({ line, label, from, to, kind });
+      }
+      if (hit.transport) {
+        segment(sender.moduleId, null, "transport", "\u2197 " + bus.displayName + " \xB7 " + subject.subject, "transport");
+        const shown = /* @__PURE__ */ new Set();
+        for (const [index, receiver] of receivers.entries()) {
+          const id = receiver.site.moduleId;
+          if (shown.has(id)) continue;
+          shown.add(id);
+          segment(null, id, "possible", "\u21E2 " + (receiver.site.code?.callback || "Possible delivery") + " ?", index);
+        }
+      }
+      if (hit.contracts) {
+        const code = sender.code || {};
+        segment(sender.moduleId, null, "contracts", "\u25C7 " + (code.payload || "Wire expression"), "contracts");
+      }
+    }
+    function project(hit, layout, screen) {
+      if (hit?.kind !== "messageRoute" || !layout) hit = null;
+      const key = hit && [hit.id, hit.transport, hit.contracts].join("|");
+      if (key !== previous) {
+        previous = key;
+        layer.replaceChildren();
+        parts.length = 0;
+        if (hit) build(hit);
+      }
+      if (!hit) return;
+      const position = (id) => id ? layout.modulePositions[id]?.position : hit.item.bus.position;
+      for (const { from, to, line, label, kind } of parts) {
+        const a = position(from), b = position(to);
+        const start = a && screen(a), end = b && screen(b);
+        label.hidden = line.hidden = !(start && end);
+        if (label.hidden) continue;
+        const dx = end.x - start.x, dy = end.y - start.y;
+        const offset = kind === "contracts" ? 16 : -16;
+        line.style.width = Math.hypot(dx, dy) + "px";
+        line.style.transform = "translate(" + start.x + "px," + start.y + "px) rotate(" + Math.atan2(dy, dx) + "rad)";
+        label.style.transform = "translate(" + (start.x + dx / 2) + "px," + (start.y + dy / 2 + offset) + "px) translate(-50%,-50%)";
+      }
+    }
+    return { project, remove: () => layer.remove() };
+  }
+  function organLabelLayer(host, callbacks) {
+    const layer = document.createElement("div");
+    layer.className = "organism-labels-layer";
+    layer.setAttribute("aria-hidden", "true");
+    layer.addEventListener("click", function(ev) {
+      const id = ev.target instanceof HTMLElement && ev.target.dataset.organId;
+      if (id && callbacks.onSelect) callbacks.onSelect({ kind: "organ", id });
+    });
+    host.appendChild(layer);
+    return layer;
+  }
   function createCanvasFallback(host, callbacks) {
     const canvas = document.createElement("canvas");
     canvas.className = "organism-fallback-canvas";
     canvas.setAttribute("aria-label", "Code Organism biological projection");
     host.appendChild(canvas);
+    const labelLayer = organLabelLayer(host, callbacks);
+    const routeLayer = messageRouteLayer(host, callbacks);
+    const systems = systemLayer(host, callbacks);
+    let regionsVisible = true, shellMode = "shell";
     let model = null;
     let layout = null;
     let idx = null;
@@ -17216,6 +20608,8 @@ window.MVPanels = {
       ctx.fillStyle = dark ? "#07111a" : "#eef5f7";
       ctx.fillRect(0, 0, w, h);
       hitTargets = [];
+      labelLayer.replaceChildren();
+      if (!model) routeLayer.project(null, null, null);
       if (!model || !(model.modules || []).length) {
         ctx.fillStyle = dark ? "rgba(180,220,230,0.65)" : "rgba(20,55,68,0.65)";
         ctx.font = "13px -apple-system, sans-serif";
@@ -17234,6 +20628,8 @@ window.MVPanels = {
           y: h / 2 + panY - (p.y - bodyBounds.center.y) * scale
         };
       };
+      routeLayer.project(selection, layout, proj);
+      systems.project(layout, proj);
       const layerOnly = M.evaluateLayerVisibility(model, activeLayer);
       const baseVis = focusSet ? M.evaluateFocusVisibility(model, layerOnly, focusSet) : layerOnly;
       const isoVis = M.evaluateNeighborIsolation(model, neighborFocus);
@@ -17340,6 +20736,7 @@ window.MVPanels = {
         }
         ctx.restore();
       });
+      const shells = regionsVisible && shellMode === "shell" && (focusSet || !playback && !comparison) ? (anatomy && anatomy.regions || []).filter((region) => region.kind === "organ" && region.moduleIds.some((id) => !baseVis.layerFiltered || baseVis.moduleActive[id])) : [];
       (model.modules || []).forEach(function(mod) {
         if (baseVis.layerFiltered && !baseVis.moduleActive[mod.id]) return;
         const tf = M.resolveNodeTransform(mod, "module", model, layout, idx);
@@ -17363,12 +20760,38 @@ window.MVPanels = {
         ctx.lineWidth = isSel ? 2.5 : 1.2;
         ctx.stroke();
         hitTargets.push({ x: pt.x, y: pt.y, r, hit: { kind: "module", id: mod.id, item: mod } });
-        if (labelsVisible && emph > 0.25) {
+        if ((!shells.length || focusSet) && labelsVisible && emph > 0.25) {
           ctx.fillStyle = dark ? "#e4f7f5" : "#0f2d38";
           ctx.font = "11px -apple-system, sans-serif";
           ctx.textAlign = "center";
           ctx.fillText(mod.name, pt.x, pt.y + r + 13);
         }
+      });
+      shells.sort((a, b) => a.center.z - b.center.z).forEach((region) => {
+        const pt = proj(region.center);
+        const r = Math.max(13, (region.radius + 1.6) * scale);
+        const selected = selection && selection.kind === "organ" && selection.id === region.id;
+        ctx.globalAlpha = 1;
+        const fill = ctx.createRadialGradient(pt.x - r * 0.3, pt.y - r * 0.4, 0, pt.x, pt.y, r);
+        fill.addColorStop(0, selected ? "#ffe9a9" : "#8fe0df");
+        fill.addColorStop(1, selected ? "#ad630e" : "#18617a");
+        ctx.fillStyle = fill;
+        ctx.strokeStyle = dark ? "#a2ebef" : "#155065";
+        ctx.lineWidth = selected ? 3 : 1;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, r, 0, Math.PI * 2);
+        if (!focusSet) {
+          ctx.fill();
+          hitTargets.push({ x: pt.x, y: pt.y, r, hit: { kind: "organ", id: region.id } });
+        }
+        ctx.stroke();
+        if (!labelsVisible) return;
+        const chip = document.createElement("span");
+        chip.className = "organism-label is-region is-region-organ";
+        chip.dataset.organId = region.id;
+        chip.textContent = region.name + " \xB7 " + (focusSet ? region.moduleIds.filter((id) => baseVis.moduleActive[id]).length + "/" : "") + region.moduleIds.length + " \xB7 " + region.origin;
+        chip.style.transform = "translate(" + pt.x + "px," + (pt.y - r * 0.72) + "px) translate(-50%,-100%)";
+        labelLayer.append(chip);
       });
       if (playback || comparison) {
         const activePulses = comparison ? (comparison.runA.activePulses || []).concat(comparison.runB.activePulses || []) : playback ? playback.activePulses : [];
@@ -17479,10 +20902,10 @@ window.MVPanels = {
         const t = hitTargets[i];
         const dx = x - t.x;
         const dy = y - t.y;
-        if (dx * dx + dy * dy <= t.r * t.r && t.hit && t.hit.kind === "module") {
-          if (callbacks.onEnterInside) callbacks.onEnterInside(t.hit.id, t.hit.item);
-          return;
-        }
+        if (dx * dx + dy * dy > t.r * t.r || !t.hit) continue;
+        if (t.hit.kind === "organ" && callbacks.onDrillDeeper) callbacks.onDrillDeeper(t.hit);
+        else if (t.hit.kind === "module" && callbacks.onEnterInside) callbacks.onEnterInside(t.hit.id, t.hit.item);
+        return;
       }
     });
     const ro = typeof ResizeObserver === "function" ? new ResizeObserver(function() {
@@ -17494,6 +20917,10 @@ window.MVPanels = {
         model = nextModel;
         layout = nextLayout;
         idx = M.indexModel(model);
+        draw();
+      },
+      setSystems: function(bundles) {
+        systems.set(bundles);
         draw();
       },
       setSelection: function(sel) {
@@ -17525,11 +20952,14 @@ window.MVPanels = {
       },
       setActiveMarks: function() {
       },
-      setRegionsVisible: function() {
+      setRegionsVisible: function(vis) {
+        regionsVisible = !!vis;
+        draw();
       },
       focusMessageBus: function() {
       },
-      setShellMode: function() {
+      setShellMode: function(mode) {
+        shellMode = mode;
         draw();
       },
       setShowStaticImports: function() {
@@ -17578,7 +21008,14 @@ window.MVPanels = {
       },
       focusVessel: function() {
       },
-      setCamera: function() {
+      getCamera: () => ({ panX, panY, zoom }),
+      setCamera: function(cam) {
+        if (cam?.zoom > 0) {
+          panX = cam.panX;
+          panY = cam.panY;
+          zoom = cam.zoom;
+          draw();
+        }
       },
       fitCamera: function() {
         panX = 0;
@@ -17600,6 +21037,7 @@ window.MVPanels = {
       getStats: function() {
         return {
           webglAvailable: false,
+          camera: { panX, panY, zoom },
           drawCalls: 0,
           fps: 60,
           visibleModules: model ? (model.modules || []).length : 0,
@@ -17610,6 +21048,9 @@ window.MVPanels = {
       dispose: function() {
         disposed = true;
         if (ro) ro.disconnect();
+        routeLayer.remove();
+        systems.remove();
+        labelLayer.remove();
         if (canvas.parentElement) canvas.parentElement.removeChild(canvas);
       }
     };
@@ -17628,10 +21069,9 @@ window.MVPanels = {
     renderer.domElement.className = "organism-webgl-canvas";
     renderer.domElement.setAttribute("aria-label", "Interactive 3D Code Organism view");
     host.appendChild(renderer.domElement);
-    const labelLayer = document.createElement("div");
-    labelLayer.className = "organism-labels-layer";
-    labelLayer.setAttribute("aria-hidden", "true");
-    host.appendChild(labelLayer);
+    const labelLayer = organLabelLayer(host, callbacks);
+    const routeLayer = messageRouteLayer(host, callbacks);
+    const systems = systemLayer(host, callbacks);
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(45, 1, 0.2, 2600);
     camera.position.set(16, 18, 56);
@@ -17997,6 +21437,7 @@ window.MVPanels = {
         entry.mat.uniforms.uDark.value = dark ? 1 : 0;
       });
       applyDiffTintToOrgans();
+      syncRegionHullVisibility();
       refreshVesselTheme();
       refreshExternalTheme();
       refreshSecurityTheme();
@@ -18632,16 +22073,15 @@ window.MVPanels = {
       });
     }
     function buildRegionHulls(dark) {
-      clearGroup(regionGroup, false);
-      regionHulls.length = 0;
       const regions = model && model.anatomy && model.anatomy.regions || [];
       regions.forEach(function(region) {
-        if (region.isRing || region.kind === "linked" || (region.moduleIds || []).length < 2) return;
+        const organ = region.kind === "organ";
+        if (region.isRing || region.kind === "linked" || !organ && (region.moduleIds || []).length < 2) return;
         const radius = Number(region.radius) || 0;
         if (radius <= 0) return;
         const mesh = new THREE.Mesh(
           new THREE.SphereGeometry(1, 28, 18),
-          new THREE.MeshBasicMaterial({
+          organ ? new THREE.MeshPhongMaterial({ shininess: 38 }) : new THREE.MeshBasicMaterial({
             color: dark ? region.colorDark : region.colorLight,
             transparent: true,
             opacity: region.kind === "system" ? 0.07 : 0.045,
@@ -18653,9 +22093,17 @@ window.MVPanels = {
         mesh.position.set(c.x, c.y, c.z);
         mesh.scale.setScalar(radius + 1.6);
         mesh.renderOrder = 0;
+        mesh.userData.regionId = region.id;
         regionGroup.add(mesh);
         regionHulls.push({ region, mesh });
       });
+      regionGroup.updateWorldMatrix(true, true);
+    }
+    function showOrganShells() {
+      return regionsVisible && shellMode === "shell" && !focusSet && !revisionDiff && !playbackState && !comparisonState;
+    }
+    function showFocusedOutlines() {
+      return regionsVisible && shellMode === "shell" && !!focusSet;
     }
     function syncRegionHullVisibility() {
       regionHulls.forEach(function(hull) {
@@ -18665,20 +22113,36 @@ window.MVPanels = {
           const entry = organMeshes.get(ids[i]);
           if (entry && entry.mesh.visible) visibleMembers += 1;
         }
-        hull.mesh.visible = regionsVisible && visibleMembers >= 2;
+        if (hull.region.kind !== "organ") {
+          hull.mesh.visible = regionsVisible && visibleMembers >= 2;
+          return;
+        }
+        const outline = showFocusedOutlines();
+        hull.mesh.visible = (showOrganShells() || outline) && visibleMembers > 0;
+        const material = hull.mesh.material;
+        if (material.wireframe !== outline) {
+          material.wireframe = material.transparent = outline;
+          material.opacity = outline ? 0.16 : 1;
+          material.depthWrite = !outline;
+          material.needsUpdate = true;
+        }
+        const selected = selection && selection.kind === "organ" && selection.id === hull.region.id;
+        hull.mesh.material.color.set(selected ? "#ffaf42" : isDarkTheme() ? "#3cabb5" : "#287c93");
+        hull.mesh.material.emissive.set(selected ? "#713b0c" : "#0c3544");
       });
     }
     function syncMessageBusVisibility() {
       if (!busObjects.size) return;
       const layerFiltered = Boolean(baseLayerVisibility && baseLayerVisibility.layerFiltered);
       const transportOn = !baseLayerVisibility || !baseLayerVisibility.enabledLayers || baseLayerVisibility.enabledLayers.indexOf("transport") >= 0;
-      const selBusId = selection && selection.kind === "messageBus" ? selection.id : selection && selection.kind === "messageSubject" && selection.item ? selection.item.busId : null;
+      const selBusId = selection?.kind === "messageRoute" ? selection.item.bus.id : selection && selection.kind === "messageBus" ? selection.id : selection && selection.kind === "messageSubject" && selection.item ? selection.item.busId : null;
       let subjectModules = null;
-      if (selection && selection.kind === "messageSubject" && selection.item && selection.item.subject) {
-        subjectModules = /* @__PURE__ */ new Set();
-        (selection.item.subject.publishers || []).concat(selection.item.subject.subscribers || []).forEach(function(ep) {
-          subjectModules.add(ep.moduleId);
-        });
+      if (selection?.kind === "messageSubject" && selection.item) {
+        const subject = selection.item;
+        subjectModules = new Set([...subject.publishers || [], ...subject.subscribers || []].map((ep) => ep.moduleId));
+      } else if (selection?.kind === "messageRoute") {
+        const route = selection.item;
+        subjectModules = /* @__PURE__ */ new Set([route.sender.moduleId, ...route.receivers.map((r) => r.site.moduleId)]);
       }
       busObjects.forEach(function(entry, busId) {
         const isSel = selBusId === busId;
@@ -18727,6 +22191,8 @@ window.MVPanels = {
       refreshInstancedBounds(fnInstanced);
       refreshInstancedBounds(portInstanced);
       lastLodSignature = "";
+      clearGroup(regionGroup, false);
+      regionHulls.length = 0;
       if (!model) return;
       const dark = isDarkTheme();
       const anatomy = model.anatomy || null;
@@ -19955,7 +23421,9 @@ window.MVPanels = {
             pt.position.z
           );
           marker.scale.setScalar(isSend ? 0.72 : 0.62);
+          marker.userData = { hitKind: "span", id: ev.id, side: lane, item: ev };
           overlayGroup.add(marker);
+          overlayPickables.push(marker);
         });
       }
       function addErrorSpores(errors, lane) {
@@ -20221,6 +23689,13 @@ window.MVPanels = {
       }
     }
     function updateProjectedLabels() {
+      const screenPoint = (pos) => {
+        tmpVec.set(pos.x, pos.y, pos.z).project(camera);
+        if (tmpVec.z < -1 || tmpVec.z > 1) return null;
+        return { x: (tmpVec.x + 1) * host.clientWidth / 2, y: (1 - tmpVec.y) * host.clientHeight / 2 };
+      };
+      routeLayer.project(selection, layout, screenPoint);
+      systems.project(layout, screenPoint);
       const hasSecurityBadges = Boolean(securityGroup.visible && securityGateObjects.size);
       const hasDiffBadges = Boolean(revisionDiff);
       if (!labelsVisible && !activeChannelFloatingLabels.length && !hasSecurityBadges && !hasDiffBadges || !model || !(model.modules || []).length) {
@@ -20261,6 +23736,8 @@ window.MVPanels = {
         }
         chip.className = "organism-label" + (extraClass ? " " + extraClass : "");
         chip.textContent = text;
+        if (opts && opts.organId) chip.dataset.organId = opts.organId;
+        else delete chip.dataset.organId;
         if (sub) chip.dataset.sub = sub;
         else delete chip.dataset.sub;
         chip.style.borderColor = borderColor || "";
@@ -20409,7 +23886,7 @@ window.MVPanels = {
         const organNameOf = /* @__PURE__ */ new Map();
         const regions = model.anatomy && model.anatomy.regions || [];
         regions.forEach(function(region) {
-          if (region.kind !== "organ" || (region.moduleIds || []).length < 2) return;
+          if (region.kind !== "organ") return;
           region.moduleIds.forEach(function(id) {
             organNameOf.set(id, region.name);
           });
@@ -20417,7 +23894,7 @@ window.MVPanels = {
         const candidates = [];
         (model.modules || []).forEach(function(mod) {
           const entry = organMeshes.get(mod.id);
-          if (!entry || !entry.mesh.visible) return;
+          if (!entry || !entry.mesh.visible || showOrganShells() && organNameOf.has(mod.id)) return;
           const mDiff = revisionDiff ? revisionDiffIdx.byModuleId.get(mod.id) : null;
           if (revisionDiff && mDiff && mDiff.status === "unchanged" && selModId !== mod.id) return;
           const emph = layerVisibility.moduleEmphasis[mod.id] !== void 0 ? layerVisibility.moduleEmphasis[mod.id] : 1;
@@ -20438,24 +23915,26 @@ window.MVPanels = {
           return b.rank - a.rank;
         });
         const fewVisible = candidates.length <= 40;
-        if (!isInsideModeActive()) {
+        if (regionsVisible && !isInsideModeActive()) {
           regions.forEach(function(region) {
             const members = (region.moduleIds || []).filter(function(id) {
               const e = organMeshes.get(id);
               return Boolean(e && e.mesh.visible);
             });
-            if (members.length < 2 && region.kind === "organ") return;
+            const organ = region.kind === "organ";
+            if (organ && !showOrganShells() && !showFocusedOutlines()) return;
             if (!members.length) return;
             const c = region.center || { x: 0, y: 0, z: 0 };
             const r = Number(region.radius) || 0;
             const px = r * pxPerUnitAt(c);
-            if (px < 22 || px > Math.min(w, h) * 0.75) return;
+            const selected = selection && selection.kind === "organ" && selection.id === region.id;
+            if (!organ && (px < 22 || px > Math.min(w, h) * 0.75)) return;
             placeLabel(
-              region.name + " \xB7 " + members.length,
-              { x: c.x, y: c.y + r * (region.isRing ? 1.6 : 1.02), z: c.z },
-              "is-region is-region-" + region.kind,
+              region.name + " \xB7 " + members.length + (organ && focusSet ? "/" + region.moduleIds.length : "") + (organ ? " \xB7 " + region.origin : ""),
+              { x: c.x, y: c.y + r * (organ ? 0.72 : region.isRing ? 1.6 : 1.02), z: c.z },
+              "is-region is-region-" + region.kind + (selected ? " is-selected" : ""),
               dark ? region.colorDark : region.colorLight,
-              { declutter: true, tall: true }
+              { declutter: !selected, tall: true, organId: organ ? region.id : void 0 }
             );
           });
         }
@@ -20593,6 +24072,11 @@ window.MVPanels = {
       raycaster.setFromCamera(pointerNdc, camera);
       const activeInside = isInsideModeActive();
       raycaster.params.Line.threshold = activeInside ? 0.65 : 0.45;
+      if (showOrganShells() && regionGroup.visible) {
+        const surfaces = regionHulls.filter((h) => h.region.kind === "organ" && h.mesh.visible).map((h) => h.mesh);
+        const first = raycaster.intersectObjects(surfaces, false)[0];
+        if (first) return { kind: "organ", id: first.object.userData.regionId };
+      }
       if (overlayGroup.visible && overlayPickables.length) {
         const ovHits = raycaster.intersectObjects(overlayPickables, false);
         if (ovHits.length) {
@@ -20815,12 +24299,12 @@ window.MVPanels = {
     });
     controls.addEventListener("end", function() {
       if (suppressCameraNotify || !callbacks.onCameraChange) return;
-      callbacks.onCameraChange({
-        position: { x: round3(camera.position.x), y: round3(camera.position.y), z: round3(camera.position.z) },
-        target: { x: round3(controls.target.x), y: round3(controls.target.y), z: round3(controls.target.z) },
-        fov: round3(camera.fov)
-      });
+      callbacks.onCameraChange(getCamera());
     });
+    function getCamera() {
+      const point = (p) => ({ x: round3(p.x), y: round3(p.y), z: round3(p.z) });
+      return { position: point(camera.position), target: point(controls.target), fov: round3(camera.fov) };
+    }
     function round3(n) {
       return Math.round(n * 1e3) / 1e3;
     }
@@ -20893,7 +24377,7 @@ window.MVPanels = {
       const goalX = cx + dist * 0.14;
       const goalY = cy + dist * 0.16;
       const goalZ = cz + dist * 0.98;
-      if (animated) {
+      if (animated && !prefersReducedMotion()) {
         cameraEase.goalTarget.set(cx, cy, cz);
         cameraEase.goalPos.set(goalX, goalY, goalZ);
         cameraEase.active = true;
@@ -20903,8 +24387,10 @@ window.MVPanels = {
         controls.target.set(cx, cy, cz);
         camera.position.set(goalX, goalY, goalZ);
         controls.update();
+        camera.updateMatrixWorld();
         suppressCameraNotify = false;
         updateLOD(true);
+        updateProjectedLabels();
       }
     }
     function fitCamera() {
@@ -20947,15 +24433,17 @@ window.MVPanels = {
       }
       cancelCameraEase();
       suppressCameraNotify = true;
-      camera.position.set(Number(cam.position.x) || 0, Number(cam.position.y) || 20, Number(cam.position.z) || 52);
+      camera.position.set(Number(cam.position.x ?? 0), Number(cam.position.y ?? 20), Number(cam.position.z ?? 52));
       controls.target.set(Number(cam.target.x) || 0, Number(cam.target.y) || 0, Number(cam.target.z) || 0);
       if (cam.fov && Number(cam.fov) >= 20 && Number(cam.fov) <= 95) {
         camera.fov = Number(cam.fov);
         camera.updateProjectionMatrix();
       }
       controls.update();
+      camera.updateMatrixWorld();
       suppressCameraNotify = false;
       updateLOD(true);
+      updateProjectedLabels();
     }
     function easeFocusTo(pt, radius) {
       const offset = new THREE.Vector3().subVectors(camera.position, controls.target);
@@ -21078,7 +24566,7 @@ window.MVPanels = {
       lastFrameMs = nowMs;
       fpsSmooth = fpsSmooth * 0.9 + 1e3 / dtMs * 0.1;
       if (cameraEase.active) {
-        const k = Math.min(1, dtSec * 5.5);
+        const k = prefersReducedMotion() ? 1 : Math.min(1, dtSec * 5.5);
         controls.target.lerp(cameraEase.goalTarget, k);
         camera.position.lerp(cameraEase.goalPos, k);
         if (controls.target.distanceToSquared(cameraEase.goalTarget) < 0.04 && camera.position.distanceToSquared(cameraEase.goalPos) < 0.08) {
@@ -21128,14 +24616,20 @@ window.MVPanels = {
         rebuildOrganismMeshes();
         rebuildOverlay();
       },
+      setSystems: function(bundles) {
+        systems.set(bundles);
+        updateProjectedLabels();
+      },
       setSelection: function(sel) {
         selection = sel;
         applyLayerEmphasisToStaticMeshes();
         updateLOD(true);
+        updateProjectedLabels();
       },
       setPlaybackState: function(pb, cmp) {
         playbackState = pb;
         comparisonState = cmp;
+        syncRegionHullVisibility();
         rebuildOverlay();
         updateLOD(false);
       },
@@ -21182,6 +24676,7 @@ window.MVPanels = {
       setRegionsVisible: function(vis) {
         regionsVisible = Boolean(vis);
         syncRegionHullVisibility();
+        updateProjectedLabels();
       },
       /** @param {Set<string>} marks */
       setActiveMarks: function(marks) {
@@ -21265,6 +24760,7 @@ window.MVPanels = {
       },
       focusFile,
       focusVessel,
+      getCamera,
       setCamera,
       fitCamera,
       setTheme: applyTheme2,
@@ -21274,6 +24770,7 @@ window.MVPanels = {
       getStats: function() {
         return {
           webglAvailable: true,
+          camera: getCamera(),
           drawCalls: renderer.info && renderer.info.render ? renderer.info.render.calls : 0,
           fps: Math.round(fpsSmooth),
           visibleModules: Array.from(organMeshes.values()).filter(function(entry) {
@@ -21293,6 +24790,7 @@ window.MVPanels = {
         controls.dispose();
         clearGroup(bodyGroup, false);
         clearGroup(organGroup, false);
+        clearGroup(regionGroup, false);
         clearGroup(securityGroup, false);
         clearGroup(diffGhostGroup, false);
         clearGroup(insideShellGroup, false);
@@ -21336,6 +24834,8 @@ window.MVPanels = {
         glowTexture.dispose();
         renderer.dispose();
         if (renderer.domElement.parentElement) renderer.domElement.parentElement.removeChild(renderer.domElement);
+        routeLayer.remove();
+        systems.remove();
         if (labelLayer.parentElement) labelLayer.parentElement.removeChild(labelLayer);
       }
     };
@@ -21605,6 +25105,7 @@ window.MVPanels = {
   precisionStrip.setAttribute("aria-label", "Language analysis precision");
   const statusPill = mkEl("div", "organism-status");
   statusPill.setAttribute("role", "status");
+  statusPill.setAttribute("role", "status");
   statusPill.setAttribute("aria-live", "polite");
   metaBar.append(folderBanner, precisionStrip, statusPill);
   const focusBar = mkEl("div", "organism-focusbar");
@@ -21628,13 +25129,17 @@ window.MVPanels = {
     opt.title = mode.title;
     arrangeSelect.append(opt);
   });
-  const regionsBtn = mkButton("Group outlines", function() {
+  const regionsBtn = mkButton("Groups", function() {
     regionsVisible = !regionsVisible;
     if (sceneApi) sceneApi.setRegionsVisible(regionsVisible);
     syncFocusBar();
-  }, "arch-btn on", "Show or hide the outline and name of each group of modules (organs, systems or clusters)");
+  }, "arch-btn on", "Toggle organ shells and group names. Turn off to pick the modules underneath.");
   regionsBtn.dataset.organismControl = "region-outlines";
-  arrangeGroup.append(arrangeSelect, regionsBtn);
+  const systemsBtn = mkButton("Systems", () => {
+    if (visibleModel?.anatomy) inspectMember(null, "systemIndex", { id: "systems" });
+  }, "arch-btn", "Show the system index and overlays without rearranging the map");
+  systemsBtn.dataset.organismControl = "system-index";
+  arrangeGroup.append(arrangeSelect, regionsBtn, systemsBtn);
   const activeGroup = mkEl("div", "organism-focus-group");
   activeGroup.append(mkEl("span", "organism-focus-label", "Active"));
   const markActiveBtn = mkButton("\u2606 Mark", function() {
@@ -21705,6 +25210,8 @@ window.MVPanels = {
   focusBar.append(arrangeGroup, activeGroup, signalGroup);
   const workspace = mkEl("div", "organism-workspace");
   const stageWrap = mkEl("div", "organism-stage-wrap");
+  const callBoundary = mkEl("div", "organism-call-boundary");
+  callBoundary.hidden = true;
   const canvasHost = mkEl("div", "organism-canvas-host");
   const identityCard = mkEl("section", "organism-identity-card");
   identityCard.setAttribute("aria-label", "System profile");
@@ -21904,7 +25411,10 @@ window.MVPanels = {
   }, "organism-nav-btn", "Stop hiding the rest of the organism");
   focusBannerClearBtn.dataset.organismControl = "focus-clear";
   focusBanner.append(focusBannerText, focusBannerClearBtn);
-  stageWrap.append(canvasHost, identityCard, insideBanner, diffBanner, focusBanner, navHud, emptyOverlay, legendBar);
+  const cutaway = mkEl("section", "organism-cutaway");
+  cutaway.hidden = true;
+  cutaway.setAttribute("aria-label", "Organ cutaway");
+  stageWrap.append(canvasHost, identityCard, insideBanner, diffBanner, focusBanner, navHud, emptyOverlay, legendBar, cutaway, callBoundary);
   const resizer = mkEl("div", "mv-resizer organism-resizer");
   const inspector = mkEl("aside", "organism-inspector");
   inspector.setAttribute("aria-label", "System inspector");
@@ -21912,7 +25422,14 @@ window.MVPanels = {
   const inspectorTitleRow = mkEl("div", "organism-inspector-title-row");
   const inspectorTitle = mkEl("h4", "", "System Inspector");
   const inspectorHeadActions = mkEl("div", "organism-inspector-head-actions");
+  const outlineBtn = mkButton("Outline", openOutline, "arch-btn organism-btn-xs", "Browse organs, systems and routes (O)");
+  outlineBtn.dataset.organismControl = "outline";
+  outlineBtn.setAttribute("aria-keyshortcuts", "O");
   const inspectorBackBtn = mkButton("\u2190 Overview", function() {
+    missingSelection = null;
+    stepSelected = false;
+    navigation.length = 0;
+    dismissCutaway();
     selection = null;
     if (sceneApi) sceneApi.setSelection(null);
     syncInspectorHeader();
@@ -21923,7 +25440,7 @@ window.MVPanels = {
     setNeighborFocus(null);
   }, "arch-btn organism-btn-xs organism-iso-badge", "Show all nodes again");
   inspectorClearIsoBtn.hidden = true;
-  inspectorHeadActions.append(inspectorClearIsoBtn, inspectorBackBtn);
+  inspectorHeadActions.append(inspectorClearIsoBtn, outlineBtn, inspectorBackBtn);
   inspectorTitleRow.append(inspectorTitle, inspectorHeadActions);
   const searchBar = mkEl("div", "organism-search-bar");
   const searchInput = (
@@ -21940,21 +25457,27 @@ window.MVPanels = {
   searchClearBtn.hidden = true;
   searchBar.append(searchInput, searchClearBtn);
   const inspectorBody = mkEl("div", "organism-inspector-body");
-  inspectorHead.append(inspectorTitleRow, searchBar);
+  const navigationNote = mkEl("div", "organism-navigation-note");
+  navigationNote.setAttribute("role", "status");
+  navigationNote.hidden = true;
+  inspectorHead.append(inspectorTitleRow, searchBar, navigationNote);
   inspector.append(inspectorHead, inspectorBody);
   workspace.append(stageWrap, resizer, inspector);
+  const scenarioPane = mkEl("section", "organism-scenario");
+  scenarioPane.hidden = true;
+  scenarioPane.setAttribute("aria-label", "Causal scenario timeline");
   const timelineWrap = mkEl("section", "organism-timeline");
   timelineWrap.setAttribute("aria-label", "Execution playback and comparison timeline");
   timelineWrap.hidden = true;
   const tlControls = mkEl("div", "organism-tl-controls");
   const resetPlayBtn = mkButton("\u23EE", function() {
     pausePlayback();
-    seekTo(0);
+    seekRecording(0);
   }, "arch-btn organism-icon-btn", "Reset playback to t = 0 ms");
   resetPlayBtn.setAttribute("aria-label", "Reset playback to start");
   const prevEventBtn = mkButton("\u23EA", function() {
     pausePlayback();
-    seekTo(M.prevEventTime(currentEventTimestamps(), playbackMs));
+    seekRecording(M.prevEventTime(currentEventTimestamps(), playbackMs));
   }, "arch-btn organism-icon-btn", "Step to previous recorded event");
   prevEventBtn.setAttribute("aria-label", "Step to previous event");
   const playPauseBtn = mkButton("Play", function() {
@@ -21963,7 +25486,7 @@ window.MVPanels = {
   }, "arch-btn organism-play-btn", "Play or pause execution replay");
   const nextEventBtn = mkButton("\u23ED", function() {
     pausePlayback();
-    seekTo(M.nextEventTime(currentEventTimestamps(), playbackMs));
+    seekRecording(M.nextEventTime(currentEventTimestamps(), playbackMs));
   }, "arch-btn organism-icon-btn", "Step to next recorded event");
   nextEventBtn.setAttribute("aria-label", "Step to next event");
   const speedSelect = (
@@ -22013,7 +25536,7 @@ window.MVPanels = {
   const tlTracks = mkEl("div", "organism-tl-tracks");
   tlTracksWrap.append(tlTracks, tlPlayhead);
   timelineWrap.append(tlControls, tlTracksWrap);
-  root.append(topBar, secondaryBar, metaBar, focusBar, workspace, timelineWrap);
+  root.append(topBar, secondaryBar, metaBar, focusBar, workspace, scenarioPane, timelineWrap);
   let payload = {};
   const pendingStates = /* @__PURE__ */ new Map();
   const autoBuildRequestedRoots = /* @__PURE__ */ new Set();
@@ -22025,6 +25548,10 @@ window.MVPanels = {
   let identityCollapsed = false;
   let inspectorMode = "inspect";
   let selection = null;
+  let missingSelection = null;
+  let focusReturn = null;
+  const navigation = [];
+  let revealed = /* @__PURE__ */ new Map();
   let includeTestsAndDocs = false;
   const ALL_FILTER_LAYER_IDS = M.FILTERABLE_LAYER_IDS && M.FILTERABLE_LAYER_IDS.slice() || ["interface", "core", "transport", "data", "runtime", "foundation", "types", "external", "security"];
   let activeLayers = new Set(ALL_FILTER_LAYER_IDS);
@@ -22078,6 +25605,14 @@ window.MVPanels = {
   let visibleIdx = null;
   let isFolderFiltered = false;
   let activeFolderScope = null;
+  let scenario = null;
+  let scenarioRequest = null;
+  let scenarioModel = null;
+  let scenarioRecord = null;
+  let scenarioStep = null, scenarioPlay = null, scenarioTimer = 0;
+  let stepSelected = false;
+  let pendingStep = null;
+  const collapsedCalls = /* @__PURE__ */ new Set();
   let playbackMs = 0;
   let playbackDurationMs = 0;
   let playbackSpeed = 1;
@@ -22117,8 +25652,33 @@ window.MVPanels = {
     if (sceneApi) sceneApi.resize();
   }
   setInspectorCollapsed(inspectorCollapsed);
+  const alternatePlacements = /* @__PURE__ */ new WeakMap();
+  function stateForSide(side) {
+    const st = payload?.organismState;
+    const placement = side === "B" && st?.comparison?.placementB;
+    if (!placement) return st || null;
+    if (!alternatePlacements.has(st)) {
+      const anatomy = st.model.anatomy;
+      const organs = { ...anatomy.organs };
+      for (const group of placement.groups) for (const id of group.moduleIds) {
+        organs[id] = { ...organs[id], groupId: group.id };
+      }
+      const model = {
+        ...st.model,
+        boundaries: placement.boundaries,
+        anatomy: { ...anatomy, organs, organGroups: placement.groups }
+      };
+      alternatePlacements.set(st, { ...st, model, layout: placement.layout });
+    }
+    return alternatePlacements.get(st);
+  }
+  function comparisonSide() {
+    const cmp = payload?.organismState?.comparison;
+    if (!cmp) return "single";
+    return selection?.side || (scenarioRecord?.recordingId === cmp.recordingB.recordingId ? "B" : "A");
+  }
   function currentState() {
-    return payload && payload.organismState || null;
+    return stateForSide(comparisonSide());
   }
   function isCurrentlyLive(st) {
     if (!st) return true;
@@ -22188,14 +25748,7 @@ window.MVPanels = {
       }
       syncShellModeUI();
     }
-    const solo = soloLayerId();
-    if (solo === "security") {
-      if (selection && selection.kind !== "securityBoundary" && selection.kind !== "securityControl") {
-        selection = null;
-        if (sceneApi) sceneApi.setSelection(null);
-      }
-      if (inspectorCollapsed) setInspectorCollapsed(false);
-    }
+    if (soloLayerId() === "security" && inspectorCollapsed) setInspectorCollapsed(false);
     if (sceneApi) {
       sceneApi.setAtlasLayer(currentLayerFilterArg(), { autoZoom: !opts || opts.autoZoom !== false });
     }
@@ -22383,6 +25936,7 @@ window.MVPanels = {
     }
   }
   function enterDrillLevel(level, ids, opts) {
+    dismissCutaway();
     if (!visibleModel || !visibleIdx || level === "system") {
       setShellMode("shell", { fitAfterExit: true });
       return;
@@ -22455,6 +26009,11 @@ window.MVPanels = {
   }
   function drillIntoHit(hit) {
     if (!hit || !visibleIdx) return;
+    if (hit.kind === "organ") {
+      const group = findOrgan(hit.id);
+      if (group) openCutaway(group);
+      return;
+    }
     if (hit.kind === "removedModule" || hit.kind === "removedFile" || hit.kind === "removedFunction") {
       selectAndInspect(hit, { focusCamera: false });
       return;
@@ -22476,6 +26035,11 @@ window.MVPanels = {
     }
   }
   function setShellMode(nextMode, opts) {
+    if (nextMode === "inside" && selection && selection.kind === "organ") {
+      openCutaway(selection.item);
+      return;
+    }
+    dismissCutaway();
     const prevMode = shellMode;
     if (nextMode === "inside") {
       if (opts && opts.functionId) {
@@ -22530,14 +26094,18 @@ window.MVPanels = {
     renderInspector();
   }
   function selectAndInspect(hit, opts) {
+    missingSelection = null;
+    stepSelected = Boolean(opts?.fromScenario);
+    revealed = /* @__PURE__ */ new Map();
     selection = hit;
+    if (!opts?.fromScenario) syncScenarioFromMap(hit);
     moduleFileFilter = "";
     searchListOpen = false;
     if (inspectorMode === "mappings") inspectorMode = "inspect";
     if (inspectorCollapsed) setInspectorCollapsed(false);
-    if (hit && hit.kind === "module" && hit.id) {
+    if (!cutawayId && hit && hit.kind === "module" && hit.id) {
       ensureModuleLayerVisible(hit.id);
-    } else if (hit && (hit.kind === "file" || hit.kind === "function") && hit.item && hit.item.moduleId) {
+    } else if (!cutawayId && hit && (hit.kind === "file" || hit.kind === "function") && hit.item && hit.item.moduleId) {
       ensureModuleLayerVisible(hit.item.moduleId);
     } else if (hit && hit.kind === "externalExchange" && !isAllLayersEnabled() && !activeLayers.has("external")) {
       activeLayers.add("external");
@@ -22581,7 +26149,7 @@ window.MVPanels = {
       if (switchedInsideTarget && typeof sceneApi.setShellMode === "function") {
         sceneApi.setShellMode("inside", insideModuleId, showSoloShell, currentDrillTarget());
       }
-      if (!opts || opts.focusCamera !== false) {
+      if (!cutawayId && (!opts || opts.focusCamera !== false)) {
         if (shellMode === "inside" && switchedInsideTarget && typeof sceneApi.focusDrillTarget === "function") {
           sceneApi.focusDrillTarget();
         } else if (hit.kind === "shellInterface" && sceneApi.focusShellInterface) sceneApi.focusShellInterface(hit.id);
@@ -22668,8 +26236,38 @@ window.MVPanels = {
   function mountScene() {
     if (sceneApi) return;
     sceneApi = S.createScene(canvasHost, {
+      onSystemMarker: function(bundle) {
+        if (bundle.entries.length === 1) showSite(bundle.entries[0]);
+        else inspectMember(null, "systemBundle", bundle);
+      },
+      onMessageMarker: function(marker) {
+        if (selection?.kind !== "messageRoute") return;
+        if (typeof marker === "string") {
+          const site = selection.item.sender;
+          openSource(site.filePath, site.line, void 0, currentSnapshotId());
+        } else {
+          const row = inspectorBody.querySelector('[data-receiver="' + marker + '"]');
+          if (row instanceof HTMLDetailsElement) {
+            row.open = true;
+            row.scrollIntoView({ block: "nearest" });
+            row.querySelector("button")?.focus({ preventScroll: true });
+          }
+        }
+      },
       onSelect: function(hit) {
+        if (hit?.kind === "span" && hit.item?.kind?.startsWith("message") && hit.item.offsetMs != null) {
+          chooseRecordedOccurrence(hit.id, hit.side);
+          return;
+        }
+        if (hit && hit.kind === "organ") {
+          selectOrgan(hit.id);
+          return;
+        }
+        missingSelection = null;
+        stepSelected = false;
+        navigation.length = 0;
         selection = hit;
+        syncScenarioFromMap(hit);
         if (hit) searchListOpen = false;
         if (inspectorMode === "mappings" && hit) inspectorMode = "inspect";
         if (hit && inspectorCollapsed) setInspectorCollapsed(false);
@@ -22699,7 +26297,7 @@ window.MVPanels = {
       },
       onCameraChange: function(cam) {
         const snapId = currentSnapshotId();
-        if (!snapId || !cam) return;
+        if (!snapId || !cam || focusReturn) return;
         if (cameraDebounceTimer) window.clearTimeout(cameraDebounceTimer);
         cameraDebounceTimer = window.setTimeout(function() {
           cameraDebounceTimer = 0;
@@ -22735,16 +26333,28 @@ window.MVPanels = {
     const st = currentState();
     const rawModel = st && st.model;
     const rawLayout = st && st.layout;
+    const changedSnapshot = visibleModel && rawModel && visibleModel.snapshotId !== rawModel.snapshotId;
+    if (changedSnapshot) {
+      contentSearch = null;
+      if (searchQuery.trim().length >= 2) {
+        contentSearchPending = searchQuery.trim();
+        A.post("organismSearchContent", { query: contentSearchPending });
+      }
+    }
     const folderScope = st && st.folderScope || null;
     const filtered = M.filterModelByFolder(rawModel, rawLayout, folderScope);
     const arrangeKey = rawModel ? [
-      rawModel.snapshotId || "",
-      rawModel.createdAt || "",
-      (rawModel.modules || []).length,
-      (rawModel.files || []).length,
-      (rawModel.moduleVessels || []).length,
-      rawLayout ? rawLayout.updatedAt || "" : "",
-      filtered.folderPath || "",
+      rawModel.snapshotId,
+      rawModel.sourceKind,
+      rawModel.boundaries?.token,
+      rawModel.createdAt,
+      rawModel.modules?.length,
+      rawModel.files?.length,
+      rawModel.functions?.length,
+      rawModel.moduleVessels?.length,
+      rawModel.anatomy?.sites?.ports?.length,
+      rawLayout?.updatedAt,
+      filtered.folderPath,
       arrangeMode
     ].join("|") : "";
     if (!arrangeCache || arrangeCacheKey !== arrangeKey) {
@@ -22788,11 +26398,7 @@ window.MVPanels = {
     if (!sceneApi) return;
     const anatomy = visibleModel && visibleModel.anatomy;
     const modelKey = visibleModel ? [
-      visibleModel.snapshotId || "",
-      visibleModel.createdAt || "",
-      visibleModel.sourceKind || "",
-      activeFolderScope || "",
-      arrangeMode,
+      arrangeKey,
       (visibleModel.modules || []).length,
       (visibleModel.files || []).length,
       (visibleModel.functions || []).length,
@@ -22802,6 +26408,33 @@ window.MVPanels = {
     ].join("|") : "empty";
     if (modelKey !== renderedModelKey) {
       renderedModelKey = modelKey;
+      navigation.length = 0;
+      revealed.clear();
+      const previousCut = cutawayId || missingSelection?.cut;
+      dismissCutaway();
+      if (!["span", "error", "scenarioStep"].includes(selection?.kind)) {
+        const address = missingSelection?.address || M.selectionAddress(selection);
+        if (address) {
+          const name = missingSelection?.name || selectionName();
+          selection = M.resolveSelection(
+            visibleModel,
+            visibleIdx,
+            address,
+            address.kind === "systemBundle" && visibleModel ? systemVisibility() : null
+          );
+          missingSelection = selection ? null : { address, name, cut: previousCut };
+        }
+      }
+      const group = previousCut && findOrgan(previousCut);
+      if (selection && group) openCutaway(group, true);
+      if (insideFunctionId && !visibleIdx.functionsById.has(insideFunctionId)) {
+        insideFunctionId = null;
+        drillLevel = "file";
+      }
+      if (insideFileId && !visibleIdx.filesById.has(insideFileId)) {
+        insideFileId = insideFunctionId = null;
+        drillLevel = "module";
+      }
       if (shellMode === "inside" && (!insideModuleId || !visibleIdx || !visibleIdx.modulesById.has(insideModuleId))) {
         shellMode = "shell";
         drillLevel = "system";
@@ -22872,7 +26505,7 @@ window.MVPanels = {
       idSummary.hidden = !idSummary.textContent;
     } else {
       idArchetype.textContent = "Code Organism";
-      idComplexity.textContent = (visibleModel.modules || []).length + " organs \xB7 " + (visibleModel.files || []).length + " files";
+      idComplexity.textContent = (visibleModel.modules || []).length + " modules \xB7 " + (visibleModel.files || []).length + " files";
       idComplexity.hidden = false;
       idComplexity.className = "organism-complexity-badge is-mid";
       idSummary.textContent = "Legacy snapshot loaded \u2014 refresh in Live Local Code mode for full anatomical profiling.";
@@ -23285,7 +26918,7 @@ window.MVPanels = {
     recSelect.disabled = busy || !recordings.length;
     deleteRecBtn.hidden = !activeRecId;
     deleteRecBtn.disabled = busy;
-    const eligible = M.eligibleComparisonPairs(recordings, snapId, activeRecId);
+    const otherRecordings = recordings.filter((r) => r.recordingId !== activeRecId);
     const cmpBId = st.comparison && st.comparison.recordingB ? st.comparison.recordingB.recordingId : "";
     cmpSelect.textContent = "";
     const cmpNone = (
@@ -23296,25 +26929,25 @@ window.MVPanels = {
     if (!activeRecId) {
       cmpNone.textContent = "Select a trace first";
       cmpSelect.title = "Choose an active recording first to compare two traces on this snapshot";
-    } else if (!eligible.length) {
-      cmpNone.textContent = "No matching trace on snapshot";
-      cmpSelect.title = "Two-trace comparison requires both recordings to reference the exact same source snapshot identity";
+    } else if (!otherRecordings.length) {
+      cmpNone.textContent = "No second recording";
+      cmpSelect.title = "Import another recording to compare";
     } else {
       cmpNone.textContent = "Single trace (no compare)";
       cmpSelect.title = "Compare with another recording on this exact source snapshot";
     }
     cmpSelect.append(cmpNone);
-    eligible.forEach(function(r) {
+    otherRecordings.forEach(function(r) {
       const opt = (
         /** @type {HTMLOptionElement} */
         document.createElement("option")
       );
       opt.value = r.recordingId;
-      opt.textContent = r.name + " (" + M.formatMs(r.durationMs) + ")";
+      opt.textContent = r.name + " (" + M.formatMs(r.durationMs) + ")" + (r.snapshotId !== st.activeRecording?.snapshotId ? " [different source snapshot]" : "");
       if (r.recordingId === cmpBId) opt.selected = true;
       cmpSelect.append(opt);
     });
-    cmpSelect.disabled = busy || !activeRecId || !eligible.length;
+    cmpSelect.disabled = busy || !activeRecId || !otherRecordings.length;
     syncSecondaryBarVisibility();
     if (isFolderFiltered && activeFolderScope) {
       folderBanner.hidden = false;
@@ -23336,6 +26969,7 @@ window.MVPanels = {
       badge.append(dot, document.createTextNode(rep.language + ": " + precLabel + " (" + rep.fileCount + "f" + (rep.functionCount ? "/" + rep.functionCount + "fn" : "") + ")"));
       precisionStrip.append(badge);
     });
+    statusPill.title = st.error || "";
     if (st.error) {
       statusPill.textContent = st.error;
       statusPill.className = "organism-status is-error";
@@ -23364,6 +26998,22 @@ window.MVPanels = {
       if (color) icon.style.color = color;
       item.append(icon, document.createTextNode(text));
       legendBar.append(item);
+    }
+    if (overlays.size && selection?.kind !== "messageRoute" && visibleModel) {
+      for (const view of participation().views) {
+        const active2 = view.layers.filter((layer) => overlays.has(layer));
+        if (!active2.length) continue;
+        const btn = mkButton(
+          active2.map((layer) => layerNames[layer]).join(" \xB7 "),
+          () => inspectMember(null, "systemView", view),
+          "arch-btn organism-btn-xs"
+        );
+        btn.dataset.mapSystem = view.id;
+        legendBar.append(btn);
+      }
+      addItem("", "\xB7\xB7\xB7", "Static support");
+      addItem("", "\u2192", "Possible route");
+      return;
     }
     const stLegend = currentState();
     if (stLegend && stLegend.revisionDiff) {
@@ -23403,6 +27053,609 @@ window.MVPanels = {
     legendBar.append(mkEl("span", "organism-legend-sep", "|"));
     addItem("is-port", "\u2198/\u2197", "External I/O");
   }
+  function exploreButton(start) {
+    const button = mkButton("Explore from source", () => {
+      const loc = start.source;
+      const fn = start.fnId ? visibleIdx.functionsById.get(start.fnId) : loc && start.precision !== "file" && visibleModel.functions.find((f) => f.filePath === loc.filePath && f.sourceLocation.line <= loc.line && (f.sourceLocation.endLine || f.sourceLocation.line) >= loc.line);
+      const tokens = fn && visibleModel.anatomy?.sites?.scenario?.bodies?.[fn.id];
+      const site = loc && tokens?.find((token) => token.source.line === loc.line);
+      openScenario(fn ? { ...start, fnId: fn.id, anchor: site && { expression: site.expression, kind: site.kind } } : start);
+    }, "arch-btn");
+    button.dataset.exploreSource = "";
+    return button;
+  }
+  function startAt(entry) {
+    return {
+      label: entry.label,
+      entryId: entry.id,
+      signature: M.entrySignature(entry),
+      source: entry.points[0]?.source
+    };
+  }
+  function openScenario(start, example = null) {
+    const st = currentState();
+    scenarioRequest = { start, example, snapshot: visibleModel?.snapshotId };
+    if (st?.activeRecording || st?.comparison) A.post("organismSelectRecording", {});
+    else {
+      syncScenario(true);
+      if (selection?.kind === "messageRoute") renderInspector();
+      else chooseScenarioRow(scenarioStep);
+    }
+  }
+  function resetScenario() {
+    pauseScenario();
+    scenario = null;
+    scenarioStep = pendingStep = null;
+    stepSelected = false;
+    scenarioModel = null;
+    scenarioRecord = null;
+    collapsedCalls.clear();
+    scenarioPane.replaceChildren();
+    scenarioPane.hidden = true;
+  }
+  function syncScenario(force = false) {
+    if (!visibleModel || !visibleIdx || currentState()?.loading || currentState()?.building) return;
+    const st = currentState();
+    const rec = st?.comparison ? comparisonSide() === "B" ? st.comparison.recordingB : st.comparison.recordingA : st?.activeRecording;
+    if (st?.comparison?.placementB && st.model.boundaries?.token !== visibleModel.boundaries?.token) {
+      syncSceneData();
+    }
+    if (!rec && !scenarioRequest) {
+      if (scenarioRecord && ["span", "error", "scenarioStep"].includes(selection?.kind)) {
+        selection = null;
+        sceneApi?.setSelection(null);
+      }
+      if (scenario) resetScenario();
+      return;
+    }
+    if (!force && scenarioModel === visibleModel && scenarioRecord === rec) return;
+    pauseScenario();
+    const before = scenario?.byId.get(scenarioStep) || pendingStep;
+    pendingStep = null;
+    const previousModel = scenarioModel;
+    const previousRecording = scenarioRecord?.recordingId;
+    scenarioModel = visibleModel;
+    scenarioRecord = rec;
+    collapsedCalls.clear();
+    if (rec) {
+      const side = st?.comparison ? rec === st.comparison.recordingA ? "A" : "B" : "single";
+      scenario = M.recordedScenario(st.model, rec, side);
+      const picked = ["span", "error", "scenarioStep"].includes(selection?.kind);
+      const sameRun = previousRecording === rec.recordingId;
+      const wanted = picked ? selection.id : sameRun && before?.id;
+      const available = (force || !previousRecording || sameRun) && scenario.byId.has(wanted);
+      scenarioStep = available ? wanted : scenario.initial;
+      if (picked) {
+        const row = available && scenario.byId.get(wanted);
+        missingSelection = row ? null : { name: "recorded step \xB7 " + wanted };
+        selection = row ? stepHit(row) : null;
+        sceneApi?.setSelection(selection);
+      }
+    } else {
+      const { start, example, snapshot } = scenarioRequest;
+      const isNewSnapshot = visibleModel.snapshotId !== snapshot || previousModel && previousModel !== visibleModel;
+      const seed = { ...start };
+      const index = participation();
+      if (start.entryId && !index.byId.has(start.entryId) && index.signatures.get(start.signature)?.length !== 1) {
+        seed.source = null;
+        seed.precision = "none";
+      } else if (start.fnId && isNewSnapshot && !start.entryId) {
+        const fn = visibleIdx.functionsById.get(start.fnId);
+        const tokens = visibleModel.anatomy?.sites?.scenario?.bodies?.[start.fnId];
+        const matches = start.anchor && tokens?.filter((token) => token.expression === start.anchor.expression && token.kind === start.anchor.kind);
+        seed.source = matches?.length === 1 ? matches[0].source : fn?.sourceLocation;
+      } else if (isNewSnapshot && !start.entryId && !start.topic && !start.fnId) {
+        const file = visibleModel.files.find((f) => f.filePath === start.source?.filePath);
+        seed.source = file?.sourceLocation;
+        seed.precision = file ? "file" : seed.moduleId ? "module" : "none";
+      }
+      const plan = M.simulationPlan(visibleModel, visibleIdx, index, seed);
+      const fixture = visibleModel.snapshotId === snapshot && (scenarioRequest.fixture || example && plan?.defaults);
+      const simulation = plan && fixture && plan.run(fixture);
+      scenario = simulation && !simulation.errors.size ? simulation : M.sourceScenario(visibleModel, visibleIdx, index, seed);
+      scenario.plan = plan;
+      const candidates = !force && !previousRecording && before && scenario.rows.filter((row) => row.kind === before.kind && row.label === before.label && row.fnId === before.fnId && row.moduleId === before.moduleId && row.source?.filePath === before.source?.filePath);
+      const exact = candidates && candidates.find((row) => row.id === before.id && row.source?.line === before.source?.line && row.entryId === before.entryId);
+      const matched = exact || candidates?.length === 1 && (before.fnId || before.source?.filePath || before.moduleId) && candidates[0];
+      scenarioStep = matched ? matched.id : scenario.initial;
+      if (candidates && !matched) {
+        const { id, kind, label, source, moduleId, fnId, entryId } = before;
+        pendingStep = {
+          id,
+          kind,
+          label,
+          moduleId,
+          fnId,
+          entryId,
+          source: source && { filePath: source.filePath, line: source.line }
+        };
+        if (stepSelected) missingSelection = { name: "scenario step \xB7 " + label };
+        scenarioStep = null;
+      }
+    }
+    renderScenario();
+  }
+  function pauseScenario() {
+    if (scenarioTimer) window.clearInterval(scenarioTimer);
+    scenarioTimer = 0;
+    if (scenarioPlay) scenarioPlay.textContent = "Play";
+  }
+  function scenarioRows() {
+    return scenario?.rows.filter((row) => !row.groups.some((id) => collapsedCalls.has(id))) || [];
+  }
+  function scenarioNeighbor(delta) {
+    const rows = scenarioRows(), index = rows.findIndex((row) => row.id === scenarioStep);
+    return rows[index + delta];
+  }
+  function editSimulation(plan) {
+    pauseScenario();
+    const active2 = scenario;
+    const saved = scenario.fixture || plan.defaults;
+    const choices = new Map(saved.choices);
+    const dialog = document.createElement("dialog");
+    dialog.className = "organism-simulation";
+    dialog.setAttribute("aria-label", "Simulate " + plan.fn.name);
+    const panel = mkEl("div", "organism-simulation-panel");
+    const outcomes = mkEl("div", "organism-simulation-choices");
+    const summary = mkEl("span", "arch-muted");
+    summary.setAttribute("role", "status");
+    function field(title, name, text, rows) {
+      const label = document.createElement("label");
+      const area = document.createElement("textarea");
+      area.dataset.simulationField = name;
+      area.spellcheck = false;
+      area.rows = rows;
+      area.maxLength = 16384;
+      area.value = text;
+      label.append(mkEl("strong", "", title), area);
+      return { label, area };
+    }
+    const types = plan.inputs.map((arg) => arg.name + " \xB7 " + arg.type).join(", ");
+    const input = field("Arguments" + (types ? " \xB7 " + types : ""), "input", saved.input, 2);
+    const memory = field("Initial memory \xB7 named maps", "memory", saved.memory, 1);
+    const opaque = document.createElement("input");
+    opaque.type = "checkbox";
+    opaque.checked = saved.opaque;
+    opaque.dataset.simulationField = "opaque";
+    const toggle = document.createElement("label");
+    toggle.className = "organism-simulation-toggle";
+    const untyped = plan.unresolved.map((arg) => arg.name).join(", ");
+    toggle.append(opaque, "Opaque input" + (untyped ? " for " + untyped : "") + " \xB7 do not propagate these fields");
+    const run = mkButton("Run simulation", () => {
+      const preview = refresh();
+      if (preview.errors.size || scenario !== active2) return;
+      dialog.close();
+      scenarioRequest.fixture = preview.fixture;
+      scenarioRequest.snapshot = visibleModel.snapshotId;
+      scenarioRequest.example = null;
+      scenario = preview;
+      scenario.plan = plan;
+      collapsedCalls.clear();
+      scenarioStep = preview.initial;
+      renderScenario();
+      chooseScenarioRow(scenarioStep);
+    }, "arch-btn organism-primary-btn");
+    run.dataset.simulationRun = "";
+    function refresh(editing = null) {
+      const fixture = { input: input.area.value, memory: memory.area.value, opaque: opaque.checked, choices };
+      const preview = plan.run(fixture);
+      input.area.setAttribute("aria-invalid", String(preview.errors.has("input")));
+      memory.area.setAttribute("aria-invalid", String(preview.errors.has("memory")));
+      const keep = editing ? preview.controls.findIndex((item) => item.id === editing.id) + 1 : 0;
+      while (outcomes.childElementCount > keep) outcomes.lastElementChild.remove();
+      if (keep) editing.area.setAttribute("aria-invalid", String(preview.errors.has(editing.id)));
+      for (const item of preview.controls.slice(keep)) {
+        const group = mkEl("div", "organism-simulation-choice");
+        const title = document.createElement("label");
+        const select = document.createElement("select");
+        select.dataset.simulationChoice = item.label;
+        for (const mode of item.options) select.add(new Option(mode, mode, false, item.mode === mode));
+        title.append(mkEl("strong", "", item.label), select);
+        group.append(title, mkEl("span", "arch-muted", M.siteKey(item.source)));
+        const response = field(item.hint || "Result \xB7 JSON", "response", item.raw, 1);
+        if (["Row", "HTTP 200", "HTTP 500", "Success", "Read value", "Delivery order", "Modeled result"].includes(item.mode)) {
+          group.append(response.label);
+          response.area.setAttribute("aria-invalid", String(preview.errors.has(item.id)));
+        }
+        const change = () => choices.set(item.id, { mode: select.value, raw: response.area.value });
+        select.addEventListener("change", () => {
+          change();
+          refresh();
+          const next = outcomes.querySelectorAll("select")[preview.controls.indexOf(item)];
+          next?.focus({ preventScroll: true });
+        });
+        response.area.addEventListener("input", () => {
+          change();
+          refresh({ id: item.id, area: response.area });
+        });
+        outcomes.append(group);
+      }
+      const last = preview.rows.at(-1);
+      summary.textContent = preview.errors.values().next().value || preview.rows.length + " steps \xB7 " + (last?.outcome || last?.label);
+      summary.classList.toggle("organism-simulation-warning", !!preview.errors.size);
+      run.disabled = !!preview.errors.size;
+      return preview;
+    }
+    for (const element of [input.area, memory.area, opaque]) element.addEventListener("input", () => refresh());
+    const actions = mkEl("div", "organism-action-row");
+    actions.append(mkButton("Cancel", () => dialog.close()), run);
+    panel.append(
+      mkEl("h3", "", "Simulate \xB7 " + plan.fn.name),
+      mkEl("p", "arch-muted", "All entries are assumptions. JSON values stay in this view. No external operations run."),
+      input.label
+    );
+    if (plan.opaqueOnly || untyped) panel.append(toggle);
+    if (plan.memory.length) panel.append(memory.label, mkEl("span", "arch-muted", plan.memory.join(", ")));
+    panel.append(mkEl("h4", "", "Boundary and branch assumptions"), outcomes);
+    const footer = mkEl("div", "organism-simulation-footer");
+    footer.append(summary, actions);
+    dialog.append(panel, footer);
+    dialog.addEventListener("close", () => dialog.remove(), { once: true });
+    scenarioPane.append(dialog);
+    refresh();
+    dialog.showModal();
+  }
+  function renderScenario() {
+    scenarioPane.replaceChildren();
+    scenarioPane.hidden = !scenario;
+    if (!scenario) return;
+    const header = mkEl("div", "organism-scenario-header");
+    const title = mkEl("div", "organism-scenario-title");
+    title.append(
+      mkEl("strong", "", scenario.mode + " \xB7 " + scenario.label),
+      mkEl("span", "arch-muted", scenario.revision)
+    );
+    const control = (name, id, action) => {
+      const button = mkButton(name, action, "arch-btn");
+      button.dataset.scenarioControl = id;
+      return button;
+    };
+    const prev = control("Previous", "previous", () => chooseScenarioRow(scenarioNeighbor(-1)?.id));
+    const next = control("Next", "next", () => chooseScenarioRow(scenarioNeighbor(1)?.id));
+    scenarioPlay = control(scenarioTimer ? "Pause" : "Play", "play", () => {
+      if (scenarioTimer) {
+        pauseScenario();
+        return;
+      }
+      pausePlayback();
+      if (!scenarioNeighbor(1)) chooseScenarioRow(scenarioRows()[0]?.id);
+      scenarioTimer = window.setInterval(() => {
+        const step = scenarioNeighbor(1);
+        if (!step) {
+          pauseScenario();
+          return;
+        }
+        chooseScenarioRow(step.id, true);
+      }, 700);
+      scenarioPlay.textContent = "Pause";
+    });
+    header.append(title, prev, scenarioPlay, next);
+    if (scenario.plan) header.append(control(
+      scenario.fixture ? "Edit simulation" : "Simulate",
+      "simulate",
+      () => editSimulation(scenario.plan)
+    ));
+    if (scenario.fixture) header.append(control("Explore from source", "explore", () => openScenario(scenarioRequest.start)));
+    if (!scenarioRecord) header.append(control("Close", "close", () => {
+      scenarioRequest = null;
+      resetScenario();
+      renderInspector();
+    }));
+    const hint = mkEl(
+      "div",
+      "organism-scenario-hint",
+      scenario.fixture ? "Simulation only \xB7 supplied assumptions and derived values. No external effects." : "Rows follow display order. Branches show possible or observed causal links."
+    );
+    const sheet = mkEl("div", "organism-scenario-lanes");
+    const columns = /* @__PURE__ */ new Map();
+    for (const row of scenarioRows()) {
+      if (!columns.has(row.lane)) {
+        const column = mkEl("div", "organism-scenario-lane");
+        column.dataset.scenarioLane = row.lane;
+        column.append(mkEl("strong", "", scenario.lanes.get(row.lane)));
+        columns.set(row.lane, column);
+        sheet.append(column);
+      }
+      const title2 = scenarioRecord ? [
+        recordedTime(row.offsetMs),
+        row.kind,
+        row.label,
+        row.span?.attemptNumber && "Attempt " + row.span.attemptNumber,
+        row.boundary,
+        row.event && row.outcome
+      ].filter(Boolean).join(" \xB7 ") : row.kind + " \xB7 " + row.label;
+      const button = mkButton(title2, () => chooseScenarioRow(row.id), "arch-btn organism-scenario-row");
+      button.dataset.scenarioRow = row.id;
+      button.dataset.operation = row.kind;
+      button.setAttribute("aria-current", String(row.id === scenarioStep));
+      columns.get(row.lane).append(button);
+    }
+    const direction = mkEl("div", "organism-step-direction");
+    direction.setAttribute("aria-live", "polite");
+    scenarioPane.append(header, hint, direction, sheet);
+    updateScenarioControls();
+  }
+  function updateScenarioControls() {
+    const picker = scenarioPane.querySelector("[data-occurrences]");
+    if (picker instanceof HTMLSelectElement) {
+      picker.value = scenarioStep;
+      if (!picker.value) picker.remove();
+    }
+    const direction = scenarioPane.querySelector(".organism-step-direction");
+    const row = scenario?.byId.get(scenarioStep);
+    if (direction) {
+      const parents = row?.parents.map((id) => scenario.byId.get(id)?.label).filter(Boolean) || [];
+      const origin = row?.from && row?.to ? row.from + " \u2192 " + row.to + " \xB7 " : parents.length ? parents.join(" + ") + " \u2192 " : "";
+      direction.textContent = row ? "Current \xB7 " + origin + row.kind + " \xB7 " + row.label : "No selected step \xB7 choose a row in this snapshot.";
+    }
+    for (const button of scenarioPane.querySelectorAll("[data-scenario-row]")) {
+      button.setAttribute("aria-current", String(button.getAttribute("data-scenario-row") === scenarioStep));
+    }
+    for (const [id, delta] of [["previous", -1], ["next", 1]]) {
+      const button = scenarioPane.querySelector('[data-scenario-control="' + id + '"]');
+      if (button instanceof HTMLButtonElement) button.disabled = !scenarioNeighbor(Number(delta));
+    }
+  }
+  function stepHit(row) {
+    if (row.span) return { kind: "span", id: row.id, item: row.span, side: row.side };
+    if (row.gap) return { kind: "scenarioStep", id: row.id, item: row };
+    const entry = row.entryId && participation().byId.get(row.entryId);
+    if (entry) return { kind: "systemSite", id: entry.id, item: entry, organId: entry.points[0]?.home?.id };
+    const cut = cutawayId && findOrgan(cutawayId);
+    if (cut && row.source) {
+      const detail = M.atlasAnatomy(visibleModel, visibleIdx, cut);
+      const cell = detail.cells.find((c) => c.fn?.id === row.fnId || c.roles.some((r) => r.site.filePath === row.source.filePath && r.site.line === row.source.line));
+      if (cell) return { kind: "atlasCell", id: cell.id, item: cell, organId: cut.id };
+    }
+    const item = visibleIdx.functionsById.get(row.fnId) || visibleModel.files.find((f) => f.filePath === row.source?.filePath) || visibleIdx.modulesById.get(row.moduleId);
+    const kind = item === visibleIdx.functionsById.get(row.fnId) ? "function" : item === visibleIdx.modulesById.get(row.moduleId) ? "module" : "file";
+    return item ? { kind, id: item.id, item } : { kind: "scenarioStep", id: row.id, item: row };
+  }
+  function chooseScenarioRow(id, playing = false) {
+    const row = scenario?.byId.get(id);
+    if (!row) return;
+    if (!playing) pauseScenario();
+    pendingStep = null;
+    scenarioStep = id;
+    updateScenarioControls();
+    if (row.span || row.gap) {
+      pausePlayback();
+      seekTo(row.offsetMs);
+    }
+    const hit = stepHit(row);
+    if (hit.kind === "systemSite") overlays.add(hit.item.layer);
+    const moduleId = hit.item?.moduleId || hit.item?.points?.[0]?.moduleId || row.span && M.spanTargetInfo(row.span).moduleId;
+    if (cutawayId && moduleId && organOfModule(moduleId, row.fnId)?.id !== cutawayId) dismissCutaway();
+    selectAndInspect(hit, { focusCamera: true, fromScenario: true });
+    const pinned = row.fnId && participation().homes.get(row.fnId);
+    if (pinned && !cutawayId) {
+      sceneApi?.focusModule(pinned.moduleIds[0]);
+    } else if (row.span && !cutawayId && row.span.resolution?.fileId && visibleIdx.filesById.has(row.span.resolution.fileId)) {
+      sceneApi?.focusFile(row.span.resolution.fileId);
+    } else if (moduleId && !cutawayId && (hit.kind === "systemSite" || hit.kind === "span")) sceneApi?.focusModule(moduleId);
+    inspectorBody.scrollTop = 0;
+    for (const button of scenarioPane.querySelectorAll('[data-scenario-row][aria-current="true"]')) {
+      button.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  }
+  function syncScenarioFromMap(hit) {
+    if (!scenario || !hit) return;
+    if (hit.kind === "span" && currentState()?.comparison && scenarioRecord && scenarioRecord.recordingId !== currentState().comparison["recording" + hit.side]?.recordingId) {
+      syncScenario(true);
+    }
+    const choices = M.mapOccurrences(scenario.rows, hit);
+    scenarioPane.querySelector("[data-occurrences]")?.remove();
+    if (!choices.length) return;
+    const selected = choices.find((row) => row.id === scenarioStep) || choices[0];
+    pauseScenario();
+    if (scenarioRecord) {
+      pausePlayback();
+      seekTo(selected.offsetMs);
+    }
+    for (const group of selected.groups) collapsedCalls.delete(group);
+    scenarioStep = selected.id;
+    renderScenario();
+    if (choices.length > 1) {
+      const picker = document.createElement("select");
+      picker.className = "organism-select";
+      picker.dataset.occurrences = "";
+      picker.setAttribute("aria-label", "Occurrences at this site");
+      for (const [i, row] of choices.entries()) {
+        const label = [
+          String(i + 1) + " of " + choices.length,
+          row.kind,
+          row.label,
+          scenario.lanes.get(row.lane),
+          scenarioRecord && recordedTime(row.offsetMs)
+        ].filter(Boolean).join(" \xB7 ");
+        picker.add(new Option(label, row.id, false, row.id === scenarioStep));
+      }
+      picker.addEventListener("change", () => {
+        const row = scenario.byId.get(picker.value);
+        if (row.groups.some((group) => collapsedCalls.has(group))) {
+          for (const group of row.groups) collapsedCalls.delete(group);
+          renderScenario();
+        }
+        chooseScenarioRow(row.id);
+      });
+      scenarioPane.querySelector(".organism-scenario-header").append(picker);
+    }
+    scenarioPane.querySelector('[aria-current="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+  function recordedTime(ms) {
+    return Number.isFinite(ms) ? Number(ms.toFixed(6)) + " ms" : "Unknown time";
+  }
+  function chooseRecordedOccurrence(id, side) {
+    if (currentState()?.comparison && side && side !== selection?.side) {
+      selection = { kind: "span", id, side };
+      syncScenario(true);
+    }
+    const row = scenario?.byId.get(id);
+    if (!row) return;
+    if (row.groups.some((group) => collapsedCalls.delete(group))) renderScenario();
+    chooseScenarioRow(id);
+  }
+  function appendRecordedMetadata(card, entries) {
+    const meta = mkSection("Metadata", entries.length, false);
+    meta.details.dataset.recordedMetadata = "";
+    for (const item of entries) meta.body.append(factRow(item.label, item.value + (item.type ? " \xB7 " + item.type : "")));
+    card.append(meta.details);
+  }
+  function recordedFacts(card, row, pairedCrossing2) {
+    if (row.gap) {
+      card.append(factRow("Unobserved interval", recordedTime(row.offsetMs) + " \u2192 " + recordedTime(row.gap.endOffsetMs)));
+      if (row.gap.parentSpanKey) card.append(factRow("Within span", row.gap.parentSpanKey));
+      return;
+    }
+    const span = row.span;
+    card.append(
+      factRow("Elapsed", row.event ? recordedTime(row.offsetMs) : recordedTime(row.offsetMs) + " \u2192 " + recordedTime(span.endOffsetMs)),
+      factRow("Span", span.spanKey),
+      factRow("Span status", span.statusCode || "Unknown"),
+      factRow("Source precision", row.precision === "none" ? "Observed \xB7 no unique source" : row.precision)
+    );
+    if (span.attemptNumber) card.append(factRow("Attempt", String(span.attemptNumber)));
+    if (span.retryOfSpanKey) card.append(factRow("Retry of", span.retryOfSpanKey));
+    if (span.parentSpanId) card.append(factRow("Parent", span.traceId + ":" + span.parentSpanId));
+    if (!row.event || pairedCrossing2) return;
+    card.append(factRow("Operation", span.name), factRow("Message ID", row.event.messageId || "Unavailable"));
+    for (const link of row.delivery) {
+      card.append(factRow(
+        "Delivery \xB7 " + link.causalKind,
+        recordedTime(link.sendOffsetMs) + " \u2192 " + recordedTime(link.receiveOffsetMs)
+      ));
+    }
+    if (!row.before.length && !row.after.length) card.append(factRow("Payload", "Unavailable \xB7 metadata only"));
+    appendRecordedMetadata(card, row.metadata);
+  }
+  function matchingSpanPair(cmp, spanKey, side) {
+    return cmp?.pairs.find((pair) => pair["spanKey" + side] === spanKey);
+  }
+  function pairedCrossing(row, cmp) {
+    const pair = matchingSpanPair(cmp, row.span.spanKey, row.side);
+    const crossing = pair?.crossings?.find((match) => match["eventId" + row.side] === row.id);
+    if (!crossing) return null;
+    const card = mkEl("section", "organism-recording-pair");
+    card.dataset.pairedCrossing = "";
+    card.append(mkEl("h5", "", "Paired crossing"));
+    for (const side of ["A", "B"]) {
+      const recording = cmp["recording" + side];
+      const span = recording.spans.find((item) => item.spanKey === pair["spanKey" + side]);
+      const eventId = crossing["eventId" + side];
+      const event = span?.events.find((item, index) => (item.occurrenceId || span.spanKey + ":event:" + index) === eventId);
+      if (!event) continue;
+      const { fields, metadata } = M.capturedMessage(span, event);
+      const run = mkEl("div", "organism-recording-side");
+      run.dataset.comparisonSide = side;
+      run.append(
+        mkButton("Run " + side + " \xB7 " + recording.name, () => chooseRecordedOccurrence(eventId, side), "arch-btn"),
+        factRow("Elapsed", recordedTime(event.offsetMs)),
+        factRow("Span status", span.statusCode),
+        factRow("Occurrence", eventId),
+        factRow("Message ID", event.messageId || "Unavailable")
+      );
+      const sent = event.kind === "messageSend";
+      const links = (recording.messageLinks || []).filter((link) => (sent ? link.sendEventId : link.receiveEventId) === eventId);
+      run.append(factRow("Crossing", links.length ? "Observed delivery \xB7 " + links.map((link) => link.causalKind).join(", ") : sent ? "Observed send \xB7 no confirmed receive" : "Observed receipt \xB7 source send unresolved"));
+      if (!fields.length) run.append(factRow("Payload", "Unavailable \xB7 metadata only"));
+      for (const { name, result } of crossing.fields) {
+        const claims = fields.filter((field2) => field2.expression === name);
+        const field = mkSection(name, claims.length ? M.previewValue(claims[0]) : "Unavailable", true);
+        field.details.dataset.payloadField = name;
+        field.details.dataset.capture = claims[0]?.status || "unavailable";
+        for (const claim of claims) {
+          field.body.append(factRow("Capture", claim.status), factRow("Type", claim.type));
+          for (const reason of claim.evidence) field.body.append(factRow("Binding", reason));
+        }
+        if (!claims.length) field.body.append(factRow("Capture", "Unavailable"), factRow("Binding", "No binding evidence"));
+        field.body.append(factRow("Comparison", result === "changed" ? "Value changed" : result === "unchanged" ? "Same recorded value" : "Insufficient evidence"));
+        field.details.dataset.payloadComparison = result;
+        run.append(field.details);
+      }
+      appendRecordedMetadata(run, metadata);
+      card.append(run);
+    }
+    return card;
+  }
+  function renderScenarioStep(row) {
+    const card = mkEl("section", "organism-scenario-detail");
+    card.dataset.scenarioSelected = row.id;
+    card.append(mkEl("h4", "", row.kind + " \xB7 " + row.label), factRow("Evidence", row.origin));
+    const comparison = currentState()?.comparison;
+    const paired = comparison && row.event ? pairedCrossing(row, comparison) : null;
+    if (row.span || row.gap) recordedFacts(card, row, paired);
+    if (!row.gap) card.append(
+      factRow("Participants", (row.from || "Unknown origin") + (row.to ? " \u2192 " + row.to : "")),
+      factRow("Mechanism", row.mechanism || row.kind)
+    );
+    if (row.outcome) card.append(factRow("Outcome", row.outcome));
+    if (row.state) card.append(factRow("State", row.state));
+    if (row.frame) {
+      const memory = mkEl("div", "organism-simulation-memory");
+      memory.dataset.simulationMemory = "";
+      memory.append(factRow("Memory after step", M.previewValue({ representation: JSON.stringify(row.frame) })));
+      const next = scenario.rows[scenario.rows.indexOf(row) + 1];
+      if (next?.state && next.before?.length) memory.append(factRow(
+        "Before next write",
+        next.before[0].expression + " \xB7 " + M.previewValue(next.before[0])
+      ));
+      card.append(memory);
+    }
+    if (row.source) card.append(factButton(M.fact(
+      "Open source",
+      row.source,
+      row.precision || "line",
+      row.observed ? "Observation" : "Source code"
+    ), scenario.snapshot));
+    else if (!row.span && !row.gap) card.append(factRow("Source precision", row.precision || "No unique source address"));
+    if (paired) card.append(paired);
+    else if (comparison && row.event) card.append(factRow("Crossing comparison", "No unique event with the same direction and destination in the paired step"));
+    const stages = paired || row.gap || row.span && !row.event ? [] : [["Before", row.before], ["After", row.after]];
+    for (const [label, values] of stages) {
+      const detail = mkSection(label, values?.length || "Unavailable", true);
+      for (const item of values || []) {
+        const field = mkSection(item.expression || item.type || "Value", M.previewValue(item), !!row.event);
+        if (row.event) {
+          field.details.dataset.payloadField = item.expression;
+          field.details.dataset.capture = item.status;
+          field.body.append(factRow("Capture", item.status));
+          for (const reason of item.evidence) field.body.append(factRow("Binding", reason));
+        }
+        if (item.type) field.body.append(factRow("Type", item.type));
+        if (item.destination) field.body.append(factRow("Destination", item.destination));
+        field.body.append(factRow("Origin", item.origin));
+        if (item.note) field.body.append(factRow("Fields", item.note));
+        detail.body.append(field.details);
+      }
+      card.append(detail.details);
+    }
+    for (const [label, ids] of [["Causes", row.parents], ["Consequences", scenario.children.get(row.id) || []]]) {
+      const list = mkSection(label, ids.length || "None linked", false);
+      list.details.dataset.scenarioDirection = label.toLowerCase();
+      for (const id of ids) {
+        const target = scenario.byId.get(id);
+        if (target) list.body.append(mkButton(target.kind + " \xB7 " + target.label, () => {
+          for (const group of target.groups) collapsedCalls.delete(group);
+          renderScenario();
+          chooseScenarioRow(id);
+        }, "arch-btn"));
+      }
+      card.append(list.details);
+    }
+    if (scenario.rows.some((step) => step.groups.includes(row.id))) {
+      const collapsed = collapsedCalls.has(row.id);
+      const button = mkButton(collapsed ? "Expand call" : "Collapse call", () => {
+        if (collapsed) collapsedCalls.delete(row.id);
+        else collapsedCalls.add(row.id);
+        renderScenario();
+        renderInspector();
+        inspectorBody.querySelector("[data-collapse-call]")?.focus({ preventScroll: true });
+      }, "arch-btn");
+      button.dataset.collapseCall = "";
+      card.append(button);
+    }
+    inspectorBody.append(card);
+  }
   function syncTimelineStructure() {
     const st = currentState();
     const cmp = st && st.comparison;
@@ -23410,6 +27663,8 @@ window.MVPanels = {
     if (!cmp && !rec) {
       pausePlayback();
       timelineWrap.hidden = true;
+      tlTracks.replaceChildren();
+      tlSummaryBadges.replaceChildren();
       evaluatedPlayback = null;
       evaluatedComparison = null;
       renderedTimelineKey = "";
@@ -23418,7 +27673,7 @@ window.MVPanels = {
     }
     timelineWrap.hidden = false;
     const nextDur = cmp ? Math.max(Number(cmp.totalDurationMs) || 0, Number(cmp.recordingA && cmp.recordingA.durationMs) || 0, Number(cmp.recordingB && cmp.recordingB.durationMs) || 0) : Math.max(0, Number(rec.durationMs) || 0);
-    const tlKey = cmp ? "cmp|" + (cmp.snapshotId || "") + "|" + cmp.recordingA.recordingId + "|" + cmp.recordingB.recordingId + "|" + nextDur : "rec|" + rec.recordingId + "|" + rec.importedAt + "|" + nextDur;
+    const tlKey = (st.model?.boundaries?.token || "") + (cmp ? "cmp|" + (cmp.snapshotId || "") + "|" + cmp.recordingA.recordingId + "|" + cmp.recordingB.recordingId + "|" + nextDur : "rec|" + rec.recordingId + "|" + rec.importedAt + "|" + nextDur);
     if (tlKey !== renderedTimelineKey) {
       pausePlayback();
       renderedTimelineKey = tlKey;
@@ -23450,6 +27705,7 @@ window.MVPanels = {
     }
     function populateSpanTrack(track, recording, laneKind, mappedOnly, unpairedKeys) {
       const spans = recording && recording.spans || [];
+      const boundaries = M.recordedBoundaries(stateForSide(laneKind).model, recording);
       spans.forEach(function(span) {
         const target = M.spanTargetInfo(span);
         if (mappedOnly && !target.mapped) return;
@@ -23468,32 +27724,31 @@ window.MVPanels = {
         bar.type = "button";
         bar.className = classes.join(" ");
         bar.dataset.spanKey = span.spanKey;
+        bar.dataset.recordingSide = laneKind;
         bar.dataset.startMs = String(span.startOffsetMs || 0);
         bar.dataset.endMs = String(span.endOffsetMs || 0);
         placeBar(bar, span.startOffsetMs || 0, span.endOffsetMs || 0);
         const prefix = span.isWaitingInterval ? "\u23F3 " : span.isRetryAttempt ? "\u21BB#" + (span.attemptNumber || 2) + " " : "";
-        bar.textContent = prefix + (span.name || span.spanKey);
-        bar.title = (span.serviceName ? span.serviceName + " \xB7 " : "") + (span.name || "") + " [" + M.formatMs(span.startOffsetMs) + " \u2192 " + M.formatMs(span.endOffsetMs) + ", " + M.formatMs(span.durationMs) + "]" + (span.isWaitingInterval ? " (wait: " + (span.waitKind || "recorded") + ")" : "") + (span.isRetryAttempt ? " (retry attempt #" + (span.attemptNumber || 2) + ")" : "") + (span.statusCode === "error" ? " \u2014 ERROR: " + (span.statusMessage || "") : "") + (!target.mapped ? " \u2014 Observed (unmapped)" : "");
-        bar.addEventListener("click", function() {
-          pausePlayback();
-          seekTo(span.startOffsetMs || 0);
-          selection = { kind: "span", id: span.spanKey, side: laneKind, item: span };
-          if (sceneApi) sceneApi.setSelection(selection);
-          if (inspectorCollapsed) setInspectorCollapsed(false);
-          inspectorMode = "inspect";
-          syncInspectorHeader();
-          renderInspector();
-        });
+        const boundary = boundaries.get(span.spanKey) || "";
+        bar.dataset.boundaryLabel = boundary;
+        if (span.parentSpanId) bar.dataset.parentSpan = span.parentSpanId;
+        bar.textContent = prefix + (span.name || span.spanKey) + " \xB7 " + boundary;
+        bar.title = (span.serviceName ? span.serviceName + " \xB7 " : "") + (span.name || "") + " [" + M.formatMs(span.startOffsetMs) + " \u2192 " + M.formatMs(span.endOffsetMs) + ", " + M.formatMs(span.durationMs) + "]" + (span.isWaitingInterval ? " (wait: " + (span.waitKind || "recorded") + ")" : "") + (span.isRetryAttempt ? " (retry attempt #" + (span.attemptNumber || 2) + ")" : "") + (span.statusCode === "error" ? " \u2014 ERROR: " + (span.statusMessage || "") : "") + (!target.mapped ? " \u2014 Observed (unmapped)" : "") + " \xB7 " + boundary;
+        bar.setAttribute("aria-label", bar.title);
+        bar.addEventListener("click", () => chooseRecordedOccurrence(span.spanKey, laneKind));
         track.append(bar);
-        (span.events || []).forEach(function(ev) {
+        (span.events || []).forEach(function(ev, i) {
           if (ev.kind !== "messageSend" && ev.kind !== "messageReceive") return;
-          const tick = mkEl(
-            "span",
-            "organism-msg-tick " + (ev.kind === "messageSend" ? "is-send" : "is-recv"),
-            ev.kind === "messageSend" ? "\u2197" : "\u2198"
+          const id = ev.occurrenceId || span.spanKey + ":event:" + i;
+          const tick = mkButton(
+            ev.kind === "messageSend" ? "\u2197" : "\u2198",
+            () => chooseRecordedOccurrence(id, laneKind),
+            "organism-msg-tick " + (ev.kind === "messageSend" ? "is-send" : "is-recv")
           );
+          tick.dataset.messageEvent = id;
           tick.style.left = Math.max(0, Math.min(99.5, (ev.offsetMs || 0) / spanDenom * 100)) + "%";
           tick.title = (ev.kind === "messageSend" ? "Message Send" : "Message Receive") + (ev.destination ? " (" + ev.destination + ")" : "") + " @ " + M.formatMs(ev.offsetMs);
+          tick.setAttribute("aria-label", tick.title);
           track.append(tick);
         });
       });
@@ -23547,20 +27802,30 @@ window.MVPanels = {
       const unmappedB = (cmp.recordingB.spans || []).filter(function(s) {
         return !M.spanTargetInfo(s).mapped;
       });
-      if (unmappedA.length || unmappedB.length) {
-        const unTrack = createLane("Observed (unmapped)", "is-unmapped-lane");
-        populateSpanTrack(unTrack, cmp.recordingA, "A", false);
-        populateSpanTrack(unTrack, cmp.recordingB, "B", false);
+      if (unmappedA.length) {
+        populateSpanTrack(createLane("\u25CF Run A \xB7 unmapped", "is-run-a"), cmp.recordingA, "A", false, onlyAKeys);
+      }
+      if (unmappedB.length) {
+        populateSpanTrack(createLane("\u25C6 Run B \xB7 unmapped", "is-run-b"), cmp.recordingB, "B", false, onlyBKeys);
       }
       tlSummaryBadges.append(mkEl("span", "organism-tl-pill is-shared", (cmp.pairs || []).length + " paired"));
       if ((cmp.onlyInA || []).length) {
-        tlSummaryBadges.append(mkEl("span", "organism-tl-pill is-run-a", cmp.onlyInA.length + " only A"));
+        tlSummaryBadges.append(mkEl("span", "organism-tl-pill is-run-a", cmp.onlyInA.length + " unpaired A"));
       }
       if ((cmp.onlyInB || []).length) {
-        tlSummaryBadges.append(mkEl("span", "organism-tl-pill is-run-b", cmp.onlyInB.length + " only B"));
+        tlSummaryBadges.append(mkEl("span", "organism-tl-pill is-run-b", cmp.onlyInB.length + " unpaired B"));
+      }
+      const unpairedCount = onlyAKeys.size + onlyBKeys.size;
+      if (unpairedCount) {
+        const button = mkButton(unpairedCount + " unpaired", () => {
+          pausePlayback();
+          selectAndInspect({ kind: "unpaired", id: "unpaired", item: cmp }, { focusCamera: false });
+        }, "organism-tl-pill", "Inspect unpaired occurrences and their recorded outcomes");
+        button.dataset.unpairedOccurrences = "";
+        tlSummaryBadges.append(button);
       }
       if (divergences.length) {
-        const jumpDivBtn = mkButton("\u2726 " + divergences.length + " divergences", function() {
+        const jumpDivBtn = mkButton("\u2726 First divergence", function() {
           const first = divergences[0];
           if (!first) return;
           pausePlayback();
@@ -23571,7 +27836,7 @@ window.MVPanels = {
           inspectorMode = "inspect";
           syncInspectorHeader();
           renderInspector();
-        }, "organism-tl-pill is-divergence", "Jump to first divergence point");
+        }, "organism-tl-pill is-divergence", "Jump to first supported divergence");
         tlSummaryBadges.append(jumpDivBtn);
       }
     } else if (rec) {
@@ -23587,8 +27852,8 @@ window.MVPanels = {
       const gaps = rec.observationGaps || [];
       if (gaps.length) {
         const gapTrack = createLane("Unobserved Gaps", "is-gap-lane");
-        gaps.forEach(function(gap) {
-          const gEl = mkEl("div", "organism-gap-bar", gap.reason || "Unobserved gap");
+        gaps.forEach(function(gap, i) {
+          const gEl = mkButton("Observation gap", () => chooseScenarioRow(gap.id || "gap-" + i), "organism-gap-bar");
           placeBar(gEl, gap.startOffsetMs || 0, gap.endOffsetMs || 0);
           gEl.title = "Unobserved gap: " + M.formatMs(gap.startOffsetMs) + " \u2192 " + M.formatMs(gap.endOffsetMs) + (gap.reason ? " (" + gap.reason + ")" : "");
           gapTrack.append(gEl);
@@ -23603,6 +27868,7 @@ window.MVPanels = {
           pausePlayback();
           seekTo(firstErr.startOffsetMs || 0);
           selection = { kind: "span", id: firstErr.spanKey, side: "single", item: firstErr };
+          syncScenarioFromMap(selection);
           if (sceneApi) sceneApi.setSelection(selection);
           if (inspectorCollapsed) setInspectorCollapsed(false);
           inspectorMode = "inspect";
@@ -23641,23 +27907,32 @@ window.MVPanels = {
     const activeKeys = /* @__PURE__ */ new Set();
     if (evaluatedComparison) {
       evaluatedComparison.runA.activeSpans.forEach(function(s) {
-        activeKeys.add(s.spanKey);
+        activeKeys.add("A:" + s.spanKey);
       });
       evaluatedComparison.runB.activeSpans.forEach(function(s) {
-        activeKeys.add(s.spanKey);
+        activeKeys.add("B:" + s.spanKey);
       });
     } else if (evaluatedPlayback) {
       evaluatedPlayback.activeSpans.forEach(function(s) {
-        activeKeys.add(s.spanKey);
+        activeKeys.add("single:" + s.spanKey);
       });
     }
+    const activeBoundaries = /* @__PURE__ */ new Set();
     const bars = tlTracks.querySelectorAll(".organism-span-bar");
     for (let i = 0; i < bars.length; i++) {
       const bar = (
         /** @type {HTMLElement} */
         bars[i]
       );
-      bar.classList.toggle("is-active", activeKeys.has(bar.dataset.spanKey || ""));
+      const active2 = activeKeys.has(bar.dataset.recordingSide + ":" + bar.dataset.spanKey);
+      bar.classList.toggle("is-active", active2);
+      if (active2 && bar.dataset.parentSpan && bar.dataset.boundaryLabel) activeBoundaries.add(bar.dataset.boundaryLabel);
+    }
+    if (!["span", "error"].includes(selection?.kind) || isPlaying && cmp) {
+      const calls = Array.from(activeBoundaries);
+      const title = calls.slice(0, 2).join("  /  ") + (calls.length > 2 ? " +" + (calls.length - 2) : "");
+      callBoundary.hidden = !title;
+      if (callBoundary.textContent !== title) callBoundary.textContent = title;
     }
     if (sceneApi) {
       sceneApi.setPlaybackState(evaluatedPlayback, evaluatedComparison);
@@ -23666,8 +27941,22 @@ window.MVPanels = {
   function seekTo(ms) {
     applyTimelineInstant(ms);
   }
+  function seekRecording(ms) {
+    seekTo(ms);
+    if (!scenarioRecord || currentState()?.comparison) return;
+    if (!isPlaying) pauseScenario();
+    const row = scenario.rows.findLast((r) => r.offsetMs <= playbackMs && (r.event || (r.span || r.gap).endOffsetMs >= playbackMs));
+    if (!row || row.id === scenarioStep && selection?.id === row.id) return;
+    for (const group of row.groups) {
+      if (collapsedCalls.delete(group)) renderScenario();
+    }
+    scenarioStep = row.id;
+    updateScenarioControls();
+    selectAndInspect(stepHit(row), { focusCamera: false, fromScenario: true });
+  }
   function startPlayback() {
     if (isPlaying || !evaluatedPlayback && !evaluatedComparison) return;
+    pauseScenario();
     if (playbackMs >= playbackDurationMs - 0.5) playbackMs = 0;
     isPlaying = true;
     playPauseBtn.textContent = "Pause";
@@ -23678,11 +27967,11 @@ window.MVPanels = {
       playLastTickMs = now;
       const next = playbackMs + dt * playbackSpeed;
       if (next >= playbackDurationMs) {
-        applyTimelineInstant(playbackDurationMs);
+        seekRecording(playbackDurationMs);
         pausePlayback();
         return;
       }
-      applyTimelineInstant(next);
+      seekRecording(next);
       playRafId = requestAnimationFrame(step);
     };
     playRafId = requestAnimationFrame(step);
@@ -23866,6 +28155,8 @@ window.MVPanels = {
   }
   function setContentSearch(rootPath, result) {
     if (normRoot(rootPath) !== normRoot(payload && payload.root)) return;
+    if (result?.snapshotId && result.snapshotId !== currentSnapshotId()) return;
+    if (result?.query && result.query.toLowerCase() !== searchQuery.trim().toLowerCase()) return;
     contentSearch = result ? {
       query: String(result.query || ""),
       hits: Array.isArray(result.hits) ? result.hits : [],
@@ -23873,7 +28164,13 @@ window.MVPanels = {
       error: result.error ? String(result.error) : null
     } : null;
     if (contentSearch && contentSearchPending.toLowerCase() === contentSearch.query.toLowerCase()) contentSearchPending = "";
-    if (searchQuery.trim()) recomputeSearch(true);
+    if (searchQuery.trim()) {
+      const focused = document.activeElement;
+      const inResults = inspectorBody.contains(focused);
+      const index = inResults && controlsIn(inspectorBody).indexOf(focused);
+      recomputeSearch(searchListOpen);
+      if (inResults) controlsIn(inspectorBody)[index]?.focus();
+    }
   }
   function signalGraph() {
     if (signalGraphModel !== visibleModel) {
@@ -23952,6 +28249,7 @@ window.MVPanels = {
     if (activeOnly && activeEntries.size) return "active";
     return null;
   }
+  let atlasFocus = null;
   function applyFocus(opts) {
     const layer = currentFocusLayer();
     let focus = null;
@@ -23973,11 +28271,20 @@ window.MVPanels = {
     } else if (layer === "pinned" && pinnedFocus) {
       focus = pinnedFocus.focus;
     } else if (layer === "active") {
-      focus = M.focusFromEntries(visibleModel, visibleIdx, Array.from(activeEntries.values()));
+      focus = M.focusFromEntries(visibleModel, visibleIdx, Array.from(activeEntries.values()).filter(entryItem));
+      if (M.focusIsEmpty(focus)) focus = null;
     }
+    atlasFocus = focus;
+    if (layer === "search" || layer === "active") enterFocus();
     if (sceneApi) {
       sceneApi.setLit(lit);
       sceneApi.setFocus(focus, { autoZoom: Boolean(opts && opts.autoZoom) });
+    }
+    if (focusReturn && !searchQuery.trim() && !activeOnly) {
+      const saved = focusReturn;
+      focusReturn = null;
+      navigation.length = 0;
+      restoreView(saved, true);
     }
     syncFocusBanner();
   }
@@ -24059,7 +28366,8 @@ window.MVPanels = {
     } else if (layer === "pinned" && pinnedFocus) {
       text = pinnedFocus.label;
     } else if (layer === "active") {
-      text = "Active only: " + countLabel(activeEntries.size, "element", "elements");
+      const missing = Array.from(activeEntries.values()).filter((entry) => !entryItem(entry)).length;
+      text = "Active only: " + countLabel(activeEntries.size, "element", "elements") + (missing ? " \xB7 " + missing + " unavailable in this scope" : "") + (missing === activeEntries.size ? " \xB7 showing full anatomy" : "");
     }
     focusBannerText.textContent = text;
   }
@@ -24126,19 +28434,20 @@ window.MVPanels = {
     if (sub) btn.append(mkEl("div", "organism-hit-sub", sub));
     return btn;
   }
-  function organOfModule(moduleId) {
+  function organOfModule(moduleId, functionId) {
     const anatomy = visibleModel && visibleModel.anatomy;
+    const pinned = functionId && anatomy?.organGroups?.find((g) => g.functionIds?.includes(functionId));
+    if (pinned) return pinned;
     const organ = anatomy && anatomy.organs && anatomy.organs[moduleId];
     if (!organ || !organ.groupId) return null;
-    return (anatomy.organGroups || []).find(function(g) {
-      return g.id === organ.groupId;
-    }) || null;
+    return findOrgan(organ.groupId);
   }
   function pinOrgan(group) {
     const focus = M.emptyFocus();
     (group.moduleIds || []).forEach(function(id) {
       M.addToFocus(focus, visibleIdx, "module", id);
     });
+    for (const id of group.functionIds || []) M.addToFocus(focus, visibleIdx, "function", id);
     pinFocus("Organ " + group.name + ": " + countLabel((group.moduleIds || []).length, "module", "modules"), focus);
   }
   function focusActionRow(entry) {
@@ -24167,10 +28476,10 @@ window.MVPanels = {
     }
     if (entry.kind === "module") {
       const group = organOfModule(entry.id);
-      if (group && (group.moduleIds || []).length > 1) {
+      if (group) {
         row.append(mkButton("Organ: " + group.name, function() {
-          pinOrgan(group);
-        }, "arch-btn", "Show only the " + group.moduleIds.length + " modules of this organ, whatever system each belongs to"));
+          selectOrgan(group.id);
+        }, "arch-btn", "Inspect the home organ"));
       }
     }
     return row;
@@ -24219,7 +28528,7 @@ window.MVPanels = {
     const hero = mkEl("div", "organism-hero-card");
     hero.style.borderLeftColor = ps.color;
     const head = mkEl("div", "organism-sel-head");
-    const pill = mkEl("span", "organism-kind-pill", "Message bus");
+    const pill = mkEl("span", "organism-kind-pill", "Project bus \xB7 logical routes");
     pill.style.borderColor = ps.color;
     pill.style.color = ps.color;
     head.append(pill);
@@ -24231,14 +28540,18 @@ window.MVPanels = {
       "Publishers and subscribers share only a subject name, so no import shows these links. Each spoke joins a module that publishes or subscribes here."
     ));
     inspectorBody.append(hero);
+    const brokers = participation().exchange.brokers.get(bus.id) || [];
+    if (brokers.length) systemRows("External broker connections", brokers);
+    else inspectorBody.append(mkEl("p", "arch-muted", "External broker address unknown. This hub groups project routes."));
     const subjects = bus.subjects || [];
+    whyHere(subjects.flatMap((topic) => [...topic.publishers, ...topic.subscribers].flatMap((site) => M.messageFacts(site, topic, visibleIdx))));
     const members = M.busMembers(bus).filter(function(m) {
       return visibleIdx.modulesById.has(m.moduleId);
     });
     inspectorBody.append(kpiGrid([
       { label: "Subjects", value: String(subjects.length), color: ps.color },
       { label: "Modules", value: String(members.length), color: ps.color },
-      { label: "Deliveries", value: M.formatCompactNumber((bus.deliveries || []).length), sub: "publisher \u2192 subscriber", color: ps.color }
+      { label: "Possible deliveries", value: M.formatCompactNumber((bus.deliveries || []).length), sub: "publisher \u2192 subscriber", color: ps.color }
     ]));
     const actions = mkEl("div", "organism-action-row");
     actions.append(mkButton("Show only what talks here", function() {
@@ -24316,6 +28629,12 @@ window.MVPanels = {
     inspectorBody.append(hero);
     const publishers = subject.publishers || [];
     const subscribers = subject.subscribers || [];
+    const bus = (visibleModel.anatomy?.messageBuses || []).find((b) => b.id === subject.busId);
+    if (bus) {
+      hero.append(exploreButton({ label: subject.subject, topic: subject.id, busId: bus.id, busName: bus.displayName }));
+      renderSubjectLinks(bus, subject, snapId);
+    }
+    if (bus) whyHere([...publishers, ...subscribers].flatMap((site) => M.messageEvidence(bus, subject, site, visibleIdx)));
     const actions = mkEl("div", "organism-action-row");
     actions.append(mkButton("Show only its code", function() {
       const focus = M.emptyFocus();
@@ -24364,8 +28683,1650 @@ window.MVPanels = {
       sec.body.append(list);
       return sec.details;
     }
+    renderMessageLinks((site, topic) => site.role !== "subscribe" && topic.id === subject.id);
     inspectorBody.append(endpointSection("Publishers", publishers));
     inspectorBody.append(endpointSection("Subscribers", subscribers));
+  }
+  const overlays = /* @__PURE__ */ new Set();
+  const layerNames = {
+    transport: "\u2192 Transport",
+    control: "\u21E2 Control",
+    foundation: "\u22A5 Foundation",
+    contracts: "\u25C7 Contracts",
+    state: "\u25A3 State",
+    exchange: "\u2197 External",
+    protection: "\u2B21 Protection"
+  };
+  const participation = () => M.systemIndex(visibleModel, visibleIdx);
+  function systemVisibility() {
+    if (isAllLayersEnabled() && !atlasFocus && !neighborFocus) return null;
+    const layers = M.evaluateLayerVisibility(visibleModel, currentLayerFilterArg());
+    return M.combineVisibility(
+      M.evaluateFocusVisibility(visibleModel, layers, atlasFocus),
+      M.evaluateNeighborIsolation(visibleModel, neighborFocus)
+    ).moduleActive;
+  }
+  let continuations = [];
+  function projectSystems() {
+    if (!sceneApi) return;
+    const state2 = currentState();
+    renderLegend(!!state2?.comparison, !!state2?.activeRecording);
+    const focused = atlasFocus && ["active", "search", "pinned"].includes(currentFocusLayer());
+    const selected = selection?.kind === "systemSite" ? selection.item : null;
+    const layers = new Set(overlays);
+    if (focused) {
+      layers.add("transport");
+      layers.add("exchange");
+    }
+    const bundles = visibleModel && layers.size ? M.systemBundles(
+      participation(),
+      layers,
+      selected,
+      systemVisibility(),
+      overlays.has("protection") ? reachedChecks() : null
+    ) : [];
+    const beyond = (b) => focused && (b.hidden || (!b.from || !b.to) && ["transport", "exchange"].includes(b.layer));
+    continuations = bundles.filter(beyond);
+    sceneApi.setSystems(selection?.kind === "messageRoute" ? [] : bundles.filter((b) => overlays.has(b.layer) || beyond(b)));
+  }
+  function fullAnatomy() {
+    clearNavigation();
+    overlays.clear();
+    dismissCutaway();
+    selection = null;
+    inspectorMode = "inspect";
+    if (signal) stopSignal();
+    if (searchQuery) clearSearch();
+    if (pinnedFocus) clearPinnedFocus();
+    if (activeOnly) setActiveOnly(false);
+    if (neighborFocus) setNeighborFocus(null);
+    if (shellMode !== "shell") setShellMode("shell");
+    setArrangeMode("organs");
+    setShowStaticImports(true);
+    setShowBackbone(true);
+    regionsVisible = true;
+    sceneApi?.setRegionsVisible(true);
+    sceneApi?.setSelection(null);
+    setAllLayersEnabled(true);
+    syncFocusBar();
+  }
+  function showSystem(view) {
+    for (const layer of view.layers) overlays.add(layer);
+    inspectMember(null, "systemView", view);
+  }
+  function showSite(entry) {
+    overlays.add(entry.layer);
+    const home = selection?.kind === "organ" ? selection.id : selection?.organId;
+    const parent = selection?.kind === "systemSite" ? selection.item : null;
+    const item = entry.routes?.includes(parent) ? { ...entry, route: parent } : entry;
+    if (cutawayId) dismissCutaway();
+    inspectMember(home || null, "systemSite", item);
+  }
+  function layerButton(layer) {
+    const on = overlays.has(layer);
+    const btn = mkButton(layerNames[layer], () => {
+      if (on) overlays.delete(layer);
+      else overlays.add(layer);
+      const item = selection?.kind === "systemSite" && selection.item;
+      const crossing = item && (item.route || item.routes?.[0]);
+      if (layer === "contracts" && on && crossing && overlays.has("transport")) showSite(crossing);
+      else renderInspector();
+      inspectorBody.querySelector('[data-overlay="' + layer + '"]')?.focus({ preventScroll: true });
+    }, "arch-btn" + (on ? " on" : ""));
+    btn.dataset.overlay = layer;
+    btn.setAttribute("aria-pressed", String(on));
+    return btn;
+  }
+  function systemLegend() {
+    const controls = mkEl("div", "organism-system-legend");
+    controls.setAttribute("aria-label", "System overlays on this layout");
+    const index = mkButton("System index", () => inspectMember(null, "systemIndex", { id: "systems" }), "arch-btn");
+    index.dataset.systemIndex = "";
+    const all = mkButton("Full anatomy", fullAnatomy, "arch-btn");
+    all.dataset.fullAnatomy = "";
+    controls.append(index, all);
+    for (const layer of Object.keys(layerNames)) controls.append(layerButton(layer));
+    inspectorBody.append(controls);
+  }
+  function systemList() {
+    const index = participation();
+    const section = mkSection("System index", index.views.length, true);
+    for (const view of index.views) {
+      const organs = view.groups.map((group) => group.name).join(", ");
+      const row = hitRow(
+        view.title,
+        view.entries.length + " links",
+        view.question + " " + (organs || "No supported participants."),
+        "",
+        () => showSystem(view)
+      );
+      row.dataset.systemView = view.id;
+      section.body.append(row);
+    }
+    inspectorBody.append(section.details);
+    const roles = mkSection("Module roles", Object.keys(M.SYSTEM_PALETTE).length, false);
+    for (const [id, role] of Object.entries(M.SYSTEM_PALETTE)) {
+      const modules = visibleModel.modules.filter((m) => visibleModel.anatomy?.organs?.[m.id]?.system === id);
+      const item = mkSection(role.label, modules.length, false);
+      item.details.dataset.moduleRole = id;
+      for (const mod of modules) item.body.append(hitRow(
+        mod.name,
+        role.label,
+        mod.modulePath,
+        "",
+        () => inspectMember(null, "module", mod)
+      ));
+      if (!modules.length) item.body.append(mkEl("p", "arch-muted", "No module with this primary role."));
+      roles.body.append(item.details);
+    }
+    inspectorBody.append(roles.details);
+  }
+  function siteRow(entry, focus = null) {
+    const points = entry.points.slice(0, 2);
+    const joins = ["contracts", "foundation"].includes(entry.layer) ? " \u2014 " : " \u2192 ";
+    const description = entry.boundary ? entry.peer + " \xB7 " + points[0].home?.name + " \xB7 " + M.siteKey(points[0].source) : entry.actions ? points[0].home?.name + " \xB7 " + points[0].source.filePath : points.map((p) => p.role + " \xB7 " + p.home?.name + " \xB7 " + p.source.line).join(joins);
+    const row = hitRow(
+      entry.label,
+      entry.mechanism,
+      (focus ? layerNames[entry.layer] + " \xB7 " + focus.role + " \xB7 " : "") + (entry.trigger ? entry.trigger + " \xB7 " : "") + description + (entry.gap ? " \xB7 " + entry.gap : ""),
+      "",
+      () => showSite(entry)
+    );
+    row.dataset.systemSite = entry.layer;
+    row.dataset.siteId = entry.id;
+    row.dataset.mechanism = entry.mechanism;
+    return row;
+  }
+  function pagedRows(body, title, entries, makeRow) {
+    let next = 0;
+    function page(limit) {
+      const end = Math.min(entries.length, limit);
+      while (next < end) body.append(makeRow(entries[next++]));
+      if (next >= entries.length) return;
+      const btn = mkButton("Show more \xB7 " + (entries.length - next) + " remaining", () => {
+        const first = next;
+        btn.remove();
+        page(first + 60);
+        revealed.set(title, next);
+        body.children[first]?.focus();
+      });
+      btn.dataset.showMore = title;
+      body.append(btn);
+    }
+    page(revealed.get(title) || 60);
+  }
+  function systemRows(title, entries, open = true) {
+    const section = mkSection(title, entries.length, open);
+    pagedRows(section.body, title, entries, (entry) => siteRow(entry));
+    if (!entries.length) section.body.append(mkEl("p", "arch-muted", "No supported operations in this scope."));
+    inspectorBody.append(section.details);
+  }
+  function renderSystem(view) {
+    const summary = mkEl("div", "organism-hero-card organism-system-card");
+    summary.dataset.systemOverview = view.id;
+    summary.append(
+      mkEl("h4", "", view.title),
+      mkEl("p", "organism-hero-summary", view.question),
+      factRow("Organ count", String(view.groups.length))
+    );
+    if (view.id === "transport" && !view.entries.length) {
+      summary.append(
+        mkEl("p", "organism-hit-sub", "No recognized transport in this scope. The code may use unsupported mechanisms."),
+        mkButton("Browse organs and source files", openOutline)
+      );
+    }
+    if (view.entries.length > 40) summary.append(mkEl(
+      "p",
+      "arch-muted",
+      "The map prioritizes the selected route and larger bundles. All operations are listed below."
+    ));
+    for (const [role, points] of view.roles) summary.append(factRow(role, String(points.length)));
+    summary.append(
+      factRow("External endpoints", view.external.map((e) => e.peer).join(", ") || "None resolved"),
+      factRow("Gaps", String(view.gaps.length) + " known \xB7 static coverage is partial")
+    );
+    if (view.id === "protection") {
+      const reached = reachedChecks();
+      summary.append(mkEl("p", "arch-muted", "Checks require a recognized predicate and an explicit exit in the local body. Select a port for its coverage."));
+      if (reached) summary.append(factRow("Reached in this recording", reached.size + " of " + view.entries.length + " sites \xB7 other checks are code context"));
+    }
+    if (view.id === "structure") {
+      const spine = mkButton("Foundation Backbone", () => inspectMember(null, "backbone", { id: "backbone:spine" }), "arch-btn");
+      spine.dataset.systemBackbone = "";
+      summary.append(spine);
+    }
+    inspectorBody.append(summary);
+    if (view.id === "control") {
+      controlLegend();
+      renderOccurrences(currentState()?.activeRecording);
+    }
+    const section = mkSection("Participating organs", view.groups.length, true);
+    for (const group of view.groups) section.body.append(hitRow(
+      group.name,
+      "Organ",
+      (group.paths || []).join(", "),
+      "",
+      () => selectOrgan(group.id)
+    ));
+    inspectorBody.append(section.details);
+    for (const layer of view.layers) systemRows(layerNames[layer], view.entries.filter((e) => e.layer === layer));
+    if (view.gaps.length) systemRows("Unresolved ends", view.gaps, false);
+  }
+  function renderSubjectLinks(bus, topic, snapId) {
+    const branches = participation().rows.filter((e) => e.layer === "transport" && e.bus?.id === bus.id && (e.subject.id === topic.id || e.listener?.id === topic.id));
+    const note = (body, text) => body.append(mkEl("p", "organism-hero-summary", text));
+    const section = mkSection("Routing evidence", branches.length, true);
+    section.details.dataset.routing = topic.subject;
+    note(section.body, "Source candidates only. Observed receipt requires linked delivery evidence in a recording.");
+    for (const branch of branches) {
+      const { sender, subject, site, listener } = branch;
+      const block = mkEl("div", "organism-hero-card organism-system-card");
+      if (sender) block.append(factButton(M.fact("Publisher \xB7 " + (sender.code?.subjectExpression || subject.subject) + " \u2192 " + subject.subject, sender), snapId));
+      if (listener) note(block, M.matchReason(subject, listener));
+      if (branch.gap) note(block, branch.gap);
+      if (site) {
+        block.append(factButton(M.fact("Registration \xB7 " + (site.code?.subjectExpression || (listener || subject).subject), site), snapId));
+        note(block, M.deliveryRule(bus, site));
+        const fn = visibleIdx.functionsById.get(site.code?.handlerId);
+        if (fn) block.append(factButton(M.fact("Handler \xB7 " + fn.name, fn.sourceLocation, "function"), snapId));
+        else note(block, "Handler unresolved \xB7 " + (site.code?.callback || "unknown"));
+      }
+      block.append(siteRow(branch));
+      section.body.append(block);
+    }
+    inspectorBody.append(section.details);
+  }
+  function controlLegend() {
+    const legend = mkEl("div", "organism-flow-block");
+    legend.append(
+      factRow("\u2192 Direct call", "A call site leads to a function. A return leads back to its caller."),
+      factRow("\u21E2 Deferred work", "Registration or enqueue enables later execution. Separate lanes imply no order."),
+      factRow("\u21B3 Causal parent", "A recorded parent span identifies the parent of this occurrence.")
+    );
+    inspectorBody.append(legend);
+  }
+  function followOperation(entry, title) {
+    const button = mkButton(title, () => {
+      const previous = selection?.kind === "systemSite" ? selection.item : selection?.kind === "organPort" ? selection.item.target.item : null;
+      const back = [...previous?.back || [], previous?.id].filter(Boolean).slice(-24);
+      showSite({ ...entry, back });
+    });
+    button.dataset.followOperation = entry.label;
+    return button;
+  }
+  function renderOccurrences(recording, fn = null) {
+    if (!recording || recording.snapshotId !== currentSnapshotId()) return;
+    const spans = recording.spans.filter((s) => !fn || s.resolution?.functionId === fn.id);
+    if (!spans.length) return;
+    const section = mkSection("Recorded occurrences \xB7 " + recording.name, spans.length, true);
+    section.body.append(mkEl("p", "arch-muted", "Each span is a separate occurrence. Siblings have no implied order."));
+    let cursor = 0;
+    function page() {
+      const limit = Math.min(spans.length, cursor + 40);
+      while (cursor < limit) {
+        const span = spans[cursor++];
+        const parent = span.parentSpanId ? span.traceId + ":" + span.parentSpanId : "unknown";
+        const row = hitRow(span.name, span.isRetryAttempt ? "Retry " + (span.attemptNumber || "") : span.isWaitingInterval ? "Wait" : "Span", span.spanKey + " \xB7 \u21B3 Parent " + parent, "", () => {
+          pausePlayback();
+          seekTo(span.startOffsetMs);
+          inspectMember(null, "span", { ...span, id: span.spanKey });
+        });
+        row.dataset.occurrence = span.spanKey;
+        row.classList.add("organism-flow-lane");
+        section.body.append(row);
+      }
+      if (cursor < spans.length) {
+        const button = mkButton("More occurrences", () => {
+          button.remove();
+          page();
+        });
+        section.body.append(button);
+      }
+    }
+    page();
+    inspectorBody.append(section.details);
+  }
+  function renderControl(entry, snapId) {
+    const index = participation();
+    const section = mkSection("Control path", "Source", true);
+    const body = section.body;
+    body.classList.add("organism-flow-block");
+    const handler = visibleIdx.functionsById.get(entry.handlerId);
+    const isCall = entry.mechanism === "Dispatch";
+    if (entry.trigger) body.append(factRow("Trigger", entry.trigger));
+    if (handler) {
+      const kind = isCall ? "Call" : entry.mechanism === "Enqueue" ? "Possible worker" : "Possible invocation";
+      const link = index.paths.get(handler.id);
+      if (link) body.append(followOperation(link, kind + " \u2192 " + handler.name));
+      else body.append(factButton(M.fact(kind + " \xB7 " + handler.name, handler.sourceLocation), snapId));
+      if (isCall && entry.returns?.length) body.append(factRow("Returns to", entry.caller.name));
+    }
+    if (entry.fn) {
+      body.append(factButton(M.symbol(entry.fn), snapId));
+      upstream(body, entry.fn);
+      for (const item of entry.exchanges || []) if (item.boundary.direction === "outbound") {
+        body.append(followOperation(item, "Output \u2192 " + item.label));
+      }
+      const group = organOfModule(entry.fn.moduleId, entry.fn.id);
+      const cell = group && M.atlasAnatomy(visibleModel, visibleIdx, group).cells.find((c) => c.functions.some((f) => f.id === entry.fn.id));
+      if (cell) body.append(
+        mkButton("Inside cell \xB7 " + cell.name, () => inspectMember(group.id, "atlasCell", cell)),
+        mkButton("Organ \xB7 " + group.name, () => selectOrgan(group.id))
+      );
+      for (const trigger of index.triggers.get(entry.fn.id) || []) body.append(siteRow(trigger));
+    }
+    const lanes = /* @__PURE__ */ new Map();
+    let grid;
+    for (const action of entry.actions || []) {
+      const { source, kind, target, condition, basis, lane } = action;
+      const block = mkEl("div", "organism-flow-block");
+      block.dataset.controlAction = kind;
+      if (lane && !lanes.has(lane)) {
+        if (!grid) {
+          grid = mkEl("div", "organism-flow-lanes");
+          body.append(grid);
+        }
+        const column = mkEl("div", "organism-flow-lane");
+        column.dataset.controlLane = lane;
+        column.append(mkEl("strong", "", "Lane " + lane));
+        grid.append(column);
+        lanes.set(lane, column);
+      }
+      if (!lane) grid = null;
+      (lanes.get(lane) || body).append(block);
+      if (condition) block.append(mkEl("span", "arch-muted", condition));
+      const label = kind + " \xB7 " + action.label;
+      if (source) block.append(factButton(M.fact(
+        label,
+        source,
+        "line",
+        entry.mechanism === "ProcessGraph" ? "ProcessGraph" : "Source code"
+      ), snapId));
+      else block.append(mkEl("strong", "", label + " \xB7 external"));
+      for (const cite of action.evidence || []) block.append(factButton(M.fact("ProcessGraph \xB7 " + kind, cite), snapId));
+      if (basis) block.append(mkEl("span", "arch-muted", basis));
+      if (action.entry) {
+        const icon = action.entry.check ? "\u2B21 " : "\u25A3 ";
+        block.append(followOperation(action.entry, icon + action.entry.label + " \xB7 " + kind));
+      }
+      const fn = visibleIdx.functionsById.get(target);
+      if (fn) {
+        const verb = fn.id === entry.fn?.id ? "\u21BB Repeat" : kind === "Call" ? "\u2192 Enter" : "\u21E2 Execute";
+        const path = index.paths.get(fn.id);
+        if (path) block.append(followOperation(path, verb + " \xB7 " + fn.name));
+        else block.append(factButton(M.fact(verb + " \xB7 " + fn.name, fn.sourceLocation, "function"), snapId));
+        if (kind === "Call") {
+          for (const loc of visibleModel.anatomy.sites.returns[fn.id] || []) {
+            block.append(factButton(M.fact("\u21A9 Return to " + entry.fn.name, loc), snapId));
+          }
+        }
+      } else if (kind === "Enqueue" || kind === "Send") {
+        const peers = index.bySite.get(M.siteKey(source)) || [];
+        const routes = peers.filter((p) => p.entry.layer === "transport");
+        for (const p of routes) block.append(siteRow(p.entry));
+        if (!routes.length) block.append(mkEl("span", "arch-muted", "Execution target unknown"));
+      } else if (kind === "Task" || kind === "Call") block.append(mkEl("span", "arch-muted", "Implementation unknown"));
+    }
+    if (body.childElementCount) inspectorBody.append(section.details);
+    if (entry.fn) renderOccurrences(currentState()?.activeRecording, entry.fn);
+  }
+  function renderStateResource(entry, snapId) {
+    const { resource } = entry;
+    const section = mkSection(resource.name, resource.kind === "Memory" ? "Process memory" : resource.kind, true);
+    const body = section.body;
+    body.classList.add("organism-flow-block");
+    if (resource.client) body.append(factRow("SQL client", resource.client));
+    const owner = resource.declaration;
+    if (owner) body.append(factButton(M.fact("Owner \xB7 " + owner.home?.name + " \xB7 " + resource.name, owner.source), snapId));
+    else body.append(mkEl("p", "arch-muted", entry.gap));
+    const index = participation();
+    for (const member of resource.entries) {
+      const { access } = member;
+      const op = member.points.find((p) => p.role === access.role);
+      const fn = visibleIdx.functionsById.get(access.functionId);
+      const actor = op.home?.name + (fn ? " \xB7 " + fn.name : "");
+      const line = mkEl("div", "organism-flow-block organism-flow-lane");
+      line.dataset.access = access.role;
+      const direction = access.role === "Write" ? actor + " \u2192 " + resource.name : resource.name + " \u2192 " + actor;
+      line.append(mkEl("strong", "", direction));
+      for (const timer of index.triggers.get(access.functionId) || []) {
+        line.append(followOperation(timer, timer.mechanism + " trigger \xB7 " + timer.label));
+      }
+      const button = factButton(M.fact(access.role + " \xB7 " + op.label, access.source), snapId);
+      button.dataset.stateOperation = access.operation;
+      line.append(button);
+      for (const site of access.transaction || []) line.append(factButton(M.fact("Transaction \xB7 " + site.role, site.source), snapId));
+      if (resource.kind === "Database" && !access.transaction) line.append(mkEl("span", "arch-muted", "Transaction unknown"));
+      const path = index.paths.get(access.handler || access.functionId);
+      if (path) line.append(followOperation(path, "Control \u2192 " + path.label));
+      body.append(line);
+    }
+    inspectorBody.append(section.details);
+    if (resource.kind === "Database") renderRowEvidence(resource, snapId);
+  }
+  function renderRowEvidence(resource, snapId) {
+    const section = mkSection("Row versions", "Evidence", true);
+    const body = section.body;
+    body.classList.add("organism-flow-block");
+    body.append(mkEl(
+      "p",
+      "arch-muted",
+      "Shared table only. A read needs the same row and a unique committed version. SQL alone cannot confirm a commit."
+    ));
+    inspectorBody.append(section.details);
+    function results(destination, operations) {
+      destination.replaceChildren();
+      for (const result of M.versionLinks(operations)) {
+        const { read, writer } = result;
+        const row = mkEl("div", "organism-flow-block organism-flow-lane");
+        row.dataset.rowKey = read.key || "unknown";
+        if (writer) row.dataset.causalWriter = writer.id;
+        row.append(
+          mkEl("strong", "", (read.key || "Unknown key") + " \xB7 " + result.candidates + " writes"),
+          mkEl("span", "", (writer ? "Continuation \xB7 " : "No continuation \xB7 ") + result.reason)
+        );
+        for (const op of [writer, read].filter(Boolean)) {
+          row.append(factButton(M.fact(op.role + " \xB7 " + op.id, op.access.source, "line", op.origin), snapId));
+        }
+        destination.append(row);
+      }
+    }
+    const recording = currentState()?.activeRecording;
+    if (recording) {
+      const captured = M.observedAccesses(resource, recording, snapId);
+      body.append(factRow("Recorded run", recording.name));
+      for (const op of captured) body.append(factRow(op.id, op.role + " \xB7 " + (op.key || "Key unknown") + " \xB7 " + (op.version || "Version unknown") + (op.failed ? " \xB7 unconfirmed" : op.committed ? " \xB7 committed" : "")));
+      if (!captured.length) body.append(mkEl("span", "arch-muted", "No operation with matching source and row evidence."));
+      const output2 = mkEl("div", "organism-flow-block");
+      results(output2, captured);
+      body.append(output2);
+      return;
+    }
+    const form = mkEl("div", "organism-flow-block");
+    const output = mkEl("div", "organism-flow-block");
+    output.setAttribute("aria-live", "polite");
+    const fields = [];
+    const simulate = mkButton("Model row versions", () => {
+      simulate.remove();
+      form.append(mkEl("span", "arch-muted", "Simulation inputs \xB7 assume one database and a later read. Supply each committed or read version. Blank means unknown."));
+      for (const [i, access] of resource.accesses.entries()) {
+        const id = access.operation + " #" + (i + 1);
+        const label = document.createElement("label");
+        label.textContent = id + " \xB7 " + (access.key || "Key unknown");
+        const input = document.createElement("input");
+        input.dataset.versionInput = access.operation;
+        input.placeholder = access.role === "Read" ? "Read version" : "Committed version";
+        input.maxLength = 80;
+        input.autocomplete = "off";
+        label.append(input);
+        form.append(label);
+        fields.push({ id, access, input });
+      }
+      function update() {
+        results(output, fields.map(({ id, access, input }) => ({
+          id,
+          access,
+          role: access.role,
+          key: access.key,
+          namespace: "Modeled database",
+          table: resource.name,
+          committed: !access.transaction?.some((s) => s.role === "ROLLBACK") && !!input.value.trim(),
+          version: input.value.trim(),
+          origin: "Simulated \xB7 supplied versions"
+        })));
+      }
+      form.addEventListener("input", update);
+      form.append(output);
+      update();
+    });
+    body.append(simulate, form);
+  }
+  function reachedChecks() {
+    const recording = currentState()?.activeRecording;
+    return recording ? M.guardHits(participation(), recording, currentSnapshotId()) : null;
+  }
+  function checkEvidence(body, gate, snapId, observed) {
+    const { check } = gate;
+    const block = mkEl("div", "organism-flow-block organism-flow-lane");
+    block.dataset.guardRule = check.rule;
+    const spans = observed?.get(gate.id) || [];
+    const origin = spans.length ? "Reached \xB7 recorded" : observed ? "Code context \xB7 no matching span" : "Source code";
+    block.dataset.guardOrigin = spans.length ? "recorded" : "code";
+    block.append(
+      mkEl("strong", "", origin + " \xB7 " + check.kind),
+      factButton(M.fact("Predicate \xB7 " + check.condition, check.source), snapId),
+      mkEl("span", "arch-muted", "Category inferred from the predicate name. The rejection exits this body.")
+    );
+    for (const span of spans) {
+      const row = mkButton("Recorded check \xB7 " + span.spanKey, () => {
+        pausePlayback();
+        seekTo(span.startOffsetMs);
+        inspectMember(null, "span", { ...span, id: span.spanKey });
+      });
+      row.dataset.guardSpan = span.spanKey;
+      block.append(row);
+    }
+    const refusal = factButton(M.fact("Reject \u2192 " + check.rejection.role, check.rejection.source), snapId);
+    refusal.dataset.rejection = check.rule;
+    block.append(refusal);
+    if (gate.next) block.append(followOperation(gate.next, "Accept \u2192 " + gate.next.label));
+    else if (check.continuation) block.append(factButton(M.fact("Accept \u2192 " + check.continuation.role, check.continuation.source), snapId));
+    else block.append(mkEl("span", "arch-muted", "Further operations unknown."));
+    body.append(block);
+  }
+  function portChecks(entry, snapId) {
+    const gates = entry.gates || [];
+    const section = mkSection("Protection at this port", gates.length, true);
+    const observed = reachedChecks();
+    section.body.dataset.portChecks = String(gates.length);
+    const scope = !visibleModel.anatomy.sites?.checks ? "Check analysis unavailable in this snapshot." : entry.boundary.registration && !entry.boundary.participant && !entry.boundary.inline ? "The local handler could not be resolved." : "Scope limited to recognized early exits in the straight-line prefix of the local body. Middleware and indirect checks are unknown.";
+    section.body.append(mkEl("p", "arch-muted", (gates.length ? "Source order. " : "No check located for this operation. ") + scope));
+    for (const [i, gate] of gates.entries()) {
+      section.body.append(followOperation(gate, i + 1 + " \xB7 " + gate.mechanism + " \xB7 " + gate.check.rule));
+      checkEvidence(section.body, gate, snapId, observed);
+    }
+    inspectorBody.append(section.details);
+  }
+  function upstream(body, fn) {
+    const { callers, inputs } = participation().exchange;
+    for (const port of inputs.get(fn.id) || []) body.append(followOperation(port, "Entry \u2192 " + port.label));
+    for (const caller of callers.get(fn.id) || []) body.append(followOperation(caller, "Possible caller \xB7 " + caller.label));
+  }
+  function renderExchange(entry, snapId) {
+    const { peer, boundary, points } = entry;
+    const { direction, format, request, replies, participant, initiator, hub, signature } = boundary;
+    const head = points[0], inbound = direction === "inbound";
+    const local = head.home?.name || "Local endpoint";
+    const card = mkEl("div", "organism-hero-card organism-flow-block organism-system-card");
+    card.dataset.exchangeDirection = direction;
+    card.append(
+      mkEl("strong", "", inbound ? peer + " \u2192 " + local : local + " \u2192 " + peer),
+      factRow(request ? "Returned data" : "Format", format)
+    );
+    if (boundary.requestKind || request) card.append(factRow("Initiated by", initiator || "Unknown"));
+    if (boundary.input) card.append(factRow("Declared input", boundary.input));
+    if (boundary.declaration) {
+      const type = boundary.declaration;
+      const link = factButton(M.fact("Local declaration \xB7 " + type.name, type.source), snapId);
+      link.dataset.exchangeType = type.name;
+      card.append(link);
+      for (const member of type.members) card.append(factButton(M.fact(member.role, member.source), snapId));
+    }
+    if (signature) card.append(factButton(M.fact(signature.pattern + " \xB7 " + signature.request + " \u2192 " + signature.response, signature.source), snapId));
+    if (boundary.contract) card.append(factButton(M.fact("Contract \xB7 " + format, boundary.contract), snapId));
+    if (boundary.responseOperation) card.append(factRow("Response operation", boundary.responseOperation));
+    if (boundary.opaque) card.append(mkEl(
+      "p",
+      "arch-muted",
+      "Route ends at " + peer + ". The implementation is opaque. A response here describes the local contract."
+    ));
+    if (request) card.append(followOperation(request, "Request \u2192 " + request.label));
+    for (const reply of replies) card.append(followOperation(reply, "Response \u2192 " + reply.boundary.format));
+    if (boundary.requestKind && !replies.length) card.append(factRow("Response", "Return operation unknown"));
+    if (hub) {
+      card.append(mkEl("p", "arch-muted", "The project bus groups possible routes by subject. The external broker carries messages. A connection identifies a client endpoint. Delivery is unknown."));
+      const button = mkButton("Project bus \xB7 " + hub.displayName, () => inspectMember(null, "messageBus", hub));
+      button.dataset.projectBus = hub.id;
+      card.append(button);
+      for (const connection of boundary.connections || []) {
+        card.append(followOperation(connection, "Connection in project \xB7 " + connection.peer));
+      }
+    }
+    if (inbound && !request) {
+      const handler = points.find((p) => p.role === "Handler");
+      card.append(factRow("First local receiver", handler ? handler.home?.name + " \xB7 " + handler.label : local + " \xB7 handler unknown"));
+    }
+    if (participant) {
+      const path = participation().paths.get(participant.id);
+      if (path) card.append(followOperation(path, (inbound && !request ? "Explore from source \u2192 " : "Upstream \xB7 ") + participant.name));
+      else card.append(factButton(M.symbol(participant), snapId));
+      if (!inbound || request) upstream(card, participant);
+    } else if (inbound && !request) {
+      if (boundary.path) card.append(followOperation(boundary.path, "Explore from source \u2192 " + boundary.operation));
+      card.append(factButton(M.fact("First known site", head.source), snapId));
+    }
+    inspectorBody.append(card);
+    portChecks(entry, snapId);
+  }
+  function renderSite(entry, snapId) {
+    const { layer, label, points, mechanism, send, receive, bus, subject, sender, site } = entry;
+    const structural = layer === "foundation" || layer === "contracts";
+    const card = mkEl("div", "organism-hero-card organism-system-card");
+    const previous = participation().byId.get(entry.back?.at(-1));
+    if (previous) inspectorBody.append(mkButton("\u2190 Back to " + previous.label, () => showSite({ ...previous, back: entry.back.slice(0, -1) }), "arch-btn organism-path-back"));
+    card.dataset.selectedSite = layer;
+    card.dataset.mechanism = mechanism;
+    card.append(
+      mkEl("span", "organism-kind-pill", layerNames[layer] + " \xB7 " + mechanism),
+      mkEl("h4", "", label)
+    );
+    const note = (text) => card.append(mkEl("p", "organism-hero-summary", text));
+    note(structural ? "Static dependency \xB7 potential impact of an edit" : "Explore from source \xB7 possible operation");
+    if (!structural) card.append(exploreButton(startAt(entry)));
+    if (entry.reason) note(entry.reason);
+    if (!overlays.has(layer)) note("Overlay hidden \xB7 select " + layerNames[layer] + " to restore this site.");
+    if (entry.gap) note(entry.gap);
+    if (entry.decl && !points.some((p) => p.role === "Produces")) note("Producer unknown.");
+    if (entry.decl && !points.some((p) => p.role === "Consumes")) note("Consumer unknown.");
+    if (send?.inputType) note("Declared input \xB7 " + send.inputType);
+    if (layer === "transport" && !send && !receive && !bus && !entry.caller) note("No remote peer resolved at this site.");
+    if (entry.peer && !entry.boundary) note("External or unresolved peer \xB7 " + entry.peer);
+    if (send || receive) {
+      if (mechanism === "IPC") note("Process boundary \xB7 pipe, socket or process channel. Peer process identity unknown.");
+      if (mechanism === "Queue") note("Queue boundary \xB7 producer \u2192 destination \u2192 eligible consumer. Routing rule unknown.");
+      if (mechanism === "Bridge") note("Runtime boundary \xB7 sender \u2192 named handler");
+      if (mechanism === "gRPC") note(receive?.pattern || send?.pattern || "RPC pattern unknown");
+      card.append(
+        factRow("Request", send?.request || receive?.request || "Wire format unknown"),
+        factRow("Response", receive?.response || (entry.reply?.length ? "Response operations below" : "Return path and format unknown"))
+      );
+      if (send && receive) note("Candidate match by " + mechanism + " operation and destination.");
+      if (receive?.handler && !points.some((p) => p.role === "Handler")) note("Unresolved handler \xB7 " + receive.handler);
+      if (receive && !receive.handler && !receive.inlineHandler && receive.direction !== "interface") {
+        note("Receiving operation found. Handler implementation unknown.");
+      }
+    }
+    if (bus) {
+      if (sender) note((sender.code?.subjectExpression || "Topic") + " \u2192 " + subject.subject);
+      if (entry.listener) note(M.matchReason(subject, entry.listener));
+      if (sender) note("Wire expression \xB7 " + (sender.code?.payload || "unknown") + (sender.role === "request" ? " \xB7 reply path unknown" : " \xB7 one-way publication"));
+      if (site) {
+        note(M.deliveryRule(bus, site));
+        if (!points.some((p) => p.role === "Handler")) note("Handler unresolved \xB7 " + (site.code?.callback || "unknown"));
+      }
+      note("Receipt unknown. A topic match cannot identify a delivered message.");
+      const topic = mkButton("Topic \xB7 " + subject.subject, () => inspectMember(
+        null,
+        "messageSubject",
+        { ...subject, busId: bus.id, busName: bus.displayName }
+      ), "arch-btn");
+      topic.dataset.systemTopic = subject.subject;
+      card.append(topic);
+      if (sender) card.append(mkButton("Follow a message", () => openMessageRoute(bus, subject, sender), "arch-btn"));
+      if (sender?.code?.projection) {
+        const input = sender.code.projection;
+        note("Input \xB7 " + input.type + " \u2192 " + sender.code.payload + " \xB7 UTF-8 bytes of " + input.sentField);
+        card.append(factButton(M.fact(input.type, input.declaration), snapId));
+        for (const field of input.fields) card.append(factButton(M.fact(field.name + (field.name === input.sentField ? " \xB7 used" : " \xB7 omitted"), field.source), snapId));
+      }
+    }
+    inspectorBody.append(card);
+    if (entry.boundary) renderExchange(entry, snapId);
+    if (entry.check) {
+      checkEvidence(inspectorBody, entry, snapId, reachedChecks());
+      if (entry.protects.length) systemRows("Protected operations", entry.protects);
+      else inspectorBody.append(factButton(M.fact("Local body \xB7 " + entry.label, entry.check.entry), snapId));
+    }
+    if (layer === "transport" && entry.exchanges?.length) {
+      systemRows("External ports", entry.exchanges);
+      for (const port of entry.exchanges) if (port.boundary.direction === "inbound") portChecks(port, snapId);
+    }
+    if (layer === "control") renderControl(entry, snapId);
+    if (entry.resource) renderStateResource(entry, snapId);
+    if (entry.actions || entry.resource) {
+      whyHere(points.map((p) => M.fact(p.role + " \xB7 " + p.label, p.source)));
+      return;
+    }
+    for (const linked of new Set([entry.contract, entry.route, ...entry.routes || [], ...entry.joints || []].filter(Boolean))) {
+      inspectorBody.append(siteRow(linked));
+    }
+    if (entry.caller) inspectorBody.append(factButton(M.symbol(entry.caller), snapId));
+    const endpoints = mkSection(structural ? "Definition and uses" : "Operations and ports", points.length, true);
+    const facts = [];
+    const seenPeers = /* @__PURE__ */ new Set([entry.contract, entry.route, ...entry.routes || [], ...entry.joints || []]);
+    for (const p of points) {
+      const citation = M.fact(p.role + " \xB7 " + p.home?.name + " \xB7 " + p.label, p.source);
+      facts.push(citation);
+      const action = factButton(citation, snapId);
+      action.dataset.systemPoint = p.role;
+      endpoints.body.append(action);
+      const peers = participation().bySite.get(M.siteKey(p.source)) || [];
+      for (const peer of peers) if (peer.entry.layer !== layer && !seenPeers.has(peer.entry)) {
+        seenPeers.add(peer.entry);
+        endpoints.body.append(siteRow(peer.entry, peer.point));
+      }
+    }
+    inspectorBody.append(endpoints.details);
+    for (const m of entry.decl?.members || []) {
+      const field = M.fact(m.role, m.source);
+      facts.push(field);
+      inspectorBody.append(factButton(field, snapId));
+    }
+    for (const loc of entry.returns || []) inspectorBody.append(factButton(M.fact("Return", loc), snapId));
+    for (const reply of entry.reply || []) {
+      const response = M.fact("Response \xB7 " + reply.operation, reply.source);
+      const action = factButton(response, snapId);
+      action.dataset.systemPoint = "Response";
+      facts.push(response);
+      inspectorBody.append(action);
+    }
+    whyHere(facts);
+  }
+  function cellSystems(cell) {
+    const index = participation();
+    const layers = /* @__PURE__ */ new Set();
+    for (const role of cell.roles) {
+      for (const { entry } of index.bySite.get(M.siteKey(role.site)) || []) layers.add(entry.layer);
+    }
+    return Array.from(layers);
+  }
+  function systemParticipation(detail, cell = null) {
+    const index = participation();
+    const keys = /* @__PURE__ */ new Set();
+    const members = cell ? [cell] : detail.cells;
+    for (const unit of members) {
+      for (const role of unit.roles) keys.add(M.siteKey(role.site));
+    }
+    const entries = /* @__PURE__ */ new Map();
+    for (const key of keys) for (const { entry } of index.bySite.get(key) || []) {
+      entries.set(entry.id, entry);
+    }
+    if (entries.size) systemRows("Participating operations", Array.from(entries.values()), !!overlays.size);
+    if (!cell) return;
+    for (const local of index.locals) {
+      if (!local.points.some((p) => keys.has(M.siteKey(p.source)))) continue;
+      const section = mkSection("Local type \xB7 " + local.decl.name, local.decl.kind, true);
+      for (const p of local.points) section.body.append(factButton(M.fact(p.role, p.source), currentSnapshotId()));
+      for (const field of local.decl.members) section.body.append(factButton(M.fact(field.role, field.source), currentSnapshotId()));
+      inspectorBody.append(section.details);
+    }
+  }
+  function openMessageRoute(bus, subject, sender, endpoint = sender) {
+    const item = M.messageRoute(bus, subject, sender, visibleIdx);
+    const home = organOfModule(endpoint.moduleId, endpoint.code?.handlerId || endpoint.functionId);
+    dismissCutaway();
+    if (shellMode !== "shell") setShellMode("shell", { fitAfterExit: false });
+    const hit = {
+      kind: "messageRoute",
+      id: item.id,
+      item,
+      organId: home && home.id,
+      transport: true,
+      contracts: !!(sender.code && sender.code.projection),
+      sample: null
+    };
+    selectAndInspect(hit, { focusCamera: false });
+    inspectorBody.scrollTop = 0;
+  }
+  function renderMessageLinks(accept) {
+    const buses = visibleModel && visibleModel.anatomy && visibleModel.anatomy.messageBuses || [];
+    const links = [];
+    for (const bus of buses) {
+      const listeners = /* @__PURE__ */ new Map(), incoming = /* @__PURE__ */ new Map();
+      for (const topic of bus.subjects) {
+        for (const site of topic.subscribers) {
+          if (accept(site, topic)) listeners.set(site.fileId + ":" + site.line, { topic, site });
+        }
+      }
+      if (listeners.size) {
+        for (const d of bus.deliveries || []) {
+          const listener = listeners.get(d.targetFileId + ":" + d.targetLine);
+          if (!listener) continue;
+          listener.matched = true;
+          incoming.set(d.subjectId + "|" + d.sourceFileId + ":" + d.sourceLine, listener.site);
+        }
+      }
+      for (const subject of bus.subjects) {
+        for (const sender of subject.publishers) {
+          const receiver = incoming.get(subject.id + "|" + sender.fileId + ":" + sender.line);
+          if (!accept(sender, subject) && !receiver) continue;
+          const origin = visibleIdx.functionsById.get(sender.functionId);
+          const name = origin ? origin.name : sender.role;
+          const row = hitRow(
+            receiver ? subject.subject + " \u21E2 " + (receiver.code?.callback || "Subscriber") : name + " \u2192 " + subject.subject,
+            bus.displayName,
+            receiver ? "Possible delivery \xB7 registration line " + receiver.line : (sender.code?.payload || sender.filePath) + " \xB7 line " + sender.line,
+            "",
+            () => openMessageRoute(bus, subject, sender, receiver)
+          );
+          row.dataset.routeSubject = subject.subject;
+          links.push(row);
+        }
+      }
+      for (const listener of listeners.values()) {
+        if (listener.matched) continue;
+        const { site, topic } = listener;
+        const item = Object.assign({ busId: bus.id, busName: bus.displayName }, topic);
+        links.push(hitRow(
+          topic.subject,
+          "Registration",
+          "No known publisher \xB7 line " + site.line,
+          "",
+          () => inspectMember(organOfModule(site.moduleId, site.code?.handlerId || site.functionId)?.id, "messageSubject", item)
+        ));
+      }
+    }
+    if (!links.length) return;
+    const section = mkSection("Follow a message", links.length, true);
+    section.body.append(...links);
+    inspectorBody.append(section.details);
+  }
+  function renderMessageRoute(hit, snapId) {
+    const route = hit.item;
+    const { bus, subject, sender, origin, receivers } = route;
+    const send = sender.code || {};
+    const projection = send.projection;
+    const example = hit.sample;
+    const ownerName = (site) => (organOfModule(site.moduleId, site.code?.handlerId || site.functionId) || visibleIdx.modulesById.get(site.moduleId) || {}).name || site.moduleId;
+    const hero = mkEl("div", "organism-hero-card organism-message-route");
+    hero.dataset.routeId = route.id;
+    hero.append(mkEl("span", "organism-kind-pill", example ? "Simulation \xB7 supplied example" : "Explore from source"));
+    hero.append(mkEl("h4", "", ownerName(sender) + " \u2192 " + bus.displayName + " \xB7 " + subject.subject));
+    const actions = mkEl("div", "organism-action-row");
+    function refresh(control) {
+      if (sceneApi) sceneApi.setSelection(hit);
+      renderInspector();
+      const next = inspectorBody.querySelector('[data-route-control="' + control + '"]');
+      if (next instanceof HTMLElement) next.focus({ preventScroll: true });
+    }
+    for (const key of ["transport", "contracts"]) {
+      const button = mkButton(key === "transport" ? "\u2192 Transport" : "\u25C7 Contracts", () => {
+        hit[key] = !hit[key];
+        refresh(key);
+      }, "arch-btn" + (hit[key] ? " on" : ""));
+      button.dataset.routeControl = key;
+      button.setAttribute("aria-pressed", String(hit[key]));
+      actions.append(button);
+    }
+    const start = () => {
+      const entry = participation().bySite.get(M.siteKey(sender))?.find(({ entry: entry2 }) => entry2.layer === "transport" && entry2.sender === sender)?.entry;
+      return entry ? startAt(entry) : { label: subject.subject, source: sender, fnId: origin?.id };
+    };
+    hero.append(actions, mkButton("Explore from source", () => openScenario(start()), "arch-btn"));
+    if (M.supportsOrderExample(projection) && receivers.length <= 1 && !receivers.some((r) => r.site.code?.queueGroup)) {
+      const simulate = mkButton(example ? "Return to source exploration" : 'Simulate example \xB7 ID "42", Cents 1500', () => {
+        hit.sample = example ? null : M.orderExample(projection, "42", 1500);
+        openScenario(start(), hit.sample);
+        refresh("example");
+      }, "arch-btn organism-primary-btn");
+      simulate.dataset.routeControl = "example";
+      hero.append(simulate);
+    }
+    if (example) {
+      hero.append(mkEl("p", "organism-hero-summary", "Supplied input \xB7 " + example.input));
+      hero.append(mkEl("p", "organism-wire-value", send.payload + " \u2192 " + example.wire));
+      hero.append(mkEl("p", "organism-hero-summary", "Derived from ID as UTF-8. Cents is omitted from the message."));
+    }
+    inspectorBody.append(hero);
+    whyHere(M.routeFacts(route, visibleIdx, example));
+    function source(parent, label, role, location, layer = "") {
+      if (!location) return;
+      const address = location.filePath + ":" + location.line;
+      const row = hitRow(label, role, address + " \u2197", "", () => openSource(location.filePath, location.line, void 0, snapId));
+      row.dataset.routeSource = address;
+      if (layer) row.dataset.routeLayer = layer;
+      parent.append(row);
+    }
+    function note(parent, text) {
+      parent.append(mkEl("p", "organism-hero-summary", text));
+    }
+    function section(title) {
+      const sec = mkSection(title, "", true);
+      sec.details.classList.add("organism-route-section");
+      inspectorBody.append(sec.details);
+      return sec.body;
+    }
+    function unmatched(parent) {
+      note(parent, "No known subscriber" + (isFolderFiltered ? " in this folder" : "") + ". The outgoing publication remains visible.");
+    }
+    const input = section("Sender \xB7 " + ownerName(sender));
+    if (origin) source(input, origin.name, "Function", origin.sourceLocation);
+    if (hit.transport) {
+      source(input, sender.snippet || subject.subject, sender.role, sender, "transport");
+      note(input, (send.subjectExpression || subject.symbol || "Subject") + " \u2192 " + subject.subject);
+      source(input, subject.subject, "Subject definition", send.subjectDefinition);
+    }
+    if (hit.contracts) {
+      const contract = section("\u25C7 Contracts \xB7 message boundary");
+      if (projection) {
+        source(contract, projection.parameter + " \xB7 " + projection.type, "Input type", projection.declaration);
+        for (const field of projection.fields) {
+          const sent = field.name === projection.sentField;
+          source(contract, field.name + " \xB7 " + field.type, sent ? "Used for bytes" : "Omitted", field.source);
+        }
+        note(contract, "Only " + projection.sentField + " becomes bytes. The struct stays in " + ownerName(sender) + ".");
+      } else {
+        note(contract, "Input type and field selection unresolved.");
+      }
+      source(contract, send.payload || sender.snippet || subject.subject, "Wire expression", sender, "contracts");
+      if (projection) note(contract, "[]byte \xB7 UTF-8" + (example ? " \xB7 " + example.wire : " \xB7 value unknown"));
+    }
+    if (!hit.transport && !hit.contracts) note(input, "Overlays hidden. Select Transport or Contracts to inspect the crossing.");
+    if (!receivers.length) unmatched(input);
+    for (const [index, receiver] of receivers.entries()) {
+      const { site, listener, handler, calls } = receiver;
+      const detail = site.code || {};
+      const destination = section("\u2192 " + ownerName(site) + " \xB7 " + (detail.callback || "Subscription"));
+      destination.parentElement.dataset.receiver = String(index);
+      const exact = listener.subject === subject.subject && !/[* >]/.test(subject.subject);
+      note(destination, "Possible delivery \xB7 " + (exact ? "exact subject" : "pattern") + " match to " + listener.subject + ". Source alone cannot establish receipt.");
+      note(destination, M.deliveryRule(bus, site));
+      if (hit.transport) {
+        source(destination, site.snippet || listener.subject, "Registration", site);
+        if (listener.id !== subject.id) source(destination, listener.subject, "Pattern definition", detail.subjectDefinition);
+      }
+      if (!handler) {
+        note(destination, "Handler unresolved.");
+        continue;
+      }
+      source(destination, handler.name, "Handler", handler.sourceLocation);
+      if (example) note(destination, "Assumed delivery for this example \xB7 received bytes = " + example.wire);
+      for (const step of calls) {
+        const { call, target, outputs } = step;
+        source(destination, call.expression, "Call site", call.source);
+        if (call.use === "stringFromData") {
+          note(destination, example ? "Derived receiver string \xB7 " + example.decoded : "Message bytes \u2192 string \xB7 value unknown");
+        }
+        if (target) source(destination, target.name, "Definition", target.sourceLocation);
+        else note(destination, "Target unresolved.");
+        for (const output of outputs) {
+          const { topic, publication } = output;
+          source(destination, publication.snippet || topic.subject, publication.role, publication);
+          if (output.forwarded) note(destination, "Reuses message data" + (example ? " \xB7 " + example.wire : ""));
+          const next = mkButton("Follow \u2192 " + topic.subject, () => openMessageRoute(bus, topic, publication), "arch-btn");
+          next.dataset.routeSubject = topic.subject;
+          destination.append(next);
+          if (!bus.deliveries.some((d) => d.subjectId === topic.id && d.sourceFileId === publication.fileId && d.sourceLine === publication.line)) unmatched(destination);
+        }
+      }
+    }
+  }
+  function factButton(site, snapId) {
+    const where = site.filePath ? site.filePath + (site.line ? ":" + site.line + (site.endLine > site.line ? "\u2013" + site.endLine : "") : "") : "";
+    const module2 = site.moduleId && visibleIdx.modulesById.get(site.moduleId);
+    const open = site.filePath ? () => openSource(site.filePath, site.line, site.endLine, snapId) : module2 ? () => inspectMember(selection?.organId || cutawayId, "module", module2) : null;
+    const row = open ? mkButton("", open, "organism-evidence-action") : mkEl("div", "organism-evidence-action");
+    row.dataset.precision = site.precision;
+    if (where) row.dataset.atlasSource = where;
+    row.append(
+      mkEl("span", "organism-hit-sub", site.origin + " \xB7 " + site.precision),
+      mkEl("strong", "", site.label || site.precision)
+    );
+    if (where) row.append(mkEl("span", "arch-path", where + " \u2197"));
+    return row;
+  }
+  function deferredSection(title, badge, fill) {
+    const section = mkSection(title, badge, false);
+    section.details.addEventListener("toggle", function load() {
+      if (!section.details.open) return;
+      section.details.removeEventListener("toggle", load);
+      fill(section.body);
+    });
+    return section.details;
+  }
+  function evidenceRows(parent, facts, snapId) {
+    const seen = /* @__PURE__ */ new Set();
+    for (const site of facts) {
+      const key = JSON.stringify(site);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      parent.append(factButton(site, snapId));
+    }
+    if (!seen.size) parent.append(mkEl("p", "arch-muted", "Unknown \xB7 no source sites in this snapshot."));
+  }
+  function whyHere(facts, parent = inspectorBody) {
+    const snapId = currentSnapshotId();
+    const section = deferredSection("Why here?", "", (body) => evidenceRows(body, facts, snapId));
+    section.dataset.atlasWhy = "";
+    parent.append(section);
+  }
+  function renderAtlasCounts(groupId = null) {
+    const st = currentState(), full = st.model;
+    if (!full) return;
+    const filtered = isFolderFiltered || !isAllLayersEnabled() || atlasFocus || neighborFocus;
+    let visibility = null;
+    if (filtered) {
+      const layers = M.evaluateLayerVisibility(visibleModel, currentLayerFilterArg());
+      const focus = M.evaluateFocusVisibility(visibleModel, layers, atlasFocus);
+      visibility = M.combineVisibility(focus, M.evaluateNeighborIsolation(visibleModel, neighborFocus));
+      visibility.focus = atlasFocus;
+    }
+    const snap = full.snapshotId;
+    const selectedRecording = st.comparison ? scenarioRecord : st.activeRecording;
+    const recording = selectedRecording?.snapshotId === snap ? selectedRecording : null;
+    const metrics = M.atlasCounts(full, groupId, visibility, recording);
+    const profile = full.anatomy?.profile || {};
+    const inclusion = profile.includesTestsAndDocs || profile.excludedSummary?.startsWith("Showing all") ? "Tests and docs included" : profile.includesTestsAndDocs === false ? "Tests and docs excluded" : "Test and doc coverage unknown";
+    const summary = mkEl("div", "organism-count-summary");
+    summary.append(
+      mkEl("strong", "", "Size and coupling"),
+      mkEl("div", "arch-path", snap + " \xB7 " + inclusion),
+      mkEl("div", "organism-hit-sub", (filtered ? "Visible / snapshot total \xB7 " : "") + "Source structure \xB7 + means the full count is unknown.")
+    );
+    const grid = mkEl("div", "organism-kpi-grid");
+    const disclosure = mkEl("div", "organism-count-disclosure");
+    const list = mkSection("Boundaries and dependencies", "", false);
+    function count(metric) {
+      if (metric.name === "Recorded message events" && !recording) return "Unknown";
+      return (filtered ? metric.visible + " / " : "") + metric.total + (metric.unknown ? "+" : "");
+    }
+    function rows(body, metric) {
+      if (metric.name === "Recorded message events") {
+        body.append(mkEl("p", "arch-muted", recording ? "Recorded observation \xB7 " + (recording.id || recording.name || snap) + " \xB7 sends and receives counted separately." : "No recording bound to this snapshot."));
+      }
+      if (!metric.rows.length) body.append(mkEl("p", "arch-muted", "None identified in this scope."));
+      for (const row of metric.rows) {
+        const details = deferredSection(
+          row.title,
+          filtered ? row.visible ? "Visible" : "Filtered" : "",
+          (el) => evidenceRows(el, row.facts, snap)
+        );
+        details.dataset.participant = row.id;
+        body.append(details);
+      }
+    }
+    for (const [i, metric] of metrics.entries()) {
+      if (i < 4) {
+        const tile = mkButton("", () => {
+          const wasOpen = tile.getAttribute("aria-expanded") === "true";
+          grid.querySelectorAll("button").forEach((b) => b.setAttribute("aria-expanded", "false"));
+          disclosure.replaceChildren();
+          if (wasOpen) return;
+          tile.setAttribute("aria-expanded", "true");
+          rows(disclosure, metric);
+        }, "organism-kpi-tile");
+        tile.append(mkEl("span", "organism-kpi-val", count(metric)), mkEl("span", "organism-kpi-lbl", metric.name));
+        tile.setAttribute("aria-expanded", "false");
+        tile.dataset.metric = metric.name;
+        grid.append(tile);
+      } else {
+        const details = deferredSection(metric.name, count(metric), (body) => rows(body, metric));
+        details.dataset.metric = metric.name;
+        list.body.append(details);
+      }
+    }
+    const partial = metrics.find((m) => m.name === "Files with limited analysis");
+    if (partial?.total) summary.append(mkEl(
+      "div",
+      "organism-hit-sub",
+      "Partial analysis \xB7 file only for " + partial.total + ". Unrecognized functions are unknown."
+    ));
+    summary.append(grid, disclosure, list.details);
+    inspectorBody.append(summary);
+  }
+  function roleRows(parent, roles, groupId) {
+    for (const r of roles) {
+      const site = r.site;
+      const address = site.filePath ? site.filePath + (site.line ? ":" + site.line : "") : site.moduleId;
+      const row = hitRow(r.label, r.name, address, "", () => inspectMember(groupId, "atlasRole", r));
+      row.dataset.atlasRole = r.name;
+      row.dataset.sourceId = r.sourceId;
+      parent.append(row);
+    }
+  }
+  function jobRow(job, groupId) {
+    const row = hitRow(job.name, "Suggested", job.reason, "", () => inspectMember(groupId, "atlasJob", job));
+    row.dataset.atlasJob = job.name;
+    return row;
+  }
+  function renderCell(cell, group) {
+    const hero = mkEl("div", "organism-hero-card");
+    hero.dataset.atlasCell = cell.id;
+    const scope = cell.functions.some((fn) => fn.sourceLocation) ? cell.functions.length === 1 ? "Function" : "Cooperating functions" : cell.files.length ? "File" : "Module";
+    hero.append(
+      mkEl("span", "organism-kind-pill", "Suggested cell \xB7 " + scope),
+      mkEl("h4", "", cell.name),
+      mkEl("p", "organism-hero-summary", cell.responsibility),
+      mkEl("div", "arch-path", group.name + " \xB7 " + (cell.files.map((f) => f.filePath).join(" + ") || "Module only"))
+    );
+    inspectorBody.append(hero);
+    whyHere([
+      M.fact("Grouped by resolved calls, registration or available declaration scope.", null, "suggestion", "Heuristic"),
+      ...cell.facts
+    ]);
+    systemParticipation(null, cell);
+    const trigger = cell.triggers.filter((r) => r.name !== "Public method");
+    inspectorBody.append(factRow("Trigger", (trigger.length ? trigger : cell.triggers).map((r) => r.label).join(", ") || "Unknown"));
+    if (cell.jobs.length) {
+      const jobs = mkSection("Cooperating operations", cell.jobs.length, true);
+      for (const job of cell.jobs) jobs.body.append(jobRow(job, group.id));
+      inspectorBody.append(jobs.details);
+    }
+    function roles(title, sites, open = true) {
+      const section = mkSection(title, sites.length, open);
+      roleRows(section.body, sites, group.id);
+      if (!sites.length) section.body.append(mkEl("p", "arch-muted", "Unknown \xB7 no supported site."));
+      inspectorBody.append(section.details);
+    }
+    for (const [label, direction] of [
+      ["Inbound receptors", "inbound"],
+      ["Outbound ports", "outbound"],
+      ["Bidirectional requests and replies", "bidirectional"]
+    ]) {
+      roles(label, cell.roles.filter((r) => r.direction === direction));
+    }
+    roles("Operations and roles", cell.roles.filter((r) => !r.direction && r.name !== "Owned state"));
+    roles("Owned state", cell.roles.filter((r) => r.name === "Owned state"));
+    renderMessageLinks((site) => cell.roles.some((r) => r.site.filePath === site.filePath && r.site.line === site.line));
+    for (const file of cell.files) {
+      inspectorBody.append(hitRow(file.name, "Source file", file.filePath, "", () => inspectMember(group.id, "file", file)));
+    }
+  }
+  function renderCellPart(hit, group, snapId) {
+    const item = hit.item;
+    const detail = M.atlasAnatomy(visibleModel, visibleIdx, group);
+    const cell = detail.cells.find((c) => c.id === item.cellId);
+    if (cell) inspectorBody.append(mkButton(
+      "\u2190 Cell \xB7 " + cell.name,
+      () => inspectMember(group.id, "atlasCell", cell),
+      "arch-btn organism-cell-back"
+    ));
+    const hero = mkEl("div", "organism-hero-card");
+    if (hit.kind === "atlasRole") {
+      hero.dataset.selectedRole = item.name;
+      hero.append(
+        mkEl("span", "organism-kind-pill", item.name + (item.direction ? " \xB7 " + item.direction : "")),
+        mkEl("h4", "", item.label),
+        factButton(item.site, snapId)
+      );
+      inspectorBody.append(hero);
+      hero.append(exploreButton({ label: item.label, source: item.site }));
+      whyHere(item.facts);
+      for (const { entry, point } of participation().bySite.get(M.siteKey(item.site)) || []) {
+        inspectorBody.append(siteRow(entry, point));
+      }
+      const same = detail.roles.filter((r) => r.sourceId === item.sourceId && r.id !== item.id);
+      if (same.length) {
+        inspectorBody.append(mkEl("h5", "", "Other roles at this site"));
+        roleRows(inspectorBody, same, group.id);
+      }
+      const file = detail.files.find((f) => f.filePath === item.site.filePath);
+      if (file) inspectorBody.append(mkButton("All roles in " + file.name, () => inspectMember(group.id, "file", file)));
+      if (cell) for (const job of cell.jobs) inspectorBody.append(jobRow(job, group.id));
+      return;
+    }
+    hero.dataset.selectedJob = item.name;
+    hero.append(
+      mkEl("span", "organism-kind-pill", "Suggested group \xB7 Heuristic"),
+      mkEl("h4", "", item.name),
+      mkEl("p", "organism-hero-summary", item.reason)
+    );
+    inspectorBody.append(hero);
+    whyHere(item.facts);
+    inspectorBody.append(mkEl("h5", "", "Possible order \xB7 direct calls"));
+    for (const { fn, call } of item.steps) {
+      inspectorBody.append(factButton(M.symbol(fn), snapId), factButton(M.fact(call.expression, call.source), snapId));
+      if (call.use === "stringFromData") inspectorBody.append(factRow("Conversion", "Message bytes \u2192 string"));
+    }
+    if (item.steps.length > 1) inspectorBody.append(mkEl("p", "arch-muted", "Caller order is unknown."));
+    inspectorBody.append(
+      factButton(M.symbol(item.fn), snapId),
+      factButton(M.fact("Write \xB7 " + item.change.expression, item.change.source), snapId),
+      mkEl("h5", "", "State owner"),
+      factButton(M.fact("Package map \xB7 " + item.change.name, item.change.declaration), snapId)
+    );
+  }
+  let cutawayId = null;
+  function findOrgan(id) {
+    const anatomy = visibleModel && visibleModel.anatomy;
+    return id && anatomy && (anatomy.organGroups || []).find((group) => group.id === id);
+  }
+  function selectOrgan(id, parentId = null) {
+    const group = findOrgan(id);
+    if (!group) return;
+    if (cutawayId && cutawayId !== id) dismissCutaway();
+    if (shellMode !== "shell") setShellMode("shell", { fitAfterExit: false });
+    inspectMember(parentId, "organ", group);
+  }
+  function inspectMember(organId, kind, item) {
+    const hit = { kind, id: item.id, item, organId };
+    selectAndInspect(hit, { focusCamera: false });
+    inspectorBody.scrollTop = 0;
+  }
+  function dismissCutaway() {
+    cutawayId = null;
+    cutaway.hidden = true;
+    cutaway.replaceChildren();
+  }
+  function closeCutaway() {
+    const id = cutawayId;
+    dismissCutaway();
+    selectOrgan(id);
+    const button = inspectorBody.querySelector('[data-organism-control="open-cutaway"]');
+    if (button instanceof HTMLElement) button.focus();
+  }
+  function directionLabel(direction) {
+    return direction === "inbound" ? "\u2198 In" : direction === "outbound" ? "\u2197 Out" : "\u2195 In / out";
+  }
+  function openCutaway(group, rebuilding = false) {
+    const detail = M.atlasAnatomy(visibleModel, visibleIdx, group);
+    cutawayId = group.id;
+    const header = mkEl("header", "organism-section-head");
+    const close = mkButton("Close cutaway", closeCutaway, "arch-btn", "Restore the selected organ (Esc)");
+    close.dataset.organismControl = "close-cutaway";
+    header.append(mkButton(group.name, () => selectOrgan(group.id), "organism-crumb-btn"), close);
+    const membrane = mkEl("div", "organism-membrane");
+    function pick(kind, item, label, className, title) {
+      const button = mkButton(label, () => inspectMember(group.id, kind, item), className, title);
+      button.dataset.pickId = item.id;
+      button.dataset.pickKind = kind;
+      return button;
+    }
+    function rim(ports, name) {
+      if (!ports.length) return;
+      const edge = mkEl("div", "organism-rim");
+      edge.setAttribute("aria-label", name);
+      ports.forEach((port) => {
+        const label = directionLabel(port.direction) + " \xB7 " + port.title;
+        edge.append(pick("organPort", port, label, "organism-rim-port", label));
+      });
+      membrane.append(edge);
+    }
+    rim(detail.ports.filter((p) => p.direction !== "outbound"), "Inputs and bidirectional ports");
+    const tissue = mkEl("div", "organism-tissue");
+    detail.modules.forEach((mod) => {
+      const cluster = mkEl("div", "organism-cell-cluster");
+      cluster.append(pick("module", mod, mod.modulePath, "organism-module-name", mod.modulePath));
+      const cells = mkEl("div", "organism-cell-grid");
+      (visibleIdx.filesByModule.get(mod.id) || []).forEach((file) => {
+        cells.append(pick("file", file, file.name, "organism-cut-cell", file.filePath));
+      });
+      cluster.append(cells);
+      tissue.append(cluster);
+    });
+    membrane.append(tissue);
+    const units = mkEl("div", "organism-internal-links organism-behavior-list");
+    units.append(mkEl("strong", "", "Behavioral cells"));
+    for (const cell of detail.cells) {
+      const button = pick("atlasCell", cell, cell.name, "organism-cut-link", cell.responsibility);
+      button.dataset.cellSystems = cellSystems(cell).join(" ");
+      units.append(button);
+    }
+    membrane.append(units);
+    if (detail.links.length) {
+      const links = mkEl("div", "organism-internal-links");
+      links.append(mkEl("strong", "", "Internal connections"));
+      detail.links.forEach((link) => {
+        const kind = link.kind === "vessel" ? "Modules" : "Files";
+        links.append(pick(link.kind, link.item, kind + " \xB7 " + link.title, "organism-cut-link", link.title));
+      });
+      membrane.append(links);
+    }
+    rim(detail.ports.filter((p) => p.direction === "outbound"), "Outputs");
+    cutaway.replaceChildren(header, membrane);
+    cutaway.hidden = false;
+    cutaway.scrollTop = 0;
+    if (rebuilding) return;
+    selectOrgan(group.id);
+    close.focus();
+  }
+  function renderOrganPort(port, snapId) {
+    const hero = mkEl("div", "organism-hero-card");
+    hero.dataset.portId = port.id;
+    hero.append(mkEl("span", "organism-kind-pill", "Membrane port \xB7 " + port.direction));
+    hero.append(mkEl("h4", "", port.title));
+    const site = port.site;
+    if (site && site.filePath) {
+      const address = site.filePath + (site.line ? ":" + site.line : "");
+      hero.append(mkButton(address, () => openSource(site.filePath, site.line, void 0, snapId), "arch-btn arch-path"));
+    }
+    inspectorBody.append(hero);
+    const target = port.target;
+    if (!["systemSite", "entryPoint", "function", "messageSubject"].includes(target.kind)) {
+      hero.append(exploreButton({ label: port.title, source: site, moduleId: target.item.moduleId }));
+    }
+    if (target.kind === "systemSite") renderSite(target.item, snapId);
+    else if (target.kind === "entryPoint") renderEntryPointInspector(target.item, snapId);
+    else if (target.kind === "externalExchange") renderExternalExchangeInspector(target.item, snapId);
+    else if (target.kind === "function") renderFunctionInspector(target.item, snapId);
+    else if (target.kind === "messageSubject") renderMessageSubjectInspector(target.item, snapId);
+    else renderVesselInspector(target.item, target.kind, snapId);
+  }
+  let boundaryEditor = null;
+  function editBoundaries(group) {
+    const st = currentState(), model = st.model, data = model.boundaries;
+    const groups = model.anatomy.organGroups, idx = M.indexModel(model);
+    const source = groups.find((g) => g.id === group.id);
+    const panel = mkEl("section", "organism-boundaries");
+    const editor = { panel, group: group.id, token: data.token, update };
+    boundaryEditor = editor;
+    const button = (label, key, action) => {
+      const b = mkButton(label, action);
+      b.dataset.boundary = key;
+      return b;
+    };
+    const line = (text) => mkEl("div", "organism-hit-sub", text);
+    const close = () => {
+      boundaryEditor = null;
+      renderInspector();
+      inspectorBody.scrollTop = 0;
+    };
+    const back = button("\u2190 " + group.name, "cancel", close);
+    panel.append(
+      back,
+      mkEl("h4", "", "Project boundaries"),
+      line(data.document.snapshotId),
+      line("Move a whole module or a behavioral cell. Pinned cells keep their own home and source addresses.")
+    );
+    if (isFolderFiltered) panel.append(line("This preview includes the entire repository."));
+    const form = mkEl("div", "organism-boundary-form");
+    const result = mkEl("div", "organism-boundary-result");
+    result.setAttribute("aria-live", "polite");
+    const notice = mkEl("div", "organism-error-text");
+    notice.setAttribute("role", "alert");
+    const choices = (label, key, items) => {
+      const select = document.createElement("select");
+      select.className = "organism-select";
+      select.dataset.boundary = key;
+      select.setAttribute("aria-label", label);
+      for (const [id, title] of items) select.add(new Option(title, id));
+      return select;
+    };
+    const options = [
+      ["rename", "Rename"],
+      ["split", "Split into a new organ"],
+      ["merge", "Merge into another organ"],
+      ["move", "Move modules"],
+      ["cell", "Move cells"],
+      ["share", "Extract shared component"]
+    ];
+    const kind = choices("Change", "kind", options);
+    const fields = mkEl("div", "organism-boundary-form");
+    const others = groups.filter((g) => g.id !== group.id);
+    const describe = (g) => [g.id, g.name + " \xB7 " + g.paths.join(", ")];
+    const target = choices("Destination organ", "target", others.map(describe));
+    const name = document.createElement("input");
+    name.className = "organism-select";
+    name.maxLength = 100;
+    name.dataset.boundary = "name";
+    name.setAttribute("aria-label", "Organ name");
+    const selected = /* @__PURE__ */ new Set();
+    const assigned = new Set(data.assignedMembers);
+    const memberList = mkEl("div", "organism-boundary-form");
+    const cellList = mkEl("div", "organism-boundary-form");
+    const chosenFunctions = /* @__PURE__ */ new Set();
+    const functionLabel = (fn) => (fn.qualifiedName || fn.name) + " \xB7 " + fn.filePath;
+    const memberLabel = (id) => idx.functionsById.has(id) ? functionLabel(idx.functionsById.get(id)) : idx.modulesById.get(id)?.modulePath || id;
+    for (const cell of M.atlasAnatomy(model, idx, source).cells) {
+      if (!cell.functions.length) continue;
+      const row = mkEl("label", "organism-boundary-member");
+      const check = document.createElement("input");
+      check.type = "checkbox";
+      check.value = cell.id;
+      check.dataset.cell = cell.name;
+      check.addEventListener("change", () => {
+        for (const fn of cell.functions) {
+          if (check.checked) chosenFunctions.add(fn.id);
+          else chosenFunctions.delete(fn.id);
+        }
+      });
+      const content = mkEl("div");
+      content.append(mkEl("strong", "", cell.name));
+      for (const fn of cell.functions) content.append(line(functionLabel(fn) + (assigned.has(fn.id) ? " \xB7 Project-defined" : " \xB7 Follows module")));
+      row.append(check, content);
+      cellList.append(row);
+    }
+    if (!cellList.childElementCount) cellList.append(line("No function-backed cells in this organ."));
+    for (const id of source.moduleIds) {
+      const row = mkEl("label", "organism-boundary-member");
+      const check = document.createElement("input");
+      check.type = "checkbox";
+      check.value = id;
+      check.addEventListener("change", () => check.checked ? selected.add(id) : selected.delete(id));
+      const content = mkEl("div");
+      const origin = assigned.has(id) ? "Project-defined \xB7 inferred in " : "Inferred \xB7 ";
+      content.append(
+        mkEl("strong", "", idx.modulesById.get(id).modulePath),
+        line(origin + data.inferredHomes[id]),
+        line((idx.filesByModule.get(id) || []).map((f) => f.name).join(", "))
+      );
+      row.append(check, content);
+      memberList.append(row);
+    }
+    const refresh = () => {
+      fields.replaceChildren();
+      notice.textContent = "";
+      if (["rename", "split", "share"].includes(kind.value)) {
+        name.value = kind.value === "rename" ? group.name : "";
+        name.placeholder = kind.value === "share" ? "Shared component name" : "Organ name";
+        fields.append(name);
+      } else fields.append(line("Destination"), target);
+      if (kind.value === "cell") fields.append(line("Choose cells"), cellList);
+      else if (["split", "share", "move"].includes(kind.value)) fields.append(line("Choose modules"), memberList);
+      else fields.append(line("Members \xB7 " + [...source.moduleIds, ...source.functionIds || []].map(memberLabel).join(", ")));
+    };
+    kind.addEventListener("change", refresh);
+    refresh();
+    let requested = "", previous = "", waiting = false;
+    function preview(label, edit) {
+      if (waiting) return;
+      requested = label;
+      previous = currentState().boundaryPreview?.token;
+      waiting = true;
+      notice.textContent = "";
+      form.hidden = true;
+      result.replaceChildren(line("Calculating changes\u2026"));
+      inspectorBody.scrollTop = 0;
+      A.post("organismBoundaryPreview", { snapshotId: model.snapshotId, token: data.token, ...edit });
+    }
+    const submit = button("Preview changes", "preview", () => {
+      const action = kind.value;
+      if (["rename", "split", "share"].includes(action) && (!name.value.trim() || action === "rename" && name.value.trim() === source.name)) {
+        notice.textContent = "Enter a new name.";
+      } else if (["merge", "move", "cell"].includes(action) && !target.value) {
+        notice.textContent = "Choose another organ as the destination.";
+      } else if (action === "cell" && !chosenFunctions.size) {
+        notice.textContent = "Choose at least one cell.";
+      } else if (["split", "share", "move"].includes(action) && !selected.size) {
+        notice.textContent = "Choose at least one module.";
+      } else if (action === "split" && selected.size === source.moduleIds.length) {
+        notice.textContent = "A split needs at least one module on each side.";
+      } else preview(kind.selectedOptions[0].text, {
+        kind: action === "cell" ? "move" : action,
+        source: source.id,
+        name: name.value.trim(),
+        target: target.value,
+        members: Array.from(action === "cell" ? chosenFunctions : selected)
+      });
+    });
+    submit.classList.add("organism-primary-btn");
+    form.append(kind, fields, submit);
+    const rules = data.document.rules;
+    if (rules.length) form.append(mkEl("h4", "", "Saved rules \xB7 " + rules.length));
+    const reviews = (id) => data.reviews.filter((item) => item.ruleId === id);
+    for (const rule of rules.slice().sort((a, b) => reviews(b.id).length - reviews(a.id).length)) {
+      const card = mkEl("div", "organism-boundary-rule");
+      const destination = groups.find((g) => g.id === rule.target)?.name || rule.name;
+      const kindLabel = rule.kind === "move" && rule.members.some((id) => id.startsWith("fn:")) ? "cell" : rule.kind;
+      const title = options.find((o) => o[0] === kindLabel)?.[1] + " \xB7 " + destination;
+      card.append(mkEl("strong", "", title), line(rule.kind === "rename" ? rule.target : rule.members.map(memberLabel).join(", ")));
+      for (const issue of reviews(rule.id)) {
+        const items = issue.isTarget ? groups.map(describe) : issue.reference.startsWith("fn:") ? model.functions.filter((fn) => !assigned.has(fn.id)).map((fn) => [fn.id, functionLabel(fn)]) : model.modules.filter((m) => !assigned.has(m.id)).map((m) => [m.id, m.modulePath]);
+        const score = (item) => Number(issue.candidates.includes(item[0]));
+        items.sort((a, b) => score(b) - score(a));
+        const select = choices(
+          "Replacement for " + issue.reference,
+          "replacement",
+          [["", "Choose a replacement\u2026"], ...items.map((item) => [item[0], (score(item) ? "Candidate \xB7 " : "") + item[1]])]
+        );
+        const fix = button("Preview replacement", "repair", () => preview("Repair \xB7 " + issue.reference, {
+          kind: "repair",
+          ruleId: rule.id,
+          source: issue.reference,
+          target: select.value
+        }));
+        fix.disabled = true;
+        select.addEventListener("change", () => {
+          fix.disabled = !select.value;
+        });
+        card.append(line((issue.candidates.length > 1 ? "Ambiguous" : "Missing") + " \xB7 " + issue.reference), select, fix);
+      }
+      card.append(button("Remove rule\u2026", "remove", () => preview("Remove \xB7 " + title, { kind: "remove", ruleId: rule.id })));
+      form.append(card);
+    }
+    function update() {
+      const state2 = currentState(), change = state2.boundaryPreview;
+      if (state2.error) {
+        waiting = false;
+        form.hidden = false;
+        notice.textContent = state2.error;
+        result.replaceChildren();
+        return;
+      }
+      if (!waiting || !change || change.token === previous) return;
+      waiting = false;
+      result.replaceChildren(mkEl("h4", "", requested));
+      const diff = M.boundaryImpact(model, change.groups);
+      const section = (title, rows) => {
+        const box = mkSection(title, rows.length, true);
+        if (!rows.length) box.body.append(line("No changes"));
+        for (const row of rows) {
+          const card = mkEl("div", "organism-boundary-rule");
+          if (row.title) card.append(mkEl("strong", "", row.title));
+          card.append(line("Before \xB7 " + row.before), mkEl("div", "", "After \xB7 " + row.after));
+          box.body.append(card);
+        }
+        result.append(box.details);
+      };
+      section("Membership", diff.members);
+      section("Connections", diff.connections);
+      result.append(line("References needing review \xB7 " + data.reviews.length + " \u2192 " + change.reviews.length));
+      const apply = button("Apply", "apply", () => {
+        apply.disabled = true;
+        A.post("organismBoundaryApply", { snapshotId: model.snapshotId, token: change.token });
+      });
+      apply.classList.add("organism-primary-btn");
+      result.append(button("Edit again", "again", () => {
+        form.hidden = false;
+        result.replaceChildren();
+      }), apply);
+    }
+    panel.append(notice, form, result);
+    renderInspector();
+    inspectorBody.scrollTop = 0;
+    kind.focus();
+  }
+  function renderOrganInspector(group) {
+    const detail = M.atlasAnatomy(visibleModel, visibleIdx, group);
+    const hero = mkEl("div", "organism-hero-card");
+    hero.dataset.organId = group.id;
+    const paths = group.paths || [];
+    const folderOnly = !detail.entries.length && !detail.manifests.length;
+    const basis = group.projectDefined ? "Member paths" : paths.length > 1 ? "Matching feature folders" : "Common folder";
+    hero.append(mkEl("span", "organism-kind-pill", "Organ \xB7 " + M.boundaryOrigin(group) + (folderOnly && !group.projectDefined ? " \xB7 Folder-based suggestion" : "")));
+    hero.append(mkEl("h4", "", group.name));
+    const fallback = detail.entries.length ? "Provides entry points " + detail.entries.map((ep) => ep.name).join(", ") + "." : "Responsibility unresolved. No entry point identified.";
+    hero.append(mkEl("p", "organism-hero-summary", group.evidence && group.evidence.responsibility || fallback));
+    const messaging = detail.ports.filter((port) => port.target.kind === "messageSubject");
+    const api = detail.roles.filter((r) => r.name === "Public method");
+    if (api.length) hero.append(mkEl("p", "organism-hero-summary", "Public interfaces \xB7 " + api.slice(0, 3).map((r) => r.label).join(", ") + (api.length > 3 ? "\u2026" : "")));
+    if (detail.jobs.length) hero.append(mkEl(
+      "p",
+      "organism-hero-summary",
+      "State effects \xB7 " + detail.jobs.map((j) => j.name).join(", ")
+    ));
+    if (paths.length > 1) {
+      for (const path of paths) hero.append(factRow(path, detail.modules.filter((m) => M.isPathInFolder(m.modulePath, path)).map((m) => m.modulePath).join(", ") || "Filtered"));
+    }
+    if (messaging.length) {
+      hero.append(mkEl("p", "organism-hero-summary", "Message interfaces \xB7 " + messaging.slice(0, 3).map((port) => port.title).join(", ") + (messaging.length > 3 ? "\u2026" : "")));
+    }
+    hero.append(mkEl("div", "arch-path", basis + " \xB7 " + paths.join(" + ")));
+    hero.append(mkEl("div", "organism-hit-sub", countLabel(detail.modules.length, "module", "modules") + " \xB7 " + countLabel(detail.cells.length, "cell", "cells") + " \xB7 " + countLabel(detail.ports.length, "port", "ports")));
+    inspectorBody.append(hero);
+    const actions = mkEl("div", "organism-action-row");
+    const toggle = mkButton(cutawayId ? "Close cutaway" : "Open cutaway", () => {
+      if (cutawayId) closeCutaway();
+      else openCutaway(group);
+    }, "arch-btn organism-primary-btn");
+    toggle.dataset.organismControl = cutawayId ? "close-cutaway" : "open-cutaway";
+    actions.append(toggle, mkButton("Show only this organ", () => {
+      dismissCutaway();
+      pinOrgan(group);
+    }));
+    const st = currentState();
+    if (st.model.boundaries && !st.activeRecording && !st.comparison) {
+      const count = st.model.boundaries.reviews.length;
+      const edit = mkButton("Edit boundaries" + (count ? " \xB7 " + count + " to review" : ""), () => editBoundaries(group));
+      edit.dataset.boundary = "edit";
+      actions.append(edit);
+    }
+    inspectorBody.append(actions);
+    whyHere(detail.evidence);
+    renderAtlasCounts(group.id);
+    systemParticipation(detail);
+    function section(title, items, row, empty = "", open = true) {
+      if (!items.length && !empty) return;
+      const sec = mkSection(title, items.length || "", open);
+      if (!items.length) sec.body.append(mkEl("p", "arch-muted organism-tip", empty));
+      items.forEach((item) => sec.body.append(row(item)));
+      inspectorBody.append(sec.details);
+    }
+    function member(kind, item, name, badge, sub) {
+      const row = hitRow(name, badge, sub, "", () => inspectMember(group.id, kind, item));
+      row.dataset.memberKind = kind;
+      row.dataset.memberId = item.id;
+      return row;
+    }
+    const at = M.memberAt(visibleIdx);
+    const homes = M.organOwners(visibleModel.anatomy.organGroups);
+    renderMessageLinks((site) => (homes.get(at(site)) || homes.get(site.moduleId))?.id === group.id);
+    section("Manifests", detail.manifests, (file) => member("file", file, file.name, "File", file.filePath));
+    const assigned = new Set(st.model.boundaries?.assignedMembers || []);
+    section("Modules", detail.modules, (mod) => member(
+      "module",
+      mod,
+      mod.name,
+      mod.primaryLanguage,
+      mod.modulePath + (assigned.has(mod.id) ? " \xB7 Project-defined" : " \xB7 Inferred")
+    ));
+    section(
+      "Cells",
+      detail.cells,
+      (cell) => member(
+        "atlasCell",
+        cell,
+        cell.name,
+        countLabel(cell.files.length, "file", "files"),
+        [...cellSystems(cell).filter((id) => overlays.has(id)).map((id) => layerNames[id]), cell.responsibility].join(" \xB7 ")
+      ),
+      "No cells identified."
+    );
+    section("Source files", detail.files, (file) => member("file", file, file.name, "File", file.filePath), "", false);
+    section("Cooperating operations", detail.jobs, (job) => jobRow(job, group.id));
+    for (const proposal of detail.proposals) {
+      const sec = mkSection(proposal.title, "Heuristic", false);
+      sec.body.append(
+        factRow("Before", proposal.before.join(" | ")),
+        factRow("After", proposal.after.join(" | ")),
+        mkEl("p", "organism-hero-summary", proposal.reason)
+      );
+      whyHere(proposal.facts, sec.body);
+      inspectorBody.append(sec.details);
+    }
+    function ports(title, direction) {
+      section(
+        title,
+        detail.ports.filter((p) => p.direction === direction),
+        (p) => member("organPort", p, p.title, directionLabel(direction), p.site ? p.site.filePath : ""),
+        direction === "bidirectional" ? "" : "None identified."
+      );
+    }
+    ports("Inputs and entry points", "inbound");
+    ports("Outputs", "outbound");
+    ports("Bidirectional ports", "bidirectional");
+    const state2 = detail.roles.filter((r) => r.name === "Owned state");
+    section(
+      "State",
+      [...state2, ...detail.state],
+      (item) => item.peerName ? member("externalExchange", item, item.peerName, "Storage", item.summary) : member("atlasRole", item, item.label, "Package map", item.site.filePath),
+      "No storage identified. In-process state is unknown."
+    );
+    section("Neighbors", detail.neighbors, (peer) => hitRow(
+      peer.name,
+      "Organ",
+      peer.paths.join(", "),
+      "",
+      () => selectOrgan(peer.id, group.id)
+    ), "No neighboring organ identified.");
+    section("Static dependencies", detail.dependencies, (dep) => member(dep.kind, dep.item, dep.title, "Import", ""), "", false);
+    section("Internal connections", detail.links, (link) => member(
+      link.kind,
+      link.item,
+      link.title,
+      link.kind === "vessel" ? "Modules" : "Files",
+      ""
+    ), "", false);
   }
   function renderGroupsOverview() {
     const anatomy = visibleModel && visibleModel.anatomy;
@@ -24380,7 +30341,7 @@ window.MVPanels = {
         list.append(hitRow(
           bus.displayName || bus.id,
           countLabel((bus.subjects || []).length, "subject", "subjects"),
-          countLabel((bus.moduleIds || []).length, "module", "modules") + " \xB7 " + countLabel((bus.deliveries || []).length, "delivery", "deliveries"),
+          countLabel((bus.moduleIds || []).length, "module", "modules") + " \xB7 " + countLabel((bus.deliveries || []).length, "possible delivery", "possible deliveries"),
           ps.color,
           function() {
             selectAndInspect({ kind: "messageBus", id: bus.id, item: bus }, { focusCamera: true });
@@ -24390,11 +30351,9 @@ window.MVPanels = {
       sec.body.append(list);
       inspectorBody.append(sec.details);
     }
-    const groups = (anatomy.organGroups || []).filter(function(g) {
-      return (g.moduleIds || []).length > 1;
-    });
+    const groups = (anatomy.organGroups || []).filter((g) => g.moduleIds.length);
     if (groups.length) {
-      const sec = mkSection("Organs", groups.length, false);
+      const sec = mkSection("Organs", groups.length, true);
       sec.body.append(mkEl("p", "arch-muted organism-tip", "An organ is the modules of one component. They stay together, whatever system each belongs to."));
       const list = mkEl("div", "organism-card-list");
       groups.slice().sort(function(a, b) {
@@ -24405,15 +30364,17 @@ window.MVPanels = {
           const organ = anatomy.organs && anatomy.organs[id];
           if (organ) systems.add(M.systemPalette(organ.system, dark).label);
         });
-        list.append(hitRow(
+        const row = hitRow(
           g.name,
           countLabel((g.moduleIds || []).length, "module", "modules"),
-          (g.paths || []).join(", ") + " \xB7 " + Array.from(systems).join(", "),
+          M.boundaryOrigin(g) + " \xB7 " + (g.paths || []).join(", ") + " \xB7 " + Array.from(systems).join(", "),
           "",
           function() {
-            pinOrgan(g);
+            selectOrgan(g.id);
           }
-        ));
+        );
+        row.dataset.organId = g.id;
+        list.append(row);
       });
       sec.body.append(list);
       inspectorBody.append(sec.details);
@@ -24422,7 +30383,8 @@ window.MVPanels = {
   function syncInspectorHeader() {
     mappingsBtn.setAttribute("aria-pressed", String(inspectorMode === "mappings"));
     mappingsBtn.classList.toggle("on", inspectorMode === "mappings");
-    inspectorTitle.textContent = inspectorMode === "mappings" ? "Trace-to-Source Mappings" : "System Inspector";
+    outlineBtn.hidden = !visibleModel || inspectorMode === "mappings";
+    inspectorTitle.textContent = inspectorMode === "mappings" ? "Trace-to-Source Mappings" : selection?.kind === "outline" ? "Anatomy" : "System Inspector";
     inspectorBackBtn.hidden = inspectorMode === "mappings" || !selection;
     inspectorClearIsoBtn.hidden = !neighborFocus;
     searchBar.hidden = inspectorMode === "mappings";
@@ -24569,15 +30531,81 @@ window.MVPanels = {
       inspectorBody.append(sec.details);
     }
   }
+  function renderFocusContext() {
+    if (!atlasFocus || !visibleModel || !["active", "search", "pinned"].includes(currentFocusLayer())) return;
+    const homes = participation().homes;
+    const groups = new Set(Array.from(atlasFocus.moduleIds, (id) => homes.get(id)).filter(Boolean));
+    const label = Array.from(groups, (group) => group.name).join(", ");
+    if (label) inspectorBody.append(mkEl("div", "organism-hit-sub organism-focus-homes", "Within \xB7 " + label));
+    if (currentFocusLayer() === "active") {
+      const active2 = mkSection("Active elements", activeEntries.size, !selection);
+      for (const entry of activeEntries.values()) {
+        const item = entryItem(entry);
+        if (item) active2.body.append(hitRow(
+          entryName(entry),
+          entry.kind,
+          item.filePath || item.modulePath || "",
+          "",
+          () => selectAndInspect({ ...entry, item }, { focusCamera: true })
+        ));
+        else active2.body.append(mkEl("p", "arch-muted", entry.id + " \xB7 unavailable in this scope"));
+      }
+      inspectorBody.append(active2.details);
+    }
+    const links = (visibleModel.moduleVessels || []).filter((v) => atlasFocus.moduleIds.has(v.sourceModuleId) !== atlasFocus.moduleIds.has(v.targetModuleId));
+    if (!continuations.length && !links.length) return;
+    const section = mkSection("Beyond focus", continuations.length + links.length, !searchListOpen && !selection);
+    section.details.dataset.continuations = "";
+    for (const bundle of continuations) section.body.append(bundleRow(bundle));
+    const name = (id) => homes.get(id)?.name || visibleIdx.modulesById.get(id)?.name || id;
+    for (const link of links) section.body.append(hitRow(
+      name(link.sourceModuleId) + " \u2192 " + name(link.targetModuleId),
+      "Dependency",
+      "Static reference",
+      "",
+      () => inspectMember(null, "vessel", link)
+    ));
+    inspectorBody.append(section.details);
+  }
   function renderInspector() {
+    syncNavigationNote();
+    projectSystems();
+    if (!selection && cutawayId) dismissCutaway();
+    if (cutawayId) {
+      cutaway.querySelectorAll("[data-pick-id]").forEach((button) => {
+        button.setAttribute("aria-pressed", String(button.getAttribute("data-pick-id") === selection.id));
+        if (button instanceof HTMLElement && button.dataset.cellSystems) {
+          button.dataset.participating = button.dataset.cellSystems.split(" ").filter((id) => overlays.has(id)).map((id) => layerNames[id]).join(" \xB7 ");
+        }
+      });
+    }
     inspectorBody.textContent = "";
+    callBoundary.hidden = true;
+    if (boundaryEditor) {
+      const st = currentState();
+      if (selection?.kind === "organ" && selection.id === boundaryEditor.group && inspectorMode === "inspect" && !st?.activeRecording && !st?.comparison && boundaryEditor.token === st?.model?.boundaries?.token) {
+        inspectorBody.append(boundaryEditor.panel);
+        boundaryEditor.update();
+        return;
+      }
+      boundaryEditor = null;
+    }
     if (inspectorMode === "mappings") {
       renderMappingsEditor();
       return;
     }
     if (searchQuery.trim() && visibleModel && (searchListOpen || !selection)) {
       renderSearchResults();
+      renderFocusContext();
       return;
+    }
+    renderFocusContext();
+    if (selection?.kind === "outline" && visibleModel) {
+      renderOutline();
+      return;
+    }
+    if (visibleModel?.anatomy && (overlays.size || selection?.kind?.startsWith("system")) && selection?.kind !== "messageRoute") {
+      systemLegend();
     }
     if (!selection) {
       renderOverviewInspector();
@@ -24590,6 +30618,10 @@ window.MVPanels = {
       }, "arch-btn organism-btn-xs organism-back-to-search", "Return to the list of search results"));
     }
     const snapId = currentSnapshotId();
+    const parent = findOrgan(cutawayId || selection.organId);
+    if (parent && (selection.kind !== "organ" || selection.id !== parent.id)) {
+      inspectorBody.append(mkButton("\u2190 " + parent.name, () => selectOrgan(parent.id), "arch-btn organism-organ-back"));
+    }
     if (shellMode === "inside" || selection.kind === "module" || selection.kind === "file" || selection.kind === "function" || selection.kind === "shellInterface") {
       let inspDrill = currentDrillTarget();
       if (shellMode !== "inside") {
@@ -24606,7 +30638,36 @@ window.MVPanels = {
     }
     const focusEntry = selectionEntry();
     if (focusEntry) inspectorBody.append(focusActionRow(focusEntry));
-    if (selection.kind === "module") {
+    const activeRow = scenario?.byId.get(scenarioStep);
+    if (activeRow && scenario.snapshot === snapId) {
+      const frame = stepHit(activeRow);
+      if (selection.id === frame.id || selection.kind === "organPort" && selection.item.target.item.id === frame.id || selection.kind === "atlasRole" && activeRow.source && M.siteKey(selection.item.site) === M.siteKey(activeRow.source) || selection.kind === "messageRoute" && activeRow.source && M.siteKey(selection.item.sender) === M.siteKey(activeRow.source)) renderScenarioStep(activeRow);
+      else if (activeRow.source || activeRow.span) inspectorBody.append(mkButton(
+        "\u21A9 Selected scenario step",
+        () => chooseScenarioRow(activeRow.id),
+        "arch-btn"
+      ));
+    }
+    if (selection.kind === "systemIndex") {
+      systemList();
+    } else if (selection.kind === "systemView") {
+      renderSystem(selection.item);
+    } else if (selection.kind === "systemBundle") {
+      const bundle = selection.item;
+      systemRows(bundle.start + " \u2192 " + bundle.end, bundle.entries);
+    } else if (selection.kind === "systemSite") {
+      renderSite(selection.item, snapId);
+    } else if (selection.kind === "organ") {
+      renderOrganInspector(selection.item);
+    } else if (selection.kind === "atlasCell" && parent) {
+      renderCell(selection.item, parent);
+    } else if ((selection.kind === "atlasRole" || selection.kind === "atlasJob") && parent) {
+      renderCellPart(selection, parent, snapId);
+    } else if (selection.kind === "organPort") {
+      renderOrganPort(selection.item, snapId);
+    } else if (selection.kind === "messageRoute") {
+      renderMessageRoute(selection, snapId);
+    } else if (selection.kind === "module") {
       renderModuleInspector(selection.item, snapId);
     } else if (selection.kind === "messageBus") {
       renderMessageBusInspector(selection.item);
@@ -24638,8 +30699,12 @@ window.MVPanels = {
       renderVesselInspector(selection.item, selection.kind, snapId);
     } else if (selection.kind === "span" || selection.kind === "error") {
       renderSpanInspector(selection.item, selection.side, snapId);
+    } else if (selection.kind === "scenarioStep" && activeRow?.gap) {
+      return;
     } else if (selection.kind === "divergence") {
       renderDivergenceInspector(selection.item, snapId);
+    } else if (selection.kind === "unpaired" && currentState()?.comparison) {
+      renderUnpairedOccurrences(currentState().comparison);
     } else {
       renderOverviewInspector();
     }
@@ -24653,10 +30718,12 @@ window.MVPanels = {
     }
     const anatomy = visibleModel.anatomy || null;
     if (soloLayerId() === "security" && anatomy && anatomy.security) {
+      renderAtlasCounts();
       renderSecurityOverviewInspector(anatomy.security, currentSnapshotId());
       return;
     }
     if (st && st.revisionDiff) {
+      renderAtlasCounts();
       renderRevisionDiffInspector(st.revisionDiff, currentSnapshotId());
       return;
     }
@@ -24665,12 +30732,6 @@ window.MVPanels = {
     const exchanges = anatomy && anatomy.externalExchanges || [];
     const vitalFlows = anatomy && anatomy.vitalFlows || [];
     const mods = visibleModel.modules || [];
-    const files = visibleModel.files || [];
-    const fns = visibleModel.functions || [];
-    const vessels = visibleModel.moduleVessels || [];
-    const totalLoc = mods.reduce(function(acc, m) {
-      return acc + (Number(m.loc) || 0);
-    }, 0);
     const hero = mkEl("div", "organism-hero-card");
     const heroTop = mkEl("div", "organism-sel-head");
     heroTop.append(mkEl("span", "organism-kind-pill", profile && profile.archetypeLabel || "Application Overview"));
@@ -24684,14 +30745,25 @@ window.MVPanels = {
       hero.append(meterRow("System Complexity (" + (profile.complexityBand || "score") + ")", profile.complexityScore, dark ? "#38e8d8" : "#0b8f82"));
     }
     inspectorBody.append(hero);
-    inspectorBody.append(kpiGrid([
-      { label: "Modules", value: String(mods.length), sub: vessels.length + " channels", color: dark ? "#8b7cff" : "#5a48d6" },
-      { label: "Files", value: M.formatCompactNumber(files.length), sub: (visibleModel.languageReports || []).length + " langs", color: dark ? "#38e8d8" : "#0c988b" },
-      { label: "Functions", value: M.formatCompactNumber(fns.length), sub: exchanges.length + " ext I/O", color: dark ? "#2ee89a" : "#0f995f" },
-      { label: "Lines", value: M.formatCompactNumber(totalLoc), sub: "production", color: dark ? "#f5a623" : "#c27a08" }
-    ]));
+    const reviews = st.model?.boundaries?.reviews || [];
+    if (reviews.length && !st.activeRecording && !st.comparison && anatomy?.organGroups?.length) {
+      const review = mkButton("Review boundary references \xB7 " + reviews.length, () => {
+        const group = anatomy.organGroups[0];
+        selectOrgan(group.id);
+        editBoundaries(group);
+      });
+      review.dataset.boundary = "review";
+      inspectorBody.append(review);
+    }
+    if (!st.activeRecording && !st.comparison) hero.append(mkEl(
+      "p",
+      "organism-hit-sub",
+      "No recording selected \xB7 timing and delivery are unknown. Explore from source or import a trace."
+    ));
+    renderAtlasCounts();
     const signalSteps = signalStepsSection();
     if (signalSteps) inspectorBody.append(signalSteps);
+    if (anatomy) systemList();
     renderGroupsOverview();
     const breakdown = profile && profile.systemBreakdown || [];
     if (breakdown.length) {
@@ -24933,6 +31005,7 @@ window.MVPanels = {
     hero.append(mkEl("h4", "", meta.icon + " " + (ex.peerName || ex.id)));
     if (ex.summary) hero.append(mkEl("p", "organism-hero-summary", ex.summary));
     inspectorBody.append(hero);
+    whyHere(M.edgeFacts(ex, visibleIdx));
     const formatCard = mkEl("div", "organism-format-box");
     formatCard.style.borderColor = ps.color;
     formatCard.append(mkEl("span", "organism-format-label", "Wire / Data Format"));
@@ -24960,6 +31033,10 @@ window.MVPanels = {
       else stimulateTarget(ex.id);
     }, "arch-btn organism-primary-btn"));
     inspectorBody.append(actions);
+    const sources = new Set((ex.evidence || []).map(M.siteKey));
+    const operations = participation().exchange.entries.filter((item) => sources.has(M.siteKey(item.points[0].source)));
+    if (operations.length) systemRows("Source ports and checks", operations);
+    else inspectorBody.append(mkEl("p", "arch-muted", "No operation resolved at these sites. Only module-level hints are available."));
     const secForEx = visibleModel && visibleModel.anatomy && visibleModel.anatomy.security;
     if (secForEx) {
       const assess = (secForEx.boundaryAssessments || []).find(function(a) {
@@ -24971,8 +31048,8 @@ window.MVPanels = {
         const secCard = mkEl("div", "organism-diff-card");
         secCard.style.borderLeftColor = sCol;
         const sTop = mkEl("div", "organism-hit-top");
-        sTop.append(mkEl("span", "organism-hit-title", "\u{1F6E1} Boundary Protection"));
-        const sB = mkEl("span", "organism-mini-badge", stMeta.icon + " " + stMeta.label);
+        sTop.append(mkEl("span", "organism-hit-title", "Security hints \xB7 module scope"));
+        const sB = mkEl("span", "organism-mini-badge", "Heuristic");
         sB.style.borderColor = sCol;
         sB.style.color = sCol;
         sTop.append(sB);
@@ -24980,7 +31057,7 @@ window.MVPanels = {
         if (assess.gapSummary) {
           secCard.append(mkEl("div", "organism-sec-gap-line", assess.gapSummary));
         } else {
-          secCard.append(mkEl("div", "organism-hit-sub", "Protected by " + (assess.controlIds || []).length + " verified security control(s)."));
+          secCard.append(mkEl("div", "organism-hit-sub", (assess.controlIds || []).length + " module hints. Inspect a source port for check evidence."));
         }
         secCard.append(mkButton("Inspect Boundary Shield", function() {
           selectAndInspect({ kind: "securityBoundary", id: assess.exchangeId, item: assess }, { focusCamera: true });
@@ -25065,11 +31142,14 @@ window.MVPanels = {
     hero.append(head);
     hero.append(mkEl("h4", "", mod.name));
     hero.append(mkEl("div", "arch-path", mod.modulePath || mod.id));
+    if (!fns.length) hero.append(mkEl("p", "organism-hit-sub", files.length ? "File precision \xB7 no functions resolved in this module." : "Module precision \xB7 no indexed files."));
     if (oa && oa.anatomicalZone) {
       hero.append(mkEl("div", "organism-hit-sub", M.zoneDisplayLabel(oa.anatomicalZone)));
     }
     inspectorBody.append(hero);
+    whyHere([M.fact(mod.modulePath, { moduleId: mod.id }, "module"), ...files.map((f) => M.fact(f.filePath, f, "file"))]);
     const actionRow = mkEl("div", "organism-action-row");
+    actionRow.append(exploreButton({ label: mod.name, moduleId: mod.id, precision: "module" }));
     const isIso = Boolean(neighborFocus && neighborFocus.kind === "module" && neighborFocus.id === mod.id);
     const isInsideHere = shellMode === "inside" && drillLevel === "module" && insideModuleId === mod.id;
     const isPeelHere = shellMode === "peel";
@@ -25085,7 +31165,7 @@ window.MVPanels = {
     insideBtn.dataset.organismControl = "inspector-enter-inside";
     actionRow.append(insideBtn);
     if (isInsideHere) {
-      const outlineBtn = mkButton(showSoloShell ? "\u25C9 Shell Outline" : "\u25EF Shell Outline", function() {
+      const outlineBtn2 = mkButton(showSoloShell ? "\u25C9 Shell Outline" : "\u25EF Shell Outline", function() {
         showSoloShell = !showSoloShell;
         syncShellModeUI();
         if (sceneApi && typeof sceneApi.setShellMode === "function") {
@@ -25093,7 +31173,7 @@ window.MVPanels = {
         }
         renderInspector();
       }, "arch-btn" + (showSoloShell ? " on" : ""), "Toggle translucent outer shell contour around this module while keeping interior clickable");
-      actionRow.append(outlineBtn);
+      actionRow.append(outlineBtn2);
     } else {
       const peelBtn = mkButton(isPeelHere ? "\u25EF Show Shell" : "\u2298 Peel Shell", function() {
         setShellMode(isPeelHere ? "shell" : "peel");
@@ -25559,6 +31639,12 @@ window.MVPanels = {
     hero.append(head);
     hero.append(mkEl("h4", "", file.name));
     hero.append(mkEl("div", "arch-path", file.filePath));
+    if (file.precision !== "filesAndFunctions") hero.append(mkEl(
+      "p",
+      "organism-hit-sub",
+      "File precision \xB7 function roles and execution are unknown."
+    ));
+    hero.append(exploreButton({ label: file.name, source: file.sourceLocation, moduleId: file.moduleId, precision: "file" }));
     inspectorBody.append(hero);
     inspectorBody.append(kpiGrid([
       { label: "Lines", value: M.formatCompactNumber(file.loc || 0), sub: modShare + "% mod", color: lp.membrane },
@@ -25579,6 +31665,24 @@ window.MVPanels = {
       else if (sceneApi && sceneApi.focusFile) sceneApi.focusFile(file.id);
     }, "arch-btn"));
     inspectorBody.append(actions);
+    renderMessageLinks((site) => site.fileId === file.id);
+    const homes = /* @__PURE__ */ new Set([organOfModule(file.moduleId)]);
+    for (const fn of visibleIdx.functionsByFile.get(file.id) || []) homes.add(organOfModule(file.moduleId, fn.id));
+    const contributions = Array.from(homes).filter(Boolean).map((group) => ({
+      group,
+      roles: M.atlasAnatomy(visibleModel, visibleIdx, group).roles.filter((r) => r.site.filePath === file.filePath)
+    }));
+    const roles = contributions.flatMap((c) => c.roles);
+    whyHere([M.fact(file.filePath, file, "file"), ...roles.flatMap((r) => r.facts)]);
+    if (roles.length) {
+      const sites = mkSection("Roles in this file", roles.length, true);
+      for (const item of contributions) {
+        if (!item.roles.length) continue;
+        if (contributions.length > 1) sites.body.append(mkEl("strong", "", item.group.name));
+        roleRows(sites.body, item.roles, item.group.id);
+      }
+      inspectorBody.append(sites.details);
+    }
     const stFileDiff = currentState();
     const activeFileDiffObj = stFileDiff && stFileDiff.revisionDiff;
     if (activeFileDiffObj) {
@@ -25713,6 +31817,8 @@ window.MVPanels = {
     hero.append(mkEl("h4", "", fn.qualifiedName || fn.name));
     hero.append(mkEl("div", "arch-path", fn.filePath + (line ? ":" + line + (endLine ? "-" + endLine : "") : "")));
     inspectorBody.append(hero);
+    whyHere([M.symbol(fn)]);
+    hero.append(exploreButton({ label: fn.qualifiedName || fn.name, fnId: fn.id, source: fn.sourceLocation }));
     inspectorBody.append(kpiGrid([
       { label: "Lines", value: String(fn.loc || 0), color: lp.membrane },
       { label: "Language", value: lp.label, color: lp.rim },
@@ -25736,6 +31842,7 @@ window.MVPanels = {
       }, "arch-btn"));
     }
     inspectorBody.append(actions);
+    renderMessageLinks((site) => site.functionId === fn.id || site.code?.handlerId === fn.id);
     const stFnDiff = currentState();
     const activeFnDiff = stFnDiff && stFnDiff.revisionDiff;
     if (activeFnDiff) {
@@ -25769,7 +31876,9 @@ window.MVPanels = {
     hero.append(mkEl("h4", "", ep.name || "Entry point"));
     hero.append(mkEl("div", "arch-path", (ep.filePath || "") + (ep.line ? ":" + ep.line : "")));
     inspectorBody.append(hero);
+    whyHere([M.fact(ep.name, ep)]);
     const row = mkEl("div", "organism-action-row");
+    row.append(exploreButton({ label: ep.name, fnId: ep.functionId, source: ep, moduleId: ep.moduleId }));
     if (ep.moduleId) {
       row.append(mkButton("\u26A1 Trace Signal", function() {
         stimulateTarget(ep.moduleId);
@@ -25917,7 +32026,7 @@ window.MVPanels = {
     if (assessment.gapSummary) {
       hero.append(mkEl("p", "organism-sec-gap-line", assessment.gapSummary));
     } else {
-      hero.append(mkEl("p", "organism-hero-summary", "This external boundary is guarded by concrete security controls verified in source code."));
+      hero.append(mkEl("p", "organism-hero-summary", "Module-level hints only. Check the specific port for evidence in its handler."));
     }
     inspectorBody.append(hero);
     const actions = mkEl("div", "organism-action-row");
@@ -26000,6 +32109,7 @@ window.MVPanels = {
     hero.append(mkEl("h4", "", ctrl.title));
     hero.append(mkEl("p", "organism-hero-summary", ctrl.summary || ""));
     inspectorBody.append(hero);
+    whyHere(M.edgeFacts(ctrl, visibleIdx));
     const threatBox = mkEl("div", "organism-format-box");
     threatBox.style.borderColor = col;
     threatBox.append(mkEl("span", "organism-format-label", "Threat Mitigated"));
@@ -26045,6 +32155,7 @@ window.MVPanels = {
   function renderBackboneInspector() {
     if (!visibleModel || !visibleIdx) return;
     const dark = isDark();
+    systemRows("Foundation \xB7 definitions and uses", participation().rows.filter((row) => row.layer === "foundation"));
     const pal = M.systemPalette("skeletal", dark);
     const organsMap = visibleModel.anatomy && visibleModel.anatomy.organs || {};
     const mods = visibleModel.modules || [];
@@ -26193,6 +32304,7 @@ window.MVPanels = {
       pills.append(mkEl("span", "organism-kind-pill", "\u21C4 Bidirectional"));
     }
     inspectorBody.append(pills);
+    whyHere(M.edgeFacts(vessel, visibleIdx, chInfo?.elements));
     if (kind === "vessel" && chInfo) {
       const src = visibleIdx.modulesById.get(vessel.sourceModuleId);
       const dst = visibleIdx.modulesById.get(vessel.targetModuleId);
@@ -26343,6 +32455,19 @@ window.MVPanels = {
       }
     }
     const target = M.spanTargetInfo(span);
+    const recording = st.comparison ? side === "B" ? st.comparison.recordingB : st.comparison.recordingA : st.activeRecording;
+    if (visibleModel?.anatomy && span.attributes?.["markview.guard.rule"]) {
+      const index = participation();
+      for (const [id, spans] of M.guardHits(index, recording, snapId)) {
+        if (spans.some((hit) => hit.spanKey === span.spanKey)) inspectorBody.append(siteRow(index.byId.get(id)));
+      }
+    }
+    const boundary = M.recordedBoundaries(stateForSide(side).model, recording).get(span.spanKey);
+    if (boundary) {
+      callBoundary.hidden = false;
+      callBoundary.textContent = boundary;
+      inspectorBody.append(factRow("Boundary", boundary));
+    }
     const sideLabel = side === "A" ? "Run A \xB7 " : side === "B" ? "Run B \xB7 " : "";
     inspectorBody.append(mkEl(
       "span",
@@ -26350,14 +32475,37 @@ window.MVPanels = {
       sideLabel + (span.statusCode === "error" ? "Recorded Error Span" : span.isWaitingInterval ? "Waiting Interval" : "Recorded Span")
     ));
     inspectorBody.append(mkEl("h4", "", span.name || span.spanKey || "Span"));
+    inspectorBody.append(factRow("Occurrence", span.spanKey));
+    if (span.parentSpanId) inspectorBody.append(factRow("\u21B3 Parent", span.traceId + ":" + span.parentSpanId));
+    whyHere(M.observation(span, visibleIdx));
     if (span.serviceName) inspectorBody.append(factRow("Service", span.serviceName));
     if (span.stepKey) inspectorBody.append(factRow("Step key", span.stepKey));
     if (span.attemptNumber) inspectorBody.append(factRow("Attempt #", String(span.attemptNumber)));
     inspectorBody.append(factRow("Timing", M.formatMs(span.startOffsetMs) + " \u2192 " + M.formatMs(span.endOffsetMs) + " (" + M.formatMs(span.durationMs) + ")"));
+    inspectorBody.append(factRow("Span status", span.statusCode || "Unknown"));
     if (span.isWaitingInterval) inspectorBody.append(factRow("Wait kind", span.waitKind || "recorded wait"));
     if (span.isRetryAttempt) inspectorBody.append(factRow("Retry of", span.retryOfSpanKey || "explicitly linked"));
     if (span.statusCode === "error") inspectorBody.append(factRow("Error", span.statusMessage || "error"));
     inspectorBody.append(factRow("Mapping status", target.mapped ? "Mapped (" + target.precision + " via " + target.source + ")" : "Observed (unmapped \u2014 no unique target)"));
+    const pair = matchingSpanPair(st.comparison, span.spanKey, side);
+    if (pair) {
+      const other = side === "B" ? "A" : "B";
+      inspectorBody.append(
+        mkButton(
+          "Inspect paired step in Run " + other,
+          () => chooseRecordedOccurrence(pair["spanKey" + other], other),
+          "arch-btn"
+        ),
+        factRow("Elapsed difference (B \u2212 A)", "start " + recordedTime(pair.startDeltaMs) + " \xB7 duration " + recordedTime(pair.durationDeltaMs))
+      );
+    }
+    if (target.mapped) inspectorBody.append(exploreButton({
+      label: target.label,
+      fnId: target.functionId,
+      source: target.filePath ? { filePath: target.filePath, line: target.line || 1 } : null,
+      moduleId: target.moduleId,
+      precision: target.precision
+    }));
     if (target.filePath) {
       inspectorBody.append(mkEl("div", "arch-path", target.filePath + (target.line ? ":" + target.line : "")));
       inspectorBody.append(mkButton("Open Snapshot Source", function() {
@@ -26372,8 +32520,12 @@ window.MVPanels = {
     const evs = span.events || [];
     if (evs.length) {
       inspectorBody.append(mkEl("h5", "", "Recorded Events (" + evs.length + ")"));
-      evs.forEach(function(ev) {
-        const line = mkEl("div", "organism-event-row");
+      evs.forEach(function(ev, i) {
+        const line = ev.kind === "messageSend" || ev.kind === "messageReceive" ? mkButton(
+          "",
+          () => chooseRecordedOccurrence(ev.occurrenceId || span.spanKey + ":event:" + i, side),
+          "arch-btn organism-event-row"
+        ) : mkEl("div", "organism-event-row");
         const icon = ev.kind === "messageSend" ? "\u2197 Send" : ev.kind === "messageReceive" ? "\u2198 Receive" : ev.kind;
         line.textContent = icon + " \xB7 " + (ev.name || "") + (ev.destination ? " [" + ev.destination + "]" : "") + " @ " + M.formatMs(ev.offsetMs);
         inspectorBody.append(line);
@@ -26387,7 +32539,7 @@ window.MVPanels = {
     inspectorBody.append(mkEl("span", "organism-kind-pill is-divergence", "\u2726 Divergence Point \xB7 " + (div.kind || "diff")));
     inspectorBody.append(mkEl("h4", "", div.summary || div.stepKey || "Divergence"));
     inspectorBody.append(factRow("Elapsed offset", M.formatMs(div.offsetMs)));
-    if (div.side) inspectorBody.append(factRow("Side", div.side));
+    if (div.run) inspectorBody.append(factRow("Run", div.run === "both" ? "A and B" : div.run));
     if (div.stepKey) inspectorBody.append(factRow("Step key", div.stepKey));
     if (div.attemptNumber) inspectorBody.append(factRow("Attempt #", String(div.attemptNumber)));
     const res = div.resolution;
@@ -26397,17 +32549,33 @@ window.MVPanels = {
         openSource(res.filePath, res.line || 1, void 0, cmpSnap);
       }, "arch-btn organism-primary-btn"));
     }
-    if (div.spanKeyA) {
-      inspectorBody.append(mkButton("Inspect Run A Span", function() {
-        selection = { kind: "span", id: div.spanKeyA, side: "A", item: { spanKey: div.spanKeyA } };
-        renderInspector();
-      }, "arch-link"));
+    for (const side of ["A", "B"]) {
+      const event = div["eventId" + side];
+      const id = event || div["spanKey" + side];
+      if (id) inspectorBody.append(mkButton(
+        "Inspect Run " + side + (event ? " Crossing" : " Span"),
+        () => chooseRecordedOccurrence(id, side),
+        "arch-link"
+      ));
     }
-    if (div.spanKeyB) {
-      inspectorBody.append(mkButton("Inspect Run B Span", function() {
-        selection = { kind: "span", id: div.spanKeyB, side: "B", item: { spanKey: div.spanKeyB } };
-        renderInspector();
-      }, "arch-link"));
+  }
+  function renderUnpairedOccurrences(cmp) {
+    inspectorBody.append(mkEl("h4", "", "Unpaired occurrences"));
+    const reasons = {
+      missingFields: "Missing step key or attempt",
+      ambiguousKey: "Ambiguous step key and attempt",
+      noCounterpart: "No counterpart with this key and attempt"
+    };
+    for (const side of ["A", "B"]) {
+      const items = cmp["onlyIn" + side] || [];
+      const section = mkSection("Run " + side + " \xB7 " + cmp["recording" + side].name, items.length, true);
+      for (const item of items) {
+        const label = item.name + (item.attemptNumber ? " \xB7 attempt " + item.attemptNumber : "");
+        const button = mkButton(label, () => chooseRecordedOccurrence(item.spanKey, side), "arch-btn");
+        button.dataset.unpairedSpan = item.spanKey;
+        section.body.append(button, factRow(reasons[item.reason], recordedTime(item.startOffsetMs) + " \xB7 " + recordedTime(item.durationMs) + " duration \xB7 " + item.statusCode));
+      }
+      inspectorBody.append(section.details);
     }
   }
   function renderMappingsEditor() {
@@ -26417,6 +32585,22 @@ window.MVPanels = {
       "p",
       "arch-muted organism-mapping-note",
       "Resolution order on import: (1) service + operation rule, (2) OTLP code attributes, (3) service-only rule to one module. Imported recordings keep their import-time mappings unchanged."
+    ));
+    const payloadRules = mappings.payloadMappings || [];
+    inspectorBody.append(
+      mkEl("h5", "", "Message fields (" + payloadRules.length + ")"),
+      mkEl("p", "arch-muted organism-mapping-note", "Edit payloadMappings in .dde/organism/trace-mappings.json and reopen the recording. Source mappings stay fixed.")
+    );
+    for (const rule of payloadRules) inspectorBody.append(factRow(
+      rule.field,
+      [
+        rule.snapshotId,
+        rule.service,
+        rule.operation,
+        rule.direction,
+        rule.destination,
+        (rule.scope || "event") + "." + rule.attribute
+      ].filter(Boolean).join(" \xB7 ")
     ));
     inspectorBody.append(mkEl("h5", "", "Service + Operation Rules (" + (mappings.serviceOperations || []).length + ")"));
     (mappings.serviceOperations || []).forEach(function(rule) {
@@ -26849,7 +33033,7 @@ window.MVPanels = {
     const secCard = mkEl("div", "organism-diff-card");
     secCard.style.borderLeftColor = secCol;
     const sHead = mkEl("div", "organism-hit-top");
-    sHead.append(mkEl("span", "organism-hit-title", "\u{1F6E1} Security Protection"));
+    sHead.append(mkEl("span", "organism-hit-title", "Security hints \xB7 module scope"));
     const sBadge = mkEl("span", "organism-mini-badge", secMeta ? secMeta.icon + " " + secMeta.label : "Internal");
     sBadge.style.borderColor = secCol;
     sBadge.style.color = secCol;
@@ -26858,7 +33042,7 @@ window.MVPanels = {
     if (port.gapSummary) {
       secCard.append(mkEl("div", "organism-sec-gap-line", port.gapSummary));
     } else if ((port.securityControls || []).length) {
-      secCard.append(mkEl("div", "organism-hit-sub", "Guarded by " + port.securityControls.length + " verified security control(s)."));
+      secCard.append(mkEl("div", "organism-hit-sub", port.securityControls.length + " module hints. Inspect the operation for check evidence."));
     } else {
       secCard.append(mkEl("div", "organism-hit-sub", "Operates inside the local application trust boundary."));
     }
@@ -26958,6 +33142,286 @@ window.MVPanels = {
     wrap.append(input);
     return { wrap, input };
   }
+  function selectionName() {
+    const item = selection?.item;
+    return item?.filePath || item?.name || item?.title || item?.label || item?.subject?.subject || selection?.kind;
+  }
+  function clearNavigation() {
+    missingSelection = focusReturn = null;
+    revealed.clear();
+    stepSelected = false;
+    navigation.length = 0;
+  }
+  function bookmark() {
+    return {
+      address: M.selectionAddress(selection),
+      name: selectionName(),
+      cut: cutawayId,
+      camera: sceneApi?.getCamera(),
+      snapshot: visibleModel?.snapshotId,
+      arrangement: arrangeMode,
+      shellMode,
+      drillLevel,
+      insideModuleId,
+      insideFileId,
+      insideFunctionId,
+      showSoloShell,
+      layers: new Set(activeLayers),
+      overlays: new Set(overlays),
+      scroll: inspectorBody.scrollTop,
+      revealed: new Map(revealed),
+      step: scenarioStep,
+      stepSelected,
+      recording: scenarioRecord?.recordingId,
+      list: searchListOpen
+    };
+  }
+  function restoreView(saved, keepNewSelection = false) {
+    const same = saved.snapshot === visibleModel?.snapshotId;
+    if (same && (!saved.insideModuleId || visibleIdx.modulesById.has(saved.insideModuleId)) && (!saved.insideFileId || visibleIdx.filesById.has(saved.insideFileId)) && (!saved.insideFunctionId || visibleIdx.functionsById.has(saved.insideFunctionId))) {
+      ({ shellMode, drillLevel, insideModuleId, insideFileId, insideFunctionId, showSoloShell } = saved);
+      sceneApi?.setShellMode(shellMode, insideModuleId, showSoloShell, currentDrillTarget());
+      syncShellModeUI();
+    }
+    activeLayers = saved.layers;
+    syncAtlasButtonsUI();
+    sceneApi?.setAtlasLayer(currentLayerFilterArg(), { autoZoom: false });
+    overlays.clear();
+    saved.overlays.forEach((layer) => overlays.add(layer));
+    if (!keepNewSelection || saved.address) {
+      revealed = same ? saved.revealed : /* @__PURE__ */ new Map();
+      dismissCutaway();
+      selection = M.resolveSelection(
+        visibleModel,
+        visibleIdx,
+        saved.address,
+        saved.address?.kind === "systemBundle" ? systemVisibility() : null
+      );
+      missingSelection = !selection && saved.address ? { address: saved.address, name: saved.name, cut: saved.cut } : null;
+      if (selection && findOrgan(saved.cut)) openCutaway(findOrgan(saved.cut), true);
+    }
+    if (same && scenario?.byId.has(saved.step) && saved.recording === scenarioRecord?.recordingId) {
+      const row = scenario.byId.get(saved.step);
+      if (["span", "error", "scenarioStep"].includes(saved.address?.kind)) {
+        selection = stepHit(row);
+        missingSelection = null;
+      }
+      pauseScenario();
+      scenarioStep = saved.step;
+      stepSelected = saved.stepSelected;
+      if (row.span || row.gap) seekTo(row.offsetMs);
+      updateScenarioControls();
+    }
+    searchListOpen = !!searchQuery && saved.list;
+    sceneApi?.setSelection(selection);
+    if (same && saved.arrangement === arrangeMode && saved.camera) sceneApi?.setCamera(saved.camera);
+    syncInspectorHeader();
+  }
+  function enterFocus() {
+    if (focusReturn) return;
+    focusReturn = bookmark();
+    navigation.length = 0;
+    dismissCutaway();
+    if (shellMode !== "shell") setShellMode("shell", { fitAfterExit: false });
+  }
+  function syncNavigationNote() {
+    let text = "";
+    if (missingSelection) {
+      const scope = isFolderFiltered ? "folder \u201C" + activeFolderScope + "\u201D" : "this snapshot";
+      text = "Selection unavailable in " + scope + " \xB7 " + missingSelection.name + ". No matching ID. Restore the previous scope or choose another item.";
+    } else if (selection && visibleModel && (!isAllLayersEnabled() || atlasFocus || neighborFocus)) {
+      const item = selection.item;
+      const ids = selection.kind === "organ" ? item.moduleIds : selection.kind === "module" ? [selection.id] : item?.points?.map((p) => p.moduleId) || [item?.moduleId || item?.sender?.moduleId || item?.target?.item?.moduleId].filter(Boolean);
+      const shown = ids.length && systemVisibility();
+      if (shown && !ids.some((id) => shown[id])) text = "Selection outside the current filter \xB7 " + selectionName() + ". Clear the filter to see it on the map.";
+    }
+    navigationNote.hidden = !text;
+    navigationNote.textContent = text;
+  }
+  function openOutline() {
+    if (!visibleModel) return;
+    dismissCutaway();
+    inspectMember(null, "outline", { id: "outline" });
+    focusFirst(inspectorBody);
+  }
+  function bundleRow(bundle) {
+    const count = bundle.entries.length;
+    const row = hitRow(
+      bundle.start + " \u2192 " + bundle.end,
+      countLabel(count, "route", "routes"),
+      bundle.entries[0].mechanism + (bundle.hidden ? " \xB7 outside focus \xB7 " + bundle.hidden : ""),
+      "",
+      () => {
+        overlays.add(bundle.layer);
+        if (count === 1) showSite(bundle.entries[0]);
+        else inspectMember(null, "systemBundle", bundle);
+      }
+    );
+    row.dataset.routeCount = String(count);
+    return row;
+  }
+  function renderOutline() {
+    const tree = mkEl("nav", "organism-outline");
+    tree.setAttribute("aria-label", "Anatomy outline");
+    tree.append(mkEl("p", "organism-hit-sub", "\u2191 \u2193 Move \xB7 Enter Open \xB7 Esc Back \xB7 / Search \xB7 T Timeline"));
+    if (scenario) tree.append(mkButton("Timeline \xB7 " + scenarioRows().length + " steps", focusTimeline));
+    const groups = visibleModel.anatomy?.organGroups || [];
+    const organs = mkSection("Organs", groups.length);
+    pagedRows(organs.body, "Organs", groups, (group) => {
+      const row = hitRow(
+        group.name,
+        countLabel(group.moduleIds.length, "module", "modules"),
+        (group.paths || []).join(" \xB7 "),
+        "",
+        () => selectOrgan(group.id)
+      );
+      row.dataset.organId = group.id;
+      return row;
+    });
+    if (groups.length) tree.append(organs.details);
+    const index = participation();
+    const systems = mkSection("Systems", index.views.length);
+    for (const view of index.views) {
+      const row = hitRow(view.title, String(view.entries.length), view.question, "", () => showSystem(view));
+      row.dataset.systemView = view.id;
+      systems.body.append(row);
+    }
+    tree.append(systems.details);
+    const routes = M.systemBundles(index, /* @__PURE__ */ new Set(["transport"]), null, systemVisibility());
+    const section = mkSection("Transport routes", routes.reduce((sum, b) => sum + b.entries.length, 0));
+    if (routes.length) {
+      pagedRows(section.body, "Transport routes", routes, bundleRow);
+    } else section.body.append(mkEl("p", "arch-muted", "No recognized transport in this scope. Browse modules and files below."));
+    tree.append(section.details);
+    const modules = mkSection("Source modules", visibleModel.modules.length, !groups.length);
+    pagedRows(modules.body, "Source modules", visibleModel.modules, (mod) => {
+      const files = visibleIdx.filesByModule.get(mod.id) || [];
+      const row = hitRow(
+        mod.modulePath || mod.name,
+        countLabel(files.length, "file", "files"),
+        files.length ? mod.name : "Module only",
+        "",
+        () => inspectMember(null, "module", mod)
+      );
+      row.dataset.moduleId = mod.id;
+      return row;
+    });
+    tree.append(modules.details);
+    inspectorBody.append(tree);
+  }
+  function controlsIn(panel) {
+    return Array.from(panel.querySelectorAll("button:enabled, summary")).filter((el) => !el.closest("[hidden]") && el.getClientRects().length);
+  }
+  function focusFirst(panel) {
+    const first = controlsIn(panel)[0];
+    if (first) first.focus();
+    else outlineBtn.focus();
+  }
+  function focusTimeline() {
+    if (!scenario) return;
+    pauseScenario();
+    pausePlayback();
+    const row = scenarioPane.querySelector('[aria-current="true"]') || scenarioPane.querySelector("[data-scenario-row]");
+    if (row instanceof HTMLElement) row.focus();
+  }
+  function goBack() {
+    const saved = navigation.pop();
+    if (!saved) return false;
+    restoreView(saved);
+    syncFocusBar();
+    renderInspector();
+    const panel = saved.panel;
+    const sections = panel.querySelectorAll("details");
+    saved.expanded.forEach((open, i) => {
+      if (sections[i]) sections[i].open = open;
+    });
+    inspectorBody.scrollTop = saved.scroll;
+    const previous = controlsIn(panel)[saved.index];
+    if (previous) previous.focus();
+    else if (saved.origin?.isConnected) saved.origin.focus();
+    else focusFirst(inspectorBody);
+    return true;
+  }
+  function navigateKey(ev, target) {
+    const panel = [inspectorBody, cutaway, scenarioPane].find((el) => el.contains(target));
+    if (ev.key === "Escape") {
+      if (goBack()) return true;
+      if (searchQuery) {
+        clearSearch();
+        searchInput.focus();
+        return true;
+      }
+      if (signal || neighborFocus) return false;
+      if (activeOnly) {
+        setActiveOnly(false);
+        activeOnlyBtn.focus();
+        return true;
+      }
+      if (cutawayId) {
+        closeCutaway();
+        return true;
+      }
+      if (selection && shellMode !== "inside") {
+        inspectorBackBtn.click();
+        outlineBtn.focus();
+        return true;
+      }
+      return false;
+    }
+    if (ev.key === "/") {
+      if (inspectorMode === "mappings") {
+        inspectorMode = "inspect";
+        syncInspectorHeader();
+        renderInspector();
+      }
+      if (inspectorCollapsed) setInspectorCollapsed(false);
+      searchInput.focus();
+      return true;
+    }
+    if (ev.key.toLowerCase() === "t" && scenario) {
+      focusTimeline();
+      return true;
+    }
+    const outline = ev.key.toLowerCase() === "o";
+    const activate = ev.key === "Enter" || ev.key === " ";
+    if (panel && ["Home", "End", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(ev.key)) {
+      const controls = controlsIn(panel);
+      const index = controls.indexOf(target);
+      const details = target.closest("details");
+      if (ev.key === "ArrowLeft" && details) {
+        details.open = false;
+        details.querySelector("summary")?.focus();
+      } else if (ev.key === "ArrowRight" && target.tagName === "SUMMARY" && !details?.open) {
+        details.open = true;
+      } else {
+        const delta = ev.key === "ArrowDown" || ev.key === "ArrowRight" ? 1 : -1;
+        const next = ev.key === "Home" ? 0 : ev.key === "End" ? controls.length - 1 : index + delta;
+        controls[next]?.focus();
+      }
+      return true;
+    }
+    if (!outline && !(activate && (panel || target === outlineBtn) && target?.matches("button, summary"))) return false;
+    const source = panel || inspectorBody;
+    const saved = {
+      ...bookmark(),
+      origin: panel ? null : target,
+      panel: source,
+      index: controlsIn(source).indexOf(target),
+      expanded: Array.from(source.querySelectorAll("details"), (d) => d.open)
+    };
+    const before = selection;
+    if (outline) openOutline();
+    else target.click();
+    if (selection !== before || cutawayId !== saved.cut || scenarioStep !== saved.step || saved.list !== searchListOpen) {
+      navigation.push(saved);
+      if (navigation.length > 48) navigation.shift();
+      if (!cutawayId || cutawayId === saved.cut) focusFirst(inspectorBody);
+    } else if (!target.isConnected && !root.contains(document.activeElement)) {
+      const replacement = controlsIn(source)[saved.index];
+      replacement?.focus();
+    }
+    return true;
+  }
   searchInput.addEventListener("input", function() {
     searchQuery = searchInput.value;
     searchClearBtn.hidden = !searchQuery;
@@ -26965,7 +33429,11 @@ window.MVPanels = {
     searchChanged();
   });
   searchInput.addEventListener("keydown", function(ev) {
-    if (ev.key === "Escape" && searchQuery) {
+    if ((ev.key === "ArrowDown" || ev.key === "Enter") && searchQuery) {
+      ev.preventDefault();
+      focusFirst(inspectorBody);
+    } else if (ev.key === "Escape" && searchQuery) {
+      ev.preventDefault();
       clearSearch();
       ev.stopPropagation();
     }
@@ -26985,14 +33453,17 @@ window.MVPanels = {
   });
   window.addEventListener("keydown", function(ev) {
     if (!active || !sceneApi) return;
-    const target = (
-      /** @type {HTMLElement|null} */
-      ev.target
-    );
+    const target = ev.target instanceof HTMLElement ? ev.target : document.body;
     if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) {
       return;
     }
-    if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
+    if (target !== document.body && !root.contains(target)) return;
+    if (ev.defaultPrevented || ev.metaKey || ev.ctrlKey || ev.altKey || target.closest("dialog")) return;
+    if (navigateKey(ev, target)) {
+      ev.preventDefault();
+      return;
+    }
+    if (cutawayId || target.closest("button, summary") && (ev.key === "Enter" || ev.key === " ")) return;
     if (ev.key === "ArrowLeft") {
       ev.preventDefault();
       sceneApi.panBy(-1, 0);
@@ -27139,14 +33610,20 @@ window.MVPanels = {
   });
   scrubber.addEventListener("input", function() {
     pausePlayback();
-    seekTo(Number(scrubber.value) || 0);
+    seekRecording(Number(scrubber.value) || 0);
   });
   function beginSnapshot() {
   }
   function reset() {
+    clearNavigation();
+    overlays.clear();
+    dismissCutaway();
     pausePlayback();
+    scenarioRequest = null;
+    resetScenario();
     selection = null;
     neighborFocus = null;
+    atlasFocus = null;
     shellMode = "shell";
     drillLevel = "system";
     insideModuleId = null;
@@ -27234,12 +33711,16 @@ window.MVPanels = {
     syncSceneData();
     renderControls();
     syncTimelineStructure();
+    const previousScenario = scenario;
+    syncScenario();
+    if (scenario && scenario !== previousScenario && !scenarioRecord && scenarioStep && (!previousScenario || previousScenario.mode === "Recorded run" || stepSelected)) chooseScenarioRow(scenarioStep);
     syncInspectorHeader();
     syncFocusBar();
     renderInspector();
   }
   function hide() {
     active = false;
+    pauseScenario();
     pausePlayback();
     stopSignalTimer();
     if (sceneApi) sceneApi.pause();
