@@ -175,8 +175,8 @@ final class AITerminalsController: ObservableObject, AssistantProviding, RemoteA
         return startupCommand(for: profile, continuing: true)
     }
 
-    /// "Claude Code · opus", "Codex 2 · gpt-5", "Shell" — unique among the open terminals.
-    private func terminalTitle(for profile: TerminalProfile, excluding session: TerminalSession? = nil) -> String {
+    /// "Claude Code · opus", "Codex 2 · gpt-5", "Shell" — unique among the open terminals, named after the model it runs.
+    private func terminalTitle(for profile: TerminalProfile, model: String?, excluding session: TerminalSession? = nil) -> String {
         let taken = Set(sessions.filter { $0 !== session }.map(\.title))
         var base = profile.title
         var counter = 2
@@ -184,13 +184,13 @@ final class AITerminalsController: ObservableObject, AssistantProviding, RemoteA
             base = "\(profile.title) \(counter)"
             counter += 1
         }
-        guard let model = chosenModel(for: profile) else { return base }
+        guard let model else { return base }
         return base + " · " + model
     }
 
     /// The model `profile` runs when started now: the project's choice for its assistant, nil for
     /// a shell or the CLI's own default. The command, the tab title and `TerminalSession.model`
-    /// all come from this one answer.
+    /// all come from this one answer, unless a Cockpit step names its own model for all three (BUG-144).
     private func chosenModel(for profile: TerminalProfile) -> String? {
         guard let tool = profile.tool else { return nil }
         return AIAssistantPreferences.model(for: tool, project: project)
@@ -198,10 +198,11 @@ final class AITerminalsController: ObservableObject, AssistantProviding, RemoteA
 
     /// Start `session` again running `profile` with the model chosen for it now.
     private func relaunch(_ session: TerminalSession, as profile: TerminalProfile, continuing: Bool = false) {
+        let model = chosenModel(for: profile)
         session.restart(profile: profile,
-                        startupCommand: startupCommand(for: profile, continuing: continuing),
-                        title: terminalTitle(for: profile, excluding: session),
-                        model: chosenModel(for: profile))
+                        startupCommand: startupCommand(for: profile, continuing: continuing, model: model),
+                        title: terminalTitle(for: profile, model: model, excluding: session),
+                        model: model)
     }
 
     /// Open another terminal in the AI panel and show it.
@@ -210,11 +211,12 @@ final class AITerminalsController: ObservableObject, AssistantProviding, RemoteA
     @discardableResult
     func openAITerminal(_ profile: TerminalProfile, resuming: Bool = false, model: String? = nil) -> TerminalSession? {
         guard let host, let directory = root else { return nil }
+        let model = model ?? chosenModel(for: profile)
         let session = TerminalSession(directory: directory, profile: profile,
                                       startupCommand: startupCommand(for: profile, model: model),
                                       resumeCommand: resuming ? resumeCommand(for: profile, in: directory) : nil,
-                                      title: terminalTitle(for: profile),
-                                      model: model ?? chosenModel(for: profile), links: host)
+                                      title: terminalTitle(for: profile, model: model),
+                                      model: model, links: host)
         session.browserWindowID = host.browserControlID
         host.registerBrowserControl()
         if let tool = profile.tool, tool.provider.reportsMCPPolicyBlock { watchForMCPPolicyBlock(session, tool: tool) }
