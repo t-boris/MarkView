@@ -1,3 +1,23 @@
+# BUG-143 · A stopped Cockpit run can never continue from the step it stopped on (2026-12-17)
+
+Stop left the running step marked `running`, so the run screen offered no way on but New plan (pickup-sim: stopped on step 4
+of 11 after an Antigravity agent was silent for 72 minutes; 3 passed steps kept). Boris approved: Stop marks the step interrupted.
+
+- [x] `CockpitRun.stop` interrupts the running members and says why; `CockpitRunStore.load` settles runs stopped by earlier
+      versions; `retryInterruptedStep` accepts a stopped run with an interrupted step; the stopped run's hint offers no End.
+- [x] PR #526 (7.55.0), merged.
+- [x] Release v7.55.0 from 08cfb724: notarized, stapled, `spctl` accepted, codesign verified; copy in `build/MarkView-7.55.0.dmg`.
+- [ ] The reinstall is Boris's call; BUG-143 stays in-review until he continues a stopped run.
+
+Review. Cause read in code before the change: `stop()` never touched step statuses, `CockpitRunPhase` shows Interrupted only for
+an interrupted step, `retryInterruptedStep` required `isUnfinished`. Verification: `cockpit-runtime-integration-tests` 6/6 with
+the new packaged-runtime check (a hanging step, Stop, continue at that step: only steps 2-3 run, step 1 kept, partial result
+recorded); `testCockpitRunRecoveryAndStorage` (stop, phase, hand-off text, continuation, legacy record settled on load);
+negative checks fail without either part of the fix; the real Debug app, invisibly via app-probe on a copy of the pickup-sim run,
+shows Interrupted with Retry step 4 / Skip to step 5 / Edit plan & continue; architecture lint, pure 11/11, SwiftLint 49/49.
+Not checked: pressing Retry in the real app (it would start real agents). Not done: why the step-4 agent could stay silent for
+72 minutes without Cockpit reacting (offered to Boris, not approved yet).
+
 # BUG-142 · Cockpit loses control of its runs after macOS clears /tmp (2026-12-17)
 
 The Cockpit runtime kept its per-launch TLS identity in `/tmp/mvt-<uuid>/`. `com.apple.tmp_cleaner` (daily, 00:00) deleted it

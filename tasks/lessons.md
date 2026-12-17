@@ -175,6 +175,10 @@ Rule book by topic, distilled 2026-11-16. The verbatim chronological text up to 
   merge, not only on the first. Why: #524 added `try? ... decode(` (silent-decode, AR-36), was merged without the lint, turned
   main's `cockpit` and `pure-tests` checks red and cost a fourth PR and a second release (7.54.4). [A: BUG-142, 2026-12-17]
 
+- 2026-12-17: when a fix also normalizes records on load, a test that reads the result back through that loader cannot see
+  whether the writer was fixed; check the in-memory record (what the screen shows) as well. Why: BUG-143's runtime check passed
+  with `stop()` unfixed, because `CockpitRunStore.load` settled the step; the negative check caught it. [A: BUG-143, 2026-12-17]
+
 - 2026-11-26: run several GUI suites with `./tools/tests/run.sh --jobs 1 <names>`. Why: on BUG-130 two of three suites failed in the
   build ("database is locked" on `MarkViewHostedTestsDerived/.../build.db`) because the runner started them at once in the same derived
   data; read a red suite's first error before blaming the change. [A: BUG-130, 2026-11-26]
