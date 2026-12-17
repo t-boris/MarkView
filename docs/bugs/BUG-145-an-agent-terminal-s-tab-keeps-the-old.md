@@ -2,7 +2,7 @@
 type: bug
 id: BUG-145
 title: An agent terminal's tab keeps the old model after /model inside Codex or Antigravity
-status: in-progress
+status: in-review
 severity: medium
 reporter: Boris Tsekinovsky
 created: 2026-12-17
