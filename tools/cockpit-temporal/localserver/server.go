@@ -36,6 +36,7 @@ type Endpoint struct {
 type Server struct {
 	temporal temporal.Server
 	postgres *postgres.EmbeddedPostgres
+	lock     *os.File
 	Endpoint Endpoint
 }
 
@@ -44,6 +45,15 @@ func Start(ctx context.Context, options Options) (_ *Server, resultErr error) {
 	if err := PrivateDir(options.Runtime); err != nil {
 		return nil, err
 	}
+	lock, err := LockRuntime(options.Runtime)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if resultErr != nil {
+			UnlockRuntime(lock)
+		}
+	}()
 	if err := PrivateDir(options.State); err != nil {
 		return nil, err
 	}
@@ -127,12 +137,13 @@ func Start(ctx context.Context, options Options) (_ *Server, resultErr error) {
 	if err != nil && !errors.As(err, &exists) {
 		return nil, fmt.Errorf("prepare local Temporal namespace: %w", err)
 	}
-	return &Server{temporal: server, postgres: pg, Endpoint: endpoint}, nil
+	return &Server{temporal: server, postgres: pg, lock: lock, Endpoint: endpoint}, nil
 }
 
 func (s *Server) Close() error {
 	err := errors.Join(s.temporal.Stop(), s.postgres.Close())
 	removeTLS(s.Endpoint.TLS)
+	UnlockRuntime(s.lock)
 	return err
 }
 

@@ -8,7 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
+	"time"
 
 	"github.com/t-boris/MarkView/cockpit-temporal/localserver"
 )
@@ -19,11 +19,11 @@ func main() {
 	postgres := flag.String("postgres", "", "packaged PostgreSQL directory")
 	supervisor := flag.String("supervisor", "", "packaged PostgreSQL supervisor")
 	flag.Parse()
-	// The app creates a private directory for each launch. Remove it after normal
-	// shutdown too, including when the parent app exits before it can clean up.
-	// Remove only an empty directory at the exact app-generated location.
+	// The app creates a private directory for each launch (localserver.IsRuntimeName). Remove it after normal shutdown
+	// too, including when the parent app exits before it can clean up; only an empty directory is removed.
+	appRuntime := filepath.IsAbs(*runtime) && localserver.IsRuntimeName(filepath.Base(*runtime))
 	cleanupRuntime := func() {
-		if filepath.Dir(*runtime) == "/tmp" && strings.HasPrefix(filepath.Base(*runtime), "mvt-") {
+		if appRuntime {
 			_ = os.Remove(*runtime)
 		}
 	}
@@ -38,6 +38,10 @@ func main() {
 	}
 	defer cleanupRuntime()
 	defer server.Close()
+	// This server holds its own directory's lock now, so the directories of servers that are gone can go.
+	if appRuntime {
+		localserver.SweepStaleRuntimes(*runtime, time.Now())
+	}
 	if err := json.NewEncoder(os.Stdout).Encode(server.Endpoint); err != nil {
 		return
 	}
