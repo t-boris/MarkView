@@ -1,3 +1,32 @@
+# BUG-142 · Cockpit loses control of its runs after macOS clears /tmp (2026-12-17)
+
+The Cockpit runtime kept its per-launch TLS identity in `/tmp/mvt-<uuid>/`. `com.apple.tmp_cleaner` (daily, 00:00) deleted it
+while the server and worker still ran, so every later `bin/control` request failed with "local Temporal credentials
+unavailable". The Atlas run (paused 2026-12-12) could not be revised, retried or ended, and as an unfinished run it blocked the
+feature's new plan. Three findings, one pull request each, one release at the end.
+
+- [x] PR 1 (#522, 7.54.1): the per-launch runtime folder lives in Application Support (`MarkView/Cockpit/runtime/mvt-<uuid>`);
+      each server holds a `flock` on `server.lock` and a later server removes the folders whose lock nobody holds.
+- [x] PR 2 (#523, 7.54.2): a failed runtime request reports what `bin/control` said instead of a generic failure.
+- [x] PR 3 (#524, 7.54.3): a revision the coordinator did not get is withdrawn from the run; the plan screen says why
+      "Review and approve changes" waits while an earlier revision is on its way.
+- [x] PR 4 (#525, 7.54.4): #524 read the coordinator state with `try? ... decode(`; the `silent-decode` lint failed the
+      `cockpit` and `pure-tests (0)` checks after the merge. Now a do/catch that logs. I had not run the architecture lint on #524.
+- [x] Release v7.54.4 from 234fa2b8 (v7.54.3 was published before the lint failure was seen): notarized, stapled, `spctl`
+      accepted, codesign verified, app version 7.54.4; copy in `build/MarkView-7.54.4.dmg`.
+- [ ] The reinstall (which also restarts the stuck runtime) is Boris's call; after it, end the paused Atlas run and start the
+      new plan. BUG-142 stays in-review until then.
+
+Review. The cause was read from the live state before any change: the run file (paused 2026-12-12, pending revision approved
+2026-12-17 10:04), the plan screen through Accessibility ("Review and approve changes", disabled, no reason), the runtime
+processes (server and worker from 2026-12-12 still running) and `bin/control` itself, which answered "local Temporal
+credentials unavailable" for the folder whose TLS files `com.apple.tmp_cleaner` had removed. Verification: `go test ./...`
+(the new lock tests fail when the lock is ignored); `cockpit-runtime-integration-tests` 3/3, 4/4 and 5/5 after each PR, with
+"Executed N tests" matching the listed methods; the undelivered-revision check fails with the withdrawal removed; Debug builds;
+SwiftLint and architecture lint clean. Logs in `build/bug-142/`. Not checked in the app: the plan-screen line (shown only while
+a revision is in flight). Not fixed here: `/tmp/mvc-*/host.sock` folders of ended host bridges stay behind (nine since
+2026-12-01); sockets are not removed by the cleaner, so they do not break anything.
+
 # Code Organism Atlas · navigation (2026-12-12)
 
 REQ-022 covers the outline, inspector, map focus and timeline. DEC-001

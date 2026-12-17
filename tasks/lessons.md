@@ -162,6 +162,19 @@ Rule book by topic, distilled 2026-11-16. The verbatim chronological text up to 
   had never saved a retried step's result (`saveHostResult` needs a running step, the record stayed paused/failed) and every retry ended
   interrupted; only the new integration check that answers an Ask me gate and retries found it.
 
+- 2026-12-17: never keep a file a long-lived process needs later in `/tmp`. `com.apple.tmp_cleaner` runs at 00:00 and removes
+  files there that were not touched for about three days (sockets survive); reading a file does not count on APFS. Why: the
+  Cockpit runtime's TLS identity in `/tmp/mvt-<uuid>` vanished while its server ran, every request failed and a paused run
+  could be neither revised nor ended (BUG-142). Keep such files in Application Support with a lifetime lock, and when a run
+  "cannot start", read the run file, the plan screen through Accessibility and the runtime's own tool before guessing.
+  [A: BUG-142, 2026-12-17]
+- 2026-12-17: insert a new test method by the class's own closing brace, never by an anchor near the end of the file, and
+  compare "Executed N tests" with the methods the suite lists. Why: an anchor-based insert put the BUG-142 check inside a
+  private actor below the class; the suite passed with 4 of 5 tests and the new one never ran. [A: BUG-142, 2026-12-17]
+- 2026-12-17: run `tools/lint/architecture-lint.sh` and `./tools/tests/run.sh --tier pure` on every PR of a series before its
+  merge, not only on the first. Why: #524 added `try? ... decode(` (silent-decode, AR-36), was merged without the lint, turned
+  main's `cockpit` and `pure-tests` checks red and cost a fourth PR and a second release (7.54.4). [A: BUG-142, 2026-12-17]
+
 - 2026-11-26: run several GUI suites with `./tools/tests/run.sh --jobs 1 <names>`. Why: on BUG-130 two of three suites failed in the
   build ("database is locked" on `MarkViewHostedTestsDerived/.../build.db`) because the runner started them at once in the same derived
   data; read a red suite's first error before blaming the change. [A: BUG-130, 2026-11-26]
