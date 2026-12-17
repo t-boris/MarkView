@@ -2,7 +2,7 @@
 type: bug
 id: BUG-143
 title: A stopped Cockpit run can never continue from the step it stopped on
-status: in-progress
+status: done
 severity: medium
 reporter: Boris Tsekinovsky
 created: 2026-12-17

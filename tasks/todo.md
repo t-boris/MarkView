@@ -1,3 +1,30 @@
+# BUG-144 · A Cockpit step's terminal tab names the project's model, not the model the step runs (2026-12-17)
+
+Boris: "Map the complete feature backlog" was planned for Codex gpt-6.3-astra, but Claude Code Sonnet started. Evidence from
+pickup-sim's agent logs: step 1 ran on Codex gpt-6.3-astra (session 14:51:49, 37 replies, all gpt-6.3-astra; process
+`codex -m gpt-6.3-astra`); step 2 "Check implementation and delivery access" (Claude Code, opus) ran on Opus (34 replies
+claude-opus-5-5) in a tab titled "Claude Code · sonnet". Cause: `AITerminalsController.terminalTitle` used `chosenModel(for:)`
+(the project's Claude choice) while the command and `TerminalSession.model` used the step's model.
+
+- [x] `openAITerminal` and `relaunch` resolve the model once for command, title and session.
+- [x] PR #527 (7.55.1), merged acf7906a.
+- [x] Release v7.55.1 from acf7906a: notarized, stapled, `spctl` accepted, codesign verified; copy in `build/MarkView-7.55.1.dmg`.
+- [ ] The reinstall is Boris's call (it would stop the run going on in pickup-sim).
+
+Review. Verified with `testRealAITerminalsLifecycleAndPersistence` (step-model terminal titled `Codex · gpt-fixture`; fails
+without the change with `"Codex"`), Debug build, architecture lint, pure 11/11, SwiftLint 49/49. Not run: the full
+`qa-web-fault-tests` shard. Open, asked Boris: the continuation at 14:51 started at step 1 although steps 1-3 had passed and
+only step 4 was interrupted, so steps 1-3 run again; Retry step 4 launches at index 3, so it came from another path (the plan
+screen's step picker?). The run screen's "Continuation point" card still showed the 10:58 text "Continuing from step 1 ...
+Preserved 0 supported step(s)", which is stale and may have pointed the choice at step 1.
+Answer: Boris chose step 1 in Edit plan & continue, so the re-run was his choice; the stale card is offered as a separate fix.
+Feature statuses (asked 15:15): all 50 pickup-sim features say `backlog`, which "MarkView standard" does not define, so no rule
+applies and only a person can move them; they were written by hand (provenance is not the tool's), passive-pickup in a45fc33 at
+08:49, the other 49 at 09:12 (uncommitted). Options put to Boris: switch the project to Kanban, move 50 by hand, or an app
+change that offers one move for every issue in an unknown status. `/model` in the terminal: Claude Code already renames the
+tab from its session log; Codex, Antigravity, Copilot and Cline do not. Proposed: Codex from its rollout log first. Awaiting
+answers.
+
 # BUG-143 · A stopped Cockpit run can never continue from the step it stopped on (2026-12-17)
 
 Stop left the running step marked `running`, so the run screen offered no way on but New plan (pickup-sim: stopped on step 4
