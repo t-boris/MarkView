@@ -2,7 +2,7 @@
 type: bug
 id: BUG-144
 title: A Cockpit step's terminal tab names the project's model, not the model the step runs
-status: in-progress
+status: done
 severity: high
 reporter: Boris Tsekinovsky
 created: 2026-12-17

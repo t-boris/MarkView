@@ -1,3 +1,27 @@
+# BUG-145 · An agent terminal's tab keeps the old model after /model inside Codex or Antigravity (2026-12-17)
+
+Boris: the tab title must show the model the agent runs now, also after `/model` inside the terminal, as when the model is
+changed with the button. Only Claude Code tabs followed such a switch (`liveModelReported` required `liveModelSwitch`, which
+only Claude has); Codex and Antigravity name the running model in their own logs, but MarkView matched those logs by folder.
+
+- [x] `liveModelReported` renames any assistant's tab; Claude's family check stays; title helper `TerminalSession.title`.
+- [x] Codex: own rollout = the `.jsonl` the terminal's `codex` keeps open (not subagent, not one-shot); model = newest `turn_context`.
+- [x] Antigravity: own conversation = top-level one among the `brain/<id>` folders the terminal's `agy` keeps open; model =
+      transcript's newest model step.
+- [x] PR #528 (7.56.0), merged e4739978.
+- [x] Release v7.56.0 from e4739978: notarized, stapled, `spctl` accepted, codesign verified, Latest; copy in
+      `build/MarkView-7.56.0.dmg`.
+- [ ] The reinstall is Boris's call (the pickup-sim Cockpit run is still going).
+- [ ] Copilot and Cline: both record a model (Copilot per request in `assistant_usage_events`, by folder; Cline per session
+      row matched by pid); not done, no live session to check what `/model` writes. Follow-up when one is available.
+
+Review. Hosted 5/5 (`testTerminalLogsNameTheModelTheTerminalRunsNow` new, `testRealAITerminalLiveModelChanges` extended with a
+Codex step terminal; with the old Claude-only rule it fails: tab stays "Codex · gpt-start"), Debug build, architecture lint,
+pure 11/11, SwiftLint 49/49. Live read-only check: each running Codex tab of the installed app maps to its own rollout and
+model. Found on the way: `URL.resolvingSymlinksInPath` strips `/private`, while the kernel names open files by their physical
+path, so the open-file match resolves the folder with `realpath`. Antigravity holds its conversation folders only while a
+turn runs; idle, the tab keeps its name (a switch shows from the next model step anyway). Not run: `qa-web-fault-tests` shard.
+
 # BUG-144 · A Cockpit step's terminal tab names the project's model, not the model the step runs (2026-12-17)
 
 Boris: "Map the complete feature backlog" was planned for Codex gpt-6.3-astra, but Claude Code Sonnet started. Evidence from

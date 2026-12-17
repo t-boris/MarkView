@@ -652,3 +652,10 @@ rescanned per channel) and the time did not move. A 3-second `sample` taken over
 security, protocol signals, messaging). Byte comparison (`memmem` on the UTF-8 bytes, `OrganismTextScan`) brought it to 11.7 s.
 Sample the entire run first, read which frames own the time, then change those; a substring test of ASCII needles in a hot
 loop compares bytes, never `String.contains`.
+
+## Match open files by physical path (BUG-145, 2026-12-17)
+
+`URL.resolvingSymlinksInPath()` strips a leading `/private` ("/private/var/folders/..." becomes "/var/folders/..."), while the
+kernel (`proc_pidfdinfo` with `PROC_PIDFDVNODEPATHINFO`, `lsof`) names an open file by its physical path. A prefix match of open
+files against a folder resolved that way finds nothing under the temporary folder, so the test failed while the live check under
+`/Users/...` passed. Resolve the folder with `realpath(3)` before comparing it with paths the kernel reports.
