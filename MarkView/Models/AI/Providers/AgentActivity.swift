@@ -370,7 +370,8 @@ enum AgentActivityParser {
         return one.count > length ? String(one.prefix(length - 1)) + "…" : one
     }
 
-    private static func date(_ value: Any?) -> Date? {
+    /// An ISO 8601 time as the CLIs write it, with or without fractional seconds.
+    static func date(_ value: Any?) -> Date? {
         guard let text = value as? String else { return nil }
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -441,6 +442,15 @@ enum AgentActivityLog {
         return nil
     }
 
+    /// One Antigravity conversation by its id.
+    static func antigravityConversation(id: String, home: URL = FileManager.default.homeDirectoryForCurrentUser)
+        -> (title: String?, preview: String?, status: String)? {
+        let db = home.appendingPathComponent(".gemini/antigravity-cli/conversation_summaries.db").path
+        let rows = SQLiteRead.rows(db, "SELECT title, preview, status FROM conversation_summaries WHERE conversation_id = ?1",
+                                   args: [id], columns: 3)
+        return rows.first.map { ($0[0].isEmpty ? nil : $0[0], $0[1].isEmpty ? nil : $0[1], $0[2]) }
+    }
+
     /// The newest top-level Antigravity conversation whose workspace is this folder.
     static func antigravityConversation(directory: URL, home: URL = FileManager.default.homeDirectoryForCurrentUser)
         -> (title: String?, preview: String?, status: String)? {
@@ -473,6 +483,42 @@ enum AgentActivityLog {
                   !CodexProvider.isOneShotRollout(object) else { return false }
             return paths.contains(URL(fileURLWithPath: cwd).path)
         })
+    }
+
+    /// The rollout of the Codex running under terminal shell `shellPID`: the CLI keeps its session's rollout open, so tabs of one
+    /// folder do not mix up. Rollouts of its subagents and of one-shot runs it may hold too are not the terminal's session.
+    static func codexLog(shell shellPID: pid_t, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL? {
+        guard shellPID > 0 else { return nil }
+        let sessions = home.appendingPathComponent(".codex/sessions")
+        let open = ProcessTree.openPaths(below: sessions, by: shellPID).filter { $0.hasSuffix(".jsonl") }
+        let own = open.map { sessions.appendingPathComponent($0) }.filter { url in
+            guard let first = firstLine(of: url), let meta = try? JSONSerialization.jsonObject(with: first) as? [String: Any] else { return false }
+            return !CodexProvider.isOneShotRollout(meta) && !CodexProvider.isSubagentRollout(meta)
+        }
+        func modified(_ url: URL) -> Date { (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast }
+        return own.max { modified($0) < modified($1) }
+    }
+
+    /// The top-level conversation of the Antigravity running under terminal shell `shellPID`: the CLI keeps the folders of its
+    /// conversation and of its subagents' conversations open, and only its own has no parent, so tabs of one folder do not mix up.
+    static func antigravityConversationID(shell shellPID: pid_t, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> String? {
+        guard shellPID > 0 else { return nil }
+        let brain = home.appendingPathComponent(".gemini/antigravity-cli/brain")
+        let ids = Set(ProcessTree.openPaths(below: brain, by: shellPID).compactMap { path -> String? in
+            let id = String(path.prefix { $0 != "/" })
+            return UUID(uuidString: id) == nil ? nil : id
+        }).sorted()
+        guard !ids.isEmpty else { return nil }
+        let db = home.appendingPathComponent(".gemini/antigravity-cli/conversation_summaries.db").path
+        let list = ids.indices.map { "?\($0 + 1)" }.joined(separator: ", ")
+        return SQLiteRead.rows(db, "SELECT conversation_id FROM conversation_summaries WHERE parent_conversation_id = '' AND conversation_id IN (\(list)) ORDER BY last_modified_time DESC LIMIT 1",
+                               args: ids, columns: 1).first?.first
+    }
+
+    /// The transcript of an Antigravity conversation: one JSON line per step, the model's steps naming the model.
+    static func antigravityTranscript(_ id: String, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL {
+        home.appendingPathComponent(".gemini/antigravity-cli/brain").appendingPathComponent(id)
+            .appendingPathComponent(".system_generated/logs/transcript.jsonl")
     }
 
     private static func newest(in folders: [URL], matching accept: (URL) -> Bool) -> URL? {
@@ -520,6 +566,50 @@ enum ProcessTree {
     }
 
     static func isAlive(_ pid: pid_t) -> Bool { kill(pid, 0) == 0 || errno == EPERM }
+
+    /// `pid` and the processes below it, a few levels deep (the shell, the CLI's wrapper, the CLI and its helpers).
+    static func family(of pid: pid_t) -> [pid_t] {
+        var found = [pid], level = [pid]
+        for _ in 0..<6 where !level.isEmpty {
+            level = level.flatMap(children(of:))
+            found += level
+        }
+        return found
+    }
+
+    static func children(of pid: pid_t) -> [pid_t] {
+        var pids = [pid_t](repeating: 0, count: 512)
+        let count = proc_listchildpids(pid, &pids, Int32(pids.count * MemoryLayout<pid_t>.stride))
+        return count > 0 ? pids.prefix(Int(count)).filter { $0 > 0 } : []
+    }
+
+    /// The files and folders below `folder` that `pid` or a process below it has open, as paths relative to `folder`.
+    static func openPaths(below folder: URL, by pid: pid_t) -> Set<String> {
+        // The kernel names files by their physical path (/private/var/..., not /var/...).
+        guard let resolved = realpath(folder.path, nil) else { return [] }
+        let prefix = String(cString: resolved) + "/"
+        free(resolved)
+        return Set(family(of: pid).flatMap(openPaths(of:)).filter { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) })
+    }
+
+    /// The paths of the files and folders `pid` has open (empty for a process of another user or one that ended).
+    private static func openPaths(of pid: pid_t) -> [String] {
+        let needed = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
+        guard needed > 0 else { return [] }
+        let stride = MemoryLayout<proc_fdinfo>.stride
+        var fds = [proc_fdinfo](repeating: proc_fdinfo(), count: Int(needed) / stride + 16)
+        let filled = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, &fds, Int32(fds.count * stride))
+        guard filled > 0 else { return [] }
+        var paths: [String] = []
+        for fd in fds.prefix(Int(filled) / stride) where fd.proc_fdtype == UInt32(PROX_FDTYPE_VNODE) {
+            var info = vnode_fdinfowithpath()
+            let size = Int32(MemoryLayout<vnode_fdinfowithpath>.size)
+            guard proc_pidfdinfo(pid, fd.proc_fd, PROC_PIDFDVNODEPATHINFO, &info, size) == size else { continue }
+            let path = withUnsafeBytes(of: &info.pvip.vip_path) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+            if !path.isEmpty { paths.append(path) }
+        }
+        return paths
+    }
 
     /// `pid` is `ancestor` or runs below it (a few levels: the shell, the CLI's wrapper, the CLI).
     static func isDescendant(_ pid: pid_t, of ancestor: pid_t) -> Bool {

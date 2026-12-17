@@ -16,7 +16,6 @@ enum ClaudeSessionModel {
         var families: [String] { ClaudeSessionModel.families }
         func family(of name: String) -> String? { ClaudeSessionModel.family(of: name) }
         func command(for model: String) -> String { "/model \(model)" }
-        func title(_ title: String, model: String) -> String { ClaudeSessionModel.title(title, model: model) }
         func reading(lines: [Data], since: Date?) -> AssistantModelReading? { ClaudeSessionModel.reading(lines: lines, since: since) }
     }
 
@@ -82,12 +81,5 @@ enum ClaudeSessionModel {
     private static func timestamp(_ object: [String: Any]) -> Date? {
         guard let text = object["timestamp"] as? String else { return nil }
         return fractional.withLock { $0.date(from: text) } ?? plain.withLock { $0.date(from: text) }
-    }
-
-    /// `title` with its model part ("Claude Code · fable") replaced by `model`; a title without one
-    /// gets it appended. Tab titles stay unique because the part before " · " is kept.
-    static func title(_ title: String, model: String) -> String {
-        guard let range = title.range(of: " · ", options: .backwards) else { return title + " · " + model }
-        return String(title[..<range.lowerBound]) + " · " + model
     }
 }

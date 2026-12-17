@@ -9,8 +9,6 @@ protocol AssistantLiveModelSwitch: Sendable {
     func family(of name: String) -> String?
     /// The command to type into the session to switch to `model` (a member of `families`).
     func command(for model: String) -> String
-    /// `title` with its model part replaced by `model` ("Claude Code · fable" → "Claude Code · sonnet").
-    func title(_ title: String, model: String) -> String
     /// The newest model in the session log's `lines` (oldest first) that applied at or after `since`.
     func reading(lines: [Data], since: Date?) -> AssistantModelReading?
 }

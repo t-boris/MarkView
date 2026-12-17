@@ -30,7 +30,8 @@ struct ActivityRead {
     let size: Int
     let date: Date
     let activity: AgentActivity?
-    /// The model the session log says the assistant runs now, for assistants with `liveModelSwitch`.
+    /// The model the terminal's own session log says the assistant runs now; nil when the log is not the terminal's own or
+    /// names none. The tab follows it (`AITerminalsController.liveModelReported`).
     var model: String?
 }
 
