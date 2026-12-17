@@ -1196,6 +1196,55 @@ final class CockpitRuntimeIntegrationHostTests: XCTestCase {
         for _ in 0..<300 where AgentProcesses.count != 0 { try await Task.sleep(nanoseconds: 100_000_000) }
         XCTAssertEqual(AgentProcesses.count, 0, "local helper processes did not stop")
     }
+
+    /// A revision the coordinator never got does not stay pending (BUG-142). macOS had removed the runtime's TLS identity, the replan
+    /// request failed, and the revision kept in the run held back every later revision. The run stays paused as it was.
+    @MainActor func testAnUndeliveredRevisionIsWithdrawn() async throws {
+        #if arch(arm64)
+        let architecture = "arm64"
+        #else
+        let architecture = "amd64"
+        #endif
+        let path = ProcessInfo.processInfo.environment["MARKVIEW_TEST_RUNTIME"]
+            ?? Bundle.main.resourceURL?.appendingPathComponent("Cockpit/" + architecture).path
+        let runtime = try XCTUnwrap(path, "The packaged runtime path is unavailable")
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("cockpit-undelivered-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        defer { if AgentProcesses.count == 0 { try? FileManager.default.removeItem(at: root) } }
+        let service = CockpitService(root: root, bundled: URL(fileURLWithPath: runtime))
+        defer { service.stop() }
+        let check = CockpitStep(title: "Check access", agent: "Codex", assignment: "Check access", completionCondition: "Access works",
+                                isPrerequisite: true)
+        let plan = CockpitPlan(goal: "Check", controls: CockpitControls(), scenarios: [], steps: [check], successCriteria: ["Done"],
+                               unavailableOutcomes: [], alternatives: [], productionQA: nil)
+        let execution = CockpitExecution(root: root, service: service) { _ in
+            CockpitHostReply(result: CockpitHostResult(passed: false, detail: "Access denied", build: "", neededInput: "A permission"), error: "")
+        }
+        defer { execution.shutdown(appClosing: false) }
+        try await execution.start(plan: plan, approval: try XCTUnwrap(CockpitApproval(plan: plan, productionConfirmed: false)), step: 0)
+        for _ in 0..<150 where !(execution.state?.status == "paused" && execution.record?.steps[0].status == .failed) {
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        guard execution.state?.status == "paused", execution.record?.steps[0].status == .failed else {
+            throw CockpitFixtureFailure("the failed prerequisite did not pause the run: \(execution.state?.status ?? "nil")")
+        }
+        let endpoint = try await service.start()
+        for file in [endpoint.tls.ca, endpoint.tls.cert, endpoint.tls.key] { try FileManager.default.removeItem(atPath: file) }
+        var revised = plan
+        revised.steps[0].assignment = "Check access with the new account"
+        var refused: Error?
+        do {
+            try await execution.replan(revised, approval: try XCTUnwrap(CockpitApproval(plan: revised, productionConfirmed: false)), step: 0)
+        } catch {
+            refused = error
+        }
+        let saved = try CockpitRunStore.load(try XCTUnwrap(execution.runID), root: root)
+        guard refused != nil, execution.record?.pendingRevision == nil, saved.pendingRevision == nil,
+              saved.status == .paused, saved.plan == plan else {
+            throw CockpitFixtureFailure("an undelivered revision stayed pending or changed the run: error=\(String(describing: refused)), "
+                                        + "pending=\(saved.pendingRevision != nil), status=\(saved.status)")
+        }
+    }
 }
 
 private struct RoutedPrerequisiteResult: Sendable {

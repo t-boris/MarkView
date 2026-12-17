@@ -859,6 +859,9 @@ struct CockpitPlanScreen: View {
             if let prereqBlocker {
                 Label(prereqBlocker, systemImage: "exclamationmark.shield.fill").uiFont(size: 12).foregroundColor(palette.red)
             }
+            if let waiting = waitingRevisionNote(prepared: state.prepared, active: active) {
+                Label(waiting, systemImage: "arrow.triangle.2.circlepath").uiFont(size: 12).foregroundColor(palette.orange)
+            }
             if let feasibility, feasibility.hasMandatoryBlockers {
                 if startingStep == 0 {
                     Label("Resolve every mandatory blocker before starting unattended from step 1.", systemImage: "xmark.octagon.fill")
@@ -901,6 +904,15 @@ struct CockpitPlanScreen: View {
             }
         }.cockpitCard()
         }
+    }
+
+    /// Why approval waits while changes approved earlier have not reached the run yet (BUG-142): one revision at a time.
+    private func waitingRevisionNote(prepared: CockpitPlan?, active: Bool) -> String? {
+        guard active, let waiting = session.pendingPlan, waiting != prepared else { return nil }
+        let accepted = (try? CockpitTemporalPlan(waiting).fingerprint) == session.execution?.state?.pendingFingerprint
+        return accepted
+            ? "Changes you approved earlier apply after the current step. Approve new changes once they are applied."
+            : "Changes you approved earlier are waiting for the coordinator to confirm them. Approve new changes once they are applied."
     }
 
     private func disclosedBlockersBox(_ blockers: [CockpitFeasibilityIssue], startingStep: Int) -> some View {

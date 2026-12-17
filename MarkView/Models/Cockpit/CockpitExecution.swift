@@ -481,7 +481,28 @@ final class CockpitExecution: ObservableObject {
             record = next
         }
         guard !shutdownRequested, !Task.isCancelled else { throw CancellationError() }
-        _ = try await request("replan", revision: CockpitTemporalRevision(expectedFingerprint: current.fingerprint, plan: updated, step: step))
+        do {
+            _ = try await request("replan", revision: CockpitTemporalRevision(expectedFingerprint: current.fingerprint, plan: updated, step: step))
+        } catch {
+            await withdrawUndeliveredRevision(updated.fingerprint)
+            throw error
+        }
+    }
+
+    /// A replan request failed. The revision stays pending only when the coordinator's state shows it has it anyway (the signal
+    /// arrived and only the answer was lost); otherwise it is withdrawn, so that it does not hold back every later revision (BUG-142).
+    private func withdrawUndeliveredRevision(_ fingerprint: String) async {
+        if let data = try? await request("state"), let state = try? JSONDecoder().decode(CockpitExecutionState.self, from: data),
+           state.pendingFingerprint == fingerprint || state.fingerprint == fingerprint {
+            return
+        }
+        guard var next = record, next.withdrawRevision(fingerprint: fingerprint) else { return }
+        do {
+            try await save(next)
+            record = next
+        } catch {
+            AppLog.store.error("An approved revision the coordinator did not get could not be withdrawn: \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     // MARK: - Limits
