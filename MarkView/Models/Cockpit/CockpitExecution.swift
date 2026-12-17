@@ -492,9 +492,12 @@ final class CockpitExecution: ObservableObject {
     /// A replan request failed. The revision stays pending only when the coordinator's state shows it has it anyway (the signal
     /// arrived and only the answer was lost); otherwise it is withdrawn, so that it does not hold back every later revision (BUG-142).
     private func withdrawUndeliveredRevision(_ fingerprint: String) async {
-        if let data = try? await request("state"), let state = try? JSONDecoder().decode(CockpitExecutionState.self, from: data),
-           state.pendingFingerprint == fingerprint || state.fingerprint == fingerprint {
-            return
+        do {
+            let state = try JSONDecoder().decode(CockpitExecutionState.self, from: try await request("state"))
+            if state.pendingFingerprint == fingerprint || state.fingerprint == fingerprint { return }
+        } catch {
+            // The coordinator cannot be asked either, so nothing shows that it has the revision.
+            AppLog.store.notice("The coordinator's state is unavailable after a failed replan: \(error.localizedDescription, privacy: .public)")
         }
         guard var next = record, next.withdrawRevision(fingerprint: fingerprint) else { return }
         do {
