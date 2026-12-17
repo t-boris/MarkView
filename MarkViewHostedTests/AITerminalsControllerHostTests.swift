@@ -99,6 +99,8 @@ extension EditorHostTests {
         let model = try XCTUnwrap(terminals.openAITerminal(TerminalProfile(codex), model: "gpt-fixture"))
         XCTAssertEqual(model.model, "gpt-fixture")
         XCTAssertTrue(model.startupCommand?.contains("gpt-fixture") == true)
+        // A Cockpit step's terminal is named after the model it runs, not the project's choice (BUG-144).
+        XCTAssertEqual(model.title, "Codex · gpt-fixture")
         let resumed = try XCTUnwrap(terminals.openAITerminal(TerminalProfile(codex), resuming: true))
         XCTAssertEqual(resumed.profile, TerminalProfile(codex))
         terminals.closeAITerminal(model.id)
