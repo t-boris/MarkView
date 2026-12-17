@@ -66,13 +66,27 @@ struct CockpitTemporalRequest: Codable {
 @MainActor
 final class CockpitService {
     enum Failure: LocalizedError {
-        case missingRuntime, invalidResponse, command
+        /// `command` carries why the request failed, as the runtime's control tool said it (BUG-142).
+        case missingRuntime, invalidResponse, command(String)
         var errorDescription: String? {
             switch self {
             case .missingRuntime: return "The local cockpit runtime is not included in this build."
             case .invalidResponse: return "The local cockpit runtime returned an invalid response."
-            case .command: return "The local cockpit runtime could not perform the request."
+            case .command(let reason):
+                return reason.isEmpty ? "The local cockpit runtime could not perform the request."
+                                      : "The local cockpit runtime could not perform the request: \(reason)"
             }
+        }
+
+        /// The first line the control tool wrote to its error output (it prints one line), or what stopped it.
+        static func reason(of result: SubprocessResult, timeout: Int) -> String {
+            if result.timedOut { return "it did not answer within \(timeout) seconds." }
+            if result.succeeded && result.truncated { return "its answer was too long." }
+            let line = result.stderr.split(whereSeparator: \.isNewline).lazy
+                .map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty } ?? ""
+            let clipped = line.count > 300 ? String(line.prefix(300)) + "…" : line
+            if clipped.isEmpty { return "the control tool ended with status \(result.exitCode)." }
+            return clipped.hasSuffix(".") || clipped.hasSuffix("…") ? clipped : clipped + "."
         }
     }
     private static var services: [String: CockpitService] = [:]
@@ -168,9 +182,12 @@ final class CockpitService {
     func request(_ request: CockpitTemporalRequest) async throws -> Data {
         guard let bundled else { throw Failure.missingRuntime }
         let data = try JSONEncoder().encode(request)
+        let timeout = 30
         let result = await Subprocess.run(SubprocessSpec(
-            executable: bundled.appendingPathComponent("bin/control").path, stdin: data, timeout: 30, maxOutputBytes: 2 * 1024 * 1024))
-        guard result.succeeded, !result.truncated, let output = result.stdout.data(using: .utf8) else { throw Failure.command }
+            executable: bundled.appendingPathComponent("bin/control").path, stdin: data, timeout: TimeInterval(timeout), maxOutputBytes: 2 * 1024 * 1024))
+        guard result.succeeded, !result.truncated, let output = result.stdout.data(using: .utf8) else {
+            throw Failure.command(Failure.reason(of: result, timeout: timeout))
+        }
         return output
     }
 

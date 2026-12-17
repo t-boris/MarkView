@@ -434,6 +434,32 @@ final class CockpitRuntimeIntegrationHostTests: XCTestCase {
         print("Cockpit packaged runtime integration checks passed")
     }
 
+    /// A request the runtime cannot perform says why, in the control tool's words (BUG-142). macOS had removed the runtime's TLS
+    /// identity, and every request then failed with a message that did not say so.
+    @MainActor func testARuntimeRequestSaysWhyItFailed() async throws {
+        #if arch(arm64)
+        let architecture = "arm64"
+        #else
+        let architecture = "amd64"
+        #endif
+        let path = ProcessInfo.processInfo.environment["MARKVIEW_TEST_RUNTIME"]
+            ?? Bundle.main.resourceURL?.appendingPathComponent("Cockpit/" + architecture).path
+        let runtime = try XCTUnwrap(path, "The packaged runtime path is unavailable")
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("cockpit-request-" + UUID().uuidString, isDirectory: true)
+        let service = CockpitService(root: root, bundled: URL(fileURLWithPath: runtime))
+        let removed = root.appendingPathComponent("removed-runtime", isDirectory: true).path
+        let tls = CockpitTLSFiles(ca: removed + "/ca.pem", cert: removed + "/identity.pem", key: removed + "/identity-key.pem")
+        let request = CockpitTemporalRequest(address: "127.0.0.1:7233", queue: "test", workflowID: "test-" + UUID().uuidString,
+                                             action: "state", plan: nil, approval: nil, command: nil, tls: tls)
+        do {
+            _ = try await service.request(request)
+            XCTFail("a request without the runtime's credentials succeeded")
+        } catch {
+            XCTAssertEqual(error.localizedDescription,
+                           "The local cockpit runtime could not perform the request: local Temporal credentials unavailable.")
+        }
+    }
+
     /// Steps that run at the same time (cockpit-runs-independent-plan-steps-side-by-side REQ-003, REQ-004, DEC-003), through the packaged
     /// runtime and the app's execution: the members of a group start before either ends, their results are saved in plan order whatever
     /// order they end in, and the run's time grows by the group's wall-clock time, not by the sum of its members.
