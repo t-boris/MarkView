@@ -3,7 +3,8 @@ import Foundation
 import MarkViewCore
 #endif
 
-/// Call on a background executor. Running records load paused so a restart cannot resume work by itself.
+/// Call on a background executor. Running records load paused so a restart cannot resume work by itself, and a stopped record never
+/// loads with a step still running.
 enum CockpitRunStore {
     /// Runs were written with `JSONEncoder`'s default dates, so they keep them.
     private static let fileStore = SchemaVersionedStore<CockpitRun>(dates: .referenceDate)
@@ -24,6 +25,7 @@ enum CockpitRunStore {
         guard run.id == id else { throw CocoaError(.fileReadCorruptFile) }
         // The interruption happened when the run was last seen alive, not when this file is read.
         run.prepareAfterRestart(now: run.lastKnownActivity ?? Date())
+        run.interruptStoppedMembers(now: run.lastKnownActivity ?? Date())
         return run
     }
 

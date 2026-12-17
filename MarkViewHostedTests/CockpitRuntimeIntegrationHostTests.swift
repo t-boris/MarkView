@@ -1245,6 +1245,67 @@ final class CockpitRuntimeIntegrationHostTests: XCTestCase {
                                         + "pending=\(saved.pendingRevision != nil), status=\(saved.status)")
         }
     }
+
+    /// Stop interrupts the step that was running, and the stopped run goes on from that step with the steps that passed kept (BUG-143).
+    /// The step's agent hangs until the stop cancels it, as the pickup-sim agent stayed silent for 72 minutes.
+    @MainActor func testAStoppedRunContinuesFromTheStepItStoppedOn() async throws {
+        #if arch(arm64)
+        let architecture = "arm64"
+        #else
+        let architecture = "amd64"
+        #endif
+        let path = ProcessInfo.processInfo.environment["MARKVIEW_TEST_RUNTIME"]
+            ?? Bundle.main.resourceURL?.appendingPathComponent("Cockpit/" + architecture).path
+        let runtime = try XCTUnwrap(path, "The packaged runtime path is unavailable")
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("cockpit-stopped-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        defer { if AgentProcesses.count == 0 { try? FileManager.default.removeItem(at: root) } }
+        let service = CockpitService(root: root, bundled: URL(fileURLWithPath: runtime))
+        defer { service.stop() }
+        let prepare = CockpitStep(title: "Prepare", agent: "Codex", assignment: "Prepare", completionCondition: "Prepared")
+        let build = CockpitStep(title: "Build", agent: "Codex", assignment: "Build", completionCondition: "Built")
+        let verify = CockpitStep(title: "Verify", agent: "Codex", assignment: "Verify", completionCondition: "Verified")
+        let plan = CockpitPlan(goal: "Deliver", controls: CockpitControls(), scenarios: [], steps: [prepare, build, verify],
+                               successCriteria: ["Done"], unavailableOutcomes: [], alternatives: [], productionQA: nil)
+        let approval = try XCTUnwrap(CockpitApproval(plan: plan, productionConfirmed: false))
+        let hanging = CockpitExecution(root: root, service: service) { task in
+            if task.step.id == build.id.uuidString {
+                try? await Task.sleep(nanoseconds: 300_000_000_000)
+                return CockpitHostReply(result: CockpitHostResult(passed: false, detail: "", build: ""), error: "The step was cancelled.")
+            }
+            return CockpitHostReply(result: CockpitHostResult(passed: true, detail: "Done", build: ""), error: "")
+        }
+        defer { hanging.shutdown(appClosing: false) }
+        try await hanging.start(plan: plan, approval: approval, step: 0)
+        for _ in 0..<150 where hanging.record?.steps[1].status != .running { try await Task.sleep(nanoseconds: 100_000_000) }
+        guard hanging.record?.steps[1].status == .running else { throw CockpitFixtureFailure("the second step did not start") }
+        try await hanging.control("stop")
+        for _ in 0..<300 where hanging.isActive { try await Task.sleep(nanoseconds: 100_000_000) }
+        let stopped = try CockpitRunStore.load(try XCTUnwrap(hanging.runID), root: root)
+        // The live record is what the run screen shows; the saved one is what a later launch continues.
+        guard !hanging.isActive, hanging.record?.steps.map(\.status) == [.passed, .interrupted, .waiting],
+              stopped.status == .stopped, stopped.steps.map(\.status) == [.passed, .interrupted, .waiting],
+              CockpitRunPhase(run: stopped, coordinator: nil) == .interrupted else {
+            throw CockpitFixtureFailure("a stop did not interrupt the running step: active=\(hanging.isActive), status=\(stopped.status), "
+                                        + "steps=\(stopped.steps.map(\.status))")
+        }
+        let events = Events()
+        let continuing = CockpitExecution(root: root, service: service) { task in
+            await events.add(task)
+            return CockpitHostReply(result: CockpitHostResult(passed: true, detail: "Done", build: ""), error: "")
+        }
+        defer { continuing.shutdown(appClosing: false) }
+        try await continuing.start(plan: plan, approval: approval, step: 1, recovering: stopped)
+        for _ in 0..<150 where continuing.state?.status != "finished" { try await Task.sleep(nanoseconds: 100_000_000) }
+        let finished = try CockpitRunStore.load(stopped.id, root: root)
+        let ran = await events.tasks.map(\.step.id)
+        guard continuing.state?.status == "finished", finished.status == .finished, ran == [build.id.uuidString, verify.id.uuidString],
+              finished.steps.map(\.status) == [.passed, .passed, .passed],
+              finished.results.contains(where: { $0.stepID == build.id && $0.interrupted == true }) else {
+            throw CockpitFixtureFailure("the stopped run did not go on from its interrupted step: status=\(finished.status), "
+                                        + "ran=\(ran.count) steps, steps=\(finished.steps.map(\.status))")
+        }
+    }
 }
 
 private struct RoutedPrerequisiteResult: Sendable {

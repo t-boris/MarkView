@@ -692,10 +692,11 @@ extension CockpitSession {
     }
 
     /// Stops an interrupted run's waiting worker (if still active) and immediately relaunches from the interrupted step
-    /// or the next step after it, preserving previously passed steps.
+    /// or the next step after it, preserving previously passed steps. A stopped run goes on from the step its stop interrupted (BUG-143).
     func retryInterruptedStep(_ run: CockpitRun, skipToNext: Bool = false) {
-        guard run.plan.feature == nil, !startingExecution, run.isUnfinished else { return }
-        guard let interruptedIndex = run.currentMembers.first(where: { run.steps[$0].status == .interrupted }) ?? run.currentIndex,
+        guard run.plan.feature == nil, !startingExecution else { return }
+        let interrupted = run.currentMembers.first(where: { run.steps[$0].status == .interrupted })
+        guard run.isUnfinished || interrupted != nil, let interruptedIndex = interrupted ?? run.currentIndex,
               run.plan.steps.indices.contains(interruptedIndex) else { return }
         let group = run.plan.group(containing: interruptedIndex)
         let targetIndex = skipToNext ? group.upperBound : group.lowerBound

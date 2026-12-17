@@ -1171,7 +1171,9 @@ struct CockpitPauseHandoff: Codable, Equatable, Sendable {
                 triedActions: tried,
                 neededAction: isManaged
                     ? "Inspect the known results and choose whether to continue from evidence or adjust the remaining plan."
-                    : "Retry the interrupted step, skip to the next step, edit the remaining plan, or end this run.",
+                    // A stopped run has ended already (BUG-143).
+                    : "Retry the interrupted step, skip to the next step, "
+                        + (run.isUnfinished ? "edit the remaining plan, or end this run." : "or edit the remaining plan."),
                 externalAuthorizationRequired: false,
                 recommendedActions: isManaged ? [.continueFromEvidence, .openPlanForReview, .endRun] : [.retryStep, .openPlanForReview, .endRun],
                 preservedPassedSteps: passedCount

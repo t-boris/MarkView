@@ -500,12 +500,30 @@ struct CockpitRun: Codable, Equatable {
         return true
     }
 
-    /// A stop keeps the reason of an interrupted step (a limit that was reached), which the person needs to read afterwards.
+    /// A stop ends the run where it is: a step still running is interrupted, so the run can go on from it later (BUG-143). A stop keeps
+    /// the reason of a step interrupted before (a limit that was reached), which the person needs to read afterwards.
     mutating func stop(now: Date = Date()) {
         if status != .stopped { log(.stopped, step: currentIndex, "The run was stopped.", at: now) }
         status = .stopped
+        if interruptStoppedMembers(now: now) { return }
         if currentMembers.contains(where: { steps[$0].status == .interrupted }) { return }
         waitingReason = ""
+    }
+
+    static let stoppedStepReason = "The run stopped while this step was running, so its changes may be incomplete."
+
+    /// Interrupts the members of a stopped run that are still marked running, and says whether there was one. A stop does it itself;
+    /// a run stopped before BUG-143 was saved with its step running, and it is settled when it loads.
+    @discardableResult
+    mutating func interruptStoppedMembers(now: Date = Date()) -> Bool {
+        guard status == .stopped else { return false }
+        let running = currentMembers.filter { steps[$0].status == .running }
+        for index in running {
+            steps[index].status = .interrupted
+            steps[index].endedAt = now
+        }
+        if !running.isEmpty { waitingReason = Self.stoppedStepReason }
+        return !running.isEmpty
     }
 
     mutating func addExchange(_ exchange: CockpitSupervisorExchange) {
