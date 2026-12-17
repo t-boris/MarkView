@@ -98,6 +98,17 @@ final class CockpitService {
         return Bundle.main.resourceURL?.appendingPathComponent("Cockpit/" + arch, isDirectory: true)
     }
 
+    /// Where each server launch keeps its private directory: the TLS identity every request of the app needs, the server's
+    /// configuration and PostgreSQL's work files. Not /tmp: macOS removes files there that were not touched for a few days,
+    /// while a run may wait longer than that (BUG-142). The server locks its directory while it runs and removes the
+    /// directories of servers that are gone.
+    nonisolated static var runtimeRoot: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("MarkView", isDirectory: true)
+            .appendingPathComponent("Cockpit", isDirectory: true)
+            .appendingPathComponent("runtime", isDirectory: true)
+    }
+
     func start() async throws -> CockpitEndpoint {
         if let startup {
             let endpoint = try await startup.value
@@ -107,7 +118,8 @@ final class CockpitService {
         }
         guard let bundled else { throw Failure.missingRuntime }
         let state = ProjectPaths.cockpitTemporalFolder(root)
-        let runtime = URL(fileURLWithPath: "/tmp/mvt-" + UUID().uuidString.lowercased(), isDirectory: true)
+        let runtimeRoot = Self.runtimeRoot
+        let runtime = runtimeRoot.appendingPathComponent("mvt-" + UUID().uuidString.lowercased(), isDirectory: true)
         let startup = Task { [weak self] () throws -> CockpitEndpoint in
             let serverURL = bundled.appendingPathComponent("bin/server")
             let postgres = bundled.appendingPathComponent("postgres")
@@ -115,7 +127,9 @@ final class CockpitService {
             let available = await Task.detached { () -> Bool in
                 guard FileManager.default.isExecutableFile(atPath: serverURL.path),
                       FileManager.default.isExecutableFile(atPath: supervisor.path),
-                      FileManager.default.fileExists(atPath: postgres.path) else { return false }
+                      FileManager.default.fileExists(atPath: postgres.path),
+                      (try? FileManager.default.createDirectory(at: runtimeRoot, withIntermediateDirectories: true,
+                                                                attributes: [.posixPermissions: 0o700])) != nil else { return false }
                 return mkdir(runtime.path, 0o700) == 0
             }.value
             guard available else { throw Failure.missingRuntime }

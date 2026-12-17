@@ -54,8 +54,26 @@ final class CockpitRuntimeIntegrationHostTests: XCTestCase {
             return CockpitHostReply(result: CockpitHostResult(passed: true, detail: "Done", build: "build-1"), error: "")
         }
         defer { bridge.stop(); service.stop() }
+        // A directory left by a server that was killed: its lock file stays, nobody holds the lock (BUG-142).
+        let runtimeRoot = CockpitService.runtimeRoot
+        let abandoned = runtimeRoot.appendingPathComponent("mvt-abandoned-" + UUID().uuidString.lowercased(), isDirectory: true)
+        try FileManager.default.createDirectory(at: abandoned, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try Data("pem".utf8).write(to: abandoned.appendingPathComponent("identity-key.pem"))
+        try Data().write(to: abandoned.appendingPathComponent("server.lock"))
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -3_600)], ofItemAtPath: abandoned.path)
+        defer { try? FileManager.default.removeItem(at: abandoned) }
         let endpoint = try await service.start()
         let runtimeDirectory = URL(fileURLWithPath: endpoint.tls.key).deletingLastPathComponent()
+        // The TLS identity every request needs lives where macOS's temporary-file cleaner does not reach, and the server
+        // that starts removes the directories of servers that are gone.
+        guard runtimeDirectory.deletingLastPathComponent().standardizedFileURL.path == runtimeRoot.standardizedFileURL.path,
+              !runtimeDirectory.resolvingSymlinksInPath().path.hasPrefix("/private/tmp/"),
+              FileManager.default.fileExists(atPath: endpoint.tls.key),
+              FileManager.default.fileExists(atPath: runtimeDirectory.appendingPathComponent("server.lock").path) else {
+            throw CockpitFixtureFailure("the runtime directory is not a locked directory under \(runtimeRoot.path): \(runtimeDirectory.path)")
+        }
+        for _ in 0..<50 where FileManager.default.fileExists(atPath: abandoned.path) { try await Task.sleep(nanoseconds: 100_000_000) }
+        guard !FileManager.default.fileExists(atPath: abandoned.path) else { throw CockpitFixtureFailure("an abandoned runtime directory was not removed") }
         let queue = "test-" + UUID().uuidString
         let worker = try await service.worker(socket: bridge.path, queue: queue)
         defer { worker.stop() }
