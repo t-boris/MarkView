@@ -1449,6 +1449,37 @@ extension EditorHostTests {
         let listed = try CockpitRunStore.loadAll(root: root)
         check(listed.count == 1 && listed[0].id == run.id && listed[0].status == .paused && listed[0].waitingReason.contains("background processes"),
               "listing saved runs warns about interruption and detached processes without resuming")
+        // A stop interrupts the step that was running, so the stopped run can go on from it (BUG-143); a run stopped by an earlier
+        // version, saved with its step still running, loads with that step interrupted.
+        var stopping = CockpitRun(plan: plan)
+        check(stopping.start(approval: approved, at: 0) && stopping.completeCurrent(passed: true, detail: "Available", build: "b")
+              && stopping.currentIndex == 1 && stopping.steps[1].status == .running, "a run reaches its second step")
+        stopping.stop()
+        check(stopping.status == .stopped && stopping.steps[1].status == .interrupted && stopping.steps[1].endedAt != nil
+              && stopping.waitingReason == CockpitRun.stoppedStepReason, "a stop interrupts the running step and says why")
+        check(CockpitRunPhase(run: stopping, coordinator: nil) == .interrupted && !stopping.isUnfinished,
+              "a stopped run with an interrupted step can go on, and it no longer holds the project")
+        let stoppedHandoff = stopping.effectivePauseHandoff
+        check(stoppedHandoff.causeSummary == CockpitRun.stoppedStepReason && stoppedHandoff.neededAction.contains("Retry the interrupted step")
+              && !stoppedHandoff.neededAction.contains("end this run"), "the stopped run says why it stopped and offers no End, as it has ended")
+        var goingOn = stopping
+        check(goingOn.continueAfterInterruption(plan: plan, approval: approved, at: 1) && goingOn.status == .running
+              && goingOn.steps[0].status == .passed && goingOn.steps[1].status == .running,
+              "the stopped run goes on from the interrupted step and keeps the one that passed")
+        var legacyJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(stopping)) as? [String: Any])
+        var legacySteps = try XCTUnwrap(legacyJSON["steps"] as? [[String: Any]])
+        legacySteps[1]["status"] = "running"
+        legacySteps[1]["endedAt"] = nil
+        legacyJSON["steps"] = legacySteps
+        legacyJSON["waitingReason"] = ""
+        let legacyStopped = try JSONDecoder().decode(CockpitRun.self, from: JSONSerialization.data(withJSONObject: legacyJSON))
+        check(legacyStopped.status == .stopped && legacyStopped.steps[1].status == .running,
+              "fixture: a run stopped by an earlier version kept its step running")
+        try CockpitRunStore.save(legacyStopped, root: root)
+        let settled = try CockpitRunStore.load(legacyStopped.id, root: root)
+        check(settled.status == .stopped && settled.steps[1].status == .interrupted && settled.steps[1].endedAt == legacyStopped.lastKnownActivity
+              && CockpitRunPhase(run: settled, coordinator: nil) == .interrupted,
+              "a stopped run saved with its step running loads with that step interrupted, as of when it was last seen")
         // The file of a run is a schema-versioned store (AR-36). The legacy fixture is what the store wrote before the envelope: the run
         // encoded with a plain `JSONEncoder`.
         do {
