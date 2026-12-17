@@ -113,6 +113,18 @@ extension AntigravityProvider: AssistantCompletionSupport {
     /// The efforts agy names (`agy --help`, 1.5.20).
     private static let efforts: Set<String> = ["low", "medium", "high", "xhigh", "max"]
 
+    /// The model of the newest step in a conversation's transcript `lines` (oldest first) made at or after `since`: each step of
+    /// the model names the model that made it, so a `/model` switch shows from the next step on.
+    static func runningModel(transcript lines: [Data], since: Date?) -> String? {
+        for data in lines.reversed() {
+            guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                  let model = object["model"] as? String, !model.isEmpty else { continue }
+            if let since, let date = AgentActivityParser.date(object["created_at"]), date < since { return nil }
+            return model
+        }
+        return nil
+    }
+
     /// The model and effort one run passes to agy. agy takes `--effort` with its default model, never with a model id that
     /// `agy models` lists: such an id carries its effort (`gemini-4-neon-high`; another effort "conflicts") or has none (the
     /// Orchestrator models; "--effort is not supported"), agy 1.5.20 (BUG-140). As with Claude and Codex, the person chooses the
@@ -290,12 +302,21 @@ struct AntigravityUsage: AssistantUsageSupport {
 
 // MARK: - Activity
 
-/// What Antigravity is doing: the newest top-level conversation of the folder in its conversation summaries.
+/// What Antigravity is doing: the conversation the CLI of this terminal keeps open, else the newest top-level conversation of the
+/// folder, in its conversation summaries.
 struct AntigravityActivity: AssistantActivitySupport {
     func read(_ request: ActivityRequest) -> ActivityRead? {
-        guard let conversation = AgentActivityLog.antigravityConversation(directory: request.directory) else { return nil }
+        let own = AgentActivityLog.antigravityConversationID(shell: request.shell)
+        guard let conversation = own.flatMap({ AgentActivityLog.antigravityConversation(id: $0) })
+                ?? AgentActivityLog.antigravityConversation(directory: request.directory) else { return nil }
+        // The model comes only from the conversation that belongs to this terminal's own process.
+        let model = own.flatMap {
+            AntigravityProvider.runningModel(transcript: AgentActivityLog.tail(of: AgentActivityLog.antigravityTranscript($0)),
+                                             since: request.since)
+        }
         return ActivityRead(source: request.directory, size: 0, date: Date(),
                             activity: AgentActivityParser.antigravity(title: conversation.title, preview: conversation.preview,
-                                                                     status: conversation.status, busy: request.printing))
+                                                                     status: conversation.status, busy: request.printing),
+                            model: model)
     }
 }

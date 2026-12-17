@@ -335,14 +335,12 @@ final class AITerminalsController: ObservableObject, AssistantProviding, RemoteA
         objectWillChange.send()
     }
 
-    /// A live-switching agent's (Claude Code) own log names the model it runs now. When that is not what MarkView shows
-    /// (the user switched with `/model` inside the session), the agent's tab shows it, and it becomes
-    /// the model the project (and every project with no choice of its own) starts the assistant with next
-    /// time. Nothing restarts: the conversation goes on.
+    /// An agent's own log names the model it runs now. When that is not what MarkView shows (the user switched with `/model`
+    /// inside the session), the agent's tab shows it, and it becomes the model the project (and every project with no choice of
+    /// its own) starts the assistant with next time. Nothing restarts: the conversation goes on.
     func liveModelReported(_ model: String, terminalID: UUID) {
         guard let session = sessions.first(where: { $0.id == terminalID }),
-              let tool = session.profile.tool, let live = tool.provider.liveModelSwitch,
-              !session.isRemote, session.isRunning else { return }
+              let tool = session.profile.tool, !session.isRemote, session.isRunning else { return }
         let previous = session.observedModel
         session.observedModel = model
         let picked = session.pendingModelPick == model
@@ -352,8 +350,8 @@ final class AITerminalsController: ObservableObject, AssistantProviding, RemoteA
         // unless the Agents header asked for exactly this model.
         if session.model == nil, previous == nil, !picked { return }
         // A model pinned by id (--model claude-opus-4-1) and the family alias the log reports are the same.
-        if let pinned = session.model, live.family(of: pinned) == model { return }
-        session.adoptRunningModel(model, title: live.title(session.title, model: model))
+        if let pinned = session.model, let live = tool.provider.liveModelSwitch, live.family(of: pinned) == model { return }
+        session.adoptRunningModel(model)
         AIAssistantPreferences.remember(model, for: tool, project: project)
         objectWillChange.send()
     }

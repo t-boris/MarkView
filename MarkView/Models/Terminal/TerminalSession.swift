@@ -487,9 +487,16 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, TerminalC
 
     /// The assistant reported another model than the one it was started with (the user switched
     /// with `/model` inside the session): the tab shows it; the conversation goes on.
-    func adoptRunningModel(_ newModel: String, title newTitle: String) {
+    func adoptRunningModel(_ newModel: String) {
         model = newModel
-        title = newTitle
+        title = Self.title(title, model: newModel)
+    }
+
+    /// `title` with its model part ("Codex · gpt-6.3") replaced by `model`; a title without one gets
+    /// it appended. Tab titles stay unique because the part before " · " is kept.
+    nonisolated static func title(_ title: String, model: String) -> String {
+        guard let range = title.range(of: " · ", options: .backwards) else { return title + " · " + model }
+        return String(title[..<range.lowerBound]) + " · " + model
     }
 
     private func restartProcess() {

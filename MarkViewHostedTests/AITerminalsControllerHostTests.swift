@@ -573,6 +573,34 @@ extension EditorHostTests {
         XCTAssertEqual(kill(pid, 0), -1)
         terminals.liveModelReported("haiku", terminalID: terminal.id)
         XCTAssertEqual(terminal.model, "opus", "Reports for a stopped terminal are ignored")
+
+        // Every assistant's tab follows the model its own log names, not only one MarkView can switch live: a Codex step's
+        // terminal starts with the step's model, and `/model` inside the session renames the tab.
+        let codex = try XCTUnwrap(CLITool(rawValue: "codex"))
+        let restoreCodexTools = overrideMCPTools(false, for: [codex])
+        let codexKey = Setting.cliModel(codex.rawValue)
+        let oldCodexModel = settings.stored(codexKey)
+        defer {
+            restoreCodexTools()
+            settings.set(oldCodexModel, for: codexKey)
+        }
+        try FileManager.default.removeItem(at: started)
+        let step = try XCTUnwrap(terminals.openAITerminal(TerminalProfile(codex), model: "gpt-start"))
+        XCTAssertEqual(step.title, "Codex · gpt-start")
+        step.start()
+        let stepPID = step.shellPID
+        for _ in 0..<500 where !FileManager.default.fileExists(atPath: started.path) {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: started.path))
+        terminals.liveModelReported("gpt-start", terminalID: step.id)
+        XCTAssertEqual(step.title, "Codex · gpt-start")
+        terminals.liveModelReported("gpt-switched", terminalID: step.id)
+        XCTAssertEqual(step.model, "gpt-switched")
+        XCTAssertEqual(step.title, "Codex · gpt-switched")
+        XCTAssertEqual(settings.value(codexKey), "gpt-switched")
+        if let reap = step.terminate() { await reap.value }
+        XCTAssertEqual(kill(stepPID, 0), -1)
     }
 
 }

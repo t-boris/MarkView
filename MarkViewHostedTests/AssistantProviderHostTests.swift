@@ -1,6 +1,7 @@
 import Foundation
 import MarkViewCore
 import os
+import SQLite3
 import XCTest
 @testable import MarkView
 
@@ -817,9 +818,9 @@ extension EditorHostTests {
         check("concurrent readers parse fractional and plain timestamps consistently", concurrentErrors.withLock { $0 } == 0)
 
         // Titles.
-        check("title: the model part is replaced", ClaudeSessionModel.title("Claude Code · fable", model: "sonnet") == "Claude Code · sonnet")
-        check("title: a numbered tab keeps its number", ClaudeSessionModel.title("Claude Code 2 · fable", model: "opus") == "Claude Code 2 · opus")
-        check("title: a title without a model gets one", ClaudeSessionModel.title("Claude Code", model: "sonnet") == "Claude Code · sonnet")
+        check("title: the model part is replaced", TerminalSession.title("Claude Code · fable", model: "sonnet") == "Claude Code · sonnet")
+        check("title: a numbered tab keeps its number", TerminalSession.title("Claude Code 2 · fable", model: "opus") == "Claude Code 2 · opus")
+        check("title: a title without a model gets one", TerminalSession.title("Claude Code", model: "sonnet") == "Claude Code · sonnet")
     }
 }
 
@@ -1383,5 +1384,93 @@ extension EditorHostTests {
         XCTAssertEqual(try arguments(model: "gemini-4-neon-high", effort: nil), ["--model", "gemini-4-neon-high"])
         XCTAssertEqual(try arguments(model: nil, effort: "medium"), ["--effort", "medium"], "the default model takes the effort")
         XCTAssertEqual(try arguments(model: "", effort: "low"), ["--effort", "low"])
+    }
+}
+
+extension EditorHostTests {
+    /// Each assistant's own session log names the model its terminal runs now, and the tab follows it: Codex from the newest
+    /// turn's settings, Antigravity from the newest step of the model. A reading from before the run began is not this run's. A
+    /// terminal's own log is the one its CLI keeps open: a Codex rollout that is neither a subagent's nor a one-shot run's, the
+    /// top-level Antigravity conversation. Another terminal's newer log in the same folder is not it.
+    func testTerminalLogsNameTheModelTheTerminalRunsNow() throws {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        func stamp(_ seconds: Int) -> String { fractional.string(from: start.addingTimeInterval(TimeInterval(seconds))) }
+        func plain(_ seconds: Int) -> String { ISO8601DateFormatter().string(from: start.addingTimeInterval(TimeInterval(seconds))) }
+        func line(_ object: [String: Any]) -> Data { try! JSONSerialization.data(withJSONObject: object) }
+
+        // Codex writes a turn's model when the turn starts; `/model` shows from the next turn on.
+        let meta = line(["type": "session_meta", "timestamp": stamp(0), "payload": ["cwd": "/tmp/project", "originator": "codex-tui", "source": "cli"]])
+        let turns = [meta,
+                     line(["type": "turn_context", "timestamp": stamp(1), "payload": ["model": "gpt-start", "effort": "high"]]),
+                     line(["type": "event_msg", "timestamp": stamp(2), "payload": ["type": "agent_message", "message": "ok"]]),
+                     line(["type": "turn_context", "timestamp": stamp(10), "payload": ["model": "gpt-switched"]]),
+                     line(["type": "response_item", "timestamp": stamp(11), "payload": ["type": "message"]])]
+        XCTAssertEqual(CodexProvider.runningModel(lines: turns, since: nil), "gpt-switched")
+        XCTAssertEqual(CodexProvider.runningModel(lines: turns, since: start.addingTimeInterval(5)), "gpt-switched")
+        XCTAssertEqual(CodexProvider.runningModel(lines: Array(turns.prefix(3)), since: start), "gpt-start")
+        XCTAssertNil(CodexProvider.runningModel(lines: turns, since: start.addingTimeInterval(20)), "a turn before this run is not its model")
+        XCTAssertNil(CodexProvider.runningModel(lines: [meta], since: nil), "a session with no turn names no model")
+
+        // Antigravity names the model on each of its steps.
+        let steps = [line(["step_index": 0, "source": "USER", "type": "USER_INPUT", "created_at": plain(0)]),
+                     line(["step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "created_at": plain(1), "model": "gemini-start-high"]),
+                     line(["step_index": 2, "source": "USER", "type": "USER_INPUT", "created_at": plain(5)]),
+                     line(["step_index": 3, "source": "MODEL", "type": "PLANNER_RESPONSE", "created_at": plain(6), "model": "gemini-switched-low"]),
+                     line(["step_index": 4, "source": "SYSTEM", "type": "TOOL_RESULT", "created_at": plain(7)])]
+        XCTAssertEqual(AntigravityProvider.runningModel(transcript: steps, since: nil), "gemini-switched-low")
+        XCTAssertEqual(AntigravityProvider.runningModel(transcript: Array(steps.prefix(3)), since: start), "gemini-start-high")
+        XCTAssertNil(AntigravityProvider.runningModel(transcript: steps, since: start.addingTimeInterval(30)))
+
+        // The terminal's own Codex rollout is the one its process keeps open.
+        let fm = FileManager.default
+        let home = fm.temporaryDirectory.appendingPathComponent("own-logs-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: home) }
+        let day = home.appendingPathComponent(".codex/sessions/2026/12/17", isDirectory: true)
+        try fm.createDirectory(at: day, withIntermediateDirectories: true)
+        func rollout(_ name: String, originator: String, source: Any, age: TimeInterval) throws -> URL {
+            let url = day.appendingPathComponent(name)
+            let first = line(["type": "session_meta", "payload": ["cwd": "/tmp/project", "originator": originator, "source": source]])
+            try (first + Data("\n".utf8)).write(to: url)
+            try fm.setAttributes([.modificationDate: Date().addingTimeInterval(-age)], ofItemAtPath: url.path)
+            return url
+        }
+        let own = try rollout("rollout-own.jsonl", originator: "codex-tui", source: "cli", age: 60)
+        let subagent = try rollout("rollout-subagent.jsonl", originator: "codex-tui",
+                                   source: ["subagent": ["thread_spawn": ["parent_thread_id": "own", "depth": 1]]], age: 5)
+        let oneShot = try rollout("rollout-one-shot.jsonl", originator: "codex_exec", source: "exec", age: 3)
+        _ = try rollout("rollout-other-terminal.jsonl", originator: "codex-tui", source: "cli", age: 1)
+        XCTAssertNil(AgentActivityLog.codexLog(shell: getpid(), home: home), "a rollout no process of the terminal holds is not its own")
+        let handles = try [own, subagent, oneShot].map { try FileHandle(forReadingFrom: $0) }
+        defer { handles.forEach { try? $0.close() } }
+        XCTAssertEqual(AgentActivityLog.codexLog(shell: getpid(), home: home)?.lastPathComponent, "rollout-own.jsonl")
+        XCTAssertNil(AgentActivityLog.codexLog(shell: 0, home: home))
+
+        // The terminal's own Antigravity conversation is the top-level one among the folders its process keeps open.
+        let agy = home.appendingPathComponent(".gemini/antigravity-cli", isDirectory: true)
+        let top = UUID().uuidString.lowercased(), child = UUID().uuidString.lowercased(), other = UUID().uuidString.lowercased()
+        for id in [top, child, other] {
+            try fm.createDirectory(at: agy.appendingPathComponent("brain/\(id)/scratch", isDirectory: true), withIntermediateDirectories: true)
+        }
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(agy.appendingPathComponent("conversation_summaries.db").path, &db), SQLITE_OK)
+        let sql = """
+        CREATE TABLE conversation_summaries (conversation_id text, title text, preview text, status text, workspace_uris text,
+            parent_conversation_id text, last_modified_time datetime);
+        INSERT INTO conversation_summaries VALUES ('\(top)', 'Top', 'working', 'RUNNING', '[]', '', '2026-12-17 21:40:00');
+        INSERT INTO conversation_summaries VALUES ('\(child)', '', '', 'RUNNING', '[]', '\(top)', '2026-12-17 21:45:00');
+        INSERT INTO conversation_summaries VALUES ('\(other)', 'Other', '', 'IDLE', '[]', '', '2026-12-17 21:50:00');
+        """
+        XCTAssertEqual(sqlite3_exec(db, sql, nil, nil, nil), SQLITE_OK)
+        sqlite3_close(db)
+        XCTAssertNil(AgentActivityLog.antigravityConversationID(shell: getpid(), home: home))
+        let folders = [agy.appendingPathComponent("brain/\(top)/scratch"), agy.appendingPathComponent("brain/\(child)")].map { open($0.path, O_RDONLY) }
+        defer { folders.forEach { _ = close($0) } }
+        XCTAssertTrue(folders.allSatisfy { $0 >= 0 })
+        XCTAssertEqual(AgentActivityLog.antigravityConversationID(shell: getpid(), home: home), top)
+        XCTAssertEqual(AgentActivityLog.antigravityConversation(id: top, home: home)?.title, "Top")
+        XCTAssertEqual(AgentActivityLog.antigravityTranscript(top, home: home).path,
+                       agy.appendingPathComponent("brain/\(top)/.system_generated/logs/transcript.jsonl").path)
     }
 }

@@ -314,6 +314,24 @@ extension CodexProvider: AssistantCompletionSupport {
         (sessionMeta["payload"] as? [String: Any])?["originator"] as? String == "codex_exec"
     }
 
+    /// A rollout a session's subagent writes (`source` names the thread that spawned it), not the session's own.
+    static func isSubagentRollout(_ sessionMeta: [String: Any]) -> Bool {
+        ((sessionMeta["payload"] as? [String: Any])?["source"] as? [String: Any])?["subagent"] != nil
+    }
+
+    /// The model of the newest turn in a rollout's `lines` (oldest first) that began at or after `since`: Codex writes a turn's
+    /// settings, its model included, when the turn starts, so a `/model` switch shows from the next turn on.
+    static func runningModel(lines: [Data], since: Date?) -> String? {
+        for data in lines.reversed() {
+            guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                  object["type"] as? String == "turn_context",
+                  let model = (object["payload"] as? [String: Any])?["model"] as? String, !model.isEmpty else { continue }
+            if let since, let date = AgentActivityParser.date(object["timestamp"]), date < since { return nil }
+            return model
+        }
+        return nil
+    }
+
     /// Codex (OpenAI structured outputs) accepts only strict schemas: every object
     /// closes `additionalProperties` and lists all of its properties as required.
     /// An open object with no declared properties cannot be expressed and becomes an
@@ -517,10 +535,14 @@ struct CodexUsage: AssistantUsageSupport {
 
 // MARK: - Activity
 
-/// What Codex is doing: the newest rollout of the last two days whose first line names this folder.
+/// What Codex is doing: the rollout the CLI of this terminal keeps open, else the newest rollout of the last two days whose first
+/// line names this folder.
 struct CodexActivity: AssistantActivitySupport {
     func read(_ request: ActivityRequest) -> ActivityRead? {
-        guard let url = AgentActivityLog.newestCodexLog(for: request.directory) else { return nil }
-        return AgentActivityLog.readLog(at: url, cached: request.cached, parse: { AgentActivityParser.codex(lines: $0) })
+        let own = AgentActivityLog.codexLog(shell: request.shell)
+        guard let url = own ?? AgentActivityLog.newestCodexLog(for: request.directory) else { return nil }
+        return AgentActivityLog.readLog(at: url, cached: request.cached, parse: { AgentActivityParser.codex(lines: $0) },
+                                        // The model comes only from the rollout that belongs to this terminal's own process.
+                                        model: own == nil ? nil : { CodexProvider.runningModel(lines: $0, since: request.since) })
     }
 }
