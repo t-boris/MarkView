@@ -797,6 +797,15 @@ struct CockpitRun: Codable, Equatable {
         waitingReason = reason
     }
 
+    /// The coordinator did not get the approved revision: the replan request failed and its state does not show the revision. The
+    /// run goes on, or stays paused, as before, and the person may approve changes again; a revision left pending here held back
+    /// every later one (BUG-142).
+    mutating func withdrawRevision(fingerprint: String) -> Bool {
+        guard pendingRevision?.fingerprint == fingerprint else { return false }
+        pendingRevision = nil
+        return true
+    }
+
     /// Record the person's approved revision before sending it to the coordinator.
     mutating func queueRevision(plan: CockpitPlan, approval: CockpitApproval, at index: Int, fingerprint: String) -> Bool {
         guard pendingRevision == nil, (status == .running || status == .paused), approval.permits(plan), plan.steps.indices.contains(index), !fingerprint.isEmpty,
