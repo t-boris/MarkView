@@ -2,7 +2,7 @@
 type: feature
 id: required-html-previews-for-ui-features
 title: Required HTML previews for UI features
-status: in-progress
+status: in-review
 owner: Boris Tsekinovsky
 created: 2026-12-17
 provenance: Created from the quick feature intake

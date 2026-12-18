@@ -11,6 +11,11 @@ the work: the reviewer's inspection is a reminder; UI Studio features need no pr
       so the status menu, Mark Ready, the project tools, Implement with AI, Cockpit and the flow tools share one check.
 - [x] I-5: reminder with Open preview at the hand-off; MarkView's own preview is regenerated when applied decisions change the UI.
 - [x] Feature panel row (Changes the UI, Open preview, Generate preview), navigator row, a local `.html` link opens rendered.
+- [x] PR #530 (13 checks passed), merged c597cb05; CI and Build & Release of the merge commit succeeded.
+- [x] Release v7.57.0 from c597cb05: notarized, stapled, `spctl` accepted, codesign verified, Latest; copy in
+      `build/MarkView-7.57.0.dmg`. The first upload timed out (HTTP 408); the same DMG was published with `gh release create`.
+- [ ] Not installed: /Applications has 7.56.0 and the app is running with agent sessions; the reinstall is Boris's call.
+- [ ] Acceptance criteria in the overview are unticked (no tool ticks overview criteria); `verified` is the owner's.
 
 Review. New `FeaturePreviewHostTests` 6/6 (link and check, evidence, the policy condition, every store path, Quick Feature with a
 fake assistant, Prototype Studio hand-off); hosted general part 0 failures, editor part 274 tests with 1 failure
