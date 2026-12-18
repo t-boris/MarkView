@@ -206,6 +206,10 @@ struct HandoffPanelView: View {
             let store = flow.features
             let slug = feature.slug, person = store.lifecycleActor
             let service = store.lifecycle.service
+            // A UI feature without a working HTML preview stays editable: nothing is published and the panel names the problem.
+            store.reloadSync(slug)
+            if let refusal = store.lifecycle.previewRefusal(slug, to: "ready") { error = refusal; return }
+            let preview = store.lifecycle.previewEvidence(.feature, slug)
             // The step is judged under the project's workflow and the item's rule variant, like every other status change.
             let workflow = store.lifecycle.workflow
             let variant = store.lifecycle.assignedVariantID(.feature, slug)
@@ -216,6 +220,7 @@ struct HandoffPanelView: View {
                     let seen = from.isEmpty ? "idea" : from
                     service.recordBaseline(.feature, slug, status: seen)
                     let result = service.apply(TransitionRequest(kind: .feature, issue: slug, from: seen, to: "ready", actor: .human(person),
+                                                                 evidence: LifecycleEvidence(preview: preview),
                                                                  workflow: workflow, variantID: variant))
                     return result.reachedStatus
                 })

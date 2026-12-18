@@ -1004,7 +1004,12 @@
         "MarkView/Views/Deployments/EnvironmentVerificationCard.swift",
         "MarkView/Models/Cockpit/CockpitEnvironmentVerification.swift",
         "MarkView/Views/Cockpit/CockpitDeliveryViews.swift",
-        "MarkViewHostedTests/DeploymentVerificationHostTests.swift"
+        "MarkViewHostedTests/DeploymentVerificationHostTests.swift",
+        "MarkView/Models/Lifecycle/FeaturePreview.swift",
+        "MarkView/Models/Lifecycle/FeaturePreviewAI.swift",
+        "MarkView/Views/Lifecycle/FeaturePreviewRow.swift",
+        "MarkView/Models/Prototype/PrototypeFeatureWriter.swift",
+        "MarkViewHostedTests/FeaturePreviewHostTests.swift"
       ]
     },
     {

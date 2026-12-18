@@ -217,7 +217,7 @@ extension ControlToolRunner {
             guard let outcome else { return "The assistant did not write the feature: \(assistant.error ?? "no answer.")" }
             workspace.controlIntakeFinished(kind, outcome: outcome)
             job.slug = outcome.feature
-            return "Created feature \(outcome.feature ?? "?")."
+            return "Created feature \(outcome.feature ?? "?")." + (outcome.note.map { " " + $0 } ?? "")
         }
         let reply = await settle(target, job, seconds: ControlAgentTools.seconds(args["wait_s"]), slug: nil)
         // A finished intake made a feature: show where it stands.
@@ -391,6 +391,10 @@ extension ControlToolRunner {
             throw Invalid(message: "\(feature.slug) is still in Explore (\(feature.status)). Finish discovery and review it first.\n\n" + describe(target, feature.slug))
         }
         let workspace = target.workspace
+        // A UI feature without a working HTML preview is not handed over: no terminal is opened for it.
+        if let refusal = workspace.controlFeatures.lifecycle.previewStartRefusal(feature.slug) {
+            throw Invalid(message: "\(feature.slug) was not handed to implementation. \(refusal)")
+        }
         let session = try await workTerminal(target, args, caller: caller)
         let done = DefinitionOfDone.load(root: workspace.projectFolder)
         workspace.controlStartImplementation(feature.folder, done: done, in: session)
@@ -399,6 +403,9 @@ extension ControlToolRunner {
         var text = "Gave \(feature.slug) to \(session.profile.title) in terminal \(id) as a goal with the project's definition of done; it is pasted once the agent is ready.\n"
         text += "Follow it: markview_agent_wait { terminal: \"\(id)\" } and markview_agent_read. A first run may ask to trust the folder (markview_agent_key enter). "
         text += "MarkView completes implemented from git and GitHub; verified is recorded by a person, or by an agent with evidence."
+        if case .working(let link)? = workspace.controlFeatures.lifecycle.previewEvidence(.feature, feature.slug) {
+            text += "\n" + FeaturePreview.reviewReminder(link: link)
+        }
         return .init(text: text)
     }
 

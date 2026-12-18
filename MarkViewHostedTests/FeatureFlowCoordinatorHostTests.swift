@@ -32,7 +32,9 @@ private final class FeatureFlowAssistantSpy: AssistantProviding, AssistantPrompt
 private final class FeatureFlowTabsSpy: FeatureFlowTabs {
     var activeTab: OpenTab?
     private(set) var opened: [URL] = []
+    private(set) var pages: [URL] = []
     func openFile(_ url: URL) { opened.append(url) }
+    func openHTML(_ url: URL) { pages.append(url) }
     func showGitHubTab(_ item: GitHubItem, root: URL) {}
     func reloadChangedOpenFiles(all: Bool) async {}
 }
@@ -49,7 +51,8 @@ private actor FeatureIntakeFixture {
     func cancellationCount() -> Int { cancellations }
     private static func answer() throws -> CLICompletion.Result {
         let object: [String: Any] = ["title": "Fixture feature", "idea": "A fixture", "problem": "A problem", "scope": "A scope",
-                                     "analysis": "An analysis", "assumptions": [], "acceptance_criteria": ["It works"]]
+                                     "analysis": "An analysis", "assumptions": [], "acceptance_criteria": ["It works"],
+                                     "changes_ui": false]
         return try CLICompletion.Result(text: "", structured: object, inputTokens: 0, outputTokens: 0, costUSD: nil)
     }
     func run(_ request: CLICompletion.Request, _ delta: (@Sendable (String) -> Void)?,
@@ -692,6 +695,12 @@ extension EditorHostTests {
         flow.features.setup(root: root)
         let slug = try XCTUnwrap(flow.features.createFeature(title: "A feature", idea: "A fixture"))
         let folder = root.appendingPathComponent("docs/features/\(slug)")
+        // A feature that says nothing about the UI is not handed over; one with no visible change needs no preview.
+        flow.implementWithAI(folder)
+        XCTAssertNil(window.requests.doneRequest)
+        XCTAssertTrue(flow.features.lastError?.contains("does not record whether it changes the UI") == true)
+        flow.features.lastError = nil
+        flow.features.setChangesUI(slug, false)
         flow.implementWithAI(folder)
         XCTAssertEqual(window.requests.doneRequest, folder)
         XCTAssertTrue(assistant.sent.isEmpty)

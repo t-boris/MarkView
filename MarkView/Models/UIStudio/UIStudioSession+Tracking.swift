@@ -91,7 +91,8 @@ extension StudioSession {
         }
         store.updateFeature(slug) { front, body in
             front.set("provenance", StudioTrackingText.provenance)
-            front.set("intake", "ui-studio")
+            front.set("intake", FeaturePreview.uiStudioIntake)
+            FeaturePreview.record(true, in: &front)
             front.set("questions_left", "0")
             body = text.featureOverview(title: title, operation)
         }

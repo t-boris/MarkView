@@ -110,7 +110,7 @@ struct TransitionStory: Equatable, Sendable {
         case .startEvidence: return "the item is handed to an agent or an agent session attaches to it"
         case .deliveryEvidence: return "the delivery evidence is complete"
         case .regressionEvidence: return "a bug report names the item as a regression"
-        case .acceptanceEvidence, .cancellationEvidence, .reason, .listedTransition, .humanAcceptance: return nil
+        case .acceptanceEvidence, .cancellationEvidence, .reason, .listedTransition, .humanAcceptance, .htmlPreview: return nil
         }
     }
 

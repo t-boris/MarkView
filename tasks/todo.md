@@ -1,3 +1,24 @@
+# Required HTML previews for UI features (2026-12-17, issue #529, 7.57.0)
+
+Specification: `docs/features/required-html-previews-for-ui-features` (DEC-001..004 given, DEC-005..007 answered by Boris during
+the work: the reviewer's inspection is a reminder; UI Studio features need no preview; a person may override the condition).
+
+- [x] I-1: `ui_change: yes|no` in the overview's front matter (`FeaturePreview`); no record at ready or later = exempt (DEC-003).
+- [x] I-2: Quick Feature asks whether the request changes the UI, imports an attached HTML mock-up or generates
+      `preview/index.html`, links it from `## Preview`; a failure leaves a draft and names the problem.
+- [x] I-3: Prototype Studio's Create feature copies the prototype's `site/` into the feature and reaches ready through the lifecycle.
+- [x] I-4: lifecycle condition `html-preview` on every step to the ready status and every start (`LifecyclePolicy.effectiveNeeds`),
+      so the status menu, Mark Ready, the project tools, Implement with AI, Cockpit and the flow tools share one check.
+- [x] I-5: reminder with Open preview at the hand-off; MarkView's own preview is regenerated when applied decisions change the UI.
+- [x] Feature panel row (Changes the UI, Open preview, Generate preview), navigator row, a local `.html` link opens rendered.
+
+Review. New `FeaturePreviewHostTests` 6/6 (link and check, evidence, the policy condition, every store path, Quick Feature with a
+fake assistant, Prototype Studio hand-off); hosted general part 0 failures, editor part 274 tests with 1 failure
+(`testRealFeatureFlowAssistantHandoffs`: its feature recorded nothing about the UI, now part of the test) and green after the
+fix; Core package 270/270; pure 11/11; architecture lint; SwiftLint 49/49; Debug build. Not done: the preview generation with a
+real assistant, and the panel row, the reminder and the navigator row seen in the installed app. Known limit: a requirement an
+agent edits through `markview_update_object` is not classified as a UI change; the agent passes `changes_ui`.
+
 # BUG-145 · An agent terminal's tab keeps the old model after /model inside Codex or Antigravity (2026-12-17)
 
 Boris: the tab title must show the model the agent runs now, also after `/model` inside the terminal, as when the model is

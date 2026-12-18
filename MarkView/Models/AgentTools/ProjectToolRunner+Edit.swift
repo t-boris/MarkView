@@ -43,8 +43,29 @@ extension ProjectToolRunner {
             }
             states[dimension] = state
         }
-        guard !title.isEmpty || !idea.isEmpty || !states.isEmpty else { throw Invalid(message: "Nothing to change: give `title`, `idea` or `understanding`.") }
+        let changesUI = args["changes_ui"] as? Bool
+        let preview = try ProjectAgentTools.text(args, "preview")
+        guard !title.isEmpty || !idea.isEmpty || !states.isEmpty || changesUI != nil || !preview.isEmpty else {
+            throw Invalid(message: "Nothing to change: give `title`, `idea`, `understanding`, `changes_ui` or `preview`.")
+        }
+        if !preview.isEmpty {
+            guard changesUI != false else { throw Invalid(message: "`preview` is for a feature that changes the UI; do not pass changes_ui: false with it.") }
+            // The link is written only when it opens a local HTML file of the feature.
+            let linked = FeaturePreview.settingLink(preview, in: feature.overviewBody)
+            guard FeaturePreview.link(in: linked) == preview else { throw Invalid(message: "`preview` must be the path of an .html file inside the feature folder, e.g. \(FeaturePreview.entryLink).") }
+            if let problem = FeaturePreview.check(overview: linked, folder: feature.folder).problem { throw Invalid(message: problem) }
+        }
         try written(store) {
+            if changesUI != nil || !preview.isEmpty {
+                store.updateFeature(feature.slug) { front, body in
+                    if let changesUI { FeaturePreview.record(changesUI, in: &front) }
+                    if !preview.isEmpty {
+                        FeaturePreview.record(true, in: &front)
+                        body = FeaturePreview.settingLink(preview, in: body)
+                    }
+                    front.set("updated", FeatureStore.today)
+                }
+            }
             if !title.isEmpty || !idea.isEmpty {
                 store.updateFeature(feature.slug) { front, body in
                     if !title.isEmpty {
@@ -58,7 +79,8 @@ extension ProjectToolRunner {
             }
             if !states.isEmpty { store.setUnderstanding(feature.slug, states) }
         }
-        return .init(text: "Updated \(feature.slug).")
+        let after = store.feature(feature.slug) ?? feature
+        return .init(text: "Updated \(feature.slug)." + (changesUI != nil || !preview.isEmpty ? " " + ProjectToolRunner.previewLine(store, after) : ""))
     }
 
     static func updateObject(_ store: FeatureStore, _ args: [String: Any]) throws -> BrowserAgentTools.Reply {

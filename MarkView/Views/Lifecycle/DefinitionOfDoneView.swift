@@ -13,6 +13,11 @@ struct DefinitionOfDoneSheet: View {
     var onStart: ((DefinitionOfDone) -> Void)?
     /// Called with the checklist when the person chooses a managed Cockpit run (REQ-001).
     var onPrepareCockpit: ((DefinitionOfDone) -> Void)? = nil
+    /// The overview's link to the feature's HTML preview, when it changes the UI: the reviewer is reminded to look at the
+    /// rendered page before the hand-off (DEC-005). Nothing is recorded or blocked by it.
+    var previewLink: String? = nil
+    /// Closes the sheet's way to the preview: called to show the rendered page in the window.
+    var onOpenPreview: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
 
     @State private var done = DefinitionOfDone.standard
@@ -43,6 +48,7 @@ struct DefinitionOfDoneSheet: View {
                 Button("Reset to Standard") { done = .standard }.controlSize(.small)
             }
             if feature != nil, let launch, onPrepareCockpit != nil { launchAdvice(launch) }
+            if feature != nil, let previewLink { previewReminder(previewLink) }
             if let error { Text(error).uiFont(size: 11).foregroundColor(palette.red) }
             HStack {
                 if feature != nil {
@@ -65,6 +71,20 @@ struct DefinitionOfDoneSheet: View {
         .padding(18)
         .frame(width: 620)
         .onAppear { done = DefinitionOfDone.load(root: root) }
+    }
+
+    /// The reminder to look at the rendered preview before the feature goes to implementation, with the way to it.
+    private func previewReminder(_ link: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "safari").uiFont(size: 12).foregroundColor(palette.blue)
+            Text(FeaturePreview.reviewReminder(link: link))
+                .uiFont(size: 10).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            if let onOpenPreview {
+                Button("Open preview") { dismiss(); onOpenPreview() }.controlSize(.small)
+                    .help("Closes this sheet and shows the rendered preview in a browser tab")
+            }
+        }
     }
 
     /// The recommended mode and why, from the feature's specification and this checklist, and where the checklist leaves out what the

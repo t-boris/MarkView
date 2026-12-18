@@ -296,7 +296,13 @@ The **Issues** sidebar holds the project's features and bugs, with status filter
 priority and `#12` chips that open the GitHub issue. **+ → New Feature** (or *New from This Document*,
 or a GitHub issue) starts one; voice notes, screenshots, files and URLs are welcome as input.
 **Quick Feature…** writes a one-page specification with no question rounds and opens it straight in
-Build. Each feature is a folder under `docs/features/<slug>/`: `requirements/`, `decisions/`,
+Build. A feature that changes what a user sees carries an **HTML preview**: a static mock-up stored in
+the feature folder (`preview/index.html` with its local assets) and linked from the overview, so a
+reviewer sees the proposed screens and states before anything is built. Quick Feature draws the first
+one from the request (or takes an attached HTML mock-up), Prototype Studio's *Create feature* copies
+the prototype's site, and the feature panel has **Changes the UI**, **Open preview** and **Generate
+preview**. A UI feature whose preview link is missing or does not open stays a draft: it cannot become
+ready or be handed to implementation until the link opens. Each feature is a folder under `docs/features/<slug>/`: `requirements/`, `decisions/`,
 `questions/`, `findings/`, `references/`, `research/`, a discussion log and an implementation plan — all
 plain Markdown.
 

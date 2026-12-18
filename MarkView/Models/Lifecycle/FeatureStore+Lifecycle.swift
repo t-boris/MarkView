@@ -356,6 +356,9 @@ final class IssueLifecycleCoordinator {
             return finish(.failed("\(issue) was not found in this project."), surface: surface)
         }
         parts.service.recordBaseline(kind, issue, status: stored)
+        // Every step of a feature is judged with its preview in view, so no path to Ready or to a start goes around the check.
+        var evidence = evidence
+        if evidence.preview == nil { evidence.preview = previewEvidence(kind, issue, status: stored) }
         let request = TransitionRequest(command: command, kind: kind, issue: issue, from: seen ?? stored, to: status, actor: actor,
                                         reason: reason, force: force, evidence: evidence, workflow: workflow,
                                         variantID: parts.service.history(kind, issue).assignedVariant)
@@ -509,15 +512,53 @@ final class IssueLifecycleCoordinator {
 
     /// Whether the lifecycle lets a hand-off start the item now (asked before a prompt is sent, so the prompt names only items
     /// that can really be marked).
-    func canStartByHandoff(_ kind: IssueKind, _ issue: String) -> Bool {
-        guard let stored = storedStatus(kind, issue), let target = startTarget(kind, from: stored, issue: issue) else { return false }
-        let probe = TransitionRequest(kind: kind, issue: issue, from: stored, to: target,
-                                      actor: .human("person"), evidence: LifecycleEvidence(start: .handoff(tool: "probe", at: Date())),
+    func canStartByHandoff(_ kind: IssueKind, _ issue: String) -> Bool { handoffRefusal(kind, issue) == nil }
+
+    /// Why a hand-off cannot start the item now, in the words of the policy; nil when it can. Asked before the prompt goes out:
+    /// a feature whose required HTML preview is missing or broken is refused here and no agent gets the work.
+    func handoffRefusal(_ kind: IssueKind, _ issue: String) -> String? {
+        guard let stored = storedStatus(kind, issue), let target = startTarget(kind, from: stored, issue: issue) else {
+            return "\(issue) cannot be started from its status in this project's workflow."
+        }
+        let evidence = LifecycleEvidence(start: .handoff(tool: "probe", at: Date()), preview: previewEvidence(kind, issue, status: stored))
+        let probe = TransitionRequest(kind: kind, issue: issue, from: stored, to: target, actor: .human("person"), evidence: evidence,
                                       workflow: workflow, variantID: assignedVariantID(kind, issue))
         switch LifecyclePolicy.decide(probe) {
-        case .allowed, .noChange, .overridden: return true
-        case .rejected: return false
+        case .allowed, .noChange, .overridden: return nil
+        case .rejected(let rejection): return ([rejection.message] + rejection.hints).joined(separator: " ")
         }
+    }
+
+    /// Why a person's step of a feature to `status` would be refused for its HTML preview alone; nil when the preview does not
+    /// stand in the way. For the paths that have work to do before the status is written (the hand-off revision, a generated
+    /// feature), so that they stop first and name the problem.
+    func previewRefusal(_ slug: String, to status: String) -> String? {
+        guard let stored = storedStatus(.feature, slug) else { return nil }
+        let probe = TransitionRequest(kind: .feature, issue: slug, from: stored, to: status, actor: .human("person"),
+                                      evidence: LifecycleEvidence(start: .handoff(tool: "probe", at: Date()),
+                                                                  preview: previewEvidence(.feature, slug, status: stored)),
+                                      workflow: workflow, variantID: assignedVariantID(.feature, slug))
+        guard case .rejected(let rejection) = LifecyclePolicy.decide(probe), rejection.missing.contains(.htmlPreview) else { return nil }
+        return ([rejection.message] + rejection.hints).joined(separator: " ")
+    }
+
+    /// Why implementation of a feature cannot start for its HTML preview alone; nil when the preview does not stand in the way
+    /// (also for a feature that is already being implemented). Every hand-off asks before a prompt or a plan goes out.
+    func previewStartRefusal(_ slug: String) -> String? {
+        guard let stored = storedStatus(.feature, slug), let target = startTarget(.feature, from: stored, issue: slug) else { return nil }
+        return previewRefusal(slug, to: target)
+    }
+
+    /// What the HTML preview of a feature looks like now (`LifecycleCondition.htmlPreview`); nil for a bug or an unknown feature.
+    /// `status` is the stored status: a feature in the Ready status or past it with no record of a UI change keeps the exemption
+    /// of the features that were ready before the rule (DEC-003).
+    func previewEvidence(_ kind: IssueKind, _ issue: String, status: String? = nil) -> PreviewEvidence? {
+        guard kind == .feature, let feature = store.feature(issue), feature.isStructured else { return nil }
+        let stored = LifecycleVocabulary.normalize(status ?? storedStatus(kind, issue) ?? feature.status)
+        let definition = workflow.lifecycle(.feature)
+        let atReadyOrLater = definition.role(of: stored) != .notStarted || stored == LifecyclePolicy.readyStatus(.feature, in: workflow)
+        return FeaturePreview.evidence(front: feature.front, overview: feature.overviewBody, folder: feature.folder,
+                                       atReadyOrLater: atReadyOrLater)
     }
 
     /// Whether the rules let `actor` move the item to `status` now with nothing but the request itself (no evidence, no reason):
@@ -535,7 +576,8 @@ final class IssueLifecycleCoordinator {
     func handoffBlock(_ kind: IssueKind, _ issues: [String]) -> String {
         guard let first = issues.first, let status = storedStatus(kind, first) else { return "" }
         let steps = LifecyclePolicy.nextSteps(kind: kind, status: status, actor: .ai,
-                                              evidence: LifecycleEvidence(start: .handoff(tool: "handoff", at: Date())),
+                                              evidence: LifecycleEvidence(start: .handoff(tool: "handoff", at: Date()),
+                                                                          preview: previewEvidence(kind, first, status: status)),
                                               workflow: workflow, variantID: assignedVariantID(kind, first))
         return IssueLifecycleContext.handoffBlock(kind: kind, issue: issues.joined(separator: ", "), status: status, nextSteps: steps,
                                                   workflow: workflow)
@@ -842,7 +884,8 @@ final class IssueLifecycleCoordinator {
                                                             completionLabel: Self.label(state), discrepancies: notes,
                                                             attached: parts.sessions.attachments(for: issue), actor: actor, criteriaTicked: criteria,
                                                             githubLinks: links, workflow: workflow, variantID: history.assignedVariant,
-                                                            workflowProblem: workflowProblem))
+                                                            workflowProblem: workflowProblem,
+                                                            preview: previewEvidence(kind, issue, status: status)))
     }
 
     /// Items under way or with an attached session, one line each (`markview_issue_context` without an issue).

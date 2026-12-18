@@ -749,6 +749,14 @@ final class FeatureStore: ObservableObject {
         return lifecycleLog.events(project: project, feature: slug)
     }
 
+    /// Records whether the feature changes what a user sees (`ui_change`); nil removes the record. A recorded UI change needs an
+    /// HTML preview before Ready and before implementation (feature required-html-previews-for-ui-features).
+    func setChangesUI(_ slug: String, _ changesUI: Bool?) {
+        updateFeature(slug) { front, _ in
+            if let changesUI { FeaturePreview.record(changesUI, in: &front) } else { front.set(FeaturePreview.uiChangeKey, nil) }
+        }
+    }
+
     /// The feature was handed to implementation by `tool` (an AI assistant, Create issues, UI Studio): a status before
     /// implementation becomes `implementing`, with the hand-off as the start evidence (DEC-011). Call it only after the
     /// hand-off succeeded; a failed one leaves the status alone (REQ-003).

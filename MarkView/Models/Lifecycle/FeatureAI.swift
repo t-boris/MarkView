@@ -304,6 +304,7 @@ final class FeatureAssistant: ObservableObject {
         case "review": return "Review feature"
         case "research": return "Research feature"
         case "chat": return "Discuss feature"
+        case "preview": return "Generate HTML preview"
         case "discuss": return "Discuss bug"
         case "validity": return "Check bug validity"
         case "decompose": return "Plan implementation"
@@ -1192,7 +1193,11 @@ final class FeatureAssistant: ObservableObject {
                                     openBlockingQuestions: feature.list(.question).filter { $0.isBlocking && !$0.isClosed }.count,
                                     openSeriousFindings: feature.list(.finding).filter { ["blocker", "high"].contains($0.front.string("severity")) && !$0.isClosed }.count,
                                     proposedDecisions: feature.list(.decision).filter { $0.status == "proposed" }.count) {
-            store.lifecycle.fire(.reviewPassed, .feature, slug, cause: UUID().uuidString)
+            // A workflow that takes a passed review to Ready is refused for a UI feature without a working preview; say why.
+            if case .rejected(let rejection)? = store.lifecycle.fire(.reviewPassed, .feature, slug, cause: UUID().uuidString),
+               rejection.missing.contains(.htmlPreview) {
+                store.lastError = ([rejection.message] + rejection.hints).joined(separator: " ")
+            }
         }
     }
 
@@ -1470,7 +1475,8 @@ final class FeatureAssistant: ObservableObject {
         preparing.insert(key)
         defer { preparing.remove(key) }
         let requirements = feature.activeRequirements
-        guard let targets = await decisionTargets(feature, decisions: decisions, requirements: requirements) else { return }
+        guard let routed = await decisionTargets(feature, decisions: decisions, requirements: requirements) else { return }
+        let targets = routed.targets
         // Every rewrite is one assistant process, a few at a time. None reads another's answer (each prompt has the overview and its
         // requirement as they were before this apply) and each writes its own file, so the overview's rewrite runs among the
         // requirements' ones. The outcome is what was written (nil when nothing was) and whether the call succeeded.
@@ -1498,6 +1504,8 @@ final class FeatureAssistant: ObservableObject {
             store.appendDiscussion(slug, speaker: "AI updated the requirements",
                                    text: "\(decisions.map(\.id).joined(separator: ", ")) written into "
                                        + rewritten.sorted().joined(separator: ", ") + ".")
+            // A change of what the user sees is recorded and drawn into the preview before any hand-off (DEC-001, DEC-003).
+            if routed.changesUI { await previewAfterSpecificationChange(slug) }
         }
     }
 
@@ -1505,10 +1513,10 @@ final class FeatureAssistant: ObservableObject {
         store.updateMany(decisions.map(\.id), in: slug) { _, front, _ in front.set("applied", FeatureStore.today) }
     }
 
-    /// Which requirements each pending settlement changes: requirement id → settlement ids. Nil when
-    /// the call failed.
+    /// Which requirements each pending settlement changes (requirement id → settlement ids), and whether what was settled
+    /// changes the UI the specification describes. Nil when the call failed.
     private func decisionTargets(_ feature: Feature, decisions: [FeatureObject],
-                                 requirements: [FeatureObject]) async -> [String: [String]]? {
+                                 requirements: [FeatureObject]) async -> (targets: [String: [String]], changesUI: Bool)? {
         let requirementList = requirements.map { r in
             "### \(r.id) \(r.title)\n\(r.section("Statement").prefix(1_500))\n"
                 + r.acceptanceCriteria.map { "- \($0.text)" }.joined(separator: "\n")
@@ -1529,11 +1537,14 @@ final class FeatureAssistant: ObservableObject {
         or acceptance criteria it changes, extends, narrows or contradicts — wherever the requirement text \
         does not already say what the settlement says — and \(Self.overviewTarget) when the overview states \
         something it changes (e.g. lists as open what is now decided). Be thorough: one may touch several; \
-        one about an implementation detail no requirement states touches none. `id`: the settlement's id.
+        one about an implementation detail no requirement states touches none. `id`: the settlement's id. \
+        `changes_ui`: true when any settlement changes what a user would see compared with the specification above (a screen, \
+        component, text, layout or visible state), false when they change only behaviour with no visible effect.
         """
         let item = Self.object(["id": Self.string, "requirements": Self.strings])
         guard let object = await structured("apply:" + feature.slug, prompt: prompt,
-                                            schema: Self.object(["changes": Self.array(item)]), timeout: 600) else { return nil }
+                                            schema: Self.object(["changes": Self.array(item), "changes_ui": ["type": "boolean"]]),
+                                            timeout: 600) else { return nil }
         let requirementIDs = Set(requirements.map(\.id) + [Self.overviewTarget])
         let decisionIDs = Set(decisions.map(\.id))
         var targets: [String: [String]] = [:]
@@ -1543,7 +1554,7 @@ final class FeatureAssistant: ObservableObject {
                 targets[id, default: []].append(decision)
             }
         }
-        return targets
+        return (targets, object["changes_ui"] as? Bool ?? false)
     }
 
     /// Rewrite one requirement so it states what `decisions` (decisions and finding resolutions)

@@ -940,6 +940,14 @@ extension EditorView.Coordinator: WebViewBridgeDelegate {
         }
     }
 
+    /// The file a link to a local HTML page names, without its fragment and query; nil when there is no such file.
+    private static func localPage(_ url: URL) -> URL? {
+        let file = URL(fileURLWithPath: url.path).standardizedFileURL
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: file.path, isDirectory: &isDirectory), !isDirectory.boolValue else { return nil }
+        return file
+    }
+
     func bridge(_ bridge: WebViewBridge, didClickLink href: String) {
         Task { @MainActor in
             guard let url = URL(string: href) else { return }
@@ -948,6 +956,9 @@ extension EditorView.Coordinator: WebViewBridgeDelegate {
             if scheme == "file" {
                 if let citationID = PDFCitationLink.citationID(in: url.fragment) {
                     self.parent.window?.openPDFCitation(id: citationID, fromNote: self.parent.tabs.activeTab?.url)
+                } else if FileType.isHTML(url), let page = Self.localPage(url) {
+                    // A link to a local HTML page (a feature's preview) shows the page rendered, not its source.
+                    self.parent.window?.openHTML(page)
                 } else if FileType.isOpenable(url) {
                     self.parent.window?.openFile(url, lineFragment: url.fragment)
                 } else {

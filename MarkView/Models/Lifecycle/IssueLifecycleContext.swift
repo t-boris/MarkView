@@ -236,11 +236,15 @@ struct IssueContextInput: Sendable {
     var variantID: String?
     /// Why the workflow could not be read, when it could not: the project then runs on the standard rules (DEC-026).
     var workflowProblem: String?
+    /// Features: what the HTML preview looks like now; nil: not looked at (a bug).
+    var preview: PreviewEvidence?
 
     init(kind: IssueKind, issue: String, title: String, status: String, history: IssueHistory, delivery: DeliveryVerdict,
          completionLabel: String = "", discrepancies: [String] = [], attached: [SessionAttachment] = [],
          actor: LifecycleActorKind = .ai, criteriaTicked: Bool? = nil, githubLinks: [String] = [],
-         workflow: ProjectWorkflow = .standard, variantID: String? = nil, workflowProblem: String? = nil) {
+         workflow: ProjectWorkflow = .standard, variantID: String? = nil, workflowProblem: String? = nil,
+         preview: PreviewEvidence? = nil) {
+        self.preview = preview
         self.workflow = workflow
         self.variantID = variantID
         self.workflowProblem = workflowProblem
@@ -326,6 +330,9 @@ enum IssueLifecycleContext {
     9. A refused request says what is missing: do that work or tell the person. Do not repeat it in other words or look for \
     another route to the same status.
     10. Report what MarkView accepted and what it refused. Do not call an issue complete before markview_issue_context says so.
+    11. A feature that changes the UI needs a working HTML preview before ready and before implementing: an HTML file stored in \
+    its folder and linked from its overview (markview_guide topic "feature"). The step is refused with the problem when the link \
+    is missing or does not open; a feature that records no UI change needs none.
     """
 
     /// The guidance for a project: the standard text, and for a project whose statuses differ the statuses of its workflow.
@@ -439,7 +446,7 @@ enum IssueLifecycleContext {
         if start == nil, let note = input.history.pendingStartNote {
             start = .note(text: note.reason ?? "", by: note.actor.name, at: note.at)
         }
-        let evidence = LifecycleEvidence(start: start, delivery: input.delivery)
+        let evidence = LifecycleEvidence(start: start, delivery: input.delivery, preview: input.preview)
         let order = LifecycleVocabulary.statuses(kind, in: input.workflow)
         let steps = LifecyclePolicy.nextSteps(kind: kind, status: status, actor: input.actor, evidence: evidence,
                                               workflow: input.workflow, variantID: input.variantID).sorted {
@@ -453,11 +460,12 @@ enum IssueLifecycleContext {
         case .human: lines.append("Next steps (steps outside the rules are possible as an override, with a reason):")
         }
 
-        let specification = steps.filter { $0.kind == .spec && $0.needs != nil }.map(\.to)
+        let specification = steps.filter { $0.kind == .spec && $0.needs != nil && $0.unmet.isEmpty }.map(\.to)
         if !specification.isEmpty {
             lines.append("- Within the specification: \(specification.joined(separator: ", ")) (no evidence needed).")
         }
-        for step in steps where step.kind != .spec {
+        // A specification step asks for something only where a UI feature goes to Ready without a working preview.
+        for step in steps where step.kind != .spec || !step.unmet.isEmpty {
             if let line = stepLine(step, status: status, input: input) { lines.append(line) }
         }
         if lines.count == 1 {
@@ -514,6 +522,9 @@ enum IssueLifecycleContext {
             return "a listed transition"
         case .humanAcceptance:
             return "a person's acceptance (this rule variant lets only a person accept; ask the person)"
+        case .htmlPreview:
+            if case .broken(let problem)? = input.preview { return "a working HTML preview (\(problem))" }
+            return "a working HTML preview linked from the overview"
         }
     }
 
@@ -636,6 +647,7 @@ enum IssueLifecycleContext {
         case .reason: return "a reason"
         case .listedTransition: return "a listed transition"
         case .humanAcceptance: return "a person's acceptance"
+        case .htmlPreview: return "a working HTML preview"
         }
     }
 

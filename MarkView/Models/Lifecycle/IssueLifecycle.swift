@@ -55,6 +55,10 @@ enum LifecycleCondition: String, Codable, CaseIterable, Sendable {
     case listedTransition = "listed-transition"
     /// The rule variant of the item lets only a person accept (feature-3, DEC-027).
     case humanAcceptance = "human-acceptance"
+    /// A feature that changes the UI: its overview links to an HTML preview stored with the feature, and the link opens
+    /// (feature required-html-previews-for-ui-features). Never listed in a rule: the policy adds it to every step to Ready and
+    /// every start of a feature whose preview evidence says one is required.
+    case htmlPreview = "html-preview"
 
     var title: String {
         switch self {
@@ -66,6 +70,7 @@ enum LifecycleCondition: String, Codable, CaseIterable, Sendable {
         case .reason: return "a reason"
         case .listedTransition: return "a transition that exists in the lifecycle table"
         case .humanAcceptance: return "a person's acceptance (this rule variant lets only a person accept)"
+        case .htmlPreview: return "a working HTML preview (a UI feature's overview links to an HTML file stored with the feature)"
         }
     }
 }
@@ -82,6 +87,7 @@ extension LifecycleCondition {
         case .reason: return "a reason"
         case .listedTransition: return "a listed transition"
         case .humanAcceptance: return "a person's acceptance"
+        case .htmlPreview: return "a working HTML preview"
         }
     }
 }
@@ -173,15 +179,30 @@ enum CancellationEvidence: Codable, Equatable, Sendable {
     case alreadyFixed(String)
 }
 
+/// What a feature's HTML preview looks like at the time of a request (`FeaturePreview.evidence`).
+enum PreviewEvidence: Equatable, Sendable {
+    /// No preview is needed, and why: no UI change, a UI Studio feature, or ready before the rule (DEC-003, DEC-006).
+    case notRequired(String)
+    /// The overview link opens a local HTML file of the feature.
+    case working(link: String)
+    /// A preview is required and the link is missing or does not open; the text names the problem.
+    case broken(String)
+
+    var isRequired: Bool { if case .notRequired = self { return false } else { return true } }
+}
+
 struct LifecycleEvidence: Equatable, Sendable {
     var start: StartEvidence?
     var delivery: DeliveryVerdict
     var acceptance: AcceptanceEvidence?
     var regression: RegressionEvidence?
     var cancellation: CancellationEvidence?
+    /// A feature's HTML preview; nil for a bug and where nobody looked (then the policy asks for none).
+    var preview: PreviewEvidence?
 
     init(start: StartEvidence? = nil, delivery: DeliveryVerdict = .notCollected, acceptance: AcceptanceEvidence? = nil,
-         regression: RegressionEvidence? = nil, cancellation: CancellationEvidence? = nil) {
+         regression: RegressionEvidence? = nil, cancellation: CancellationEvidence? = nil, preview: PreviewEvidence? = nil) {
+        self.preview = preview
         self.start = start
         self.delivery = delivery
         self.acceptance = acceptance
@@ -198,6 +219,7 @@ struct LifecycleEvidence: Equatable, Sendable {
         if met.contains(.deliveryEvidence) { out += delivery.lines.map { "delivery: " + $0 } }
         if met.contains(.acceptanceEvidence), let acceptance { out.append("acceptance: " + acceptance.text) }
         if met.contains(.regressionEvidence), let regression, case .bug(let id) = regression { out.append("regression: " + id) }
+        if met.contains(.htmlPreview), case .working(let link)? = preview { out.append("preview: " + link) }
         if met.contains(.cancellationEvidence), let cancellation {
             switch cancellation {
             case .duplicate(let id): out.append("duplicate of " + id)
@@ -380,10 +402,28 @@ enum LifecyclePolicy {
 
     /// The conditions of a transition for one actor under the item's rule variant: where the variant lets only a person accept, an
     /// acceptance by anyone else needs a person's acceptance, which they cannot give (DEC-027).
+    /// A feature that needs an HTML preview needs it on every step to Ready and on every start of implementation, whatever the
+    /// rule lists (feature required-html-previews-for-ui-features).
     static func effectiveNeeds(_ listed: [LifecycleCondition], rule: LifecycleRule, request: TransitionRequest) -> [LifecycleCondition] {
-        guard rule.kind == .acceptance, request.variant.acceptance == .humanOnly, request.actor.kind != .human,
-              !listed.contains(.humanAcceptance) else { return listed }
-        return listed + [.humanAcceptance]
+        var needs = listed
+        if rule.kind == .acceptance, request.variant.acceptance == .humanOnly, request.actor.kind != .human,
+           !needs.contains(.humanAcceptance) { needs.append(.humanAcceptance) }
+        if needsPreview(rule, request), !needs.contains(.htmlPreview) { needs.append(.htmlPreview) }
+        return needs
+    }
+
+    /// The status a specification ends in before implementation starts: the last not-started status of the workflow (`ready`).
+    static func readyStatus(_ kind: IssueKind, in workflow: ProjectWorkflow) -> String? {
+        workflow.lifecycle(kind).statuses(with: .notStarted).last?.id
+    }
+
+    private static func needsPreview(_ rule: LifecycleRule, _ request: TransitionRequest) -> Bool {
+        guard request.kind == .feature, request.evidence.preview?.isRequired == true else { return false }
+        switch rule.kind {
+        case .start: return true
+        case .spec: return rule.to == readyStatus(.feature, in: request.workflow)
+        default: return false
+        }
     }
 
     private static func forcedOrRefused(_ request: TransitionRequest, rule: LifecycleRule, met: [LifecycleCondition] = [],
@@ -438,6 +478,10 @@ enum LifecyclePolicy {
                 hints.append("A bug is closed without a fix as a duplicate (duplicate_of) or with the validity check's evidence.")
             case .reason:
                 hints.append("Write a reason.")
+            case .htmlPreview:
+                if case .broken(let problem)? = request.evidence.preview { hints.append(problem) }
+                hints.append("A feature that changes the UI needs an HTML preview stored in its folder and linked from its overview; "
+                             + "a feature with no visible change records ui_change: no and needs none.")
             case .humanAcceptance:
                 hints.append("The rule variant \"\(request.variant.name)\" lets only a person accept this work; ask the person to accept it in the MarkView window.")
             case .listedTransition:
@@ -464,6 +508,9 @@ enum LifecyclePolicy {
         case .reason: return !request.trimmedReason.isEmpty
         case .listedTransition: return true
         case .humanAcceptance: return request.actor.kind == .human
+        case .htmlPreview:
+            if case .broken = evidence.preview { return false }
+            return true
         }
     }
 
