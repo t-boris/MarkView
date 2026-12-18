@@ -38,6 +38,18 @@ public struct OrganismMessageComparison: Codable, Equatable, Hashable, Sendable 
     public var fields: [Field]
 }
 
+/// Observed send or receive inside a uniquely paired step that has no unique counterpart in the other run.
+/// `missingFields` means an unknown destination, `ambiguousKey` a direction and destination repeated in either run.
+public struct OrganismUnpairedMessageEvent: Codable, Equatable, Hashable, Sendable {
+    /// `"A"` or `"B"`
+    public var run: String
+    public var eventId: String
+    public var kind: OrganismSpanEventKind
+    public var destination: String?
+    public var offsetMs: Double
+    public var reason: OrganismUnpairedReason
+}
+
 /// Uniquely paired span occurrence across Run A and Run B matched by `(stepKey, attemptNumber)`.
 public struct OrganismSpanComparisonPair: Identifiable, Codable, Equatable, Hashable, Sendable {
     public var id: String
@@ -61,6 +73,7 @@ public struct OrganismSpanComparisonPair: Identifiable, Codable, Equatable, Hash
     public var isWaitingInterval: Bool
     public var resolution: OrganismSpanResolution
     public var crossings: [OrganismMessageComparison]
+    public var unpairedEvents: [OrganismUnpairedMessageEvent]
 
     public init(
         id: String,
@@ -83,7 +96,8 @@ public struct OrganismSpanComparisonPair: Identifiable, Codable, Equatable, Hash
         statusMatches: Bool,
         isWaitingInterval: Bool,
         resolution: OrganismSpanResolution,
-        crossings: [OrganismMessageComparison] = []
+        crossings: [OrganismMessageComparison] = [],
+        unpairedEvents: [OrganismUnpairedMessageEvent] = []
     ) {
         self.id = id
         self.stepKey = stepKey
@@ -106,6 +120,7 @@ public struct OrganismSpanComparisonPair: Identifiable, Codable, Equatable, Hash
         self.isWaitingInterval = isWaitingInterval
         self.resolution = resolution
         self.crossings = crossings
+        self.unpairedEvents = unpairedEvents
     }
 }
 
@@ -294,6 +309,7 @@ public enum OrganismComparisonEngine {
             let listB = byKeyB[key] ?? []
             if listA.count == 1 && listB.count == 1, let counterpart = listB.first {
                 let resolution = span.resolution.status == .mapped ? span.resolution : counterpart.resolution
+                let messages = compareMessages(span, counterpart)
                 pairs.append(
                     OrganismSpanComparisonPair(
                         id: "\(key.stepKey)#\(key.attemptNumber)",
@@ -316,7 +332,8 @@ public enum OrganismComparisonEngine {
                         statusMatches: span.statusCode == counterpart.statusCode,
                         isWaitingInterval: span.isWaitingInterval || counterpart.isWaitingInterval,
                         resolution: resolution,
-                        crossings: compareMessages(span, counterpart)
+                        crossings: messages.crossings,
+                        unpairedEvents: messages.unpaired
                     )
                 )
             } else if listA.count > 1 || listB.count > 1 {
@@ -394,26 +411,48 @@ public enum OrganismComparisonEngine {
         let destination: String
     }
 
+    /// Pairs the message events of two paired spans (profile §5.4): one event per direction and known destination
+    /// on each side. Every other send or receive is returned unpaired; time, order and values never pair events.
     private static func compareMessages(
         _ spanA: OrganismImportedSpan, _ spanB: OrganismImportedSpan
-    ) -> [OrganismMessageComparison] {
-        func messages(_ span: OrganismImportedSpan) -> [CrossingKey: [(id: String, event: OrganismSpanEvent)]] {
-            var result: [CrossingKey: [(String, OrganismSpanEvent)]] = [:]
+    ) -> (crossings: [OrganismMessageComparison], unpaired: [OrganismUnpairedMessageEvent]) {
+        typealias Observed = (id: String, event: OrganismSpanEvent)
+        func messages(_ span: OrganismImportedSpan) -> (known: [CrossingKey: [Observed]], unknown: [Observed]) {
+            var known: [CrossingKey: [Observed]] = [:]
+            var unknown: [Observed] = []
             for (index, event) in span.events.enumerated() {
-                guard event.kind == .messageSend || event.kind == .messageReceive,
-                      let destination = event.destination, !destination.isEmpty else { continue }
-                let key = CrossingKey(kind: event.kind, destination: destination)
+                guard event.kind == .messageSend || event.kind == .messageReceive else { continue }
                 let id = event.occurrenceId ?? OrganismPlaybackEngine.eventId(span.spanKey, index)
-                result[key, default: []].append((id, event))
+                if let destination = event.destination, !destination.isEmpty {
+                    known[CrossingKey(kind: event.kind, destination: destination), default: []].append((id, event))
+                } else {
+                    unknown.append((id, event))
+                }
             }
-            return result
+            return (known, unknown)
         }
 
         let eventsA = messages(spanA)
         let eventsB = messages(spanB)
-        return eventsA.compactMap { key, events -> OrganismMessageComparison? in
-            guard events.count == 1, let a = events.first,
-                  let other = eventsB[key], other.count == 1, let b = other.first else { return nil }
+        var crossings: [OrganismMessageComparison] = []
+        var unpaired: [OrganismUnpairedMessageEvent] = []
+        func leave(_ events: [Observed], run: String, reason: OrganismUnpairedReason) {
+            unpaired += events.map {
+                OrganismUnpairedMessageEvent(run: run, eventId: $0.id, kind: $0.event.kind, destination: $0.event.destination,
+                                             offsetMs: $0.event.offsetMs, reason: reason)
+            }
+        }
+        leave(eventsA.unknown, run: "A", reason: .missingFields)
+        leave(eventsB.unknown, run: "B", reason: .missingFields)
+        for key in Set(eventsA.known.keys).union(eventsB.known.keys) {
+            let listA = eventsA.known[key] ?? []
+            let listB = eventsB.known[key] ?? []
+            guard listA.count == 1, listB.count == 1, let a = listA.first, let b = listB.first else {
+                let reason: OrganismUnpairedReason = listA.count > 1 || listB.count > 1 ? .ambiguousKey : .noCounterpart
+                leave(listA, run: "A", reason: reason)
+                leave(listB, run: "B", reason: reason)
+                continue
+            }
             let bindingsA = Dictionary(grouping: a.event.bindings ?? [], by: \.field)
             let bindingsB = Dictionary(grouping: b.event.bindings ?? [], by: \.field)
             let fields = Set(bindingsA.keys).union(bindingsB.keys).sorted().map { field in
@@ -422,10 +461,13 @@ public enum OrganismComparisonEngine {
                     capturedValue(bindingsB[field], event: b.event, span: spanB)
                 ))
             }
-            return OrganismMessageComparison(
+            crossings.append(OrganismMessageComparison(
                 eventIdA: a.id, eventIdB: b.id, offsetMsA: a.event.offsetMs, offsetMsB: b.event.offsetMs, fields: fields
-            )
-        }.sorted { ($0.offsetMsA, $0.eventIdA) < ($1.offsetMsA, $1.eventIdA) }
+            ))
+        }
+        crossings.sort { ($0.offsetMsA, $0.eventIdA) < ($1.offsetMsA, $1.eventIdA) }
+        unpaired.sort { ($0.offsetMs, $0.run, $0.eventId) < ($1.offsetMs, $1.run, $1.eventId) }
+        return (crossings, unpaired)
     }
 
     private typealias CapturedValue = (raw: String, type: String?)
@@ -448,13 +490,14 @@ public enum OrganismComparisonEngine {
 
     private static func pairDivergences(_ pair: OrganismSpanComparisonPair) -> [OrganismComparisonDivergence] {
         func entry(
-            _ kind: OrganismDivergenceKind, _ offset: Double, _ summary: String, crossing: OrganismMessageComparison? = nil
+            _ kind: OrganismDivergenceKind, _ offset: Double, _ summary: String, run: String = "both",
+            eventIdA: String? = nil, eventIdB: String? = nil
         ) -> OrganismComparisonDivergence {
             OrganismComparisonDivergence(
-                id: "div:\(kind.rawValue):\(pair.id):\(crossing?.eventIdA ?? "")",
+                id: "div:\(kind.rawValue):\(pair.id):\(eventIdA ?? eventIdB ?? "")",
                 kind: kind, offsetMs: offset, durationMs: max(pair.durationMsA, pair.durationMsB),
-                run: "both", stepKey: pair.stepKey, attemptNumber: pair.attemptNumber,
-                spanKeyA: pair.spanKeyA, spanKeyB: pair.spanKeyB, eventIdA: crossing?.eventIdA, eventIdB: crossing?.eventIdB,
+                run: run, stepKey: pair.stepKey, attemptNumber: pair.attemptNumber,
+                spanKeyA: pair.spanKeyA, spanKeyB: pair.spanKeyB, eventIdA: eventIdA, eventIdB: eventIdB,
                 summary: "\(pair.stepKey) (attempt \(pair.attemptNumber)) · \(summary)", resolution: pair.resolution
             )
         }
@@ -468,9 +511,26 @@ public enum OrganismComparisonEngine {
             let offset = pair.startDeltaMs != 0 ? start : min(pair.endOffsetMsA, pair.endOffsetMsB)
             result.append(entry(.timingMismatch, offset, "Elapsed timing differs"))
         }
-        for crossing in pair.crossings where crossing.fields.contains(where: { $0.result == .changed }) {
-            result.append(entry(.payloadChanged, min(crossing.offsetMsA, crossing.offsetMsB),
-                                "Captured payload differs", crossing: crossing))
+        for crossing in pair.crossings {
+            let offset = min(crossing.offsetMsA, crossing.offsetMsB)
+            if crossing.offsetMsA != crossing.offsetMsB {
+                result.append(entry(.timingMismatch, offset,
+                                    "Message event time: A=\(crossing.offsetMsA) ms, B=\(crossing.offsetMsB) ms",
+                                    eventIdA: crossing.eventIdA, eventIdB: crossing.eventIdB))
+            }
+            if crossing.fields.contains(where: { $0.result == .changed }) {
+                result.append(entry(.payloadChanged, offset, "Captured payload differs",
+                                    eventIdA: crossing.eventIdA, eventIdB: crossing.eventIdB))
+            }
+        }
+        // As with spans, only an event whose direction and destination the other run never recorded is a
+        // supported difference; ambiguous repeats and unknown destinations stay listed without that claim.
+        for event in pair.unpairedEvents where event.reason == .noCounterpart {
+            let inA = event.run == "A"
+            let direction = event.kind == .messageSend ? "send to" : "receive from"
+            result.append(entry(inA ? .onlyInA : .onlyInB, event.offsetMs,
+                                "Observed only in Run \(event.run): \(direction) \(event.destination ?? "")",
+                                run: event.run, eventIdA: inA ? event.eventId : nil, eventIdB: inA ? nil : event.eventId))
         }
         return result
     }

@@ -2200,4 +2200,56 @@ check(ipcRequest.boundary.requestKind && ipcRequest.boundary.format === 'order' 
     ipcRequest.boundary.replies.every(e => e.boundary.direction === 'outbound' && e.boundary.request === ipcRequest) &&
     !ipcEvent.exchanges[0].boundary.replies.length, 'The IPC exchange exposes separate request and return operations');
 
+// Message events inside paired steps (REQ-021, profile §5.4). The comparison has the shape the engine sends;
+// each target is opened the way the inspector opens it: by its id in the recorded scenario of its own run.
+{
+    const run = (name, events) => ({ recordingId: name, name, snapshotId: scenarioModel.snapshotId, spans: [{
+        spanKey: 't:1', traceId: 't', spanId: '1', name: 'submit', serviceName: 'orders', startOffsetMs: 0, endOffsetMs: 100,
+        statusCode: 'ok', events: events.map(([destination, offsetMs], i) => ({ name: 'markview.message.send',
+            kind: 'messageSend', destination, offsetMs, occurrenceId: name + '-' + i, attributes: {} })) }] });
+    const pair = { id: 'submit#1', stepKey: 'submit', attemptNumber: 1, spanKeyA: 't:1', spanKeyB: 't:1' };
+    const open = (cmp, target) => O.recordedScenario(scenarioModel, cmp['recording' + target.side], target.side).byId.get(target.id);
+    const unpairedEvent = (side, eventId, destination, offsetMs, reason) =>
+        ({ run: side, eventId, kind: 'messageSend', destination, offsetMs, reason });
+
+    const timing = { recordingA: run('a', [['orders.created', 45]]), recordingB: run('b', [['orders.created', 60]]),
+        pairs: [{ ...pair, unpairedEvents: [],
+            crossings: [{ eventIdA: 'a-0', eventIdB: 'b-0', offsetMsA: 45, offsetMsB: 60, fields: [] }] }],
+        divergences: [{ id: 'div:timingMismatch:submit#1:a-0', kind: 'timingMismatch', offsetMs: 45, run: 'both',
+            spanKeyA: 't:1', spanKeyB: 't:1', eventIdA: 'a-0', eventIdB: 'b-0' }] };
+    const sides = O.divergenceOccurrences(timing.divergences[0]);
+    check(sides.map(t => t.side + t.id + t.event).join() === 'Aa-0true,Bb-0true' &&
+        sides.map(t => open(timing, t)).map(row => row.kind + row.side + row.offsetMs).join() === 'SendA45,SendB60',
+        'A timing divergence of a paired send opens the send in each run at its own time');
+    check(O.divergenceOccurrences({ spanKeyB: 't:1' }).map(t => t.side + t.id + t.event).join() === 'Bt:1false' &&
+        !O.unpairedMessageEvents(timing, 'A').length && !O.unpairedMessageEvents(timing, 'B').length,
+        'A span divergence still opens its span and a fully paired step lists no unpaired event');
+
+    const added = { recordingA: timing.recordingA, recordingB: run('b', [['orders.created', 45], ['audit.log', 70]]),
+        pairs: [{ ...pair, crossings: [], unpairedEvents: [unpairedEvent('B', 'b-1', 'audit.log', 70, 'noCounterpart')] }] };
+    const extra = O.unpairedMessageEvents(added, 'B');
+    const extraRow = open(added, extra[0]);
+    check(extra.length === 1 && !O.unpairedMessageEvents(added, 'A').length && extra[0].offsetMs === 70 &&
+        extra[0].label.includes('Send · audit.log') && extra[0].reason.includes('other run') &&
+        extraRow.side === 'B' && extraRow.offsetMs === 70 && extraRow.event.destination === 'audit.log' &&
+        !open(added, { ...extra[0], side: 'A' }),
+        'A send only run B recorded is listed with its own time and opens that event in run B');
+    const onlyB = O.divergenceOccurrences({ spanKeyA: 't:1', spanKeyB: 't:1', eventIdB: 'b-1' });
+    check(onlyB.map(t => t.side + t.id + t.event).join() === 'At:1false,Bb-1true' && open(added, onlyB[1]).offsetMs === 70 &&
+        open(added, onlyB[0]).id === 't:1',
+        'Its divergence opens the event in run B and the paired span in run A');
+
+    const repeated = { recordingA: timing.recordingA, recordingB: run('b', [['orders.created', 45], ['orders.created', 46]]),
+        pairs: [{ ...pair, crossings: [], unpairedEvents: [unpairedEvent('A', 'a-0', 'orders.created', 45, 'ambiguousKey'),
+            unpairedEvent('B', 'b-0', 'orders.created', 45, 'ambiguousKey'),
+            unpairedEvent('B', 'b-1', 'orders.created', 46, 'ambiguousKey'),
+            unpairedEvent('B', 'b-2', null, 47, 'missingFields')] }] };
+    const each = [...O.unpairedMessageEvents(repeated, 'A'), ...O.unpairedMessageEvents(repeated, 'B')];
+    check(each.map(t => t.side + t.id + '@' + t.offsetMs).join() === 'Aa-0@45,Bb-0@45,Bb-1@46,Bb-2@47' &&
+        each.slice(0, 3).every(t => t.reason === 'Repeated direction and destination' && open(repeated, t).id === t.id &&
+            open(repeated, t).offsetMs === t.offsetMs) &&
+        each[3].reason === 'Unknown destination' && each[3].label.includes('Unknown destination'),
+        'Repeated sends with an ambiguous counterpart stay separate, each opening its own event');
+}
+
 console.log(checks + ' code-organism web checks passed (100k LOC LOD: ' + lodMs.toFixed(2) + ' ms)');

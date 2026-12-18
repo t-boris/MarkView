@@ -476,6 +476,27 @@
         return text.length > 180 ? text.slice(0, 180) + '… · ' + text.length + ' characters' : text;
     }
 
+    /** Each run's occurrence behind a divergence: its message event when the divergence names one, else its span. */
+    function divergenceOccurrences(div) {
+        return ['A', 'B'].flatMap(side => {
+            const event = div['eventId' + side], id = event || div['spanKey' + side];
+            return id ? [{ side, id, event: Boolean(event) }] : [];
+        });
+    }
+
+    const unpairedEventReasons = { missingFields: 'Unknown destination',
+        ambiguousKey: 'Repeated direction and destination',
+        noCounterpart: 'No event with this direction and destination in the other run' };
+
+    /** Sends and receives of one run that stay unpaired inside its paired steps, each at its own recorded time. */
+    function unpairedMessageEvents(cmp, side) {
+        return (cmp.pairs || []).flatMap(pair => (pair.unpairedEvents || []).filter(event => event.run === side).map(event => ({
+            id: event.eventId, side, offsetMs: event.offsetMs, reason: unpairedEventReasons[event.reason],
+            label: (event.kind === 'messageSend' ? 'Send' : 'Receive') + ' · ' + (event.destination || 'Unknown destination') +
+                ' · ' + pair.stepKey + ' · attempt ' + pair.attemptNumber
+        }))).sort((a, b) => a.offsetMs - b.offsetMs);
+    }
+
     Object.assign(O, { scenarioGraph: graph, addOccurrence: add, entrySignature, awaitLabel, sourceScenario, recordedScenario,
-        capturedMessage, previewValue });
+        capturedMessage, previewValue, divergenceOccurrences, unpairedMessageEvents });
 })(window["MVOrganism"]);
