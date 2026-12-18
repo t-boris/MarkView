@@ -30,6 +30,9 @@ enum ProjectAgentTools {
     // MARK: - Tools
 
     private static var feature: [String: Any] { ["type": "string", "description": "Feature slug, as markview_list_features shows it"] }
+    private static var changesUI: [String: Any] {
+        ["type": "boolean", "description": "Whether the feature changes what a user sees (UI and backend work together counts as a UI change). A UI change needs an HTML preview before ready and before implementation: markview_guide topic \"feature\""]
+    }
 
     private static func strings(_ description: String) -> [String: Any] {
         ["type": "array", "items": ["type": "string"], "description": description]
@@ -111,7 +114,8 @@ enum ProjectAgentTools {
               "status": ["type": "string", "enum": ["idea", "exploring", "draft", "review", "ready"], "description": "Default: exploring (idea when there is no idea text)"],
               "understanding": ["type": "object", "description": "Dimension → known|partial|unknown|n/a, for what the sources already settle. Dimensions: \(FeatureVocabulary.understanding.joined(separator: ", "))"],
               "source": ["type": "string", "description": "Where it comes from, e.g. \"prototype event-workspace v16\""],
-              "related": ["type": "string", "description": "Feature slug or BUG-007 whose finished work this one follows from: independent new work is a new feature linked this way, not a reopening of the finished one"]],
+              "related": ["type": "string", "description": "Feature slug or BUG-007 whose finished work this one follows from: independent new work is a new feature linked this way, not a reopening of the finished one"],
+              "changes_ui": changesUI],
              required: ["title"]),
         tool("markview_add_requirement", "Add a requirement to a feature: one testable behaviour with acceptance criteria.",
              ["feature": feature, "title": ["type": "string"], "statement": ["type": "string", "description": "\"The system shall …\""],
@@ -174,9 +178,11 @@ enum ProjectAgentTools {
               "summary": ["type": "string", "description": "One sentence: what the change is for"],
               "tool": ["type": "string", "description": "Your assistant's name, shown to the person"]],
              required: ["workflow", "summary"]),
-        tool("markview_update_feature", "Change a feature's title, its idea text or its understanding. Status goes through markview_set_status.",
+        tool("markview_update_feature", "Change a feature's title, its idea text, its understanding, whether it changes the UI, or its HTML preview link. Status goes through markview_set_status.",
              ["feature": feature, "title": ["type": "string"], "idea": ["type": "string", "description": "Replaces the Idea section of the overview"],
-              "understanding": ["type": "object", "description": "Dimension → known|partial|unknown|n/a"]],
+              "understanding": ["type": "object", "description": "Dimension → known|partial|unknown|n/a"],
+              "changes_ui": changesUI,
+              "preview": ["type": "string", "description": "Path of the feature's HTML preview inside its folder, e.g. preview/index.html. Save the HTML and its local assets there first; MarkView links it from the overview (section Preview) and refuses a path that does not open"]],
              required: ["feature"]),
         tool("markview_update_object", "Correct a requirement, decision, question or finding: its title, any body section (replaced as a whole), its links, or a few fields. Read it first with markview_get_feature (id). Settling it (approved, accepted, answered) is the person's: see markview_set_status and markview_answer_question.",
              ["feature": feature, "id": ["type": "string", "description": "REQ-003, DEC-002, Q-004, F-001"], "title": ["type": "string"],
@@ -298,6 +304,21 @@ enum ProjectAgentTools {
     (\(FeatureVocabulary.understanding.joined(separator: ", "))): known, partial, unknown or n/a; the rest stays unknown and the \
     app's Explore asks about it. Then add requirements, decisions and questions. Status: leave "exploring" unless the \
     requirements are complete, then "draft"; the app's Review moves it on. Implementing and later statuses follow the lifecycle rules (topic "lifecycle").
+
+    \(previewGuide)
+    """
+
+    static let previewGuide = """
+    HTML preview. A feature records whether it changes what a user sees (`changes_ui`; UI and backend work together is a UI \
+    change). A feature that changes the UI needs an HTML preview before it becomes ready and before it is handed to \
+    implementation: a static mock-up that opens from disk with no build and no network, stored with its local assets in the \
+    feature folder (docs/features/<slug>/preview/index.html) and linked from the overview. It shows every new or changed \
+    component in the screen it belongs to and lets a reviewer reach every affected screen and every visually distinct state the \
+    requirements name. This is the one kind of file you write into a feature folder yourself: save the files, then call \
+    markview_update_feature(feature, changes_ui: true, preview: "preview/index.html"). MarkView checks only that the link opens \
+    the file; a person inspects the rendering before the hand-off and returns the feature when it is stale or broken. When the UI \
+    requirements change, update the preview to match. A feature with no visible change records changes_ui: false and needs none; \
+    a feature that was ready before this rule needs none until its UI requirements change; UI Studio features need none.
     """
 
     static let requirementGuide = """

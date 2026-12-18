@@ -341,6 +341,9 @@ struct FeatureNavigatorView: View {
                         header(feature)
                         if feature.isStructured {
                             row(icon: "doc.text", title: "Overview", detail: nil) { open(feature.overviewURL) }
+                            if FeaturePreview.changesUI(feature.front) == true {
+                                row(icon: "safari", title: "Preview", detail: nil) { flow.openPreview(of: feature.folder) }
+                            }
                         }
                         documentsSection(feature)
                         ForEach(FeatureObjectKind.allCases, id: \.self) { kind in section(kind, feature) }

@@ -242,6 +242,7 @@ struct FeaturePanelView: View {
                 }
             }
             CycleTimeLink(kind: .feature, issue: feature.slug)
+            if feature.isStructured { FeaturePreviewRow(store: store, feature: feature) }
         }
         .padding(.horizontal, 10).padding(.vertical, 6)
         .background(palette.bg)

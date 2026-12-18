@@ -245,6 +245,24 @@ enum ProjectToolRunner {
         return feature
     }
 
+    /// What the feature records about changing the UI and how its HTML preview stands, as the lifecycle will read it.
+    static func previewLine(_ store: FeatureStore, _ feature: Feature) -> String {
+        let record: String
+        switch FeaturePreview.changesUI(feature.front) {
+        case true?: record = "yes"
+        case false?: record = "no"
+        case nil: record = "not recorded"
+        }
+        let state: String
+        switch store.lifecycle.previewEvidence(.feature, feature.slug) {
+        case .working(let link)?: state = "HTML preview \(link) (the link opens)"
+        case .broken(let problem)?: state = "HTML preview missing or broken: \(problem)"
+        case .notRequired(let why)?: state = "no HTML preview needed (\(why))"
+        case nil: state = "no HTML preview"
+        }
+        return "Changes the UI: \(record) · \(state)"
+    }
+
     private static func getFeature(_ store: FeatureStore, _ args: [String: Any]) throws -> BrowserAgentTools.Reply {
         let feature = try featureNamed(store, args)
         let id = try ProjectAgentTools.text(args, "id")
@@ -271,6 +289,7 @@ enum ProjectToolRunner {
         if !feature.issueNumbers.isEmpty { out += "GitHub issues: " + feature.issueNumbers.map { "#\($0)" }.joined(separator: " ") + (feature.epic.map { " (epic #\($0))" } ?? "") + "\n" }
         if !feature.planIssues.isEmpty { out += "Plan: \(feature.planIssues.count) issues (section plan)\n" }
         if let left = feature.questionsLeft { out += "Questions the AI still expects: \(left)\n" }
+        out += previewLine(store, feature) + "\n"
         out += readinessReport(feature) + "\n"
         let understanding = feature.understanding.map { "\($0.dimension): \($0.state)" }.joined(separator: ", ")
         if !understanding.isEmpty { out += "Understanding: \(understanding)\n" }
@@ -453,12 +472,17 @@ enum ProjectToolRunner {
         store.updateFeature(slug) { front, _ in
             front.set("provenance", provenance(source))
             if let related, !related.isEmpty { front.set("related", related) }
+            if let changesUI = args["changes_ui"] as? Bool { FeaturePreview.record(changesUI, in: &front) }
         }
+        // A step the lifecycle refuses (ready without the HTML preview of a UI feature) leaves the feature where it was created.
+        var refusal = ""
         if let created = store.feature(slug), created.status != status {
-            store.moveFeature(slug, to: status, by: .ai("AI agent"), surface: false)
+            let moved = store.moveFeature(slug, to: status, by: .ai("AI agent"), surface: false)
+            if !moved.reachedStatus { refusal = " It was not moved to \(status): \(moved.explanation)" }
         }
         if !states.isEmpty { store.setUnderstanding(slug, states) }
-        return .init(text: "Created feature \(slug) (\(FeatureStore.folderName)/\(slug)/overview.md), status \(status). Add requirements with markview_add_requirement.")
+        let reached = store.feature(slug)?.status ?? status
+        return .init(text: "Created feature \(slug) (\(FeatureStore.folderName)/\(slug)/overview.md), status \(reached).\(refusal) Add requirements with markview_add_requirement.")
     }
 
     /// The ids that `key` lists must all exist in the feature as `kind`.

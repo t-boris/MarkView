@@ -242,6 +242,8 @@ extension PrototypeHandoff {
         /// The body of the feature's overview.
         var overview: String
         var provenance: String
+        /// The prototype whose working site becomes the feature's HTML preview.
+        var prototypeSlug: String
         var requirements: [Requirement]
         var pictures: [Picture]
     }
@@ -260,6 +262,7 @@ extension PrototypeHandoff {
         let idea = featureIdea(draft)
         return FeaturePlan(title: draft.title, idea: idea, overview: featureOverview(draft, idea: idea),
                            provenance: "Created from prototype \(draft.prototypeSlug) v\(draft.version)",
+                           prototypeSlug: draft.prototypeSlug,
                            requirements: requirements, pictures: pictures)
     }
 

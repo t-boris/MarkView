@@ -52,6 +52,9 @@ extension FeatureAssistant {
         var file: URL?
         var feature: String?
         var issue: String?
+        /// Something the person must know about what was made: the feature stayed a draft because its HTML preview is missing
+        /// or does not open.
+        var note: String?
     }
 
     // MARK: New Feature
@@ -73,14 +76,15 @@ extension FeatureAssistant {
         acceptance criteria. Where the request leaves a choice open, make the assumption an experienced \
         product owner would and list it in `assumptions` (one line each) instead of asking; the user \
         corrects what is wrong in the discussion. Do not start a question workflow. \
-        Write the specification in English.
+        Write the specification in English. \(Self.changesUIRule)
         """
         let schema: [String: Any] = ["type": "object", "properties": [
             "title": ["type": "string"], "idea": ["type": "string"], "problem": ["type": "string"],
             "scope": ["type": "string"], "analysis": ["type": "string"],
             "assumptions": ["type": "array", "items": ["type": "string"]],
-            "acceptance_criteria": ["type": "array", "items": ["type": "string"]]
-        ], "required": ["title", "idea", "problem", "scope", "analysis", "assumptions", "acceptance_criteria"]]
+            "acceptance_criteria": ["type": "array", "items": ["type": "string"]],
+            "changes_ui": ["type": "boolean"]
+        ], "required": ["title", "idea", "problem", "scope", "analysis", "assumptions", "acceptance_criteria", "changes_ui"]]
         guard let object = await structured("intake:quick-feature", prompt: prompt, schema: schema, effort: "medium"),
               let slug = store.createFeature(title: object["title"] as? String ?? "Quick feature",
                                              idea: object["idea"] as? String ?? dump) else { return nil }
@@ -89,17 +93,30 @@ extension FeatureAssistant {
         let analysis = object["analysis"] as? String ?? ""
         let criteria = (object["acceptance_criteria"] as? [String] ?? []).map { "- [ ] \($0)" }.joined(separator: "\n")
         let assumptions = (object["assumptions"] as? [String] ?? []).map { "- \($0)" }.joined(separator: "\n")
+        // An answer without the field is taken as a UI change: the feature then stays a draft until its preview opens.
+        let changesUI = object["changes_ui"] as? Bool ?? true
         store.updateFeature(slug) { front, body in
             front.set("provenance", "Created from the quick feature intake")
             front.set("intake", "quick")
             front.set("questions_left", "0")
+            FeaturePreview.record(changesUI, in: &front)
             body = "# \(object["title"] as? String ?? "Quick feature")\n\n## Idea\n\n\(object["idea"] as? String ?? dump)\n\n## Problem\n\n\(problem)\n\n## Scope\n\n\(scope)\n\n## Analysis\n\n\(analysis)\n"
             if !assumptions.isEmpty { body += "\n## Assumptions\n\nMade by the AI where the request left a choice open; correct them in the discussion.\n\n\(assumptions)\n" }
             body += "\n## Acceptance Criteria\n\n\(criteria)\n"
         }
         store.lifecycle.assignQuickFeatureProcess(slug)
+        // A UI change comes with its first preview (DEC-001): an attached HTML file, else one generated from the specification.
+        var note: String?
+        if changesUI {
+            let supplied = attachments.contains { FeaturePreview.isPage($0) }
+            note = supplied ? await importPreview(slug, from: attachments) : await generatePreview(slug)
+        }
         // A board has no Ready of its own in every flow; where it has none the quick feature stays at the entry of the flow.
-        if store.lifecycle.workflow.feature.isKnown("ready") { store.moveFeature(slug, to: "ready", by: .system("Quick feature")) }
+        // A UI feature whose preview is missing or does not open is refused here and stays an editable draft.
+        if store.lifecycle.workflow.feature.isKnown("ready") {
+            let moved = store.moveFeature(slug, to: "ready", by: .system("Quick feature"), surface: false)
+            if case .rejected = moved { note = "The feature stays a draft. " + (note ?? moved.explanation) }
+        }
         _ = await ingest(.text(title: "Original request", text: dump, kind: "intake"), into: slug)
         await ingestFiles(attachments, into: slug)
         var issueRef = linkedIssue.map { "#\($0)" }
@@ -113,7 +130,9 @@ extension FeatureAssistant {
                 store.updateFeature(slug) { front, _ in front.set("issue", "#\(number)") }
             }
         }
-        return IntakeOutcome(file: store.feature(slug)?.overviewURL, feature: slug, issue: issueRef)
+        // Shown in the feature panel once the window opens the feature.
+        if let note { store.lastError = note }
+        return IntakeOutcome(file: store.feature(slug)?.overviewURL, feature: slug, issue: issueRef, note: note)
     }
 
     /// Build a feature from everything the user wrote: overview, understanding, first
@@ -134,7 +153,7 @@ extension FeatureAssistant {
         the problem it solves; the scope of a first version (in / out); the requirements it already states \
         or clearly implies (0–6, each with acceptance criteria); and the decisions the user must still make \
         before the brief is clear (its goal, who it is for, the core workflow, what the first version must \
-        do), each as a question; `existing` stays empty (nothing exists yet). \(Self.intakeQuestionRule)
+        do), each as a question; `existing` stays empty (nothing exists yet). \(Self.intakeQuestionRule) \(Self.changesUIRule)
         """ : """
         ## Everything the user wrote about a new feature
 
@@ -148,7 +167,7 @@ extension FeatureAssistant {
         the project facts that matter for this feature (what it already does, where — with file paths), so \
         nobody asks about them; the requirements the request already states or clearly implies (0–6, each with \
         acceptance criteria); and the decisions the product owner must still make for THIS feature, each as \
-        a question. \(Self.intakeQuestionRule)
+        a question. \(Self.intakeQuestionRule) \(Self.changesUIRule)
         """
         let requirement: [String: Any] = ["type": "object",
             "properties": ["title": ["type": "string"], "statement": ["type": "string"],
@@ -169,8 +188,9 @@ extension FeatureAssistant {
                                "required": ["dimension", "state", "note"]]],
                            "requirements": ["type": "array", "items": requirement],
                            "questions": ["type": "array", "items": Self.questionSchema],
-                           "questions_left": ["type": "integer"]],
-            "required": ["title", "idea", "problem", "scope", "existing", "understanding", "requirements", "questions", "questions_left"]]
+                           "questions_left": ["type": "integer"], "changes_ui": ["type": "boolean"]],
+            "required": ["title", "idea", "problem", "scope", "existing", "understanding", "requirements", "questions", "questions_left",
+                         "changes_ui"]]
         guard let object = await structured("intake:feature", prompt: prompt, schema: schema, effort: "medium"),
               let slug = store.createFeature(title: object["title"] as? String ?? "New feature", idea: object["idea"] as? String ?? dump)
         else { return nil }
@@ -183,6 +203,8 @@ extension FeatureAssistant {
         }.joined(separator: "\n")
         store.updateFeature(slug) { front, body in
             front.set("provenance", self.projectDiscovery ? "Created from the new-project intake" : "Created from the feature intake")
+            // The preview itself comes later, with the specification: an early draft may have none.
+            if let changesUI = object["changes_ui"] as? Bool { FeaturePreview.record(changesUI, in: &front) }
             var sections = "## Problem\n\n\(problem)\n\n## Scope\n\n\(scope)\n"
             if !existing.isEmpty { sections += "\n## Existing behaviour\n\n\(existing)\n" }
             body = body.replacingOccurrences(of: "## Problem\n\n## Scope\n", with: sections)

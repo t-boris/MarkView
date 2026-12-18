@@ -393,7 +393,9 @@ struct WorkspaceWindow: View {
             if let url = requests.doneRequest {
                 DefinitionOfDoneSheet(root: workspaceManager.projectFolder, feature: url, launch: workspaceManager.flow.launchOptions(for: url),
                                       onStart: { done in workspaceManager.flow.startImplementation(url, done: done) },
-                                      onPrepareCockpit: { done in workspaceManager.prepareCockpitImplementation(url, done: done) })
+                                      onPrepareCockpit: { done in workspaceManager.prepareCockpitImplementation(url, done: done) },
+                                      previewLink: workspaceManager.flow.previewToReview(for: url)?.link,
+                                      onOpenPreview: { workspaceManager.flow.openPreview(of: url) })
             }
         }
         .sheet(isPresented: $chrome.showGlobalSearch) {

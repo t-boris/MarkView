@@ -17,7 +17,9 @@ enum StudioFeatureWriter {
         let provenance = "Exported from MarkView UI Studio"
         store.updateFeature(slug) { front, body in
             front.set("provenance", provenance)
-            front.set("intake", "ui-studio")
+            front.set("intake", FeaturePreview.uiStudioIntake)
+            // A UI change whose result is visible in the application itself: no HTML preview is asked for (DEC-006).
+            FeaturePreview.record(true, in: &front)
             front.set("questions_left", "0")
             body = package.overview(redactor: redactor)
         }

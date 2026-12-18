@@ -15,6 +15,8 @@ protocol FeatureFlowTabs: AnyObject {
     func openFile(_ url: URL)
     /// Shows the tab of a GitHub issue, pull request or workflow run of the project at `root`, or returns to it.
     func showGitHubTab(_ item: GitHubItem, root: URL)
+    /// Shows a local HTML file rendered, in a browser tab of the window.
+    func openHTML(_ url: URL)
     /// Open tabs take the text of files that changed on disk (after a branch switch, or what an assistant wrote).
     func reloadChangedOpenFiles(all: Bool) async
 }
@@ -337,6 +339,7 @@ final class FeatureFlowCoordinator: ObservableObject {
     /// Implement with AI: in a project the person first sees the definition of done for this run (and may change it); without a project
     /// folder the standard one is used at once.
     func implementWithAI(_ url: URL) {
+        guard !previewBlocksHandoff(of: url) else { return }
         if project.aiProject != nil { requests.doneRequest = url } else { startImplementation(url, done: .standard) }
     }
 
@@ -352,13 +355,38 @@ final class FeatureFlowCoordinator: ObservableObject {
     /// The feature a managed Cockpit run implements, with the checklist the person reviewed and where it disagrees with the project's
     /// rules (REQ-001, REQ-004), and the goal its plan is written for.
     func cockpitLaunch(for url: URL, done: DefinitionOfDone) -> (feature: CockpitFeatureContext, goal: String)? {
-        guard let feature = feature(at: url) else { return nil }
+        guard let feature = feature(at: url), !previewBlocksHandoff(of: url) else { return nil }
         let rules = features.lifecycle.deliveryRules(.feature, feature.slug)
         let path = project.relativePath(of: feature.folder)
         let context = CockpitFeatureContext(slug: feature.slug, title: feature.title, folder: path, branch: CockpitFeatureContext.branch(for: feature.slug),
                                             done: done, mandatory: ImplementationDeliveryRules.mandatory(rules: rules),
                                             conflicts: ImplementationDeliveryRules.conflicts(done: done, rules: rules))
         return (context, "Implement what \(path) specifies and verify the implementation against the specification.")
+    }
+
+    /// A UI feature whose required HTML preview is missing or does not open is not handed to implementation: nothing is sent,
+    /// the feature stays as it is and the feature panel names the problem (feature required-html-previews-for-ui-features).
+    private func previewBlocksHandoff(of url: URL) -> Bool {
+        guard let slug = feature(at: url)?.slug, let refusal = features.lifecycle.previewStartRefusal(slug) else { return false }
+        features.lastError = refusal
+        return true
+    }
+
+    /// The HTML preview a reviewer looks at before the hand-off of the feature at `url`: its file and the link the overview
+    /// gives; nil when the feature needs none or the link does not open.
+    func previewToReview(for url: URL) -> (file: URL, link: String)? {
+        guard let feature = feature(at: url), FeaturePreview.changesUI(feature.front) == true,
+              case .opens(let link, let file) = FeaturePreview.check(overview: feature.overviewBody, folder: feature.folder) else { return nil }
+        return (file, link)
+    }
+
+    /// Shows the rendered HTML preview of the feature at `url` in a browser tab; the feature panel says why when it cannot.
+    func openPreview(of url: URL) {
+        guard let feature = feature(at: url) else { return }
+        switch FeaturePreview.check(overview: feature.overviewBody, folder: feature.folder) {
+        case .opens(_, let file): tabs?.openHTML(file)
+        case .failed(let problem): features.lastError = problem
+        }
     }
 
     private func feature(at url: URL) -> Feature? {
@@ -369,6 +397,7 @@ final class FeatureFlowCoordinator: ObservableObject {
     /// Hand a document to the AI to implement, establishing a goal in the receiving assistant. The goal carries the definition of done.
     /// The feature is recorded as "implementation started" with the CLI that got it.
     func startImplementation(_ url: URL, done: DefinitionOfDone, in terminal: TerminalSession? = nil) {
+        guard !previewBlocksHandoff(of: url) else { return }
         let path = project.relativePath(of: url)
         let target = url.standardizedFileURL.path
         let slug = features.features.first(where: { $0.folder.standardizedFileURL.path == target })?.slug
