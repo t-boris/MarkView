@@ -24291,6 +24291,8 @@ window.MVPanels = {
           });
         });
         if (regionsVisible && !isInsideModeActive()) {
+          const layers = M.normalizeLayerFilter(activeLayer);
+          const pickedLayer = !layers.isAll && layers.enabledList.length === 1 ? layers.enabledList[0] : "";
           regions.slice().sort(function(p, q) {
             return (Number(q.radius) || 0) - (Number(p.radius) || 0);
           }).forEach(function(region) {
@@ -24316,13 +24318,17 @@ window.MVPanels = {
               );
               return;
             }
-            const lead = M.systemPalette(M.organComposition(region, model.anatomy).dominant, dark);
+            const mix = M.organComposition(region, model.anatomy);
+            const lead = M.systemPalette(mix.dominant, dark);
             const total = region.moduleIds.length;
             const hull = regionHulls.find(function(h2) {
               return h2.region === region;
             });
             const shell = hull && hull.disc && showOrganShells();
-            const subline = lead.label + " \xB7 " + (focusSet ? members.length + " of " : "") + total + (total === 1 ? " module" : " modules");
+            const pickedPart = pickedLayer ? mix.systems.find(function(part) {
+              return M.normalizeLayerId(part.system) === pickedLayer;
+            }) : null;
+            const subline = pickedPart ? M.systemPalette(pickedPart.system, dark).label + " \xB7 " + pickedPart.count + " of " + total + (total === 1 ? " module" : " modules") : pickedLayer ? "" : lead.label + " \xB7 " + (focusSet ? members.length + " of " : "") + total + (total === 1 ? " module" : " modules");
             const chipClass = "is-region is-region-organ" + (selected ? " is-selected" : "");
             if (shell && !selected && placeLabel(region.name, c, chipClass, lead.membrane, {
               declutter: true,
@@ -24358,7 +24364,7 @@ window.MVPanels = {
                 title: region.origin + " boundary",
                 around: shell ? hull.disc.r : void 0,
                 short: shell ? region.name : void 0,
-                sub: lead.label + " \xB7 " + (focusSet ? members.length + " of " : "") + total + (total === 1 ? " module" : " modules")
+                sub: subline
               }
             );
           });
@@ -24378,7 +24384,8 @@ window.MVPanels = {
             entry.pos,
             cls,
             ps.color,
-            { declutter: selExId !== exId, around: disc ? disc.r : 0, short: dirGlyph + ex.peerName }
+            // An outside peer is always named: with no room around it, its name steps aside.
+            { around: disc ? disc.r : 0, short: dirGlyph + ex.peerName }
           );
         });
         const selBusId = selection && selection.kind === "messageBus" ? selection.id : null;

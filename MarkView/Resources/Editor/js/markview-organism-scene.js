@@ -4904,6 +4904,8 @@
                 });
                 // 0. Organ and cluster names come first: they are what the Shell view is read by.
                 if (regionsVisible && !isInsideModeActive()) {
+                    const layers = M.normalizeLayerFilter(activeLayer);
+                    const pickedLayer = !layers.isAll && layers.enabledList.length === 1 ? layers.enabledList[0] : '';
                     // The largest organ is named first, so it has the first choice of a place.
                     regions.slice().sort(function (/** @type {any} */ p, /** @type {any} */ q) {
                         return (Number(q.radius) || 0) - (Number(p.radius) || 0);
@@ -4932,11 +4934,18 @@
                         }
                         // An organ reads as its name, then what it is for and how large it is. Whether its boundary
                         // was inferred or defined by the project is in the tooltip.
-                        const lead = M.systemPalette(M.organComposition(region, model.anatomy).dominant, dark);
+                        const mix = M.organComposition(region, model.anatomy);
+                        const lead = M.systemPalette(mix.dominant, dark);
                         const total = region.moduleIds.length;
                         const hull = regionHulls.find(function (h) { return h.region === region; });
                         const shell = hull && hull.disc && showOrganShells();
-                        const subline = lead.label + ' · ' + (focusSet ? members.length + ' of ' : '') + total + (total === 1 ? ' module' : ' modules');
+                        // With one system picked the organ says how much of it is that system.
+                        const pickedPart = pickedLayer ? mix.systems.find(function (/** @type {any} */ part) {
+                            return M.normalizeLayerId(part.system) === pickedLayer;
+                        }) : null;
+                        const subline = pickedPart
+                            ? M.systemPalette(pickedPart.system, dark).label + ' · ' + pickedPart.count + ' of ' + total + (total === 1 ? ' module' : ' modules')
+                            : pickedLayer ? '' : lead.label + ' · ' + (focusSet ? members.length + ' of ' : '') + total + (total === 1 ? ' module' : ' modules');
                         const chipClass = 'is-region is-region-organ' + (selected ? ' is-selected' : '');
                         // Outside the organ where there is room; in a crowd the name stands on the organ itself.
                         if (shell && !selected && placeLabel(region.name, c, chipClass, lead.membrane, {
@@ -4960,7 +4969,7 @@
                                 declutter: !selected && !showFocusedOutlines(), tall: true, organId: region.id,
                                 title: region.origin + ' boundary',
                                 around: shell ? hull.disc.r : undefined, short: shell ? region.name : undefined,
-                                sub: lead.label + ' · ' + (focusSet ? members.length + ' of ' : '') + total + (total === 1 ? ' module' : ' modules')
+                                sub: subline
                             }
                         );
                     });
@@ -4979,7 +4988,8 @@
                     const cls = 'is-external is-' + (ex.direction || 'inbound') + (selExId === exId ? ' is-selected' : '');
                     const disc = screenDisc(entry.pos, 1.5);
                     placeLabel(dirGlyph + ex.peerName + fmtPart, entry.pos, cls, ps.color,
-                        { declutter: selExId !== exId, around: disc ? disc.r : 0, short: dirGlyph + ex.peerName });
+                        // An outside peer is always named: with no room around it, its name steps aside.
+                        { around: disc ? disc.r : 0, short: dirGlyph + ex.peerName });
                 });
 
                 // 1b. Message bus hubs
