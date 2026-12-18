@@ -1142,7 +1142,12 @@ extension EditorHostTests {
             window.MVArchitecture.organism.setTheme();
             const view = document.getElementById('arch-organism');
             const stage = view.querySelector('.organism-stage-wrap');
-            const settle = () => new Promise(r => setTimeout(r, 350));
+            // A frame of the page, where the page is drawing; the wait alone where it is not.
+            let drawn = 0;
+            const settle = async () => {
+                await Promise.race([new Promise(r => requestAnimationFrame(() => { drawn += 1; r(); })), new Promise(r => setTimeout(r, 300))]);
+                await new Promise(r => setTimeout(r, 350));
+            };
             const shown = el => !el.hidden && el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden';
             const box = el => { const r = el.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom, name: (el.className + ' ' + el.textContent).slice(0, 60) }; };
             const cross = (a, b) => a.l < b.r - 0.5 && a.r > b.l + 0.5 && a.t < b.b - 0.5 && a.b > b.t + 0.5;
@@ -1196,7 +1201,7 @@ extension EditorHostTests {
             }
             const organ = stage.querySelector('.organism-label.is-region-organ:not([hidden])');
             if (organ) { organ.click(); await settle(); await sweep('organ selected'); }
-            return JSON.stringify({ frames, organNames, routeLines, problems: problems.slice(0, 8), count: problems.length });
+            return JSON.stringify({ frames, drawn, organNames, routeLines, problems: problems.slice(0, 8), count: problems.length });
 
         } catch (error) {
             return JSON.stringify({ error: String(error) + " · " + error.stack });

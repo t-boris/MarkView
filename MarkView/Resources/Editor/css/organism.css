@@ -865,7 +865,9 @@ html[data-theme="light"] .organism-legend {
     padding: 1px 5px;
     cursor: pointer;
 }
-.organism-legend-system:is(:hover, :focus-visible) { border-color: currentColor; }
+.organism-legend-system:not(:disabled):is(:hover, :focus-visible) { border-color: currentColor; }
+.organism-legend-system:disabled { opacity: 0.45; cursor: default; }
+.organism-legend-count { margin-left: 4px; opacity: 0.7; font-variant-numeric: tabular-nums; }
 .organism-legend-system[aria-pressed="true"] { border-color: currentColor; background: rgba(127, 200, 215, 0.16); }
 .organism-legend:has(.organism-legend-system[aria-pressed="true"]) .organism-legend-system[aria-pressed="false"] { opacity: 0.5; }
 .organism-legend-sym { font-weight: 700; }

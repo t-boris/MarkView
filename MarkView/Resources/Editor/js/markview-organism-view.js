@@ -2402,15 +2402,19 @@
         // A system of the legend is a button: it picks that system alone (the toolbar filter set to it), so its
         // modules show through the organ shells; pressing it again, or Escape, shows every system.
         const picked = soloLayerId();
+        const shares = M.organComposition({ moduleIds: (visibleModel?.modules || []).map(m => m.id) }, visibleModel?.anatomy).systems;
         Object.keys(M.SYSTEM_PALETTE).forEach(function (sysId) {
             const pal = M.systemPalette(sysId, dark);
+            const share = shares.find(part => part.system === sysId);
             const layer = M.normalizeLayerId(sysId);
             const item = mkButton('', function () { soloAtlasLayer(layer, { toggleBackToAll: true }); },
                 'organism-legend-item organism-legend-system');
             const icon = mkEl('span', 'organism-legend-sym', pal.icon);
             icon.style.color = pal.membrane;
-            item.append(icon, document.createTextNode(pal.label));
+            item.append(icon, document.createTextNode(pal.label), mkEl('span', 'organism-legend-count', String(share ? share.count : 0)));
             item.dataset.legendSystem = sysId;
+            // A system with no module in this project stays in the legend, quiet, and is not a filter.
+            item.disabled = !share;
             item.setAttribute('aria-pressed', String(picked === layer));
             item.title = picked === layer ? 'Show every system' : 'Show only ' + pal.label;
             legendBar.append(item);

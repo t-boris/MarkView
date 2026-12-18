@@ -20442,6 +20442,8 @@ window.MVPanels = {
     let discs = [];
     let panelsReadAt = -1e9, width = 0, height = 0;
     const EDGE = 4;
+    const sizes = /* @__PURE__ */ new Map();
+    const sizeKey = (cls, text, sub) => cls + "\n" + text + "\n" + sub;
     const cross = (a, b) => a.l < b.r && a.r > b.l && a.t < b.b && a.b > b.t;
     const inPanel = (box) => panels.some((p) => cross(box, p));
     const inView = (box) => box.l >= EDGE && box.t >= EDGE && box.r <= width - EDGE && box.b <= height - EDGE;
@@ -20452,14 +20454,19 @@ window.MVPanels = {
       });
     }
     return {
-      /** Start a frame: nothing is placed yet. */
-      begin() {
+      /**
+       * Start a frame: nothing is placed yet. The frame loop reads the panels at most twice a second; anything
+       * else that re-places the labels (a selection, a resize, a new legend) passes `fresh` and reads them now.
+       * @param {boolean} fresh
+       */
+      begin(fresh) {
         boxes = [];
         discs = [];
+        if ((host.clientWidth || 1) !== width || (host.clientHeight || 1) !== height) sizes.clear();
         width = host.clientWidth || 1;
         height = host.clientHeight || 1;
         const now = performance.now();
-        if (now - panelsReadAt < 500 || !host.parentElement) return;
+        if (!fresh && now - panelsReadAt < 500 || !host.parentElement) return;
         panelsReadAt = now;
         const origin = host.getBoundingClientRect();
         panels = Array.from(host.parentElement.children).filter((el) => el !== host).map((el) => {
@@ -20499,6 +20506,27 @@ window.MVPanels = {
       },
       take(box) {
         boxes.push(box);
+      },
+      /** The measured size of a label of this class and text, when it has been measured. */
+      known(cls, text, sub) {
+        return sizes.get(sizeKey(cls, text, sub)) || null;
+      },
+      /**
+       * Measure a label that is in the document and shown, dressed with this class and text.
+       * @param {HTMLElement} el @param {string} cls @param {string} text @param {string} sub
+       * @returns {{ w: number, h: number }|null} null while the stage is not laid out
+       */
+      measure(el, cls, text, sub) {
+        const w = el.offsetWidth, h = el.offsetHeight;
+        if (!w || !h) return null;
+        if (sizes.size > 4e3) sizes.clear();
+        const size = { w: w + 2, h: h + 2 };
+        sizes.set(sizeKey(cls, text, sub), size);
+        return size;
+      },
+      /** Forget the measured sizes: the theme or the scale of the text changed. */
+      forget() {
+        sizes.clear();
       }
     };
   }
@@ -20562,7 +20590,13 @@ window.MVPanels = {
         const near = a || b;
         if (!near) continue;
         const lit = bundle.emphasis || hovered === bundle || stage.lit(bundle);
-        const halfW = Math.min(105, label.textContent.length * 3.3 + 9), halfH = 13;
+        let size = stage.placer.known(label.className, label.textContent, "");
+        if (!size) {
+          label.hidden = false;
+          size = stage.placer.measure(label, label.className, label.textContent, "") || { w: Math.min(210, label.textContent.length * 6.6 + 18), h: 26 };
+          label.hidden = true;
+        }
+        const halfW = size.w / 2, halfH = size.h / 2;
         const boxAt = (x, y) => ({ l: x - halfW, r: x + halfW, t: y - halfH, b: y + halfH });
         let box = null;
         let stub = false;
@@ -20754,7 +20788,7 @@ window.MVPanels = {
       ctx.fillRect(0, 0, w, h);
       hitTargets = [];
       labelLayer.replaceChildren();
-      placer.begin();
+      placer.begin(!dragActive);
       const outsideNames = [];
       outsidePoints.clear();
       organDiscs = [];
@@ -20958,9 +20992,16 @@ window.MVPanels = {
         if (!labelsVisible) return;
         const total = region.moduleIds.length;
         const sub = lead.label + " \xB7 " + (focusSet ? region.moduleIds.filter((id) => baseVis.moduleActive[id]).length + " of " : "") + total + (total === 1 ? " module" : " modules");
-        const chip = nameBody(region.name, sub, pt, focusSet ? -r * 0.3 : r + 18, true, selected, true);
+        const chip = nameBody(
+          region.name,
+          sub,
+          pt,
+          focusSet ? -r * 0.3 : r + 18,
+          "organism-label is-region is-region-organ" + (selected ? " is-selected" : ""),
+          selected || !!focusSet,
+          true
+        );
         if (!chip) return;
-        chip.className = "organism-label is-region is-region-organ" + (selected ? " is-selected" : "");
         chip.dataset.organId = region.id;
         chip.title = region.origin + " boundary";
         chip.style.borderColor = lead.membrane;
@@ -20969,15 +21010,27 @@ window.MVPanels = {
         const glyph = ex.direction === "inbound" ? "\u2198 " : ex.direction === "outbound" ? "\u2197 " : "\u21C4 ";
         const picked = !!selection && selection.kind === "externalExchange" && selection.id === ex.id;
         const full = glyph + ex.peerName + (ex.dataFormat ? " \xB7 " + ex.dataFormat : "");
-        const chip = nameBody(full, "", { x, y }, 13, false, picked, false) || nameBody(glyph + ex.peerName, "", { x, y }, 13, false, picked, false);
+        const cls = "organism-label is-external is-" + (ex.direction || "inbound") + (picked ? " is-selected" : "");
+        const chip = nameBody(full, "", { x, y }, 13, cls, false, false) || nameBody(glyph + ex.peerName, "", { x, y }, 13, cls, picked, false);
         if (!chip) return;
-        chip.className = "organism-label is-external is-" + (ex.direction || "inbound") + (picked ? " is-selected" : "");
         chip.style.borderColor = color;
       });
-      function nameBody(name, sub, pt, away, tall, must, onBody) {
+      function nameBody(name, sub, pt, away, cls, must, onBody) {
+        const chip = document.createElement("span");
+        labelLayer.append(chip);
+        const dress = (line) => {
+          chip.className = cls;
+          chip.textContent = name;
+          if (line) chip.dataset.sub = line;
+          else delete chip.dataset.sub;
+        };
         const spots = (line) => {
-          const halfW = Math.min(150, Math.max(name.length, line.length) * (tall ? 4.4 : 3.3) + 11);
-          const height = (tall ? 24 : 19) + (line ? 11 : 0);
+          let size = placer.known(cls, name, line);
+          if (!size) {
+            dress(line);
+            size = placer.measure(chip, cls, name, line) || { w: Math.min(300, Math.max(name.length, line.length) * 8.8 + 22), h: line ? 35 : 24 };
+          }
+          const halfW = size.w / 2, height = size.h;
           const at = (x, bottom) => ({ l: x - halfW, r: x + halfW, t: bottom - height, b: bottom, sub: line });
           return [
             at(pt.x, pt.y + away + height),
@@ -20993,13 +21046,13 @@ window.MVPanels = {
           const moved = placer.forced(options[0]);
           if (moved) box = { ...options[0], ...moved };
         }
-        if (!box) return null;
+        if (!box) {
+          chip.remove();
+          return null;
+        }
         placer.take(box);
-        const chip = document.createElement("span");
-        chip.textContent = name;
-        if (box.sub) chip.dataset.sub = box.sub;
+        dress(box.sub);
         chip.style.transform = "translate(" + (box.l + box.r) / 2 + "px," + box.b + "px) translate(-50%,-100%)";
-        labelLayer.append(chip);
         return chip;
       }
       systems.project(layout, proj, {
@@ -21254,6 +21307,7 @@ window.MVPanels = {
         draw();
       },
       setTheme: function() {
+        placer.forget();
         draw();
       },
       pause: function() {
@@ -23977,14 +24031,14 @@ window.MVPanels = {
         fnInstanced.instanceColor.needsUpdate = true;
       }
     }
-    function updateProjectedLabels() {
+    function updateProjectedLabels(inFrameLoop) {
       const screenPoint = (pos) => {
         tmpVec.set(pos.x, pos.y, pos.z).project(camera);
         if (tmpVec.z < -1 || tmpVec.z > 1) return null;
         return { x: (tmpVec.x + 1) * host.clientWidth / 2, y: (1 - tmpVec.y) * host.clientHeight / 2 };
       };
       routeLayer.project(selection, layout, screenPoint);
-      placer.begin();
+      placer.begin(!inFrameLoop);
       regionHulls.forEach(function(hull) {
         hull.disc = null;
         if (!hull.mix || !hull.mesh.visible) return;
@@ -24057,14 +24111,31 @@ window.MVPanels = {
         const sx = (tmpVec.x * 0.5 + 0.5) * w;
         const sy = (-tmpVec.y * 0.5 + 0.5) * h;
         if (sx < -80 || sx > w + 80 || sy < -30 || sy > h + 30) return false;
-        const tall = Boolean(opts && opts.tall);
         const must = !(opts && opts.declutter);
         const around = opts && opts.around;
-        const spots = function(line, sub2) {
-          const halfW = Math.min(150, Math.max(line.length, sub2.length) * (tall ? 4.4 : 3.3) + 11);
-          const height = (tall ? 24 : 19) + (sub2 ? 11 : 0);
+        const cls = "organism-label" + (extraClass ? " " + extraClass : "");
+        let chip = labelPool[used];
+        if (!chip) {
+          chip = document.createElement("span");
+          labelPool.push(chip);
+          labelLayer.appendChild(chip);
+        }
+        const dress = function(line, sub) {
+          chip.className = cls;
+          chip.textContent = line;
+          if (sub) chip.dataset.sub = sub;
+          else delete chip.dataset.sub;
+          chip.hidden = false;
+        };
+        const spots = function(line, sub) {
+          let size = placer.known(cls, line, sub);
+          if (!size) {
+            dress(line, sub);
+            size = placer.measure(chip, cls, line, sub) || { w: Math.min(300, Math.max(line.length, sub.length) * 8.8 + 22), h: sub ? 35 : 24 };
+          }
+          const halfW = size.w / 2, height = size.h;
           const at = function(x, bottom) {
-            return { l: x - halfW, r: x + halfW, t: bottom - height, b: bottom, line, sub: sub2 };
+            return { l: x - halfW, r: x + halfW, t: bottom - height, b: bottom, line, sub };
           };
           if (around === void 0) return [at(sx, sy)];
           const gap = around + 5;
@@ -24081,22 +24152,14 @@ window.MVPanels = {
           const moved = placer.forced(options[0]);
           if (moved) rect = Object.assign({}, options[0], moved);
         }
-        if (!rect) return false;
-        placer.take(rect);
-        const sub = rect.sub;
-        text = rect.line;
-        let chip = labelPool[used];
-        if (!chip) {
-          chip = document.createElement("span");
-          labelPool.push(chip);
-          labelLayer.appendChild(chip);
+        if (!rect) {
+          chip.hidden = true;
+          return false;
         }
-        chip.className = "organism-label" + (extraClass ? " " + extraClass : "");
-        chip.textContent = text;
+        placer.take(rect);
+        dress(rect.line, rect.sub);
         if (opts && opts.organId) chip.dataset.organId = opts.organId;
         else delete chip.dataset.organId;
-        if (sub) chip.dataset.sub = sub;
-        else delete chip.dataset.sub;
         chip.title = opts && opts.title || "";
         chip.style.borderColor = borderColor || "";
         chip.style.transform = "translate3d(" + Math.round((rect.l + rect.r) / 2) + "px," + Math.round(rect.b) + "px,0) translate(-50%,-100%)";
@@ -24288,7 +24351,8 @@ window.MVPanels = {
               "is-region is-region-organ" + (selected ? " is-selected" : ""),
               lead.membrane,
               {
-                declutter: !selected,
+                // An organ in focus is always named: it steps aside rather than go unnamed.
+                declutter: !selected && !showFocusedOutlines(),
                 tall: true,
                 organId: region.id,
                 title: region.origin + " boundary",
@@ -25016,7 +25080,7 @@ window.MVPanels = {
       updateLOD(false);
       faceRingsToCamera();
       renderer.render(scene, camera);
-      updateProjectedLabels();
+      updateProjectedLabels(true);
     }
     function pause() {
       paused = true;
@@ -25196,7 +25260,10 @@ window.MVPanels = {
       getCamera,
       setCamera,
       fitCamera,
-      setTheme: applyTheme2,
+      setTheme: function() {
+        placer.forget();
+        applyTheme2();
+      },
       pause,
       resume,
       resize,
@@ -27476,8 +27543,10 @@ window.MVPanels = {
       return;
     }
     const picked = soloLayerId();
+    const shares = M.organComposition({ moduleIds: (visibleModel?.modules || []).map((m) => m.id) }, visibleModel?.anatomy).systems;
     Object.keys(M.SYSTEM_PALETTE).forEach(function(sysId) {
       const pal = M.systemPalette(sysId, dark);
+      const share = shares.find((part) => part.system === sysId);
       const layer = M.normalizeLayerId(sysId);
       const item = mkButton(
         "",
@@ -27488,8 +27557,9 @@ window.MVPanels = {
       );
       const icon = mkEl("span", "organism-legend-sym", pal.icon);
       icon.style.color = pal.membrane;
-      item.append(icon, document.createTextNode(pal.label));
+      item.append(icon, document.createTextNode(pal.label), mkEl("span", "organism-legend-count", String(share ? share.count : 0)));
       item.dataset.legendSystem = sysId;
+      item.disabled = !share;
       item.setAttribute("aria-pressed", String(picked === layer));
       item.title = picked === layer ? "Show every system" : "Show only " + pal.label;
       legendBar.append(item);
