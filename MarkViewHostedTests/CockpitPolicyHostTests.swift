@@ -571,6 +571,7 @@ extension EditorHostTests {
             ("markview_cockpit_report_progress", [:]),
             ("markview_cockpit_complete_step", [:]),
             ("markview_cockpit_ask", [:]),
+            ("markview_cockpit_findings", [:]),
             ("markview_list_bugs", [:]),
             ("markview_get_feature", ["feature": "demo"]),
             ("markview_deployments_status", ["environment": "prod"]),

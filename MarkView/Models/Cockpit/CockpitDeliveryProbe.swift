@@ -83,6 +83,44 @@ enum CockpitDeliveryProbe {
         return head.status == 0 && !value.isEmpty ? value : nil
     }
 
+    /// Whether a list of changed paths touches only the project's records: every path lies in one of `folders`.
+    static func isRecordOnly(_ paths: [String], folders: [String]) -> Bool {
+        let prefixes = folders.map { $0.hasSuffix("/") ? $0 : $0 + "/" }
+        return paths.allSatisfy { path in prefixes.contains { path.hasPrefix($0) } }
+    }
+
+    /// The folders that hold the records MarkView and the agents keep beside the code: the features (the parent of the run's feature
+    /// folder) and the bugs. A commit that changes only them does not change what a review or a test examined.
+    static func recordFolders(feature: CockpitFeatureContext) -> [String] {
+        let features = (feature.folder as NSString).deletingLastPathComponent
+        return [features.isEmpty ? feature.folder : features, "docs/bugs"]
+    }
+
+    /// The revisions among `candidates` whose difference from the checkout's `head` lies only in the project's records. A revision
+    /// git cannot compare is left out, so its evidence does not count.
+    static func sameSource(as head: String?, candidates: Set<String>, feature: CockpitFeatureContext, checkout: URL) async -> Set<String> {
+        guard let head, !head.isEmpty else { return [] }
+        let folders = recordFolders(feature: feature)
+        var same: Set<String> = []
+        for revision in candidates.sorted() where revision != head {
+            let diff = await GitHubClient.execute(["diff", "--name-only", revision, head], in: checkout, git: true, timeout: 20)
+            guard diff.status == 0 else { continue }
+            let paths = diff.stdout.split(separator: "\n").map { String($0).trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            if isRecordOnly(paths, folders: folders) { same.insert(revision) }
+        }
+        return same
+    }
+
+    /// `probe`, with the revisions of the run's own evidence compared against the checkout (`sameSourceAsHead`).
+    static func probe(root: URL, feature: CockpitFeatureContext, managed: CockpitManagedState?, targetEnvironment: String? = nil) async -> CockpitDeliveryEvidence {
+        var evidence = await probe(root: root, branch: feature.branch, worktreePath: managed?.worktreePath ?? feature.worktreePath, targetEnvironment: targetEnvironment)
+        if let managed, let path = evidence.checkoutPath {
+            evidence.sameSourceAsHead = await sameSource(as: evidence.head, candidates: managed.evidenceRevisions, feature: feature,
+                                                         checkout: URL(fileURLWithPath: path))
+        }
+        return evidence
+    }
+
     static func probe(
         root: URL,
         branch: String,

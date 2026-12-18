@@ -430,8 +430,7 @@ extension CockpitSession {
         let checkoutRoot: URL
         let delivery: CockpitDeliveryEvidence?
         if let feature = run.plan.feature {
-            let worktreePath = run.managed?.worktreePath ?? feature.worktreePath
-            let probed = await CockpitDeliveryProbe.probe(root: root, branch: feature.branch, worktreePath: worktreePath, targetEnvironment: run.plan.controls.deployment)
+            let probed = await CockpitDeliveryProbe.probe(root: root, feature: feature, managed: run.managed, targetEnvironment: run.plan.controls.deployment)
             delivery = probed
             checkoutRoot = probed.checkoutPath.map { URL(fileURLWithPath: $0).standardizedFileURL } ?? root
         } else {

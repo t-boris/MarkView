@@ -526,10 +526,11 @@ enum CockpitRecoveryPlanner {
         }
 
         let hasExplicitUntriedAlternatesWithoutSupport = !untriedAlternates.isEmpty
+        // A step that names its cause is believed: a report that says the evidence is missing, or the tests fail, and mentions that
+        // lint passes is not a lint failure. Only an untyped failure is read from its words.
+        let untyped = failureCause == nil || failureCause == .other
         let isLintSignal = failureCause == .lintFailure
-            || combinedLower.contains("lint")
-            || combinedLower.contains("swiftlint")
-            || combinedLower.contains("architecture-lint")
+            || untyped && (combinedLower.contains("lint") || combinedLower.contains("swiftlint") || combinedLower.contains("architecture-lint"))
 
         // When explicit untried alternates are configured and none are supported by new evidence,
         // do not fall through to synthetic remedies after prior failures (DEC-039).

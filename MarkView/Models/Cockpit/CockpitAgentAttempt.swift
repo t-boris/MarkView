@@ -32,6 +32,8 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
     /// call and every question, so a lever or a note counts from the agent's next move.
     private let liveCuts: () -> CockpitLiveSwitches
     private let liveNotes: () -> [CockpitCuratorNote]
+    /// The review findings of the step's run as of the moment the agent asks for them (`markview_cockpit_findings`).
+    private let findings: () -> String
     /// One line per step of the plan, for the supervisor's context.
     var planOutline: [String] = []
     /// The model of the step about to run, from the approved plan: the runtime does not carry it, so the session sets it before each step.
@@ -75,13 +77,14 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
          onExchange: @escaping (CockpitSupervisorExchange) -> Void = { _ in },
          liveCuts: @escaping () -> CockpitLiveSwitches = { CockpitLiveSwitches() },
          liveNotes: @escaping () -> [CockpitCuratorNote] = { [] },
+         findings: @escaping () -> String = { CockpitManagedState().findingsList() },
          onProgress: @escaping (CockpitProgress) async throws -> Void = { _ in },
          onSurvivors: @escaping ([CockpitProcessRecord]) -> Void = { _ in },
          onBeforeSnapshot: (@MainActor (CockpitStepAudit.Snapshot) -> Void)? = nil,
          onStepEnded: (@MainActor (_ afterSnapshot: CockpitStepAudit.Snapshot?, _ hadSideEffects: Bool) -> Void)? = nil) {
         self.assistants = assistants; self.root = root.standardizedFileURL; self.onProgress = onProgress; self.onSurvivors = onSurvivors
         self.onFixCycle = onFixCycle; self.onGate = onGate; self.askSupervisor = askSupervisor
-        self.onExchange = onExchange; self.liveCuts = liveCuts; self.liveNotes = liveNotes
+        self.onExchange = onExchange; self.liveCuts = liveCuts; self.liveNotes = liveNotes; self.findings = findings
         self.onBeforeSnapshot = onBeforeSnapshot; self.onStepEnded = onStepEnded
     }
 
@@ -139,7 +142,8 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
                     try await self.onProgress(value)
                 }, ask: { [weak self] question in
                     await self?.supervise(question, task: task) ?? CockpitSupervisor.failureReply("the step has ended")
-                }, waitForShutdown: { [weak self] in await self?.terminationTask?.value }) { [weak self] reply in self?.finish(reply) }
+                }, findings: { [weak self] in self?.findings() ?? CockpitManagedState().findingsList() },
+                   waitForShutdown: { [weak self] in await self?.terminationTask?.value }) { [weak self] reply in self?.finish(reply) }
                 self.ticket = ticket
                 CockpitAgentRegistry.restrict(ticket, policy: CockpitStepPolicy(controls: CockpitControls(storedJSON: task.controls), readOnly: enforceReadOnly),
                                               cuts: { [weak self] in self?.liveCuts() ?? CockpitLiveSwitches() }, shell: pty.shell,
