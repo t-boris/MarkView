@@ -2,12 +2,13 @@
 type: bug
 id: BUG-146
 title: A managed Cockpit run loops for hours and cannot reach its release
-status: backlog
+status: in-progress
 severity: high
 reporter: Boris Tsekinovsky
 created: 2026-12-18
 provenance: Created by an AI agent through MarkView
 related: copilot-cockpit
+schema: 1
 ---
 
 # A managed Cockpit run loops for hours and cannot reach its release
