@@ -9,6 +9,8 @@ enum CockpitAgentRegistry {
         let progress: (CockpitProgress) async throws -> Void
         /// The text the agent gets back for a question it asked the supervisor.
         let ask: (CockpitSupervisor.Question) async -> String
+        /// The review findings of the step's run, as the agent reads them (`CockpitManagedState.findingsList`).
+        let findings: () -> String
         let waitForShutdown: () async -> Void
     }
     private static var pending: [UUID: Pending] = [:]
@@ -32,10 +34,18 @@ enum CockpitAgentRegistry {
 
     static func register(root: URL, progress: @escaping (CockpitProgress) async throws -> Void = { _ in },
                          ask: @escaping (CockpitSupervisor.Question) async -> String = { _ in CockpitSupervisor.disabledReply },
+                         findings: @escaping () -> String = { CockpitManagedState().findingsList() },
                          waitForShutdown: @escaping () async -> Void = {}, finish: @escaping (CockpitHostReply) -> Void) -> UUID {
         let token = UUID()
-        pending[token] = Pending(root: root.standardizedFileURL, finish: finish, progress: progress, ask: ask, waitForShutdown: waitForShutdown)
+        pending[token] = Pending(root: root.standardizedFileURL, finish: finish, progress: progress, ask: ask, findings: findings,
+                                 waitForShutdown: waitForShutdown)
         return token
+    }
+
+    /// The review findings of the run the ticket's step belongs to; nil when the ticket is not a running step of this project.
+    static func findings(root: URL, token: UUID) -> String? {
+        guard let item = pending[token], item.root == root.standardizedFileURL else { return nil }
+        return item.findings()
     }
 
     /// The supervisor's answer to the step's question; nil when the ticket is not a running step of this project.

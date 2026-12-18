@@ -92,6 +92,10 @@ enum ProjectAgentTools {
               "options": ["type": "array", "items": ["type": "string"], "description": "The choices you see, if there are some"],
               "proposed": ["type": "string", "description": "The answer you would give yourself, if you have one"]],
              required: ["ticket", "question"]),
+        tool("markview_cockpit_findings", "The review findings of the managed Cockpit run your step belongs to: each with its id (R1, R2, …), its state (open, fixed, verified, accepted), "
+             + "what it violates, where it was found and the evidence of its fix. Read it at the start of a step that fixes or re-verifies findings; report findingChecks by these ids.",
+             ["ticket": ["type": "string", "description": "Ticket supplied with the assignment"]],
+             required: ["ticket"]),
         tool("markview_guide", "What MarkView features, requirements, decisions, questions, bugs and prototypes are, their fields, statuses and the workflow. Read the overview first.",
              ["topic": ["type": "string", "enum": guideTopics, "description": "Default: overview"]]),
         tool("markview_project", "The project of this window: folder, number of features, bugs and prototypes."),

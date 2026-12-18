@@ -85,14 +85,19 @@ struct CockpitReviewFinding: Codable, Equatable, Identifiable, Sendable {
     var mayAcceptRisk: Bool { basis == .criterion }
 
     /// Whether the finding blocks merge and release of `revision`: a fix counts only once verified at that revision, an acceptance only
-    /// for that revision (a later revision needs re-verification or a new acceptance).
-    func blocks(at revision: String?) -> Bool {
+    /// for that revision (a later revision needs re-verification or a new acceptance). A revision in `sameSource` differs from
+    /// `revision` only in the project's records (`CockpitDeliveryEvidence.sameSourceAsHead`), so what held for it holds still.
+    func blocks(at revision: String?, sameSource: Set<String> = []) -> Bool {
+        func holds(_ checked: String?) -> Bool { checked.map { $0 == revision || sameSource.contains($0) } ?? false }
         switch state {
         case .open: return true
-        case .fixed: return verifiedRevision == nil || verifiedRevision != revision
-        case .accepted: return acceptance == nil || acceptance?.revision != revision
+        case .fixed: return !holds(verifiedRevision)
+        case .accepted: return !holds(acceptance?.revision)
         }
     }
+
+    /// A fix that was verified, or a risk that was accepted, at an earlier revision: nothing is left to repair, only to check again.
+    func isStale(at revision: String?, sameSource: Set<String> = []) -> Bool { state != .open && blocks(at: revision, sameSource: sameSource) }
 }
 
 /// What a review step reported, before MarkView gives it an id and a revision.
@@ -199,7 +204,36 @@ struct CockpitManagedState: Codable, Equatable {
         findings[index].acceptance = CockpitReviewFinding.Acceptance(rationale: reason, revision: revision, at: now)
     }
 
-    func blockingFindings(at revision: String?) -> [CockpitReviewFinding] { findings.filter { $0.blocks(at: revision) } }
+    func blockingFindings(at revision: String?, sameSource: Set<String> = []) -> [CockpitReviewFinding] {
+        findings.filter { $0.blocks(at: revision, sameSource: sameSource) }
+    }
+
+    /// The revisions this run holds evidence for: where a step passed, a fix was verified or a risk accepted. The delivery probe
+    /// compares them with the checkout's revision (`CockpitDeliveryProbe.sameSource`).
+    var evidenceRevisions: Set<String> {
+        Set(Array(revisions.values) + findings.compactMap(\.verifiedRevision) + findings.compactMap { $0.acceptance?.revision }).filter { !$0.isEmpty }
+    }
+
+    /// The findings an agent of a fix or re-verification step works from, with the ids its report names (`markview_cockpit_findings`).
+    func findingsList() -> String {
+        guard !findings.isEmpty else { return "This run has no review findings." }
+        func status(_ finding: CockpitReviewFinding) -> String {
+            switch finding.state {
+            case .open: return "open"
+            case .fixed: return finding.verifiedRevision.map { "fixed, verified at \(String($0.prefix(9)))" } ?? "fixed, not yet verified"
+            case .accepted: return "risk accepted by the owner" + (finding.acceptance.map { " for \(String($0.revision.prefix(9)))" } ?? "")
+            }
+        }
+        let open = findings.filter { $0.state == .open }.count
+        let header = "\(findings.count) review finding(s) in this run, \(open) open. Report a findingChecks entry with the id of each one you fixed or checked."
+        return ([header] + findings.map { finding in
+            var lines = ["\(finding.id) [\(status(finding))] \(finding.title)",
+                         "  Violates (\(finding.basis == .criterion ? "acceptance criterion" : "project rule")): \(finding.reference)",
+                         "  Found at \(String(finding.revision.prefix(9))): \(finding.detail)"]
+            if let evidence = finding.fixEvidence, !evidence.isEmpty { lines.append("  Fix evidence: \(evidence)") }
+            return lines.joined(separator: "\n")
+        }).joined(separator: "\n\n")
+    }
 }
 
 /// What git and GitHub say about the delivery of one branch now.
@@ -228,6 +262,9 @@ struct CockpitDeliveryEvidence: Equatable, Sendable {
     var checkoutPath: String? = nil
     /// Qualifying environment verification evidence for the run's target environment and delivery revision (DEC-002).
     var environmentVerification: CockpitEnvironmentVerificationEvidence? = nil
+    /// The revisions of the run's evidence whose difference from `head` is only in the project's records (feature and bug files):
+    /// a check made at one of them still holds at `head`.
+    var sameSourceAsHead: Set<String> = []
 
     /// The revision delivered by this branch: PR merge commit when merged, else PR head SHA, else checkout HEAD.
     var deliveryRevision: String? {
@@ -271,8 +308,8 @@ enum CockpitManagedRun {
         for index in steps.indices { steps[index].parallelGroup = nil }
     }
 
-    /// The plan of a managed run: the branch, the planner's implementation steps, then tests, an independent review, fixes and their
-    /// re-verification, the version, the pull request, CI, merge, release, the other checklist items and a final verification. An item
+    /// The plan of a managed run: the branch, the planner's implementation steps, then the version, tests, an independent review, fixes
+    /// and their re-verification, the pull request, CI, merge, release, the other checklist items and a final verification. An item
     /// set to Skip adds nothing; an item set to Ask me waits for the person; the Require items the agents keep throughout (records,
     /// issues, commits) become instructions of every step and success criteria.
     /// `secondReviewer`, an agent that is neither the implementer nor `reviewer`, reviews at the same time as `reviewer` (REQ-008):
@@ -310,6 +347,12 @@ enum CockpitManagedRun {
             steps.append(step)
         }
         let feature = "the feature in \(feature.folder)"
+        // The version is bumped before anything is checked: the tests, the reviews and the re-verification then examine the revision
+        // that is delivered, and no commit of the plan's own comes between the last verification and the merge or release.
+        if mode("version") != .skip {
+            add(.version, "version", title: "Bump the version", agent: implementer, assignment: item("version")?.instruction ?? "",
+                condition: "The version is bumped by the project's rules and committed.")
+        }
         if mode("tests") != .skip {
             add(.tests, "tests", title: "Run the tests and the build", agent: implementer,
                 assignment: (item("tests")?.instruction ?? "") + " Report the commands you ran and their results as evidence.",
@@ -327,17 +370,13 @@ enum CockpitManagedRun {
             if reviewers.count > 1 { steps[steps.count - 1].parallelGroup = Self.reviewGroup }
         }
         add(.fix, nil, title: "Fix the review findings", agent: implementer,
-            assignment: "Fix every open review finding listed in the prior results and the run's findings, from every review. For each, report a findingChecks entry "
+            assignment: "Fix every open review finding of this run, from every review. For each, report a findingChecks entry "
                 + "with its id, whether it is fixed and the evidence. If there are none, report passed and say so.",
             condition: "Every open finding is fixed, with evidence, or reported as not fixed.")
         add(.reverify, nil, title: "Verify the changes again", agent: reviewer,
             assignment: "Run the tests again at the current revision and check every review finding of this run again at that revision. Report a "
                 + "findingChecks entry for every finding, with whether it is fixed and the evidence.",
             condition: "The tests pass at the current revision and every finding was checked at it.")
-        if mode("version") != .skip {
-            add(.version, "version", title: "Bump the version", agent: implementer, assignment: item("version")?.instruction ?? "",
-                condition: "The version is bumped by the project's rules and committed.")
-        }
         if mode("pr") != .skip {
             add(.pullRequest, "pr", title: "Open the pull request", agent: implementer,
                 assignment: (item("pr")?.instruction ?? "") + " Use the branch \(branch).",
@@ -376,17 +415,34 @@ enum CockpitManagedRun {
 
     /// Whether current evidence supports `step`'s completion: for steps in the checkout, a result of this run at the current revision;
     /// for delivery actions, what git and GitHub say.
-    static func support(for step: CockpitStep, feature: CockpitFeatureContext, results: [CockpitRun.StepResult],
+    static func support(for step: CockpitStep, in plan: [CockpitStep] = [], feature: CockpitFeatureContext, results: [CockpitRun.StepResult],
                         managed: CockpitManagedState, delivery: CockpitDeliveryEvidence) -> CockpitStepSupport {
         let passed = results.last { $0.stepID == step.id }?.passed == true
-        let atHead = passed && delivery.head != nil && managed.revisions[step.id.uuidString] == delivery.head
+        func isCurrent(_ revision: String?) -> Bool {
+            guard let revision, let head = delivery.head else { return false }
+            return revision == head || delivery.sameSourceAsHead.contains(revision)
+        }
+        let atHead = passed && isCurrent(managed.revisions[step.id.uuidString])
+        // Once the work is merged, a check of the branch gates nothing more: only an open finding still asks for work.
+        let merged = delivery.pullRequest?.state == "MERGED"
         switch step.kind ?? .work {
         case .work, .review, .version:
             return passed ? .supported("Passed in this run.") : .unsupported
         case .checklist:
             if managed.decision(for: step.id)?.approved == false { return .supported("Declined by you.") }
             return passed ? .supported("Passed in this run.") : .unsupported
-        case .tests, .reverify, .final:
+        case .tests:
+            if atHead { return .supported("Passed at the current revision.") }
+            // The re-verification runs the tests again, so its pass at the current revision stands for them.
+            let reverified = plan.contains { later in
+                later.kind == .reverify && results.last { $0.stepID == later.id }?.passed == true && isCurrent(managed.revisions[later.id.uuidString])
+            }
+            if reverified { return .supported("The re-verification ran the tests at the current revision.") }
+            return passed && merged ? .supported("Passed in this run; the work is merged.") : .unsupported
+        case .reverify:
+            if atHead { return .supported("Passed at the current revision.") }
+            return passed && merged ? .supported("Passed in this run; the work is merged.") : .unsupported
+        case .final:
             return atHead ? .supported("Passed at the current revision.") : .unsupported
         case .fix:
             return managed.findings.contains { $0.state == .open } || !passed && results.contains(where: { $0.stepID == step.id }) ? .unsupported
@@ -426,12 +482,42 @@ enum CockpitManagedRun {
         guard let feature = plan.feature else { return (0, []) }
         var skipped: [String] = []
         for (index, step) in plan.steps.enumerated() {
-            guard case .supported(let reason) = support(for: step, feature: feature, results: results, managed: managed, delivery: delivery) else {
+            guard case .supported(let reason) = support(for: step, in: plan.steps, feature: feature, results: results, managed: managed, delivery: delivery) else {
                 return (index, skipped)
             }
             skipped.append("\(index + 1). \(step.title): \(reason)")
         }
         return (plan.steps.count, skipped)
+    }
+
+    /// Whether a review that passed in this run still stands when the run comes to its step again (a continued run starts at an
+    /// earlier step): it does while no implementation step has run since. Its findings are then fixed and verified one by one; a
+    /// second full review of the same work reports new findings each time, so the run would never reach delivery.
+    static func reviewStands(_ step: CockpitStep, plan: [CockpitStep], results: [CockpitRun.StepResult]) -> Bool {
+        guard step.kind == .review, let reviewed = results.lastIndex(where: { $0.stepID == step.id && $0.passed && $0.recoveryAttempt == nil }) else { return false }
+        let work = Set(plan.filter { ($0.kind ?? .work) == .work }.map(\.id))
+        return !results[(reviewed + 1)...].contains { work.contains($0.stepID) }
+    }
+
+    /// What the gate of a merge or release says when review findings hold it back, and whether only a new check is missing.
+    static func blockedByFindings(_ blocking: [CockpitReviewFinding], step: CockpitStep, revision: String?, sameSource: Set<String>) -> CockpitHostResult {
+        let short = String((revision ?? "unknown").prefix(9))
+        let stale = blocking.allSatisfy { $0.isStale(at: revision, sameSource: sameSource) }
+        let list = blocking.prefix(40).map { "- \($0.id) \($0.title) (violates \($0.basis == .criterion ? "acceptance criterion" : "project rule"): \($0.reference))" }
+            + (blocking.count > 40 ? ["- and \(blocking.count - 40) more"] : [])
+        var result = CockpitHostResult(passed: false, detail: "", build: "")
+        if stale {
+            result.detail = "\(step.title) waits: the source changed after the review findings were verified, so \(blocking.count) of them have no check at revision \(short):\n"
+                + list.joined(separator: "\n")
+            result.neededInput = "Continue the run: Cockpit runs the tests and Verify the changes again at \(short), without a new review, and then comes back to \(step.title)."
+        } else {
+            result.detail = "\(step.title) is blocked by review findings without a verified fix or an accepted risk for revision \(short):\n" + list.joined(separator: "\n")
+            result.neededInput = "Continue the run so that Fix the review findings and Verify the changes again handle them, or accept the risk of a finding against an acceptance criterion."
+        }
+        // No repair attempt of the delivery step can verify a finding: the run pauses at once instead of spending them.
+        result.failureCause = .controlBlocked
+        result.pauseForOwner = true
+        return result
     }
 
     // MARK: Delivery status
@@ -535,7 +621,9 @@ enum CockpitManagedRun {
         let revision = revision ?? ""
         if kind == .review, let reported = result.findings { managed.addFindings(reported, revision: revision) }
         if kind == .fix || kind == .reverify, let checks = result.findingChecks {
-            managed.apply(checks, revision: revision, verified: kind == .reverify && result.passed)
+            // A check of the re-verification counts for its finding whether or not the whole step passed: a long list of findings
+            // may arrive in several reports, and a later attempt then checks only the rest.
+            managed.apply(checks, revision: revision, verified: kind == .reverify)
         }
         if kind == .reverify, result.passed {
             let unchecked = managed.findings.filter { $0.state != .accepted && $0.verifiedRevision != revision && $0.state != .open }

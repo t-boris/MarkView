@@ -218,8 +218,14 @@ struct CockpitContinuationPlan: Equatable, Sendable {
             var selectedIndex = run.plan.steps.count
             var stopReason = "All steps are supported by current evidence."
 
+            // The person approved the run to start at a later step: the steps before it were supported by evidence then, and this
+            // run holds no result of theirs to judge them by. It never goes back before its approved start.
+            let approvedStart = run.approval?.startingStep ?? 0
             for (index, step) in run.plan.steps.enumerated() {
-                let support = CockpitManagedRun.support(for: step, feature: feature, results: run.allResults, managed: managed, delivery: delivery)
+                let ranHere = run.allResults.contains { $0.stepID == step.id }
+                let support: CockpitStepSupport = index < approvedStart && !ranHere
+                    ? .supported("Before step \(approvedStart + 1), where the run was approved to start.")
+                    : CockpitManagedRun.support(for: step, in: run.plan.steps, feature: feature, results: run.allResults, managed: managed, delivery: delivery)
                 switch support {
                 case .supported(let reason):
                     if selectedIndex == run.plan.steps.count {
@@ -762,7 +768,9 @@ enum CockpitCompletionVerifier {
             let isCIGap = failureCause == .ciFailure
                 || failureCause == .lintFailure
                 || verdict.unresolvedFailures.contains(where: { $0.stepID == ciStep.id })
-                || ciGapTexts.contains(where: { referencesCIOrChecks($0, ciStepTitle: ciStep.title) })
+                // A typed cause is believed: only an untyped failure is read from its words (a report that the criteria are unmet and
+                // that CI and lint pass is not a CI failure).
+                || (failureCause == nil || failureCause == .other) && ciGapTexts.contains(where: { referencesCIOrChecks($0, ciStepTitle: ciStep.title) })
             if isCIGap {
                 let primary = ciRecovery.trimmedAssignment
                 if !normalizedTried.contains(primary) {

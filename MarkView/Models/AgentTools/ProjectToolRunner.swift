@@ -43,11 +43,16 @@ enum ProjectToolRunner {
         return .init(text: "Cockpit progress saved.")
     }
 
-    /// The managed-run parts of a step report; nil when one of them is malformed. Each list is optional and at most 50 entries long.
+    /// The most entries one list of a step report may hold. A review of a large change confirms hundreds of findings over a run, and
+    /// the re-verification reports a check for each of them in one report.
+    static let cockpitReportListLimit = 1_000
+
+    /// The managed-run parts of a step report; nil when one of them is malformed. Each list is optional and at most
+    /// `cockpitReportListLimit` entries long.
     static func cockpitReport(_ args: [String: Any]) -> (findings: [CockpitReportedFinding]?, checks: [CockpitFindingCheck]?, delegates: [CockpitDelegatedWork]?)? {
         func list(_ key: String) -> [[String: Any]]?? {
             guard let raw = args[key] else { return .some(nil) }
-            guard let items = raw as? [[String: Any]], items.count <= 50 else { return nil }
+            guard let items = raw as? [[String: Any]], items.count <= cockpitReportListLimit else { return nil }
             return .some(items)
         }
         guard let rawFindings = list("findings"), let rawChecks = list("findingChecks"), let rawDelegates = list("delegates") else { return nil }
@@ -117,7 +122,7 @@ enum ProjectToolRunner {
     static func run(_ tool: String, _ args: [String: Any], store: FeatureStore) -> BrowserAgentTools.Reply {
         guard let root = store.root else { return .error("This window has no project folder open.") }
         // The files may have changed since the app last looked (an agent, git, the user's editor).
-        if tool != "markview_cockpit_report_progress" && tool != "markview_cockpit_complete_step" { store.reloadSync() }
+        if !["markview_cockpit_report_progress", "markview_cockpit_complete_step", "markview_cockpit_findings"].contains(tool) { store.reloadSync() }
         do {
             switch tool {
             case "markview_cockpit_complete_step":
@@ -131,7 +136,7 @@ enum ProjectToolRunner {
                 }
                 result.failureCause = try cockpitFailureCause(args)
                 guard let report = cockpitReport(args) else {
-                    return .error("findings, findingChecks and delegates must be lists of objects with the fields their schema names.")
+                    return .error("findings, findingChecks and delegates must be lists of at most \(cockpitReportListLimit) objects with the fields their schema names.")
                 }
                 result.findings = report.findings
                 result.findingChecks = report.checks
@@ -140,6 +145,12 @@ enum ProjectToolRunner {
                     return .error("The ticket is invalid, expired, belongs to another project, or the result is too long.")
                 }
                 return .init(text: "The Cockpit step result was recorded.")
+            case "markview_cockpit_findings":
+                guard let raw = args["ticket"] as? String, let ticket = UUID(uuidString: raw) else { return .error("A valid ticket is required.") }
+                guard let text = CockpitAgentRegistry.findings(root: root, token: ticket) else {
+                    return .error("The ticket is invalid, expired, or belongs to another project.")
+                }
+                return .init(text: text)
             case "markview_guide": return .init(text: ProjectAgentTools.guide(args["topic"] as? String, workflow: store.lifecycle.workflow))
             case "markview_project": return .init(text: project(store, root))
             case "markview_get_workflow": return getWorkflow(store)

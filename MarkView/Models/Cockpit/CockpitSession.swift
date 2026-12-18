@@ -539,6 +539,7 @@ final class CockpitSession: ObservableObject {
             },
             liveCuts: { [weak self] in self?.execution?.liveCuts ?? CockpitLiveSwitches() },
             liveNotes: { [weak self] in self?.execution?.liveNotes ?? [] },
+            findings: { [weak self] in (self?.execution?.record?.managed ?? CockpitManagedState()).findingsList() },
             onProgress: { [weak self] progress in
                 guard let self, let stepID else { throw CancellationError() }
                 try await self.publishProgress(progress, stepID: stepID, fingerprint: fingerprint)
@@ -1282,13 +1283,21 @@ extension CockpitSession {
         }
         var head: String?
         let worktreePath = execution?.record?.managed?.worktreePath ?? feature.worktreePath
+        // A review that passed in this run is not made again when a continued run comes back to its step: its findings stand.
+        if kind == .review, let record = execution?.record, CockpitManagedRun.reviewStands(step, plan: plan.steps, results: record.allResults) {
+            let count = record.managed?.findings.count ?? 0
+            return reply(true, "Reviewed earlier in this run, and no implementation step has run since: the review is not repeated. "
+                         + "The run's \(count) finding(s) stand and are fixed and verified by the next steps.")
+        }
+        var sameSource: Set<String> = []
         if kind.isExternalDelivery {
-            let delivery = await CockpitDeliveryProbe.probe(root: root, branch: feature.branch, worktreePath: worktreePath, targetEnvironment: effectiveDeploymentTarget(for: plan))
+            let delivery = await CockpitDeliveryProbe.probe(root: root, feature: feature, managed: execution?.record?.managed, targetEnvironment: effectiveDeploymentTarget(for: plan))
+            sameSource = delivery.sameSourceAsHead
             execution?.recordPreStepDelivery(delivery, forStep: step.id.uuidString)
             await recordObservedDelivery(delivery, on: execution)
             head = delivery.head
             let managed = execution?.record?.managed ?? CockpitManagedState()
-            switch CockpitManagedRun.support(for: step, feature: feature, results: [], managed: managed, delivery: delivery) {
+            switch CockpitManagedRun.support(for: step, in: plan.steps, feature: feature, results: [], managed: managed, delivery: delivery) {
             case .supported(let evidence):
                 await execution?.updateManaged({ state in
                     state.external.append(CockpitExternalCompletion(stepID: step.id, evidence: evidence, at: Date()))
@@ -1307,12 +1316,14 @@ extension CockpitSession {
             var revision = head
             if revision == nil {
                 revision = await CockpitDeliveryProbe.head(root: root, branch: feature.branch, worktreePath: worktreePath)
+                let checkout = await CockpitDeliveryProbe.resolveCheckout(root: root, branch: feature.branch, approvedWorktreePath: worktreePath)
+                sameSource = await CockpitDeliveryProbe.sameSource(as: revision, candidates: managed.evidenceRevisions, feature: feature, checkout: checkout)
             }
-            let blocking = managed.blockingFindings(at: revision)
+            let blocking = managed.blockingFindings(at: revision, sameSource: sameSource)
             if !blocking.isEmpty {
-                await execution?.updateManaged({ _ in }, event: "\(step.title) is blocked by review findings: \(blocking.map(\.id).joined(separator: ", ")).")
-                return reply(false, "\(step.title) is blocked by review findings without a verified fix or an accepted risk for revision \(String((revision ?? "unknown").prefix(9))):\n"
-                             + blocking.map { "- \($0.id) \($0.title) (violates \($0.basis == .criterion ? "acceptance criterion" : "project rule"): \($0.reference))" }.joined(separator: "\n"))
+                let ids = blocking.prefix(40).map(\.id).joined(separator: ", ") + (blocking.count > 40 ? ", and \(blocking.count - 40) more" : "")
+                await execution?.updateManaged({ _ in }, event: "\(step.title) is blocked by review findings: \(ids).")
+                return CockpitHostReply(result: CockpitManagedRun.blockedByFindings(blocking, step: step, revision: revision, sameSource: sameSource), error: "")
             }
         }
         if step.asksFirst == true {
@@ -1350,7 +1361,7 @@ extension CockpitSession {
         }
         switch step.kind ?? .work {
         case .review: lines.append("Report each confirmed violation in findings (title, detail, basis \"criterion\" or \"rule\", reference).")
-        case .fix, .reverify: lines.append("Report findingChecks for the findings you checked: their ids are R1, R2, … as the prior results list them.")
+        case .fix, .reverify: lines.append("First call markview_cockpit_findings with your ticket: it lists every finding of this run with its id (R1, R2, …), its state, what it violates and where it was found. The prior results hold only the reviews' summaries. Report findingChecks for the findings you \(step.kind == .fix ? "fixed" : "checked"), by those ids, all in one report.")
         case .branch, .pullRequest, .checks, .merge, .release: lines.append("If this action turns out to be done already, verify it and report it with evidence instead of repeating it.")
         default: break
         }
@@ -1452,8 +1463,7 @@ extension CockpitSession {
             }
             var latest = (try? await Task.detached { try CockpitRunStore.load(run.id, root: root) }.value) ?? run
             guard let approval = latest.approval, approval.permits(latest.plan) else { self.startBlocker = "The run's approval no longer holds."; return }
-            let worktreePath = latest.managed?.worktreePath ?? feature.worktreePath
-            let delivery = await CockpitDeliveryProbe.probe(root: root, branch: feature.branch, worktreePath: worktreePath, targetEnvironment: latest.plan.controls.deployment)
+            let delivery = await CockpitDeliveryProbe.probe(root: root, feature: feature, managed: latest.managed, targetEnvironment: latest.plan.controls.deployment)
             latest.updateManaged({ CockpitManagedRun.applyObservedDelivery(delivery, to: &$0) }, event: Self.observedDeliverySummary(delivery))
             let continuation = CockpitContinuationPlan.make(run: latest, delivery: delivery)
             let index = continuation.continuationIndex
