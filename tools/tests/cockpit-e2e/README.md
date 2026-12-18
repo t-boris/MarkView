@@ -18,9 +18,10 @@ running app, the network or a real agent CLI.
 | S13 | a step's model reaches the agent command (`--model opus`, none for a step without one); the run records a dated timeline; the plan screen shows agent and model |
 | S14 | takes pictures of both screens (plan, step editor, running run, finished run, each tab) for a look; checks only that the run finished |
 | S15 | instrument panel: a lever switched off mid-step makes the gate refuse the agent's next call (plan untouched), a note is saved, read by the supervisor and in the next step's briefing |
-| S16 | instrument panel with a failed step: banner and lamp, pictures |
+| S16 | instrument panel with a failed step: the run goes on with the next step, the STEP FAILED lamp is on, pictures |
 | S17 | toolbar marks of the singleton tabs: current, open in the background, closed, six states |
 | S18 | the assistant's title names the run: plan screen, run header and run list show it, the goal the person typed is kept in the saved plan; a plan with no title falls back to the goal's first line (S5) |
+| S19 | a step whose agent stays silent for the 20-minute threshold is interrupted by Cockpit, found to have left nothing behind and retried in a new terminal. Takes 23 minutes: run it by name |
 
 Files: `e2e.py` (orchestrator), `scenarios.py` (plans, probe scripts, checks), `fake-claude.py` (`claude` stand-in: planner,
 step agent and supervisor modes), `e2eprobe.m` (probe dylib with AX steps), `make-fixture.sh` (fixture git project).

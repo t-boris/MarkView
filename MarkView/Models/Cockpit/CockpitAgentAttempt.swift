@@ -1,14 +1,42 @@
 import Foundation
 import Combine
 import Darwin
+import MarkViewCore
 
 /// One step gets a fresh existing agent terminal and a one-use reporting ticket.
+/// The signs of life of one step attempt: the agent's calls to MarkView and what its terminal prints. An agent that is working
+/// keeps its terminal busy; one that never took its assignment, or waits for an answer nobody will give, does neither.
+struct CockpitStepPulse: Equatable {
+    let started: Date
+    private(set) var lastCall: Date?
+
+    init(started: Date) { self.started = started }
+
+    mutating func noteCall(at date: Date) { lastCall = date }
+
+    /// How long the attempt has shown no sign of life.
+    func quiet(now: Date, lastOutput: Date?) -> TimeInterval {
+        let latest = [started, lastCall, lastOutput].compactMap { $0 }.max() ?? started
+        return max(0, now.timeIntervalSince(latest))
+    }
+
+    /// The reason an attempt is interrupted with, nil while it shows signs of life. The threshold is the one of the
+    /// "gone quiet" notice (`CockpitRun.silenceThreshold`).
+    func interruption(now: Date, lastOutput: Date?, threshold: TimeInterval = CockpitRun.silenceThreshold) -> String? {
+        let seconds = quiet(now: now, lastOutput: lastOutput)
+        guard seconds >= threshold else { return nil }
+        return "The agent showed no sign of life for \(Int(seconds / 60)) minutes: nothing was printed in its terminal and it made no call to MarkView."
+    }
+}
+
 @MainActor
 final class CockpitAgentAttempt: TerminalCloseObserver {
     private weak var assistants: (any AssistantProviding)?
     private let root: URL
     private var session: TerminalSession?
     private var ticket: UUID?
+    private var pulse: CockpitStepPulse?
+    private let pulseKey = "cockpit-step-pulse-" + UUID().uuidString
     private var continuation: CheckedContinuation<CockpitHostReply, Never>?
     private var progress: CockpitProgress?
     /// The project as it was when the step began, the controls it is held to, and whether it may change source whatever fixing says;
@@ -148,7 +176,11 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
                 CockpitAgentRegistry.restrict(ticket, policy: CockpitStepPolicy(controls: CockpitControls(storedJSON: task.controls), readOnly: enforceReadOnly),
                                               cuts: { [weak self] in self?.liveCuts() ?? CockpitLiveSwitches() }, shell: pty.shell,
                                               onFixCycle: { [weak self] count in self?.onFixCycle(count) },
-                                              onActivity: { [weak self] tool, refusal in self?.onGate(tool, refusal) })
+                                              onActivity: { [weak self] tool, refusal in
+                                                  self?.pulse?.noteCall(at: Date())
+                                                  self?.onGate(tool, refusal)
+                                              })
+                watchPulse()
                 terminalExitObservation = terminal.exitEvents.sink { [weak self] _ in
                     self?.cancel(reason: "The agent terminal exited before reporting a result.")
                 }
@@ -228,12 +260,25 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
         CockpitAgentRegistry.cancel(ticket, reason: reason)
     }
 
+    /// An attempt without a sign of life is interrupted here instead of waiting for a person to close its terminal (BUG-148).
+    /// The run then treats it as any interrupted step: retried when nothing was left behind, paused for the person otherwise.
+    private func watchPulse() {
+        pulse = CockpitStepPulse(started: Date())
+        let key = pulseKey
+        PollingScheduler.app.every(60, key: key, pausesWhenHidden: false) { [weak self] in
+            guard let self, let pulse = self.pulse else { PollingScheduler.app.stop(key: key); return }
+            if let reason = pulse.interruption(now: Date(), lastOutput: self.session?.lastOutputAt) { self.cancel(reason: reason) }
+        }
+    }
+
     private func finish(_ reply: CockpitHostReply) {
         guard let continuation else { return }
         self.continuation = nil
         let refusals = ticket.map(CockpitAgentRegistry.refusals) ?? []
         let hadSideEffects = ticket.map(CockpitAgentRegistry.hadSideEffectToolCalls(for:)) ?? false
         ticket = nil
+        pulse = nil
+        PollingScheduler.app.stop(key: pulseKey)
         watchdogTask?.cancel(); watchdogTask = nil
         watchdog?.stop(); watchdog = nil
         let exited = watchdogExited

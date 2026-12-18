@@ -481,25 +481,51 @@ S16_PLAN = plan(
     step("Doomed", [
         {"progress": {"passNumber": 1, "activity": "About to fail", "latestChange": "none", "bugs": [], "fixes": [], "blockers": ["Nothing works"]}},
         {"complete": {"passed": False, "detail": "The check failed.", "build": ""}}]),
-    step("Never reached", [done("Unreachable.")]))
+    step("After the failure", [done("Went on.")]))
 
 
 def s16_script(ctx):
     return script(opening(ctx, "Fly into trouble.") + [BIG, "wait 1"] + propose_and_approve(ctx)
-                  + ["waitfor 90 has:A step failed", "wait 3", "snap cp-failed", "dump %s/dump-cp-failed.txt" % ctx.out]
+                  + ["waitfor 90 label:Step Failed: on", "wait 3", "snap cp-failed", "dump %s/dump-cp-failed.txt" % ctx.out]
                   + quit_app())
 
 
 def s16_verify(ctx):
     run = only_run(ctx)
     steps = [x["status"] for x in (run or {}).get("steps", [])]
-    ctx.check("the first step failed and the second was never started", steps[:1] == ["failed"] and "passed" not in steps, steps)
+    events = [(e.get("kind"), e.get("text") or "") for e in (run or {}).get("events") or []]
+    # A failed step that is no prerequisite does not stop the run (since 7.8.0): it is recorded and the next step starts.
+    ctx.check("the first step failed and the run went on with the second", steps[:1] == ["failed"]
+              and any(kind == "stepFailed" and "The run goes on with step 2" in text for kind, text in events), (steps, [e for e in events if e[0] == "stepFailed"][:1]))
     ctx.check("picture cp-failed", os.path.exists(os.path.join(ctx.out, "cp-failed.png")), "")
     dump = ctx.dump("dump-cp-failed.txt")
     lamp = [l for l in dump.splitlines() if "label=Step Failed" in l]
-    ctx.check("the banner is shown and the STEP FAILED lamp reads 'on'", "A step failed" in dump and bool(lamp) and "Step Failed: on" in lamp[0], lamp[:2])
-    ctx.check("the PAUSED lamp is on too (a failed step pauses the run) and LIMIT is off",
-              any("Paused: on" in l for l in dump.splitlines()) and any("Limit: off" in l for l in dump.splitlines()), [l for l in dump.splitlines() if "label=Paused" in l or "label=Limit" in l])
+    ctx.check("the STEP FAILED lamp reads 'on'", bool(lamp) and "Step Failed: on" in lamp[0], lamp[:2])
+    ctx.check("the LIMIT lamp is off", any("Limit: off" in l for l in dump.splitlines()), [l for l in dump.splitlines() if "label=Limit" in l])
+
+
+# S19 -----------------------------------------------------------------------------------------------------------------------------
+# Long by nature (the silence threshold is 20 minutes): run it by name, not with the quick scenarios.
+
+S19_REASON = "The agent showed no sign of life for 20 minutes"
+S19_PLAN = plan(step("Silent", [{"sleep": 1700}, done("Woke up.")]))
+
+
+def s19_script(ctx):
+    return script(opening(ctx, "Work the scripted step.") + [BIG, "wait 1"] + propose_and_approve(ctx)
+                  + ["wait 1290", "dump %s/dump-silent.txt" % ctx.out] + quit_app())
+
+
+def s19_verify(ctx):
+    run = only_run(ctx)   # the scenario ends while the retried attempt is still running
+    events = [(e.get("kind"), e.get("text") or "") for e in (run or {}).get("events") or []]
+    paused = [text for kind, text in events if kind == "paused" and text.startswith(S19_REASON)]
+    ctx.check("the silent attempt was interrupted by Cockpit with the reason", len(paused) == 1, [e for e in events if e[0] == "paused"])
+    ctx.check("the interruption left nothing behind and the step was retried",
+              any(kind == "recovered" and "retrying step 1" in text for kind, text in events), [e for e in events if e[0] == "recovered"])
+    ctx.check("the step was started twice", len([1 for kind, _ in events if kind == "stepStarted"]) == 2, [k for k, _ in events])
+    starts = [e for e in ctx.agent_log() if e.get("event") == "step start"]
+    ctx.check("the agent was given the step again in a new terminal", len(starts) == 2, len(starts))
 
 
 # S18 -----------------------------------------------------------------------------------------------------------------------------
@@ -587,6 +613,7 @@ ALL.update({
     "S13": supervisor_scenario("S13", "a step's model and the run's timeline", [S13_PLAN], verify=s13_verify),
     "S14": {"name": "S14", "title": "pictures of both screens", "seconds": 220, "plans": [S14_PLAN], "script": s14_script, "verify": s14_verify, "during": None},
     "S15": {"name": "S15", "title": "levers and notes on the instrument panel", "seconds": 300, "plans": [S15_PLAN], "script": s15_script, "verify": s15_verify, "during": None},
+    "S19": {"name": "S19", "title": "a silent step is interrupted and retried", "seconds": 1400, "plans": [S19_PLAN], "script": s19_script, "verify": s19_verify, "during": None},
     "S18": {"name": "S18", "title": "the assistant's title names the run", "seconds": 200, "plans": [S18_PLAN], "script": s18_script, "verify": s18_verify, "during": None},
     "S17": {"name": "S17", "title": "toolbar marks of the singleton tabs", "seconds": 120, "plans": [], "script": s17_script, "verify": s17_verify, "during": None},
     "S16": {"name": "S16", "title": "a failed step on the instrument panel", "seconds": 200, "plans": [S16_PLAN], "script": s16_script, "verify": s16_verify, "during": None},
