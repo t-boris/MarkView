@@ -2,7 +2,7 @@
 type: feature
 id: code-organism-atlas
 title: Code Organism Atlas
-status: in-progress
+status: done
 owner: Boris Tsekinovsky
 created: 2026-12-12
 provenance: Created by an AI agent through MarkView from Boris Tsekinovsky, product design discussion, 2026-12-12
