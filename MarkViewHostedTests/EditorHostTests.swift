@@ -205,6 +205,33 @@ final class EditorHostTests: XCTestCase {
         withExtendedLifetime((outputObservation, exitObservation)) {}
     }
 
+    /// A closed terminal keeps its PTY master open while a dispatch source still watches it and closes it afterwards.
+    /// Closing it in the same call as the cancellation is an error in libdispatch that ended the app (BUG-147).
+    @MainActor
+    func testAClosedTerminalClosesItsPTYOnlyAfterItsSourcesLetGo() async throws {
+        func masters() -> Set<Int32> { Set((0..<getdtablesize()).filter { ptsname($0) != nil }) }
+        let before = masters()
+        // A raw terminal whose program never reads: the input stays queued, so the write source of every terminal is
+        // waiting for its PTY (a terminal in line mode would drop the excess instead).
+        let terminals = (0..<6).map { _ in
+            TerminalSession(directory: FileManager.default.temporaryDirectory, operationCommand: "stty raw -echo; sleep 30")
+        }
+        terminals.forEach { $0.start() }
+        let opened = masters().subtracting(before)
+        XCTAssertEqual(opened.count, terminals.count, "one PTY master per terminal")
+        try await Task.sleep(nanoseconds: 700_000_000)   // let stty switch the line discipline
+        terminals.forEach { $0.write(String(repeating: "x", count: 200_000)) }
+        terminals.forEach { $0.terminate() }
+        // The write sources cancel on the main queue, which has not run since: no master may be closed yet.
+        XCTAssertEqual(masters().intersection(opened), opened, "no master is closed while a source still watches it")
+        let deadline = Date().addingTimeInterval(10)
+        while !masters().isDisjoint(with: opened), Date() < deadline {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertTrue(masters().isDisjoint(with: opened), "every master is closed once its sources have let go")
+        XCTAssertTrue(terminals.allSatisfy { !$0.isRunning })
+    }
+
     @MainActor
     func testTerminalCloseObserverIsCalledOnceAndCanBeCleared() {
         let terminal = TerminalSession(directory: FileManager.default.temporaryDirectory)

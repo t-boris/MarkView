@@ -34,16 +34,20 @@ public final class PTYWriter {
     }
 
     /// Stop writing (the PTY is being closed); unsent input is dropped.
-    public func cancel() {
+    ///
+    /// `whenReleased` runs once the writer no longer watches the descriptor: at once when it never waited for the PTY,
+    /// otherwise on the queue after the write source has finished cancelling. The descriptor may be closed only then:
+    /// closing one that a dispatch source still watches is an error in libdispatch that can end the process.
+    public func cancel(whenReleased: @escaping () -> Void) {
         closed = true
         pending.removeAll()
-        if let source {
-            // A suspended source must be resumed before it can be cancelled.
-            if !sourceActive { source.resume() }
-            source.cancel()
-        }
-        source = nil
+        guard let source else { whenReleased(); return }
+        self.source = nil
+        source.setCancelHandler(handler: whenReleased)
+        // A suspended source must be resumed before it can be cancelled.
+        if !sourceActive { source.resume() }
         sourceActive = false
+        source.cancel()
     }
 
     private func flush() {
@@ -80,6 +84,6 @@ public final class PTYWriter {
     }
 
     deinit {
-        cancel()
+        cancel(whenReleased: {})
     }
 }

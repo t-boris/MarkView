@@ -93,10 +93,15 @@ final class PTYWriterTests: XCTestCase {
             let writer = PTYWriter(fd: child.fd)
             writer.write(Data(paste.utf8))
             let before = writer.pendingCount
-            writer.cancel()
+            // The writer is waiting for the PTY, so a write source watches the descriptor: the release is reported
+            // only after that source has finished cancelling, never inside the call (BUG-147).
+            var released = false
+            writer.cancel { released = true }
+            check(!released, "a descriptor still watched by the write source is not reported as released")
             writer.write(Data("after".utf8))
             check(before > 0 && writer.pendingCount == 0, "cancel drops waiting input and ignores later writes")
             RunLoop.main.run(until: Date().addingTimeInterval(1.5))
+            check(released, "the release is reported once the write source has let go")
             let got = received(file, expected: paste.utf8.count, timeout: 0.5)
             check(got.count < paste.utf8.count, "nothing is written after cancel (\(got.count) bytes reached the reader)")
             kill(child.pid, SIGKILL); waitpid(child.pid, nil, 0); close(child.fd)
@@ -111,8 +116,20 @@ final class PTYWriterTests: XCTestCase {
             kill(child.pid, SIGKILL); waitpid(child.pid, nil, 0)
             run(until: { writer.pendingCount == 0 }, timeout: 3, fd: child.fd)
             check(writer.pendingCount == 0, "input for an exited program is dropped")
-            writer.cancel()
+            writer.cancel(whenReleased: {})
             close(child.fd)
+        }
+
+        // 5. A writer that never waited watches nothing: the descriptor is free at once.
+        do {
+            var ends: [Int32] = [0, 0]
+            check(pipe(&ends) == 0, "pipe")
+            let writer = PTYWriter(fd: ends[1])
+            writer.write(Data("x".utf8))
+            var released = false
+            writer.cancel { released = true }
+            check(released, "nothing watched: released inside the call")
+            close(ends[0]); close(ends[1])
         }
 
     }

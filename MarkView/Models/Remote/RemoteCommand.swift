@@ -113,8 +113,7 @@ private final class RemoteCommandInput: @unchecked Sendable {
     /// EOF follows queued bytes; the deadline bounds a child that never reads.
     private func finish(deadline: Date) {
         if writer.pendingCount == 0 || Date() >= deadline {
-            writer.cancel()
-            child.closeInput()
+            writer.cancel { [child] in child.closeInput() }
         } else {
             // task: the queue-owned drain loop ends when the deadline expires or pending input is sent.
             queue.asyncAfter(deadline: .now() + 0.02) { [self] in finish(deadline: deadline) }
@@ -122,9 +121,6 @@ private final class RemoteCommandInput: @unchecked Sendable {
     }
 
     func cancel() {
-        queue.async { [self] in
-            writer.cancel()
-            child.closeInput()
-        }
+        queue.async { [self] in writer.cancel { [child] in child.closeInput() } }
     }
 }
