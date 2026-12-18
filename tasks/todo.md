@@ -1,3 +1,50 @@
+# BUG-147 · a closed terminal closes its PTY after its sources let go (2026-12-18, 7.58.2, PR #535)
+
+Found while looking for the cause of the app restart at 11:59 that interrupted the Product Promotion Desk run (BUG-146):
+crash report `MarkView-2026-12-18-115942.ips`, MarkView 7.58.0, `EXC_BAD_ACCESS` in libdispatch
+(`_dispatch_source_merge_evt` -> `_dispatch_bug_kevent_vanished`), ten seconds after Cockpit closed the terminal of the
+finished "Build and release" step.
+
+- [x] T1 Cause: `TerminalSession.terminate` and `processExited` cancelled the read and write source of the PTY master and
+      closed the master in the same call. A standalone program with that sequence gets libdispatch's report "monitored
+      resource vanished before the source cancel handler was invoked"; with the close after the cancel handlers, never.
+- [x] T2 `PTYWriter.cancel(whenReleased:)`; `TerminalSession.releasePTY()` (one place, both call sites); `RemoteCommandInput`
+      closes the input after its writer let go. Raw closes of a descriptor a live source watches: 3 before, 0 after.
+- [x] T3 Tests: hosted `testAClosedTerminalClosesItsPTYOnlyAfterItsSourcesLetGo` (fails on the previous code, passes now);
+      `PTYWriterTests` cases 3 and 5.
+- [x] T4 Delivery: PR #535 merged (3fd6d94b); release v7.58.2.
+
+## Review
+
+- Package tests 273 passed; terminal, Cockpit and feature-flow hosted tests 75 passed; `remote-relay-tests` passed;
+  architecture lint passed; SwiftLint 49 = baseline; Debug build succeeded.
+- `RemoteRelaySettingsHostTests/testRelayCredentials` and `SavedRemoteConnectionsHostTests/testSavedConnections` fail when
+  run outside their isolated suite ("isolation failed"): their own guard, not this change.
+- Cockpit end-to-end harness on the 7.58.2 Debug build, invisible copy of the app: S5 (a whole run: plan, approval, two
+  steps on real PTY terminals, the tool gate, final verification) PASS. S12: its ticket checks pass, the run does not
+  finish, because the scenario reports no criterion evidence and final verification has required it since 2026-12-07
+  (commit 4207cb96d); `scenarios.py` was last changed 2026-11-14. S7 to S12 share that `done()` helper. Not fixed here.
+
+Not done:
+- The crash itself was not reproduced (100 runs of the standalone program gave the libdispatch report, never the SIGSEGV):
+  the fix removes the client error the crash report names; that it was the terminal's source is inferred from the timing
+  and from this being the only such site in the app.
+- No real remote command over SSH; no long session in the installed app.
+
+## BUG-146 follow-up: the real runs replayed against the 7.58.1 rules (2026-12-18)
+
+A temporary hosted test (not committed) loaded copies of the three run records of Product Promotion Desk and asked the
+shipped code, with that project's git history and GitHub's answer for pull request #48:
+
+- Release gate of run B463CA87 at fc318a5 (where it was blocked at 11:16): 180 findings; the 7.58.0 rule blocks 180, the
+  7.58.1 rule blocks 0 (c69af73, where all were verified, differs from fc318a5 only in records). At f5a9fe9 (source differs)
+  both rules block 180: the new rule is not looser for source changes.
+- Continuation with the delivery as it stood at 12:00 (PR #48 merged as 8f777a5, release v1.7.0): run DE46A565, which 7.58.0
+  continued from step 1 of 17, continues at step 16; B463CA87 at step 16; 82CD37DE at step 17.
+
+The interruption at 07:50 was not a crash: a step terminal ends through `terminalWillClose` only when its tab or window is
+closed in the app; the step had reported nothing and changed no file for 2 h 24 min before that. Who closed it is not recorded.
+
 # BUG-146 · a managed Cockpit run reaches its release (2026-12-18, 7.58.1, PR #533)
 
 Boris: "Почини все баги и проблемы из-за которых так долго и неуспешно бежал Copilot" (2026-12-18), after the analysis of the

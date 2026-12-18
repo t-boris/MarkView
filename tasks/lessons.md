@@ -694,3 +694,12 @@ failure appeared on `main` (PR #533, fixed by PR #534). When a change adds, remo
 tests for the tool names and for the count, and run `testProjectAgentToolsAndSockets` and `CockpitPolicyHostTests` locally.
 Merging without waiting for CI is allowed only with the tests of every list the change touches run first.
 
+## An app restart during a run: read the crash report before blaming the run (2026-12-18)
+
+I reported the 11:59 restart of MarkView as "cause not investigated" and treated the interrupted Cockpit run as a planning
+defect only. `~/Library/Logs/DiagnosticReports/MarkView-*.ips` held a crash at that minute (BUG-147). For any "the app
+restarted" or "the run was interrupted", list the diagnostic reports for that time first; the faulting thread names the
+subsystem. A descriptor watched by a dispatch source is closed in the source's cancel handler (or after it), never right
+after `cancel()`. libdispatch reports that error only once per process and only with `LIBDISPATCH_LOG=stderr`, so a
+reproduction that greps standard error without it proves nothing.
+
