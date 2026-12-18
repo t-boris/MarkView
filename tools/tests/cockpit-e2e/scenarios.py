@@ -26,8 +26,25 @@ def step(title, actions, condition="The step reports passed with its evidence.")
             "isPrerequisite": False, "qaScenarioID": ""}
 
 
+def with_criteria_evidence(last, criteria):
+    """The plan's last step is its final verification, which passes only with evidence for every success criterion: the scripted
+    agent reports it before it completes, unless the scenario already scripts its own."""
+    head, scripted = last["assignment"].split("E2E: ", 1)
+    actions = json.loads(scripted)
+    if any("criteriaResults" in action.get("progress", {}) for action in actions):
+        return last
+    completes = [index for index, action in enumerate(actions) if "complete" in action]
+    if not completes:
+        return last
+    evidence = {"progress": {"passNumber": 1, "activity": "Verified", "latestChange": "none", "bugs": [], "fixes": [], "blockers": [],
+                             "criteriaResults": [{"criterion": c, "met": True, "evidence": "scripted run"} for c in criteria]}}
+    actions.insert(completes[0], evidence)
+    return dict(last, assignment=head + "E2E: " + json.dumps(actions))
+
+
 def plan(*steps, criteria=("Every step reported passed.",), title=None):
     """A plan as the fake planner answers it. `title` is the assistant's name for the flow; left out, the answer has none."""
+    steps = list(steps[:-1]) + [with_criteria_evidence(steps[-1], criteria)]
     answer = {"scenarios": [], "steps": list(steps), "successCriteria": list(criteria), "unavailableOutcomes": [], "alternatives": []}
     if title is not None:
         answer["title"] = title
