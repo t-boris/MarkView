@@ -1471,6 +1471,9 @@ const systems = O.systemIndex(shop);
         sourceLocation: { ...ship, line: 40, endLine: 43 } };
     before.functions.push(sibling);
     sibling.directCalls = [{ expression: 'submit()', functionId: submit.id, source: { ...ship, line: 41 } }];
+    before.modules.find(m => m.id === submit.moduleId).entryPoints = [
+        { id: 'ep:submit', name: submit.name, kind: 'handler', filePath: ship.filePath, line: 10, functionId: submit.id },
+        { id: 'ep:script', name: '__main__', kind: 'programEntry', filePath: 'services/orders/format.go', line: 1 }];
     const moved = structuredClone(before);
     const [, orders, risk] = moved.anatomy.organGroups;
     orders.projectDefined = risk.projectDefined = true;
@@ -1488,6 +1491,13 @@ const systems = O.systemIndex(shop);
         to.ports.some(p => p.direction === 'inbound' && p.title.includes('Audit')) &&
         to.ports.some(p => p.title.includes('orders.created') && p.direction === 'outbound'),
         'Two cells from the same file have separate homes and ports');
+    const entryIds = detail => detail.entries.map(ep => ep.id).join();
+    const entryPorts = detail => detail.ports.filter(p => p.target.kind === 'entryPoint').map(p => p.target.id).join();
+    const home = anatomyOf(before, before.anatomy.organGroups[1]);
+    check(entryIds(to) === 'ep:submit' && entryPorts(to) === 'ep:submit' &&
+        entryIds(from) === 'ep:script' && entryPorts(from) === 'ep:script' &&
+        entryIds(home) === 'ep:submit,ep:script' && entryIds(anatomyOf(before, before.anatomy.organGroups[2])) === '',
+        'An entry point follows its pinned cell, a module-precision one stays, and the earlier snapshot keeps both in orders');
     const groupMetrics = [orders, risk].map(g => metricMap(moved, g));
     check(!groupMetrics[0].Functions.rows.some(r => r.id === submit.id) &&
         groupMetrics[1].Functions.rows.some(r => r.id === submit.id) &&
@@ -1664,6 +1674,35 @@ const bound = O.observedAccesses(relation, runRows, 's');
 check(bound.length === 3 && O.versionLinks(bound).filter(link => link.writer).length === 1 &&
     O.versionLinks(bound)[0].reason.includes('span0 → span1') && O.observedAccesses(relation, runRows, 'other').length === 0,
     'Observed provenance comes only from the active snapshot and names both operation occurrences');
+// A redacted namespace, key or version is not an identity (profile 4.6).
+const mask = '[REDACTED]';
+const captured = version => O.observedAccesses(relation,
+    { snapshotId:'s', spans:relation.accesses.map((op, i) => capture(op, 'span' + i, version)) }, 's');
+const hiddenRun = captured(mask), hiddenLinks = O.versionLinks(hiddenRun);
+check(hiddenRun.map(op => op.role + ' ' + op.id).join() === 'Write span0,Read span1,Read span2' &&
+    hiddenRun.every(op => op.version === mask) && hiddenLinks.length === 2 && !hiddenLinks.some(link => link.writer) &&
+    hiddenLinks[0].read.id === 'span1' && hiddenLinks[0].reason === 'Version unknown · version redacted',
+    'A redacted version on the write and the read of row 42 leaves two separate accesses and no continuation');
+const knownLinks = O.versionLinks(captured('v2'));
+check(knownLinks[0].writer?.id === 'span0' && knownLinks[0].read.id === 'span1' &&
+    knownLinks[0].reason.includes('shop · sales.orders · order_id=42 · committed version v2') &&
+    !knownLinks[1].writer && knownLinks[1].read.key === 'order_id=17' && knownLinks[1].reason === 'No write for this row',
+    'One committed write of v2 in a known namespace continues to the read of row 42 and not to the read of row 17');
+check(!correlate({ version:mask }, [{ ...amended, version:mask }]).writer &&
+    correlate({}, [{ ...amended, version:mask }]).reason === 'No matching committed version',
+    'A redacted writer version matches no read');
+for (const field of ['namespace', 'key']) {
+    const both = correlate({ [field]:mask }, [{ ...amended, [field]:mask }]);
+    const writerOnly = correlate({}, [{ ...amended, [field]:mask }]);
+    check(!both.writer && both.candidates === 0 && both.reason === 'Read or resource unconfirmed · ' + field + ' redacted' &&
+        !writerOnly.writer && writerOnly.candidates === 0 && writerOnly.reason === 'No write for this row',
+        'A redacted ' + field + ' never groups a writer with a reader');
+}
+const hiddenKeyRun = { snapshotId:'s', spans:relation.accesses.slice(0, 2).map((op, i) => capture(op, 'span' + i, 'v2')) };
+for (const span of hiddenKeyRun.spans) span.attributes['markview.state.key'] = mask;
+const hiddenKeyLink = O.versionLinks(O.observedAccesses(relation, hiddenKeyRun, 's'))[0];
+check(!hiddenKeyLink.writer && hiddenKeyLink.candidates === 0 && hiddenKeyLink.reason.endsWith('key redacted'),
+    'A recorded write and read with a redacted key stay unlinked and say why');
 runRows.spans[1].attributes['markview.state.key'] = 'order_id=17';
 runRows.spans[2].codeLineNumber = 4242;
 check(!O.versionLinks(O.observedAccesses(relation, runRows, 's')).some(link => link.writer),
@@ -2049,6 +2088,78 @@ check(deliveries.run({ ...ordered.fixture, input: '{"order":{"ID":"42","Cents":"
         'Invalid assumptions still invalidate the whole simulation');
 }
 
+{
+    // Promise.all([quote(), reserve()]): each started task keeps its own lane,
+    // frames and outcome. Only the combined wait decides the caller's continuation.
+    const quoteFn = { ...workerFn, id: 'fn:quote', name: 'quote' };
+    const reserveFn = { id: 'fn:reserve', fileId: scenarioFile.id, name: 'reserve', sourceLocation: { ...spot(21), endLine: 25 } };
+    const held = { kind: 'Memory', name: 'held', declarations: [spot(20)], accesses: [
+        { role: 'Write', source: spot(23), operation: 'held[7]++', key: '7', functionId: reserveFn.id }] };
+    const model = { ...scenarioModel, modules: [scenarioModule], functions: [scenarioFn, quoteFn, reserveFn], anatomy: { sites: {
+        ports: [11, 22].map(line => ({ source: spot(line), mechanism: 'HTTP', direction: 'outbound',
+            operation: 'GET', destination: 'https://example.invalid' })),
+        behavior: { resources: [held], paths: { [scenarioFn.id]: [quoteFn, reserveFn].map(fn =>
+            ({ kind: 'Task', label: fn.name, source: spot(2), target: fn.id })) } },
+        scenario: { arguments: { [scenarioFn.id]: [], [quoteFn.id]: [], [reserveFn.id]: [] }, bodies: {
+            [scenarioFn.id]: [tokenAt(2, 'await Promise.all([quote(), reserve()])'), tokenAt(3, '9', 'Return')],
+            [quoteFn.id]: [tokenAt(11, 'await fetch()', 'Operation', 'response'), tokenAt(12, 'opaque()', 'Operation', 'price'),
+                tokenAt(13, 'price', 'Return')],
+            [reserveFn.id]: [tokenAt(22, 'await fetch()', 'Operation', 'response'), tokenAt(23, 'held[7]++'),
+                tokenAt(24, 'true', 'Return')]
+        } } } } };
+    const idx = O.indexModel(model);
+    const plan = O.simulationPlan(model, idx, O.systemIndex(model, idx), { label: 'Check', fnId: scenarioFn.id });
+    const choose = (path, line, mode, raw = 'null') =>
+        configure(path, path.controls.findIndex(c => c.source.line === line), mode, raw);
+    const lanes = path => {
+        const [quote, reserve] = path.rows.filter(r => r.kind === 'Call').map(r => r.lane);
+        const within = lane => path.rows.filter(r => r.lane === lane);
+        return { quote: within(quote), reserve: within(reserve), main: within('main'),
+            wait: path.rows.find(r => r.kind === 'Wait'), join: path.rows.find(r => r.kind === 'Join') };
+    };
+    const continued = path => path.rows.some(r => r.lane === 'main' && r.kind === 'Return');
+    const reserved = side => side.reserve.some(r => r.kind === 'Write' && r.frame.held['7'] === 1) &&
+        side.reserve.at(-1).kind === 'Resume' && side.reserve.at(-2).after[0].representation === 'true';
+
+    const pending = plan.run(plan.defaults);
+    const open = lanes(pending);
+    check(open.quote.at(-1).kind === 'Gap' && open.quote[0].lane !== open.reserve[0].lane && reserved(open),
+        'An unknown result of quote keeps the reserve lane walked to its return');
+    check(open.wait.outcome.startsWith('Outcome undetermined · quote') && !open.join && !continued(pending) &&
+        open.main.at(-1).kind === 'Gap' && open.main.at(-1).parents.join() === [open.wait.id, open.quote.at(-1).id].join(),
+        'The wait stays undetermined after an unknown task result and the caller does not continue');
+
+    const failing = plan.run(choose(pending, 11, 'Timeout'));
+    const broken = lanes(failing);
+    check(broken.quote.at(-1).kind === 'Error' && reserved(broken) && broken.wait.outcome.startsWith('Rejected · quote'),
+        'A rejected quote leaves the reserve lane available and shows the wait as rejected');
+    check(!broken.join && !continued(failing) && broken.main.at(-1).kind === 'Error' &&
+        broken.main.at(-1).parents.join() === [broken.wait.id, broken.quote.at(-1).id].join() &&
+        failing.controls.some(c => c.source.line === 22),
+        'The caller follows the rejection of the wait and the sibling keeps its own choices');
+
+    const sibling = lanes(plan.run(choose(pending, 22, 'Timeout')));
+    check(sibling.quote.at(-1).kind === 'Gap' && sibling.reserve.at(-1).kind === 'Error' &&
+        sibling.wait.outcome.startsWith('Rejected · reserve') && sibling.main.at(-1).parents.includes(sibling.reserve.at(-1).id) &&
+        !sibling.main.at(-1).parents.includes(sibling.quote.at(-1).id),
+        'A confirmed rejection settles the wait while another task result is unknown');
+
+    const fulfilled = plan.run(choose(pending, 12, 'Modeled result', '10'));
+    const whole = lanes(fulfilled);
+    check(whole.join.parents.join() === [whole.wait.id, whole.quote.at(-1).id, whole.reserve.at(-1).id].join() &&
+        whole.quote.at(-1).label === 'Return from quote' && whole.reserve.at(-1).label === 'Return from reserve' &&
+        whole.wait.outcome === 'All tasks fulfilled' && fulfilled.rows.at(-1).after[0].representation === '9',
+        'A successful join references both completed tasks before the caller continues');
+
+    for (const path of [pending, failing, fulfilled]) assert.deepStrictEqual(plan.run(path.fixture).rows, path.rows);
+    const seeded = lanes(plan.run({ ...failing.fixture, memory: '{"held":{"7":5}}' }));
+    const write = seeded.reserve.find(r => r.kind === 'Write');
+    check(seeded.quote.every(r => r.frame.held['7'] === 5) && write.frame.held['7'] === 6 &&
+        seeded.reserve[seeded.reserve.indexOf(write) - 1].frame.held['7'] === 5 && seeded.main.at(-1).frame.held['7'] === 6 &&
+        broken.quote.every(r => !r.frame.held) && failing.rows[0].frame.held === undefined,
+        'Each lane occurrence keeps the frame to restore when stepping back across a rejected sibling');
+}
+
 const separateBrokers = structuredClone(shop);
 const brokerSites = separateBrokers.anatomy.sites.ports.filter(p => p.direction === 'provider');
 brokerSites[0].destination = 'east.local:4222';
@@ -2088,5 +2199,57 @@ check(ipcRequest.boundary.requestKind && ipcRequest.boundary.format === 'order' 
     ipcRequest.boundary.replies[1].boundary.format === 'IPC result · format unknown' &&
     ipcRequest.boundary.replies.every(e => e.boundary.direction === 'outbound' && e.boundary.request === ipcRequest) &&
     !ipcEvent.exchanges[0].boundary.replies.length, 'The IPC exchange exposes separate request and return operations');
+
+// Message events inside paired steps (REQ-021, profile §5.4). The comparison has the shape the engine sends;
+// each target is opened the way the inspector opens it: by its id in the recorded scenario of its own run.
+{
+    const run = (name, events) => ({ recordingId: name, name, snapshotId: scenarioModel.snapshotId, spans: [{
+        spanKey: 't:1', traceId: 't', spanId: '1', name: 'submit', serviceName: 'orders', startOffsetMs: 0, endOffsetMs: 100,
+        statusCode: 'ok', events: events.map(([destination, offsetMs], i) => ({ name: 'markview.message.send',
+            kind: 'messageSend', destination, offsetMs, occurrenceId: name + '-' + i, attributes: {} })) }] });
+    const pair = { id: 'submit#1', stepKey: 'submit', attemptNumber: 1, spanKeyA: 't:1', spanKeyB: 't:1' };
+    const open = (cmp, target) => O.recordedScenario(scenarioModel, cmp['recording' + target.side], target.side).byId.get(target.id);
+    const unpairedEvent = (side, eventId, destination, offsetMs, reason) =>
+        ({ run: side, eventId, kind: 'messageSend', destination, offsetMs, reason });
+
+    const timing = { recordingA: run('a', [['orders.created', 45]]), recordingB: run('b', [['orders.created', 60]]),
+        pairs: [{ ...pair, unpairedEvents: [],
+            crossings: [{ eventIdA: 'a-0', eventIdB: 'b-0', offsetMsA: 45, offsetMsB: 60, fields: [] }] }],
+        divergences: [{ id: 'div:timingMismatch:submit#1:a-0', kind: 'timingMismatch', offsetMs: 45, run: 'both',
+            spanKeyA: 't:1', spanKeyB: 't:1', eventIdA: 'a-0', eventIdB: 'b-0' }] };
+    const sides = O.divergenceOccurrences(timing.divergences[0]);
+    check(sides.map(t => t.side + t.id + t.event).join() === 'Aa-0true,Bb-0true' &&
+        sides.map(t => open(timing, t)).map(row => row.kind + row.side + row.offsetMs).join() === 'SendA45,SendB60',
+        'A timing divergence of a paired send opens the send in each run at its own time');
+    check(O.divergenceOccurrences({ spanKeyB: 't:1' }).map(t => t.side + t.id + t.event).join() === 'Bt:1false' &&
+        !O.unpairedMessageEvents(timing, 'A').length && !O.unpairedMessageEvents(timing, 'B').length,
+        'A span divergence still opens its span and a fully paired step lists no unpaired event');
+
+    const added = { recordingA: timing.recordingA, recordingB: run('b', [['orders.created', 45], ['audit.log', 70]]),
+        pairs: [{ ...pair, crossings: [], unpairedEvents: [unpairedEvent('B', 'b-1', 'audit.log', 70, 'noCounterpart')] }] };
+    const extra = O.unpairedMessageEvents(added, 'B');
+    const extraRow = open(added, extra[0]);
+    check(extra.length === 1 && !O.unpairedMessageEvents(added, 'A').length && extra[0].offsetMs === 70 &&
+        extra[0].label.includes('Send · audit.log') && extra[0].reason.includes('other run') &&
+        extraRow.side === 'B' && extraRow.offsetMs === 70 && extraRow.event.destination === 'audit.log' &&
+        !open(added, { ...extra[0], side: 'A' }),
+        'A send only run B recorded is listed with its own time and opens that event in run B');
+    const onlyB = O.divergenceOccurrences({ spanKeyA: 't:1', spanKeyB: 't:1', eventIdB: 'b-1' });
+    check(onlyB.map(t => t.side + t.id + t.event).join() === 'At:1false,Bb-1true' && open(added, onlyB[1]).offsetMs === 70 &&
+        open(added, onlyB[0]).id === 't:1',
+        'Its divergence opens the event in run B and the paired span in run A');
+
+    const repeated = { recordingA: timing.recordingA, recordingB: run('b', [['orders.created', 45], ['orders.created', 46]]),
+        pairs: [{ ...pair, crossings: [], unpairedEvents: [unpairedEvent('A', 'a-0', 'orders.created', 45, 'ambiguousKey'),
+            unpairedEvent('B', 'b-0', 'orders.created', 45, 'ambiguousKey'),
+            unpairedEvent('B', 'b-1', 'orders.created', 46, 'ambiguousKey'),
+            unpairedEvent('B', 'b-2', null, 47, 'missingFields')] }] };
+    const each = [...O.unpairedMessageEvents(repeated, 'A'), ...O.unpairedMessageEvents(repeated, 'B')];
+    check(each.map(t => t.side + t.id + '@' + t.offsetMs).join() === 'Aa-0@45,Bb-0@45,Bb-1@46,Bb-2@47' &&
+        each.slice(0, 3).every(t => t.reason === 'Repeated direction and destination' && open(repeated, t).id === t.id &&
+            open(repeated, t).offsetMs === t.offsetMs) &&
+        each[3].reason === 'Unknown destination' && each[3].label.includes('Unknown destination'),
+        'Repeated sends with an ambiguous counterpart stay separate, each opening its own event');
+}
 
 console.log(checks + ' code-organism web checks passed (100k LOC LOD: ' + lodMs.toFixed(2) + ' ms)');

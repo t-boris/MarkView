@@ -142,7 +142,9 @@ public enum OrganismOrganGrouping {
                 moduleIds: organ.modules.map(\.id).sorted(),
                 loc: organ.modules.reduce(0) { $0 + $1.loc }
             )
-            group.evidence = evidence(modules: organ.modules, files: organ.modules.flatMap { filesByModule[$0.id] ?? [] })
+            group.evidence = evidence(
+                entryPoints: organ.modules.flatMap(\.entryPoints), files: organ.modules.flatMap { filesByModule[$0.id] ?? [] }
+            )
             groups.append(group)
         }
         return groups.sorted { $0.id < $1.id }
@@ -156,8 +158,25 @@ public enum OrganismOrganGrouping {
         manifestNames.contains(file.name)
     }
 
-    static func evidence(modules: [OrganismModule], files: [OrganismFile]) -> OrganismBoundaryEvidence {
-        let entries = modules.flatMap(\.entryPoints).sorted { $0.id < $1.id }
+    /// The entry points each organ owns, by organ id. An entry point follows its function when that function is
+    /// pinned to an organ. One without a function identity is known at module precision and stays with its module.
+    static func entryPoints(of groups: [OrganismOrganGroup], modules: [OrganismModule]) -> [String: [OrganismEntryPoint]] {
+        var owner: [String: String] = [:]
+        for group in groups {
+            for id in group.moduleIds + (group.functionIds ?? []) { owner[id] = group.id }
+        }
+        var owned: [String: [OrganismEntryPoint]] = [:]
+        for module in modules {
+            for entry in module.entryPoints {
+                guard let key = entry.functionId.flatMap({ owner[$0] }) ?? owner[module.id] else { continue }
+                owned[key, default: []].append(entry)
+            }
+        }
+        return owned
+    }
+
+    static func evidence(entryPoints: [OrganismEntryPoint], files: [OrganismFile]) -> OrganismBoundaryEvidence {
+        let entries = entryPoints.sorted { $0.id < $1.id }
         let names = Set(entries.map(\.name)).sorted()
         let manifests = files.filter(isManifest).map(\.filePath).sorted()
         let responsibility: String

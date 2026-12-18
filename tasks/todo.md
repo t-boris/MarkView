@@ -1,3 +1,26 @@
+# Code Organism Atlas · four discrepancies and review findings R17/R18 (2026-12-17, 7.57.1)
+
+Specification: `docs/features/code-organism-atlas`. The implementation was merged with PR #521 (7.54.0). The approved Cockpit
+plan "four discrepancies" (found by reading the code) and the two open review findings of the paused run were still owed.
+
+- [x] REQ-001..003: after Move cells an entry point belongs to the organ that owns its function, in the evidence and in the card
+      text (`OrganismOrganGrouping.entryPoints(of:modules:)`, used by `OrganismBoundaries.resolving` and the folder scope); an
+      entry point known only at module precision stays with its module.
+- [x] REQ-013: a `[REDACTED]` namespace, key or version is never a known identity in `versionLinks`; the reason names the
+      redacted field. One definition of the mask in the page (`O.redacted`).
+- [x] REQ-011/019: each `Promise.all` task has its own lane and outcome in the simulation; the wait is rejected, undetermined or
+      fulfilled, and the caller continues only after a confirmed join.
+- [x] REQ-021: send and receive events inside paired spans: a timing divergence for an unambiguous pair, events without a pair
+      listed per run with the reason and their own time (`OrganismSpanComparisonPair.unpairedEvents`), opened in their run.
+- [x] R17/R18: the understanding notes of the overview are in English and say that DEC-001..006 are accepted. No project tool
+      writes that field, so it was edited in the file (text only, no status).
+
+Review. `swift test` 272 passed; `code-organism-web-tests` 287 checks; pure tier 11 suites; the three Organism host tests in the
+HostedTests app passed; Debug build, architecture lint, SwiftLint (49 = baseline) and the unused-import check (0 in 4 files)
+clean. Each fix has a test that is red without it. Not driven in the app: the new rows of the differences inspector (the
+buttons of unpaired events) and the timeline rows of the three Promise.all outcomes; they are covered through the page's pure
+functions only. Left as it is: a simulated join is labelled "All tasks fulfilled" and the explored one "Successful fulfillment".
+
 # Required HTML previews for UI features (2026-12-17, issue #529, 7.57.0)
 
 Specification: `docs/features/required-html-previews-for-ui-features` (DEC-001..004 given, DEC-005..007 answered by Boris during

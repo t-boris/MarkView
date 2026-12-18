@@ -134,4 +134,89 @@ extension OrganismTraceAndComparisonTests {
         XCTAssertFalse(String(decoding: try encoder.encode(reopened), as: UTF8.self).contains(marker))
         XCTAssertEqual(reopened.spans.map(\.statusMessage), ["[REDACTED]", "[REDACTED]"])
     }
+
+    func testMessageEventsInsidePairedSpansDivergeAndStayUnpaired() throws {
+        let (repo, commit) = try createPaymentGoRepo(name: "event-compare")
+        let bundle = try makeTempBundleDir(name: "event-compare")
+        let key = [otlpAttr("order.key", string: "42"), otlpAttr("markview.payload.field.order.key", string: "id")]
+        func send(_ destination: String?, _ ms: Int, _ attributes: [[String: Any]] = []) -> [String: Any] {
+            ["name": "markview.message.send", "timeUnixNano": String(ms * 1_000_000 + 1),
+             "attributes": (destination.map { [otlpAttr("messaging.destination.name", string: $0)] } ?? []) + attributes]
+        }
+        func ingest(_ id: String, _ events: [[String: Any]]) throws -> OrganismImportedRecording {
+            try writeJSON(["schemaVersion": 1, "gitCommit": commit, "recordingId": id],
+                          to: bundle.appendingPathComponent("manifest.json"))
+            let span = makeSpan(spanId: "0000000000000001", name: "submit", baseNs: 1, startMs: 0, endMs: 100,
+                                attributes: [otlpAttr("markview.step.key", string: "submit"), otlpAttr("markview.attempt", int: 1)],
+                                events: events)
+            try writeJSON(makeOTLPPayload(serviceName: "orders", spans: [span]), to: bundle.appendingPathComponent("spans.json"))
+            return try OrganismTraceImporter.importRecording(bundleURL: bundle, repoRoot: repo)
+        }
+        func eventId(_ run: OrganismImportedRecording, _ index: Int) -> String {
+            run.spans[0].events[index].occurrenceId ?? OrganismPlaybackEngine.eventId(run.spans[0].spanKey, index)
+        }
+        let runA = try ingest("a", [send("orders.created", 45, key)])
+
+        // Same span interval, status and data: only the send's own time differs.
+        let later = try ingest("later", [send("orders.created", 60, key)])
+        let timing = try OrganismComparisonEngine.compare(runA, later)
+        let pair = try XCTUnwrap(timing.pairs.first)
+        XCTAssertEqual([pair.startDeltaMs, pair.durationDeltaMs], [0, 0])
+        XCTAssertTrue(pair.statusMatches)
+        XCTAssertEqual(pair.crossings.first?.fields.map(\.result), [.unchanged])
+        XCTAssertEqual(pair.unpairedEvents, [])
+        XCTAssertEqual(timing.divergences.count, 1)
+        let first = try XCTUnwrap(timing.divergences.first)
+        XCTAssertEqual(first.kind, .timingMismatch)
+        XCTAssertEqual(first.run, "both")
+        XCTAssertEqual(first.offsetMs, 45, accuracy: 0.000001)
+        XCTAssertEqual(first.eventIdA, eventId(runA, 0))
+        XCTAssertEqual(first.eventIdB, eventId(later, 0))
+        XCTAssertEqual(try OrganismComparisonEngine.compare(runA, runA).divergences, [])
+
+        // A send only run B recorded keeps its own time and event.
+        let extra = try ingest("extra", [send("orders.created", 45, key), send("audit.log", 70)])
+        let added = try OrganismComparisonEngine.compare(runA, extra)
+        XCTAssertEqual(added.pairs.first?.crossings.count, 1)
+        XCTAssertEqual(added.pairs.first?.unpairedEvents, [OrganismUnpairedMessageEvent(
+            run: "B", eventId: eventId(extra, 1), kind: .messageSend, destination: "audit.log", offsetMs: 70, reason: .noCounterpart
+        )])
+        XCTAssertEqual(added.divergences.count, 1)
+        let only = try XCTUnwrap(added.divergences.first)
+        XCTAssertEqual(only.kind, .onlyInB)
+        XCTAssertEqual(only.run, "B")
+        XCTAssertEqual(only.offsetMs, 70, accuracy: 0.000001)
+        XCTAssertNil(only.eventIdA)
+        XCTAssertEqual(only.eventIdB, eventId(extra, 1))
+        let removed = try XCTUnwrap(OrganismComparisonEngine.compare(extra, runA).divergences.first)
+        XCTAssertEqual([removed.kind.rawValue, removed.run, removed.eventIdA], ["onlyInA", "A", eventId(extra, 1)])
+
+        // Repeated sends to one destination: closeness in time and equal values do not choose a counterpart.
+        let repeated = try ingest("repeated", [send("orders.created", 45, key), send("orders.created", 46, key)])
+        let ambiguous = try OrganismComparisonEngine.compare(runA, repeated)
+        let open = try XCTUnwrap(ambiguous.pairs.first?.unpairedEvents)
+        XCTAssertEqual(ambiguous.pairs.first?.crossings, [])
+        XCTAssertEqual(open.map(\.run), ["A", "B", "B"])
+        XCTAssertEqual(open.map(\.offsetMs), [45, 45, 46])
+        XCTAssertEqual(open.map(\.eventId), [eventId(runA, 0), eventId(repeated, 0), eventId(repeated, 1)])
+        XCTAssertEqual(Set(open.map(\.reason)), [.ambiguousKey])
+        XCTAssertEqual(ambiguous.divergences, [])
+
+        // A send without a destination cannot be paired either.
+        let unknown = try OrganismComparisonEngine.compare(runA, try ingest("unknown", [send(nil, 45)]))
+        XCTAssertEqual(unknown.pairs.first?.unpairedEvents.map(\.reason), [.noCounterpart, .missingFields])
+        XCTAssertEqual(unknown.divergences.map(\.kind), [.onlyInA])
+
+        // A value change needs the field bound in both runs, without a conflict.
+        func kinds(_ change: (inout OrganismSpanEvent) -> Void) throws -> [OrganismDivergenceKind] {
+            var candidate = later
+            candidate.spans[0].events[0].attributes["order.key"] = "43"
+            change(&candidate.spans[0].events[0])
+            return try OrganismComparisonEngine.compare(runA, candidate).divergences.map(\.kind)
+        }
+        XCTAssertEqual(try kinds { _ in }, [.payloadChanged, .timingMismatch])
+        XCTAssertEqual(try kinds { $0.bindings?[0].annotation = nil }, [.timingMismatch])
+        XCTAssertEqual(try kinds { $0.bindings?[0].status = .conflict }, [.timingMismatch])
+        XCTAssertEqual(try kinds { $0.bindings = [] }, [.timingMismatch])
+    }
 }

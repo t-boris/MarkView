@@ -186,15 +186,21 @@
                 }
                 return row;
             }
-            function halt(ctx, token, label, kind = 'Gap', extra = {}) {
-                emit(ctx, token.source, { kind, label, outcome: label, ...extra });
+            let ended = null;
+            function halt(ctx, token, label, kind = 'Gap', extra = {}, parents = ctx.parents) {
+                ended = emit(ctx, token.source, { kind, label, outcome: label, ...extra }, parents);
                 throw branchEnd;
             }
             // Unknown output or a thrown error ends the current call chain.
             // Invalid fixtures and the global step budget still end the run.
+            // Returns the occurrence that ended the branch: an Error for a
+            // rejection, a Gap for an unknown output, null when the work completed.
             function independent(work) {
-                try { work(); }
-                catch (error) { if (error !== branchEnd) throw error; }
+                try { work(); return null; }
+                catch (error) {
+                    if (error !== branchEnd) throw error;
+                    return ended;
+                }
             }
             // Address choices by call path and source operation. Dropping an earlier
             // branch must never slide a later response onto a different operation.
@@ -436,16 +442,29 @@
                 const actions = index.paths.get(ctx.fn.id)?.actions?.filter(a => key(a.source) === key(source)) || [];
                 const tasks = actions.filter(a => a.kind === 'Task');
                 if (tasks.length && tasks.every(task => idx.functionsById.has(task.target))) {
+                    // Every started task keeps its own lane and outcome. Only the
+                    // combined wait decides whether the caller continues.
                     const fork = emit(ctx, source, { kind: 'Fork', label: 'Promise.all' });
-                    const done = [];
+                    const done = [], rejected = [], unsettled = [];
                     for (const [i, task] of tasks.entries()) {
                         const lane = fork.id + ':' + i;
                         path.lanes.set(lane, task.label);
                         const child = { ...ctx, lane, address: [...ctx.address, i] };
-                        invoke(child, token, idx.functionsById.get(task.target), task.label + '()', 'Deferred work');
-                        done.push(...child.parents);
+                        const end = independent(() =>
+                            invoke(child, token, idx.functionsById.get(task.target), task.label + '()', 'Deferred work'));
+                        if (!end) done.push(...child.parents);
+                        else (end.kind === 'Error' ? rejected : unsettled).push({ id: end.id, name: task.label });
                     }
-                    const wait = emit(ctx, source, { kind: 'Wait', label: 'await Promise.all' });
+                    // One rejection settles the wait. An unknown output leaves it open.
+                    const failed = rejected.length ? rejected : unsettled;
+                    const names = failed.map(task => task.name).join(', ');
+                    const outcome = rejected.length ? 'Rejected · ' + names + ' rejected' :
+                        unsettled.length ? 'Outcome undetermined · ' + names + ' output unknown' : 'All tasks fulfilled';
+                    const wait = emit(ctx, source, { kind: 'Wait', label: 'await Promise.all', outcome });
+                    if (failed.length) {
+                        halt(ctx, token, 'await Promise.all · ' + outcome, rejected.length ? 'Error' : 'Gap', {},
+                            [wait.id, ...failed.map(task => task.id)]);
+                    }
                     emit(ctx, source, { kind: 'Join', label: 'All tasks fulfilled' }, [wait.id, ...done]);
                     return unknown;
                 }

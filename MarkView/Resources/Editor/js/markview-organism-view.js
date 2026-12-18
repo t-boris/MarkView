@@ -3200,7 +3200,8 @@
             if ((cmp.onlyInB || []).length) {
                 tlSummaryBadges.append(mkEl('span', 'organism-tl-pill is-run-b', cmp.onlyInB.length + ' unpaired B'));
             }
-            const unpairedCount = onlyAKeys.size + onlyBKeys.size;
+            const unpairedCount = onlyAKeys.size + onlyBKeys.size +
+                M.unpairedMessageEvents(cmp, 'A').length + M.unpairedMessageEvents(cmp, 'B').length;
             if (unpairedCount) {
                 const button = mkButton(unpairedCount + ' unpaired', () => {
                     pausePlayback();
@@ -8083,10 +8084,8 @@
             }, 'arch-btn organism-primary-btn'));
         }
 
-        for (const side of ['A', 'B']) {
-            const event = div['eventId' + side];
-            const id = event || div['spanKey' + side];
-            if (id) inspectorBody.append(mkButton('Inspect Run ' + side + (event ? ' Crossing' : ' Span'),
+        for (const { side, id, event } of M.divergenceOccurrences(div)) {
+            inspectorBody.append(mkButton('Inspect Run ' + side + (event ? ' Crossing' : ' Span'),
                 () => chooseRecordedOccurrence(id, side), 'arch-link'));
         }
     }
@@ -8097,13 +8096,19 @@
             noCounterpart: 'No counterpart with this key and attempt' };
         for (const side of ['A', 'B']) {
             const items = cmp['onlyIn' + side] || [];
-            const section = mkSection('Run ' + side + ' · ' + cmp['recording' + side].name, items.length, true);
+            const events = M.unpairedMessageEvents(cmp, side);
+            const section = mkSection('Run ' + side + ' · ' + cmp['recording' + side].name, items.length + events.length, true);
             for (const item of items) {
                 const label = item.name + (item.attemptNumber ? ' · attempt ' + item.attemptNumber : '');
                 const button = mkButton(label, () => chooseRecordedOccurrence(item.spanKey, side), 'arch-btn');
                 button.dataset.unpairedSpan = item.spanKey;
                 section.body.append(button, factRow(reasons[item.reason], recordedTime(item.startOffsetMs) +
                     ' · ' + recordedTime(item.durationMs) + ' duration · ' + item.statusCode));
+            }
+            for (const event of events) {
+                const button = mkButton(event.label, () => chooseRecordedOccurrence(event.id, side), 'arch-btn');
+                button.dataset.unpairedEvent = event.id;
+                section.body.append(button, factRow(event.reason, recordedTime(event.offsetMs)));
             }
             inspectorBody.append(section.details);
         }

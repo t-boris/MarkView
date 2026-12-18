@@ -362,7 +362,7 @@
     }
 
     function attributePreview(raw, type) {
-        if (raw === '[REDACTED]') return 'Redacted';
+        if (O.redacted(raw)) return 'Redacted';
         if (raw == null) return 'Unavailable';
         if (type !== 'bytes') return previewValue({ representation: raw });
         const data = String(raw);
@@ -379,7 +379,7 @@
             const { scope, field, attribute, status, valueType } = binding;
             const attributes = scope === 'span' ? span.attributes : event.attributes;
             const raw = Object.hasOwn(attributes || {}, attribute) ? attributes[attribute] : null;
-            const captured = status === 'captured' && raw != null && raw !== '[REDACTED]';
+            const captured = status === 'captured' && raw != null && !O.redacted(raw);
             if (captured || status === 'redacted') bound.add(scope + '.' + attribute);
             const evidence = [];
             if (binding.annotation) evidence.push('Producer annotation · ' + binding.annotation + ' → ' + field);
@@ -389,7 +389,7 @@
             }
             fields.push({ expression: field, type: valueType || 'Unknown type', destination: event.destination,
                 origin: (captured ? 'Captured attribute · ' : 'Attribute · ') + scope + '.' + attribute, evidence, status,
-                redacted: status === 'redacted' || raw === '[REDACTED]',
+                redacted: status === 'redacted' || O.redacted(raw),
                 representation: captured ? attributePreview(raw, valueType) : undefined });
         }
         for (const [scope, source] of [['event', event], ['span', span]]) {
@@ -476,6 +476,27 @@
         return text.length > 180 ? text.slice(0, 180) + '… · ' + text.length + ' characters' : text;
     }
 
+    /** Each run's occurrence behind a divergence: its message event when the divergence names one, else its span. */
+    function divergenceOccurrences(div) {
+        return ['A', 'B'].flatMap(side => {
+            const event = div['eventId' + side], id = event || div['spanKey' + side];
+            return id ? [{ side, id, event: Boolean(event) }] : [];
+        });
+    }
+
+    const unpairedEventReasons = { missingFields: 'Unknown destination',
+        ambiguousKey: 'Repeated direction and destination',
+        noCounterpart: 'No event with this direction and destination in the other run' };
+
+    /** Sends and receives of one run that stay unpaired inside its paired steps, each at its own recorded time. */
+    function unpairedMessageEvents(cmp, side) {
+        return (cmp.pairs || []).flatMap(pair => (pair.unpairedEvents || []).filter(event => event.run === side).map(event => ({
+            id: event.eventId, side, offsetMs: event.offsetMs, reason: unpairedEventReasons[event.reason],
+            label: (event.kind === 'messageSend' ? 'Send' : 'Receive') + ' · ' + (event.destination || 'Unknown destination') +
+                ' · ' + pair.stepKey + ' · attempt ' + pair.attemptNumber
+        }))).sort((a, b) => a.offsetMs - b.offsetMs);
+    }
+
     Object.assign(O, { scenarioGraph: graph, addOccurrence: add, entrySignature, awaitLabel, sourceScenario, recordedScenario,
-        capturedMessage, previewValue });
+        capturedMessage, previewValue, divergenceOccurrences, unpairedMessageEvents });
 })(window["MVOrganism"]);

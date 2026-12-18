@@ -246,10 +246,17 @@ public struct OrganismBoundaries: Codable, Equatable, Sendable {
             if group.projectDefined == true {
                 group.paths = modules.map(\.modulePath).sorted()
                 group.loc = modules.reduce(0) { $0 + $1.loc }
-                group.evidence = OrganismOrganGrouping.evidence(modules: modules, files: modules.flatMap { files[$0.id] ?? [] })
             }
             for id in group.moduleIds { anatomy.organs[id]?.groupId = key }
             groups.append(group)
+        }
+        // Every organ that gained or lost a member is project-defined, so no other organ's entry points changed.
+        let entries = OrganismOrganGrouping.entryPoints(of: groups, modules: model.modules)
+        for index in groups.indices where groups[index].projectDefined == true {
+            groups[index].evidence = OrganismOrganGrouping.evidence(
+                entryPoints: entries[groups[index].id] ?? [],
+                files: groups[index].moduleIds.flatMap { files[$0] ?? [] }
+            )
         }
         var result = input
         let reposition = anatomy.organGroups?.map(\.moduleIds) != groups.map(\.moduleIds)

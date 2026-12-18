@@ -120,24 +120,33 @@
 
     // Both inputs are scoped to one table and one run. A matching key, elapsed
     // time, common caller or COMMIT statement alone never establishes a read.
+    // The importer and producers write this in place of a suppressed value.
+    // A redacted value is never an identity: two of them cannot be compared.
+    const redacted = value => value === '[REDACTED]';
+
     function knownToken(value) {
-        return typeof value === 'string' && !!value.trim() && !/^(?:unknown|unresolved|null|undefined|\?)$/i.test(value.trim());
+        return typeof value === 'string' && !!value.trim() && !redacted(value.trim()) &&
+            !/^(?:unknown|unresolved|null|undefined|\?)$/i.test(value.trim());
     }
 
     function versionLinks(occurrences) {
+        const row = op => JSON.stringify([op.namespace, op.table, op.key]);
+        const identified = op => [op.namespace, op.table, op.key].every(knownToken);
+        const hidden = (op, fields) => fields.filter(field => redacted(op[field]?.trim?.())).map(field => field + ' redacted').join(' · ');
         const writers = new Map();
         for (const op of occurrences) {
-            if (op.role !== 'Write' || !op.key) continue;
-            const id = JSON.stringify([op.namespace, op.table, op.key]);
+            if (op.role !== 'Write' || !identified(op)) continue;
+            const id = row(op);
             if (!writers.has(id)) writers.set(id, []);
             writers.get(id).push(op);
         }
         return occurrences.filter(op => op.role === 'Read').map(read => {
-            const group = writers.get(JSON.stringify([read.namespace, read.table, read.key])) || [];
-            const missing = reason => ({ read, reason, candidates: group.length });
-            if (![read.namespace, read.key, read.table].every(knownToken) || read.failed) return missing('Read or resource unconfirmed');
+            const group = identified(read) && writers.get(row(read)) || [];
+            const missing = (reason, fields = []) => ({ read, candidates: group.length,
+                reason: [reason, hidden(read, fields)].filter(Boolean).join(' · ') });
+            if (!identified(read) || read.failed) return missing('Read or resource unconfirmed', ['namespace', 'table', 'key']);
             if (!group.length) return missing('No write for this row');
-            if (!knownToken(read.version)) return missing('Version unknown');
+            if (!knownToken(read.version)) return missing('Version unknown', ['version']);
             const matches = group.filter(op => !op.failed && op.committed && op.version === read.version);
             if (matches.length > 1) return missing('Ambiguous committed version');
             if (!matches.length) return missing('No matching committed version');
@@ -169,5 +178,5 @@
         return result;
     }
 
-    Object.assign(O, { indexBehavior, processActions, versionLinks, observedAccesses });
+    Object.assign(O, { indexBehavior, processActions, redacted, versionLinks, observedAccesses });
 })(window["MVOrganism"]);

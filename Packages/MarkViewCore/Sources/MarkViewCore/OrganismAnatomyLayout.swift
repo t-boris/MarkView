@@ -615,16 +615,20 @@ public enum OrganismAnatomyLayout {
         // A filter narrows membership without inventing a new identity for the surviving boundary.
         let modules = Dictionary(uniqueKeysWithValues: scoped.model.modules.map { ($0.id, $0) })
         let files = Dictionary(grouping: scoped.model.files, by: \.moduleId)
-        let scopedGroups = (anatomy.organGroups ?? []).compactMap { group -> OrganismOrganGroup? in
+        var scopedGroups = (anatomy.organGroups ?? []).compactMap { group -> OrganismOrganGroup? in
             var copy = group
             let members = group.moduleIds.compactMap { modules[$0] }
             guard !members.isEmpty else { return nil }
             copy.moduleIds = members.map(\.id)
             copy.loc = members.reduce(0) { $0 + $1.loc }
-            copy.evidence = OrganismOrganGrouping.evidence(
-                modules: members, files: members.flatMap { files[$0.id] ?? [] }
-            )
             return copy
+        }
+        let entries = OrganismOrganGrouping.entryPoints(of: scopedGroups, modules: scoped.model.modules)
+        for index in scopedGroups.indices {
+            scopedGroups[index].evidence = OrganismOrganGrouping.evidence(
+                entryPoints: entries[scopedGroups[index].id] ?? [],
+                files: scopedGroups[index].moduleIds.flatMap { files[$0] ?? [] }
+            )
         }
         scoped.model.anatomy = OrganismAnatomy(
             profile: scopedProfile,

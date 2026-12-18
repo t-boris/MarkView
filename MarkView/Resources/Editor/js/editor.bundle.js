@@ -16961,23 +16961,31 @@ window.MVPanels = {
     }
     return { paths, accesses, triggers };
   }
+  const redacted = (value) => value === "[REDACTED]";
   function knownToken(value) {
-    return typeof value === "string" && !!value.trim() && !/^(?:unknown|unresolved|null|undefined|\?)$/i.test(value.trim());
+    return typeof value === "string" && !!value.trim() && !redacted(value.trim()) && !/^(?:unknown|unresolved|null|undefined|\?)$/i.test(value.trim());
   }
   function versionLinks(occurrences) {
+    const row = (op) => JSON.stringify([op.namespace, op.table, op.key]);
+    const identified = (op) => [op.namespace, op.table, op.key].every(knownToken);
+    const hidden = (op, fields) => fields.filter((field) => redacted(op[field]?.trim?.())).map((field) => field + " redacted").join(" \xB7 ");
     const writers = /* @__PURE__ */ new Map();
     for (const op of occurrences) {
-      if (op.role !== "Write" || !op.key) continue;
-      const id = JSON.stringify([op.namespace, op.table, op.key]);
+      if (op.role !== "Write" || !identified(op)) continue;
+      const id = row(op);
       if (!writers.has(id)) writers.set(id, []);
       writers.get(id).push(op);
     }
     return occurrences.filter((op) => op.role === "Read").map((read) => {
-      const group = writers.get(JSON.stringify([read.namespace, read.table, read.key])) || [];
-      const missing = (reason) => ({ read, reason, candidates: group.length });
-      if (![read.namespace, read.key, read.table].every(knownToken) || read.failed) return missing("Read or resource unconfirmed");
+      const group = identified(read) && writers.get(row(read)) || [];
+      const missing = (reason, fields = []) => ({
+        read,
+        candidates: group.length,
+        reason: [reason, hidden(read, fields)].filter(Boolean).join(" \xB7 ")
+      });
+      if (!identified(read) || read.failed) return missing("Read or resource unconfirmed", ["namespace", "table", "key"]);
       if (!group.length) return missing("No write for this row");
-      if (!knownToken(read.version)) return missing("Version unknown");
+      if (!knownToken(read.version)) return missing("Version unknown", ["version"]);
       const matches = group.filter((op) => !op.failed && op.committed && op.version === read.version);
       if (matches.length > 1) return missing("Ambiguous committed version");
       if (!matches.length) return missing("No matching committed version");
@@ -17016,7 +17024,7 @@ window.MVPanels = {
     }
     return result;
   }
-  Object.assign(O, { indexBehavior, processActions, versionLinks, observedAccesses });
+  Object.assign(O, { indexBehavior, processActions, redacted, versionLinks, observedAccesses });
 })(window["MVOrganism"]);
 ;
 (function(O) {
@@ -17789,7 +17797,7 @@ window.MVPanels = {
     return path;
   }
   function attributePreview(raw, type) {
-    if (raw === "[REDACTED]") return "Redacted";
+    if (O.redacted(raw)) return "Redacted";
     if (raw == null) return "Unavailable";
     if (type !== "bytes") return previewValue({ representation: raw });
     const data = String(raw);
@@ -17805,7 +17813,7 @@ window.MVPanels = {
       const { scope, field, attribute, status, valueType } = binding;
       const attributes = scope === "span" ? span.attributes : event.attributes;
       const raw = Object.hasOwn(attributes || {}, attribute) ? attributes[attribute] : null;
-      const captured = status === "captured" && raw != null && raw !== "[REDACTED]";
+      const captured = status === "captured" && raw != null && !O.redacted(raw);
       if (captured || status === "redacted") bound.add(scope + "." + attribute);
       const evidence = [];
       if (binding.annotation) evidence.push("Producer annotation \xB7 " + binding.annotation + " \u2192 " + field);
@@ -17825,7 +17833,7 @@ window.MVPanels = {
         origin: (captured ? "Captured attribute \xB7 " : "Attribute \xB7 ") + scope + "." + attribute,
         evidence,
         status,
-        redacted: status === "redacted" || raw === "[REDACTED]",
+        redacted: status === "redacted" || O.redacted(raw),
         representation: captured ? attributePreview(raw, valueType) : void 0
       });
     }
@@ -17944,6 +17952,26 @@ window.MVPanels = {
     const text = raw === "" ? '""' : String(raw);
     return text.length > 180 ? text.slice(0, 180) + "\u2026 \xB7 " + text.length + " characters" : text;
   }
+  function divergenceOccurrences(div) {
+    return ["A", "B"].flatMap((side) => {
+      const event = div["eventId" + side], id = event || div["spanKey" + side];
+      return id ? [{ side, id, event: Boolean(event) }] : [];
+    });
+  }
+  const unpairedEventReasons = {
+    missingFields: "Unknown destination",
+    ambiguousKey: "Repeated direction and destination",
+    noCounterpart: "No event with this direction and destination in the other run"
+  };
+  function unpairedMessageEvents(cmp, side) {
+    return (cmp.pairs || []).flatMap((pair) => (pair.unpairedEvents || []).filter((event) => event.run === side).map((event) => ({
+      id: event.eventId,
+      side,
+      offsetMs: event.offsetMs,
+      reason: unpairedEventReasons[event.reason],
+      label: (event.kind === "messageSend" ? "Send" : "Receive") + " \xB7 " + (event.destination || "Unknown destination") + " \xB7 " + pair.stepKey + " \xB7 attempt " + pair.attemptNumber
+    }))).sort((a, b) => a.offsetMs - b.offsetMs);
+  }
   Object.assign(O, {
     scenarioGraph: graph,
     addOccurrence: add,
@@ -17952,7 +17980,9 @@ window.MVPanels = {
     sourceScenario,
     recordedScenario,
     capturedMessage,
-    previewValue
+    previewValue,
+    divergenceOccurrences,
+    unpairedMessageEvents
   });
 })(window["MVOrganism"]);
 ;
@@ -18136,15 +18166,18 @@ window.MVPanels = {
         }
         return row;
       }
-      function halt(ctx, token, label, kind = "Gap", extra = {}) {
-        emit(ctx, token.source, { kind, label, outcome: label, ...extra });
+      let ended = null;
+      function halt(ctx, token, label, kind = "Gap", extra = {}, parents = ctx.parents) {
+        ended = emit(ctx, token.source, { kind, label, outcome: label, ...extra }, parents);
         throw branchEnd;
       }
       function independent(work) {
         try {
           work();
+          return null;
         } catch (error) {
           if (error !== branchEnd) throw error;
+          return ended;
         }
       }
       function choice(ctx, token, label, options, initial = "", hint = "") {
@@ -18464,15 +18497,29 @@ window.MVPanels = {
         const tasks = actions.filter((a) => a.kind === "Task");
         if (tasks.length && tasks.every((task) => idx.functionsById.has(task.target))) {
           const fork = emit(ctx, source, { kind: "Fork", label: "Promise.all" });
-          const done = [];
+          const done = [], rejected = [], unsettled = [];
           for (const [i, task] of tasks.entries()) {
             const lane = fork.id + ":" + i;
             path.lanes.set(lane, task.label);
             const child = { ...ctx, lane, address: [...ctx.address, i] };
-            invoke(child, token, idx.functionsById.get(task.target), task.label + "()", "Deferred work");
-            done.push(...child.parents);
+            const end = independent(() => invoke(child, token, idx.functionsById.get(task.target), task.label + "()", "Deferred work"));
+            if (!end) done.push(...child.parents);
+            else (end.kind === "Error" ? rejected : unsettled).push({ id: end.id, name: task.label });
           }
-          const wait = emit(ctx, source, { kind: "Wait", label: "await Promise.all" });
+          const failed = rejected.length ? rejected : unsettled;
+          const names2 = failed.map((task) => task.name).join(", ");
+          const outcome = rejected.length ? "Rejected \xB7 " + names2 + " rejected" : unsettled.length ? "Outcome undetermined \xB7 " + names2 + " output unknown" : "All tasks fulfilled";
+          const wait = emit(ctx, source, { kind: "Wait", label: "await Promise.all", outcome });
+          if (failed.length) {
+            halt(
+              ctx,
+              token,
+              "await Promise.all \xB7 " + outcome,
+              rejected.length ? "Error" : "Gap",
+              {},
+              [wait.id, ...failed.map((task) => task.id)]
+            );
+          }
           emit(ctx, source, { kind: "Join", label: "All tasks fulfilled" }, [wait.id, ...done]);
           return unknown;
         }
@@ -27815,7 +27862,7 @@ window.MVPanels = {
       if ((cmp.onlyInB || []).length) {
         tlSummaryBadges.append(mkEl("span", "organism-tl-pill is-run-b", cmp.onlyInB.length + " unpaired B"));
       }
-      const unpairedCount = onlyAKeys.size + onlyBKeys.size;
+      const unpairedCount = onlyAKeys.size + onlyBKeys.size + M.unpairedMessageEvents(cmp, "A").length + M.unpairedMessageEvents(cmp, "B").length;
       if (unpairedCount) {
         const button = mkButton(unpairedCount + " unpaired", () => {
           pausePlayback();
@@ -32549,10 +32596,8 @@ window.MVPanels = {
         openSource(res.filePath, res.line || 1, void 0, cmpSnap);
       }, "arch-btn organism-primary-btn"));
     }
-    for (const side of ["A", "B"]) {
-      const event = div["eventId" + side];
-      const id = event || div["spanKey" + side];
-      if (id) inspectorBody.append(mkButton(
+    for (const { side, id, event } of M.divergenceOccurrences(div)) {
+      inspectorBody.append(mkButton(
         "Inspect Run " + side + (event ? " Crossing" : " Span"),
         () => chooseRecordedOccurrence(id, side),
         "arch-link"
@@ -32568,12 +32613,18 @@ window.MVPanels = {
     };
     for (const side of ["A", "B"]) {
       const items = cmp["onlyIn" + side] || [];
-      const section = mkSection("Run " + side + " \xB7 " + cmp["recording" + side].name, items.length, true);
+      const events = M.unpairedMessageEvents(cmp, side);
+      const section = mkSection("Run " + side + " \xB7 " + cmp["recording" + side].name, items.length + events.length, true);
       for (const item of items) {
         const label = item.name + (item.attemptNumber ? " \xB7 attempt " + item.attemptNumber : "");
         const button = mkButton(label, () => chooseRecordedOccurrence(item.spanKey, side), "arch-btn");
         button.dataset.unpairedSpan = item.spanKey;
         section.body.append(button, factRow(reasons[item.reason], recordedTime(item.startOffsetMs) + " \xB7 " + recordedTime(item.durationMs) + " duration \xB7 " + item.statusCode));
+      }
+      for (const event of events) {
+        const button = mkButton(event.label, () => chooseRecordedOccurrence(event.id, side), "arch-btn");
+        button.dataset.unpairedEvent = event.id;
+        section.body.append(button, factRow(event.reason, recordedTime(event.offsetMs)));
       }
       inspectorBody.append(section.details);
     }
