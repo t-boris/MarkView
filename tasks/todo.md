@@ -33,6 +33,10 @@ agent-aware-implementation-runs DEC-039.
 - Against the failed run's own commits: c69af73 (all 180 findings verified) to fc318a5 (blocked) changed 3 files, all under
   `docs/features`. So the second block was a records commit (C2 opens it); the first, at f5a9fe9, followed the version bump (C1).
 
+- CI of PR #533: hosted-tests shard 3 failed after the merge, 5 assertions of `EditorHostTests/testProjectAgentToolsAndSockets`,
+  which pins the project tool list at 42; the new tool is the 43rd. Fixed in PR #534 (test only, merged 009b9fb7, no version
+  change, no release); that test passes locally. The 7.58.1 release was built from e509f03d and is not affected.
+
 Not done:
 - No real managed run was executed end to end with the fix; the end-to-end harness has no managed-run scenario.
 - A gate blocked after a real source change (a CI repair) pauses for one "Continue" instead of going back to the

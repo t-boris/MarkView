@@ -686,3 +686,11 @@ open in any run with a finding, and a continued run repeated the full review, wh
 the gate, and prove with a test that the gate opens after the normal sequence. A loop that repeats an open-ended search (a full
 review) cannot converge: repeat the bounded check (the findings already found) instead.
 
+## A new agent tool changes a pinned count: run the tool-list test before the merge (2026-12-18)
+
+Adding `markview_cockpit_findings` broke `EditorHostTests/testProjectAgentToolsAndSockets`, which pins the number of project
+tools (42 to 43) in five places. I ran every Cockpit test class but not this one, merged without waiting for CI, and the
+failure appeared on `main` (PR #533, fixed by PR #534). When a change adds, removes or renames an agent tool, grep the hosted
+tests for the tool names and for the count, and run `testProjectAgentToolsAndSockets` and `CockpitPolicyHostTests` locally.
+Merging without waiting for CI is allowed only with the tests of every list the change touches run first.
+
