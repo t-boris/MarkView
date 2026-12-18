@@ -135,7 +135,8 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, TerminalC
     /// When the startup command was typed, and when the terminal last printed anything:
     /// a paste waits until the assistant has come up and gone quiet.
     private var startupSentAt: Date?
-    private var lastOutputAt: Date?
+    /// When the program in the terminal last printed something; nil until it has.
+    private(set) var lastOutputAt: Date?
     private var pendingPastes: [(text: String, submit: Bool, queued: Date)] = []
     /// The poll that waits for the terminal to be ready for a queued paste: a job of the app's scheduler that keeps running in the
     /// background (an unattended run still needs its prompt), and the staggered delivery of a batch (`AR-19`).

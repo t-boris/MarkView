@@ -76,6 +76,37 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
 
     // MARK: REQ-001 — Validate feasibility before launch (DEC-027, DEC-031)
 
+    /// A step attempt without a sign of life is interrupted at the silence threshold; one whose agent prints or calls
+    /// MarkView is left alone (BUG-148: a step that never started stood for 2 h 24 min until its terminal was closed by hand).
+    func testAStepWithoutASignOfLifeIsInterruptedAndAWorkingOneIsNot() {
+        let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        func minutes(_ value: Double) -> Date { start.addingTimeInterval(value * 60) }
+        let untouched = CockpitStepPulse(started: start)
+
+        // The agent never took its assignment: nothing printed, no call.
+        XCTAssertNil(untouched.interruption(now: minutes(19.9), lastOutput: nil))
+        let reason = untouched.interruption(now: minutes(20), lastOutput: nil)
+        XCTAssertEqual(reason, "The agent showed no sign of life for 20 minutes: nothing was printed in its terminal and it made no call to MarkView.")
+        XCTAssertEqual(untouched.quiet(now: minutes(144), lastOutput: nil), 144 * 60, "the 2 h 24 min of the real run")
+
+        // A working agent keeps its terminal busy: silence counts from the last thing it printed.
+        XCTAssertNil(untouched.interruption(now: minutes(30), lastOutput: minutes(15)))
+        XCTAssertNotNil(untouched.interruption(now: minutes(36), lastOutput: minutes(15)))
+        XCTAssertNil(untouched.interruption(now: minutes(600), lastOutput: minutes(599)), "a long step is never interrupted while it prints")
+
+        // A call to MarkView (a report, a question to the supervisor, any gated tool) is a sign of life too.
+        var reporting = CockpitStepPulse(started: start)
+        reporting.noteCall(at: minutes(25))
+        XCTAssertNil(reporting.interruption(now: minutes(44), lastOutput: nil))
+        XCTAssertNotNil(reporting.interruption(now: minutes(45), lastOutput: nil))
+        XCTAssertNil(reporting.interruption(now: minutes(45), lastOutput: minutes(40)), "the later of the two signs counts")
+
+        // Output older than the attempt (the shell's banner before the agent was given the step) does not make it older.
+        XCTAssertEqual(untouched.quiet(now: minutes(5), lastOutput: minutes(-3)), 5 * 60)
+        // The threshold is the one of the "gone quiet" notice.
+        XCTAssertEqual(CockpitRun.silenceThreshold, 20 * 60)
+    }
+
     func testBugFilingDisabledWithBugRecordStepIdentifiesBlockerAndPermittedAlternative() {
         var controls = CockpitControls()
         controls.fileBugs = false
