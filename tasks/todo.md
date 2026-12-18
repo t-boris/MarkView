@@ -1,27 +1,45 @@
-# BUG-146 · a managed Cockpit run reaches its release (2026-12-18)
+# BUG-146 · a managed Cockpit run reaches its release (2026-12-18, 7.58.1, PR #533)
 
 Boris: "Почини все баги и проблемы из-за которых так долго и неуспешно бежал Copilot" (2026-12-18), after the analysis of the
 Product Promotion Desk runs B463CA87, DE46A565 and 82CD37DE (568 active minutes, 18 fix cycles, release blocked twice).
 Branch `fix/cockpit-managed-run-converges`, one pull request, one release (patch). Decision recorded as proposed:
 agent-aware-implementation-runs DEC-039.
 
-- [ ] C1 Version before verification: `CockpitManagedRun.compose` adds "Bump the version" before the tests, so no step of the
+- [x] C1 Version before verification: `CockpitManagedRun.compose` adds "Bump the version" before the tests, so no step of the
       plan commits source after "Verify the changes again".
-- [ ] C2 Records-only commits keep a check valid: `CockpitDeliveryProbe.sameSource` (git diff of the run's evidence revisions
+- [x] C2 Records-only commits keep a check valid: `CockpitDeliveryProbe.sameSource` (git diff of the run's evidence revisions
       against HEAD, paths under the features folder and docs/bugs); used by the gate (`blocks(at:sameSource:)`) and by
       `support` for tests, re-verification and final verification.
-- [ ] C3 A continued run does not review again: `reviewStands` (no implementation step since the review) answered in the step
+- [x] C3 A continued run does not review again: `reviewStands` (no implementation step since the review) answered in the step
       gate; the tests are supported by a re-verification at HEAD; tests and re-verification are supported once the work is merged.
-- [ ] C4 A run never continues before its approved starting step (`CockpitContinuationPlan.make`).
-- [ ] C5 The blocked gate pauses at once (`pauseForOwner`, typed cause) and says whether findings are open or only unchecked
-      at the new revision, instead of spending the delivery step's repair attempts.
-- [ ] C6 Findings reach the agents: tool `markview_cockpit_findings` (ticket) lists every finding with id, state, reference,
+- [x] C4 A run never continues before its approved starting step (`CockpitContinuationPlan.make`).
+- [x] C5 The blocked gate pauses at once (`pauseForOwner`, which the workflow honors at workflow.go:654) and says whether
+      findings are open or only unchecked at the new revision.
+- [x] C6 Findings reach the agents: tool `markview_cockpit_findings` (ticket) lists every finding with id, state, reference,
       detail and fix evidence; the fix and re-verification briefs name it.
-- [ ] C7 One report holds up to 1,000 findings or checks (was 50); a re-verification's check counts for its finding even when
+- [x] C7 One report holds up to 1,000 findings or checks (was 50); a re-verification's check counts for its finding even when
       the step as a whole did not pass.
-- [ ] C8 A typed failure cause is believed: no lint or CI repair is read from the words of a failure typed otherwise.
-- [ ] C9 Tests for each; all Cockpit hosted tests; pure tier; lints.
-- [ ] C10 Delivery: bump patch, pull request, merge, release.
+- [x] C8 A typed failure cause is believed: no lint or CI repair is read from the words of a failure typed otherwise.
+- [x] C9 Tests: see Review.
+- [x] C10 Delivery: PR #533 merged (e509f03d); release v7.58.1.
+
+## Review
+
+- `CockpitManagedRunHostTests`: 30 tests, 0 failures, 8 new (one per defect; the records rule runs against a real git repository,
+  the tool through `ProjectToolRunner`).
+- Every Cockpit hosted test (5 classes and 6 editor-host tests, with the packaged-runtime integration tests): 85 tests, 0 failures.
+- Debug build succeeded; architecture lint passed (it first refused a closure `var` on `CockpitAgentAttempt`: the findings
+  reader is now an initializer parameter); SwiftLint 49 = baseline.
+- Against the failed run's own commits: c69af73 (all 180 findings verified) to fc318a5 (blocked) changed 3 files, all under
+  `docs/features`. So the second block was a records commit (C2 opens it); the first, at f5a9fe9, followed the version bump (C1).
+
+Not done:
+- No real managed run was executed end to end with the fix; the end-to-end harness has no managed-run scenario.
+- A gate blocked after a real source change (a CI repair) pauses for one "Continue" instead of going back to the
+  re-verification by itself.
+- The interruptions themselves (closed agent terminal, app restarts at 08:13 and 11:59) are not a Cockpit defect and are unchanged.
+- Final verification still pauses when a criterion needs the owner's decision (REQ-019/021 criterion 6 of that project): correct.
+- DEC-039 is proposed, for Boris to accept or reject.
 
 # Code Organism · readable Shell view (2026-12-18, 7.58.0, PR #532)
 

@@ -676,3 +676,13 @@ over the legend. A second red run came from panel rectangles cached for half a s
 window. Rules: place a label by the size it really has (measure once per class and text, cache it); read what can move (panels)
 on every re-placement that is not the frame loop; and count overlaps in the hosted WKWebView test before believing a count made
 in another browser. A check built from the DOM (`getBoundingClientRect` of labels and panels) needs no test-only API.
+
+## A gate that asks for evidence at one exact revision is checked against the plan's own commits (2026-12-18)
+
+Cockpit's merge and release gate counted a fix only when it was verified at exactly the delivered revision, while the same plan
+bumped the version after the verification and told every agent to commit the feature's records as it went. The gate could not
+open in any run with a finding, and a continued run repeated the full review, which found new problems each time (BUG-146:
+568 minutes, 18 fix cycles). When a rule compares revisions, list every commit the workflow itself makes between the check and
+the gate, and prove with a test that the gate opens after the normal sequence. A loop that repeats an open-ended search (a full
+review) cannot converge: repeat the bounded check (the findings already found) instead.
+
