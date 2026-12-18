@@ -2,7 +2,7 @@
 type: bug
 id: BUG-147
 title: The app crashes when a terminal is closed while its PTY sources are still registered
-status: in-progress
+status: in-review
 severity: high
 reporter: Boris Tsekinovsky
 created: 2026-12-18
