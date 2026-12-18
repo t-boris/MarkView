@@ -11,7 +11,7 @@ retried the step two seconds later. 2 h 24 min of the 9.5 h were this wait.
       interrupted step does the rest (one clean retry per run, otherwise a pause for the person).
 - [x] S2 Tests: `testAStepWithoutASignOfLifeIsInterruptedAndAWorkingOneIsNot`; end-to-end scenario S19 in the real app.
 - [x] S3 Harness: S16 follows today's behaviour (run goes on after a failed step).
-- [ ] S4 Delivery: PR, release v7.58.3.
+- [x] S4 Delivery: PR #537 merged (4759adbd); release v7.58.3 (notarized, stapled, `spctl` accepts it).
 
 ## Review
 
@@ -19,7 +19,8 @@ retried the step two seconds later. 2 h 24 min of the 9.5 h were this wait.
   SwiftLint 49 = baseline; Debug build.
 - S19 in an invisible copy of the Debug app: started 16:21:37, interrupted 16:41:47 with "The agent showed no sign of life
   for 20 minutes...", "Verified no side effects from interruption...; automatically retrying step 1" at 16:41:49, the agent
-  given the step again in a new terminal. S16 and S5 pass on the same build.
+  given the step again in a new terminal. Run twice (the second time in the committed form): PASS. S16 and S5 pass on the
+  same build.
 
 Not done, and limits of the rule:
 - What kept the agent from starting on 2026-12-18 is unknown (the terminal's screen is gone): the fix ends the wait, it

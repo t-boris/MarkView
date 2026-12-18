@@ -2,7 +2,7 @@
 type: bug
 id: BUG-148
 title: A Cockpit step whose agent never starts working waits until a person closes its terminal
-status: in-progress
+status: in-review
 severity: high
 reporter: Boris Tsekinovsky
 created: 2026-12-18
