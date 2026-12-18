@@ -659,3 +659,11 @@ loop compares bytes, never `String.contains`.
 kernel (`proc_pidfdinfo` with `PROC_PIDFDVNODEPATHINFO`, `lsof`) names an open file by its physical path. A prefix match of open
 files against a folder resolved that way finds nothing under the temporary folder, so the test failed while the live check under
 `/Users/...` passed. Resolve the folder with `realpath(3)` before comparing it with paths the kernel reports.
+
+## A preview keeps the dimensions of the view it replaces (2026-12-17)
+
+Boris asked to refactor the Code Organism Shell view and agreed to an HTML preview first. I drew a flat SVG of a view that is a
+rotating 3D scene, and he answered "you made 2D instead of 3D". A flat mock hides what the redesign has to prove: lines that
+pass behind organs, labels that follow the camera, how a ring or a legend reads at any angle. Build the preview of a 3D view
+with the same vendored library the app uses (`vendor/js/three.bundle.js`, `window.MVThree`) and the same camera controls, and
+check it with headless Chrome (`--enable-unsafe-swiftshader --use-angle=swiftshader`) before showing it.
