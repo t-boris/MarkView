@@ -2078,6 +2078,78 @@ check(deliveries.run({ ...ordered.fixture, input: '{"order":{"ID":"42","Cents":"
         'Invalid assumptions still invalidate the whole simulation');
 }
 
+{
+    // Promise.all([quote(), reserve()]): each started task keeps its own lane,
+    // frames and outcome. Only the combined wait decides the caller's continuation.
+    const quoteFn = { ...workerFn, id: 'fn:quote', name: 'quote' };
+    const reserveFn = { id: 'fn:reserve', fileId: scenarioFile.id, name: 'reserve', sourceLocation: { ...spot(21), endLine: 25 } };
+    const held = { kind: 'Memory', name: 'held', declarations: [spot(20)], accesses: [
+        { role: 'Write', source: spot(23), operation: 'held[7]++', key: '7', functionId: reserveFn.id }] };
+    const model = { ...scenarioModel, modules: [scenarioModule], functions: [scenarioFn, quoteFn, reserveFn], anatomy: { sites: {
+        ports: [11, 22].map(line => ({ source: spot(line), mechanism: 'HTTP', direction: 'outbound',
+            operation: 'GET', destination: 'https://example.invalid' })),
+        behavior: { resources: [held], paths: { [scenarioFn.id]: [quoteFn, reserveFn].map(fn =>
+            ({ kind: 'Task', label: fn.name, source: spot(2), target: fn.id })) } },
+        scenario: { arguments: { [scenarioFn.id]: [], [quoteFn.id]: [], [reserveFn.id]: [] }, bodies: {
+            [scenarioFn.id]: [tokenAt(2, 'await Promise.all([quote(), reserve()])'), tokenAt(3, '9', 'Return')],
+            [quoteFn.id]: [tokenAt(11, 'await fetch()', 'Operation', 'response'), tokenAt(12, 'opaque()', 'Operation', 'price'),
+                tokenAt(13, 'price', 'Return')],
+            [reserveFn.id]: [tokenAt(22, 'await fetch()', 'Operation', 'response'), tokenAt(23, 'held[7]++'),
+                tokenAt(24, 'true', 'Return')]
+        } } } } };
+    const idx = O.indexModel(model);
+    const plan = O.simulationPlan(model, idx, O.systemIndex(model, idx), { label: 'Check', fnId: scenarioFn.id });
+    const choose = (path, line, mode, raw = 'null') =>
+        configure(path, path.controls.findIndex(c => c.source.line === line), mode, raw);
+    const lanes = path => {
+        const [quote, reserve] = path.rows.filter(r => r.kind === 'Call').map(r => r.lane);
+        const within = lane => path.rows.filter(r => r.lane === lane);
+        return { quote: within(quote), reserve: within(reserve), main: within('main'),
+            wait: path.rows.find(r => r.kind === 'Wait'), join: path.rows.find(r => r.kind === 'Join') };
+    };
+    const continued = path => path.rows.some(r => r.lane === 'main' && r.kind === 'Return');
+    const reserved = side => side.reserve.some(r => r.kind === 'Write' && r.frame.held['7'] === 1) &&
+        side.reserve.at(-1).kind === 'Resume' && side.reserve.at(-2).after[0].representation === 'true';
+
+    const pending = plan.run(plan.defaults);
+    const open = lanes(pending);
+    check(open.quote.at(-1).kind === 'Gap' && open.quote[0].lane !== open.reserve[0].lane && reserved(open),
+        'An unknown result of quote keeps the reserve lane walked to its return');
+    check(open.wait.outcome.startsWith('Outcome undetermined · quote') && !open.join && !continued(pending) &&
+        open.main.at(-1).kind === 'Gap' && open.main.at(-1).parents.join() === [open.wait.id, open.quote.at(-1).id].join(),
+        'The wait stays undetermined after an unknown task result and the caller does not continue');
+
+    const failing = plan.run(choose(pending, 11, 'Timeout'));
+    const broken = lanes(failing);
+    check(broken.quote.at(-1).kind === 'Error' && reserved(broken) && broken.wait.outcome.startsWith('Rejected · quote'),
+        'A rejected quote leaves the reserve lane available and shows the wait as rejected');
+    check(!broken.join && !continued(failing) && broken.main.at(-1).kind === 'Error' &&
+        broken.main.at(-1).parents.join() === [broken.wait.id, broken.quote.at(-1).id].join() &&
+        failing.controls.some(c => c.source.line === 22),
+        'The caller follows the rejection of the wait and the sibling keeps its own choices');
+
+    const sibling = lanes(plan.run(choose(pending, 22, 'Timeout')));
+    check(sibling.quote.at(-1).kind === 'Gap' && sibling.reserve.at(-1).kind === 'Error' &&
+        sibling.wait.outcome.startsWith('Rejected · reserve') && sibling.main.at(-1).parents.includes(sibling.reserve.at(-1).id) &&
+        !sibling.main.at(-1).parents.includes(sibling.quote.at(-1).id),
+        'A confirmed rejection settles the wait while another task result is unknown');
+
+    const fulfilled = plan.run(choose(pending, 12, 'Modeled result', '10'));
+    const whole = lanes(fulfilled);
+    check(whole.join.parents.join() === [whole.wait.id, whole.quote.at(-1).id, whole.reserve.at(-1).id].join() &&
+        whole.quote.at(-1).label === 'Return from quote' && whole.reserve.at(-1).label === 'Return from reserve' &&
+        whole.wait.outcome === 'All tasks fulfilled' && fulfilled.rows.at(-1).after[0].representation === '9',
+        'A successful join references both completed tasks before the caller continues');
+
+    for (const path of [pending, failing, fulfilled]) assert.deepStrictEqual(plan.run(path.fixture).rows, path.rows);
+    const seeded = lanes(plan.run({ ...failing.fixture, memory: '{"held":{"7":5}}' }));
+    const write = seeded.reserve.find(r => r.kind === 'Write');
+    check(seeded.quote.every(r => r.frame.held['7'] === 5) && write.frame.held['7'] === 6 &&
+        seeded.reserve[seeded.reserve.indexOf(write) - 1].frame.held['7'] === 5 && seeded.main.at(-1).frame.held['7'] === 6 &&
+        broken.quote.every(r => !r.frame.held) && failing.rows[0].frame.held === undefined,
+        'Each lane occurrence keeps the frame to restore when stepping back across a rejected sibling');
+}
+
 const separateBrokers = structuredClone(shop);
 const brokerSites = separateBrokers.anatomy.sites.ports.filter(p => p.direction === 'provider');
 brokerSites[0].destination = 'east.local:4222';
