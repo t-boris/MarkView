@@ -897,6 +897,53 @@ final class OrganismSystemsTests: XCTestCase {
         XCTAssertEqual(missing.model.anatomy?.organGroups?.flatMap { $0.functionIds ?? [] }, [])
     }
 
+    func testMovedCellTakesItsEntryPointWhileModuleEntriesAndTheRecordedSnapshotStay() throws {
+        let orders = "organ:services/orders", risk = "organ:services/risk"
+        files["services/orders/main.go"]? += "\nfunc HandleOrder(nc Publisher) {\n    submit(nc, types.Order{ID: \"2\"})\n}\n"
+        files["services/orders/tool.py"] = "if __name__ == \"__main__\":\n    pass\n"
+        let recorded = try withRules()
+        let handler = try XCTUnwrap(recorded.model.functions.first { $0.name == "HandleOrder" })
+        let sibling = try XCTUnwrap(recorded.model.functions.first { $0.name == "submit" && $0.fileId == handler.fileId })
+        let points = try XCTUnwrap(recorded.model.modules.first { $0.id == handler.moduleId }).entryPoints
+        let moving = try XCTUnwrap(points.first { $0.functionId == handler.id })
+        let script = try XCTUnwrap(points.first { $0.functionId == nil })
+        func card(_ id: String, in snapshot: OrganismSnapshotArtifact) throws -> OrganismBoundaryEvidence {
+            try XCTUnwrap(snapshot.model.anatomy?.organGroups?.first { $0.id == id }?.evidence)
+        }
+        func owner(_ fn: OrganismFunction, in snapshot: OrganismSnapshotArtifact) -> String? {
+            let groups = snapshot.model.anatomy?.organGroups ?? []
+            return groups.first { $0.functionIds?.contains(fn.id) == true }?.id ?? snapshot.model.anatomy?.organs[fn.moduleId]?.groupId
+        }
+
+        let applied = try preview(.init(kind: .move, source: orders, target: risk, members: [handler.id]), on: recorded)
+        let reopened = try withRules(try XCTUnwrap(applied.model.boundaries?.document))
+        XCTAssertEqual(reopened.model.anatomy?.organGroups, applied.model.anatomy?.organGroups)
+        for snapshot in [applied, reopened] {
+            let to = try card(risk, in: snapshot), from = try card(orders, in: snapshot)
+            XCTAssertTrue(to.entryPointIds.contains(moving.id))
+            XCTAssertTrue(to.responsibility.contains("HandleOrder"))
+            XCTAssertFalse(from.entryPointIds.contains(moving.id))
+            XCTAssertFalse(from.responsibility.contains("HandleOrder"))
+            XCTAssertTrue(from.entryPointIds.contains(script.id), "A module-precision entry point stays with its module")
+            XCTAssertEqual(owner(handler, in: snapshot), risk)
+            XCTAssertEqual(owner(sibling, in: snapshot), orders)
+            let all = try XCTUnwrap(snapshot.model.anatomy?.organGroups).flatMap { $0.evidence?.entryPointIds ?? [] }
+            XCTAssertEqual(all.sorted(), snapshot.model.modules.flatMap(\.entryPoints).map(\.id).sorted())
+            let scoped = OrganismAnatomyLayout.applyFolderScope(model: snapshot.model, layout: snapshot.layout, folderPath: "services")
+            let shown = try XCTUnwrap(scoped.model.anatomy?.organGroups)
+            XCTAssertEqual(shown.first { $0.id == risk }?.evidence?.entryPointIds, to.entryPointIds)
+            XCTAssertEqual(shown.first { $0.id == orders }?.evidence?.entryPointIds, from.entryPointIds)
+        }
+
+        // DEC-005: the snapshot bound to an earlier recording has no move rule, so both cells are in Orders.
+        let before = try card(orders, in: recorded)
+        XCTAssertTrue(before.entryPointIds.contains(moving.id))
+        XCTAssertTrue(before.responsibility.contains("HandleOrder"))
+        XCTAssertFalse(try card(risk, in: recorded).entryPointIds.contains(moving.id))
+        XCTAssertEqual(owner(handler, in: recorded), orders)
+        XCTAssertEqual(owner(sibling, in: recorded), orders)
+    }
+
     func testMissingAndAmbiguousMemberRequireExplicitReplacement() throws {
         let risk = "organ:services/risk", orders = "organ:services/orders", ledger = "mod:services/risk/ledger"
         let moved = try preview(.init(kind: .move, source: risk, target: orders, members: [ledger]), on: withRules())

@@ -1471,6 +1471,9 @@ const systems = O.systemIndex(shop);
         sourceLocation: { ...ship, line: 40, endLine: 43 } };
     before.functions.push(sibling);
     sibling.directCalls = [{ expression: 'submit()', functionId: submit.id, source: { ...ship, line: 41 } }];
+    before.modules.find(m => m.id === submit.moduleId).entryPoints = [
+        { id: 'ep:submit', name: submit.name, kind: 'handler', filePath: ship.filePath, line: 10, functionId: submit.id },
+        { id: 'ep:script', name: '__main__', kind: 'programEntry', filePath: 'services/orders/format.go', line: 1 }];
     const moved = structuredClone(before);
     const [, orders, risk] = moved.anatomy.organGroups;
     orders.projectDefined = risk.projectDefined = true;
@@ -1488,6 +1491,13 @@ const systems = O.systemIndex(shop);
         to.ports.some(p => p.direction === 'inbound' && p.title.includes('Audit')) &&
         to.ports.some(p => p.title.includes('orders.created') && p.direction === 'outbound'),
         'Two cells from the same file have separate homes and ports');
+    const entryIds = detail => detail.entries.map(ep => ep.id).join();
+    const entryPorts = detail => detail.ports.filter(p => p.target.kind === 'entryPoint').map(p => p.target.id).join();
+    const home = anatomyOf(before, before.anatomy.organGroups[1]);
+    check(entryIds(to) === 'ep:submit' && entryPorts(to) === 'ep:submit' &&
+        entryIds(from) === 'ep:script' && entryPorts(from) === 'ep:script' &&
+        entryIds(home) === 'ep:submit,ep:script' && entryIds(anatomyOf(before, before.anatomy.organGroups[2])) === '',
+        'An entry point follows its pinned cell, a module-precision one stays, and the earlier snapshot keeps both in orders');
     const groupMetrics = [orders, risk].map(g => metricMap(moved, g));
     check(!groupMetrics[0].Functions.rows.some(r => r.id === submit.id) &&
         groupMetrics[1].Functions.rows.some(r => r.id === submit.id) &&
