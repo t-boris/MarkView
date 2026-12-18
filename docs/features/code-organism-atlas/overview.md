@@ -22,17 +22,17 @@ schema: 1
 related: code-organism
 updated: 2026-12-12
 understanding_notes:
-  Problem: Существующая карта показывает группы модулей и возможные связи. Цель атласа — объяснить, почему код объединён в орган, что пересекает его границу и какие шаги конкретного вызова можно восстановить.
-  Target Users: Основной пользователь — разработчик, который впервые изучает репозиторий. Разработчик, знакомый с архитектурой команды, также может закрепить границы органов в проекте.
-  Primary Workflow: "В X-Ray → Organism предусмотрены три точки входа: открыть орган и его клетки, проследить систему на той же карте или выбрать вызов и пройти по его шагам."
-  Permissions: Исследование читает исходники. Разработчик явно применяет изменения группировки к атласу проекта. Симуляция использует заданные данные и моделирует внешние операции без реальных побочных эффектов.
-  Failure Scenarios: Критерии различают неизвестную цель вызова, пробел в записи и наблюдаемую операцию без точной привязки к коду. Неоднозначный перенос закреплённого участника требует проверки.
-  Data Model: У поведенческой единицы один домашний орган. Выражение может участвовать в нескольких системах, а повторные вызовы одной функции представлены отдельными шагами. Для значений и связей указаны происхождение и точность.
-  Notifications: Внешние уведомления для этого сценария не требуются.
-  Security: Критерии требуют обозначать скрытые значения и исключать из журналов содержимое приватных документов и заголовки с учётными данными.
-  Analytics: Размер кода и связи между органами входят в сам атлас. Сбор статистики использования в объём функции не входит.
-  Dependencies: В коде уже есть группировка модулей, анализ рабочего дерева и Git-ревизий, привязка публикаций и подписок к исходникам, воспроизведение и сравнение записей на одном снимке.
-  Acceptance Criteria: Черновики REQ-001–022 задают проверяемые результаты для всех четырёх этапов. Например, в сценарии Orders → Risk через NATS передаются байты ID, сумма остаётся в Orders, а наблюдаемое получение требует события записи. Дополнительных вопросов владельцу для подготовки спецификации нет. Статус DEC-001–004 остаётся proposed.
+  Problem: The existing map shows groups of modules and possible connections. The atlas explains why code is grouped into an organ, what crosses its boundary and which steps of a particular call can be reconstructed.
+  Target Users: The main user is a developer who studies the repository for the first time. A developer who knows the team's architecture can also pin the organ boundaries in the project.
+  Primary Workflow: "X-Ray → Organism has three ways in: open an organ and its cells, follow a system on the same map, or select a call and walk through its steps."
+  Permissions: Exploration reads the sources. The developer applies grouping changes to the project's atlas explicitly. Simulation uses supplied data and models external operations without real side effects.
+  Failure Scenarios: The criteria distinguish an unknown call target, a gap in a recording and an observed operation without an exact source binding. An ambiguous move of a pinned member requires review.
+  Data Model: A behavioral unit has one home organ. An expression can take part in several systems, and repeated calls of one function are separate steps. Values and relations state their origin and precision.
+  Notifications: This scenario needs no external notifications.
+  Security: The criteria require masked values to be marked as such, and keep the contents of private documents and headers with credentials out of the logs.
+  Analytics: Code size and the connections between organs are part of the atlas itself. Collecting usage statistics is out of scope.
+  Dependencies: The code already has module grouping, analysis of the working tree and Git revisions, binding of publications and subscriptions to sources, and playback and comparison of recordings on one snapshot.
+  Acceptance Criteria: REQ-001–022 define verifiable results for all four stages. For example, in the Orders → Risk scenario over NATS the bytes of the ID are sent, the amount stays in Orders, and an observed receipt requires an event in the recording. No further questions for the owner are needed. DEC-001–006 are accepted.
 questions_left: 0
 ---
 
