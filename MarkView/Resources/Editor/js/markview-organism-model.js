@@ -139,7 +139,9 @@
      * Software-architecture layer visual grammar (DEC-013, DEC-016).
      * Internal system keys stay stable for snapshot compatibility while user-facing labels
      * use clear engineering terminology without biological jargon.
-     * @type {Record<string, { id: string, layerId: string, label: string, organLabel: string, membraneStyle: string, membraneDark: string, coreDark: string, rimDark: string, membraneLight: string, coreLight: string, rimLight: string, accentDark: string, accentLight: string, icon: string }>}
+     * `shape` is the solid a module of the system and an organ led by it are drawn as, one per system;
+     * `icon` is the same silhouette as a text glyph.
+     * @type {Record<string, { id: string, layerId: string, label: string, organLabel: string, shape: string, membraneDark: string, coreDark: string, rimDark: string, membraneLight: string, coreLight: string, rimLight: string, accentDark: string, accentLight: string, icon: string }>}
      */
     const SYSTEM_PALETTE = {
         sensory: {
@@ -147,7 +149,7 @@
             layerId: 'interface',
             label: 'Interface',
             organLabel: 'UI, Views & API Entry',
-            membraneStyle: 'dermal',
+            shape: 'screen',
             membraneDark: '#3b82f6',
             coreDark: '#102a5c',
             rimDark: '#93c5fd',
@@ -156,14 +158,14 @@
             rimLight: '#1e40af',
             accentDark: '#60a5fa',
             accentLight: '#1d4ed8',
-            icon: '◎'
+            icon: '▭'
         },
         nervous: {
             id: 'nervous',
             layerId: 'core',
             label: 'Core Logic',
             organLabel: 'Orchestration & Domain Rules',
-            membraneStyle: 'neural',
+            shape: 'crystal',
             membraneDark: '#a855f7',
             coreDark: '#331459',
             rimDark: '#e9d5ff',
@@ -172,14 +174,14 @@
             rimLight: '#5b21b6',
             accentDark: '#c084fc',
             accentLight: '#6d28d9',
-            icon: '✦'
+            icon: '⬠'
         },
         circulatory: {
             id: 'circulatory',
             layerId: 'transport',
             label: 'Transport',
             organLabel: 'Bridges, HTTP, gRPC & Messaging',
-            membraneStyle: 'vascular',
+            shape: 'loop',
             membraneDark: '#f43f8e',
             coreDark: '#5c1031',
             rimDark: '#fda4cf',
@@ -188,14 +190,14 @@
             rimLight: '#9d174d',
             accentDark: '#fb7185',
             accentLight: '#be185d',
-            icon: '⇄'
+            icon: '◯'
         },
         digestive: {
             id: 'digestive',
             layerId: 'data',
             label: 'Data',
             organLabel: 'Databases, Storage & Persistence',
-            membraneStyle: 'visceral',
+            shape: 'drum',
             membraneDark: '#facc15',
             coreDark: '#574105',
             rimDark: '#fef08a',
@@ -204,14 +206,14 @@
             rimLight: '#854d0e',
             accentDark: '#fde047',
             accentLight: '#a16207',
-            icon: '⬡'
+            icon: '⌭'
         },
         skeletal: {
             id: 'skeletal',
             layerId: 'foundation',
             label: 'Foundation',
             organLabel: 'Shared Types, Contracts & Utilities',
-            membraneStyle: 'cartilage',
+            shape: 'block',
             membraneDark: '#94a3b8',
             coreDark: '#273242',
             rimDark: '#e2e8f0',
@@ -220,14 +222,14 @@
             rimLight: '#334155',
             accentDark: '#cbd5e1',
             accentLight: '#475569',
-            icon: '❖'
+            icon: '◼'
         },
         muscular: {
             id: 'muscular',
             layerId: 'runtime',
             label: 'Runtime',
             organLabel: 'Workers, CLI, Subprocesses & Adapters',
-            membraneStyle: 'striated',
+            shape: 'nut',
             membraneDark: '#ff6b2b',
             coreDark: '#5c2008',
             rimDark: '#ffb48f',
@@ -236,14 +238,14 @@
             rimLight: '#9a3412',
             accentDark: '#fb923c',
             accentLight: '#c2410c',
-            icon: '⚡'
+            icon: '⬡'
         },
         immune: {
             id: 'immune',
             layerId: 'security',
             label: 'Security',
             organLabel: 'Authentication, Authorization & Secrets',
-            membraneStyle: 'cartilage',
+            shape: 'pyramid',
             membraneDark: '#22c55e',
             coreDark: '#0b3d1f',
             rimDark: '#86efac',
@@ -252,14 +254,14 @@
             rimLight: '#166534',
             accentDark: '#4ade80',
             accentLight: '#15803d',
-            icon: '⛨'
+            icon: '▲'
         },
         connective: {
             id: 'connective',
             layerId: 'types',
             label: 'Types & Contracts',
             organLabel: 'Shared Types, Schemas & Generated Contracts',
-            membraneStyle: 'cartilage',
+            shape: 'diamond',
             membraneDark: '#d9a066',
             coreDark: '#4a3015',
             rimDark: '#f2d3ad',
@@ -268,14 +270,14 @@
             rimLight: '#754a22',
             accentDark: '#e6b887',
             accentLight: '#8a5a2b',
-            icon: '◇'
+            icon: '◆'
         },
         respiratory: {
             id: 'respiratory',
             layerId: 'external',
             label: 'Adapters & External I/O',
             organLabel: 'Clients, Providers & Gateways to the Outside',
-            membraneStyle: 'dermal',
+            shape: 'plug',
             membraneDark: '#00e5ff',
             coreDark: '#053e47',
             rimDark: '#a5f3fc',
@@ -284,7 +286,7 @@
             rimLight: '#155e75',
             accentDark: '#22d3ee',
             accentLight: '#0e7490',
-            icon: '⇄'
+            icon: '⬭'
         }
     };
 
@@ -652,13 +654,36 @@
             layerId: entry.layerId,
             label: entry.label,
             organLabel: entry.organLabel,
-            membraneStyle: entry.membraneStyle,
+            shape: entry.shape,
             membrane: dark ? entry.membraneDark : entry.membraneLight,
             core: dark ? entry.coreDark : entry.coreLight,
             rim: dark ? entry.rimDark : entry.rimLight,
             accent: dark ? entry.accentDark : entry.accentLight,
             icon: entry.icon
         };
+    }
+
+    /**
+     * What an organ is made of: its modules counted by system, largest first, and the system that leads it.
+     * Equal counts keep the order of `SYSTEM_PALETTE`, so one model always gives one answer. A module with no
+     * system counts as Core Logic, as it is drawn.
+     * @param {{ moduleIds?: string[] }} region
+     * @param {any} anatomy
+     * @returns {{ total: number, dominant: string, systems: Array<{ system: string, count: number }> }}
+     */
+    function organComposition(region, anatomy) {
+        const organs = (anatomy && anatomy.organs) || {};
+        /** @type {Record<string, number>} */ const counts = {};
+        const ids = (region && region.moduleIds) || [];
+        ids.forEach(function (id) {
+            const system = organs[id] && SYSTEM_PALETTE[organs[id].system] ? organs[id].system : 'nervous';
+            counts[system] = (counts[system] || 0) + 1;
+        });
+        const order = Object.keys(SYSTEM_PALETTE);
+        const systems = order.filter(function (system) { return counts[system]; })
+            .map(function (system) { return { system: system, count: counts[system] }; })
+            .sort(function (a, b) { return b.count - a.count || order.indexOf(a.system) - order.indexOf(b.system); });
+        return { total: ids.length, dominant: systems.length ? systems[0].system : 'nervous', systems: systems };
     }
 
     /**
@@ -4339,6 +4364,7 @@
         zoneDisplayLabel: zoneDisplayLabel,
         formatCompactNumber: formatCompactNumber,
         systemPalette: systemPalette,
+        organComposition: organComposition,
         protocolStyle: protocolStyle,
         peerKindMeta: peerKindMeta,
         anatomyChannelMap: anatomyChannelMap,

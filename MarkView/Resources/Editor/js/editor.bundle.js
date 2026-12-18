@@ -12098,7 +12098,7 @@ window.MVPanels = {
       layerId: "interface",
       label: "Interface",
       organLabel: "UI, Views & API Entry",
-      membraneStyle: "dermal",
+      shape: "screen",
       membraneDark: "#3b82f6",
       coreDark: "#102a5c",
       rimDark: "#93c5fd",
@@ -12107,14 +12107,14 @@ window.MVPanels = {
       rimLight: "#1e40af",
       accentDark: "#60a5fa",
       accentLight: "#1d4ed8",
-      icon: "\u25CE"
+      icon: "\u25AD"
     },
     nervous: {
       id: "nervous",
       layerId: "core",
       label: "Core Logic",
       organLabel: "Orchestration & Domain Rules",
-      membraneStyle: "neural",
+      shape: "crystal",
       membraneDark: "#a855f7",
       coreDark: "#331459",
       rimDark: "#e9d5ff",
@@ -12123,14 +12123,14 @@ window.MVPanels = {
       rimLight: "#5b21b6",
       accentDark: "#c084fc",
       accentLight: "#6d28d9",
-      icon: "\u2726"
+      icon: "\u2B20"
     },
     circulatory: {
       id: "circulatory",
       layerId: "transport",
       label: "Transport",
       organLabel: "Bridges, HTTP, gRPC & Messaging",
-      membraneStyle: "vascular",
+      shape: "loop",
       membraneDark: "#f43f8e",
       coreDark: "#5c1031",
       rimDark: "#fda4cf",
@@ -12139,14 +12139,14 @@ window.MVPanels = {
       rimLight: "#9d174d",
       accentDark: "#fb7185",
       accentLight: "#be185d",
-      icon: "\u21C4"
+      icon: "\u25EF"
     },
     digestive: {
       id: "digestive",
       layerId: "data",
       label: "Data",
       organLabel: "Databases, Storage & Persistence",
-      membraneStyle: "visceral",
+      shape: "drum",
       membraneDark: "#facc15",
       coreDark: "#574105",
       rimDark: "#fef08a",
@@ -12155,14 +12155,14 @@ window.MVPanels = {
       rimLight: "#854d0e",
       accentDark: "#fde047",
       accentLight: "#a16207",
-      icon: "\u2B21"
+      icon: "\u232D"
     },
     skeletal: {
       id: "skeletal",
       layerId: "foundation",
       label: "Foundation",
       organLabel: "Shared Types, Contracts & Utilities",
-      membraneStyle: "cartilage",
+      shape: "block",
       membraneDark: "#94a3b8",
       coreDark: "#273242",
       rimDark: "#e2e8f0",
@@ -12171,14 +12171,14 @@ window.MVPanels = {
       rimLight: "#334155",
       accentDark: "#cbd5e1",
       accentLight: "#475569",
-      icon: "\u2756"
+      icon: "\u25FC"
     },
     muscular: {
       id: "muscular",
       layerId: "runtime",
       label: "Runtime",
       organLabel: "Workers, CLI, Subprocesses & Adapters",
-      membraneStyle: "striated",
+      shape: "nut",
       membraneDark: "#ff6b2b",
       coreDark: "#5c2008",
       rimDark: "#ffb48f",
@@ -12187,14 +12187,14 @@ window.MVPanels = {
       rimLight: "#9a3412",
       accentDark: "#fb923c",
       accentLight: "#c2410c",
-      icon: "\u26A1"
+      icon: "\u2B21"
     },
     immune: {
       id: "immune",
       layerId: "security",
       label: "Security",
       organLabel: "Authentication, Authorization & Secrets",
-      membraneStyle: "cartilage",
+      shape: "pyramid",
       membraneDark: "#22c55e",
       coreDark: "#0b3d1f",
       rimDark: "#86efac",
@@ -12203,14 +12203,14 @@ window.MVPanels = {
       rimLight: "#166534",
       accentDark: "#4ade80",
       accentLight: "#15803d",
-      icon: "\u26E8"
+      icon: "\u25B2"
     },
     connective: {
       id: "connective",
       layerId: "types",
       label: "Types & Contracts",
       organLabel: "Shared Types, Schemas & Generated Contracts",
-      membraneStyle: "cartilage",
+      shape: "diamond",
       membraneDark: "#d9a066",
       coreDark: "#4a3015",
       rimDark: "#f2d3ad",
@@ -12219,14 +12219,14 @@ window.MVPanels = {
       rimLight: "#754a22",
       accentDark: "#e6b887",
       accentLight: "#8a5a2b",
-      icon: "\u25C7"
+      icon: "\u25C6"
     },
     respiratory: {
       id: "respiratory",
       layerId: "external",
       label: "Adapters & External I/O",
       organLabel: "Clients, Providers & Gateways to the Outside",
-      membraneStyle: "dermal",
+      shape: "plug",
       membraneDark: "#00e5ff",
       coreDark: "#053e47",
       rimDark: "#a5f3fc",
@@ -12235,7 +12235,7 @@ window.MVPanels = {
       rimLight: "#155e75",
       accentDark: "#22d3ee",
       accentLight: "#0e7490",
-      icon: "\u21C4"
+      icon: "\u2B2D"
     }
   };
   const PROTOCOL_STYLES = {
@@ -12538,13 +12538,31 @@ window.MVPanels = {
       layerId: entry.layerId,
       label: entry.label,
       organLabel: entry.organLabel,
-      membraneStyle: entry.membraneStyle,
+      shape: entry.shape,
       membrane: dark ? entry.membraneDark : entry.membraneLight,
       core: dark ? entry.coreDark : entry.coreLight,
       rim: dark ? entry.rimDark : entry.rimLight,
       accent: dark ? entry.accentDark : entry.accentLight,
       icon: entry.icon
     };
+  }
+  function organComposition(region, anatomy) {
+    const organs = anatomy && anatomy.organs || {};
+    const counts = {};
+    const ids = region && region.moduleIds || [];
+    ids.forEach(function(id) {
+      const system = organs[id] && SYSTEM_PALETTE[organs[id].system] ? organs[id].system : "nervous";
+      counts[system] = (counts[system] || 0) + 1;
+    });
+    const order = Object.keys(SYSTEM_PALETTE);
+    const systems = order.filter(function(system) {
+      return counts[system];
+    }).map(function(system) {
+      return { system, count: counts[system] };
+    }).sort(function(a, b) {
+      return b.count - a.count || order.indexOf(a.system) - order.indexOf(b.system);
+    });
+    return { total: ids.length, dominant: systems.length ? systems[0].system : "nervous", systems };
   }
   function protocolStyle(transport, isDark) {
     const dark = isDark !== false;
@@ -15730,6 +15748,7 @@ window.MVPanels = {
     zoneDisplayLabel,
     formatCompactNumber,
     systemPalette,
+    organComposition,
     protocolStyle,
     peerKindMeta,
     anatomyChannelMap,
@@ -17064,6 +17083,26 @@ window.MVPanels = {
       attach(types, type.source.filePath + "|" + type.name, type);
     }
     const protocol = /* @__PURE__ */ new Set(["HTTP", "gRPC", "Bridge", "Queue", "IPC"]);
+    const carriers = {
+      HTTP: "httpRpc",
+      gRPC: "grpc",
+      Bridge: "bridge",
+      Queue: "ipcQueue",
+      IPC: "ipcQueue",
+      Database: "storage",
+      File: "storage"
+    };
+    const stores = { Database: "database", File: "filesystem" };
+    const outside = (anatomy.externalExchanges || []).slice().sort((a, b) => a.id < b.id ? -1 : 1);
+    function outsideNode(kind, direction, actor, hub) {
+      const carrier = hub ? "messageBus" : carriers[kind];
+      const source = actor.source;
+      const way = (e) => e.direction === direction || e.direction === "bidirectional";
+      const proof = (e, exact) => (e.evidence || []).some((v) => v.filePath === source.filePath && (!exact || v.line === source.line));
+      const peers = outside.filter((e) => e.transport === carrier && (!stores[kind] || e.peerKind === stores[kind]));
+      const pick = (test) => peers.find((e) => way(e) && test(e)) || peers.find(test);
+      return (pick((e) => proof(e, true)) || pick((e) => proof(e, false)) || pick((e) => (e.connectedModuleIds || []).includes(actor.moduleId)))?.id || null;
+    }
     const brokers = /* @__PURE__ */ new Map(), connections = /* @__PURE__ */ new Map();
     const operations = /* @__PURE__ */ new Map();
     function exchange(kind, operation, peer, direction, source, format, options = {}) {
@@ -17096,6 +17135,7 @@ window.MVPanels = {
       const entry = add("exchange", kind, label, points, {
         peer,
         boundary,
+        exchangeId: outsideNode(kind, direction, actor, options.hub),
         gap: options.gap || (options.registration && !participant && !options.inline ? "Handler unresolved" : "")
       });
       if (!entry) return null;
@@ -19829,7 +19869,8 @@ window.MVPanels = {
         const from = shown(a) ? a.moduleId : null, to = shown(b) ? b.moduleId : null;
         const hidden = !from ? a?.home?.name : !to ? b?.home?.name : "";
         const emphasis = paired.has(row.id);
-        const key = JSON.stringify([
+        const local = row.boundary && (a || b);
+        const key = row.boundary && !emphasis ? JSON.stringify([row.layer, local?.home?.id, row.exchangeId || row.peer, row.mechanism]) : JSON.stringify([
           row.layer,
           a?.home?.id,
           b?.home?.id,
@@ -19848,11 +19889,15 @@ window.MVPanels = {
           fromFunction: from && a.pin,
           toFunction: to && b.pin,
           observed: row.check && reached ? reached.has(row.id) : void 0,
+          exchangeId: row.boundary ? row.exchangeId || null : void 0,
+          peer: row.boundary ? row.peer : void 0,
           start: a?.home?.name || row.peer || "Unknown",
           end: b?.home?.name || row.peer || "Unknown",
           hidden
         });
-        bundles.get(key).entries.push(row);
+        const bundle = bundles.get(key);
+        bundle.entries.push(row);
+        if (row.boundary && !!from !== !!bundle.from) bundle.both = true;
       }
     }
     return Array.from(bundles.values()).sort((a, b) => Number(b.emphasis) - Number(a.emphasis) || Number(!!b.observed) - Number(!!a.observed) || b.entries.length - a.entries.length);
@@ -19964,24 +20009,6 @@ window.MVPanels = {
   function isDarkTheme() {
     return document.documentElement.getAttribute("data-theme") !== "light";
   }
-  function morphologyStyleCode(style) {
-    switch (style) {
-      case "dermal":
-        return 0;
-      case "neural":
-        return 1;
-      case "vascular":
-        return 2;
-      case "visceral":
-        return 3;
-      case "cartilage":
-        return 4;
-      case "striated":
-        return 5;
-      default:
-        return 1;
-    }
-  }
   function createOrganicGeometry(THREE, seed, detail, amplitude, stretchY) {
     const geom = new THREE.IcosahedronGeometry(1, detail);
     const pos = geom.attributes.position;
@@ -20003,78 +20030,74 @@ window.MVPanels = {
     geom.computeVertexNormals();
     return geom;
   }
-  function createOrganMorphologyGeometry(THREE, style, seed) {
-    const geom = new THREE.IcosahedronGeometry(1, 3);
-    const pos = geom.attributes.position;
-    const p1 = seed % 97 * 0.11;
-    const p2 = (seed >>> 6) % 89 * 0.13;
-    const p3 = (seed >>> 12) % 83 * 0.17;
-    for (let i = 0; i < pos.count; i++) {
-      let x = pos.getX(i);
-      let y = pos.getY(i);
-      let z = pos.getZ(i);
-      if (style === "dermal") {
-        const rXY = Math.sqrt(x * x + y * y);
-        const cupIndent = z > 0 ? -0.18 * Math.exp(-rXY * rXY * 2.4) : 0;
-        const lipRim = Math.exp(-Math.pow(rXY - 0.78, 2) * 14) * 0.12;
-        const micro = Math.sin(x * 4.5 + p1) * Math.cos(y * 4.5 + p2) * 0.035;
-        const s = 1 + lipRim + micro;
-        x = x * 1.16 * s;
-        y = y * 1.06 * s;
-        z = (z * 0.64 + cupIndent) * s;
-      } else if (style === "neural") {
-        const foldA = Math.sin(x * 5.2 + y * 3.1 + p1) * Math.cos(z * 4.6 - x * 2.3 + p2);
-        const foldB = Math.sin(y * 6.4 - z * 4.8 + p3) * Math.cos(x * 5.6 + p1);
-        const gyri = 1 - Math.abs(foldA * 0.62 + foldB * 0.38);
-        const cleft = Math.exp(-x * x * 18) * (y > 0 ? -0.09 : -0.03);
-        const s = 0.94 + gyri * 0.14 + cleft;
-        x = x * 1.12 * s;
-        y = y * 0.95 * s;
-        z = z * 1.06 * s;
-      } else if (style === "vascular") {
-        const taper = y < 0 ? 1 + y * 0.34 : 1 + y * 0.12;
-        const atrialSplit = y > 0.15 ? 0.11 * Math.cos(Math.atan2(z, x) * 2 + 0.35) * y : 0;
-        const chamber = Math.sin(y * 3.2 + p1) * 0.05;
-        const apexTilt = y < 0 ? -y * 0.16 : 0;
-        x = (x * taper * 1.02 + apexTilt) * (1 + atrialSplit + chamber);
-        y = y * 1.18 * (1 + chamber * 0.5);
-        z = z * taper * 0.96 * (1 + atrialSplit * 0.6);
-      } else if (style === "visceral") {
-        const lobe1 = Math.max(0, x * 0.6 + y * 0.45 + z * 0.55);
-        const lobe2 = Math.max(0, -x * 0.7 + y * 0.25 - z * 0.4);
-        const lobe3 = Math.max(0, -y * 0.8 + z * 0.45);
-        const bulges = 0.14 * (Math.pow(lobe1, 1.8) + Math.pow(lobe2, 1.8) + Math.pow(lobe3, 1.8));
-        const soft = Math.sin(x * 2.8 + p1) * Math.cos(y * 2.5 + p2) * 0.06;
-        const s = 0.93 + bulges + soft;
-        x = x * 1.14 * s;
-        y = y * 0.92 * s;
-        z = z * 1.04 * s;
-      } else if (style === "cartilage") {
-        const eqRidge = Math.exp(-y * y * 6.5) * 0.14;
-        const facet = Math.cos(Math.atan2(z, x) * 6 + p1) * 0.055;
-        const s = 0.96 + eqRidge + facet;
-        x = x * 1.06 * s;
-        y = y * 0.86 * s;
-        z = z * 1.06 * s;
-      } else if (style === "striated") {
-        const along = Math.abs(x);
-        const spindle = Math.max(0.42, 1.08 - along * along * 0.55);
-        const striation = Math.sin(Math.atan2(z, y) * 9 + p2) * 0.045 * (1 - along * 0.5);
-        x = x * 1.38;
-        y = y * 0.78 * (spindle + striation);
-        z = z * 0.78 * (spindle + striation);
-      } else {
-        const h = Math.sin(x * 2.4 + p1) * Math.cos(y * 2.2 + p2) * Math.sin(z * 2.5 + p3);
-        const s = 1 + 0.08 * h;
-        x *= s;
-        y *= s;
-        z *= s;
-      }
-      pos.setXYZ(i, x, y, z);
+  function createSystemShapeGeometry(THREE, shape) {
+    let geom;
+    switch (shape) {
+      case "screen":
+        geom = new THREE.BoxGeometry(1.7, 1.15, 0.36);
+        break;
+      case "crystal":
+        geom = new THREE.IcosahedronGeometry(1, 0);
+        break;
+      case "loop":
+        geom = new THREE.TorusGeometry(0.7, 0.28, 14, 40);
+        break;
+      case "drum":
+        geom = new THREE.CylinderGeometry(0.75, 0.75, 1.2, 36);
+        break;
+      case "block":
+        geom = new THREE.BoxGeometry(1.15, 1.15, 1.15);
+        break;
+      case "nut":
+        geom = new THREE.CylinderGeometry(0.85, 0.85, 0.6, 6);
+        break;
+      case "pyramid":
+        geom = new THREE.ConeGeometry(0.9, 1.5, 4);
+        break;
+      case "diamond":
+        geom = new THREE.OctahedronGeometry(1, 0);
+        break;
+      case "plug":
+        geom = new THREE.CapsuleGeometry(0.45, 1, 8, 20);
+        break;
+      default:
+        geom = new THREE.SphereGeometry(1, 28, 18);
     }
-    pos.needsUpdate = true;
-    geom.computeVertexNormals();
+    geom.center();
+    geom.computeBoundingSphere();
+    const fit = 1 / geom.boundingSphere.radius;
+    geom.scale(fit, fit, fit);
     return geom;
+  }
+  function traceSystemShape(ctx, shape, x, y, r) {
+    const polygon = (sides, turn, sy) => {
+      for (let i = 0; i < sides; i++) {
+        const a = turn + i / sides * Math.PI * 2;
+        ctx[i ? "lineTo" : "moveTo"](x + Math.cos(a) * r, y + Math.sin(a) * r * sy);
+      }
+      ctx.closePath();
+    };
+    ctx.beginPath();
+    if (shape === "screen") ctx.rect(x - r * 0.95, y - r * 0.62, r * 1.9, r * 1.24);
+    else if (shape === "crystal") polygon(5, -Math.PI / 2, 1);
+    else if (shape === "loop") {
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.moveTo(x + r * 0.45, y);
+      ctx.arc(x, y, r * 0.45, 0, Math.PI * 2);
+    } else if (shape === "drum") {
+      ctx.ellipse(x, y - r * 0.55, r * 0.78, r * 0.28, 0, Math.PI, 0);
+      ctx.lineTo(x + r * 0.78, y + r * 0.55);
+      ctx.ellipse(x, y + r * 0.55, r * 0.78, r * 0.28, 0, 0, Math.PI);
+      ctx.closePath();
+    } else if (shape === "block") ctx.rect(x - r * 0.75, y - r * 0.75, r * 1.5, r * 1.5);
+    else if (shape === "nut") polygon(6, 0, 0.9);
+    else if (shape === "pyramid") polygon(3, -Math.PI / 2, 1);
+    else if (shape === "diamond") polygon(4, -Math.PI / 2, 1);
+    else if (shape === "plug") {
+      ctx.arc(x, y - r * 0.5, r * 0.5, Math.PI, 0);
+      ctx.arc(x, y + r * 0.5, r * 0.5, 0, Math.PI);
+      ctx.closePath();
+    } else ctx.arc(x, y, r, 0, Math.PI * 2);
   }
   function createBodyDermisGeometry(THREE) {
     const geom = new THREE.SphereGeometry(1, 44, 30);
@@ -20210,38 +20233,19 @@ window.MVPanels = {
     tex.needsUpdate = true;
     return tex;
   }
-  function createBiologicalMembraneMaterial(THREE, pal, phase, dark, styleCode, pulseRateHz) {
+  function createBiologicalMembraneMaterial(THREE, pal, phase, dark) {
     const vertexShader = [
       "uniform float uTime;",
       "uniform float uPhase;",
       "uniform float uBreath;",
-      "uniform float uStyle;",
-      "uniform float uPulseRate;",
       "uniform float uExcite;",
       "varying vec3 vNormalView;",
       "varying vec3 vViewPos;",
       "varying vec3 vLocalPos;",
       "void main() {",
       "    vLocalPos = position;",
-      "    float disp = 0.0;",
-      "    if (uBreath > 0.01) {",
-      "        if (abs(uStyle - 2.0) < 0.5) {",
-      "            // True systolic/diastolic cardiac heartbeat for circulatory heart organs",
-      "            float beat = uTime * max(0.6, uPulseRate) * 6.28318 + uPhase;",
-      "            float s1 = pow(max(0.0, sin(beat)), 6.0);",
-      "            float s2 = 0.38 * pow(max(0.0, sin(beat - 0.65)), 8.0);",
-      "            disp = (s1 + s2) * (0.068 + uExcite * 0.035) * uBreath;",
-      "        } else if (abs(uStyle - 3.0) < 0.5) {",
-      "            // Slow visceral peristaltic breathing",
-      "            disp = sin(uTime * 1.45 - position.y * 3.6 + uPhase) * 0.032 * uBreath;",
-      "        } else if (abs(uStyle - 5.0) < 0.5) {",
-      "            // Subtle muscular contraction along longitudinal fibers",
-      "            disp = sin(uTime * 1.85 + uPhase) * 0.028 * (1.0 - abs(position.x) * 0.5) * uBreath;",
-      "        } else {",
-      "            disp = sin(uTime * 1.15 + uPhase + position.y * 2.5 + position.x * 1.8) * (0.022 + uExcite * 0.014) * uBreath;",
-      "        }",
-      "    }",
-      "    vec3 displaced = position + normal * disp;",
+      "    float disp = sin(uTime * 1.15 + uPhase) * (0.022 + uExcite * 0.014) * uBreath;",
+      "    vec3 displaced = position * (1.0 + disp);",
       "    vec4 mvPos = modelViewMatrix * vec4(displaced, 1.0);",
       "    vViewPos = -mvPos.xyz;",
       "    vNormalView = normalize(normalMatrix * normal);",
@@ -20256,7 +20260,6 @@ window.MVPanels = {
       "uniform vec3 uWaitColor;",
       "uniform float uTime;",
       "uniform float uPhase;",
-      "uniform float uStyle;",
       "uniform float uSelected;",
       "uniform float uHovered;",
       "uniform float uExcite;",
@@ -20272,34 +20275,15 @@ window.MVPanels = {
       "    vec3 V = normalize(vViewPos);",
       "    float ndv = clamp(abs(dot(N, V)), 0.0, 1.0);",
       "    float fresnel = pow(1.0 - ndv, 2.05);",
-      "    // Tissue-specific biological surface detail",
-      "    float tissue = 0.0;",
-      "    if (abs(uStyle - 1.0) < 0.5) {",
-      "        // Neural cortical veins & shimmering synaptic tracts",
-      "        float gA = sin(vLocalPos.x * 7.5 + vLocalPos.y * 5.2 + uPhase) * cos(vLocalPos.z * 6.8 - uTime * 0.6);",
-      "        tissue = smoothstep(0.35, 0.92, abs(gA)) * 0.34;",
-      "    } else if (abs(uStyle - 5.0) < 0.5) {",
-      "        // Muscular striated myofibril longitudinal bands",
-      "        float band = 0.5 + 0.5 * sin((vLocalPos.y * 12.0 + vLocalPos.z * 12.0) + uPhase);",
-      "        tissue = smoothstep(0.42, 0.88, band) * 0.28;",
-      "    } else if (abs(uStyle - 4.0) < 0.5) {",
-      "        // Cartilage trabecular pearlescent grain",
-      "        float trab = abs(sin(vLocalPos.x * 9.0) * cos(vLocalPos.y * 9.0) * sin(vLocalPos.z * 9.0));",
-      "        tissue = smoothstep(0.25, 0.78, trab) * 0.22;",
-      "    } else {",
-      "        float veinA = sin(vLocalPos.x * 6.5 + vLocalPos.y * 4.2 + uPhase) * cos(vLocalPos.z * 5.8 - uPhase * 0.6);",
-      "        float veinB = sin(vLocalPos.y * 9.0 - vLocalPos.z * 7.2 + uTime * 0.35);",
-      "        tissue = smoothstep(0.32, 0.92, abs(veinA * 0.65 + veinB * 0.35)) * 0.18;",
-      "    }",
       "    vec3 baseCol = mix(uCoreColor, uMembraneColor, 0.44 + fresnel * 0.56);",
-      "    baseCol = mix(baseCol, uRimColor, fresnel * 0.74 + tissue);",
+      "    baseCol = mix(baseCol, uRimColor, fresnel * 0.74);",
       "    // Bioluminescent physiological wave or trace excitation",
       "    float wave = 0.5 + 0.5 * sin(vLocalPos.y * 5.5 - uTime * 4.4 + uPhase);",
       "    baseCol = mix(baseCol, uExciteColor, clamp(uExcite * (0.55 + 0.34 * fresnel + 0.18 * wave), 0.0, 0.94));",
       "    // Calm translucent stasis halo for explicit markview.wait intervals",
       "    baseCol = mix(baseCol, uWaitColor, clamp(uWait * (0.42 + 0.38 * fresnel), 0.0, 0.8));",
       "    baseCol += uRimColor * (uHovered * 0.24 + uSelected * fresnel * 0.38);",
-      "    float restAlpha = mix(0.26, 0.36, uDark) + fresnel * 0.52 + tissue * 0.16;",
+      "    float restAlpha = mix(0.26, 0.36, uDark) + fresnel * 0.52;",
       "    float selAlpha = 0.055 + fresnel * 0.46;",
       "    float alpha = mix(restAlpha, selAlpha, uSelected);",
       "    alpha += uHovered * 0.12 + uExcite * (0.18 + 0.15 * fresnel) + uWait * 0.12;",
@@ -20319,8 +20303,6 @@ window.MVPanels = {
         uTime: { value: 0 },
         uPhase: { value: phase },
         uBreath: { value: 1 },
-        uStyle: { value: styleCode },
-        uPulseRate: { value: pulseRateHz || 1 },
         uSelected: { value: 0 },
         uHovered: { value: 0 },
         uExcite: { value: 0 },
@@ -20454,14 +20436,110 @@ window.MVPanels = {
       radii: { x: rad * 0.92, y: rad * 1.12, z: rad * 0.85 }
     };
   }
+  function createLabelPlacer(host) {
+    let boxes = [];
+    let panels = [];
+    let discs = [];
+    let panelsReadAt = -1e9, width = 0, height = 0;
+    const EDGE = 4;
+    const sizes = /* @__PURE__ */ new Map();
+    const sizeKey = (cls, text, sub) => cls + "\n" + text + "\n" + sub;
+    const cross = (a, b) => a.l < b.r && a.r > b.l && a.t < b.b && a.b > b.t;
+    const inPanel = (box) => panels.some((p) => cross(box, p));
+    const inView = (box) => box.l >= EDGE && box.t >= EDGE && box.r <= width - EDGE && box.b <= height - EDGE;
+    function onBody(box) {
+      return discs.some((d) => {
+        const dx = d.x - Math.max(box.l, Math.min(d.x, box.r)), dy = d.y - Math.max(box.t, Math.min(d.y, box.b));
+        return dx * dx + dy * dy < d.r * d.r;
+      });
+    }
+    return {
+      /**
+       * Start a frame: nothing is placed yet. The frame loop reads the panels at most twice a second; anything
+       * else that re-places the labels (a selection, a resize, a new legend) passes `fresh` and reads them now.
+       * @param {boolean} fresh
+       */
+      begin(fresh) {
+        boxes = [];
+        discs = [];
+        if ((host.clientWidth || 1) !== width || (host.clientHeight || 1) !== height) sizes.clear();
+        width = host.clientWidth || 1;
+        height = host.clientHeight || 1;
+        const now = performance.now();
+        if (!fresh && now - panelsReadAt < 500 || !host.parentElement) return;
+        panelsReadAt = now;
+        const origin = host.getBoundingClientRect();
+        panels = Array.from(host.parentElement.children).filter((el) => el !== host).map((el) => {
+          const r = el.getBoundingClientRect();
+          return { l: r.left - origin.left - 3, t: r.top - origin.top - 3, r: r.right - origin.left + 3, b: r.bottom - origin.top + 3 };
+        }).filter((r) => r.r - r.l > 6 && r.b - r.t > 6 && cross(r, { l: 0, t: 0, r: width, b: height }));
+      },
+      /** A drawn body no label may cover. */
+      body(x, y, r) {
+        discs.push({ x, y, r });
+      },
+      /** Whether a label may stand here. */
+      free(box) {
+        return inView(box) && !inPanel(box) && !onBody(box) && !boxes.some((o) => cross(box, o));
+      },
+      /** The same for a label that stands on its own body: bodies do not stop it. */
+      freeOfLabels(box) {
+        return inView(box) && !inPanel(box) && !boxes.some((o) => cross(box, o));
+      },
+      /**
+       * The place of a label that matters most (what is selected or lit): moved into the view, it may stand on
+       * a body, and steps up or down past the labels and panels in its way. With no such place it is left out:
+       * nothing is ever written over another label or a panel.
+       * @param {Box} box
+       * @returns {Box|null}
+       */
+      forced(box) {
+        const dx = Math.max(EDGE - box.l, 0) + Math.min(width - EDGE - box.r, 0);
+        const dy = Math.max(EDGE - box.t, 0) + Math.min(height - EDGE - box.b, 0);
+        const step = box.b - box.t + 3;
+        for (let k = 0; k < 9; k++) {
+          const shift = dy + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * step;
+          const moved = { l: box.l + dx, r: box.r + dx, t: box.t + shift, b: box.b + shift };
+          if (inView(moved) && !inPanel(moved) && !boxes.some((o) => cross(moved, o))) return moved;
+        }
+        return null;
+      },
+      take(box) {
+        boxes.push(box);
+      },
+      /** The measured size of a label of this class and text, when it has been measured. */
+      known(cls, text, sub) {
+        return sizes.get(sizeKey(cls, text, sub)) || null;
+      },
+      /**
+       * Measure a label that is in the document and shown, dressed with this class and text.
+       * @param {HTMLElement} el @param {string} cls @param {string} text @param {string} sub
+       * @returns {{ w: number, h: number }|null} null while the stage is not laid out
+       */
+      measure(el, cls, text, sub) {
+        const w = el.offsetWidth, h = el.offsetHeight;
+        if (!w || !h) return null;
+        if (sizes.size > 4e3) sizes.clear();
+        const size = { w: w + 2, h: h + 2 };
+        sizes.set(sizeKey(cls, text, sub), size);
+        return size;
+      },
+      /** Forget the measured sizes: the theme or the scale of the text changed. */
+      forget() {
+        sizes.clear();
+      }
+    };
+  }
   function systemLayer(host, callbacks) {
     const layer = document.createElement("div");
     layer.className = "organism-route-map organism-system-map";
     host.append(layer);
     const parts = [];
+    let hovered = null;
     function set(bundles) {
       layer.replaceChildren();
       parts.length = 0;
+      hovered = null;
       const icons = {
         transport: "\u2192",
         control: "\u21E2",
@@ -20478,11 +20556,11 @@ window.MVPanels = {
         const label = document.createElement("button");
         label.type = "button";
         const kind = " is-" + row.layer + (emphasis ? " is-current" : "");
-        line.className = "organism-route-line" + kind;
+        line.className = "organism-route-line" + kind + (bundle.both ? " is-both" : "");
         label.className = "organism-route-label" + kind;
         label.dataset.systemMarker = row.layer;
         label.dataset.mechanism = row.mechanism;
-        const direction = ["contracts", "foundation"].includes(row.layer) ? " \u2014 " : " \u2192 ";
+        const direction = bundle.both ? " \u21C4 " : ["contracts", "foundation"].includes(row.layer) ? " \u2014 " : " \u2192 ";
         const name = row.access ? (entries.length > 1 ? entries.length + " \xD7 " : "") + (row.access.role === "Write" ? "Write \u2192 " + row.label : row.label + " \u2192 " + row.access.role) : entries.length > 1 ? entries.length + " \xD7 " + row.mechanism : row.layer === "transport" ? row.mechanism + " \xB7 " + row.label : row.layer === "state" ? row.points[0].role + " \xB7 " + row.label : row.label;
         const continuation = hidden ? (bundle.from ? " \xB7 to " : " \xB7 from ") + hidden : (!bundle.from || !bundle.to) && !["protection", "state"].includes(bundle.layer) ? " \xB7 " + (!bundle.from ? start : end) : "";
         const origin = bundle.observed === void 0 ? "" : bundle.observed ? "Reached \xB7 " : "Code \xB7 ";
@@ -20493,45 +20571,95 @@ window.MVPanels = {
         label.setAttribute("aria-label", label.title);
         label.addEventListener("click", () => callbacks.onSystemMarker(bundle));
         layer.append(line, label);
-        parts.push({ line, label, bundle });
+        parts.push({ line, label, bundle, a: null, b: null });
       }
     }
-    function project(layout, screen) {
+    function project(layout, screen, stage) {
       if (!parts.length || !layout) return;
-      const width = host.clientWidth, height = host.clientHeight;
       const projectId = (id, pin) => {
         const p = pin && layout.functionPositions?.[pin]?.position || layout.modulePositions[id]?.position;
         return p && screen(p);
       };
-      const used = [];
-      for (const { line, label, bundle } of parts) {
+      for (const part of parts) {
+        const { line, label, bundle } = part;
         let a = projectId(bundle.from, bundle.fromFunction), b = projectId(bundle.to, bundle.toFunction);
-        line.hidden = label.hidden = !(a || b);
-        if (label.hidden) continue;
+        part.a = part.b = null;
+        line.hidden = label.hidden = true;
         const single = !bundle.to && ["protection", "state"].includes(bundle.layer);
         if (single) b = a;
-        if (!a) a = { x: 8, y: b.y };
-        if (!b) b = { x: width - 8, y: a.y };
+        const near = a || b;
+        if (!near) continue;
+        const lit = bundle.emphasis || hovered === bundle || stage.lit(bundle);
+        let size = stage.placer.known(label.className, label.textContent, "");
+        if (!size) {
+          label.hidden = false;
+          size = stage.placer.measure(label, label.className, label.textContent, "") || { w: Math.min(210, label.textContent.length * 6.6 + 18), h: 26 };
+          label.hidden = true;
+        }
+        const halfW = size.w / 2, halfH = size.h / 2;
+        const boxAt = (x, y) => ({ l: x - halfW, r: x + halfW, t: y - halfH, b: y + halfH });
+        let box = null;
+        let stub = false;
+        if (!a || !b) {
+          let far = bundle.exchangeId ? stage.outside(bundle.exchangeId) : null;
+          if (!far) {
+            stub = true;
+            const disc = stage.organDisc(bundle.from || bundle.to) || { x: near.x, y: near.y, r: 10 };
+            const c = stage.center || { x: disc.x, y: disc.y + 1 };
+            const out = Math.hypot(disc.x - c.x, disc.y - c.y) < 1 ? -Math.PI / 2 : Math.atan2(disc.y - c.y, disc.x - c.x);
+            for (const turn of [0, 0.6, -0.6, 1.2, -1.2, 1.9, -1.9]) {
+              const ux = Math.cos(out + turn), uy = Math.sin(out + turn);
+              const end = { x: disc.x + ux * (disc.r + 40), y: disc.y + uy * (disc.r + 40) };
+              const named = boxAt(end.x + ux * (halfW + 4), end.y + uy * (halfH + 4));
+              if (!stage.placer.free(named)) continue;
+              far = end;
+              box = named;
+              break;
+            }
+            if (!far) continue;
+          }
+          if (!a) a = far;
+          else b = far;
+        }
         const dx = b.x - a.x, dy = b.y - a.y;
+        if (lit && !box) {
+          const at = { x: a.x + dx / 2, y: a.y + dy / 2 - 18 };
+          for (let k = 0; k < 9 && !box; k++) {
+            const tryBox = boxAt(at.x, at.y + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 29);
+            if (stage.placer.free(tryBox)) box = tryBox;
+          }
+          if (!box && bundle.emphasis) box = stage.placer.forced(boxAt(at.x, at.y));
+        }
+        if (box) {
+          stage.placer.take(box);
+          label.hidden = false;
+          label.style.transform = "translate(" + (box.l + box.r) / 2 + "px," + (box.t + box.b) / 2 + "px) translate(-50%,-50%)";
+        }
+        line.hidden = false;
+        line.classList.toggle("is-lit", Boolean(lit));
+        line.classList.toggle("is-stub", stub);
         line.style.width = Math.hypot(dx, dy) + "px";
         line.style.transform = "translate(" + a.x + "px," + a.y + "px) rotate(" + Math.atan2(dy, dx) + "rad)";
-        const x = Math.max(104, Math.min(width - 104, a.x + dx / 2));
-        const offset = bundle.layer === "contracts" ? 18 : -18;
-        const base = Math.max(18, Math.min(height - 18, a.y + dy / 2 + offset));
-        let y = base;
-        for (let k = 1; k < 21 && used.some((p) => Math.abs(p.x - x) < 214 && Math.abs(p.y - y) < 28); k++) {
-          y = base + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 29;
-          if (y < 15 || y > height - 15) y = base;
-        }
-        if (used.some((p) => Math.abs(p.x - x) < 214 && Math.abs(p.y - y) < 28)) {
-          label.hidden = true;
-          continue;
-        }
-        used.push({ x, y });
-        label.style.transform = "translate(" + x + "px," + y + "px) translate(-50%,-50%)";
+        part.a = a;
+        part.b = b;
       }
     }
-    return { set, project, remove: () => layer.remove() };
+    function hover(point) {
+      let best = null, bestD = 7;
+      if (point) for (const { a, b, bundle } of parts) {
+        if (!a || !b) continue;
+        const dx = b.x - a.x, dy = b.y - a.y, len2 = dx * dx + dy * dy || 1;
+        const t = Math.max(0, Math.min(1, ((point.x - a.x) * dx + (point.y - a.y) * dy) / len2));
+        const d = Math.hypot(point.x - a.x - t * dx, point.y - a.y - t * dy);
+        if (d < bestD) {
+          bestD = d;
+          best = bundle;
+        }
+      }
+      hovered = best;
+      return best;
+    }
+    return { set, project, hover, remove: () => layer.remove() };
   }
   function messageRouteLayer(host, callbacks) {
     const layer = document.createElement("div");
@@ -20613,6 +20741,10 @@ window.MVPanels = {
     const labelLayer = organLabelLayer(host, callbacks);
     const routeLayer = messageRouteLayer(host, callbacks);
     const systems = systemLayer(host, callbacks);
+    const placer = createLabelPlacer(host);
+    const outsidePoints = /* @__PURE__ */ new Map();
+    let organDiscs = [];
+    let hoveredRoute = null;
     let regionsVisible = true, shellMode = "shell";
     let model = null;
     let layout = null;
@@ -20656,6 +20788,10 @@ window.MVPanels = {
       ctx.fillRect(0, 0, w, h);
       hitTargets = [];
       labelLayer.replaceChildren();
+      placer.begin(!dragActive);
+      const outsideNames = [];
+      outsidePoints.clear();
+      organDiscs = [];
       if (!model) routeLayer.project(null, null, null);
       if (!model || !(model.modules || []).length) {
         ctx.fillStyle = dark ? "rgba(180,220,230,0.65)" : "rgba(20,55,68,0.65)";
@@ -20676,7 +20812,6 @@ window.MVPanels = {
         };
       };
       routeLayer.project(selection, layout, proj);
-      systems.project(layout, proj);
       const layerOnly = M.evaluateLayerVisibility(model, activeLayer);
       const baseVis = focusSet ? M.evaluateFocusVisibility(model, layerOnly, focusSet) : layerOnly;
       const isoVis = M.evaluateNeighborIsolation(model, neighborFocus);
@@ -20773,13 +20908,9 @@ window.MVPanels = {
           ctx.lineWidth = selection && selection.kind === "externalExchange" && selection.id === ex.id ? 2.5 : 1;
           ctx.stroke();
           hitTargets.push({ x: ep.x, y: ep.y, r: 10, hit: { kind: "externalExchange", id: ex.id, item: ex } });
-          if (labelsVisible) {
-            const dirGlyph = ex.direction === "inbound" ? "\u2198 " : ex.direction === "outbound" ? "\u2197 " : "\u21C4 ";
-            ctx.fillStyle = dark ? "#e8fbf8" : "#0f2d38";
-            ctx.font = "10px -apple-system, sans-serif";
-            ctx.textAlign = "center";
-            ctx.fillText(dirGlyph + ex.peerName + (ex.dataFormat ? " \xB7 " + ex.dataFormat : ""), ep.x, ep.y - 11);
-          }
+          outsidePoints.set(ex.id, ep);
+          placer.body(ep.x, ep.y, 11);
+          if (labelsVisible) outsideNames.push({ ex, x: ep.x, y: ep.y, color: ps.color });
         }
         ctx.restore();
       });
@@ -20814,31 +20945,122 @@ window.MVPanels = {
           ctx.fillText(mod.name, pt.x, pt.y + r + 13);
         }
       });
+      organDiscs = shells.map((region) => {
+        const pt = proj(region.center);
+        return { region, x: pt.x, y: pt.y, r: Math.max(13, (region.radius + 1.6) * scale) + 13 };
+      });
+      if (!focusSet) organDiscs.forEach((d) => placer.body(d.x, d.y, d.r));
       shells.sort((a, b) => a.center.z - b.center.z).forEach((region) => {
         const pt = proj(region.center);
         const r = Math.max(13, (region.radius + 1.6) * scale);
         const selected = selection && selection.kind === "organ" && selection.id === region.id;
+        const mix = M.organComposition(region, anatomy);
+        const lead = M.systemPalette(mix.dominant, dark);
         ctx.globalAlpha = 1;
         const fill = ctx.createRadialGradient(pt.x - r * 0.3, pt.y - r * 0.4, 0, pt.x, pt.y, r);
-        fill.addColorStop(0, selected ? "#ffe9a9" : "#8fe0df");
-        fill.addColorStop(1, selected ? "#ad630e" : "#18617a");
+        fill.addColorStop(0, lead.rim);
+        fill.addColorStop(0.45, lead.membrane);
+        fill.addColorStop(1, lead.core);
         ctx.fillStyle = fill;
-        ctx.strokeStyle = dark ? "#a2ebef" : "#155065";
-        ctx.lineWidth = selected ? 3 : 1;
-        ctx.beginPath();
-        ctx.arc(pt.x, pt.y, r, 0, Math.PI * 2);
+        ctx.strokeStyle = lead.rim;
+        ctx.lineWidth = 1;
+        traceSystemShape(ctx, lead.shape, pt.x, pt.y, r);
         if (!focusSet) {
-          ctx.fill();
+          ctx.fill(lead.shape === "loop" ? "evenodd" : "nonzero");
           hitTargets.push({ x: pt.x, y: pt.y, r, hit: { kind: "organ", id: region.id } });
         }
         ctx.stroke();
+        const ringR = r + 6;
+        const gap = mix.systems.length > 1 ? 0.07 : 0;
+        let start = -Math.PI / 2;
+        ctx.lineWidth = 3.5;
+        mix.systems.forEach((part) => {
+          const arc = Math.PI * 2 * part.count / mix.total;
+          ctx.strokeStyle = M.systemPalette(part.system, dark).membrane;
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, ringR, start + gap / 2, start + Math.max(0.02, arc - gap / 2));
+          ctx.stroke();
+          start += arc;
+        });
+        if (selected) {
+          ctx.strokeStyle = dark ? "#ffffff" : "#0f2d38";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, ringR + 6, 0, Math.PI * 2);
+          ctx.stroke();
+        }
         if (!labelsVisible) return;
-        const chip = document.createElement("span");
-        chip.className = "organism-label is-region is-region-organ";
+        const total = region.moduleIds.length;
+        const sub = lead.label + " \xB7 " + (focusSet ? region.moduleIds.filter((id) => baseVis.moduleActive[id]).length + " of " : "") + total + (total === 1 ? " module" : " modules");
+        const chip = nameBody(
+          region.name,
+          sub,
+          pt,
+          focusSet ? -r * 0.3 : r + 18,
+          "organism-label is-region is-region-organ" + (selected ? " is-selected" : ""),
+          selected || !!focusSet,
+          true
+        );
+        if (!chip) return;
         chip.dataset.organId = region.id;
-        chip.textContent = region.name + " \xB7 " + (focusSet ? region.moduleIds.filter((id) => baseVis.moduleActive[id]).length + "/" : "") + region.moduleIds.length + " \xB7 " + region.origin;
-        chip.style.transform = "translate(" + pt.x + "px," + (pt.y - r * 0.72) + "px) translate(-50%,-100%)";
+        chip.title = region.origin + " boundary";
+        chip.style.borderColor = lead.membrane;
+      });
+      outsideNames.forEach(({ ex, x, y, color }) => {
+        const glyph = ex.direction === "inbound" ? "\u2198 " : ex.direction === "outbound" ? "\u2197 " : "\u21C4 ";
+        const picked = !!selection && selection.kind === "externalExchange" && selection.id === ex.id;
+        const full = glyph + ex.peerName + (ex.dataFormat ? " \xB7 " + ex.dataFormat : "");
+        const cls = "organism-label is-external is-" + (ex.direction || "inbound") + (picked ? " is-selected" : "");
+        const chip = nameBody(full, "", { x, y }, 13, cls, false, false) || nameBody(glyph + ex.peerName, "", { x, y }, 13, cls, picked, false);
+        if (!chip) return;
+        chip.style.borderColor = color;
+      });
+      function nameBody(name, sub, pt, away, cls, must, onBody) {
+        const chip = document.createElement("span");
         labelLayer.append(chip);
+        const dress = (line) => {
+          chip.className = cls;
+          chip.textContent = name;
+          if (line) chip.dataset.sub = line;
+          else delete chip.dataset.sub;
+        };
+        const spots = (line) => {
+          let size = placer.known(cls, name, line);
+          if (!size) {
+            dress(line);
+            size = placer.measure(chip, cls, name, line) || { w: Math.min(300, Math.max(name.length, line.length) * 8.8 + 22), h: line ? 35 : 24 };
+          }
+          const halfW = size.w / 2, height = size.h;
+          const at = (x, bottom) => ({ l: x - halfW, r: x + halfW, t: bottom - height, b: bottom, sub: line });
+          return [
+            at(pt.x, pt.y + away + height),
+            at(pt.x, pt.y - away),
+            at(pt.x + away + halfW, pt.y + height / 2),
+            at(pt.x - away - halfW, pt.y + height / 2),
+            at(pt.x, pt.y)
+          ];
+        };
+        const options = sub ? spots(sub).concat(spots("")) : spots("");
+        let box = options.find((o, i) => (i + 1) % 5 ? placer.free(o) : onBody && placer.freeOfLabels(o));
+        if (!box && must) {
+          const moved = placer.forced(options[0]);
+          if (moved) box = { ...options[0], ...moved };
+        }
+        if (!box) {
+          chip.remove();
+          return null;
+        }
+        placer.take(box);
+        dress(box.sub);
+        chip.style.transform = "translate(" + (box.l + box.r) / 2 + "px," + box.b + "px) translate(-50%,-100%)";
+        return chip;
+      }
+      systems.project(layout, proj, {
+        placer,
+        center: proj(bodyBounds.center),
+        outside: (id) => outsidePoints.get(id) || null,
+        organDisc: (moduleId) => organDiscs.find((d) => d.region.moduleIds.includes(moduleId)) || null,
+        lit: (bundle) => !!selection && (selection.kind === "externalExchange" && selection.id === bundle.exchangeId || selection.kind === "module" && (selection.id === bundle.from || selection.id === bundle.to) || selection.kind === "organ" && organDiscs.some((d) => d.region.id === selection.id && (d.region.moduleIds.includes(bundle.from) || d.region.moduleIds.includes(bundle.to))))
       });
       if (playback || comparison) {
         const activePulses = comparison ? (comparison.runA.activePulses || []).concat(comparison.runB.activePulses || []) : playback ? playback.activePulses : [];
@@ -20900,7 +21122,16 @@ window.MVPanels = {
       canvas.style.cursor = "grabbing";
     });
     canvas.addEventListener("pointermove", function(ev) {
-      if (!dragActive) return;
+      if (!dragActive) {
+        const rect = canvas.getBoundingClientRect();
+        const x = ev.clientX - rect.left, y = ev.clientY - rect.top;
+        const onBody = hitTargets.some((t) => (x - t.x) * (x - t.x) + (y - t.y) * (y - t.y) <= t.r * t.r);
+        const before = hoveredRoute;
+        hoveredRoute = systems.hover(onBody ? null : { x, y });
+        if (hoveredRoute !== before) draw();
+        canvas.style.cursor = hoveredRoute ? "pointer" : "grab";
+        return;
+      }
       const dx = ev.clientX - dragStart.x;
       const dy = ev.clientY - dragStart.y;
       if (dx * dx + dy * dy > 16) dragMoved = true;
@@ -20938,6 +21169,11 @@ window.MVPanels = {
           if (callbacks.onSelect) callbacks.onSelect(t.hit);
           return;
         }
+      }
+      const route = systems.hover({ x, y });
+      if (route) {
+        callbacks.onSystemMarker(route);
+        return;
       }
       if (callbacks.onSelect) callbacks.onSelect(null);
     });
@@ -21071,6 +21307,7 @@ window.MVPanels = {
         draw();
       },
       setTheme: function() {
+        placer.forget();
         draw();
       },
       pause: function() {
@@ -21119,6 +21356,7 @@ window.MVPanels = {
     const labelLayer = organLabelLayer(host, callbacks);
     const routeLayer = messageRouteLayer(host, callbacks);
     const systems = systemLayer(host, callbacks);
+    const placer = createLabelPlacer(host);
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(45, 1, 0.2, 2600);
     camera.position.set(16, 18, 56);
@@ -21354,6 +21592,7 @@ window.MVPanels = {
     const busObjects = /* @__PURE__ */ new Map();
     const busPickables = [];
     const regionHulls = [];
+    let shelledModules = "";
     let regionsVisible = true;
     let baseLayerVisibility = M.evaluateLayerVisibility(null, "all");
     let layerVisibility = baseLayerVisibility;
@@ -21380,6 +21619,7 @@ window.MVPanels = {
     let lastVitalStepKey = "";
     let labelsVisible = true;
     let hoveredHitKey = "";
+    let bodyCenter = null;
     let paused = false;
     let disposed = false;
     let rafId = 0;
@@ -21670,10 +21910,10 @@ window.MVPanels = {
     function syncFilteredInstancedDecorations() {
       const layerFiltered = Boolean(baseLayerVisibility && baseLayerVisibility.layerFiltered);
       const normVec = new THREE.Vector3();
-      const keptPorts = layerFiltered ? allPortEntries.filter(function(pe) {
-        if (!pe.mod || !baseLayerVisibility.moduleActive[pe.mod.id]) return false;
-        return true;
-      }) : allPortEntries;
+      const keptPorts = allPortEntries.filter(function(pe) {
+        if (pe.mod && isShelled(pe.mod.id)) return false;
+        return !layerFiltered || Boolean(pe.mod && baseLayerVisibility.moduleActive[pe.mod.id]);
+      });
       const portCount = Math.min(MAX_PORTS, keptPorts.length);
       activePortList = keptPorts.slice(0, portCount);
       for (let i = 0; i < portCount; i++) {
@@ -21691,9 +21931,10 @@ window.MVPanels = {
       portInstanced.instanceMatrix.needsUpdate = true;
       if (portInstanced.instanceColor) portInstanced.instanceColor.needsUpdate = true;
       refreshInstancedBounds(portInstanced);
-      const keptCilia = layerFiltered ? allCiliaEntries.filter(function(ce) {
-        return Boolean(ce.moduleId && baseLayerVisibility.moduleActive[ce.moduleId]);
-      }) : allCiliaEntries;
+      const keptCilia = allCiliaEntries.filter(function(ce) {
+        if (isShelled(ce.moduleId)) return false;
+        return !layerFiltered || Boolean(ce.moduleId && baseLayerVisibility.moduleActive[ce.moduleId]);
+      });
       const ciliaCount = Math.min(MAX_CILIA, keptCilia.length);
       for (let c = 0; c < ciliaCount; c++) {
         const ce = keptCilia[c];
@@ -22126,8 +22367,9 @@ window.MVPanels = {
         if (region.isRing || region.kind === "linked" || !organ && (region.moduleIds || []).length < 2) return;
         const radius = Number(region.radius) || 0;
         if (radius <= 0) return;
+        const mix = organ ? M.organComposition(region, model.anatomy) : null;
         const mesh = new THREE.Mesh(
-          new THREE.SphereGeometry(1, 28, 18),
+          mix ? createSystemShapeGeometry(THREE, M.systemPalette(mix.dominant, dark).shape) : new THREE.SphereGeometry(1, 28, 18),
           organ ? new THREE.MeshPhongMaterial({ shininess: 38 }) : new THREE.MeshBasicMaterial({
             color: dark ? region.colorDark : region.colorLight,
             transparent: true,
@@ -22142,7 +22384,33 @@ window.MVPanels = {
         mesh.renderOrder = 0;
         mesh.userData.regionId = region.id;
         regionGroup.add(mesh);
-        regionHulls.push({ region, mesh });
+        const hull = { region, mesh, mix, arcs: [], halo: null };
+        regionHulls.push(hull);
+        if (!mix) return;
+        mesh.rotation.set(0.25, -0.35, 0.1);
+        const ringRadius = radius + 1.6 + Math.max(0.5, radius * 0.09);
+        const tube = Math.max(0.16, radius * 0.035);
+        const gap = mix.systems.length > 1 ? 0.07 : 0;
+        let start = Math.PI / 2;
+        mix.systems.forEach(function(part) {
+          const arc = Math.PI * 2 * part.count / mix.total;
+          const seg = new THREE.Mesh(
+            new THREE.TorusGeometry(ringRadius, tube, 8, 72, Math.max(0.02, arc - gap)),
+            new THREE.MeshBasicMaterial({ color: M.systemPalette(part.system, dark).membrane })
+          );
+          seg.position.copy(mesh.position);
+          seg.userData.ringStart = start - arc + gap / 2;
+          start -= arc;
+          regionGroup.add(seg);
+          hull.arcs.push(seg);
+        });
+        hull.halo = new THREE.Mesh(
+          new THREE.TorusGeometry(ringRadius + tube * 2.6, tube * 0.55, 8, 72),
+          new THREE.MeshBasicMaterial({ color: "#ffffff" })
+        );
+        hull.halo.position.copy(mesh.position);
+        hull.reach = ringRadius + tube * 3.4;
+        regionGroup.add(hull.halo);
       });
       regionGroup.updateWorldMatrix(true, true);
     }
@@ -22153,6 +22421,7 @@ window.MVPanels = {
       return regionsVisible && shellMode === "shell" && !!focusSet;
     }
     function syncRegionHullVisibility() {
+      const covered = [];
       regionHulls.forEach(function(hull) {
         let visibleMembers = 0;
         const ids = hull.region.moduleIds || [];
@@ -22165,17 +22434,51 @@ window.MVPanels = {
           return;
         }
         const outline = showFocusedOutlines();
-        hull.mesh.visible = (showOrganShells() || outline) && visibleMembers > 0;
+        const glass = !outline && showOrganShells() && Boolean(baseLayerVisibility && baseLayerVisibility.layerFiltered);
+        hull.mesh.visible = (showOrganShells() || outline) && (visibleMembers > 0 || glass);
         const material = hull.mesh.material;
-        if (material.wireframe !== outline) {
-          material.wireframe = material.transparent = outline;
-          material.opacity = outline ? 0.16 : 1;
-          material.depthWrite = !outline;
+        const opacity = outline ? 0.16 : glass ? visibleMembers > 0 ? 0.16 : 0.05 : 1;
+        if (material.wireframe !== outline || material.opacity !== opacity) {
+          material.wireframe = outline;
+          material.transparent = opacity < 1;
+          material.opacity = opacity;
+          material.depthWrite = opacity === 1;
           material.needsUpdate = true;
         }
         const selected = selection && selection.kind === "organ" && selection.id === hull.region.id;
-        hull.mesh.material.color.set(selected ? "#ffaf42" : isDarkTheme() ? "#3cabb5" : "#287c93");
-        hull.mesh.material.emissive.set(selected ? "#713b0c" : "#0c3544");
+        const pal = M.systemPalette(hull.mix.dominant, isDarkTheme());
+        material.color.set(pal.membrane);
+        const hot = hoveredHitKey === "organ:" + hull.region.id;
+        material.emissive.set(pal.membrane).multiplyScalar(selected ? 0.42 : hot ? 0.34 : 0.16);
+        const ring = hull.mesh.visible && !outline && !(glass && visibleMembers === 0);
+        hull.arcs.forEach(function(seg) {
+          seg.visible = ring;
+        });
+        hull.halo.visible = ring && Boolean(selected);
+        if (hull.mesh.visible && !outline && !glass) ids.forEach(function(id) {
+          covered.push(id);
+        });
+      });
+      const next = covered.join("|");
+      if (next === shelledModules) return;
+      shelledModules = next;
+      const under = new Set(covered);
+      organMeshes.forEach(function(entry, modId) {
+        entry.mesh.layers.set(under.has(modId) ? 1 : 0);
+      });
+      syncFilteredInstancedDecorations();
+    }
+    function isShelled(moduleId) {
+      return shelledModules !== "" && ("|" + shelledModules + "|").indexOf("|" + moduleId + "|") >= 0;
+    }
+    function faceRingsToCamera() {
+      regionHulls.forEach(function(hull) {
+        if (!hull.halo || !hull.halo.visible && !(hull.arcs.length && hull.arcs[0].visible)) return;
+        hull.halo.quaternion.copy(camera.quaternion);
+        hull.arcs.forEach(function(seg) {
+          seg.quaternion.copy(camera.quaternion);
+          seg.rotateZ(seg.userData.ringStart);
+        });
       });
     }
     function syncMessageBusVisibility() {
@@ -22240,12 +22543,14 @@ window.MVPanels = {
       lastLodSignature = "";
       clearGroup(regionGroup, false);
       regionHulls.length = 0;
+      shelledModules = "";
       if (!model) return;
       const dark = isDarkTheme();
       const anatomy = model.anatomy || null;
       const organsMap = anatomy && anatomy.organs || {};
       const chMap = M.anatomyChannelMap(model);
       const bodyBounds = resolveBodyBounds(model, layout, idx);
+      bodyCenter = bodyBounds.center;
       recomputeVisibility();
       buildBodyDermisAndSpine(dark, bodyBounds);
       const portEntries = [];
@@ -22255,34 +22560,25 @@ window.MVPanels = {
         const seed = M.hashString(mod.id);
         const oa = organsMap[mod.id] || null;
         const system = oa && oa.system || "nervous";
-        const style = oa && oa.cellMembraneStyle || M.systemPalette(system, dark).membraneStyle;
-        const pulseRate = oa && Number(oa.pulseRateHz) || (system === "circulatory" ? 1.2 : 0.8);
-        const geom = createOrganMorphologyGeometry(THREE, style, seed);
+        const shape = M.systemPalette(system, dark).shape;
+        const geom = createSystemShapeGeometry(THREE, shape);
         const pal = oa ? M.systemPalette(system, dark) : M.languagePalette(mod.primaryLanguage, dark);
-        const mat = createBiologicalMembraneMaterial(THREE, pal, seed % 628 * 0.01, dark, morphologyStyleCode(style), pulseRate);
+        const mat = createBiologicalMembraneMaterial(THREE, pal, seed % 628 * 0.01, dark);
         const mesh = new THREE.Mesh(geom, mat);
         mesh.position.set(tf.position.x, tf.position.y, tf.position.z);
         mesh.scale.setScalar(tf.radius);
-        if (style === "dermal" || style === "striated") {
-          const outVec = new THREE.Vector3(
-            tf.position.x - bodyBounds.center.x,
-            tf.position.y - bodyBounds.center.y,
-            tf.position.z - bodyBounds.center.z
-          );
-          if (outVec.lengthSq() > 0.01) {
-            outVec.normalize();
-            if (style === "dermal") {
-              mesh.quaternion.setFromUnitVectors(fwdAxis, outVec);
-            } else {
-              mesh.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), outVec);
-            }
-          }
-        }
+        const outVec = new THREE.Vector3(
+          tf.position.x - bodyBounds.center.x,
+          tf.position.y - bodyBounds.center.y,
+          tf.position.z - bodyBounds.center.z
+        );
+        if (shape === "screen" && outVec.lengthSq() > 0.01) mesh.quaternion.setFromUnitVectors(fwdAxis, outVec.normalize());
+        else mesh.rotation.set(0.25, -0.35, 0.1);
         mesh.renderOrder = 4;
         mesh.userData = { hitKind: "module", id: mod.id, item: mod };
         organGroup.add(mesh);
-        organMeshes.set(mod.id, { mesh, mat, mod, tf, basePal: pal, system, style });
-        if (style === "dermal" && ciliaEntries.length < MAX_CILIA) {
+        organMeshes.set(mod.id, { mesh, mat, mod, tf, basePal: pal, system, shape });
+        if ((system === "sensory" || system === "respiratory") && ciliaEntries.length < MAX_CILIA) {
           const outX = tf.position.x - bodyBounds.center.x;
           const outY = tf.position.y - bodyBounds.center.y;
           const outZ = tf.position.z - bodyBounds.center.z;
@@ -23735,14 +24031,66 @@ window.MVPanels = {
         fnInstanced.instanceColor.needsUpdate = true;
       }
     }
-    function updateProjectedLabels() {
+    function updateProjectedLabels(inFrameLoop) {
       const screenPoint = (pos) => {
         tmpVec.set(pos.x, pos.y, pos.z).project(camera);
         if (tmpVec.z < -1 || tmpVec.z > 1) return null;
         return { x: (tmpVec.x + 1) * host.clientWidth / 2, y: (1 - tmpVec.y) * host.clientHeight / 2 };
       };
       routeLayer.project(selection, layout, screenPoint);
-      systems.project(layout, screenPoint);
+      placer.begin(!inFrameLoop);
+      regionHulls.forEach(function(hull) {
+        hull.disc = null;
+        if (!hull.mix || !hull.mesh.visible) return;
+        const c = hull.mesh.position;
+        hull.disc = screenDisc(c, hull.reach);
+        if (hull.disc && hull.mesh.material.opacity >= 0.99) placer.body(hull.disc.x, hull.disc.y, hull.disc.r);
+      });
+      exchangeObjects.forEach(function(entry) {
+        if (!externalGroup.visible || entry.nodeMesh && !entry.nodeMesh.visible) return;
+        const d = screenDisc(entry.pos, 1.5);
+        if (d) placer.body(d.x, d.y, d.r);
+      });
+      placeSceneLabels();
+      systems.project(layout, screenPoint, {
+        placer,
+        center: bodyCenter ? screenPoint(bodyCenter) : null,
+        outside: function(id) {
+          const entry = exchangeObjects.get(id);
+          if (!entry || !externalGroup.visible || entry.nodeMesh && !entry.nodeMesh.visible) return null;
+          return screenPoint(entry.pos);
+        },
+        organDisc: function(moduleId) {
+          const hull = regionHulls.find(function(h) {
+            return h.disc && h.region.moduleIds.indexOf(moduleId) >= 0;
+          });
+          return hull ? hull.disc : null;
+        },
+        lit: routeLit
+      });
+    }
+    function screenDisc(pos, worldRadius) {
+      tmpVec.set(pos.x, pos.y, pos.z).project(camera);
+      if (tmpVec.z < -1 || tmpVec.z > 1) return null;
+      const dx = pos.x - camera.position.x, dy = pos.y - camera.position.y, dz = pos.z - camera.position.z;
+      const h = host.clientHeight || 1;
+      const px = h * 0.5 / Math.tan(camera.fov * Math.PI / 360) / Math.max(1e-3, Math.sqrt(dx * dx + dy * dy + dz * dz));
+      return { x: (tmpVec.x + 1) * host.clientWidth / 2, y: (1 - tmpVec.y) * h / 2, r: worldRadius * px };
+    }
+    function routeLit(bundle) {
+      const keys = [hoveredHitKey, selection ? selection.kind + ":" + selection.id : ""];
+      return keys.some(function(key) {
+        if (!key) return false;
+        if (bundle.exchangeId && key === "externalExchange:" + bundle.exchangeId) return true;
+        if (key === "module:" + bundle.from || key === "module:" + bundle.to) return true;
+        if (key.indexOf("organ:") !== 0) return false;
+        const hull = regionHulls.find(function(h) {
+          return h.region.id === key.slice(6);
+        });
+        return Boolean(hull && (hull.region.moduleIds.indexOf(bundle.from) >= 0 || hull.region.moduleIds.indexOf(bundle.to) >= 0));
+      });
+    }
+    function placeSceneLabels() {
       const hasSecurityBadges = Boolean(securityGroup.visible && securityGateObjects.size);
       const hasDiffBadges = Boolean(revisionDiff);
       if (!labelsVisible && !activeChannelFloatingLabels.length && !hasSecurityBadges && !hasDiffBadges || !model || !(model.modules || []).length) {
@@ -23756,7 +24104,6 @@ window.MVPanels = {
       const selExId = selection && selection.kind === "externalExchange" ? selection.id : null;
       const dark = isDarkTheme();
       let used = 0;
-      const takenRects = [];
       function placeLabel(text, pos, extraClass, borderColor, opts) {
         tmpVec.set(pos.x, pos.y, pos.z);
         tmpVec.project(camera);
@@ -23764,31 +24111,58 @@ window.MVPanels = {
         const sx = (tmpVec.x * 0.5 + 0.5) * w;
         const sy = (-tmpVec.y * 0.5 + 0.5) * h;
         if (sx < -80 || sx > w + 80 || sy < -30 || sy > h + 30) return false;
-        const sub = opts && opts.sub || "";
-        const halfW = Math.min(150, Math.max(text.length, sub.length) * (opts && opts.tall ? 4.4 : 3.3) + 11);
-        const height = (opts && opts.tall ? 24 : 19) + (sub ? 11 : 0);
-        const rect = { l: sx - halfW, r: sx + halfW, t: sy - height, b: sy };
-        if (opts && opts.declutter) {
-          for (let ri = 0; ri < takenRects.length; ri++) {
-            const o = takenRects[ri];
-            if (rect.l < o.r && rect.r > o.l && rect.t < o.b && rect.b > o.t) return false;
-          }
-        }
-        takenRects.push(rect);
+        const must = !(opts && opts.declutter);
+        const around = opts && opts.around;
+        const cls = "organism-label" + (extraClass ? " " + extraClass : "");
         let chip = labelPool[used];
         if (!chip) {
           chip = document.createElement("span");
           labelPool.push(chip);
           labelLayer.appendChild(chip);
         }
-        chip.className = "organism-label" + (extraClass ? " " + extraClass : "");
-        chip.textContent = text;
+        const dress = function(line, sub) {
+          chip.className = cls;
+          chip.textContent = line;
+          if (sub) chip.dataset.sub = sub;
+          else delete chip.dataset.sub;
+          chip.hidden = false;
+        };
+        const spots = function(line, sub) {
+          let size = placer.known(cls, line, sub);
+          if (!size) {
+            dress(line, sub);
+            size = placer.measure(chip, cls, line, sub) || { w: Math.min(300, Math.max(line.length, sub.length) * 8.8 + 22), h: sub ? 35 : 24 };
+          }
+          const halfW = size.w / 2, height = size.h;
+          const at = function(x, bottom) {
+            return { l: x - halfW, r: x + halfW, t: bottom - height, b: bottom, line, sub };
+          };
+          if (around === void 0) return [at(sx, sy)];
+          const gap = around + 5;
+          return [at(sx, sy + gap + height), at(sx, sy - gap), at(sx + gap + halfW, sy + height / 2), at(sx - gap - halfW, sy + height / 2)];
+        };
+        const open = function(box) {
+          return opts && opts.onBody ? placer.freeOfLabels(box) : placer.free(box);
+        };
+        let options = spots(text, opts && opts.sub || "");
+        if (opts && opts.short !== void 0) options = options.concat(spots(opts.short, ""));
+        let rect = null;
+        for (let oi = 0; oi < options.length && !rect; oi++) if (open(options[oi])) rect = options[oi];
+        if (!rect && must) {
+          const moved = placer.forced(options[0]);
+          if (moved) rect = Object.assign({}, options[0], moved);
+        }
+        if (!rect) {
+          chip.hidden = true;
+          return false;
+        }
+        placer.take(rect);
+        dress(rect.line, rect.sub);
         if (opts && opts.organId) chip.dataset.organId = opts.organId;
         else delete chip.dataset.organId;
-        if (sub) chip.dataset.sub = sub;
-        else delete chip.dataset.sub;
+        chip.title = opts && opts.title || "";
         chip.style.borderColor = borderColor || "";
-        chip.style.transform = "translate3d(" + Math.round(sx) + "px," + Math.round(sy) + "px,0) translate(-50%,-100%)";
+        chip.style.transform = "translate3d(" + Math.round((rect.l + rect.r) / 2) + "px," + Math.round(rect.b) + "px,0) translate(-50%,-100%)";
         chip.hidden = false;
         used += 1;
         return true;
@@ -23907,6 +24281,94 @@ window.MVPanels = {
         return;
       }
       if (labelsVisible) {
+        const organsMap = model.anatomy && model.anatomy.organs || {};
+        const organNameOf = /* @__PURE__ */ new Map();
+        const regions = model.anatomy && model.anatomy.regions || [];
+        regions.forEach(function(region) {
+          if (region.kind !== "organ") return;
+          region.moduleIds.forEach(function(id) {
+            organNameOf.set(id, region.name);
+          });
+        });
+        if (regionsVisible && !isInsideModeActive()) {
+          const layers = M.normalizeLayerFilter(activeLayer);
+          const pickedLayer = !layers.isAll && layers.enabledList.length === 1 ? layers.enabledList[0] : "";
+          regions.slice().sort(function(p, q) {
+            return (Number(q.radius) || 0) - (Number(p.radius) || 0);
+          }).forEach(function(region) {
+            const members = (region.moduleIds || []).filter(function(id) {
+              const e = organMeshes.get(id);
+              return Boolean(e && e.mesh.visible);
+            });
+            const organ = region.kind === "organ";
+            if (organ && !showOrganShells() && !showFocusedOutlines()) return;
+            if (!members.length) return;
+            const c = region.center || { x: 0, y: 0, z: 0 };
+            const r = Number(region.radius) || 0;
+            const px = r * pxPerUnitAt(c);
+            const selected = selection && selection.kind === "organ" && selection.id === region.id;
+            if (!organ && (px < 22 || px > Math.min(w, h) * 0.75)) return;
+            if (!organ) {
+              placeLabel(
+                region.name + " \xB7 " + members.length,
+                { x: c.x, y: c.y + r * (region.isRing ? 1.6 : 1.02), z: c.z },
+                "is-region is-region-" + region.kind,
+                dark ? region.colorDark : region.colorLight,
+                { declutter: true, tall: true }
+              );
+              return;
+            }
+            const mix = M.organComposition(region, model.anatomy);
+            const lead = M.systemPalette(mix.dominant, dark);
+            const total = region.moduleIds.length;
+            const hull = regionHulls.find(function(h2) {
+              return h2.region === region;
+            });
+            const shell = hull && hull.disc && showOrganShells();
+            const pickedPart = pickedLayer ? mix.systems.find(function(part) {
+              return M.normalizeLayerId(part.system) === pickedLayer;
+            }) : null;
+            const subline = pickedPart ? M.systemPalette(pickedPart.system, dark).label + " \xB7 " + pickedPart.count + " of " + total + (total === 1 ? " module" : " modules") : pickedLayer ? "" : lead.label + " \xB7 " + (focusSet ? members.length + " of " : "") + total + (total === 1 ? " module" : " modules");
+            const chipClass = "is-region is-region-organ" + (selected ? " is-selected" : "");
+            if (shell && !selected && placeLabel(region.name, c, chipClass, lead.membrane, {
+              declutter: true,
+              tall: true,
+              organId: region.id,
+              title: region.origin + " boundary",
+              around: hull.disc.r,
+              short: region.name,
+              sub: subline
+            })) return;
+            if (shell && !selected) {
+              placeLabel(region.name, c, chipClass, lead.membrane, {
+                declutter: true,
+                tall: true,
+                organId: region.id,
+                title: region.origin + " boundary",
+                onBody: true,
+                short: region.name,
+                sub: subline
+              });
+              return;
+            }
+            placeLabel(
+              region.name,
+              shell ? c : { x: c.x, y: c.y + r * 0.72, z: c.z },
+              "is-region is-region-organ" + (selected ? " is-selected" : ""),
+              lead.membrane,
+              {
+                // An organ in focus is always named: it steps aside rather than go unnamed.
+                declutter: !selected && !showFocusedOutlines(),
+                tall: true,
+                organId: region.id,
+                title: region.origin + " boundary",
+                around: shell ? hull.disc.r : void 0,
+                short: shell ? region.name : void 0,
+                sub: subline
+              }
+            );
+          });
+        }
         exchangeObjects.forEach(function(entry, exId) {
           if (entry.nodeMesh && !entry.nodeMesh.visible) return;
           const emph = layerVisibility.exchangeEmphasis[exId] !== void 0 ? layerVisibility.exchangeEmphasis[exId] : 1;
@@ -23916,7 +24378,15 @@ window.MVPanels = {
           const dirGlyph = ex.direction === "inbound" ? "\u2198 " : ex.direction === "outbound" ? "\u2197 " : "\u21C4 ";
           const fmtPart = ex.dataFormat ? " \xB7 " + ex.dataFormat : "";
           const cls = "is-external is-" + (ex.direction || "inbound") + (selExId === exId ? " is-selected" : "");
-          placeLabel(dirGlyph + ex.peerName + fmtPart, { x: entry.pos.x, y: entry.pos.y + 1.9, z: entry.pos.z }, cls, ps.color);
+          const disc = screenDisc(entry.pos, 1.5);
+          placeLabel(
+            dirGlyph + ex.peerName + fmtPart,
+            entry.pos,
+            cls,
+            ps.color,
+            // An outside peer is always named: with no room around it, its name steps aside.
+            { around: disc ? disc.r : 0, short: dirGlyph + ex.peerName }
+          );
         });
         const selBusId = selection && selection.kind === "messageBus" ? selection.id : null;
         busObjects.forEach(function(entry, busId) {
@@ -23929,19 +24399,10 @@ window.MVPanels = {
             M.protocolStyle("messageBus", dark).color
           );
         });
-        const organsMap = model.anatomy && model.anatomy.organs || {};
-        const organNameOf = /* @__PURE__ */ new Map();
-        const regions = model.anatomy && model.anatomy.regions || [];
-        regions.forEach(function(region) {
-          if (region.kind !== "organ") return;
-          region.moduleIds.forEach(function(id) {
-            organNameOf.set(id, region.name);
-          });
-        });
         const candidates = [];
         (model.modules || []).forEach(function(mod) {
           const entry = organMeshes.get(mod.id);
-          if (!entry || !entry.mesh.visible || showOrganShells() && organNameOf.has(mod.id)) return;
+          if (!entry || !entry.mesh.visible || isShelled(mod.id)) return;
           const mDiff = revisionDiff ? revisionDiffIdx.byModuleId.get(mod.id) : null;
           if (revisionDiff && mDiff && mDiff.status === "unchanged" && selModId !== mod.id) return;
           const emph = layerVisibility.moduleEmphasis[mod.id] !== void 0 ? layerVisibility.moduleEmphasis[mod.id] : 1;
@@ -23962,29 +24423,6 @@ window.MVPanels = {
           return b.rank - a.rank;
         });
         const fewVisible = candidates.length <= 40;
-        if (regionsVisible && !isInsideModeActive()) {
-          regions.forEach(function(region) {
-            const members = (region.moduleIds || []).filter(function(id) {
-              const e = organMeshes.get(id);
-              return Boolean(e && e.mesh.visible);
-            });
-            const organ = region.kind === "organ";
-            if (organ && !showOrganShells() && !showFocusedOutlines()) return;
-            if (!members.length) return;
-            const c = region.center || { x: 0, y: 0, z: 0 };
-            const r = Number(region.radius) || 0;
-            const px = r * pxPerUnitAt(c);
-            const selected = selection && selection.kind === "organ" && selection.id === region.id;
-            if (!organ && (px < 22 || px > Math.min(w, h) * 0.75)) return;
-            placeLabel(
-              region.name + " \xB7 " + members.length + (organ && focusSet ? "/" + region.moduleIds.length : "") + (organ ? " \xB7 " + region.origin : ""),
-              { x: c.x, y: c.y + r * (organ ? 0.72 : region.isRing ? 1.6 : 1.02), z: c.z },
-              "is-region is-region-" + region.kind + (selected ? " is-selected" : ""),
-              dark ? region.colorDark : region.colorLight,
-              { declutter: !selected, tall: true, organId: organ ? region.id : void 0 }
-            );
-          });
-        }
         let namedModules = 0;
         for (let ci = 0; ci < candidates.length && namedModules < 120; ci++) {
           const cand = candidates[ci];
@@ -24120,7 +24558,7 @@ window.MVPanels = {
       const activeInside = isInsideModeActive();
       raycaster.params.Line.threshold = activeInside ? 0.65 : 0.45;
       if (showOrganShells() && regionGroup.visible) {
-        const surfaces = regionHulls.filter((h) => h.region.kind === "organ" && h.mesh.visible).map((h) => h.mesh);
+        const surfaces = regionHulls.filter((h) => h.region.kind === "organ" && h.mesh.visible && h.mesh.material.opacity === 1).map((h) => h.mesh);
         const first = raycaster.intersectObjects(surfaces, false)[0];
         if (first) return { kind: "organ", id: first.object.userData.regionId };
       }
@@ -24282,6 +24720,11 @@ window.MVPanels = {
           }
         }
       }
+      if (showOrganShells() && regionGroup.visible) {
+        const glass = regionHulls.filter((h) => h.region.kind === "organ" && h.mesh.visible && h.mesh.material.opacity < 1).map((h) => h.mesh);
+        const first = raycaster.intersectObjects(glass, false)[0];
+        if (first) return { kind: "organ", id: first.object.userData.regionId };
+      }
       return null;
     }
     function onWindowKeyDown(ev) {
@@ -24317,14 +24760,27 @@ window.MVPanels = {
       if (ev.button !== 0) return;
       if (dx * dx + dy * dy > 25) return;
       const hit = pickAtPointer(ev);
+      const route = hit ? null : systems.hover(stagePoint(ev));
+      if (route) {
+        callbacks.onSystemMarker(route);
+        return;
+      }
       if (callbacks.onSelect) callbacks.onSelect(hit);
     });
+    function stagePoint(ev) {
+      const box = host.getBoundingClientRect();
+      return { x: ev.clientX - box.left, y: ev.clientY - box.top };
+    }
     renderer.domElement.addEventListener("pointermove", function(ev) {
       if (ev.buttons) return;
       const panPrimary = interactionMode === "pan" || spacePanActive;
       const hit = pickAtPointer(ev);
-      hoveredHitKey = hit ? hit.kind + ":" + hit.id : "";
-      renderer.domElement.style.cursor = panPrimary ? "grab" : hit ? "pointer" : "grab";
+      const key = hit ? hit.kind + ":" + hit.id : "";
+      const organChanged = key !== hoveredHitKey && (key.indexOf("organ:") === 0 || hoveredHitKey.indexOf("organ:") === 0);
+      hoveredHitKey = key;
+      if (organChanged) syncRegionHullVisibility();
+      const route = systems.hover(hit ? null : stagePoint(ev));
+      renderer.domElement.style.cursor = panPrimary ? "grab" : hit || route ? "pointer" : "grab";
     });
     renderer.domElement.addEventListener("dblclick", function(ev) {
       if (!idx) return;
@@ -24629,8 +25085,9 @@ window.MVPanels = {
       const vital = updateVitalFlowPackets(dtSec, nowMs);
       updateOrganShaders(elapsedSec, dtSec, vital);
       updateLOD(false);
+      faceRingsToCamera();
       renderer.render(scene, camera);
-      updateProjectedLabels();
+      updateProjectedLabels(true);
     }
     function pause() {
       paused = true;
@@ -24810,7 +25267,10 @@ window.MVPanels = {
       getCamera,
       setCamera,
       fitCamera,
-      setTheme: applyTheme2,
+      setTheme: function() {
+        placer.forget();
+        applyTheme2();
+      },
       pause,
       resume,
       resize,
@@ -25801,6 +26261,7 @@ window.MVPanels = {
     }
     syncInspectorHeader();
     renderInspector();
+    projectSystems();
   }
   function setAllLayersEnabled(autoZoom) {
     activeLayers = new Set(ALL_FILTER_LAYER_IDS);
@@ -27088,9 +27549,27 @@ window.MVPanels = {
       addItem("is-inferred", "\u254C", "Inferred capillary");
       return;
     }
-    ["sensory", "nervous", "circulatory", "digestive", "skeletal", "muscular", "immune", "connective", "respiratory"].forEach(function(sysId) {
+    const picked = soloLayerId();
+    const shares = M.organComposition({ moduleIds: (visibleModel?.modules || []).map((m) => m.id) }, visibleModel?.anatomy).systems;
+    Object.keys(M.SYSTEM_PALETTE).forEach(function(sysId) {
       const pal = M.systemPalette(sysId, dark);
-      addItem("", pal.icon, pal.label, pal.membrane);
+      const share = shares.find((part) => part.system === sysId);
+      const layer = M.normalizeLayerId(sysId);
+      const item = mkButton(
+        "",
+        function() {
+          soloAtlasLayer(layer, { toggleBackToAll: true });
+        },
+        "organism-legend-item organism-legend-system"
+      );
+      const icon = mkEl("span", "organism-legend-sym", pal.icon);
+      icon.style.color = pal.membrane;
+      item.append(icon, document.createTextNode(pal.label), mkEl("span", "organism-legend-count", String(share ? share.count : 0)));
+      item.dataset.legendSystem = sysId;
+      item.disabled = !share;
+      item.setAttribute("aria-pressed", String(picked === layer));
+      item.title = picked === layer ? "Show every system" : "Show only " + pal.label;
+      legendBar.append(item);
     });
     legendBar.append(mkEl("span", "organism-legend-sep", "|"));
     ["inProcess", "messageBus", "bridge", "httpRpc", "grpc", "ipcQueue", "storage", "staticImport"].forEach(function(protoId) {
@@ -33572,7 +34051,7 @@ window.MVPanels = {
         if (sceneApi) sceneApi.setSelection(null);
         syncInspectorHeader();
         renderInspector();
-      }
+      } else if (!isAllLayersEnabled()) setAllLayersEnabled(true);
     }
   });
   flowSelect.addEventListener("change", function() {

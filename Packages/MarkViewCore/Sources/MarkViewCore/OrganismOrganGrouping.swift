@@ -3,6 +3,9 @@
 public enum OrganismOrganGrouping {
 
     /// Folders whose every sub-folder is a component of its own: one service, one application, one command.
+    /// Folders that only hold the code of the folder above them and name nothing by themselves.
+    private static let bareContainers: Set<String> = ["src", "lib", "source", "sources", "pkg", "internal"]
+
     private static let componentContainers: Set<String> = [
         "services", "service", "apps", "applications", "cmd", "plugins", "crates", "microservices", "lambdas",
         "functions", "projects",
@@ -120,18 +123,39 @@ public enum OrganismOrganGrouping {
             if !rest.isEmpty { organs.append(Organ(prefixes: [draft.prefix], modules: rest)) }
         }
 
-        // Name each organ by its folder; add the parent folder when two organs share a name.
-        func leafName(_ organ: Organ) -> String { organ.prefixes.first?.last ?? "root" }
-        var nameCount: [String: Int] = [:]
-        for organ in organs { nameCount[leafName(organ).lowercased(), default: 0] += 1 }
+        // Name each organ by its folder. A bare container folder ("renderer/src") says nothing, so the organ takes
+        // the folder above it ("renderer"); the organ of the top folder is the "app root". Organs that would share a
+        // name take one more folder of their path each, until the names differ or the paths end.
+        func segmentCount(_ organ: Organ) -> Int {
+            let prefix = organ.prefixes.first ?? []
+            guard let leaf = prefix.last else { return 0 }
+            return prefix.count >= 2 && bareContainers.contains(leaf.lowercased()) ? 2 : 1
+        }
+        func displayName(_ organ: Organ, taking count: Int) -> String {
+            let prefix = organ.prefixes.first ?? []
+            guard let leaf = prefix.last else { return "app root" }
+            let bare = prefix.count >= 2 && bareContainers.contains(leaf.lowercased())
+            let used = prefix.suffix(min(count, prefix.count)).dropLast(bare ? 1 : 0)
+            return used.joined(separator: "/")
+        }
+        var taken = organs.map(segmentCount)
+        var names = organs.indices.map { displayName(organs[$0], taking: taken[$0]) }
+        while true {
+            var count: [String: Int] = [:]
+            for name in names { count[name.lowercased(), default: 0] += 1 }
+            var grew = false
+            for index in organs.indices where (count[names[index].lowercased()] ?? 0) > 1 {
+                guard taken[index] < (organs[index].prefixes.first ?? []).count else { continue }
+                taken[index] += 1
+                names[index] = displayName(organs[index], taking: taken[index])
+                grew = true
+            }
+            if !grew { break }
+        }
 
         var groups: [OrganismOrganGroup] = []
-        for organ in organs {
-            let prefix = organ.prefixes.first ?? []
-            var name = leafName(organ)
-            if (nameCount[name.lowercased()] ?? 0) > 1, prefix.count >= 2 {
-                name = "\(prefix[prefix.count - 2])/\(name)"
-            }
+        for (index, organ) in organs.enumerated() {
+            let name = names[index]
             let paths = organ.prefixes.map { $0.isEmpty ? "." : $0.joined(separator: "/") }
             // Escape the separator so a literal "+" in a folder cannot alias two joined layers.
             let key = paths.map { $0.replacingOccurrences(of: "%", with: "%25").replacingOccurrences(of: "+", with: "%2B") }

@@ -1,7 +1,7 @@
 // Living Biological Anatomy 3D Organism WebGL Scene using offline vendored Three.js
 // (`vendor/js/three.bundle.js`, DEC-005, DEC-012, DEC-013, DEC-014, REQ-002, REQ-005, REQ-006).
 // Renders a translucent outer body dermis hull, dorsal cartilage spine with vertebral discs,
-// 6 distinct physiological organ tissue morphologies, double-membrane living cells & organelles,
+// one solid per system for modules and organ shells, double-membrane living cells & organelles,
 // protocol-distinct transport vessels (nerves, braided bridges, pulsing arteries, lymphatic conduits,
 // nutrient ducts), extracellular inbound/outbound world exchanges across the outer membrane,
 // continuous code-driven physiological flow packets, and OTLP playback/comparison overlays.
@@ -55,23 +55,6 @@
     }
 
     /**
-     * Map cellMembraneStyle string to shader integer style code (0..5).
-     * @param {string|null|undefined} style
-     * @returns {number}
-     */
-    function morphologyStyleCode(style) {
-        switch (style) {
-            case 'dermal': return 0;
-            case 'neural': return 1;
-            case 'vascular': return 2;
-            case 'visceral': return 3;
-            case 'cartilage': return 4;
-            case 'striated': return 5;
-            default: return 1;
-        }
-    }
-
-    /**
      * Create an organically perturbed generic cellular geometry (cells, organelles, error spores).
      * @param {any} THREE
      * @param {number} seed
@@ -102,95 +85,61 @@
     }
 
     /**
-     * Create 6 unmistakably distinct biological tissue geometries for organs (DEC-013):
-     * - dermal: flattened outward receptive cup/lobe with raised sensory lip
-     * - neural: brain-like cortical lobe with gyri/sulci folded ridges
-     * - vascular: sculpted double-chambered cardiac sac with ventricular apex
-     * - visceral: soft multi-lobed organic digestive pouch
-     * - cartilage: beveled trabecular vertebral core node
-     * - striated: elongated fusiform muscle bundle with tapered tendon ends
+     * The solid of a system (`SYSTEM_PALETTE[...].shape`), one silhouette per system, used for a module and for
+     * the shell of an organ led by that system. Every solid is centred and fits a sphere of radius 1.
      * @param {any} THREE
-     * @param {string} style
-     * @param {number} seed
+     * @param {string} shape
      */
-    function createOrganMorphologyGeometry(THREE, style, seed) {
-        const geom = new THREE.IcosahedronGeometry(1, 3);
-        const pos = geom.attributes.position;
-        const p1 = (seed % 97) * 0.11;
-        const p2 = ((seed >>> 6) % 89) * 0.13;
-        const p3 = ((seed >>> 12) % 83) * 0.17;
-
-        for (let i = 0; i < pos.count; i++) {
-            let x = pos.getX(i);
-            let y = pos.getY(i);
-            let z = pos.getZ(i);
-
-            if (style === 'dermal') {
-                // Flattened sensory saucer / dermal receptor cup facing outward (+z)
-                const rXY = Math.sqrt(x * x + y * y);
-                const cupIndent = z > 0 ? -0.18 * Math.exp(-rXY * rXY * 2.4) : 0;
-                const lipRim = Math.exp(-Math.pow(rXY - 0.78, 2) * 14) * 0.12;
-                const micro = Math.sin(x * 4.5 + p1) * Math.cos(y * 4.5 + p2) * 0.035;
-                const s = 1 + lipRim + micro;
-                x = x * 1.16 * s;
-                y = y * 1.06 * s;
-                z = (z * 0.64 + cupIndent) * s;
-            } else if (style === 'neural') {
-                // Cortical brain-like lobe with folded gyri crests and sulci grooves
-                const foldA = Math.sin(x * 5.2 + y * 3.1 + p1) * Math.cos(z * 4.6 - x * 2.3 + p2);
-                const foldB = Math.sin(y * 6.4 - z * 4.8 + p3) * Math.cos(x * 5.6 + p1);
-                const gyri = 1.0 - Math.abs(foldA * 0.62 + foldB * 0.38);
-                const cleft = Math.exp(-x * x * 18) * (y > 0 ? -0.09 : -0.03);
-                const s = 0.94 + gyri * 0.14 + cleft;
-                x = x * 1.12 * s;
-                y = y * 0.95 * s;
-                z = z * 1.06 * s;
-            } else if (style === 'vascular') {
-                // Double-chambered heart sac: fuller upper atrial lobes + tapered lower ventricular apex
-                const taper = y < 0 ? (1.0 + y * 0.34) : (1.0 + y * 0.12);
-                const atrialSplit = y > 0.15 ? (0.11 * Math.cos(Math.atan2(z, x) * 2 + 0.35) * y) : 0;
-                const chamber = Math.sin(y * 3.2 + p1) * 0.05;
-                const apexTilt = y < 0 ? (-y * 0.16) : 0;
-                x = (x * taper * 1.02 + apexTilt) * (1 + atrialSplit + chamber);
-                y = y * 1.18 * (1 + chamber * 0.5);
-                z = z * taper * 0.96 * (1 + atrialSplit * 0.6);
-            } else if (style === 'visceral') {
-                // Multi-lobed soft visceral digestive pouch
-                const lobe1 = Math.max(0, x * 0.6 + y * 0.45 + z * 0.55);
-                const lobe2 = Math.max(0, -x * 0.7 + y * 0.25 - z * 0.4);
-                const lobe3 = Math.max(0, -y * 0.8 + z * 0.45);
-                const bulges = 0.14 * (Math.pow(lobe1, 1.8) + Math.pow(lobe2, 1.8) + Math.pow(lobe3, 1.8));
-                const soft = Math.sin(x * 2.8 + p1) * Math.cos(y * 2.5 + p2) * 0.06;
-                const s = 0.93 + bulges + soft;
-                x = x * 1.14 * s;
-                y = y * 0.92 * s;
-                z = z * 1.04 * s;
-            } else if (style === 'cartilage') {
-                // Trabecular vertebral core: smooth equatorial ridge + slightly compressed poles
-                const eqRidge = Math.exp(-y * y * 6.5) * 0.14;
-                const facet = Math.cos(Math.atan2(z, x) * 6 + p1) * 0.055;
-                const s = 0.96 + eqRidge + facet;
-                x = x * 1.06 * s;
-                y = y * 0.86 * s;
-                z = z * 1.06 * s;
-            } else if (style === 'striated') {
-                // Fusiform muscle bundle: fuller belly in center, gracefully tapered ends along X
-                const along = Math.abs(x);
-                const spindle = Math.max(0.42, 1.08 - along * along * 0.55);
-                const striation = Math.sin(Math.atan2(z, y) * 9 + p2) * 0.045 * (1 - along * 0.5);
-                x = x * 1.38;
-                y = y * 0.78 * (spindle + striation);
-                z = z * 0.78 * (spindle + striation);
-            } else {
-                const h = Math.sin(x * 2.4 + p1) * Math.cos(y * 2.2 + p2) * Math.sin(z * 2.5 + p3);
-                const s = 1 + 0.08 * h;
-                x *= s; y *= s; z *= s;
-            }
-            pos.setXYZ(i, x, y, z);
+    function createSystemShapeGeometry(THREE, shape) {
+        let geom;
+        switch (shape) {
+            case 'screen': geom = new THREE.BoxGeometry(1.7, 1.15, 0.36); break;
+            case 'crystal': geom = new THREE.IcosahedronGeometry(1, 0); break;
+            case 'loop': geom = new THREE.TorusGeometry(0.7, 0.28, 14, 40); break;
+            case 'drum': geom = new THREE.CylinderGeometry(0.75, 0.75, 1.2, 36); break;
+            case 'block': geom = new THREE.BoxGeometry(1.15, 1.15, 1.15); break;
+            case 'nut': geom = new THREE.CylinderGeometry(0.85, 0.85, 0.6, 6); break;
+            case 'pyramid': geom = new THREE.ConeGeometry(0.9, 1.5, 4); break;
+            case 'diamond': geom = new THREE.OctahedronGeometry(1, 0); break;
+            case 'plug': geom = new THREE.CapsuleGeometry(0.45, 1.0, 8, 20); break;
+            default: geom = new THREE.SphereGeometry(1, 28, 18);
         }
-        pos.needsUpdate = true;
-        geom.computeVertexNormals();
+        geom.center();
+        geom.computeBoundingSphere();
+        const fit = 1 / geom.boundingSphere.radius;
+        geom.scale(fit, fit, fit);
         return geom;
+    }
+
+    /**
+     * Trace the flat silhouette of a system solid for the 2D canvas: the same nine shapes, seen from the front.
+     * @param {CanvasRenderingContext2D} ctx
+     * @param {string} shape
+     * @param {number} x
+     * @param {number} y
+     * @param {number} r
+     */
+    function traceSystemShape(ctx, shape, x, y, r) {
+        /** @param {number} sides @param {number} turn @param {number} sy */
+        const polygon = (sides, turn, sy) => {
+            for (let i = 0; i < sides; i++) {
+                const a = turn + i / sides * Math.PI * 2;
+                ctx[i ? 'lineTo' : 'moveTo'](x + Math.cos(a) * r, y + Math.sin(a) * r * sy);
+            }
+            ctx.closePath();
+        };
+        ctx.beginPath();
+        if (shape === 'screen') ctx.rect(x - r * 0.95, y - r * 0.62, r * 1.9, r * 1.24);
+        else if (shape === 'crystal') polygon(5, -Math.PI / 2, 1);
+        else if (shape === 'loop') { ctx.arc(x, y, r, 0, Math.PI * 2); ctx.moveTo(x + r * 0.45, y); ctx.arc(x, y, r * 0.45, 0, Math.PI * 2); }
+        else if (shape === 'drum') { ctx.ellipse(x, y - r * 0.55, r * 0.78, r * 0.28, 0, Math.PI, 0); ctx.lineTo(x + r * 0.78, y + r * 0.55);
+            ctx.ellipse(x, y + r * 0.55, r * 0.78, r * 0.28, 0, 0, Math.PI); ctx.closePath(); }
+        else if (shape === 'block') ctx.rect(x - r * 0.75, y - r * 0.75, r * 1.5, r * 1.5);
+        else if (shape === 'nut') polygon(6, 0, 0.9);
+        else if (shape === 'pyramid') polygon(3, -Math.PI / 2, 1);
+        else if (shape === 'diamond') polygon(4, -Math.PI / 2, 1);
+        else if (shape === 'plug') { ctx.arc(x, y - r * 0.5, r * 0.5, Math.PI, 0); ctx.arc(x, y + r * 0.5, r * 0.5, 0, Math.PI); ctx.closePath(); }
+        else ctx.arc(x, y, r, 0, Math.PI * 2);
     }
 
     /**
@@ -357,49 +306,27 @@
     }
 
     /**
-     * Custom WebGL Fresnel biological membrane shader for organ sacs (DEC-012, DEC-013).
-     * Supports 6 physiological tissue modes (dermal, neural gyri shimmer, systolic/diastolic cardiac
-     * heartbeat, visceral peristalsis, cartilage trabeculae, striated muscle banding), smooth Atlas Layer
-     * ghosting (`uGhost`), selection transparency revealing nested double-membrane cells, and excitation.
+     * Custom WebGL Fresnel membrane shader for module solids (DEC-012, DEC-013): a slow breathing of the whole
+     * solid, smooth Atlas Layer ghosting (`uGhost`), selection transparency revealing nested double-membrane
+     * cells, and excitation. The solid breathes by scale, so a flat-faced solid never opens at its edges.
      * @param {any} THREE
      * @param {{ membrane: string, core: string, rim: string }} pal
      * @param {number} phase
      * @param {boolean} dark
-     * @param {number} styleCode
-     * @param {number} pulseRateHz
      */
-    function createBiologicalMembraneMaterial(THREE, pal, phase, dark, styleCode, pulseRateHz) {
+    function createBiologicalMembraneMaterial(THREE, pal, phase, dark) {
         const vertexShader = [
             'uniform float uTime;',
             'uniform float uPhase;',
             'uniform float uBreath;',
-            'uniform float uStyle;',
-            'uniform float uPulseRate;',
             'uniform float uExcite;',
             'varying vec3 vNormalView;',
             'varying vec3 vViewPos;',
             'varying vec3 vLocalPos;',
             'void main() {',
             '    vLocalPos = position;',
-            '    float disp = 0.0;',
-            '    if (uBreath > 0.01) {',
-            '        if (abs(uStyle - 2.0) < 0.5) {',
-            '            // True systolic/diastolic cardiac heartbeat for circulatory heart organs',
-            '            float beat = uTime * max(0.6, uPulseRate) * 6.28318 + uPhase;',
-            '            float s1 = pow(max(0.0, sin(beat)), 6.0);',
-            '            float s2 = 0.38 * pow(max(0.0, sin(beat - 0.65)), 8.0);',
-            '            disp = (s1 + s2) * (0.068 + uExcite * 0.035) * uBreath;',
-            '        } else if (abs(uStyle - 3.0) < 0.5) {',
-            '            // Slow visceral peristaltic breathing',
-            '            disp = sin(uTime * 1.45 - position.y * 3.6 + uPhase) * 0.032 * uBreath;',
-            '        } else if (abs(uStyle - 5.0) < 0.5) {',
-            '            // Subtle muscular contraction along longitudinal fibers',
-            '            disp = sin(uTime * 1.85 + uPhase) * 0.028 * (1.0 - abs(position.x) * 0.5) * uBreath;',
-            '        } else {',
-            '            disp = sin(uTime * 1.15 + uPhase + position.y * 2.5 + position.x * 1.8) * (0.022 + uExcite * 0.014) * uBreath;',
-            '        }',
-            '    }',
-            '    vec3 displaced = position + normal * disp;',
+            '    float disp = sin(uTime * 1.15 + uPhase) * (0.022 + uExcite * 0.014) * uBreath;',
+            '    vec3 displaced = position * (1.0 + disp);',
             '    vec4 mvPos = modelViewMatrix * vec4(displaced, 1.0);',
             '    vViewPos = -mvPos.xyz;',
             '    vNormalView = normalize(normalMatrix * normal);',
@@ -415,7 +342,6 @@
             'uniform vec3 uWaitColor;',
             'uniform float uTime;',
             'uniform float uPhase;',
-            'uniform float uStyle;',
             'uniform float uSelected;',
             'uniform float uHovered;',
             'uniform float uExcite;',
@@ -431,34 +357,15 @@
             '    vec3 V = normalize(vViewPos);',
             '    float ndv = clamp(abs(dot(N, V)), 0.0, 1.0);',
             '    float fresnel = pow(1.0 - ndv, 2.05);',
-            '    // Tissue-specific biological surface detail',
-            '    float tissue = 0.0;',
-            '    if (abs(uStyle - 1.0) < 0.5) {',
-            '        // Neural cortical veins & shimmering synaptic tracts',
-            '        float gA = sin(vLocalPos.x * 7.5 + vLocalPos.y * 5.2 + uPhase) * cos(vLocalPos.z * 6.8 - uTime * 0.6);',
-            '        tissue = smoothstep(0.35, 0.92, abs(gA)) * 0.34;',
-            '    } else if (abs(uStyle - 5.0) < 0.5) {',
-            '        // Muscular striated myofibril longitudinal bands',
-            '        float band = 0.5 + 0.5 * sin((vLocalPos.y * 12.0 + vLocalPos.z * 12.0) + uPhase);',
-            '        tissue = smoothstep(0.42, 0.88, band) * 0.28;',
-            '    } else if (abs(uStyle - 4.0) < 0.5) {',
-            '        // Cartilage trabecular pearlescent grain',
-            '        float trab = abs(sin(vLocalPos.x * 9.0) * cos(vLocalPos.y * 9.0) * sin(vLocalPos.z * 9.0));',
-            '        tissue = smoothstep(0.25, 0.78, trab) * 0.22;',
-            '    } else {',
-            '        float veinA = sin(vLocalPos.x * 6.5 + vLocalPos.y * 4.2 + uPhase) * cos(vLocalPos.z * 5.8 - uPhase * 0.6);',
-            '        float veinB = sin(vLocalPos.y * 9.0 - vLocalPos.z * 7.2 + uTime * 0.35);',
-            '        tissue = smoothstep(0.32, 0.92, abs(veinA * 0.65 + veinB * 0.35)) * 0.18;',
-            '    }',
             '    vec3 baseCol = mix(uCoreColor, uMembraneColor, 0.44 + fresnel * 0.56);',
-            '    baseCol = mix(baseCol, uRimColor, fresnel * 0.74 + tissue);',
+            '    baseCol = mix(baseCol, uRimColor, fresnel * 0.74);',
             '    // Bioluminescent physiological wave or trace excitation',
             '    float wave = 0.5 + 0.5 * sin(vLocalPos.y * 5.5 - uTime * 4.4 + uPhase);',
             '    baseCol = mix(baseCol, uExciteColor, clamp(uExcite * (0.55 + 0.34 * fresnel + 0.18 * wave), 0.0, 0.94));',
             '    // Calm translucent stasis halo for explicit markview.wait intervals',
             '    baseCol = mix(baseCol, uWaitColor, clamp(uWait * (0.42 + 0.38 * fresnel), 0.0, 0.8));',
             '    baseCol += uRimColor * (uHovered * 0.24 + uSelected * fresnel * 0.38);',
-            '    float restAlpha = mix(0.26, 0.36, uDark) + fresnel * 0.52 + tissue * 0.16;',
+            '    float restAlpha = mix(0.26, 0.36, uDark) + fresnel * 0.52;',
             '    float selAlpha = 0.055 + fresnel * 0.46;',
             '    float alpha = mix(restAlpha, selAlpha, uSelected);',
             '    alpha += uHovered * 0.12 + uExcite * (0.18 + 0.15 * fresnel) + uWait * 0.12;',
@@ -479,8 +386,6 @@
                 uTime: { value: 0 },
                 uPhase: { value: phase },
                 uBreath: { value: 1 },
-                uStyle: { value: styleCode },
-                uPulseRate: { value: pulseRateHz || 1.0 },
                 uSelected: { value: 0 },
                 uHovered: { value: 0 },
                 uExcite: { value: 0 },
@@ -662,16 +567,122 @@
         };
     }
 
+    /**
+     * The one placer of everything written over the stage. A label is placed where it covers no other label, no
+     * drawn body (an organ with its ring, an outside node), no panel of the stage, and stays inside the view; a
+     * label with no such place is left out. Panels are the other children of the stage.
+     * @param {HTMLElement} host
+     */
+    function createLabelPlacer(host) {
+        /** @typedef {{ l: number, r: number, t: number, b: number }} Box */
+        /** @type {Box[]} */ let boxes = [];
+        /** @type {Box[]} */ let panels = [];
+        /** @type {Array<{ x: number, y: number, r: number }>} */ let discs = [];
+        let panelsReadAt = -1e9, width = 0, height = 0;
+        const EDGE = 4;
+        // The size a label really has, measured once for each class and text: fonts differ between engines and
+        // scales, and a size guessed from the number of letters lets a label reach over its neighbour.
+        /** @type {Map<string, { w: number, h: number }>} */ const sizes = new Map();
+        /** @param {string} cls @param {string} text @param {string} sub */
+        const sizeKey = (cls, text, sub) => cls + '\n' + text + '\n' + sub;
+        /** @param {Box} a @param {Box} b */
+        const cross = (a, b) => a.l < b.r && a.r > b.l && a.t < b.b && a.b > b.t;
+        /** @param {Box} box */
+        const inPanel = box => panels.some(p => cross(box, p));
+        /** @param {Box} box */
+        const inView = box => box.l >= EDGE && box.t >= EDGE && box.r <= width - EDGE && box.b <= height - EDGE;
+        /** @param {Box} box */
+        function onBody(box) {
+            return discs.some(d => {
+                const dx = d.x - Math.max(box.l, Math.min(d.x, box.r)), dy = d.y - Math.max(box.t, Math.min(d.y, box.b));
+                return dx * dx + dy * dy < d.r * d.r;
+            });
+        }
+        return {
+            /**
+             * Start a frame: nothing is placed yet. The frame loop reads the panels at most twice a second; anything
+             * else that re-places the labels (a selection, a resize, a new legend) passes `fresh` and reads them now.
+             * @param {boolean} fresh
+             */
+            begin(fresh) {
+                boxes = [];
+                discs = [];
+                if ((host.clientWidth || 1) !== width || (host.clientHeight || 1) !== height) sizes.clear();
+                width = host.clientWidth || 1;
+                height = host.clientHeight || 1;
+                const now = performance.now();
+                if ((!fresh && now - panelsReadAt < 500) || !host.parentElement) return;
+                panelsReadAt = now;
+                const origin = host.getBoundingClientRect();
+                panels = Array.from(host.parentElement.children).filter(el => el !== host).map(el => {
+                    const r = el.getBoundingClientRect();
+                    return { l: r.left - origin.left - 3, t: r.top - origin.top - 3, r: r.right - origin.left + 3, b: r.bottom - origin.top + 3 };
+                }).filter(r => r.r - r.l > 6 && r.b - r.t > 6 && cross(r, { l: 0, t: 0, r: width, b: height }));
+            },
+            /** A drawn body no label may cover. */
+            body(/** @type {number} */ x, /** @type {number} */ y, /** @type {number} */ r) { discs.push({ x, y, r }); },
+            /** Whether a label may stand here. */
+            free(/** @type {Box} */ box) { return inView(box) && !inPanel(box) && !onBody(box) && !boxes.some(o => cross(box, o)); },
+            /** The same for a label that stands on its own body: bodies do not stop it. */
+            freeOfLabels(/** @type {Box} */ box) { return inView(box) && !inPanel(box) && !boxes.some(o => cross(box, o)); },
+            /**
+             * The place of a label that matters most (what is selected or lit): moved into the view, it may stand on
+             * a body, and steps up or down past the labels and panels in its way. With no such place it is left out:
+             * nothing is ever written over another label or a panel.
+             * @param {Box} box
+             * @returns {Box|null}
+             */
+            forced(box) {
+                const dx = Math.max(EDGE - box.l, 0) + Math.min(width - EDGE - box.r, 0);
+                const dy = Math.max(EDGE - box.t, 0) + Math.min(height - EDGE - box.b, 0);
+                const step = box.b - box.t + 3;
+                for (let k = 0; k < 9; k++) {
+                    const shift = dy + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * step;
+                    const moved = { l: box.l + dx, r: box.r + dx, t: box.t + shift, b: box.b + shift };
+                    if (inView(moved) && !inPanel(moved) && !boxes.some(o => cross(moved, o))) return moved;
+                }
+                return null;
+            },
+            take(/** @type {Box} */ box) { boxes.push(box); },
+            /** The measured size of a label of this class and text, when it has been measured. */
+            known(/** @type {string} */ cls, /** @type {string} */ text, /** @type {string} */ sub) {
+                return sizes.get(sizeKey(cls, text, sub)) || null;
+            },
+            /**
+             * Measure a label that is in the document and shown, dressed with this class and text.
+             * @param {HTMLElement} el @param {string} cls @param {string} text @param {string} sub
+             * @returns {{ w: number, h: number }|null} null while the stage is not laid out
+             */
+            measure(el, cls, text, sub) {
+                const w = el.offsetWidth, h = el.offsetHeight;
+                if (!w || !h) return null;
+                if (sizes.size > 4000) sizes.clear();
+                const size = { w: w + 2, h: h + 2 };
+                sizes.set(sizeKey(cls, text, sub), size);
+                return size;
+            },
+            /** Forget the measured sizes: the theme or the scale of the text changed. */
+            forget() { sizes.clear(); }
+        };
+    }
+
     // Project on the current camera in both renderers. This layer has no layout or
     // camera setters. Every aggregate keeps the individual operation identities.
+    //
+    // A route is a muted line with no label until it is lit: selected, under the pointer, or at an organ or an
+    // outside node that is selected or under the pointer. A route to the outside ends at the drawn node of its
+    // peer. When that node is not drawn, or the other organ is filtered out, the route is a short stub that points
+    // away from the body and carries the name of what it leads to; a stub with no room for its name is not drawn.
     function systemLayer(host, callbacks) {
         const layer = document.createElement('div');
         layer.className = 'organism-route-map organism-system-map';
         host.append(layer);
         const parts = [];
+        /** @type {any} */ let hovered = null;
         function set(bundles) {
             layer.replaceChildren();
             parts.length = 0;
+            hovered = null;
             const icons = { transport: '→', control: '⇢', foundation: '⊥', contracts: '◇',
                 state: '▣', exchange: '↗', protection: '⬡' };
             for (const bundle of bundles.slice(0, 40)) {
@@ -681,11 +692,11 @@
                 const label = document.createElement('button');
                 label.type = 'button';
                 const kind = ' is-' + row.layer + (emphasis ? ' is-current' : '');
-                line.className = 'organism-route-line' + kind;
+                line.className = 'organism-route-line' + kind + (bundle.both ? ' is-both' : '');
                 label.className = 'organism-route-label' + kind;
                 label.dataset.systemMarker = row.layer;
                 label.dataset.mechanism = row.mechanism;
-                const direction = ['contracts', 'foundation'].includes(row.layer) ? ' — ' : ' → ';
+                const direction = bundle.both ? ' ⇄ ' : ['contracts', 'foundation'].includes(row.layer) ? ' — ' : ' → ';
                 const name = row.access ? (entries.length > 1 ? entries.length + ' × ' : '') +
                     (row.access.role === 'Write' ? 'Write → ' + row.label : row.label + ' → ' + row.access.role) :
                     entries.length > 1 ? entries.length + ' × ' + row.mechanism :
@@ -705,45 +716,108 @@
                 label.setAttribute('aria-label', label.title);
                 label.addEventListener('click', () => callbacks.onSystemMarker(bundle));
                 layer.append(line, label);
-                parts.push({ line, label, bundle });
+                parts.push({ line, label, bundle, a: null, b: null });
             }
         }
-        function project(layout, screen) {
+        /**
+         * @param {any} layout
+         * @param {(p: any) => ({ x: number, y: number }|null)} screen
+         * @param {{ placer: any, center: { x: number, y: number }|null, outside: (id: string) => ({ x: number, y: number }|null),
+         *     organDisc: (moduleId: string) => ({ x: number, y: number, r: number }|null), lit: (bundle: any) => boolean }} stage
+         */
+        function project(layout, screen, stage) {
             if (!parts.length || !layout) return;
-            const width = host.clientWidth, height = host.clientHeight;
             const projectId = (id, pin) => {
                 const p = (pin && layout.functionPositions?.[pin]?.position) || layout.modulePositions[id]?.position;
                 return p && screen(p);
             };
-            const used = [];
-            for (const { line, label, bundle } of parts) {
+            for (const part of parts) {
+                const { line, label, bundle } = part;
                 let a = projectId(bundle.from, bundle.fromFunction), b = projectId(bundle.to, bundle.toFunction);
-                line.hidden = label.hidden = !(a || b);
-                if (label.hidden) continue;
+                part.a = part.b = null;
+                line.hidden = label.hidden = true;
                 const single = !bundle.to && ['protection', 'state'].includes(bundle.layer);
                 if (single) b = a;
-                if (!a) a = { x: 8, y: b.y };
-                if (!b) b = { x: width - 8, y: a.y };
+                const near = a || b;
+                if (!near) continue;
+                const lit = bundle.emphasis || hovered === bundle || stage.lit(bundle);
+                let size = stage.placer.known(label.className, label.textContent, '');
+                if (!size) {
+                    label.hidden = false;
+                    size = stage.placer.measure(label, label.className, label.textContent, '') ||
+                        { w: Math.min(210, label.textContent.length * 6.6 + 18), h: 26 };
+                    label.hidden = true;
+                }
+                const halfW = size.w / 2, halfH = size.h / 2;
+                /** @param {number} x @param {number} y */
+                const boxAt = (x, y) => ({ l: x - halfW, r: x + halfW, t: y - halfH, b: y + halfH });
+                /** @type {any} */ let box = null;
+                let stub = false;
+                if (!a || !b) {
+                    // The far end: the drawn node of the outside peer, else a stub that carries the name.
+                    let far = bundle.exchangeId ? stage.outside(bundle.exchangeId) : null;
+                    if (!far) {
+                        stub = true;
+                        const disc = stage.organDisc(bundle.from || bundle.to) || { x: near.x, y: near.y, r: 10 };
+                        const c = stage.center || { x: disc.x, y: disc.y + 1 };
+                        const out = Math.hypot(disc.x - c.x, disc.y - c.y) < 1 ? -Math.PI / 2 : Math.atan2(disc.y - c.y, disc.x - c.x);
+                        // Away from the middle of the body first, then turned aside until the name has room.
+                        for (const turn of [0, 0.6, -0.6, 1.2, -1.2, 1.9, -1.9]) {
+                            const ux = Math.cos(out + turn), uy = Math.sin(out + turn);
+                            const end = { x: disc.x + ux * (disc.r + 40), y: disc.y + uy * (disc.r + 40) };
+                            const named = boxAt(end.x + ux * (halfW + 4), end.y + uy * (halfH + 4));
+                            if (!stage.placer.free(named)) continue;
+                            far = end;
+                            box = named;
+                            break;
+                        }
+                        if (!far) continue;
+                    }
+                    if (!a) a = far; else b = far;
+                }
                 const dx = b.x - a.x, dy = b.y - a.y;
+                if (lit && !box) {
+                    // A lit route is named at its middle and steps aside when the place is taken.
+                    const at = { x: a.x + dx / 2, y: a.y + dy / 2 - 18 };
+                    for (let k = 0; k < 9 && !box; k++) {
+                        const tryBox = boxAt(at.x, at.y + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 29);
+                        if (stage.placer.free(tryBox)) box = tryBox;
+                    }
+                    if (!box && bundle.emphasis) box = stage.placer.forced(boxAt(at.x, at.y));
+                }
+                if (box) {
+                    stage.placer.take(box);
+                    label.hidden = false;
+                    label.style.transform = 'translate(' + (box.l + box.r) / 2 + 'px,' + (box.t + box.b) / 2 + 'px) translate(-50%,-50%)';
+                }
+                line.hidden = false;
+                line.classList.toggle('is-lit', Boolean(lit));
+                line.classList.toggle('is-stub', stub);
                 line.style.width = Math.hypot(dx, dy) + 'px';
                 line.style.transform = 'translate(' + a.x + 'px,' + a.y + 'px) rotate(' + Math.atan2(dy, dx) + 'rad)';
-                const x = Math.max(104, Math.min(width - 104, a.x + dx / 2));
-                const offset = bundle.layer === 'contracts' ? 18 : -18;
-                const base = Math.max(18, Math.min(height - 18, a.y + dy / 2 + offset));
-                let y = base;
-                for (let k = 1; k < 21 && used.some(p => Math.abs(p.x - x) < 214 && Math.abs(p.y - y) < 28); k++) {
-                    y = base + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 29;
-                    if (y < 15 || y > height - 15) y = base;
-                }
-                if (used.some(p => Math.abs(p.x - x) < 214 && Math.abs(p.y - y) < 28)) {
-                    label.hidden = true;
-                    continue;
-                }
-                used.push({ x, y });
-                label.style.transform = 'translate(' + x + 'px,' + y + 'px) translate(-50%,-50%)';
+                part.a = a;
+                part.b = b;
             }
         }
-        return { set, project, remove: () => layer.remove() };
+        /**
+         * The route under a point of the stage, or none. Lines take no pointer events of their own, so the stage
+         * keeps its drag and wheel; the scene asks here when the pointer is over no body.
+         * @param {{ x: number, y: number }|null} point
+         * @returns {any} the bundle
+         */
+        function hover(point) {
+            let best = null, bestD = 7;
+            if (point) for (const { a, b, bundle } of parts) {
+                if (!a || !b) continue;
+                const dx = b.x - a.x, dy = b.y - a.y, len2 = dx * dx + dy * dy || 1;
+                const t = Math.max(0, Math.min(1, ((point.x - a.x) * dx + (point.y - a.y) * dy) / len2));
+                const d = Math.hypot(point.x - a.x - t * dx, point.y - a.y - t * dy);
+                if (d < bestD) { bestD = d; best = bundle; }
+            }
+            hovered = best;
+            return best;
+        }
+        return { set, project, hover, remove: () => layer.remove() };
     }
 
     function messageRouteLayer(host, callbacks) {
@@ -837,6 +911,10 @@
         const labelLayer = organLabelLayer(host, callbacks);
         const routeLayer = messageRouteLayer(host, callbacks);
         const systems = systemLayer(host, callbacks);
+        const placer = createLabelPlacer(host);
+        /** @type {Map<string, { x: number, y: number }>} */ const outsidePoints = new Map();
+        /** @type {Array<{ region: any, x: number, y: number, r: number }>} */ let organDiscs = [];
+        /** @type {any} */ let hoveredRoute = null;
         let regionsVisible = true, shellMode = 'shell';
 
         /** @type {any} */ let model = null;
@@ -883,6 +961,10 @@
 
             hitTargets = [];
             labelLayer.replaceChildren();
+            placer.begin(!dragActive);
+            /** @type {Array<{ ex: any, x: number, y: number, color: string }>} */ const outsideNames = [];
+            outsidePoints.clear();
+            organDiscs = [];
             if (!model) routeLayer.project(null, null, null);
             if (!model || !(model.modules || []).length) {
                 ctx.fillStyle = dark ? 'rgba(180,220,230,0.65)' : 'rgba(20,55,68,0.65)';
@@ -905,7 +987,6 @@
             };
 
             routeLayer.project(selection, layout, proj);
-            systems.project(layout, proj);
             const layerOnly = M.evaluateLayerVisibility(model, activeLayer);
             const baseVis = focusSet ? M.evaluateFocusVisibility(model, layerOnly, focusSet) : layerOnly;
             const isoVis = M.evaluateNeighborIsolation(model, neighborFocus);
@@ -1012,13 +1093,9 @@
                     ctx.lineWidth = selection && selection.kind === 'externalExchange' && selection.id === ex.id ? 2.5 : 1;
                     ctx.stroke();
                     hitTargets.push({ x: ep.x, y: ep.y, r: 10, hit: { kind: 'externalExchange', id: ex.id, item: ex } });
-                    if (labelsVisible) {
-                        const dirGlyph = ex.direction === 'inbound' ? '↘ ' : (ex.direction === 'outbound' ? '↗ ' : '⇄ ');
-                        ctx.fillStyle = dark ? '#e8fbf8' : '#0f2d38';
-                        ctx.font = '10px -apple-system, sans-serif';
-                        ctx.textAlign = 'center';
-                        ctx.fillText(dirGlyph + ex.peerName + (ex.dataFormat ? ' · ' + ex.dataFormat : ''), ep.x, ep.y - 11);
-                    }
+                    outsidePoints.set(ex.id, ep);
+                    placer.body(ep.x, ep.y, 11);
+                    if (labelsVisible) outsideNames.push({ ex, x: ep.x, y: ep.y, color: ps.color });
                 }
                 ctx.restore();
             });
@@ -1059,33 +1136,126 @@
                 }
             });
 
+            // Every organ is a body before any of them is named, so no name lands on a neighbour.
+            organDiscs = shells.map(region => {
+                const pt = proj(region.center);
+                return { region, x: pt.x, y: pt.y, r: Math.max(13, (region.radius + 1.6) * scale) + 13 };
+            });
+            if (!focusSet) organDiscs.forEach(d => placer.body(d.x, d.y, d.r));
             // Paint in depth order. Picking walks the same list from front to back.
             shells.sort((a, b) => a.center.z - b.center.z).forEach(region => {
                 const pt = proj(region.center);
                 const r = Math.max(13, (region.radius + 1.6) * scale);
                 const selected = selection && selection.kind === 'organ' && selection.id === region.id;
+                const mix = M.organComposition(region, anatomy);
+                const lead = M.systemPalette(mix.dominant, dark);
                 ctx.globalAlpha = 1;
                 const fill = ctx.createRadialGradient(pt.x - r * 0.3, pt.y - r * 0.4, 0, pt.x, pt.y, r);
-                fill.addColorStop(0, selected ? '#ffe9a9' : '#8fe0df');
-                fill.addColorStop(1, selected ? '#ad630e' : '#18617a');
+                fill.addColorStop(0, lead.rim);
+                fill.addColorStop(0.45, lead.membrane);
+                fill.addColorStop(1, lead.core);
                 ctx.fillStyle = fill;
-                ctx.strokeStyle = dark ? '#a2ebef' : '#155065';
-                ctx.lineWidth = selected ? 3 : 1;
-                ctx.beginPath();
-                ctx.arc(pt.x, pt.y, r, 0, Math.PI * 2);
+                ctx.strokeStyle = lead.rim;
+                ctx.lineWidth = 1;
+                traceSystemShape(ctx, lead.shape, pt.x, pt.y, r);
                 if (!focusSet) {
-                    ctx.fill();
+                    ctx.fill(lead.shape === 'loop' ? 'evenodd' : 'nonzero');
                     hitTargets.push({ x: pt.x, y: pt.y, r, hit: { kind: 'organ', id: region.id } });
                 }
                 ctx.stroke();
+                // Composition ring, one arc per system; a white halo marks the selected organ.
+                const ringR = r + 6;
+                const gap = mix.systems.length > 1 ? 0.07 : 0;
+                let start = -Math.PI / 2;
+                ctx.lineWidth = 3.5;
+                mix.systems.forEach(part => {
+                    const arc = Math.PI * 2 * part.count / mix.total;
+                    ctx.strokeStyle = M.systemPalette(part.system, dark).membrane;
+                    ctx.beginPath();
+                    ctx.arc(pt.x, pt.y, ringR, start + gap / 2, start + Math.max(0.02, arc - gap / 2));
+                    ctx.stroke();
+                    start += arc;
+                });
+                if (selected) {
+                    ctx.strokeStyle = dark ? '#ffffff' : '#0f2d38';
+                    ctx.lineWidth = 2;
+                    ctx.beginPath();
+                    ctx.arc(pt.x, pt.y, ringR + 6, 0, Math.PI * 2);
+                    ctx.stroke();
+                }
                 if (!labelsVisible) return;
-                const chip = document.createElement('span');
-                chip.className = 'organism-label is-region is-region-organ';
+                const total = region.moduleIds.length;
+                const sub = lead.label + ' · ' +
+                    (focusSet ? region.moduleIds.filter(id => baseVis.moduleActive[id]).length + ' of ' : '') +
+                    total + (total === 1 ? ' module' : ' modules');
+                const chip = nameBody(region.name, sub, pt, focusSet ? -r * 0.3 : r + 18,
+                    'organism-label is-region is-region-organ' + (selected ? ' is-selected' : ''), selected || !!focusSet, true);
+                if (!chip) return;
                 chip.dataset.organId = region.id;
-                chip.textContent = region.name + ' · ' + (focusSet ? region.moduleIds.filter(id => baseVis.moduleActive[id]).length + '/' : '') +
-                    region.moduleIds.length + ' · ' + region.origin;
-                chip.style.transform = 'translate(' + pt.x + 'px,' + (pt.y - r * 0.72) + 'px) translate(-50%,-100%)';
+                chip.title = region.origin + ' boundary';
+                chip.style.borderColor = lead.membrane;
+            });
+            // Outside peers are named after the organs, by the same rule.
+            outsideNames.forEach(({ ex, x, y, color }) => {
+                const glyph = ex.direction === 'inbound' ? '↘ ' : (ex.direction === 'outbound' ? '↗ ' : '⇄ ');
+                const picked = !!selection && selection.kind === 'externalExchange' && selection.id === ex.id;
+                const full = glyph + ex.peerName + (ex.dataFormat ? ' · ' + ex.dataFormat : '');
+                const cls = 'organism-label is-external is-' + (ex.direction || 'inbound') + (picked ? ' is-selected' : '');
+                const chip = nameBody(full, '', { x, y }, 13, cls, false, false) || nameBody(glyph + ex.peerName, '', { x, y }, 13, cls, picked, false);
+                if (!chip) return;
+                chip.style.borderColor = color;
+            });
+            /**
+             * Name a body: below it, else above, right or left; then the name alone; then, for an organ in a crowd,
+             * on the body itself. What is selected steps aside rather than go unnamed.
+             * @param {string} name @param {string} sub @param {{ x: number, y: number }} pt @param {number} away
+             * @param {string} cls @param {boolean} must @param {boolean} onBody
+             * @returns {HTMLElement|null}
+             */
+            function nameBody(name, sub, pt, away, cls, must, onBody) {
+                const chip = document.createElement('span');
                 labelLayer.append(chip);
+                const dress = line => {
+                    chip.className = cls;
+                    chip.textContent = name;
+                    if (line) chip.dataset.sub = line; else delete chip.dataset.sub;
+                };
+                const spots = line => {
+                    let size = placer.known(cls, name, line);
+                    if (!size) {
+                        dress(line);
+                        size = placer.measure(chip, cls, name, line) ||
+                            { w: Math.min(300, Math.max(name.length, line.length) * 8.8 + 22), h: line ? 35 : 24 };
+                    }
+                    const halfW = size.w / 2, height = size.h;
+                    const at = (x, bottom) => ({ l: x - halfW, r: x + halfW, t: bottom - height, b: bottom, sub: line });
+                    return [at(pt.x, pt.y + away + height), at(pt.x, pt.y - away), at(pt.x + away + halfW, pt.y + height / 2),
+                        at(pt.x - away - halfW, pt.y + height / 2), at(pt.x, pt.y)];
+                };
+                const options = sub ? spots(sub).concat(spots('')) : spots('');
+                let box = options.find((o, i) => (i + 1) % 5 ? placer.free(o) : onBody && placer.freeOfLabels(o));
+                if (!box && must) {
+                    const moved = placer.forced(options[0]);
+                    if (moved) box = { ...options[0], ...moved };
+                }
+                if (!box) {
+                    chip.remove();
+                    return null;
+                }
+                placer.take(box);
+                dress(box.sub);
+                chip.style.transform = 'translate(' + (box.l + box.r) / 2 + 'px,' + box.b + 'px) translate(-50%,-100%)';
+                return chip;
+            }
+            systems.project(layout, proj, {
+                placer,
+                center: proj(bodyBounds.center),
+                outside: id => outsidePoints.get(id) || null,
+                organDisc: moduleId => organDiscs.find(d => d.region.moduleIds.includes(moduleId)) || null,
+                lit: bundle => !!selection && (selection.kind === 'externalExchange' && selection.id === bundle.exchangeId ||
+                    selection.kind === 'module' && (selection.id === bundle.from || selection.id === bundle.to) ||
+                    selection.kind === 'organ' && organDiscs.some(d => d.region.id === selection.id &&
+                        (d.region.moduleIds.includes(bundle.from) || d.region.moduleIds.includes(bundle.to))))
             });
 
             // 6. Vital flow or playback packets
@@ -1148,7 +1318,17 @@
             canvas.style.cursor = 'grabbing';
         });
         canvas.addEventListener('pointermove', function (ev) {
-            if (!dragActive) return;
+            if (!dragActive) {
+                // Light the route under the pointer; a body under it wins, as in the click below.
+                const rect = canvas.getBoundingClientRect();
+                const x = ev.clientX - rect.left, y = ev.clientY - rect.top;
+                const onBody = hitTargets.some(t => (x - t.x) * (x - t.x) + (y - t.y) * (y - t.y) <= t.r * t.r);
+                const before = hoveredRoute;
+                hoveredRoute = systems.hover(onBody ? null : { x, y });
+                if (hoveredRoute !== before) draw();
+                canvas.style.cursor = hoveredRoute ? 'pointer' : 'grab';
+                return;
+            }
             const dx = ev.clientX - dragStart.x;
             const dy = ev.clientY - dragStart.y;
             if (dx * dx + dy * dy > 16) dragMoved = true;
@@ -1188,6 +1368,8 @@
                     return;
                 }
             }
+            const route = systems.hover({ x, y });
+            if (route) { callbacks.onSystemMarker(route); return; }
             if (callbacks.onSelect) callbacks.onSelect(null);
         });
 
@@ -1260,7 +1442,7 @@
                 if (cam?.zoom > 0) { panX = cam.panX; panY = cam.panY; zoom = cam.zoom; draw(); }
             },
             fitCamera: function () { panX = 0; panY = 0; zoom = 1; draw(); },
-            setTheme: function () { draw(); },
+            setTheme: function () { placer.forget(); draw(); },
             pause: function () {},
             resume: function () { draw(); },
             resize: function () { draw(); },
@@ -1289,7 +1471,7 @@
     /**
      * Create the full Three.js Living Biological Anatomy 3D Scene (DEC-012, DEC-013, DEC-014, DEC-017).
      * @param {HTMLElement} host
-     * @param {{ onSelect?: (hit: any) => void, onMessageMarker?: (marker: string|number) => void, onEnterInside?: (moduleId: string, mod: any) => void, onDrillDeeper?: (hit: any) => void, onCameraChange?: (cam: any) => void, onVitalTick?: (step: any) => void }} callbacks
+     * @param {{ onSelect?: (hit: any) => void, onMessageMarker?: (marker: string|number) => void, onSystemMarker: (bundle: any) => void, onEnterInside?: (moduleId: string, mod: any) => void, onDrillDeeper?: (hit: any) => void, onCameraChange?: (cam: any) => void, onVitalTick?: (step: any) => void }} callbacks
      */
     function createScene(host, callbacks) {
         const THREE = window['MVThree'];
@@ -1312,6 +1494,7 @@
         const labelLayer = organLabelLayer(host, callbacks);
         const routeLayer = messageRouteLayer(host, callbacks);
         const systems = systemLayer(host, callbacks);
+        const placer = createLabelPlacer(host);
 
         const scene = new THREE.Scene();
         const camera = new THREE.PerspectiveCamera(45, 1, 0.2, 2600);
@@ -1588,7 +1771,9 @@
         const busObjects = new Map();
         /** @type {any[]} */ const busPickables = [];
         /** Only an organ owns a selectable surface. Other arrangements retain their translucent hulls. */
-        /** @type {Array<{ region: any, mesh: any }>} */ const regionHulls = [];
+        /** @type {Array<{ region: any, mesh: any, mix?: any, arcs?: any[], halo?: any, reach?: number, disc?: any }>} */ const regionHulls = [];
+        /** Modules that sit under an opaque organ shell and are therefore not drawn. */
+        let shelledModules = '';
         let regionsVisible = true;
         /** @type {any} */ let baseLayerVisibility = M.evaluateLayerVisibility(null, 'all');
         /** @type {any} */ let layerVisibility = baseLayerVisibility;
@@ -1622,6 +1807,7 @@
         let lastVitalStepKey = '';
         let labelsVisible = true;
         let hoveredHitKey = '';
+        /** @type {{ x: number, y: number, z: number }|null} */ let bodyCenter = null;
         let paused = false;
         let disposed = false;
         let rafId = 0;
@@ -1650,7 +1836,7 @@
         /** @type {any[]} */ const spinePickables = [];
         /** @type {any} */ let spineVertebraInstanced = null;
 
-        /** @type {Map<string, { mesh: any, mat: any, mod: any, tf: any, basePal: any, system: string, style: string }>} */
+        /** @type {Map<string, { mesh: any, mat: any, mod: any, tf: any, basePal: any, system: string, shape: string }>} */
         const organMeshes = new Map();
         /** @type {Map<string, { obj: any, extraObjs: any[], vessel: any, channel: any, protocol: string, styleKey: string, channelKind: string, isStaticImport: boolean, curve: any, isInferred: boolean }>} */
         const vesselObjects = new Map();
@@ -1946,12 +2132,10 @@
             const normVec = new THREE.Vector3();
 
             // 1. Membrane docking ports (keep only ports anchored on visible modules)
-            const keptPorts = layerFiltered
-                ? allPortEntries.filter(function (pe) {
-                    if (!pe.mod || !baseLayerVisibility.moduleActive[pe.mod.id]) return false;
-                    return true;
-                })
-                : allPortEntries;
+            const keptPorts = allPortEntries.filter(function (pe) {
+                if (pe.mod && isShelled(pe.mod.id)) return false;
+                return !layerFiltered || Boolean(pe.mod && baseLayerVisibility.moduleActive[pe.mod.id]);
+            });
             const portCount = Math.min(MAX_PORTS, keptPorts.length);
             activePortList = keptPorts.slice(0, portCount);
             for (let i = 0; i < portCount; i++) {
@@ -1971,9 +2155,10 @@
             refreshInstancedBounds(portInstanced);
 
             // 2. Sensory cilia (keep only cilia on visible modules)
-            const keptCilia = layerFiltered
-                ? allCiliaEntries.filter(function (ce) { return Boolean(ce.moduleId && baseLayerVisibility.moduleActive[ce.moduleId]); })
-                : allCiliaEntries;
+            const keptCilia = allCiliaEntries.filter(function (ce) {
+                if (isShelled(ce.moduleId)) return false;
+                return !layerFiltered || Boolean(ce.moduleId && baseLayerVisibility.moduleActive[ce.moduleId]);
+            });
             const ciliaCount = Math.min(MAX_CILIA, keptCilia.length);
             for (let c = 0; c < ciliaCount; c++) {
                 const ce = keptCilia[c];
@@ -2484,8 +2669,10 @@
                 if (region.isRing || region.kind === 'linked' || (!organ && (region.moduleIds || []).length < 2)) return;
                 const radius = Number(region.radius) || 0;
                 if (radius <= 0) return;
+                // An organ is the solid of the system that leads it; a cluster stays a faint sphere.
+                const mix = organ ? M.organComposition(region, model.anatomy) : null;
                 const mesh = new THREE.Mesh(
-                    new THREE.SphereGeometry(1, 28, 18),
+                    mix ? createSystemShapeGeometry(THREE, M.systemPalette(mix.dominant, dark).shape) : new THREE.SphereGeometry(1, 28, 18),
                     organ ? new THREE.MeshPhongMaterial({ shininess: 38 }) : new THREE.MeshBasicMaterial({
                         color: dark ? region.colorDark : region.colorLight,
                         transparent: true,
@@ -2500,7 +2687,35 @@
                 mesh.renderOrder = 0;
                 mesh.userData.regionId = region.id;
                 regionGroup.add(mesh);
-                regionHulls.push({ region: region, mesh: mesh });
+                const hull = { region: region, mesh: mesh, mix: mix, arcs: [], halo: null };
+                regionHulls.push(hull);
+                if (!mix) return;
+                mesh.rotation.set(0.25, -0.35, 0.1);
+                // Composition ring: one arc per system, sized by its share of the organ's modules. The arcs lie in
+                // the XY plane and are turned to the camera every frame; they are never picked.
+                const ringRadius = radius + 1.6 + Math.max(0.5, radius * 0.09);
+                const tube = Math.max(0.16, radius * 0.035);
+                const gap = mix.systems.length > 1 ? 0.07 : 0;
+                let start = Math.PI / 2;
+                mix.systems.forEach(function (part) {
+                    const arc = Math.PI * 2 * part.count / mix.total;
+                    const seg = new THREE.Mesh(
+                        new THREE.TorusGeometry(ringRadius, tube, 8, 72, Math.max(0.02, arc - gap)),
+                        new THREE.MeshBasicMaterial({ color: M.systemPalette(part.system, dark).membrane })
+                    );
+                    seg.position.copy(mesh.position);
+                    seg.userData.ringStart = start - arc + gap / 2;
+                    start -= arc;
+                    regionGroup.add(seg);
+                    hull.arcs.push(seg);
+                });
+                hull.halo = new THREE.Mesh(
+                    new THREE.TorusGeometry(ringRadius + tube * 2.6, tube * 0.55, 8, 72),
+                    new THREE.MeshBasicMaterial({ color: '#ffffff' })
+                );
+                hull.halo.position.copy(mesh.position);
+                hull.reach = ringRadius + tube * 3.4;
+                regionGroup.add(hull.halo);
             });
             // A restored snapshot can receive clicks before WebKit schedules its first frame.
             regionGroup.updateWorldMatrix(true, true);
@@ -2516,6 +2731,7 @@
         }
 
         function syncRegionHullVisibility() {
+            /** @type {string[]} */ const covered = [];
             regionHulls.forEach(function (hull) {
                 let visibleMembers = 0;
                 const ids = hull.region.moduleIds || [];
@@ -2528,17 +2744,56 @@
                     return;
                 }
                 const outline = showFocusedOutlines();
-                hull.mesh.visible = (showOrganShells() || outline) && visibleMembers > 0;
+                // While systems are filtered the shell is glass: the modules of the picked system show through it,
+                // and an organ with none of them keeps only a faint shell.
+                const glass = !outline && showOrganShells() &&
+                    Boolean(baseLayerVisibility && baseLayerVisibility.layerFiltered);
+                hull.mesh.visible = (showOrganShells() || outline) && (visibleMembers > 0 || glass);
                 const material = hull.mesh.material;
-                if (material.wireframe !== outline) {
-                    material.wireframe = material.transparent = outline;
-                    material.opacity = outline ? 0.16 : 1;
-                    material.depthWrite = !outline;
+                const opacity = outline ? 0.16 : glass ? (visibleMembers > 0 ? 0.16 : 0.05) : 1;
+                if (material.wireframe !== outline || material.opacity !== opacity) {
+                    material.wireframe = outline;
+                    material.transparent = opacity < 1;
+                    material.opacity = opacity;
+                    material.depthWrite = opacity === 1;
                     material.needsUpdate = true;
                 }
                 const selected = selection && selection.kind === 'organ' && selection.id === hull.region.id;
-                hull.mesh.material.color.set(selected ? '#ffaf42' : (isDarkTheme() ? '#3cabb5' : '#287c93'));
-                hull.mesh.material.emissive.set(selected ? '#713b0c' : '#0c3544');
+                // The shell keeps the colour of its system when selected; a white halo marks the selection.
+                const pal = M.systemPalette(hull.mix.dominant, isDarkTheme());
+                material.color.set(pal.membrane);
+                // Under the pointer an organ glows, so it reads as something to press.
+                const hot = hoveredHitKey === 'organ:' + hull.region.id;
+                material.emissive.set(pal.membrane).multiplyScalar(selected ? 0.42 : hot ? 0.34 : 0.16);
+                const ring = hull.mesh.visible && !outline && !(glass && visibleMembers === 0);
+                hull.arcs.forEach(function (/** @type {any} */ seg) { seg.visible = ring; });
+                hull.halo.visible = ring && Boolean(selected);
+                if (hull.mesh.visible && !outline && !glass) ids.forEach(function (/** @type {string} */ id) { covered.push(id); });
+            });
+            // A module under an opaque shell was hidden by the sphere that used to enclose it. A solid does not
+            // enclose its modules, so they leave the drawn layer (and with it picking) while the shell stands.
+            const next = covered.join('|');
+            if (next === shelledModules) return;
+            shelledModules = next;
+            const under = new Set(covered);
+            organMeshes.forEach(function (entry, modId) { entry.mesh.layers.set(under.has(modId) ? 1 : 0); });
+            syncFilteredInstancedDecorations();
+        }
+
+        /** Whether a module is hidden under the shell of its organ. */
+        function isShelled(/** @type {string} */ moduleId) {
+            return shelledModules !== '' && ('|' + shelledModules + '|').indexOf('|' + moduleId + '|') >= 0;
+        }
+
+        /** Turn every composition ring to the camera. */
+        function faceRingsToCamera() {
+            regionHulls.forEach(function (hull) {
+                if (!hull.halo || !hull.halo.visible && !(hull.arcs.length && hull.arcs[0].visible)) return;
+                hull.halo.quaternion.copy(camera.quaternion);
+                hull.arcs.forEach(function (/** @type {any} */ seg) {
+                    seg.quaternion.copy(camera.quaternion);
+                    seg.rotateZ(seg.userData.ringStart);
+                });
             });
         }
 
@@ -2610,19 +2865,21 @@
 
             clearGroup(regionGroup, false);
             regionHulls.length = 0;
+            shelledModules = '';
             if (!model) return;
             const dark = isDarkTheme();
             const anatomy = model.anatomy || null;
             const organsMap = (anatomy && anatomy.organs) || {};
             const chMap = M.anatomyChannelMap(model);
             const bodyBounds = resolveBodyBounds(model, layout, idx);
+            bodyCenter = bodyBounds.center;
 
             recomputeVisibility();
 
             // 1. Translucent Outer Body Dermis & Internal Cartilage Spine
             buildBodyDermisAndSpine(dark, bodyBounds);
 
-            // 2. Organ Tissue Morphologies (6 physiological tissue shapes + system palettes)
+            // 2. Module solids (one shape per system + system palettes)
             const portEntries = [];
             /** @type {Array<{ moduleId: string, x: number, y: number, z: number, nx: number, ny: number, nz: number, scale: number, color: string }>} */
             const ciliaEntries = [];
@@ -2632,39 +2889,30 @@
                 const seed = M.hashString(mod.id);
                 const oa = organsMap[mod.id] || null;
                 const system = (oa && oa.system) || 'nervous';
-                const style = (oa && oa.cellMembraneStyle) || M.systemPalette(system, dark).membraneStyle;
-                const pulseRate = (oa && Number(oa.pulseRateHz)) || (system === 'circulatory' ? 1.2 : 0.8);
-                const geom = createOrganMorphologyGeometry(THREE, style, seed);
+                const shape = M.systemPalette(system, dark).shape;
+                const geom = createSystemShapeGeometry(THREE, shape);
                 const pal = oa ? M.systemPalette(system, dark) : M.languagePalette(mod.primaryLanguage, dark);
-                const mat = createBiologicalMembraneMaterial(THREE, pal, (seed % 628) * 0.01, dark, morphologyStyleCode(style), pulseRate);
+                const mat = createBiologicalMembraneMaterial(THREE, pal, (seed % 628) * 0.01, dark);
                 const mesh = new THREE.Mesh(geom, mat);
                 mesh.position.set(tf.position.x, tf.position.y, tf.position.z);
                 mesh.scale.setScalar(tf.radius);
 
-                // Orient dermal receptors outward from body center and striated muscles toward body center
-                if (style === 'dermal' || style === 'striated') {
-                    const outVec = new THREE.Vector3(
-                        tf.position.x - bodyBounds.center.x,
-                        tf.position.y - bodyBounds.center.y,
-                        tf.position.z - bodyBounds.center.z
-                    );
-                    if (outVec.lengthSq() > 0.01) {
-                        outVec.normalize();
-                        if (style === 'dermal') {
-                            mesh.quaternion.setFromUnitVectors(fwdAxis, outVec);
-                        } else {
-                            mesh.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), outVec);
-                        }
-                    }
-                }
+                // A screen faces away from the body centre; every other solid keeps one tilt, so its faces read in 3D.
+                const outVec = new THREE.Vector3(
+                    tf.position.x - bodyBounds.center.x,
+                    tf.position.y - bodyBounds.center.y,
+                    tf.position.z - bodyBounds.center.z
+                );
+                if (shape === 'screen' && outVec.lengthSq() > 0.01) mesh.quaternion.setFromUnitVectors(fwdAxis, outVec.normalize());
+                else mesh.rotation.set(0.25, -0.35, 0.1);
 
                 mesh.renderOrder = 4;
                 mesh.userData = { hitKind: 'module', id: mod.id, item: mod };
                 organGroup.add(mesh);
-                organMeshes.set(mod.id, { mesh: mesh, mat: mat, mod: mod, tf: tf, basePal: pal, system: system, style: style });
+                organMeshes.set(mod.id, { mesh: mesh, mat: mat, mod: mod, tf: tf, basePal: pal, system: system, shape: shape });
 
-                // Glowing sensory cilia receptors protruding outward from dermal sensory organs
-                if (style === 'dermal' && ciliaEntries.length < MAX_CILIA) {
+                // Glowing cilia receptors protruding outward from the modules that face the outside
+                if ((system === 'sensory' || system === 'respiratory') && ciliaEntries.length < MAX_CILIA) {
                     const outX = tf.position.x - bodyBounds.center.x;
                     const outY = tf.position.y - bodyBounds.center.y;
                     const outZ = tf.position.z - bodyBounds.center.z;
@@ -4367,14 +4615,74 @@
         /**
          * Project 3D organ, selected cell, and external exchange badges onto the 2D HTML overlay layer.
          */
-        function updateProjectedLabels() {
+        /** @param {boolean=} inFrameLoop the call of the frame loop, which may reuse the panels it read a moment ago */
+        function updateProjectedLabels(inFrameLoop) {
             const screenPoint = pos => {
                 tmpVec.set(pos.x, pos.y, pos.z).project(camera);
                 if (tmpVec.z < -1 || tmpVec.z > 1) return null;
                 return { x: (tmpVec.x + 1) * host.clientWidth / 2, y: (1 - tmpVec.y) * host.clientHeight / 2 };
             };
             routeLayer.project(selection, layout, screenPoint);
-            systems.project(layout, screenPoint);
+            placer.begin(!inFrameLoop);
+            // Bodies first: an organ with its ring and an outside node are never written over.
+            regionHulls.forEach(function (hull) {
+                hull.disc = null;
+                if (!hull.mix || !hull.mesh.visible) return;
+                const c = hull.mesh.position;
+                hull.disc = screenDisc(c, hull.reach);
+                if (hull.disc && hull.mesh.material.opacity >= 0.99) placer.body(hull.disc.x, hull.disc.y, hull.disc.r);
+            });
+            exchangeObjects.forEach(function (entry) {
+                if (!externalGroup.visible || (entry.nodeMesh && !entry.nodeMesh.visible)) return;
+                const d = screenDisc(entry.pos, 1.5);
+                if (d) placer.body(d.x, d.y, d.r);
+            });
+            placeSceneLabels();
+            systems.project(layout, screenPoint, {
+                placer: placer,
+                center: bodyCenter ? screenPoint(bodyCenter) : null,
+                outside: function (/** @type {string} */ id) {
+                    const entry = exchangeObjects.get(id);
+                    if (!entry || !externalGroup.visible || (entry.nodeMesh && !entry.nodeMesh.visible)) return null;
+                    return screenPoint(entry.pos);
+                },
+                organDisc: function (/** @type {string} */ moduleId) {
+                    const hull = regionHulls.find(function (h) { return h.disc && h.region.moduleIds.indexOf(moduleId) >= 0; });
+                    return hull ? hull.disc : null;
+                },
+                lit: routeLit
+            });
+        }
+
+        /**
+         * A sphere of the world as a disc of the screen, or null when it is behind the camera.
+         * @param {{ x: number, y: number, z: number }} pos
+         * @param {number} worldRadius
+         */
+        function screenDisc(pos, worldRadius) {
+            tmpVec.set(pos.x, pos.y, pos.z).project(camera);
+            if (tmpVec.z < -1 || tmpVec.z > 1) return null;
+            const dx = pos.x - camera.position.x, dy = pos.y - camera.position.y, dz = pos.z - camera.position.z;
+            const h = host.clientHeight || 1;
+            const px = (h * 0.5) / Math.tan((camera.fov * Math.PI) / 360) / Math.max(0.001, Math.sqrt(dx * dx + dy * dy + dz * dz));
+            return { x: (tmpVec.x + 1) * host.clientWidth / 2, y: (1 - tmpVec.y) * h / 2, r: worldRadius * px };
+        }
+
+        /** Whether a route ends at something that is selected or under the pointer. */
+        function routeLit(/** @type {any} */ bundle) {
+            const keys = [hoveredHitKey, selection ? selection.kind + ':' + selection.id : ''];
+            return keys.some(function (key) {
+                if (!key) return false;
+                if (bundle.exchangeId && key === 'externalExchange:' + bundle.exchangeId) return true;
+                if (key === 'module:' + bundle.from || key === 'module:' + bundle.to) return true;
+                if (key.indexOf('organ:') !== 0) return false;
+                const hull = regionHulls.find(function (h) { return h.region.id === key.slice(6); });
+                return Boolean(hull && (hull.region.moduleIds.indexOf(bundle.from) >= 0 || hull.region.moduleIds.indexOf(bundle.to) >= 0));
+            });
+        }
+
+        /** Place the labels of the scene itself; `updateProjectedLabels` has started the frame of the placer. */
+        function placeSceneLabels() {
             const hasSecurityBadges = Boolean(securityGroup.visible && securityGateObjects.size);
             const hasDiffBadges = Boolean(revisionDiff);
             if ((!labelsVisible && !activeChannelFloatingLabels.length && !hasSecurityBadges && !hasDiffBadges) || !model || !(model.modules || []).length) {
@@ -4389,16 +4697,16 @@
             const dark = isDarkTheme();
             let used = 0;
 
-            /** Screen rectangles of the labels placed so far, so a label that would cover another is left out. */
-            /** @type {Array<{ l: number, r: number, t: number, b: number }>} */
-            const takenRects = [];
-
             /**
              * @param {string} text
              * @param {{ x: number, y: number, z: number }} pos
              * @param {string} extraClass
              * @param {string=} borderColor
-             * @param {{ declutter?: boolean, sub?: string, tall?: boolean, organId?: string }=} opts
+             * @param {{ declutter?: boolean, sub?: string, tall?: boolean, organId?: string, title?: string,
+             *     around?: number, short?: string, onBody?: boolean }=} opts `onBody`: the label stands on its own body, so
+             *     bodies do not stop it; `around`: the label stands outside a body of this radius on
+             *     screen, below it, else above, right or left; `short`: the text to fall back to when the full label
+             *     has no place.
              * @returns {boolean} whether the label was placed
              */
             function placeLabel(text, pos, extraClass, borderColor, opts) {
@@ -4409,30 +4717,57 @@
                 const sy = (-tmpVec.y * 0.5 + 0.5) * h;
                 if (sx < -80 || sx > w + 80 || sy < -30 || sy > h + 30) return false;
 
-                const sub = (opts && opts.sub) || '';
-                const halfW = Math.min(150, Math.max(text.length, sub.length) * (opts && opts.tall ? 4.4 : 3.3) + 11);
-                const height = (opts && opts.tall ? 24 : 19) + (sub ? 11 : 0);
-                const rect = { l: sx - halfW, r: sx + halfW, t: sy - height, b: sy };
-                if (opts && opts.declutter) {
-                    for (let ri = 0; ri < takenRects.length; ri++) {
-                        const o = takenRects[ri];
-                        if (rect.l < o.r && rect.r > o.l && rect.t < o.b && rect.b > o.t) return false;
-                    }
-                }
-                takenRects.push(rect);
-
+                const must = !(opts && opts.declutter);
+                const around = opts && opts.around;
+                const cls = 'organism-label' + (extraClass ? ' ' + extraClass : '');
                 let chip = labelPool[used];
                 if (!chip) {
                     chip = document.createElement('span');
                     labelPool.push(chip);
                     labelLayer.appendChild(chip);
                 }
-                chip.className = 'organism-label' + (extraClass ? ' ' + extraClass : '');
-                chip.textContent = text;
+                /** @param {string} line @param {string} sub */
+                const dress = function (line, sub) {
+                    chip.className = cls;
+                    chip.textContent = line;
+                    if (sub) chip.dataset.sub = sub; else delete chip.dataset.sub;
+                    chip.hidden = false;
+                };
+                /** @param {string} line @param {string} sub */
+                const spots = function (line, sub) {
+                    let size = placer.known(cls, line, sub);
+                    if (!size) {
+                        dress(line, sub);
+                        size = placer.measure(chip, cls, line, sub) ||
+                            { w: Math.min(300, Math.max(line.length, sub.length) * 8.8 + 22), h: sub ? 35 : 24 };
+                    }
+                    const halfW = size.w / 2, height = size.h;
+                    /** @param {number} x @param {number} bottom */
+                    const at = function (x, bottom) { return { l: x - halfW, r: x + halfW, t: bottom - height, b: bottom, line: line, sub: sub }; };
+                    if (around === undefined) return [at(sx, sy)];
+                    const gap = around + 5;
+                    return [at(sx, sy + gap + height), at(sx, sy - gap), at(sx + gap + halfW, sy + height / 2), at(sx - gap - halfW, sy + height / 2)];
+                };
+                /** @param {any} box */
+                const open = function (box) { return opts && opts.onBody ? placer.freeOfLabels(box) : placer.free(box); };
+                let options = spots(text, (opts && opts.sub) || '');
+                if (opts && opts.short !== undefined) options = options.concat(spots(opts.short, ''));
+                /** @type {any} */ let rect = null;
+                for (let oi = 0; oi < options.length && !rect; oi++) if (open(options[oi])) rect = options[oi];
+                if (!rect && must) {
+                    const moved = placer.forced(options[0]);
+                    if (moved) rect = Object.assign({}, options[0], moved);
+                }
+                if (!rect) {
+                    chip.hidden = true;
+                    return false;
+                }
+                placer.take(rect);
+                dress(rect.line, rect.sub);
                 if (opts && opts.organId) chip.dataset.organId = opts.organId; else delete chip.dataset.organId;
-                if (sub) chip.dataset.sub = sub; else delete chip.dataset.sub;
+                chip.title = (opts && opts.title) || '';
                 chip.style.borderColor = borderColor || '';
-                chip.style.transform = 'translate3d(' + Math.round(sx) + 'px,' + Math.round(sy) + 'px,0) translate(-50%,-100%)';
+                chip.style.transform = 'translate3d(' + Math.round((rect.l + rect.r) / 2) + 'px,' + Math.round(rect.b) + 'px,0) translate(-50%,-100%)';
                 chip.hidden = false;
                 used += 1;
                 return true;
@@ -4559,8 +4894,89 @@
                 return;
             }
 
-            // 1. External World Exchange floating badges (direction + peer + data format!)
             if (labelsVisible) {
+                const organsMap = (model.anatomy && model.anatomy.organs) || {};
+                /** @type {Map<string, string>} */ const organNameOf = new Map();
+                const regions = (model.anatomy && model.anatomy.regions) || [];
+                regions.forEach(function (/** @type {any} */ region) {
+                    if (region.kind !== 'organ') return;
+                    region.moduleIds.forEach(function (/** @type {string} */ id) { organNameOf.set(id, region.name); });
+                });
+                // 0. Organ and cluster names come first: they are what the Shell view is read by.
+                if (regionsVisible && !isInsideModeActive()) {
+                    const layers = M.normalizeLayerFilter(activeLayer);
+                    const pickedLayer = !layers.isAll && layers.enabledList.length === 1 ? layers.enabledList[0] : '';
+                    // The largest organ is named first, so it has the first choice of a place.
+                    regions.slice().sort(function (/** @type {any} */ p, /** @type {any} */ q) {
+                        return (Number(q.radius) || 0) - (Number(p.radius) || 0);
+                    }).forEach(function (/** @type {any} */ region) {
+                        const members = (region.moduleIds || []).filter(function (/** @type {string} */ id) {
+                            const e = organMeshes.get(id);
+                            return Boolean(e && e.mesh.visible);
+                        });
+                        const organ = region.kind === 'organ';
+                        if (organ && !showOrganShells() && !showFocusedOutlines()) return;
+                        if (!members.length) return;
+                        const c = region.center || { x: 0, y: 0, z: 0 };
+                        const r = Number(region.radius) || 0;
+                        const px = r * pxPerUnitAt(c);
+                        const selected = selection && selection.kind === 'organ' && selection.id === region.id;
+                        if (!organ && (px < 22 || px > Math.min(w, h) * 0.75)) return;
+                        if (!organ) {
+                            placeLabel(
+                                region.name + ' · ' + members.length,
+                                { x: c.x, y: c.y + r * (region.isRing ? 1.6 : 1.02), z: c.z },
+                                'is-region is-region-' + region.kind,
+                                dark ? region.colorDark : region.colorLight,
+                                { declutter: true, tall: true }
+                            );
+                            return;
+                        }
+                        // An organ reads as its name, then what it is for and how large it is. Whether its boundary
+                        // was inferred or defined by the project is in the tooltip.
+                        const mix = M.organComposition(region, model.anatomy);
+                        const lead = M.systemPalette(mix.dominant, dark);
+                        const total = region.moduleIds.length;
+                        const hull = regionHulls.find(function (h) { return h.region === region; });
+                        const shell = hull && hull.disc && showOrganShells();
+                        // With one system picked the organ says how much of it is that system.
+                        const pickedPart = pickedLayer ? mix.systems.find(function (/** @type {any} */ part) {
+                            return M.normalizeLayerId(part.system) === pickedLayer;
+                        }) : null;
+                        const subline = pickedPart
+                            ? M.systemPalette(pickedPart.system, dark).label + ' · ' + pickedPart.count + ' of ' + total + (total === 1 ? ' module' : ' modules')
+                            : pickedLayer ? '' : lead.label + ' · ' + (focusSet ? members.length + ' of ' : '') + total + (total === 1 ? ' module' : ' modules');
+                        const chipClass = 'is-region is-region-organ' + (selected ? ' is-selected' : '');
+                        // Outside the organ where there is room; in a crowd the name stands on the organ itself.
+                        if (shell && !selected && placeLabel(region.name, c, chipClass, lead.membrane, {
+                            declutter: true, tall: true, organId: region.id, title: region.origin + ' boundary',
+                            around: hull.disc.r, short: region.name, sub: subline
+                        })) return;
+                        if (shell && !selected) {
+                            placeLabel(region.name, c, chipClass, lead.membrane, {
+                                declutter: true, tall: true, organId: region.id, title: region.origin + ' boundary',
+                                onBody: true, short: region.name, sub: subline
+                            });
+                            return;
+                        }
+                        placeLabel(
+                            region.name,
+                            shell ? c : { x: c.x, y: c.y + r * 0.72, z: c.z },
+                            'is-region is-region-organ' + (selected ? ' is-selected' : ''),
+                            lead.membrane,
+                            {
+                                // An organ in focus is always named: it steps aside rather than go unnamed.
+                                declutter: !selected && !showFocusedOutlines(), tall: true, organId: region.id,
+                                title: region.origin + ' boundary',
+                                around: shell ? hull.disc.r : undefined, short: shell ? region.name : undefined,
+                                sub: subline
+                            }
+                        );
+                    });
+                }
+
+
+                // 1. Outside peers: the name and, where there is room, what they exchange.
                 exchangeObjects.forEach(function (entry, exId) {
                     if (entry.nodeMesh && !entry.nodeMesh.visible) return;
                     const emph = layerVisibility.exchangeEmphasis[exId] !== undefined ? layerVisibility.exchangeEmphasis[exId] : 1;
@@ -4570,7 +4986,10 @@
                     const dirGlyph = ex.direction === 'inbound' ? '↘ ' : (ex.direction === 'outbound' ? '↗ ' : '⇄ ');
                     const fmtPart = ex.dataFormat ? (' · ' + ex.dataFormat) : '';
                     const cls = 'is-external is-' + (ex.direction || 'inbound') + (selExId === exId ? ' is-selected' : '');
-                    placeLabel(dirGlyph + ex.peerName + fmtPart, { x: entry.pos.x, y: entry.pos.y + 1.9, z: entry.pos.z }, cls, ps.color);
+                    const disc = screenDisc(entry.pos, 1.5);
+                    placeLabel(dirGlyph + ex.peerName + fmtPart, entry.pos, cls, ps.color,
+                        // An outside peer is always named: with no room around it, its name steps aside.
+                        { around: disc ? disc.r : 0, short: dirGlyph + ex.peerName });
                 });
 
                 // 1b. Message bus hubs
@@ -4588,18 +5007,11 @@
 
                 // 2. Module labels. The largest on screen come first, and a label that would cover another is left
                 //    out, so names never pile up; what is selected, lit or marked Active is always named.
-                const organsMap = (model.anatomy && model.anatomy.organs) || {};
-                /** @type {Map<string, string>} */ const organNameOf = new Map();
-                const regions = (model.anatomy && model.anatomy.regions) || [];
-                regions.forEach(function (/** @type {any} */ region) {
-                    if (region.kind !== 'organ') return;
-                    region.moduleIds.forEach(function (/** @type {string} */ id) { organNameOf.set(id, region.name); });
-                });
                 /** @type {Array<{ mod: any, entry: any, px: number, must: boolean, rank: number }>} */
                 const candidates = [];
                 (model.modules || []).forEach(function (mod) {
                     const entry = organMeshes.get(mod.id);
-                    if (!entry || !entry.mesh.visible || (showOrganShells() && organNameOf.has(mod.id))) return;
+                    if (!entry || !entry.mesh.visible || isShelled(mod.id)) return;
                     const mDiff = revisionDiff ? revisionDiffIdx.byModuleId.get(mod.id) : null;
                     if (revisionDiff && mDiff && mDiff.status === 'unchanged' && selModId !== mod.id) return;
                     const emph = layerVisibility.moduleEmphasis[mod.id] !== undefined ? layerVisibility.moduleEmphasis[mod.id] : 1;
@@ -4615,32 +5027,6 @@
                 });
                 candidates.sort(function (a, b) { return b.rank - a.rank; });
                 const fewVisible = candidates.length <= 40;
-
-                // 2a. Organ and cluster names: shown while the whole cluster is in view, above its modules.
-                if (regionsVisible && !isInsideModeActive()) {
-                    regions.forEach(function (/** @type {any} */ region) {
-                        const members = (region.moduleIds || []).filter(function (/** @type {string} */ id) {
-                            const e = organMeshes.get(id);
-                            return Boolean(e && e.mesh.visible);
-                        });
-                        const organ = region.kind === 'organ';
-                        if (organ && !showOrganShells() && !showFocusedOutlines()) return;
-                        if (!members.length) return;
-                        const c = region.center || { x: 0, y: 0, z: 0 };
-                        const r = Number(region.radius) || 0;
-                        const px = r * pxPerUnitAt(c);
-                        const selected = selection && selection.kind === 'organ' && selection.id === region.id;
-                        if (!organ && (px < 22 || px > Math.min(w, h) * 0.75)) return;
-                        placeLabel(
-                            region.name + ' · ' + members.length + (organ && focusSet ? '/' + region.moduleIds.length : '') +
-                                (organ ? ' · ' + region.origin : ''),
-                            { x: c.x, y: c.y + r * (organ ? 0.72 : region.isRing ? 1.6 : 1.02), z: c.z },
-                            'is-region is-region-' + region.kind + (selected ? ' is-selected' : ''),
-                            dark ? region.colorDark : region.colorLight,
-                            { declutter: !selected, tall: true, organId: organ ? region.id : undefined }
-                        );
-                    });
-                }
 
                 let namedModules = 0;
                 for (let ci = 0; ci < candidates.length && namedModules < 120; ci++) {
@@ -4791,7 +5177,8 @@
 
             // The first visible front face wins even when a port or file projects behind it.
             if (showOrganShells() && regionGroup.visible) {
-                const surfaces = regionHulls.filter(h => h.region.kind === 'organ' && h.mesh.visible).map(h => h.mesh);
+                // A glass shell (a system is picked) lets what is inside it be picked first; see the end.
+                const surfaces = regionHulls.filter(h => h.region.kind === 'organ' && h.mesh.visible && h.mesh.material.opacity === 1).map(h => h.mesh);
                 const first = raycaster.intersectObjects(surfaces, false)[0];
                 if (first) return { kind: 'organ', id: first.object.userData.regionId };
             }
@@ -4935,7 +5322,7 @@
                     }
                 }
             }
-            // 8. Organ tissue membranes (NEVER intercept clicks in Inside Only mode, even when Shell Outline is visible!)
+            // 8. Module membranes (NEVER intercept clicks in Inside Only mode, even when Shell Outline is visible!)
             if (!activeInside && organGroup.children.length) {
                 const visibleOrgans = organGroup.children.filter(function (c) { return c.visible; });
                 if (visibleOrgans.length) {
@@ -4955,6 +5342,12 @@
                         return { kind: 'backbone', id: 'backbone:spine', item: { id: 'backbone:spine' } };
                     }
                 }
+            }
+            // Nothing inside a glass shell was under the pointer: the organ itself is.
+            if (showOrganShells() && regionGroup.visible) {
+                const glass = regionHulls.filter(h => h.region.kind === 'organ' && h.mesh.visible && h.mesh.material.opacity < 1).map(h => h.mesh);
+                const first = raycaster.intersectObjects(glass, false)[0];
+                if (first) return { kind: 'organ', id: first.object.userData.regionId };
             }
             return null;
         }
@@ -4996,15 +5389,27 @@
             if (ev.button !== 0) return; // Right/middle drag is pan/dolly, never select
             if (dx * dx + dy * dy > 25) return; // Dragged orbit/pan, not a click
             const hit = pickAtPointer(ev);
+            const route = hit ? null : systems.hover(stagePoint(ev));
+            if (route) { callbacks.onSystemMarker(route); return; }
             if (callbacks.onSelect) callbacks.onSelect(hit);
         });
+
+        /** @param {PointerEvent} ev */
+        function stagePoint(ev) {
+            const box = host.getBoundingClientRect();
+            return { x: ev.clientX - box.left, y: ev.clientY - box.top };
+        }
 
         renderer.domElement.addEventListener('pointermove', function (ev) {
             if (ev.buttons) return;
             const panPrimary = interactionMode === 'pan' || spacePanActive;
             const hit = pickAtPointer(ev);
-            hoveredHitKey = hit ? (hit.kind + ':' + hit.id) : '';
-            renderer.domElement.style.cursor = panPrimary ? 'grab' : (hit ? 'pointer' : 'grab');
+            const key = hit ? (hit.kind + ':' + hit.id) : '';
+            const organChanged = key !== hoveredHitKey && (key.indexOf('organ:') === 0 || hoveredHitKey.indexOf('organ:') === 0);
+            hoveredHitKey = key;
+            if (organChanged) syncRegionHullVisibility();
+            const route = systems.hover(hit ? null : stagePoint(ev));
+            renderer.domElement.style.cursor = panPrimary ? 'grab' : (hit || route ? 'pointer' : 'grab');
         });
 
         renderer.domElement.addEventListener('dblclick', function (ev) {
@@ -5382,8 +5787,9 @@
             const vital = updateVitalFlowPackets(dtSec, nowMs);
             updateOrganShaders(elapsedSec, dtSec, vital);
             updateLOD(false);
+            faceRingsToCamera();
             renderer.render(scene, camera);
-            updateProjectedLabels();
+            updateProjectedLabels(true);
         }
 
         function pause() {
@@ -5563,7 +5969,7 @@
             getCamera: getCamera,
             setCamera: setCamera,
             fitCamera: fitCamera,
-            setTheme: applyTheme,
+            setTheme: function () { placer.forget(); applyTheme(); },
             pause: pause,
             resume: resume,
             resize: resize,

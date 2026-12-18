@@ -694,7 +694,7 @@ html[data-theme="light"] .organism-label.is-external {
     position: absolute;
     left: 10px;
     bottom: 10px;
-    max-width: calc(100% - 350px);
+    max-width: calc(100% - 565px);
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -855,6 +855,21 @@ html[data-theme="light"] .organism-legend {
 }
 .organism-legend-item { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .organism-legend-sep { opacity: 0.35; }
+/* A system of the legend picks that system alone; the picked one is framed, the rest step back. */
+.organism-legend-system {
+    font: inherit;
+    color: inherit;
+    background: none;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    padding: 1px 5px;
+    cursor: pointer;
+}
+.organism-legend-system:not(:disabled):is(:hover, :focus-visible) { border-color: currentColor; }
+.organism-legend-system:disabled { opacity: 0.45; cursor: default; }
+.organism-legend-count { margin-left: 4px; opacity: 0.7; font-variant-numeric: tabular-nums; }
+.organism-legend-system[aria-pressed="true"] { border-color: currentColor; background: rgba(127, 200, 215, 0.16); }
+.organism-legend:has(.organism-legend-system[aria-pressed="true"]) .organism-legend-system[aria-pressed="false"] { opacity: 0.5; }
 .organism-legend-sym { font-weight: 700; }
 .organism-legend-sym.is-organ { color: #5efce8; }
 .organism-legend-sym.is-port { color: #7ae8ff; }
@@ -2559,6 +2574,33 @@ button.organism-evidence-action:is(:hover, :focus-visible) {
 .organism-system-map .organism-route-line:is(.is-control, .is-exchange) { border-top-style: dashed; }
 .organism-system-map .organism-route-line:is(.is-protection, .is-state) { border-top-style: double; }
 .organism-system-map .organism-route-label.is-current { z-index: 2; outline: 2px solid; }
+/* A route of the system map is quiet until it is lit: selected, under the pointer, or at an organ or an outside
+   node that is. Quiet, it is a thin line with no label; a stub to something not drawn is short and carries a name. */
+.organism-system-map .organism-route-line:not(.is-lit, .is-current) {
+    border-top-width: 1.5px;
+    opacity: 0.42;
+    filter: none;
+}
+.organism-system-map .organism-route-line:not(.is-lit, .is-current, .is-contracts, .is-foundation)::after {
+    top: -4px;
+    border-width: 3.5px;
+    border-left-width: 6px;
+}
+.organism-system-map .organism-route-line.is-both::before {
+    position: absolute;
+    content: "";
+    top: -7px;
+    left: 14%;
+    border: 6px solid transparent;
+    border-left: none;
+    border-right: 10px solid currentColor;
+}
+.organism-system-map .organism-route-line.is-both:not(.is-lit, .is-current)::before {
+    top: -4px;
+    border-width: 3.5px;
+    border-right-width: 6px;
+}
+.organism-system-map .organism-route-line.is-stub::after { right: 0; }
 .organism-system-map .organism-route-label.is-foundation { color: var(--route-joint); border-style: dotted; }
 .organism-system-legend {
     display: flex;
