@@ -362,7 +362,7 @@
     }
 
     function attributePreview(raw, type) {
-        if (raw === '[REDACTED]') return 'Redacted';
+        if (O.redacted(raw)) return 'Redacted';
         if (raw == null) return 'Unavailable';
         if (type !== 'bytes') return previewValue({ representation: raw });
         const data = String(raw);
@@ -379,7 +379,7 @@
             const { scope, field, attribute, status, valueType } = binding;
             const attributes = scope === 'span' ? span.attributes : event.attributes;
             const raw = Object.hasOwn(attributes || {}, attribute) ? attributes[attribute] : null;
-            const captured = status === 'captured' && raw != null && raw !== '[REDACTED]';
+            const captured = status === 'captured' && raw != null && !O.redacted(raw);
             if (captured || status === 'redacted') bound.add(scope + '.' + attribute);
             const evidence = [];
             if (binding.annotation) evidence.push('Producer annotation · ' + binding.annotation + ' → ' + field);
@@ -389,7 +389,7 @@
             }
             fields.push({ expression: field, type: valueType || 'Unknown type', destination: event.destination,
                 origin: (captured ? 'Captured attribute · ' : 'Attribute · ') + scope + '.' + attribute, evidence, status,
-                redacted: status === 'redacted' || raw === '[REDACTED]',
+                redacted: status === 'redacted' || O.redacted(raw),
                 representation: captured ? attributePreview(raw, valueType) : undefined });
         }
         for (const [scope, source] of [['event', event], ['span', span]]) {

@@ -1664,6 +1664,35 @@ const bound = O.observedAccesses(relation, runRows, 's');
 check(bound.length === 3 && O.versionLinks(bound).filter(link => link.writer).length === 1 &&
     O.versionLinks(bound)[0].reason.includes('span0 → span1') && O.observedAccesses(relation, runRows, 'other').length === 0,
     'Observed provenance comes only from the active snapshot and names both operation occurrences');
+// A redacted namespace, key or version is not an identity (profile 4.6).
+const mask = '[REDACTED]';
+const captured = version => O.observedAccesses(relation,
+    { snapshotId:'s', spans:relation.accesses.map((op, i) => capture(op, 'span' + i, version)) }, 's');
+const hiddenRun = captured(mask), hiddenLinks = O.versionLinks(hiddenRun);
+check(hiddenRun.map(op => op.role + ' ' + op.id).join() === 'Write span0,Read span1,Read span2' &&
+    hiddenRun.every(op => op.version === mask) && hiddenLinks.length === 2 && !hiddenLinks.some(link => link.writer) &&
+    hiddenLinks[0].read.id === 'span1' && hiddenLinks[0].reason === 'Version unknown · version redacted',
+    'A redacted version on the write and the read of row 42 leaves two separate accesses and no continuation');
+const knownLinks = O.versionLinks(captured('v2'));
+check(knownLinks[0].writer?.id === 'span0' && knownLinks[0].read.id === 'span1' &&
+    knownLinks[0].reason.includes('shop · sales.orders · order_id=42 · committed version v2') &&
+    !knownLinks[1].writer && knownLinks[1].read.key === 'order_id=17' && knownLinks[1].reason === 'No write for this row',
+    'One committed write of v2 in a known namespace continues to the read of row 42 and not to the read of row 17');
+check(!correlate({ version:mask }, [{ ...amended, version:mask }]).writer &&
+    correlate({}, [{ ...amended, version:mask }]).reason === 'No matching committed version',
+    'A redacted writer version matches no read');
+for (const field of ['namespace', 'key']) {
+    const both = correlate({ [field]:mask }, [{ ...amended, [field]:mask }]);
+    const writerOnly = correlate({}, [{ ...amended, [field]:mask }]);
+    check(!both.writer && both.candidates === 0 && both.reason === 'Read or resource unconfirmed · ' + field + ' redacted' &&
+        !writerOnly.writer && writerOnly.candidates === 0 && writerOnly.reason === 'No write for this row',
+        'A redacted ' + field + ' never groups a writer with a reader');
+}
+const hiddenKeyRun = { snapshotId:'s', spans:relation.accesses.slice(0, 2).map((op, i) => capture(op, 'span' + i, 'v2')) };
+for (const span of hiddenKeyRun.spans) span.attributes['markview.state.key'] = mask;
+const hiddenKeyLink = O.versionLinks(O.observedAccesses(relation, hiddenKeyRun, 's'))[0];
+check(!hiddenKeyLink.writer && hiddenKeyLink.candidates === 0 && hiddenKeyLink.reason.endsWith('key redacted'),
+    'A recorded write and read with a redacted key stay unlinked and say why');
 runRows.spans[1].attributes['markview.state.key'] = 'order_id=17';
 runRows.spans[2].codeLineNumber = 4242;
 check(!O.versionLinks(O.observedAccesses(relation, runRows, 's')).some(link => link.writer),
