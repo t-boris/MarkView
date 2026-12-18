@@ -1,49 +1,58 @@
-# Code Organism · readable Shell view (2026-12-18, plan awaiting approval)
+# Code Organism · readable Shell view (2026-12-18, 7.58.0, PR #532)
 
-Specification: `docs/features/code-organism-readable-shell-view` (REQ-001..005, HTML preview `preview/index.html`, approved by
-Boris in the conversation: symbol shapes, routes end at the outside peer, route labels on pointing or selection, no label on a
-label, a body or a panel). Nothing in the app is changed until this plan is approved. One branch, one pull request, one release
-(minor); one commit per step; the old code of each step is deleted in that step.
+Specification: `docs/features/code-organism-readable-shell-view` (REQ-001..005, HTML preview `preview/index.html`). Boris approved
+the preview (symbol shapes, routes end at the outside peer, route labels on pointing or selection, no label on a label or a
+panel) and the plan ("Начинай", 2026-12-18). One branch, one pull request, one release (minor).
 
-- [ ] S1 Shapes (REQ-001). `markview-organism-model.js`: one `shape` per entry of `SYSTEM_PALETTE` (nine, none shared) in place
-      of `membraneStyle`. `markview-organism-scene.js`: `createOrganMorphologyGeometry` and its six tissue styles are replaced
-      by the nine symbol geometries, used for modules and for organ shells (`buildRegionHulls`).
-      Count: `membraneStyle` and `cellMembraneStyle` readers in the page = 0.
-- [ ] S2 Organ shell by dominant system (REQ-001). A pure function in the model, `organComposition(region, anatomy)`: modules per
-      system and the dominant one (ties by palette order), tested in `code-organism-web-tests`. `syncRegionHullVisibility`
-      colours the shell from it instead of the fixed teal; the selected organ keeps its highlight as a rim, not as a recolour.
-      A composition ring per organ in `regionGroup`, turned to the camera each frame and left out of `pickAtPointer`.
-      The canvas fallback draws the same colour and ring.
-- [ ] S3 Organ label and names (REQ-002). The chip is two lines: name, then system and module count; origin moves to the
-      tooltip. `OrganismOrganGrouping` names: a bare container leaf (src, lib, source, sources, pkg, internal) takes its parent,
-      the top organ reads "app root"; display names stay unique; ids are untouched. Tests: `OrganismSystemsTests` (the names
-      at 696, 777, 859 and new cases), `swift test`.
-- [ ] S4 Routes end at the outside peer (REQ-003). The boundary rows built in `markview-organism-exchange.js` carry the id of
-      their external exchange; `systemBundles` (`markview-organism-atlas.js`) keeps it on the bundle and merges the inbound and
-      outbound bundle of one organ and peer. `systemLayer.project` receives the exchange positions and ends the line at the
-      marker; a route with no exchange, or with a hidden peer organ, ends at a named stub outside the body.
-      Count: the two window-edge fallbacks (`x: 8`, `width - 8`) = 0. Tests: bundle cases in `code-organism-web-tests`.
-- [ ] S5 Routes follow attention (REQ-003). Muted lines without labels by default; pointing at or selecting an organ or an
-      outside peer lights its routes and shows their labels. Organ hover gets a drawn state (today only the chip has one).
-- [ ] S6 Pick a system (REQ-004). Legend entries are buttons with the shape icon and the module count; a pick makes the shells
-      that hold the system translucent and dims the rest; Escape or a second click clears it. The pick is window state
-      (`@WindowStorage` side: one `Setting` entry only if it has to survive a reload; decided in the step, default: in memory
-      like the other view options).
-- [ ] S7 One label placer (REQ-005). One placer for organ, exchange, bus and route labels with labels, organ discs, outside
-      markers, the stage panels and the view edge as obstacles; panel rectangles are cached and refreshed on resize and when a
-      panel appears. `takenRects` in the label layer and the `used` list in `systemLayer` are deleted. The canvas fallback uses
-      the same placer.
-- [ ] S8 Verification. `code-organism-web-tests`; `swift test`; pure tier; `./tools/tests/run.sh --changed`; the three Organism
-      host tests (chip and marker stay topmost and clickable, the 56 atlas checks); a new host check that turns the camera and
-      counts label overlaps = 0 at 1100x700 and 1500x800 on the Organism fixture; an invisible app-probe run with screenshots of
-      the default view, a selected organ, a picked system and every label shown, compared with the preview. Rebuild
-      `editor.bundle.js` (`tools/web-vendor/build.sh`), architecture lint, SwiftLint ratchet.
-- [ ] S9 Delivery. Bump minor, pull request with `Feature: code-organism-readable-shell-view`, merge, `./release.sh --publish`.
+- [x] S1 Shapes (REQ-001). One `shape` per entry of `SYSTEM_PALETTE` (nine, none shared) in place of `membraneStyle`;
+      `createSystemShapeGeometry` replaces `createOrganMorphologyGeometry` and its six tissue styles, for modules and organ shells.
+      Count: `membraneStyle`, `cellMembraneStyle`, `createOrganMorphologyGeometry`, `morphologyStyleCode` in the page = 0.
+- [x] S2 Organ shell by dominant system. `organComposition(region, anatomy)` in the model (tested); the shell takes the solid
+      and colour of the dominant system, selection is a white halo, a ring of arcs per system faces the camera and is never
+      picked. A module under an opaque shell leaves the drawn layer (the solid does not enclose it as the sphere did). The
+      canvas fallback draws the same silhouette, colour and ring.
+- [x] S3 Organ label and names. Two lines (name; system and module count), origin in the tooltip. `OrganismOrganGrouping`: a
+      bare container leaf takes its parent, the top organ is "app root", names made unique by taking more of the path; ids
+      untouched. New test `testOrganNamesSkipBareContainersAndStayUnique`.
+- [x] S4 Routes end at the outside peer. `markview-organism-exchange.js` resolves `exchangeId` (transport, store kind, then
+      proof on the line, in the file, or the connected module); `systemBundles` keeps it and merges both directions of one
+      organ and peer (`both`); `systemLayer.project` ends the line at the node or draws a named stub that turns aside until
+      its name has room. Count: window-edge fallbacks (`x: 8`, `width - 8`) = 0.
+- [x] S5 Routes follow attention. Quiet thin lines without labels; lit by selection, by the pointer over the line (asked from
+      the stage's own pointer handler, so drag and wheel stay with the stage), or by a selected or hovered organ, module or
+      outside node. Organ hover glows.
+- [x] S6 Pick a system. Legend systems are buttons with the module count; a press sets the existing toolbar filter to that
+      system (second press or Escape: all). Shells turn to glass, the organ label reads "<system> · k of n modules". The pick
+      is page state of the window (in memory, like the filter it reuses); no `Setting` was added.
+- [x] S7 One label placer (`createLabelPlacer`) for both renderers: labels, organ discs, outside nodes, the other children of
+      the stage (panels) and the view edge. Sizes are measured once per class and text; panels are read on every explicit
+      re-placement and at most twice a second in the frame loop. `takenRects` and `systemLayer`'s `used` list = 0.
+- [x] S8 Verification: see Review.
+- [ ] S9 Delivery: merge PR #532, `./release.sh --publish`.
 
-Known risks. The shell is opaque today and hides its members, so S6 changes its material while a system is picked. Fallback
-positions of exchanges depend on array order; the stub of S4 uses the same resolver so line and marker cannot disagree. The
-hosted tests pin "topmost and clickable" for chips and markers, which limits where the placer may move them. In the preview
-about one organ label in four is hidden at close zoom or when organs stand behind each other; the same is expected in the app.
+## Review
+
+Counts and runs (worktree `MarkView-readable-shell`, 2026-12-18):
+- `swift test --package-path Packages/MarkViewCore`: 273 tests, 0 failures.
+- `./tools/tests/run.sh --tier pure`: 11 suites passed. `code-organism-web-tests`: 299 checks (was 286).
+- `./tools/tests/run.sh --changed origin/main`: `code-organism-web-tests`.
+- Hosted `testCodeOrganismViewAndThreeBundleInShippingEditor` with the new `checkReadableShell`: labels over labels, panels or
+  the view edge = 0 in 60 views at 1500x800 (dark) and 60 at 1100x700 (light). It was red twice first: labels wider in WebKit
+  than guessed (led to measured sizes) and stale panel rectangles after a resize (led to the fresh read).
+- The same count in headless Chrome: 0 on OrganismSystems, OrganismOrders and a 22-module web application, two sizes, WebGL and
+  the 2D fallback.
+- Editor type ratchet 602 (not above its baseline), architecture lint passed, SwiftLint 49 = baseline.
+
+Not done or different from the requirements:
+- REQ-005 asked for at least 100 camera angles at three distances in the app. The app check moves and zooms the camera (12
+  steps in each of 5 states); the stand has no way to turn it. The 100-angle count was run on the preview only.
+- REQ-004: modules of other systems are hidden by the existing filter, not dimmed.
+- REQ-005: an organ with no room around it is named on its own body instead of going unnamed.
+- No app-probe run and no look at the installed app on a real display.
+- The Swift field `OrganismOrgan.cellMembraneStyle` is no longer read by the page; it stays in the stored model (removing it
+  changes stored snapshots: Boris decides).
+- The tissue shader modes went with the tissue shapes: every module breathes the same way.
+- In Inside and Peel modes file cells may reach out of a thin solid (screen, loop).
 
 # Code Organism Atlas · four discrepancies and review findings R17/R18 (2026-12-17, 7.57.1)
 

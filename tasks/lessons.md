@@ -667,3 +667,12 @@ rotating 3D scene, and he answered "you made 2D instead of 3D". A flat mock hide
 pass behind organs, labels that follow the camera, how a ring or a legend reads at any angle. Build the preview of a 3D view
 with the same vendored library the app uses (`vendor/js/three.bundle.js`, `window.MVThree`) and the same camera controls, and
 check it with headless Chrome (`--enable-unsafe-swiftshader --use-angle=swiftshader`) before showing it.
+
+## Labels are measured, and the check runs in the engine that ships (2026-12-18)
+
+The label placer of the Code Organism Shell view guessed a label's width from its number of letters. Headless Chrome counted 0
+overlaps on three projects; the hosted WebKit test of the app counted 11: WebKit draws the same labels wider, and one reached
+over the legend. A second red run came from panel rectangles cached for half a second while the test had just resized the
+window. Rules: place a label by the size it really has (measure once per class and text, cache it); read what can move (panels)
+on every re-placement that is not the frame loop; and count overlaps in the hosted WKWebView test before believing a count made
+in another browser. A check built from the DOM (`getBoundingClientRect` of labels and panels) needs no test-only API.
