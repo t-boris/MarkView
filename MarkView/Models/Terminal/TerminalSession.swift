@@ -445,10 +445,7 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, TerminalC
                 deliver(Data(buffer[0..<count]))
             }
         }
-        readSource?.cancel(); readSource = nil
-        exitSource?.cancel(); exitSource = nil
-        input?.cancel(); input = nil
-        if masterFD >= 0 { close(masterFD); masterFD = -1 }
+        releasePTY()
         childPID = 0
         isRunning = false
         exitCode = (status & 0x7f) == 0 ? (status >> 8) & 0xff : 128 + (status & 0x7f)
@@ -525,10 +522,7 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, TerminalC
         connection?.stop()
         let stoppedPID = childPID
         childPID = 0
-        readSource?.cancel(); readSource = nil
-        exitSource?.cancel(); exitSource = nil
-        input?.cancel(); input = nil
-        if masterFD >= 0 { close(masterFD); masterFD = -1 }
+        releasePTY()
         let reaping = stoppedPID > 0 ? TerminalChildProcess.stopAndReap(stoppedPID, beforeReap: beforeReap) : nil
         isRunning = false
         exitCode = 130
@@ -546,6 +540,29 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, TerminalC
         // App termination cannot wait for a later escalation task; kill the shell's group now too.
         if childPID > 0 { _ = kill(-childPID, SIGKILL); _ = kill(childPID, SIGKILL) }
         return terminate(beforeReap: beforeReap)
+    }
+
+    /// Stops watching the PTY and closes its master once the read source and the write source have let go of it.
+    /// Cancelling a dispatch source is asynchronous; closing a descriptor that a source still watches is an error in
+    /// libdispatch that can end the app (BUG-147).
+    private func releasePTY() {
+        exitSource?.cancel(); exitSource = nil
+        let master = masterFD
+        masterFD = -1
+        let released = DispatchGroup()
+        if let readSource {
+            released.enter()
+            readSource.setCancelHandler { released.leave() }
+            readSource.cancel()
+        }
+        readSource = nil
+        if let input {
+            released.enter()
+            input.cancel { released.leave() }
+        }
+        input = nil
+        guard master >= 0 else { return }
+        released.notify(queue: .global(qos: .utility)) { close(master) }
     }
 
     func duplicateCockpitPTY() -> (descriptor: Int32, shell: pid_t)? {
