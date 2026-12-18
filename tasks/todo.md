@@ -1,3 +1,28 @@
+# BUG-146 · a managed Cockpit run reaches its release (2026-12-18)
+
+Boris: "Почини все баги и проблемы из-за которых так долго и неуспешно бежал Copilot" (2026-12-18), after the analysis of the
+Product Promotion Desk runs B463CA87, DE46A565 and 82CD37DE (568 active minutes, 18 fix cycles, release blocked twice).
+Branch `fix/cockpit-managed-run-converges`, one pull request, one release (patch). Decision recorded as proposed:
+agent-aware-implementation-runs DEC-039.
+
+- [ ] C1 Version before verification: `CockpitManagedRun.compose` adds "Bump the version" before the tests, so no step of the
+      plan commits source after "Verify the changes again".
+- [ ] C2 Records-only commits keep a check valid: `CockpitDeliveryProbe.sameSource` (git diff of the run's evidence revisions
+      against HEAD, paths under the features folder and docs/bugs); used by the gate (`blocks(at:sameSource:)`) and by
+      `support` for tests, re-verification and final verification.
+- [ ] C3 A continued run does not review again: `reviewStands` (no implementation step since the review) answered in the step
+      gate; the tests are supported by a re-verification at HEAD; tests and re-verification are supported once the work is merged.
+- [ ] C4 A run never continues before its approved starting step (`CockpitContinuationPlan.make`).
+- [ ] C5 The blocked gate pauses at once (`pauseForOwner`, typed cause) and says whether findings are open or only unchecked
+      at the new revision, instead of spending the delivery step's repair attempts.
+- [ ] C6 Findings reach the agents: tool `markview_cockpit_findings` (ticket) lists every finding with id, state, reference,
+      detail and fix evidence; the fix and re-verification briefs name it.
+- [ ] C7 One report holds up to 1,000 findings or checks (was 50); a re-verification's check counts for its finding even when
+      the step as a whole did not pass.
+- [ ] C8 A typed failure cause is believed: no lint or CI repair is read from the words of a failure typed otherwise.
+- [ ] C9 Tests for each; all Cockpit hosted tests; pure tier; lints.
+- [ ] C10 Delivery: bump patch, pull request, merge, release.
+
 # Code Organism · readable Shell view (2026-12-18, 7.58.0, PR #532)
 
 Specification: `docs/features/code-organism-readable-shell-view` (REQ-001..005, HTML preview `preview/index.html`). Boris approved
