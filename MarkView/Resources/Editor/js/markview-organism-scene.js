@@ -1,7 +1,7 @@
 // Living Biological Anatomy 3D Organism WebGL Scene using offline vendored Three.js
 // (`vendor/js/three.bundle.js`, DEC-005, DEC-012, DEC-013, DEC-014, REQ-002, REQ-005, REQ-006).
 // Renders a translucent outer body dermis hull, dorsal cartilage spine with vertebral discs,
-// 6 distinct physiological organ tissue morphologies, double-membrane living cells & organelles,
+// one solid per system for modules and organ shells, double-membrane living cells & organelles,
 // protocol-distinct transport vessels (nerves, braided bridges, pulsing arteries, lymphatic conduits,
 // nutrient ducts), extracellular inbound/outbound world exchanges across the outer membrane,
 // continuous code-driven physiological flow packets, and OTLP playback/comparison overlays.
@@ -55,23 +55,6 @@
     }
 
     /**
-     * Map cellMembraneStyle string to shader integer style code (0..5).
-     * @param {string|null|undefined} style
-     * @returns {number}
-     */
-    function morphologyStyleCode(style) {
-        switch (style) {
-            case 'dermal': return 0;
-            case 'neural': return 1;
-            case 'vascular': return 2;
-            case 'visceral': return 3;
-            case 'cartilage': return 4;
-            case 'striated': return 5;
-            default: return 1;
-        }
-    }
-
-    /**
      * Create an organically perturbed generic cellular geometry (cells, organelles, error spores).
      * @param {any} THREE
      * @param {number} seed
@@ -102,95 +85,61 @@
     }
 
     /**
-     * Create 6 unmistakably distinct biological tissue geometries for organs (DEC-013):
-     * - dermal: flattened outward receptive cup/lobe with raised sensory lip
-     * - neural: brain-like cortical lobe with gyri/sulci folded ridges
-     * - vascular: sculpted double-chambered cardiac sac with ventricular apex
-     * - visceral: soft multi-lobed organic digestive pouch
-     * - cartilage: beveled trabecular vertebral core node
-     * - striated: elongated fusiform muscle bundle with tapered tendon ends
+     * The solid of a system (`SYSTEM_PALETTE[...].shape`), one silhouette per system, used for a module and for
+     * the shell of an organ led by that system. Every solid is centred and fits a sphere of radius 1.
      * @param {any} THREE
-     * @param {string} style
-     * @param {number} seed
+     * @param {string} shape
      */
-    function createOrganMorphologyGeometry(THREE, style, seed) {
-        const geom = new THREE.IcosahedronGeometry(1, 3);
-        const pos = geom.attributes.position;
-        const p1 = (seed % 97) * 0.11;
-        const p2 = ((seed >>> 6) % 89) * 0.13;
-        const p3 = ((seed >>> 12) % 83) * 0.17;
-
-        for (let i = 0; i < pos.count; i++) {
-            let x = pos.getX(i);
-            let y = pos.getY(i);
-            let z = pos.getZ(i);
-
-            if (style === 'dermal') {
-                // Flattened sensory saucer / dermal receptor cup facing outward (+z)
-                const rXY = Math.sqrt(x * x + y * y);
-                const cupIndent = z > 0 ? -0.18 * Math.exp(-rXY * rXY * 2.4) : 0;
-                const lipRim = Math.exp(-Math.pow(rXY - 0.78, 2) * 14) * 0.12;
-                const micro = Math.sin(x * 4.5 + p1) * Math.cos(y * 4.5 + p2) * 0.035;
-                const s = 1 + lipRim + micro;
-                x = x * 1.16 * s;
-                y = y * 1.06 * s;
-                z = (z * 0.64 + cupIndent) * s;
-            } else if (style === 'neural') {
-                // Cortical brain-like lobe with folded gyri crests and sulci grooves
-                const foldA = Math.sin(x * 5.2 + y * 3.1 + p1) * Math.cos(z * 4.6 - x * 2.3 + p2);
-                const foldB = Math.sin(y * 6.4 - z * 4.8 + p3) * Math.cos(x * 5.6 + p1);
-                const gyri = 1.0 - Math.abs(foldA * 0.62 + foldB * 0.38);
-                const cleft = Math.exp(-x * x * 18) * (y > 0 ? -0.09 : -0.03);
-                const s = 0.94 + gyri * 0.14 + cleft;
-                x = x * 1.12 * s;
-                y = y * 0.95 * s;
-                z = z * 1.06 * s;
-            } else if (style === 'vascular') {
-                // Double-chambered heart sac: fuller upper atrial lobes + tapered lower ventricular apex
-                const taper = y < 0 ? (1.0 + y * 0.34) : (1.0 + y * 0.12);
-                const atrialSplit = y > 0.15 ? (0.11 * Math.cos(Math.atan2(z, x) * 2 + 0.35) * y) : 0;
-                const chamber = Math.sin(y * 3.2 + p1) * 0.05;
-                const apexTilt = y < 0 ? (-y * 0.16) : 0;
-                x = (x * taper * 1.02 + apexTilt) * (1 + atrialSplit + chamber);
-                y = y * 1.18 * (1 + chamber * 0.5);
-                z = z * taper * 0.96 * (1 + atrialSplit * 0.6);
-            } else if (style === 'visceral') {
-                // Multi-lobed soft visceral digestive pouch
-                const lobe1 = Math.max(0, x * 0.6 + y * 0.45 + z * 0.55);
-                const lobe2 = Math.max(0, -x * 0.7 + y * 0.25 - z * 0.4);
-                const lobe3 = Math.max(0, -y * 0.8 + z * 0.45);
-                const bulges = 0.14 * (Math.pow(lobe1, 1.8) + Math.pow(lobe2, 1.8) + Math.pow(lobe3, 1.8));
-                const soft = Math.sin(x * 2.8 + p1) * Math.cos(y * 2.5 + p2) * 0.06;
-                const s = 0.93 + bulges + soft;
-                x = x * 1.14 * s;
-                y = y * 0.92 * s;
-                z = z * 1.04 * s;
-            } else if (style === 'cartilage') {
-                // Trabecular vertebral core: smooth equatorial ridge + slightly compressed poles
-                const eqRidge = Math.exp(-y * y * 6.5) * 0.14;
-                const facet = Math.cos(Math.atan2(z, x) * 6 + p1) * 0.055;
-                const s = 0.96 + eqRidge + facet;
-                x = x * 1.06 * s;
-                y = y * 0.86 * s;
-                z = z * 1.06 * s;
-            } else if (style === 'striated') {
-                // Fusiform muscle bundle: fuller belly in center, gracefully tapered ends along X
-                const along = Math.abs(x);
-                const spindle = Math.max(0.42, 1.08 - along * along * 0.55);
-                const striation = Math.sin(Math.atan2(z, y) * 9 + p2) * 0.045 * (1 - along * 0.5);
-                x = x * 1.38;
-                y = y * 0.78 * (spindle + striation);
-                z = z * 0.78 * (spindle + striation);
-            } else {
-                const h = Math.sin(x * 2.4 + p1) * Math.cos(y * 2.2 + p2) * Math.sin(z * 2.5 + p3);
-                const s = 1 + 0.08 * h;
-                x *= s; y *= s; z *= s;
-            }
-            pos.setXYZ(i, x, y, z);
+    function createSystemShapeGeometry(THREE, shape) {
+        let geom;
+        switch (shape) {
+            case 'screen': geom = new THREE.BoxGeometry(1.7, 1.15, 0.36); break;
+            case 'crystal': geom = new THREE.IcosahedronGeometry(1, 0); break;
+            case 'loop': geom = new THREE.TorusGeometry(0.7, 0.28, 14, 40); break;
+            case 'drum': geom = new THREE.CylinderGeometry(0.75, 0.75, 1.2, 36); break;
+            case 'block': geom = new THREE.BoxGeometry(1.15, 1.15, 1.15); break;
+            case 'nut': geom = new THREE.CylinderGeometry(0.85, 0.85, 0.6, 6); break;
+            case 'pyramid': geom = new THREE.ConeGeometry(0.9, 1.5, 4); break;
+            case 'diamond': geom = new THREE.OctahedronGeometry(1, 0); break;
+            case 'plug': geom = new THREE.CapsuleGeometry(0.45, 1.0, 8, 20); break;
+            default: geom = new THREE.SphereGeometry(1, 28, 18);
         }
-        pos.needsUpdate = true;
-        geom.computeVertexNormals();
+        geom.center();
+        geom.computeBoundingSphere();
+        const fit = 1 / geom.boundingSphere.radius;
+        geom.scale(fit, fit, fit);
         return geom;
+    }
+
+    /**
+     * Trace the flat silhouette of a system solid for the 2D canvas: the same nine shapes, seen from the front.
+     * @param {CanvasRenderingContext2D} ctx
+     * @param {string} shape
+     * @param {number} x
+     * @param {number} y
+     * @param {number} r
+     */
+    function traceSystemShape(ctx, shape, x, y, r) {
+        /** @param {number} sides @param {number} turn @param {number} sy */
+        const polygon = (sides, turn, sy) => {
+            for (let i = 0; i < sides; i++) {
+                const a = turn + i / sides * Math.PI * 2;
+                ctx[i ? 'lineTo' : 'moveTo'](x + Math.cos(a) * r, y + Math.sin(a) * r * sy);
+            }
+            ctx.closePath();
+        };
+        ctx.beginPath();
+        if (shape === 'screen') ctx.rect(x - r * 0.95, y - r * 0.62, r * 1.9, r * 1.24);
+        else if (shape === 'crystal') polygon(5, -Math.PI / 2, 1);
+        else if (shape === 'loop') { ctx.arc(x, y, r, 0, Math.PI * 2); ctx.moveTo(x + r * 0.45, y); ctx.arc(x, y, r * 0.45, 0, Math.PI * 2); }
+        else if (shape === 'drum') { ctx.ellipse(x, y - r * 0.55, r * 0.78, r * 0.28, 0, Math.PI, 0); ctx.lineTo(x + r * 0.78, y + r * 0.55);
+            ctx.ellipse(x, y + r * 0.55, r * 0.78, r * 0.28, 0, 0, Math.PI); ctx.closePath(); }
+        else if (shape === 'block') ctx.rect(x - r * 0.75, y - r * 0.75, r * 1.5, r * 1.5);
+        else if (shape === 'nut') polygon(6, 0, 0.9);
+        else if (shape === 'pyramid') polygon(3, -Math.PI / 2, 1);
+        else if (shape === 'diamond') polygon(4, -Math.PI / 2, 1);
+        else if (shape === 'plug') { ctx.arc(x, y - r * 0.5, r * 0.5, Math.PI, 0); ctx.arc(x, y + r * 0.5, r * 0.5, 0, Math.PI); ctx.closePath(); }
+        else ctx.arc(x, y, r, 0, Math.PI * 2);
     }
 
     /**
@@ -357,49 +306,27 @@
     }
 
     /**
-     * Custom WebGL Fresnel biological membrane shader for organ sacs (DEC-012, DEC-013).
-     * Supports 6 physiological tissue modes (dermal, neural gyri shimmer, systolic/diastolic cardiac
-     * heartbeat, visceral peristalsis, cartilage trabeculae, striated muscle banding), smooth Atlas Layer
-     * ghosting (`uGhost`), selection transparency revealing nested double-membrane cells, and excitation.
+     * Custom WebGL Fresnel membrane shader for module solids (DEC-012, DEC-013): a slow breathing of the whole
+     * solid, smooth Atlas Layer ghosting (`uGhost`), selection transparency revealing nested double-membrane
+     * cells, and excitation. The solid breathes by scale, so a flat-faced solid never opens at its edges.
      * @param {any} THREE
      * @param {{ membrane: string, core: string, rim: string }} pal
      * @param {number} phase
      * @param {boolean} dark
-     * @param {number} styleCode
-     * @param {number} pulseRateHz
      */
-    function createBiologicalMembraneMaterial(THREE, pal, phase, dark, styleCode, pulseRateHz) {
+    function createBiologicalMembraneMaterial(THREE, pal, phase, dark) {
         const vertexShader = [
             'uniform float uTime;',
             'uniform float uPhase;',
             'uniform float uBreath;',
-            'uniform float uStyle;',
-            'uniform float uPulseRate;',
             'uniform float uExcite;',
             'varying vec3 vNormalView;',
             'varying vec3 vViewPos;',
             'varying vec3 vLocalPos;',
             'void main() {',
             '    vLocalPos = position;',
-            '    float disp = 0.0;',
-            '    if (uBreath > 0.01) {',
-            '        if (abs(uStyle - 2.0) < 0.5) {',
-            '            // True systolic/diastolic cardiac heartbeat for circulatory heart organs',
-            '            float beat = uTime * max(0.6, uPulseRate) * 6.28318 + uPhase;',
-            '            float s1 = pow(max(0.0, sin(beat)), 6.0);',
-            '            float s2 = 0.38 * pow(max(0.0, sin(beat - 0.65)), 8.0);',
-            '            disp = (s1 + s2) * (0.068 + uExcite * 0.035) * uBreath;',
-            '        } else if (abs(uStyle - 3.0) < 0.5) {',
-            '            // Slow visceral peristaltic breathing',
-            '            disp = sin(uTime * 1.45 - position.y * 3.6 + uPhase) * 0.032 * uBreath;',
-            '        } else if (abs(uStyle - 5.0) < 0.5) {',
-            '            // Subtle muscular contraction along longitudinal fibers',
-            '            disp = sin(uTime * 1.85 + uPhase) * 0.028 * (1.0 - abs(position.x) * 0.5) * uBreath;',
-            '        } else {',
-            '            disp = sin(uTime * 1.15 + uPhase + position.y * 2.5 + position.x * 1.8) * (0.022 + uExcite * 0.014) * uBreath;',
-            '        }',
-            '    }',
-            '    vec3 displaced = position + normal * disp;',
+            '    float disp = sin(uTime * 1.15 + uPhase) * (0.022 + uExcite * 0.014) * uBreath;',
+            '    vec3 displaced = position * (1.0 + disp);',
             '    vec4 mvPos = modelViewMatrix * vec4(displaced, 1.0);',
             '    vViewPos = -mvPos.xyz;',
             '    vNormalView = normalize(normalMatrix * normal);',
@@ -415,7 +342,6 @@
             'uniform vec3 uWaitColor;',
             'uniform float uTime;',
             'uniform float uPhase;',
-            'uniform float uStyle;',
             'uniform float uSelected;',
             'uniform float uHovered;',
             'uniform float uExcite;',
@@ -431,34 +357,15 @@
             '    vec3 V = normalize(vViewPos);',
             '    float ndv = clamp(abs(dot(N, V)), 0.0, 1.0);',
             '    float fresnel = pow(1.0 - ndv, 2.05);',
-            '    // Tissue-specific biological surface detail',
-            '    float tissue = 0.0;',
-            '    if (abs(uStyle - 1.0) < 0.5) {',
-            '        // Neural cortical veins & shimmering synaptic tracts',
-            '        float gA = sin(vLocalPos.x * 7.5 + vLocalPos.y * 5.2 + uPhase) * cos(vLocalPos.z * 6.8 - uTime * 0.6);',
-            '        tissue = smoothstep(0.35, 0.92, abs(gA)) * 0.34;',
-            '    } else if (abs(uStyle - 5.0) < 0.5) {',
-            '        // Muscular striated myofibril longitudinal bands',
-            '        float band = 0.5 + 0.5 * sin((vLocalPos.y * 12.0 + vLocalPos.z * 12.0) + uPhase);',
-            '        tissue = smoothstep(0.42, 0.88, band) * 0.28;',
-            '    } else if (abs(uStyle - 4.0) < 0.5) {',
-            '        // Cartilage trabecular pearlescent grain',
-            '        float trab = abs(sin(vLocalPos.x * 9.0) * cos(vLocalPos.y * 9.0) * sin(vLocalPos.z * 9.0));',
-            '        tissue = smoothstep(0.25, 0.78, trab) * 0.22;',
-            '    } else {',
-            '        float veinA = sin(vLocalPos.x * 6.5 + vLocalPos.y * 4.2 + uPhase) * cos(vLocalPos.z * 5.8 - uPhase * 0.6);',
-            '        float veinB = sin(vLocalPos.y * 9.0 - vLocalPos.z * 7.2 + uTime * 0.35);',
-            '        tissue = smoothstep(0.32, 0.92, abs(veinA * 0.65 + veinB * 0.35)) * 0.18;',
-            '    }',
             '    vec3 baseCol = mix(uCoreColor, uMembraneColor, 0.44 + fresnel * 0.56);',
-            '    baseCol = mix(baseCol, uRimColor, fresnel * 0.74 + tissue);',
+            '    baseCol = mix(baseCol, uRimColor, fresnel * 0.74);',
             '    // Bioluminescent physiological wave or trace excitation',
             '    float wave = 0.5 + 0.5 * sin(vLocalPos.y * 5.5 - uTime * 4.4 + uPhase);',
             '    baseCol = mix(baseCol, uExciteColor, clamp(uExcite * (0.55 + 0.34 * fresnel + 0.18 * wave), 0.0, 0.94));',
             '    // Calm translucent stasis halo for explicit markview.wait intervals',
             '    baseCol = mix(baseCol, uWaitColor, clamp(uWait * (0.42 + 0.38 * fresnel), 0.0, 0.8));',
             '    baseCol += uRimColor * (uHovered * 0.24 + uSelected * fresnel * 0.38);',
-            '    float restAlpha = mix(0.26, 0.36, uDark) + fresnel * 0.52 + tissue * 0.16;',
+            '    float restAlpha = mix(0.26, 0.36, uDark) + fresnel * 0.52;',
             '    float selAlpha = 0.055 + fresnel * 0.46;',
             '    float alpha = mix(restAlpha, selAlpha, uSelected);',
             '    alpha += uHovered * 0.12 + uExcite * (0.18 + 0.15 * fresnel) + uWait * 0.12;',
@@ -479,8 +386,6 @@
                 uTime: { value: 0 },
                 uPhase: { value: phase },
                 uBreath: { value: 1 },
-                uStyle: { value: styleCode },
-                uPulseRate: { value: pulseRateHz || 1.0 },
                 uSelected: { value: 0 },
                 uHovered: { value: 0 },
                 uExcite: { value: 0 },
@@ -1064,26 +969,53 @@
                 const pt = proj(region.center);
                 const r = Math.max(13, (region.radius + 1.6) * scale);
                 const selected = selection && selection.kind === 'organ' && selection.id === region.id;
+                const mix = M.organComposition(region, anatomy);
+                const lead = M.systemPalette(mix.dominant, dark);
                 ctx.globalAlpha = 1;
                 const fill = ctx.createRadialGradient(pt.x - r * 0.3, pt.y - r * 0.4, 0, pt.x, pt.y, r);
-                fill.addColorStop(0, selected ? '#ffe9a9' : '#8fe0df');
-                fill.addColorStop(1, selected ? '#ad630e' : '#18617a');
+                fill.addColorStop(0, lead.rim);
+                fill.addColorStop(0.45, lead.membrane);
+                fill.addColorStop(1, lead.core);
                 ctx.fillStyle = fill;
-                ctx.strokeStyle = dark ? '#a2ebef' : '#155065';
-                ctx.lineWidth = selected ? 3 : 1;
-                ctx.beginPath();
-                ctx.arc(pt.x, pt.y, r, 0, Math.PI * 2);
+                ctx.strokeStyle = lead.rim;
+                ctx.lineWidth = 1;
+                traceSystemShape(ctx, lead.shape, pt.x, pt.y, r);
                 if (!focusSet) {
-                    ctx.fill();
+                    ctx.fill(lead.shape === 'loop' ? 'evenodd' : 'nonzero');
                     hitTargets.push({ x: pt.x, y: pt.y, r, hit: { kind: 'organ', id: region.id } });
                 }
                 ctx.stroke();
+                // Composition ring, one arc per system; a white halo marks the selected organ.
+                const ringR = r + 6;
+                const gap = mix.systems.length > 1 ? 0.07 : 0;
+                let start = -Math.PI / 2;
+                ctx.lineWidth = 3.5;
+                mix.systems.forEach(part => {
+                    const arc = Math.PI * 2 * part.count / mix.total;
+                    ctx.strokeStyle = M.systemPalette(part.system, dark).membrane;
+                    ctx.beginPath();
+                    ctx.arc(pt.x, pt.y, ringR, start + gap / 2, start + Math.max(0.02, arc - gap / 2));
+                    ctx.stroke();
+                    start += arc;
+                });
+                if (selected) {
+                    ctx.strokeStyle = dark ? '#ffffff' : '#0f2d38';
+                    ctx.lineWidth = 2;
+                    ctx.beginPath();
+                    ctx.arc(pt.x, pt.y, ringR + 6, 0, Math.PI * 2);
+                    ctx.stroke();
+                }
                 if (!labelsVisible) return;
                 const chip = document.createElement('span');
-                chip.className = 'organism-label is-region is-region-organ';
+                chip.className = 'organism-label is-region is-region-organ' + (selected ? ' is-selected' : '');
                 chip.dataset.organId = region.id;
-                chip.textContent = region.name + ' · ' + (focusSet ? region.moduleIds.filter(id => baseVis.moduleActive[id]).length + '/' : '') +
-                    region.moduleIds.length + ' · ' + region.origin;
+                const total = region.moduleIds.length;
+                chip.textContent = region.name;
+                chip.dataset.sub = lead.label + ' · ' +
+                    (focusSet ? region.moduleIds.filter(id => baseVis.moduleActive[id]).length + ' of ' : '') +
+                    total + (total === 1 ? ' module' : ' modules');
+                chip.title = region.origin + ' boundary';
+                chip.style.borderColor = lead.membrane;
                 chip.style.transform = 'translate(' + pt.x + 'px,' + (pt.y - r * 0.72) + 'px) translate(-50%,-100%)';
                 labelLayer.append(chip);
             });
@@ -1588,7 +1520,9 @@
         const busObjects = new Map();
         /** @type {any[]} */ const busPickables = [];
         /** Only an organ owns a selectable surface. Other arrangements retain their translucent hulls. */
-        /** @type {Array<{ region: any, mesh: any }>} */ const regionHulls = [];
+        /** @type {Array<{ region: any, mesh: any, mix?: any, arcs?: any[], halo?: any }>} */ const regionHulls = [];
+        /** Modules that sit under an opaque organ shell and are therefore not drawn. */
+        let shelledModules = '';
         let regionsVisible = true;
         /** @type {any} */ let baseLayerVisibility = M.evaluateLayerVisibility(null, 'all');
         /** @type {any} */ let layerVisibility = baseLayerVisibility;
@@ -1650,7 +1584,7 @@
         /** @type {any[]} */ const spinePickables = [];
         /** @type {any} */ let spineVertebraInstanced = null;
 
-        /** @type {Map<string, { mesh: any, mat: any, mod: any, tf: any, basePal: any, system: string, style: string }>} */
+        /** @type {Map<string, { mesh: any, mat: any, mod: any, tf: any, basePal: any, system: string, shape: string }>} */
         const organMeshes = new Map();
         /** @type {Map<string, { obj: any, extraObjs: any[], vessel: any, channel: any, protocol: string, styleKey: string, channelKind: string, isStaticImport: boolean, curve: any, isInferred: boolean }>} */
         const vesselObjects = new Map();
@@ -1946,12 +1880,10 @@
             const normVec = new THREE.Vector3();
 
             // 1. Membrane docking ports (keep only ports anchored on visible modules)
-            const keptPorts = layerFiltered
-                ? allPortEntries.filter(function (pe) {
-                    if (!pe.mod || !baseLayerVisibility.moduleActive[pe.mod.id]) return false;
-                    return true;
-                })
-                : allPortEntries;
+            const keptPorts = allPortEntries.filter(function (pe) {
+                if (pe.mod && isShelled(pe.mod.id)) return false;
+                return !layerFiltered || Boolean(pe.mod && baseLayerVisibility.moduleActive[pe.mod.id]);
+            });
             const portCount = Math.min(MAX_PORTS, keptPorts.length);
             activePortList = keptPorts.slice(0, portCount);
             for (let i = 0; i < portCount; i++) {
@@ -1971,9 +1903,10 @@
             refreshInstancedBounds(portInstanced);
 
             // 2. Sensory cilia (keep only cilia on visible modules)
-            const keptCilia = layerFiltered
-                ? allCiliaEntries.filter(function (ce) { return Boolean(ce.moduleId && baseLayerVisibility.moduleActive[ce.moduleId]); })
-                : allCiliaEntries;
+            const keptCilia = allCiliaEntries.filter(function (ce) {
+                if (isShelled(ce.moduleId)) return false;
+                return !layerFiltered || Boolean(ce.moduleId && baseLayerVisibility.moduleActive[ce.moduleId]);
+            });
             const ciliaCount = Math.min(MAX_CILIA, keptCilia.length);
             for (let c = 0; c < ciliaCount; c++) {
                 const ce = keptCilia[c];
@@ -2484,8 +2417,10 @@
                 if (region.isRing || region.kind === 'linked' || (!organ && (region.moduleIds || []).length < 2)) return;
                 const radius = Number(region.radius) || 0;
                 if (radius <= 0) return;
+                // An organ is the solid of the system that leads it; a cluster stays a faint sphere.
+                const mix = organ ? M.organComposition(region, model.anatomy) : null;
                 const mesh = new THREE.Mesh(
-                    new THREE.SphereGeometry(1, 28, 18),
+                    mix ? createSystemShapeGeometry(THREE, M.systemPalette(mix.dominant, dark).shape) : new THREE.SphereGeometry(1, 28, 18),
                     organ ? new THREE.MeshPhongMaterial({ shininess: 38 }) : new THREE.MeshBasicMaterial({
                         color: dark ? region.colorDark : region.colorLight,
                         transparent: true,
@@ -2500,7 +2435,34 @@
                 mesh.renderOrder = 0;
                 mesh.userData.regionId = region.id;
                 regionGroup.add(mesh);
-                regionHulls.push({ region: region, mesh: mesh });
+                const hull = { region: region, mesh: mesh, mix: mix, arcs: [], halo: null };
+                regionHulls.push(hull);
+                if (!mix) return;
+                mesh.rotation.set(0.25, -0.35, 0.1);
+                // Composition ring: one arc per system, sized by its share of the organ's modules. The arcs lie in
+                // the XY plane and are turned to the camera every frame; they are never picked.
+                const ringRadius = radius + 1.6 + Math.max(0.5, radius * 0.09);
+                const tube = Math.max(0.16, radius * 0.035);
+                const gap = mix.systems.length > 1 ? 0.07 : 0;
+                let start = Math.PI / 2;
+                mix.systems.forEach(function (part) {
+                    const arc = Math.PI * 2 * part.count / mix.total;
+                    const seg = new THREE.Mesh(
+                        new THREE.TorusGeometry(ringRadius, tube, 8, 72, Math.max(0.02, arc - gap)),
+                        new THREE.MeshBasicMaterial({ color: M.systemPalette(part.system, dark).membrane })
+                    );
+                    seg.position.copy(mesh.position);
+                    seg.userData.ringStart = start - arc + gap / 2;
+                    start -= arc;
+                    regionGroup.add(seg);
+                    hull.arcs.push(seg);
+                });
+                hull.halo = new THREE.Mesh(
+                    new THREE.TorusGeometry(ringRadius + tube * 2.6, tube * 0.55, 8, 72),
+                    new THREE.MeshBasicMaterial({ color: '#ffffff' })
+                );
+                hull.halo.position.copy(mesh.position);
+                regionGroup.add(hull.halo);
             });
             // A restored snapshot can receive clicks before WebKit schedules its first frame.
             regionGroup.updateWorldMatrix(true, true);
@@ -2516,6 +2478,7 @@
         }
 
         function syncRegionHullVisibility() {
+            /** @type {string[]} */ const covered = [];
             regionHulls.forEach(function (hull) {
                 let visibleMembers = 0;
                 const ids = hull.region.moduleIds || [];
@@ -2537,8 +2500,39 @@
                     material.needsUpdate = true;
                 }
                 const selected = selection && selection.kind === 'organ' && selection.id === hull.region.id;
-                hull.mesh.material.color.set(selected ? '#ffaf42' : (isDarkTheme() ? '#3cabb5' : '#287c93'));
-                hull.mesh.material.emissive.set(selected ? '#713b0c' : '#0c3544');
+                // The shell keeps the colour of its system when selected; a white halo marks the selection.
+                const pal = M.systemPalette(hull.mix.dominant, isDarkTheme());
+                material.color.set(pal.membrane);
+                material.emissive.set(pal.membrane).multiplyScalar(selected ? 0.42 : 0.16);
+                const ring = hull.mesh.visible && !outline;
+                hull.arcs.forEach(function (/** @type {any} */ seg) { seg.visible = ring; });
+                hull.halo.visible = ring && Boolean(selected);
+                if (hull.mesh.visible && !outline) ids.forEach(function (/** @type {string} */ id) { covered.push(id); });
+            });
+            // A module under an opaque shell was hidden by the sphere that used to enclose it. A solid does not
+            // enclose its modules, so they leave the drawn layer (and with it picking) while the shell stands.
+            const next = covered.join('|');
+            if (next === shelledModules) return;
+            shelledModules = next;
+            const under = new Set(covered);
+            organMeshes.forEach(function (entry, modId) { entry.mesh.layers.set(under.has(modId) ? 1 : 0); });
+            syncFilteredInstancedDecorations();
+        }
+
+        /** Whether a module is hidden under the shell of its organ. */
+        function isShelled(/** @type {string} */ moduleId) {
+            return shelledModules !== '' && ('|' + shelledModules + '|').indexOf('|' + moduleId + '|') >= 0;
+        }
+
+        /** Turn every composition ring to the camera. */
+        function faceRingsToCamera() {
+            regionHulls.forEach(function (hull) {
+                if (!hull.halo || !hull.halo.visible && !(hull.arcs.length && hull.arcs[0].visible)) return;
+                hull.halo.quaternion.copy(camera.quaternion);
+                hull.arcs.forEach(function (/** @type {any} */ seg) {
+                    seg.quaternion.copy(camera.quaternion);
+                    seg.rotateZ(seg.userData.ringStart);
+                });
             });
         }
 
@@ -2610,6 +2604,7 @@
 
             clearGroup(regionGroup, false);
             regionHulls.length = 0;
+            shelledModules = '';
             if (!model) return;
             const dark = isDarkTheme();
             const anatomy = model.anatomy || null;
@@ -2622,7 +2617,7 @@
             // 1. Translucent Outer Body Dermis & Internal Cartilage Spine
             buildBodyDermisAndSpine(dark, bodyBounds);
 
-            // 2. Organ Tissue Morphologies (6 physiological tissue shapes + system palettes)
+            // 2. Module solids (one shape per system + system palettes)
             const portEntries = [];
             /** @type {Array<{ moduleId: string, x: number, y: number, z: number, nx: number, ny: number, nz: number, scale: number, color: string }>} */
             const ciliaEntries = [];
@@ -2632,39 +2627,30 @@
                 const seed = M.hashString(mod.id);
                 const oa = organsMap[mod.id] || null;
                 const system = (oa && oa.system) || 'nervous';
-                const style = (oa && oa.cellMembraneStyle) || M.systemPalette(system, dark).membraneStyle;
-                const pulseRate = (oa && Number(oa.pulseRateHz)) || (system === 'circulatory' ? 1.2 : 0.8);
-                const geom = createOrganMorphologyGeometry(THREE, style, seed);
+                const shape = M.systemPalette(system, dark).shape;
+                const geom = createSystemShapeGeometry(THREE, shape);
                 const pal = oa ? M.systemPalette(system, dark) : M.languagePalette(mod.primaryLanguage, dark);
-                const mat = createBiologicalMembraneMaterial(THREE, pal, (seed % 628) * 0.01, dark, morphologyStyleCode(style), pulseRate);
+                const mat = createBiologicalMembraneMaterial(THREE, pal, (seed % 628) * 0.01, dark);
                 const mesh = new THREE.Mesh(geom, mat);
                 mesh.position.set(tf.position.x, tf.position.y, tf.position.z);
                 mesh.scale.setScalar(tf.radius);
 
-                // Orient dermal receptors outward from body center and striated muscles toward body center
-                if (style === 'dermal' || style === 'striated') {
-                    const outVec = new THREE.Vector3(
-                        tf.position.x - bodyBounds.center.x,
-                        tf.position.y - bodyBounds.center.y,
-                        tf.position.z - bodyBounds.center.z
-                    );
-                    if (outVec.lengthSq() > 0.01) {
-                        outVec.normalize();
-                        if (style === 'dermal') {
-                            mesh.quaternion.setFromUnitVectors(fwdAxis, outVec);
-                        } else {
-                            mesh.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), outVec);
-                        }
-                    }
-                }
+                // A screen faces away from the body centre; every other solid keeps one tilt, so its faces read in 3D.
+                const outVec = new THREE.Vector3(
+                    tf.position.x - bodyBounds.center.x,
+                    tf.position.y - bodyBounds.center.y,
+                    tf.position.z - bodyBounds.center.z
+                );
+                if (shape === 'screen' && outVec.lengthSq() > 0.01) mesh.quaternion.setFromUnitVectors(fwdAxis, outVec.normalize());
+                else mesh.rotation.set(0.25, -0.35, 0.1);
 
                 mesh.renderOrder = 4;
                 mesh.userData = { hitKind: 'module', id: mod.id, item: mod };
                 organGroup.add(mesh);
-                organMeshes.set(mod.id, { mesh: mesh, mat: mat, mod: mod, tf: tf, basePal: pal, system: system, style: style });
+                organMeshes.set(mod.id, { mesh: mesh, mat: mat, mod: mod, tf: tf, basePal: pal, system: system, shape: shape });
 
-                // Glowing sensory cilia receptors protruding outward from dermal sensory organs
-                if (style === 'dermal' && ciliaEntries.length < MAX_CILIA) {
+                // Glowing cilia receptors protruding outward from the modules that face the outside
+                if ((system === 'sensory' || system === 'respiratory') && ciliaEntries.length < MAX_CILIA) {
                     const outX = tf.position.x - bodyBounds.center.x;
                     const outY = tf.position.y - bodyBounds.center.y;
                     const outZ = tf.position.z - bodyBounds.center.z;
@@ -4398,7 +4384,7 @@
              * @param {{ x: number, y: number, z: number }} pos
              * @param {string} extraClass
              * @param {string=} borderColor
-             * @param {{ declutter?: boolean, sub?: string, tall?: boolean, organId?: string }=} opts
+             * @param {{ declutter?: boolean, sub?: string, tall?: boolean, organId?: string, title?: string }=} opts
              * @returns {boolean} whether the label was placed
              */
             function placeLabel(text, pos, extraClass, borderColor, opts) {
@@ -4431,6 +4417,7 @@
                 chip.textContent = text;
                 if (opts && opts.organId) chip.dataset.organId = opts.organId; else delete chip.dataset.organId;
                 if (sub) chip.dataset.sub = sub; else delete chip.dataset.sub;
+                chip.title = (opts && opts.title) || '';
                 chip.style.borderColor = borderColor || '';
                 chip.style.transform = 'translate3d(' + Math.round(sx) + 'px,' + Math.round(sy) + 'px,0) translate(-50%,-100%)';
                 chip.hidden = false;
@@ -4631,13 +4618,29 @@
                         const px = r * pxPerUnitAt(c);
                         const selected = selection && selection.kind === 'organ' && selection.id === region.id;
                         if (!organ && (px < 22 || px > Math.min(w, h) * 0.75)) return;
+                        if (!organ) {
+                            placeLabel(
+                                region.name + ' · ' + members.length,
+                                { x: c.x, y: c.y + r * (region.isRing ? 1.6 : 1.02), z: c.z },
+                                'is-region is-region-' + region.kind,
+                                dark ? region.colorDark : region.colorLight,
+                                { declutter: true, tall: true }
+                            );
+                            return;
+                        }
+                        // An organ reads as its name, then what it is for and how large it is. Whether its boundary
+                        // was inferred or defined by the project is in the tooltip.
+                        const lead = M.systemPalette(M.organComposition(region, model.anatomy).dominant, dark);
+                        const total = region.moduleIds.length;
                         placeLabel(
-                            region.name + ' · ' + members.length + (organ && focusSet ? '/' + region.moduleIds.length : '') +
-                                (organ ? ' · ' + region.origin : ''),
-                            { x: c.x, y: c.y + r * (organ ? 0.72 : region.isRing ? 1.6 : 1.02), z: c.z },
-                            'is-region is-region-' + region.kind + (selected ? ' is-selected' : ''),
-                            dark ? region.colorDark : region.colorLight,
-                            { declutter: !selected, tall: true, organId: organ ? region.id : undefined }
+                            region.name,
+                            { x: c.x, y: c.y + r * 0.72, z: c.z },
+                            'is-region is-region-organ' + (selected ? ' is-selected' : ''),
+                            lead.membrane,
+                            {
+                                declutter: !selected, tall: true, organId: region.id, title: region.origin + ' boundary',
+                                sub: lead.label + ' · ' + (focusSet ? members.length + ' of ' : '') + total + (total === 1 ? ' module' : ' modules')
+                            }
                         );
                     });
                 }
@@ -4935,7 +4938,7 @@
                     }
                 }
             }
-            // 8. Organ tissue membranes (NEVER intercept clicks in Inside Only mode, even when Shell Outline is visible!)
+            // 8. Module membranes (NEVER intercept clicks in Inside Only mode, even when Shell Outline is visible!)
             if (!activeInside && organGroup.children.length) {
                 const visibleOrgans = organGroup.children.filter(function (c) { return c.visible; });
                 if (visibleOrgans.length) {
@@ -5382,6 +5385,7 @@
             const vital = updateVitalFlowPackets(dtSec, nowMs);
             updateOrganShaders(elapsedSec, dtSec, vital);
             updateLOD(false);
+            faceRingsToCamera();
             renderer.render(scene, camera);
             updateProjectedLabels();
         }

@@ -2252,4 +2252,30 @@ check(ipcRequest.boundary.requestKind && ipcRequest.boundary.format === 'order' 
         'Repeated sends with an ambiguous counterpart stay separate, each opening its own event');
 }
 
+// ---------------------------------------------------------------------------
+// Readable Shell view (code-organism-readable-shell-view REQ-001): one shape per system, what an organ is made of
+// ---------------------------------------------------------------------------
+{
+    const systems = Object.keys(O.SYSTEM_PALETTE);
+    const shapes = systems.map(s => O.systemPalette(s, true).shape);
+    check(systems.length === 9 && shapes.every(Boolean) && new Set(shapes).size === 9,
+        'Each of the nine systems has a shape and no two systems share one: ' + shapes.join());
+    check(new Set(systems.map(s => O.systemPalette(s, true).icon)).size === 9, 'Each system has an icon of its own');
+    const anatomy = { organs: {
+        a: { system: 'digestive' }, b: { system: 'sensory' }, c: { system: 'sensory' }, d: { system: 'digestive' },
+        e: { system: 'immune' }, f: { system: 'not-a-system' }, g: {} } };
+    const mix = O.organComposition({ moduleIds: ['a', 'b', 'c', 'd', 'e'] }, anatomy);
+    check(mix.total === 5 && mix.dominant === 'sensory' &&
+        mix.systems.map(p => p.system + ':' + p.count).join() === 'sensory:2,digestive:2,immune:1',
+        'An organ is led by its largest system, a tie by the order of the palette, and lists every system present');
+    check(O.organComposition({ moduleIds: ['e', 'a', 'd'] }, anatomy).dominant === 'digestive' &&
+        O.organComposition({ moduleIds: ['d', 'a', 'e'] }, anatomy).dominant === 'digestive',
+        'The order of the modules does not change what leads an organ');
+    const unknown = O.organComposition({ moduleIds: ['f', 'g', 'missing'] }, anatomy);
+    check(unknown.dominant === 'nervous' && unknown.systems.length === 1 && unknown.systems[0].count === 3,
+        'A module with no known system counts as Core Logic, as it is drawn');
+    const empty = O.organComposition({ moduleIds: [] }, anatomy);
+    check(empty.total === 0 && empty.systems.length === 0 && empty.dominant === 'nervous', 'An organ with no modules has no arcs');
+}
+
 console.log(checks + ' code-organism web checks passed (100k LOC LOD: ' + lodMs.toFixed(2) + ' ms)');
