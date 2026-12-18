@@ -20,10 +20,17 @@ finished "Build and release" step.
   architecture lint passed; SwiftLint 49 = baseline; Debug build succeeded.
 - `RemoteRelaySettingsHostTests/testRelayCredentials` and `SavedRemoteConnectionsHostTests/testSavedConnections` fail when
   run outside their isolated suite ("isolation failed"): their own guard, not this change.
-- Cockpit end-to-end harness on the 7.58.2 Debug build, invisible copy of the app: S5 (a whole run: plan, approval, two
-  steps on real PTY terminals, the tool gate, final verification) PASS. S12: its ticket checks pass, the run does not
-  finish, because the scenario reports no criterion evidence and final verification has required it since 2026-12-07
-  (commit 4207cb96d); `scenarios.py` was last changed 2026-11-14. S7 to S12 share that `done()` helper. Not fixed here.
+- Cockpit end-to-end harness on the 7.58.2 Debug build, invisible copy of the app (whole runs: plan, approval, steps on
+  real PTY terminals closed after each step, the tool gate, the supervisor, final verification): S5, S7, S8, S9, S10, S11,
+  S12, S13, S15, S18 PASS. The supervisor scenarios first did not finish: they reported no criterion evidence, which final
+  verification has required since 2026-12-07 (4207cb96d); fixed in the harness by PR #536 (`plan()` adds the evidence
+  report to the last step). S16 FAIL, not changed: it waits for the banner text "A step failed", which the app no longer
+  shows since 7.8.0; its lamp check holds. S14 and S17 not run.
+- CI of PR #535: 15 of 15 checks passed.
+- Release: Apple accepted the 7.58.2 installer, but the local `notarytool submit --wait` did not return; after I ended it
+  the script went on (staple, Gatekeeper check). I then ended its upload after six minutes, too early, and finished with
+  `gh release upload` and `gh release edit --draft=false --latest`. The published installer has the same SHA-256 as the
+  local one (2e3b40cf...), `spctl` accepts it as Notarized Developer ID, the staple validates.
 
 Not done:
 - The crash itself was not reproduced (100 runs of the standalone program gave the libdispatch report, never the SIGSEGV):
