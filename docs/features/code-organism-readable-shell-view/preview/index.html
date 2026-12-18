@@ -1,0 +1,550 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Code Organism - Shell view preview (3D)</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #0a1418; color: #dcebf0; font: 13px -apple-system, "SF Pro Text", sans-serif; overflow: hidden; }
+  .stage { position: relative; width: 100vw; height: 100vh;
+    background: radial-gradient(ellipse at 55% 45%, #10242b 0%, #0a1418 70%); }
+  canvas { position: absolute; inset: 0; display: block; }
+  .labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+  .labels > * { position: absolute; left: 0; top: 0; white-space: nowrap; will-change: transform; transition: opacity .15s; }
+  .organ-label { text-align: center; line-height: 1.2; text-shadow: 0 1px 3px #000, 0 0 8px #0a1418; }
+  .organ-label b { display: block; font-size: 13px; color: #f2fafc; }
+  .organ-label span { font-size: 11px; color: #a9c0c8; }
+  .organ-label.short span { display: none; }
+  .peer { pointer-events: auto; cursor: pointer; padding: 5px 12px; border-radius: 7px; text-align: center;
+    background: rgba(15, 29, 35, .9); border: 1.2px dashed #6f8a93; }
+  .peer b { display: block; font-weight: 500; font-size: 12px; }
+  .peer span { font-size: 10.5px; color: #8aa2aa; }
+  .peer.on { border-color: #dcebf0; }
+  .link-label { padding: 3px 10px; border-radius: 11px; font-size: 11px; color: #eaf6f9; background: #0b171c;
+    border: 1px solid; opacity: 0; }
+  .link-label.on, .labels.all .link-label { opacity: 1; }
+  .dim { opacity: .22; }
+  .panel { position: absolute; left: 12px; top: 12px; width: 286px; padding: 14px 16px; border-radius: 12px;
+    background: rgba(13, 24, 29, .92); border: 1px solid #23363d; }
+  .panel h1 { font-size: 15px; margin: 0 0 4px; }
+  .panel p { margin: 0 0 10px; color: #9db4bc; line-height: 1.4; }
+  .panel h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: #7f979f; margin: 14px 0 6px; }
+  .legend { display: grid; grid-template-columns: 1fr; gap: 5px; }
+  .legend button { display: flex; align-items: center; gap: 6px; white-space: nowrap; font: inherit; color: inherit;
+    background: none; border: 1px solid transparent; border-radius: 6px; padding: 2px 5px; margin: -2px -5px; cursor: pointer; }
+  .legend button:hover { border-color: #33505a; }
+  .legend button.on { border-color: #dcebf0; background: #16292f; }
+  .legend button em { font-style: normal; color: #7f979f; margin-left: auto; padding-left: 4px; }
+  .legend img { width: 24px; height: 24px; flex: none; margin: -3px 0; }
+  .how { display: grid; gap: 7px; color: #b9ccd2; }
+  .how b { color: #e8f4f7; font-weight: 600; }
+  label.toggle { display: flex; gap: 6px; align-items: center; margin-top: 10px; color: #b9ccd2; }
+  .hint { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); padding: 6px 12px; border-radius: 999px;
+    background: rgba(13, 24, 29, .92); border: 1px solid #23363d; color: #9db4bc; }
+  .note { position: absolute; right: 14px; bottom: 12px; color: #6f878f; font-size: 11px; }
+</style>
+</head>
+<body>
+<div class="stage" id="stage">
+  <div class="labels" id="labels"></div>
+
+  <div class="panel">
+    <h1>Web Application</h1>
+    <p>66 modules in 9 systems. This preview shows the proposed Shell view; counts and system shares are illustrative.</p>
+    <h2>Systems - click one to see where it lives</h2>
+    <div class="legend" id="legend"></div>
+    <h2>How to read</h2>
+    <div class="how">
+      <span><b>Body</b> - an organ: one folder of the project. Bigger = more modules.</span>
+      <span><b>Shape and colour</b> - the system most of its modules belong to. Every system has a shape of its own.</span>
+      <span><b>Ring</b> - the share of every system inside the organ.</span>
+      <span><b>System</b> - pick one in the list: organs turn to glass and show its modules as cells of that system's shape.</span>
+      <span><b>Dashed box</b> - someone outside the code: users, services, storage.</span>
+      <span><b>Line</b> - calls between an organ and the outside. It ends at its box, never at the window edge.</span>
+    </div>
+    <label class="toggle"><input type="checkbox" id="all"> Show every connection label</label>
+    <label class="toggle"><input type="checkbox" id="orbit" checked> Orbit</label>
+  </div>
+
+  <div class="hint">Drag to rotate, wheel to zoom. Point at an organ or a dashed box to see its connections.</div>
+  <div class="note">Preview only - not the app</div>
+</div>
+
+<script src="three.bundle.js"></script>
+<script>
+const THREE = window.MVThree;
+const SYSTEMS = {
+  interface: ['Interface', '#3b82f6'], core: ['Core Logic', '#a855f7'], transport: ['Transport', '#f43f8e'],
+  data: ['Data', '#facc15'], foundation: ['Foundation', '#94a3b8'], runtime: ['Runtime', '#ff6b2b'],
+  security: ['Security', '#22c55e'], contracts: ['Types & Contracts', '#CONTRACT'], adapters: ['Adapters & External I/O', '#00e5ff']
+};
+const KINDS = { ui: '#7dd3fc', cli: '#cbd5e1', ipc: '#4ade80', http: '#fb7185', store: '#fde047' };
+
+// Illustrative data shaped like the screenshot: five organs, eight outside peers.
+const organs = [
+  { id: 'pages', name: 'pages', n: 16, at: [-4, 9, 3], mix: { interface: 11, data: 3, core: 2 } },
+  { id: 'renderer', name: 'renderer', n: 5, at: [17, 3, 2], mix: { interface: 3, core: 1, contracts: 1 } },
+  { id: 'root', name: 'app root', n: 1, at: [1, -1, 8], mix: { runtime: 1 } },
+  { id: 'db', name: 'db', n: 6, at: [-14, -3, 5], mix: { data: 4, security: 1, foundation: 1 } },
+  { id: 'shared', name: 'shared', n: 4, at: [3, -11, -6], mix: { foundation: 2, contracts: 1, core: 1 } },
+  { id: 'engine', name: 'engine', n: 5, at: [9, 10, -5], mix: { core: 3, transport: 2 } },
+  { id: 'auth', name: 'auth', n: 3, at: [-15, 7, -3], mix: { security: 2, core: 1 } },
+  { id: 'cloud', name: 'cloud', n: 3, at: [19, -8, -6], mix: { adapters: 2, transport: 1 } },
+  { id: 'scripts', name: 'scripts', n: 2, at: [-8, -11, -2], mix: { runtime: 2 } },
+  { id: 'net', name: 'net', n: 3, at: [10, -4, 7], mix: { transport: 2, adapters: 1 } },
+  { id: 'types', name: 'types', n: 4, at: [-3, -2, -9], mix: { contracts: 3, foundation: 1 } }
+];
+const peers = [
+  { id: 'browser', name: 'Browser Users', sub: 'DOM events, HTML / CSS', at: [-39, 13, 4] },
+  { id: 'desktop', name: 'User & Desktop UI', sub: 'SwiftUI events, WKWebView JSON', at: [39, 13, -4] },
+  { id: 'mcp', name: 'MCP Clients / Agents', sub: 'JSON-RPC over socket', at: [-40, 0, 9] },
+  { id: 'cli', name: 'CLI / Stdin', sub: 'args, stdin, stdout', at: [-38, -13, -5] },
+  { id: 'os', name: 'OS Subprocess & Terminal', sub: 'POSIX subprocess, PTY stream', at: [40, -1, 8] },
+  { id: 'http', name: 'External HTTP / Cloud APIs', sub: 'JSON over HTTPS', at: [39, -13, 0] },
+  { id: 'sqlite', name: 'SQLite / Database', sub: 'SQL rows & transactions', at: [-12, -28, 5] },
+  { id: 'fs', name: 'Local Filesystem & Git', sub: 'UTF-8 files, FSEvents', at: [12, -28, -3] }
+];
+// dir: in = the peer calls the organ, out = the organ calls the peer, both = one merged line.
+const links = [
+  { o: 'pages', p: 'browser', kind: 'ui', dir: 'both', text: '14 UI events' },
+  { o: 'renderer', p: 'desktop', kind: 'ui', dir: 'both', text: '12 UI events' },
+  { o: 'scripts', p: 'cli', kind: 'cli', dir: 'in', text: '4 command lines' },
+  { o: 'root', p: 'mcp', kind: 'ipc', dir: 'both', text: '2 IPC calls' },
+  { o: 'cloud', p: 'http', kind: 'http', dir: 'out', text: '9 HTTP requests' },
+  { o: 'root', p: 'os', kind: 'ipc', dir: 'out', text: '6 IPC, 2 stderr streams' },
+  { o: 'db', p: 'sqlite', kind: 'store', dir: 'both', text: '7 SQL queries' },
+  { o: 'net', p: 'os', kind: 'ipc', dir: 'out', text: '2 sockets' },
+  { o: 'scripts', p: 'fs', kind: 'store', dir: 'both', text: '3 file reads / writes' }
+];
+
+const stage = document.getElementById('stage');
+const labels = document.getElementById('labels');
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+stage.prepend(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(45, 1, 0.2, 2600);
+camera.position.set(12, 10, 108);
+const controls = new THREE.OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.autoRotate = true;
+controls.autoRotateSpeed = 0.7;
+controls.target.set(0, -3, 0);
+
+scene.add(new THREE.AmbientLight(0xffffff, 0.75));
+const key = new THREE.DirectionalLight(0xffffff, 2.2);
+key.position.set(-20, 30, 40);
+scene.add(key);
+const rim = new THREE.DirectionalLight(0x7fe8e0, 0.9);
+rim.position.set(30, -10, -30);
+scene.add(rim);
+
+// Body shell: a translucent membrane the organs sit in.
+const shell = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 32), new THREE.MeshPhongMaterial({
+  color: 0x3fb7b0, transparent: true, opacity: 0.10, shininess: 90, depthWrite: false, side: THREE.DoubleSide }));
+shell.scale.set(28, 20, 16);
+shell.position.set(1, -1, 0);
+scene.add(shell);
+
+// One silhouette per system. Every geometry fits a sphere of radius 1.
+const SYMBOLS = {
+  interface: () => new THREE.BoxGeometry(1.7, 1.15, 0.22),            // screen
+  core: () => new THREE.IcosahedronGeometry(1, 0),                    // crystal
+  transport: () => new THREE.TorusGeometry(0.72, 0.26, 16, 48),       // pipe loop
+  data: () => new THREE.CylinderGeometry(0.75, 0.75, 1.2, 40),        // database drum
+  foundation: () => new THREE.BoxGeometry(1.15, 1.15, 1.15),          // building block
+  runtime: () => new THREE.CylinderGeometry(0.85, 0.85, 0.55, 6),     // nut
+  security: () => new THREE.ConeGeometry(0.9, 1.5, 4),                // pyramid
+  contracts: () => new THREE.OctahedronGeometry(1),                   // diamond
+  adapters: () => new THREE.CapsuleGeometry(0.45, 1.0, 8, 24)         // plug
+};
+const shapeCache = {};
+function shape(system) {
+  if (shapeCache[system]) return shapeCache[system];
+  const g = SYMBOLS[system]().toNonIndexed();
+  g.center();
+  g.computeBoundingSphere();
+  g.scale(1 / g.boundingSphere.radius, 1 / g.boundingSphere.radius, 1 / g.boundingSphere.radius);
+  g.computeVertexNormals();
+  return (shapeCache[system] = g);
+}
+const byId = {};
+const pickable = [];
+const v3 = a => new THREE.Vector3(a[0], a[1], a[2]);
+function div(cls, parts) {
+  const d = document.createElement('div');
+  d.className = cls;
+  for (const [tag, text] of parts) { const e = document.createElement(tag); e.textContent = text; d.append(e); }
+  labels.append(d);
+  return d;
+}
+
+for (const o of organs) {
+  byId[o.id] = o;
+  o.pos = v3(o.at);
+  o.r = 1.3 + Math.sqrt(o.n) * 0.85;
+  const order = Object.keys(o.mix).sort((a, b) => o.mix[b] - o.mix[a]);
+  const colour = new THREE.Color(SYSTEMS[order[0]][1]);
+  o.mesh = new THREE.Mesh(shape(order[0]), new THREE.MeshStandardMaterial({
+    color: colour, roughness: 0.32, metalness: 0.05, emissive: colour, emissiveIntensity: 0.18, transparent: true }));
+  o.mesh.position.copy(o.pos);
+  o.mesh.scale.setScalar(o.r);
+  o.mesh.rotation.set(0.25, -0.35, 0.1);
+  o.mesh.userData.id = o.id;
+  scene.add(o.mesh);
+  pickable.push(o.mesh);
+  // Composition ring: one arc per system, always turned to the camera.
+  o.ring = new THREE.Group();
+  o.ring.position.copy(o.pos);
+  let start = Math.PI / 2;
+  const gap = order.length > 1 ? 0.07 : 0;
+  for (const k of order) {
+    const arc = Math.PI * 2 * o.mix[k] / o.n;
+    const seg = new THREE.Mesh(new THREE.TorusGeometry(o.r + 0.75, 0.2, 10, 64, Math.max(0.02, arc - gap)),
+      new THREE.MeshBasicMaterial({ color: SYSTEMS[k][1], transparent: true }));
+    seg.rotation.z = start - arc + gap / 2;
+    start -= arc;
+    o.ring.add(seg);
+  }
+  scene.add(o.ring);
+  // One cell per module, coloured by its system; shown through the organ when a system is picked.
+  o.cells = new THREE.Group();
+  o.cells.position.copy(o.pos);
+  o.cells.visible = false;
+  const systemOfCell = order.flatMap(k => Array(o.mix[k]).fill(k));
+  const cellR = o.n === 1 ? o.r * 0.42 : Math.min(o.r * 0.3, o.r * 0.62 / Math.cbrt(o.n));
+  systemOfCell.forEach((k, i) => {
+    const cell = new THREE.Mesh(shape(k), new THREE.MeshStandardMaterial({
+      color: SYSTEMS[k][1], emissive: SYSTEMS[k][1], emissiveIntensity: 0.35, roughness: 0.4, transparent: true }));
+    if (o.n > 1) {
+      // Even spread inside the organ (golden-angle spiral through the volume).
+      const t = (i + 0.5) / o.n, phi = Math.acos(1 - 2 * t), theta = i * 2.399963;
+      const d = o.r * 0.6 * Math.cbrt(0.35 + 0.65 * ((i * 0.618) % 1));
+      cell.position.set(d * Math.sin(phi) * Math.cos(theta), d * Math.cos(phi), d * Math.sin(phi) * Math.sin(theta));
+    }
+    cell.scale.setScalar(cellR * 1.25);
+    cell.rotation.set(i * 0.7, i * 1.3, 0);
+    cell.userData.system = k;
+    o.cells.add(cell);
+  });
+  o.ring.children.forEach((seg, i) => { seg.userData.system = order[i]; });
+  scene.add(o.cells);
+  o.main = order[0];
+  o.label = div('organ-label', [['b', o.name], ['span', '']]);
+}
+
+for (const p of peers) {
+  byId[p.id] = p;
+  p.pos = v3(p.at);
+  p.mesh = new THREE.Mesh(new THREE.SphereGeometry(0.8, 20, 14), new THREE.MeshStandardMaterial({
+    color: 0xb8ccd3, roughness: 0.4, emissive: 0x6f8a93, emissiveIntensity: 0.5, transparent: true }));
+  p.mesh.position.copy(p.pos);
+  p.mesh.userData.id = p.id;
+  scene.add(p.mesh);
+  pickable.push(p.mesh);
+  p.label = div('peer', [['b', p.name], ['span', p.sub]]);
+  p.label.addEventListener('mouseenter', () => { hovered = p.id; apply(); });
+  p.label.addEventListener('mouseleave', () => { hovered = null; apply(); });
+  p.label.addEventListener('click', () => { pinned = pinned === p.id ? null : p.id; apply(); });
+}
+
+for (const l of links) {
+  const o = byId[l.o], p = byId[l.p];
+  const dir = p.pos.clone().sub(o.pos).normalize();
+  const a = o.pos.clone().addScaledVector(dir, o.r + 1.2);
+  const b = p.pos.clone().addScaledVector(dir, -1.4);
+  // Bow the line away from the body centre so it leaves the membrane instead of crossing other organs.
+  const mid = a.clone().lerp(b, 0.5);
+  mid.addScaledVector(mid.clone().sub(shell.position).normalize(), 3.2);
+  l.curve = new THREE.QuadraticBezierCurve3(a, mid, b);
+  l.group = new THREE.Group();
+  l.material = new THREE.MeshBasicMaterial({ color: KINDS[l.kind], transparent: true, opacity: 0.3 });
+  l.group.add(new THREE.Mesh(new THREE.TubeGeometry(l.curve, 40, 0.13, 8), l.material));
+  function head(t, back) {
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(0.5, 1.5, 12), l.material);
+    cone.position.copy(l.curve.getPoint(t));
+    const tan = l.curve.getTangent(t);
+    cone.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), back ? tan.negate() : tan);
+    l.group.add(cone);
+  }
+  if (l.dir !== 'in') head(1, false);
+  if (l.dir !== 'out') head(0, true);
+  // A packet that travels the line while it is highlighted: it shows the direction at any camera angle.
+  l.packet = new THREE.Mesh(new THREE.SphereGeometry(0.38, 12, 10), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+  l.packet.visible = false;
+  l.group.add(l.packet);
+  scene.add(l.group);
+  l.label = div('link-label', [['span', l.text]]);
+  l.label.style.borderColor = KINDS[l.kind];
+}
+
+const legend = document.getElementById('legend');
+for (const k in SYSTEMS) {
+  const count = organs.reduce((sum, o) => sum + (o.mix[k] || 0), 0);
+  const s = document.createElement('button');
+  s.type = 'button';
+  s.dataset.system = k;
+  const d = document.createElement('img');
+  d.alt = '';
+  const c = document.createElement('em');
+  c.textContent = count;
+  s.append(d, SYSTEMS[k][0], c);
+  s.addEventListener('click', () => { system = system === k ? null : k; hovered = null; apply(); });
+  legend.append(s);
+}
+// Legend icons are small renders of the real shapes, so the list and the scene always agree.
+const iconRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+iconRenderer.setSize(72, 72);
+iconRenderer.outputColorSpace = THREE.SRGBColorSpace;
+function drawIcons() {
+  const s = new THREE.Scene(), cam = new THREE.PerspectiveCamera(30, 1, 0.1, 50);
+  cam.position.set(0, 0, 4.6);
+  s.add(new THREE.AmbientLight(0xffffff, 0.9));
+  const light = new THREE.DirectionalLight(0xffffff, 2.4);
+  light.position.set(-2, 3, 4);
+  s.add(light);
+  const mesh = new THREE.Mesh(shape('core'), new THREE.MeshStandardMaterial({ roughness: 0.35 }));
+  mesh.rotation.set(0.25, -0.35, 0.1);
+  s.add(mesh);
+  legend.querySelectorAll('button').forEach(b => {
+    mesh.geometry = shape(b.dataset.system);
+    mesh.material.color.set(SYSTEMS[b.dataset.system][1]);
+    iconRenderer.render(s, cam);
+    b.querySelector('img').src = iconRenderer.domElement.toDataURL();
+  });
+}
+let hovered = null, pinned = null, system = null;
+function apply() {
+  const id = system ? null : hovered || pinned;
+  const touched = new Set([id]);
+  for (const l of links) {
+    const hit = !!id && (l.o === id || l.p === id);
+    l.on = hit;
+    l.material.opacity = hit ? 1 : id ? 0.08 : 0.3;
+    l.packet.visible = hit;
+    l.label.classList.toggle('on', hit);
+    if (hit) { touched.add(l.o); touched.add(l.p); }
+  }
+  for (const l of links) if (system) l.material.opacity = 0.08;
+  for (const n of organs.concat(peers)) {
+    const inSystem = system && n.mix && n.mix[system];
+    const dim = system ? !inSystem : !!id && !touched.has(n.id);
+    // With a system picked, an organ that holds it turns to glass so its cells show through.
+    n.mesh.material.opacity = inSystem ? 0.16 : dim ? (system ? 0.1 : 0.22) : 1;
+    n.mesh.material.depthWrite = !inSystem;
+    if (n.ring) {
+      n.ring.children.forEach(s => { s.material.opacity = system ? (s.userData.system === system ? 1 : 0.12) : dim ? 0.22 : 1; });
+      n.cells.visible = !!inSystem;
+      n.cells.children.forEach(c => { c.material.opacity = c.userData.system === system ? 1 : 0.13; });
+      n.label.lastChild.textContent = inSystem
+        ? SYSTEMS[system][0] + ' · ' + n.mix[system] + ' of ' + n.n + (n.n === 1 ? ' module' : ' modules')
+        : SYSTEMS[n.main][0] + ' · ' + n.n + (n.n === 1 ? ' module' : ' modules');
+    }
+    n.label.classList.toggle('dim', dim);
+    n.label.classList.toggle('on', n.id === id);
+  }
+  controls.autoRotate = document.getElementById('orbit').checked && !id;
+  legend.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.system === system));
+}
+
+const ray = new THREE.Raycaster();
+const mouse = new THREE.Vector2();
+let downAt = null;
+function pick(ev) {
+  const rect = renderer.domElement.getBoundingClientRect();
+  mouse.set((ev.clientX - rect.left) / rect.width * 2 - 1, -(ev.clientY - rect.top) / rect.height * 2 + 1);
+  ray.setFromCamera(mouse, camera);
+  const hit = ray.intersectObjects(pickable, false)[0];
+  return hit ? hit.object.userData.id : null;
+}
+renderer.domElement.addEventListener('pointermove', ev => {
+  if (ev.buttons || system) return;
+  const id = pick(ev);
+  if (id !== hovered) { hovered = id; apply(); }
+  renderer.domElement.style.cursor = id ? 'pointer' : 'grab';
+});
+renderer.domElement.addEventListener('pointerdown', ev => { downAt = [ev.clientX, ev.clientY]; });
+renderer.domElement.addEventListener('pointerup', ev => {
+  if (!downAt || Math.hypot(ev.clientX - downAt[0], ev.clientY - downAt[1]) > 4) return;
+  if (system) return;
+  const id = pick(ev);
+  pinned = id && pinned !== id ? id : null;
+  apply();
+});
+document.getElementById('all').addEventListener('change', ev => labels.classList.toggle('all', ev.target.checked));
+document.getElementById('orbit').addEventListener('change', apply);
+
+const tmp = new THREE.Vector3();
+let width = 1, height = 1;
+function screen(point) {
+  tmp.copy(point).project(camera);
+  return { x: (tmp.x + 1) / 2 * width, y: (1 - tmp.y) / 2 * height };
+}
+const up = new THREE.Vector3();
+const fixed = [...document.querySelectorAll('.panel, .hint, .note')];
+// Every label goes through one placer: a label takes a spot only when it is inside the view and
+// touches no panel and no label placed before it. Order: outside peers, organs (nearest first), connections.
+let taken = [];
+const GAP = 4;
+function fits(x, y, w, h) {
+  if (x < GAP || y < GAP || x + w > width - GAP || y + h > height - GAP) return false;
+  if (taken.some(t => x < t[2] + GAP && x + w > t[0] - GAP && y < t[3] + GAP && y + h > t[1] - GAP)) return false;
+  return !discs.some(d => touches(d, x - 2, y - 2, x + w + 2, y + h + 2));
+}
+// The bodies in the scene are obstacles too: no label lies on an organ, its ring or an outside node.
+let discs = [];
+function touches(d, left, top, right, bottom) {
+  const dx = d.x - Math.max(left, Math.min(d.x, right)), dy = d.y - Math.max(top, Math.min(d.y, bottom));
+  return dx * dx + dy * dy < d.r * d.r;
+}
+function put(node, x, y, w, h) {
+  taken.push([x, y, x + w, y + h]);
+  node.style.visibility = '';
+  node.style.transform = 'translate(' + x.toFixed(1) + 'px,' + y.toFixed(1) + 'px)';
+}
+function layout() {
+  const stageBox = stage.getBoundingClientRect();
+  taken = fixed.map(el => { const r = el.getBoundingClientRect();
+    return [r.left - stageBox.left, r.top - stageBox.top, r.right - stageBox.left, r.bottom - stageBox.top]; });
+  up.set(0, 1, 0).applyQuaternion(camera.quaternion);
+  const centre = screen(shell.position);
+  const cx = centre.x, cy = centre.y;
+  const depth = n => n.pos.distanceTo(camera.position);
+  discs = [];
+  for (const o of organs) {
+    const c = screen(o.pos), edge = screen(tmp.copy(o.pos).addScaledVector(up, o.r + 0.95).clone());
+    o.disc = { x: c.x, y: c.y, r: Math.hypot(edge.x - c.x, edge.y - c.y) };
+    discs.push(o.disc);
+  }
+  for (const p of peers) {
+    const c = screen(p.pos), edge = screen(tmp.copy(p.pos).addScaledVector(up, 0.9).clone());
+    discs.push({ x: c.x, y: c.y, r: Math.hypot(edge.x - c.x, edge.y - c.y) });
+  }
+
+  for (const p of peers.slice().sort((a, b) => depth(a) - depth(b))) {
+    const s = screen(p.pos), w = p.label.offsetWidth, h = p.label.offsetHeight;
+    // Preferred: on the outer side of the node. Then the other three sides, then the nearest free spot around it.
+    const sx = s.x >= cx ? 1 : -1, sy = s.y >= cy ? 1 : -1;
+    const spots = [[sx, 0], [0, sy], [0, -sy], [-sx, 0]].map(([dx, dy]) =>
+      [s.x + dx * (w / 2 + 12) - w / 2, s.y + dy * (h / 2 + 12) - h / 2]);
+    for (let ring = 1; ring <= 14; ring++) {
+      for (let k = 0; k < 16; k++) {
+        const a = k / 16 * Math.PI * 2;
+        spots.push([s.x + Math.cos(a) * (w / 2 + 12 + ring * 16) - w / 2, s.y + Math.sin(a) * (h / 2 + 12 + ring * 16) - h / 2]);
+      }
+    }
+    const spot = spots.find(q => fits(q[0], q[1], w, h));
+    if (spot) put(p.label, spot[0], spot[1], w, h);
+    else p.label.style.visibility = 'hidden';
+  }
+
+  for (const o of organs.slice().sort((a, b) => depth(a) - depth(b))) {
+    o.ring.quaternion.copy(camera.quaternion);
+    // The full label on one of the four sides of the organ, else the name alone, else nothing.
+    const d = o.disc;
+    let placed = false;
+    for (const short of [false, true]) {
+      o.label.classList.toggle('short', short);
+      const w = o.label.offsetWidth, h = o.label.offsetHeight;
+      const spots = [[d.x - w / 2, d.y + d.r + 5], [d.x - w / 2, d.y - d.r - 5 - h],
+        [d.x + d.r + 7, d.y - h / 2], [d.x - d.r - 7 - w, d.y - h / 2]];
+      const spot = spots.find(q => fits(q[0], q[1], w, h));
+      if (spot) { put(o.label, spot[0], spot[1], w, h); placed = true; break; }
+    }
+    if (!placed) o.label.style.visibility = 'hidden';
+  }
+
+  const every = labels.classList.contains('all');
+  for (const l of links) {
+    l.label.style.visibility = 'hidden';
+    if (!l.on && !every) continue;
+    const w = l.label.offsetWidth, h = l.label.offsetHeight;
+    // Slide the label along its line until it finds a free spot.
+    for (const t of [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8]) {
+      const s = screen(l.curve.getPoint(t));
+      if (fits(s.x - w / 2, s.y - h / 2, w, h)) { put(l.label, s.x - w / 2, s.y - h / 2, w, h); break; }
+    }
+  }
+}
+function resize() {
+  if (stage.clientWidth === width && stage.clientHeight === height) return;
+  width = stage.clientWidth; height = stage.clientHeight;
+  renderer.setSize(width, height);
+  camera.aspect = width / height;
+  // Centre the scene in the area to the right of the panel.
+  camera.setViewOffset(width, height, -150, 0, width, height);
+  camera.updateProjectionMatrix();
+}
+function frame(time) {
+  resize();
+  controls.update();
+  layout();
+  for (const l of links) {
+    if (!l.on) continue;
+    const t = (time / 1600) % 1;
+    l.packet.position.copy(l.curve.getPoint(l.dir === 'in' ? 1 - t : t));
+  }
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
+}
+
+// ?check turns the camera through many angles in every state of the view and counts labels that touch
+// each other, touch a panel or leave the view. The result is written into the page title.
+function check() {
+  resize();
+  const states = [['default', () => {}], ['all labels', () => labels.classList.add('all')]];
+  for (const k in SYSTEMS) states.push(['system ' + k, () => { system = k; }]);
+  for (const n of organs.concat(peers)) states.push(['focus ' + n.id, () => { pinned = n.id; }]);
+  let layouts = 0, shown = 0, hiddenOrgans = 0;
+  const bad = [];
+  for (const [name, enter] of states) {
+    system = null; pinned = null; hovered = null; labels.classList.remove('all');
+    enter();
+    apply();
+    for (const polar of [50, 70, 90, 110, 130]) {
+      for (let az = 0; az < 360; az += 10) {
+        for (const dist of [70, 108, 160]) {
+          const a = az * Math.PI / 180, b = polar * Math.PI / 180;
+          camera.position.set(Math.sin(b) * Math.sin(a), Math.cos(b), Math.sin(b) * Math.cos(a)).multiplyScalar(dist).add(controls.target);
+          camera.lookAt(controls.target);
+          camera.updateMatrixWorld();
+          layout();
+          layouts++;
+          const sb = stage.getBoundingClientRect();
+          const boxes = [...labels.children].filter(el => el.style.visibility !== 'hidden' &&
+            (!el.classList.contains('link-label') || el.classList.contains('on') || labels.classList.contains('all')))
+            .map(el => ({ el, r: el.getBoundingClientRect() }));
+          hiddenOrgans += organs.filter(o => o.label.style.visibility === 'hidden').length;
+          shown += boxes.length;
+          const hit = (p, q) => p.left < q.right && p.right > q.left && p.top < q.bottom && p.bottom > q.top;
+          boxes.forEach((x, i) => {
+            if (x.r.left < sb.left || x.r.top < sb.top || x.r.right > sb.right || x.r.bottom > sb.bottom) bad.push(name + ': outside view');
+            fixed.forEach(f => { if (hit(x.r, f.getBoundingClientRect())) bad.push(name + ': on ' + f.className); });
+            for (let j = i + 1; j < boxes.length; j++) if (hit(x.r, boxes[j].r)) bad.push(name + ': label on label');
+            if (discs.some(d => touches(d, x.r.left - sb.left, x.r.top - sb.top, x.r.right - sb.left, x.r.bottom - sb.top))) bad.push(name + ': label on a body');
+          });
+        }
+      }
+    }
+  }
+  document.title = 'CHECK layouts=' + layouts + ' labelsShown=' + shown + ' overlaps=' + bad.length +
+    ' organLabelsHidden=' + hiddenOrgans + ' of ' + layouts * organs.length + (bad.length ? ' first=' + bad[0] : '');
+}
+
+// ?focus=<id> pins a node and ?still stops the orbit: used to capture the states of the preview.
+const query = new URLSearchParams(location.search);
+if (query.has('still')) document.getElementById('orbit').checked = false;
+pinned = query.get('focus');
+system = query.get('system');
+if (query.has('all')) { document.getElementById('all').checked = true; labels.classList.add('all'); }
+drawIcons();
+apply();
+if (query.has('check')) check();
+else requestAnimationFrame(frame);
+</script>
+</body>
+</html>

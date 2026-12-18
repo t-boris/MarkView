@@ -1,3 +1,50 @@
+# Code Organism · readable Shell view (2026-12-18, plan awaiting approval)
+
+Specification: `docs/features/code-organism-readable-shell-view` (REQ-001..005, HTML preview `preview/index.html`, approved by
+Boris in the conversation: symbol shapes, routes end at the outside peer, route labels on pointing or selection, no label on a
+label, a body or a panel). Nothing in the app is changed until this plan is approved. One branch, one pull request, one release
+(minor); one commit per step; the old code of each step is deleted in that step.
+
+- [ ] S1 Shapes (REQ-001). `markview-organism-model.js`: one `shape` per entry of `SYSTEM_PALETTE` (nine, none shared) in place
+      of `membraneStyle`. `markview-organism-scene.js`: `createOrganMorphologyGeometry` and its six tissue styles are replaced
+      by the nine symbol geometries, used for modules and for organ shells (`buildRegionHulls`).
+      Count: `membraneStyle` and `cellMembraneStyle` readers in the page = 0.
+- [ ] S2 Organ shell by dominant system (REQ-001). A pure function in the model, `organComposition(region, anatomy)`: modules per
+      system and the dominant one (ties by palette order), tested in `code-organism-web-tests`. `syncRegionHullVisibility`
+      colours the shell from it instead of the fixed teal; the selected organ keeps its highlight as a rim, not as a recolour.
+      A composition ring per organ in `regionGroup`, turned to the camera each frame and left out of `pickAtPointer`.
+      The canvas fallback draws the same colour and ring.
+- [ ] S3 Organ label and names (REQ-002). The chip is two lines: name, then system and module count; origin moves to the
+      tooltip. `OrganismOrganGrouping` names: a bare container leaf (src, lib, source, sources, pkg, internal) takes its parent,
+      the top organ reads "app root"; display names stay unique; ids are untouched. Tests: `OrganismSystemsTests` (the names
+      at 696, 777, 859 and new cases), `swift test`.
+- [ ] S4 Routes end at the outside peer (REQ-003). The boundary rows built in `markview-organism-exchange.js` carry the id of
+      their external exchange; `systemBundles` (`markview-organism-atlas.js`) keeps it on the bundle and merges the inbound and
+      outbound bundle of one organ and peer. `systemLayer.project` receives the exchange positions and ends the line at the
+      marker; a route with no exchange, or with a hidden peer organ, ends at a named stub outside the body.
+      Count: the two window-edge fallbacks (`x: 8`, `width - 8`) = 0. Tests: bundle cases in `code-organism-web-tests`.
+- [ ] S5 Routes follow attention (REQ-003). Muted lines without labels by default; pointing at or selecting an organ or an
+      outside peer lights its routes and shows their labels. Organ hover gets a drawn state (today only the chip has one).
+- [ ] S6 Pick a system (REQ-004). Legend entries are buttons with the shape icon and the module count; a pick makes the shells
+      that hold the system translucent and dims the rest; Escape or a second click clears it. The pick is window state
+      (`@WindowStorage` side: one `Setting` entry only if it has to survive a reload; decided in the step, default: in memory
+      like the other view options).
+- [ ] S7 One label placer (REQ-005). One placer for organ, exchange, bus and route labels with labels, organ discs, outside
+      markers, the stage panels and the view edge as obstacles; panel rectangles are cached and refreshed on resize and when a
+      panel appears. `takenRects` in the label layer and the `used` list in `systemLayer` are deleted. The canvas fallback uses
+      the same placer.
+- [ ] S8 Verification. `code-organism-web-tests`; `swift test`; pure tier; `./tools/tests/run.sh --changed`; the three Organism
+      host tests (chip and marker stay topmost and clickable, the 56 atlas checks); a new host check that turns the camera and
+      counts label overlaps = 0 at 1100x700 and 1500x800 on the Organism fixture; an invisible app-probe run with screenshots of
+      the default view, a selected organ, a picked system and every label shown, compared with the preview. Rebuild
+      `editor.bundle.js` (`tools/web-vendor/build.sh`), architecture lint, SwiftLint ratchet.
+- [ ] S9 Delivery. Bump minor, pull request with `Feature: code-organism-readable-shell-view`, merge, `./release.sh --publish`.
+
+Known risks. The shell is opaque today and hides its members, so S6 changes its material while a system is picked. Fallback
+positions of exchanges depend on array order; the stub of S4 uses the same resolver so line and marker cannot disagree. The
+hosted tests pin "topmost and clickable" for chips and markers, which limits where the placer may move them. In the preview
+about one organ label in four is hidden at close zoom or when organs stand behind each other; the same is expected in the app.
+
 # Code Organism Atlas · four discrepancies and review findings R17/R18 (2026-12-17, 7.57.1)
 
 Specification: `docs/features/code-organism-atlas`. The implementation was merged with PR #521 (7.54.0). The approved Cockpit
