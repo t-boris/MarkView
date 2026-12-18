@@ -2,7 +2,7 @@
 type: feature
 id: code-organism-readable-shell-view
 title: Code Organism readable Shell view
-status: implementing
+status: implemented
 owner: Boris Tsekinovsky
 created: 2026-12-18
 provenance: Created by an AI agent through MarkView from Boris, 2026-12-17/18, conversation with screenshot; approved HTML preview (symbol shapes chosen)

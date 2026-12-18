@@ -28,13 +28,14 @@ panel) and the plan ("Начинай", 2026-12-18). One branch, one pull request
       the stage (panels) and the view edge. Sizes are measured once per class and text; panels are read on every explicit
       re-placement and at most twice a second in the frame loop. `takenRects` and `systemLayer`'s `used` list = 0.
 - [x] S8 Verification: see Review.
-- [ ] S9 Delivery: merge PR #532, `./release.sh --publish`.
+- [x] S9 Delivery: PR #532 merged (158f28c8, all PR checks passed), release v7.58.0 published (signed, notarized, stapled;
+      copy in `build/MarkView-7.58.0.dmg`). Not installed: the app was running.
 
 ## Review
 
 Counts and runs (worktree `MarkView-readable-shell`, 2026-12-18):
 - `swift test --package-path Packages/MarkViewCore`: 273 tests, 0 failures.
-- `./tools/tests/run.sh --tier pure`: 11 suites passed. `code-organism-web-tests`: 299 checks (was 286).
+- `./tools/tests/run.sh --tier pure`: 11 suites passed. `code-organism-web-tests`: 299 checks (was 287).
 - `./tools/tests/run.sh --changed origin/main`: `code-organism-web-tests`.
 - Hosted `testCodeOrganismViewAndThreeBundleInShippingEditor` with the new `checkReadableShell`: labels over labels, panels or
   the view edge = 0 in 60 views at 1500x800 (dark) and 60 at 1100x700 (light). It was red twice first: labels wider in WebKit
