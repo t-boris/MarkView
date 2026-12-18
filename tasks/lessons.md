@@ -703,3 +703,12 @@ subsystem. A descriptor watched by a dispatch source is closed in the source's c
 after `cancel()`. libdispatch reports that error only once per process and only with `LIBDISPATCH_LOG=stderr`, so a
 reproduction that greps standard error without it proves nothing.
 
+## "The terminal was closed" is a symptom: look at what the agent did before it (2026-12-18)
+
+I first reported the 07:50 pause of a Cockpit run as "a tab or window was closed, no defect". The agent's own session logs
+(`~/.claude/projects/<project>/*.jsonl`, `~/.codex/sessions/**`; timestamps and counts are enough, never the contents)
+showed no entry at all for the 2 h 24 min before it: the step had never started, and Cockpit had no rule for that
+(BUG-148). When a run record shows a long gap before a human action, read the agent's log for the gap before calling the
+action the cause. A behaviour that ends an agent by itself is proven in the real app, not only by a unit test: the
+cockpit-e2e harness can hold a scripted agent silent for the real threshold (S19, 23 minutes).
+

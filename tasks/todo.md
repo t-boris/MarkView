@@ -1,3 +1,35 @@
+# BUG-148 · Cockpit interrupts a step that shows no sign of life (2026-12-18, 7.58.3)
+
+The 07:50 interruption of the Product Promotion Desk run, looked at again after the stop hook named it unexplained.
+Step 11 was given to Claude Code at 05:26:02; no Claude session of that project has an entry between 05:26 and 07:50
+(the other projects' sessions of that morning do), so the agent never took the assignment. Cockpit only sends the "gone
+quiet" notice after 20 minutes. The person closed the terminal at 07:50:41; the run verified nothing was left behind and
+retried the step two seconds later. 2 h 24 min of the 9.5 h were this wait.
+
+- [x] S1 `CockpitStepPulse` (calls to MarkView, terminal output) and `CockpitAgentAttempt.watchPulse`: after
+      `CockpitRun.silenceThreshold` without either the attempt cancels itself with a reason; the existing reconciliation of an
+      interrupted step does the rest (one clean retry per run, otherwise a pause for the person).
+- [x] S2 Tests: `testAStepWithoutASignOfLifeIsInterruptedAndAWorkingOneIsNot`; end-to-end scenario S19 in the real app.
+- [x] S3 Harness: S16 follows today's behaviour (run goes on after a failed step).
+- [ ] S4 Delivery: PR, release v7.58.3.
+
+## Review
+
+- Cockpit hosted tests 72 passed (with the packaged-runtime integration tests); package tests 273; architecture lint;
+  SwiftLint 49 = baseline; Debug build.
+- S19 in an invisible copy of the Debug app: started 16:21:37, interrupted 16:41:47 with "The agent showed no sign of life
+  for 20 minutes...", "Verified no side effects from interruption...; automatically retrying step 1" at 16:41:49, the agent
+  given the step again in a new terminal. S16 and S5 pass on the same build.
+
+Not done, and limits of the rule:
+- What kept the agent from starting on 2026-12-18 is unknown (the terminal's screen is gone): the fix ends the wait, it
+  does not remove that cause.
+- An agent that keeps printing but never calls MarkView (for example a client retrying a connection forever) is not
+  caught: both signs must be absent.
+- An agent that asks the person something in its terminal is interrupted after 20 minutes without an answer; before, it
+  waited indefinitely. One automatic retry per run (`CockpitReconciliation.defaultMaxRetries`), then the run pauses.
+- DEC-040 (automatic return to re-verification) stays proposed and unbuilt: it did not occur in that run.
+
 # BUG-147 · a closed terminal closes its PTY after its sources let go (2026-12-18, 7.58.2, PR #535)
 
 Found while looking for the cause of the app restart at 11:59 that interrupted the Product Promotion Desk run (BUG-146):
