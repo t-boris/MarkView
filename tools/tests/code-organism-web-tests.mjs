@@ -2278,4 +2278,35 @@ check(ipcRequest.boundary.requestKind && ipcRequest.boundary.format === 'order' 
     check(empty.total === 0 && empty.systems.length === 0 && empty.dominant === 'nervous', 'An organ with no modules has no arcs');
 }
 
+// Readable Shell view REQ-002/REQ-003: a route to the outside names the drawn node of its peer, and what an organ
+// sends to a peer and receives from it is one line.
+{
+    const quiet = O.systemBundles(portIndex, new Set(['exchange']), null);
+    const quotes = quiet.filter(b => b.peer === 'https://quotes.example');
+    check(quotes.length === 1 && quotes[0].both && quotes[0].entries.length === 2 &&
+        (quotes[0].from || quotes[0].to) === listener.moduleId && quotes[0].exchangeId === null,
+        'A request and its response are one two-way route; with no drawn peer it names none');
+    check(quiet.filter(b => b.peer === 'https://other.example').every(b => !b.both),
+        'A route with one direction is not marked two-way');
+    const withPeers = structuredClone(ingress);
+    const peer = (id, transport, peerKind, extra) => ({ id, transport, peerKind, direction: 'bidirectional',
+        peerName: id, connectedModuleIds: [], evidence: [], ...extra });
+    withPeers.anatomy.externalExchanges = [
+        peer('ext:a-other-http', 'httpRpc', 'externalApi', { connectedModuleIds: [listener.moduleId] }),
+        peer('ext:quotes', 'httpRpc', 'externalApi', { evidence: [{ filePath: mainPath, line: 13, snippet: '' }] }),
+        peer('ext:bridge', 'bridge', 'user', { connectedModuleIds: ['m:nowhere'] }),
+        peer('ext:files', 'storage', 'filesystem', { connectedModuleIds: [listener.moduleId] })
+    ];
+    const named = O.systemIndex(withPeers).exchange.entries;
+    check(named.find(e => e.peer === 'https://quotes.example' && e.boundary.direction === 'outbound').exchangeId === 'ext:quotes',
+        'The peer proven on the line of the operation wins over one that only touches the module');
+    check(named.find(e => e.peer === 'https://other.example').exchangeId === 'ext:quotes' &&
+        named.filter(e => e.mechanism === 'HTTP').every(e => e.exchangeId),
+        'Without proof on its line an operation takes the peer of its transport proven in its file');
+    check(named.filter(e => e.mechanism === 'Bridge').every(e => e.exchangeId === null),
+        'A peer of the same transport that touches another module and another file is not guessed');
+    const merged = O.systemBundles(O.systemIndex(withPeers), new Set(['exchange']), null).filter(b => b.exchangeId === 'ext:quotes');
+    check(merged.length >= 1 && merged.every(b => b.layer === 'exchange'), 'The bundle carries the node its line ends at');
+}
+
 console.log(checks + ' code-organism web checks passed (100k LOC LOD: ' + lodMs.toFixed(2) + ' ms)');

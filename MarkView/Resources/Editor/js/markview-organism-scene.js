@@ -567,16 +567,93 @@
         };
     }
 
+    /**
+     * The one placer of everything written over the stage. A label is placed where it covers no other label, no
+     * drawn body (an organ with its ring, an outside node), no panel of the stage, and stays inside the view; a
+     * label with no such place is left out. Panels are the other children of the stage, read at most twice a second.
+     * @param {HTMLElement} host
+     */
+    function createLabelPlacer(host) {
+        /** @typedef {{ l: number, r: number, t: number, b: number }} Box */
+        /** @type {Box[]} */ let boxes = [];
+        /** @type {Box[]} */ let panels = [];
+        /** @type {Array<{ x: number, y: number, r: number }>} */ let discs = [];
+        let panelsReadAt = -1e9, width = 0, height = 0;
+        const EDGE = 4;
+        /** @param {Box} a @param {Box} b */
+        const cross = (a, b) => a.l < b.r && a.r > b.l && a.t < b.b && a.b > b.t;
+        /** @param {Box} box */
+        const inPanel = box => panels.some(p => cross(box, p));
+        /** @param {Box} box */
+        const inView = box => box.l >= EDGE && box.t >= EDGE && box.r <= width - EDGE && box.b <= height - EDGE;
+        /** @param {Box} box */
+        function onBody(box) {
+            return discs.some(d => {
+                const dx = d.x - Math.max(box.l, Math.min(d.x, box.r)), dy = d.y - Math.max(box.t, Math.min(d.y, box.b));
+                return dx * dx + dy * dy < d.r * d.r;
+            });
+        }
+        return {
+            /** Start a frame: nothing is placed yet. */
+            begin() {
+                boxes = [];
+                discs = [];
+                width = host.clientWidth || 1;
+                height = host.clientHeight || 1;
+                const now = performance.now();
+                if (now - panelsReadAt < 500 || !host.parentElement) return;
+                panelsReadAt = now;
+                const origin = host.getBoundingClientRect();
+                panels = Array.from(host.parentElement.children).filter(el => el !== host).map(el => {
+                    const r = el.getBoundingClientRect();
+                    return { l: r.left - origin.left - 3, t: r.top - origin.top - 3, r: r.right - origin.left + 3, b: r.bottom - origin.top + 3 };
+                }).filter(r => r.r - r.l > 6 && r.b - r.t > 6 && cross(r, { l: 0, t: 0, r: width, b: height }));
+            },
+            /** A drawn body no label may cover. */
+            body(/** @type {number} */ x, /** @type {number} */ y, /** @type {number} */ r) { discs.push({ x, y, r }); },
+            /** Whether a label may stand here. */
+            free(/** @type {Box} */ box) { return inView(box) && !inPanel(box) && !onBody(box) && !boxes.some(o => cross(box, o)); },
+            /** The same for a label that stands on its own body: bodies do not stop it. */
+            freeOfLabels(/** @type {Box} */ box) { return inView(box) && !inPanel(box) && !boxes.some(o => cross(box, o)); },
+            /**
+             * The place of a label that matters most (what is selected or lit): moved into the view, it may stand on
+             * a body, and steps up or down past the labels and panels in its way. With no such place it is left out:
+             * nothing is ever written over another label or a panel.
+             * @param {Box} box
+             * @returns {Box|null}
+             */
+            forced(box) {
+                const dx = Math.max(EDGE - box.l, 0) + Math.min(width - EDGE - box.r, 0);
+                const dy = Math.max(EDGE - box.t, 0) + Math.min(height - EDGE - box.b, 0);
+                const step = box.b - box.t + 3;
+                for (let k = 0; k < 9; k++) {
+                    const shift = dy + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * step;
+                    const moved = { l: box.l + dx, r: box.r + dx, t: box.t + shift, b: box.b + shift };
+                    if (inView(moved) && !inPanel(moved) && !boxes.some(o => cross(moved, o))) return moved;
+                }
+                return null;
+            },
+            take(/** @type {Box} */ box) { boxes.push(box); }
+        };
+    }
+
     // Project on the current camera in both renderers. This layer has no layout or
     // camera setters. Every aggregate keeps the individual operation identities.
+    //
+    // A route is a muted line with no label until it is lit: selected, under the pointer, or at an organ or an
+    // outside node that is selected or under the pointer. A route to the outside ends at the drawn node of its
+    // peer. When that node is not drawn, or the other organ is filtered out, the route is a short stub that points
+    // away from the body and carries the name of what it leads to; a stub with no room for its name is not drawn.
     function systemLayer(host, callbacks) {
         const layer = document.createElement('div');
         layer.className = 'organism-route-map organism-system-map';
         host.append(layer);
         const parts = [];
+        /** @type {any} */ let hovered = null;
         function set(bundles) {
             layer.replaceChildren();
             parts.length = 0;
+            hovered = null;
             const icons = { transport: '→', control: '⇢', foundation: '⊥', contracts: '◇',
                 state: '▣', exchange: '↗', protection: '⬡' };
             for (const bundle of bundles.slice(0, 40)) {
@@ -586,11 +663,11 @@
                 const label = document.createElement('button');
                 label.type = 'button';
                 const kind = ' is-' + row.layer + (emphasis ? ' is-current' : '');
-                line.className = 'organism-route-line' + kind;
+                line.className = 'organism-route-line' + kind + (bundle.both ? ' is-both' : '');
                 label.className = 'organism-route-label' + kind;
                 label.dataset.systemMarker = row.layer;
                 label.dataset.mechanism = row.mechanism;
-                const direction = ['contracts', 'foundation'].includes(row.layer) ? ' — ' : ' → ';
+                const direction = bundle.both ? ' ⇄ ' : ['contracts', 'foundation'].includes(row.layer) ? ' — ' : ' → ';
                 const name = row.access ? (entries.length > 1 ? entries.length + ' × ' : '') +
                     (row.access.role === 'Write' ? 'Write → ' + row.label : row.label + ' → ' + row.access.role) :
                     entries.length > 1 ? entries.length + ' × ' + row.mechanism :
@@ -610,45 +687,101 @@
                 label.setAttribute('aria-label', label.title);
                 label.addEventListener('click', () => callbacks.onSystemMarker(bundle));
                 layer.append(line, label);
-                parts.push({ line, label, bundle });
+                parts.push({ line, label, bundle, a: null, b: null });
             }
         }
-        function project(layout, screen) {
+        /**
+         * @param {any} layout
+         * @param {(p: any) => ({ x: number, y: number }|null)} screen
+         * @param {{ placer: any, center: { x: number, y: number }|null, outside: (id: string) => ({ x: number, y: number }|null),
+         *     organDisc: (moduleId: string) => ({ x: number, y: number, r: number }|null), lit: (bundle: any) => boolean }} stage
+         */
+        function project(layout, screen, stage) {
             if (!parts.length || !layout) return;
-            const width = host.clientWidth, height = host.clientHeight;
             const projectId = (id, pin) => {
                 const p = (pin && layout.functionPositions?.[pin]?.position) || layout.modulePositions[id]?.position;
                 return p && screen(p);
             };
-            const used = [];
-            for (const { line, label, bundle } of parts) {
+            for (const part of parts) {
+                const { line, label, bundle } = part;
                 let a = projectId(bundle.from, bundle.fromFunction), b = projectId(bundle.to, bundle.toFunction);
-                line.hidden = label.hidden = !(a || b);
-                if (label.hidden) continue;
+                part.a = part.b = null;
+                line.hidden = label.hidden = true;
                 const single = !bundle.to && ['protection', 'state'].includes(bundle.layer);
                 if (single) b = a;
-                if (!a) a = { x: 8, y: b.y };
-                if (!b) b = { x: width - 8, y: a.y };
+                const near = a || b;
+                if (!near) continue;
+                const lit = bundle.emphasis || hovered === bundle || stage.lit(bundle);
+                const halfW = Math.min(105, label.textContent.length * 3.3 + 9), halfH = 13;
+                /** @param {number} x @param {number} y */
+                const boxAt = (x, y) => ({ l: x - halfW, r: x + halfW, t: y - halfH, b: y + halfH });
+                /** @type {any} */ let box = null;
+                let stub = false;
+                if (!a || !b) {
+                    // The far end: the drawn node of the outside peer, else a stub that carries the name.
+                    let far = bundle.exchangeId ? stage.outside(bundle.exchangeId) : null;
+                    if (!far) {
+                        stub = true;
+                        const disc = stage.organDisc(bundle.from || bundle.to) || { x: near.x, y: near.y, r: 10 };
+                        const c = stage.center || { x: disc.x, y: disc.y + 1 };
+                        const out = Math.hypot(disc.x - c.x, disc.y - c.y) < 1 ? -Math.PI / 2 : Math.atan2(disc.y - c.y, disc.x - c.x);
+                        // Away from the middle of the body first, then turned aside until the name has room.
+                        for (const turn of [0, 0.6, -0.6, 1.2, -1.2, 1.9, -1.9]) {
+                            const ux = Math.cos(out + turn), uy = Math.sin(out + turn);
+                            const end = { x: disc.x + ux * (disc.r + 40), y: disc.y + uy * (disc.r + 40) };
+                            const named = boxAt(end.x + ux * (halfW + 4), end.y + uy * (halfH + 4));
+                            if (!stage.placer.free(named)) continue;
+                            far = end;
+                            box = named;
+                            break;
+                        }
+                        if (!far) continue;
+                    }
+                    if (!a) a = far; else b = far;
+                }
                 const dx = b.x - a.x, dy = b.y - a.y;
+                if (lit && !box) {
+                    // A lit route is named at its middle and steps aside when the place is taken.
+                    const at = { x: a.x + dx / 2, y: a.y + dy / 2 - 18 };
+                    for (let k = 0; k < 9 && !box; k++) {
+                        const tryBox = boxAt(at.x, at.y + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 29);
+                        if (stage.placer.free(tryBox)) box = tryBox;
+                    }
+                    if (!box && bundle.emphasis) box = stage.placer.forced(boxAt(at.x, at.y));
+                }
+                if (box) {
+                    stage.placer.take(box);
+                    label.hidden = false;
+                    label.style.transform = 'translate(' + (box.l + box.r) / 2 + 'px,' + (box.t + box.b) / 2 + 'px) translate(-50%,-50%)';
+                }
+                line.hidden = false;
+                line.classList.toggle('is-lit', Boolean(lit));
+                line.classList.toggle('is-stub', stub);
                 line.style.width = Math.hypot(dx, dy) + 'px';
                 line.style.transform = 'translate(' + a.x + 'px,' + a.y + 'px) rotate(' + Math.atan2(dy, dx) + 'rad)';
-                const x = Math.max(104, Math.min(width - 104, a.x + dx / 2));
-                const offset = bundle.layer === 'contracts' ? 18 : -18;
-                const base = Math.max(18, Math.min(height - 18, a.y + dy / 2 + offset));
-                let y = base;
-                for (let k = 1; k < 21 && used.some(p => Math.abs(p.x - x) < 214 && Math.abs(p.y - y) < 28); k++) {
-                    y = base + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 29;
-                    if (y < 15 || y > height - 15) y = base;
-                }
-                if (used.some(p => Math.abs(p.x - x) < 214 && Math.abs(p.y - y) < 28)) {
-                    label.hidden = true;
-                    continue;
-                }
-                used.push({ x, y });
-                label.style.transform = 'translate(' + x + 'px,' + y + 'px) translate(-50%,-50%)';
+                part.a = a;
+                part.b = b;
             }
         }
-        return { set, project, remove: () => layer.remove() };
+        /**
+         * The route under a point of the stage, or none. Lines take no pointer events of their own, so the stage
+         * keeps its drag and wheel; the scene asks here when the pointer is over no body.
+         * @param {{ x: number, y: number }|null} point
+         * @returns {any} the bundle
+         */
+        function hover(point) {
+            let best = null, bestD = 7;
+            if (point) for (const { a, b, bundle } of parts) {
+                if (!a || !b) continue;
+                const dx = b.x - a.x, dy = b.y - a.y, len2 = dx * dx + dy * dy || 1;
+                const t = Math.max(0, Math.min(1, ((point.x - a.x) * dx + (point.y - a.y) * dy) / len2));
+                const d = Math.hypot(point.x - a.x - t * dx, point.y - a.y - t * dy);
+                if (d < bestD) { bestD = d; best = bundle; }
+            }
+            hovered = best;
+            return best;
+        }
+        return { set, project, hover, remove: () => layer.remove() };
     }
 
     function messageRouteLayer(host, callbacks) {
@@ -742,6 +875,10 @@
         const labelLayer = organLabelLayer(host, callbacks);
         const routeLayer = messageRouteLayer(host, callbacks);
         const systems = systemLayer(host, callbacks);
+        const placer = createLabelPlacer(host);
+        /** @type {Map<string, { x: number, y: number }>} */ const outsidePoints = new Map();
+        /** @type {Array<{ region: any, x: number, y: number, r: number }>} */ let organDiscs = [];
+        /** @type {any} */ let hoveredRoute = null;
         let regionsVisible = true, shellMode = 'shell';
 
         /** @type {any} */ let model = null;
@@ -788,6 +925,10 @@
 
             hitTargets = [];
             labelLayer.replaceChildren();
+            placer.begin();
+            /** @type {Array<{ ex: any, x: number, y: number, color: string }>} */ const outsideNames = [];
+            outsidePoints.clear();
+            organDiscs = [];
             if (!model) routeLayer.project(null, null, null);
             if (!model || !(model.modules || []).length) {
                 ctx.fillStyle = dark ? 'rgba(180,220,230,0.65)' : 'rgba(20,55,68,0.65)';
@@ -810,7 +951,6 @@
             };
 
             routeLayer.project(selection, layout, proj);
-            systems.project(layout, proj);
             const layerOnly = M.evaluateLayerVisibility(model, activeLayer);
             const baseVis = focusSet ? M.evaluateFocusVisibility(model, layerOnly, focusSet) : layerOnly;
             const isoVis = M.evaluateNeighborIsolation(model, neighborFocus);
@@ -917,13 +1057,9 @@
                     ctx.lineWidth = selection && selection.kind === 'externalExchange' && selection.id === ex.id ? 2.5 : 1;
                     ctx.stroke();
                     hitTargets.push({ x: ep.x, y: ep.y, r: 10, hit: { kind: 'externalExchange', id: ex.id, item: ex } });
-                    if (labelsVisible) {
-                        const dirGlyph = ex.direction === 'inbound' ? '↘ ' : (ex.direction === 'outbound' ? '↗ ' : '⇄ ');
-                        ctx.fillStyle = dark ? '#e8fbf8' : '#0f2d38';
-                        ctx.font = '10px -apple-system, sans-serif';
-                        ctx.textAlign = 'center';
-                        ctx.fillText(dirGlyph + ex.peerName + (ex.dataFormat ? ' · ' + ex.dataFormat : ''), ep.x, ep.y - 11);
-                    }
+                    outsidePoints.set(ex.id, ep);
+                    placer.body(ep.x, ep.y, 11);
+                    if (labelsVisible) outsideNames.push({ ex, x: ep.x, y: ep.y, color: ps.color });
                 }
                 ctx.restore();
             });
@@ -964,6 +1100,12 @@
                 }
             });
 
+            // Every organ is a body before any of them is named, so no name lands on a neighbour.
+            organDiscs = shells.map(region => {
+                const pt = proj(region.center);
+                return { region, x: pt.x, y: pt.y, r: Math.max(13, (region.radius + 1.6) * scale) + 13 };
+            });
+            if (!focusSet) organDiscs.forEach(d => placer.body(d.x, d.y, d.r));
             // Paint in depth order. Picking walks the same list from front to back.
             shells.sort((a, b) => a.center.z - b.center.z).forEach(region => {
                 const pt = proj(region.center);
@@ -1006,18 +1148,66 @@
                     ctx.stroke();
                 }
                 if (!labelsVisible) return;
-                const chip = document.createElement('span');
-                chip.className = 'organism-label is-region is-region-organ' + (selected ? ' is-selected' : '');
-                chip.dataset.organId = region.id;
                 const total = region.moduleIds.length;
-                chip.textContent = region.name;
-                chip.dataset.sub = lead.label + ' · ' +
+                const sub = lead.label + ' · ' +
                     (focusSet ? region.moduleIds.filter(id => baseVis.moduleActive[id]).length + ' of ' : '') +
                     total + (total === 1 ? ' module' : ' modules');
+                const chip = nameBody(region.name, sub, pt, focusSet ? -r * 0.3 : r + 18, true, selected, true);
+                if (!chip) return;
+                chip.className = 'organism-label is-region is-region-organ' + (selected ? ' is-selected' : '');
+                chip.dataset.organId = region.id;
                 chip.title = region.origin + ' boundary';
                 chip.style.borderColor = lead.membrane;
-                chip.style.transform = 'translate(' + pt.x + 'px,' + (pt.y - r * 0.72) + 'px) translate(-50%,-100%)';
+            });
+            // Outside peers are named after the organs, by the same rule.
+            outsideNames.forEach(({ ex, x, y, color }) => {
+                const glyph = ex.direction === 'inbound' ? '↘ ' : (ex.direction === 'outbound' ? '↗ ' : '⇄ ');
+                const picked = !!selection && selection.kind === 'externalExchange' && selection.id === ex.id;
+                const full = glyph + ex.peerName + (ex.dataFormat ? ' · ' + ex.dataFormat : '');
+                const chip = nameBody(full, '', { x, y }, 13, false, picked, false) || nameBody(glyph + ex.peerName, '', { x, y }, 13, false, picked, false);
+                if (!chip) return;
+                chip.className = 'organism-label is-external is-' + (ex.direction || 'inbound') + (picked ? ' is-selected' : '');
+                chip.style.borderColor = color;
+            });
+            /**
+             * Name a body: below it, else above, right or left; then the name alone; then, for an organ in a crowd,
+             * on the body itself. What is selected steps aside rather than go unnamed.
+             * @param {string} name @param {string} sub @param {{ x: number, y: number }} pt @param {number} away
+             * @param {boolean} tall @param {boolean} must @param {boolean} onBody
+             * @returns {HTMLElement|null}
+             */
+            function nameBody(name, sub, pt, away, tall, must, onBody) {
+                const spots = line => {
+                    const halfW = Math.min(150, Math.max(name.length, line.length) * (tall ? 4.4 : 3.3) + 11);
+                    const height = (tall ? 24 : 19) + (line ? 11 : 0);
+                    const at = (x, bottom) => ({ l: x - halfW, r: x + halfW, t: bottom - height, b: bottom, sub: line });
+                    return [at(pt.x, pt.y + away + height), at(pt.x, pt.y - away), at(pt.x + away + halfW, pt.y + height / 2),
+                        at(pt.x - away - halfW, pt.y + height / 2), at(pt.x, pt.y)];
+                };
+                const options = sub ? spots(sub).concat(spots('')) : spots('');
+                let box = options.find((o, i) => (i + 1) % 5 ? placer.free(o) : onBody && placer.freeOfLabels(o));
+                if (!box && must) {
+                    const moved = placer.forced(options[0]);
+                    if (moved) box = { ...options[0], ...moved };
+                }
+                if (!box) return null;
+                placer.take(box);
+                const chip = document.createElement('span');
+                chip.textContent = name;
+                if (box.sub) chip.dataset.sub = box.sub;
+                chip.style.transform = 'translate(' + (box.l + box.r) / 2 + 'px,' + box.b + 'px) translate(-50%,-100%)';
                 labelLayer.append(chip);
+                return chip;
+            }
+            systems.project(layout, proj, {
+                placer,
+                center: proj(bodyBounds.center),
+                outside: id => outsidePoints.get(id) || null,
+                organDisc: moduleId => organDiscs.find(d => d.region.moduleIds.includes(moduleId)) || null,
+                lit: bundle => !!selection && (selection.kind === 'externalExchange' && selection.id === bundle.exchangeId ||
+                    selection.kind === 'module' && (selection.id === bundle.from || selection.id === bundle.to) ||
+                    selection.kind === 'organ' && organDiscs.some(d => d.region.id === selection.id &&
+                        (d.region.moduleIds.includes(bundle.from) || d.region.moduleIds.includes(bundle.to))))
             });
 
             // 6. Vital flow or playback packets
@@ -1080,7 +1270,17 @@
             canvas.style.cursor = 'grabbing';
         });
         canvas.addEventListener('pointermove', function (ev) {
-            if (!dragActive) return;
+            if (!dragActive) {
+                // Light the route under the pointer; a body under it wins, as in the click below.
+                const rect = canvas.getBoundingClientRect();
+                const x = ev.clientX - rect.left, y = ev.clientY - rect.top;
+                const onBody = hitTargets.some(t => (x - t.x) * (x - t.x) + (y - t.y) * (y - t.y) <= t.r * t.r);
+                const before = hoveredRoute;
+                hoveredRoute = systems.hover(onBody ? null : { x, y });
+                if (hoveredRoute !== before) draw();
+                canvas.style.cursor = hoveredRoute ? 'pointer' : 'grab';
+                return;
+            }
             const dx = ev.clientX - dragStart.x;
             const dy = ev.clientY - dragStart.y;
             if (dx * dx + dy * dy > 16) dragMoved = true;
@@ -1120,6 +1320,8 @@
                     return;
                 }
             }
+            const route = systems.hover({ x, y });
+            if (route) { callbacks.onSystemMarker(route); return; }
             if (callbacks.onSelect) callbacks.onSelect(null);
         });
 
@@ -1221,7 +1423,7 @@
     /**
      * Create the full Three.js Living Biological Anatomy 3D Scene (DEC-012, DEC-013, DEC-014, DEC-017).
      * @param {HTMLElement} host
-     * @param {{ onSelect?: (hit: any) => void, onMessageMarker?: (marker: string|number) => void, onEnterInside?: (moduleId: string, mod: any) => void, onDrillDeeper?: (hit: any) => void, onCameraChange?: (cam: any) => void, onVitalTick?: (step: any) => void }} callbacks
+     * @param {{ onSelect?: (hit: any) => void, onMessageMarker?: (marker: string|number) => void, onSystemMarker: (bundle: any) => void, onEnterInside?: (moduleId: string, mod: any) => void, onDrillDeeper?: (hit: any) => void, onCameraChange?: (cam: any) => void, onVitalTick?: (step: any) => void }} callbacks
      */
     function createScene(host, callbacks) {
         const THREE = window['MVThree'];
@@ -1244,6 +1446,7 @@
         const labelLayer = organLabelLayer(host, callbacks);
         const routeLayer = messageRouteLayer(host, callbacks);
         const systems = systemLayer(host, callbacks);
+        const placer = createLabelPlacer(host);
 
         const scene = new THREE.Scene();
         const camera = new THREE.PerspectiveCamera(45, 1, 0.2, 2600);
@@ -1520,7 +1723,7 @@
         const busObjects = new Map();
         /** @type {any[]} */ const busPickables = [];
         /** Only an organ owns a selectable surface. Other arrangements retain their translucent hulls. */
-        /** @type {Array<{ region: any, mesh: any, mix?: any, arcs?: any[], halo?: any }>} */ const regionHulls = [];
+        /** @type {Array<{ region: any, mesh: any, mix?: any, arcs?: any[], halo?: any, reach?: number, disc?: any }>} */ const regionHulls = [];
         /** Modules that sit under an opaque organ shell and are therefore not drawn. */
         let shelledModules = '';
         let regionsVisible = true;
@@ -1556,6 +1759,7 @@
         let lastVitalStepKey = '';
         let labelsVisible = true;
         let hoveredHitKey = '';
+        /** @type {{ x: number, y: number, z: number }|null} */ let bodyCenter = null;
         let paused = false;
         let disposed = false;
         let rafId = 0;
@@ -2462,6 +2666,7 @@
                     new THREE.MeshBasicMaterial({ color: '#ffffff' })
                 );
                 hull.halo.position.copy(mesh.position);
+                hull.reach = ringRadius + tube * 3.4;
                 regionGroup.add(hull.halo);
             });
             // A restored snapshot can receive clicks before WebKit schedules its first frame.
@@ -2491,23 +2696,31 @@
                     return;
                 }
                 const outline = showFocusedOutlines();
-                hull.mesh.visible = (showOrganShells() || outline) && visibleMembers > 0;
+                // While systems are filtered the shell is glass: the modules of the picked system show through it,
+                // and an organ with none of them keeps only a faint shell.
+                const glass = !outline && showOrganShells() &&
+                    Boolean(baseLayerVisibility && baseLayerVisibility.layerFiltered);
+                hull.mesh.visible = (showOrganShells() || outline) && (visibleMembers > 0 || glass);
                 const material = hull.mesh.material;
-                if (material.wireframe !== outline) {
-                    material.wireframe = material.transparent = outline;
-                    material.opacity = outline ? 0.16 : 1;
-                    material.depthWrite = !outline;
+                const opacity = outline ? 0.16 : glass ? (visibleMembers > 0 ? 0.16 : 0.05) : 1;
+                if (material.wireframe !== outline || material.opacity !== opacity) {
+                    material.wireframe = outline;
+                    material.transparent = opacity < 1;
+                    material.opacity = opacity;
+                    material.depthWrite = opacity === 1;
                     material.needsUpdate = true;
                 }
                 const selected = selection && selection.kind === 'organ' && selection.id === hull.region.id;
                 // The shell keeps the colour of its system when selected; a white halo marks the selection.
                 const pal = M.systemPalette(hull.mix.dominant, isDarkTheme());
                 material.color.set(pal.membrane);
-                material.emissive.set(pal.membrane).multiplyScalar(selected ? 0.42 : 0.16);
-                const ring = hull.mesh.visible && !outline;
+                // Under the pointer an organ glows, so it reads as something to press.
+                const hot = hoveredHitKey === 'organ:' + hull.region.id;
+                material.emissive.set(pal.membrane).multiplyScalar(selected ? 0.42 : hot ? 0.34 : 0.16);
+                const ring = hull.mesh.visible && !outline && !(glass && visibleMembers === 0);
                 hull.arcs.forEach(function (/** @type {any} */ seg) { seg.visible = ring; });
                 hull.halo.visible = ring && Boolean(selected);
-                if (hull.mesh.visible && !outline) ids.forEach(function (/** @type {string} */ id) { covered.push(id); });
+                if (hull.mesh.visible && !outline && !glass) ids.forEach(function (/** @type {string} */ id) { covered.push(id); });
             });
             // A module under an opaque shell was hidden by the sphere that used to enclose it. A solid does not
             // enclose its modules, so they leave the drawn layer (and with it picking) while the shell stands.
@@ -2611,6 +2824,7 @@
             const organsMap = (anatomy && anatomy.organs) || {};
             const chMap = M.anatomyChannelMap(model);
             const bodyBounds = resolveBodyBounds(model, layout, idx);
+            bodyCenter = bodyBounds.center;
 
             recomputeVisibility();
 
@@ -4360,7 +4574,66 @@
                 return { x: (tmpVec.x + 1) * host.clientWidth / 2, y: (1 - tmpVec.y) * host.clientHeight / 2 };
             };
             routeLayer.project(selection, layout, screenPoint);
-            systems.project(layout, screenPoint);
+            placer.begin();
+            // Bodies first: an organ with its ring and an outside node are never written over.
+            regionHulls.forEach(function (hull) {
+                hull.disc = null;
+                if (!hull.mix || !hull.mesh.visible) return;
+                const c = hull.mesh.position;
+                hull.disc = screenDisc(c, hull.reach);
+                if (hull.disc && hull.mesh.material.opacity >= 0.99) placer.body(hull.disc.x, hull.disc.y, hull.disc.r);
+            });
+            exchangeObjects.forEach(function (entry) {
+                if (!externalGroup.visible || (entry.nodeMesh && !entry.nodeMesh.visible)) return;
+                const d = screenDisc(entry.pos, 1.5);
+                if (d) placer.body(d.x, d.y, d.r);
+            });
+            placeSceneLabels();
+            systems.project(layout, screenPoint, {
+                placer: placer,
+                center: bodyCenter ? screenPoint(bodyCenter) : null,
+                outside: function (/** @type {string} */ id) {
+                    const entry = exchangeObjects.get(id);
+                    if (!entry || !externalGroup.visible || (entry.nodeMesh && !entry.nodeMesh.visible)) return null;
+                    return screenPoint(entry.pos);
+                },
+                organDisc: function (/** @type {string} */ moduleId) {
+                    const hull = regionHulls.find(function (h) { return h.disc && h.region.moduleIds.indexOf(moduleId) >= 0; });
+                    return hull ? hull.disc : null;
+                },
+                lit: routeLit
+            });
+        }
+
+        /**
+         * A sphere of the world as a disc of the screen, or null when it is behind the camera.
+         * @param {{ x: number, y: number, z: number }} pos
+         * @param {number} worldRadius
+         */
+        function screenDisc(pos, worldRadius) {
+            tmpVec.set(pos.x, pos.y, pos.z).project(camera);
+            if (tmpVec.z < -1 || tmpVec.z > 1) return null;
+            const dx = pos.x - camera.position.x, dy = pos.y - camera.position.y, dz = pos.z - camera.position.z;
+            const h = host.clientHeight || 1;
+            const px = (h * 0.5) / Math.tan((camera.fov * Math.PI) / 360) / Math.max(0.001, Math.sqrt(dx * dx + dy * dy + dz * dz));
+            return { x: (tmpVec.x + 1) * host.clientWidth / 2, y: (1 - tmpVec.y) * h / 2, r: worldRadius * px };
+        }
+
+        /** Whether a route ends at something that is selected or under the pointer. */
+        function routeLit(/** @type {any} */ bundle) {
+            const keys = [hoveredHitKey, selection ? selection.kind + ':' + selection.id : ''];
+            return keys.some(function (key) {
+                if (!key) return false;
+                if (bundle.exchangeId && key === 'externalExchange:' + bundle.exchangeId) return true;
+                if (key === 'module:' + bundle.from || key === 'module:' + bundle.to) return true;
+                if (key.indexOf('organ:') !== 0) return false;
+                const hull = regionHulls.find(function (h) { return h.region.id === key.slice(6); });
+                return Boolean(hull && (hull.region.moduleIds.indexOf(bundle.from) >= 0 || hull.region.moduleIds.indexOf(bundle.to) >= 0));
+            });
+        }
+
+        /** Place the labels of the scene itself; `updateProjectedLabels` has started the frame of the placer. */
+        function placeSceneLabels() {
             const hasSecurityBadges = Boolean(securityGroup.visible && securityGateObjects.size);
             const hasDiffBadges = Boolean(revisionDiff);
             if ((!labelsVisible && !activeChannelFloatingLabels.length && !hasSecurityBadges && !hasDiffBadges) || !model || !(model.modules || []).length) {
@@ -4375,16 +4648,16 @@
             const dark = isDarkTheme();
             let used = 0;
 
-            /** Screen rectangles of the labels placed so far, so a label that would cover another is left out. */
-            /** @type {Array<{ l: number, r: number, t: number, b: number }>} */
-            const takenRects = [];
-
             /**
              * @param {string} text
              * @param {{ x: number, y: number, z: number }} pos
              * @param {string} extraClass
              * @param {string=} borderColor
-             * @param {{ declutter?: boolean, sub?: string, tall?: boolean, organId?: string, title?: string }=} opts
+             * @param {{ declutter?: boolean, sub?: string, tall?: boolean, organId?: string, title?: string,
+             *     around?: number, short?: string, onBody?: boolean }=} opts `onBody`: the label stands on its own body, so
+             *     bodies do not stop it; `around`: the label stands outside a body of this radius on
+             *     screen, below it, else above, right or left; `short`: the text to fall back to when the full label
+             *     has no place.
              * @returns {boolean} whether the label was placed
              */
             function placeLabel(text, pos, extraClass, borderColor, opts) {
@@ -4395,17 +4668,33 @@
                 const sy = (-tmpVec.y * 0.5 + 0.5) * h;
                 if (sx < -80 || sx > w + 80 || sy < -30 || sy > h + 30) return false;
 
-                const sub = (opts && opts.sub) || '';
-                const halfW = Math.min(150, Math.max(text.length, sub.length) * (opts && opts.tall ? 4.4 : 3.3) + 11);
-                const height = (opts && opts.tall ? 24 : 19) + (sub ? 11 : 0);
-                const rect = { l: sx - halfW, r: sx + halfW, t: sy - height, b: sy };
-                if (opts && opts.declutter) {
-                    for (let ri = 0; ri < takenRects.length; ri++) {
-                        const o = takenRects[ri];
-                        if (rect.l < o.r && rect.r > o.l && rect.t < o.b && rect.b > o.t) return false;
-                    }
+                const tall = Boolean(opts && opts.tall);
+                const must = !(opts && opts.declutter);
+                const around = opts && opts.around;
+                /** @param {string} line @param {string} sub */
+                const spots = function (line, sub) {
+                    const halfW = Math.min(150, Math.max(line.length, sub.length) * (tall ? 4.4 : 3.3) + 11);
+                    const height = (tall ? 24 : 19) + (sub ? 11 : 0);
+                    /** @param {number} x @param {number} bottom */
+                    const at = function (x, bottom) { return { l: x - halfW, r: x + halfW, t: bottom - height, b: bottom, line: line, sub: sub }; };
+                    if (around === undefined) return [at(sx, sy)];
+                    const gap = around + 5;
+                    return [at(sx, sy + gap + height), at(sx, sy - gap), at(sx + gap + halfW, sy + height / 2), at(sx - gap - halfW, sy + height / 2)];
+                };
+                /** @param {any} box */
+                const open = function (box) { return opts && opts.onBody ? placer.freeOfLabels(box) : placer.free(box); };
+                let options = spots(text, (opts && opts.sub) || '');
+                if (opts && opts.short !== undefined) options = options.concat(spots(opts.short, ''));
+                /** @type {any} */ let rect = null;
+                for (let oi = 0; oi < options.length && !rect; oi++) if (open(options[oi])) rect = options[oi];
+                if (!rect && must) {
+                    const moved = placer.forced(options[0]);
+                    if (moved) rect = Object.assign({}, options[0], moved);
                 }
-                takenRects.push(rect);
+                if (!rect) return false;
+                placer.take(rect);
+                const sub = rect.sub;
+                text = rect.line;
 
                 let chip = labelPool[used];
                 if (!chip) {
@@ -4419,7 +4708,7 @@
                 if (sub) chip.dataset.sub = sub; else delete chip.dataset.sub;
                 chip.title = (opts && opts.title) || '';
                 chip.style.borderColor = borderColor || '';
-                chip.style.transform = 'translate3d(' + Math.round(sx) + 'px,' + Math.round(sy) + 'px,0) translate(-50%,-100%)';
+                chip.style.transform = 'translate3d(' + Math.round((rect.l + rect.r) / 2) + 'px,' + Math.round(rect.b) + 'px,0) translate(-50%,-100%)';
                 chip.hidden = false;
                 used += 1;
                 return true;
@@ -4546,35 +4835,7 @@
                 return;
             }
 
-            // 1. External World Exchange floating badges (direction + peer + data format!)
             if (labelsVisible) {
-                exchangeObjects.forEach(function (entry, exId) {
-                    if (entry.nodeMesh && !entry.nodeMesh.visible) return;
-                    const emph = layerVisibility.exchangeEmphasis[exId] !== undefined ? layerVisibility.exchangeEmphasis[exId] : 1;
-                    if (layerVisibility.isFiltered && emph < 0.25 && selExId !== exId) return;
-                    const ex = entry.exchange;
-                    const ps = M.protocolStyle(entry.protocol, dark);
-                    const dirGlyph = ex.direction === 'inbound' ? '↘ ' : (ex.direction === 'outbound' ? '↗ ' : '⇄ ');
-                    const fmtPart = ex.dataFormat ? (' · ' + ex.dataFormat) : '';
-                    const cls = 'is-external is-' + (ex.direction || 'inbound') + (selExId === exId ? ' is-selected' : '');
-                    placeLabel(dirGlyph + ex.peerName + fmtPart, { x: entry.pos.x, y: entry.pos.y + 1.9, z: entry.pos.z }, cls, ps.color);
-                });
-
-                // 1b. Message bus hubs
-                const selBusId = selection && selection.kind === 'messageBus' ? selection.id : null;
-                busObjects.forEach(function (entry, busId) {
-                    if (!entry.hub.visible) return;
-                    const count = (entry.bus.subjects || []).length;
-                    placeLabel(
-                        '◌ ' + entry.bus.displayName + ' · ' + count + (count === 1 ? ' subject' : ' subjects'),
-                        { x: entry.pos.x, y: entry.pos.y + entry.radius * 1.15, z: entry.pos.z },
-                        'is-bus' + (selBusId === busId ? ' is-selected' : ''),
-                        M.protocolStyle('messageBus', dark).color
-                    );
-                });
-
-                // 2. Module labels. The largest on screen come first, and a label that would cover another is left
-                //    out, so names never pile up; what is selected, lit or marked Active is always named.
                 const organsMap = (model.anatomy && model.anatomy.organs) || {};
                 /** @type {Map<string, string>} */ const organNameOf = new Map();
                 const regions = (model.anatomy && model.anatomy.regions) || [];
@@ -4582,30 +4843,12 @@
                     if (region.kind !== 'organ') return;
                     region.moduleIds.forEach(function (/** @type {string} */ id) { organNameOf.set(id, region.name); });
                 });
-                /** @type {Array<{ mod: any, entry: any, px: number, must: boolean, rank: number }>} */
-                const candidates = [];
-                (model.modules || []).forEach(function (mod) {
-                    const entry = organMeshes.get(mod.id);
-                    if (!entry || !entry.mesh.visible || (showOrganShells() && organNameOf.has(mod.id))) return;
-                    const mDiff = revisionDiff ? revisionDiffIdx.byModuleId.get(mod.id) : null;
-                    if (revisionDiff && mDiff && mDiff.status === 'unchanged' && selModId !== mod.id) return;
-                    const emph = layerVisibility.moduleEmphasis[mod.id] !== undefined ? layerVisibility.moduleEmphasis[mod.id] : 1;
-                    if (layerVisibility.isFiltered && emph < 0.25 && selModId !== mod.id) return;
-                    const px = entry.tf.radius * pxPerUnitAt(entry.tf.position);
-                    const isLit = Boolean(litState && litState.moduleIds.has(mod.id));
-                    const isMarked = activeMarks.has(M.activeKey('module', mod.id));
-                    const must = selModId === mod.id || isLit;
-                    candidates.push({
-                        mod: mod, entry: entry, px: px, must: must,
-                        rank: (selModId === mod.id ? 4e6 : 0) + (isLit ? 2e6 : 0) + (isMarked ? 1e6 : 0) + px
-                    });
-                });
-                candidates.sort(function (a, b) { return b.rank - a.rank; });
-                const fewVisible = candidates.length <= 40;
-
-                // 2a. Organ and cluster names: shown while the whole cluster is in view, above its modules.
+                // 0. Organ and cluster names come first: they are what the Shell view is read by.
                 if (regionsVisible && !isInsideModeActive()) {
-                    regions.forEach(function (/** @type {any} */ region) {
+                    // The largest organ is named first, so it has the first choice of a place.
+                    regions.slice().sort(function (/** @type {any} */ p, /** @type {any} */ q) {
+                        return (Number(q.radius) || 0) - (Number(p.radius) || 0);
+                    }).forEach(function (/** @type {any} */ region) {
                         const members = (region.moduleIds || []).filter(function (/** @type {string} */ id) {
                             const e = organMeshes.get(id);
                             return Boolean(e && e.mesh.visible);
@@ -4632,18 +4875,87 @@
                         // was inferred or defined by the project is in the tooltip.
                         const lead = M.systemPalette(M.organComposition(region, model.anatomy).dominant, dark);
                         const total = region.moduleIds.length;
+                        const hull = regionHulls.find(function (h) { return h.region === region; });
+                        const shell = hull && hull.disc && showOrganShells();
+                        const subline = lead.label + ' · ' + (focusSet ? members.length + ' of ' : '') + total + (total === 1 ? ' module' : ' modules');
+                        const chipClass = 'is-region is-region-organ' + (selected ? ' is-selected' : '');
+                        // Outside the organ where there is room; in a crowd the name stands on the organ itself.
+                        if (shell && !selected && placeLabel(region.name, c, chipClass, lead.membrane, {
+                            declutter: true, tall: true, organId: region.id, title: region.origin + ' boundary',
+                            around: hull.disc.r, short: region.name, sub: subline
+                        })) return;
+                        if (shell && !selected) {
+                            placeLabel(region.name, c, chipClass, lead.membrane, {
+                                declutter: true, tall: true, organId: region.id, title: region.origin + ' boundary',
+                                onBody: true, short: region.name, sub: subline
+                            });
+                            return;
+                        }
                         placeLabel(
                             region.name,
-                            { x: c.x, y: c.y + r * 0.72, z: c.z },
+                            shell ? c : { x: c.x, y: c.y + r * 0.72, z: c.z },
                             'is-region is-region-organ' + (selected ? ' is-selected' : ''),
                             lead.membrane,
                             {
                                 declutter: !selected, tall: true, organId: region.id, title: region.origin + ' boundary',
+                                around: shell ? hull.disc.r : undefined, short: shell ? region.name : undefined,
                                 sub: lead.label + ' · ' + (focusSet ? members.length + ' of ' : '') + total + (total === 1 ? ' module' : ' modules')
                             }
                         );
                     });
                 }
+
+
+                // 1. Outside peers: the name and, where there is room, what they exchange.
+                exchangeObjects.forEach(function (entry, exId) {
+                    if (entry.nodeMesh && !entry.nodeMesh.visible) return;
+                    const emph = layerVisibility.exchangeEmphasis[exId] !== undefined ? layerVisibility.exchangeEmphasis[exId] : 1;
+                    if (layerVisibility.isFiltered && emph < 0.25 && selExId !== exId) return;
+                    const ex = entry.exchange;
+                    const ps = M.protocolStyle(entry.protocol, dark);
+                    const dirGlyph = ex.direction === 'inbound' ? '↘ ' : (ex.direction === 'outbound' ? '↗ ' : '⇄ ');
+                    const fmtPart = ex.dataFormat ? (' · ' + ex.dataFormat) : '';
+                    const cls = 'is-external is-' + (ex.direction || 'inbound') + (selExId === exId ? ' is-selected' : '');
+                    const disc = screenDisc(entry.pos, 1.5);
+                    placeLabel(dirGlyph + ex.peerName + fmtPart, entry.pos, cls, ps.color,
+                        { declutter: selExId !== exId, around: disc ? disc.r : 0, short: dirGlyph + ex.peerName });
+                });
+
+                // 1b. Message bus hubs
+                const selBusId = selection && selection.kind === 'messageBus' ? selection.id : null;
+                busObjects.forEach(function (entry, busId) {
+                    if (!entry.hub.visible) return;
+                    const count = (entry.bus.subjects || []).length;
+                    placeLabel(
+                        '◌ ' + entry.bus.displayName + ' · ' + count + (count === 1 ? ' subject' : ' subjects'),
+                        { x: entry.pos.x, y: entry.pos.y + entry.radius * 1.15, z: entry.pos.z },
+                        'is-bus' + (selBusId === busId ? ' is-selected' : ''),
+                        M.protocolStyle('messageBus', dark).color
+                    );
+                });
+
+                // 2. Module labels. The largest on screen come first, and a label that would cover another is left
+                //    out, so names never pile up; what is selected, lit or marked Active is always named.
+                /** @type {Array<{ mod: any, entry: any, px: number, must: boolean, rank: number }>} */
+                const candidates = [];
+                (model.modules || []).forEach(function (mod) {
+                    const entry = organMeshes.get(mod.id);
+                    if (!entry || !entry.mesh.visible || isShelled(mod.id)) return;
+                    const mDiff = revisionDiff ? revisionDiffIdx.byModuleId.get(mod.id) : null;
+                    if (revisionDiff && mDiff && mDiff.status === 'unchanged' && selModId !== mod.id) return;
+                    const emph = layerVisibility.moduleEmphasis[mod.id] !== undefined ? layerVisibility.moduleEmphasis[mod.id] : 1;
+                    if (layerVisibility.isFiltered && emph < 0.25 && selModId !== mod.id) return;
+                    const px = entry.tf.radius * pxPerUnitAt(entry.tf.position);
+                    const isLit = Boolean(litState && litState.moduleIds.has(mod.id));
+                    const isMarked = activeMarks.has(M.activeKey('module', mod.id));
+                    const must = selModId === mod.id || isLit;
+                    candidates.push({
+                        mod: mod, entry: entry, px: px, must: must,
+                        rank: (selModId === mod.id ? 4e6 : 0) + (isLit ? 2e6 : 0) + (isMarked ? 1e6 : 0) + px
+                    });
+                });
+                candidates.sort(function (a, b) { return b.rank - a.rank; });
+                const fewVisible = candidates.length <= 40;
 
                 let namedModules = 0;
                 for (let ci = 0; ci < candidates.length && namedModules < 120; ci++) {
@@ -4794,7 +5106,8 @@
 
             // The first visible front face wins even when a port or file projects behind it.
             if (showOrganShells() && regionGroup.visible) {
-                const surfaces = regionHulls.filter(h => h.region.kind === 'organ' && h.mesh.visible).map(h => h.mesh);
+                // A glass shell (a system is picked) lets what is inside it be picked first; see the end.
+                const surfaces = regionHulls.filter(h => h.region.kind === 'organ' && h.mesh.visible && h.mesh.material.opacity === 1).map(h => h.mesh);
                 const first = raycaster.intersectObjects(surfaces, false)[0];
                 if (first) return { kind: 'organ', id: first.object.userData.regionId };
             }
@@ -4959,6 +5272,12 @@
                     }
                 }
             }
+            // Nothing inside a glass shell was under the pointer: the organ itself is.
+            if (showOrganShells() && regionGroup.visible) {
+                const glass = regionHulls.filter(h => h.region.kind === 'organ' && h.mesh.visible && h.mesh.material.opacity < 1).map(h => h.mesh);
+                const first = raycaster.intersectObjects(glass, false)[0];
+                if (first) return { kind: 'organ', id: first.object.userData.regionId };
+            }
             return null;
         }
 
@@ -4999,15 +5318,27 @@
             if (ev.button !== 0) return; // Right/middle drag is pan/dolly, never select
             if (dx * dx + dy * dy > 25) return; // Dragged orbit/pan, not a click
             const hit = pickAtPointer(ev);
+            const route = hit ? null : systems.hover(stagePoint(ev));
+            if (route) { callbacks.onSystemMarker(route); return; }
             if (callbacks.onSelect) callbacks.onSelect(hit);
         });
+
+        /** @param {PointerEvent} ev */
+        function stagePoint(ev) {
+            const box = host.getBoundingClientRect();
+            return { x: ev.clientX - box.left, y: ev.clientY - box.top };
+        }
 
         renderer.domElement.addEventListener('pointermove', function (ev) {
             if (ev.buttons) return;
             const panPrimary = interactionMode === 'pan' || spacePanActive;
             const hit = pickAtPointer(ev);
-            hoveredHitKey = hit ? (hit.kind + ':' + hit.id) : '';
-            renderer.domElement.style.cursor = panPrimary ? 'grab' : (hit ? 'pointer' : 'grab');
+            const key = hit ? (hit.kind + ':' + hit.id) : '';
+            const organChanged = key !== hoveredHitKey && (key.indexOf('organ:') === 0 || hoveredHitKey.indexOf('organ:') === 0);
+            hoveredHitKey = key;
+            if (organChanged) syncRegionHullVisibility();
+            const route = systems.hover(hit ? null : stagePoint(ev));
+            renderer.domElement.style.cursor = panPrimary ? 'grab' : (hit || route ? 'pointer' : 'grab');
         });
 
         renderer.domElement.addEventListener('dblclick', function (ev) {

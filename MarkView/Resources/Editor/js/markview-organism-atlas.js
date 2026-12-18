@@ -1054,13 +1054,22 @@
                 const from = shown(a) ? a.moduleId : null, to = shown(b) ? b.moduleId : null;
                 const hidden = !from ? a?.home?.name : !to ? b?.home?.name : '';
                 const emphasis = paired.has(row.id);
-                const key = JSON.stringify([row.layer, a?.home?.id, b?.home?.id, emphasis ? row.id : row.mechanism, hidden, row.boundary && row.peer,
+                // What an organ sends to an outside peer and what it receives from it is one line between the two:
+                // the key names the organ and the peer, not the direction.
+                const local = row.boundary && (a || b);
+                const key = row.boundary && !emphasis ?
+                    JSON.stringify([row.layer, local?.home?.id, row.exchangeId || row.peer, row.mechanism]) :
+                    JSON.stringify([row.layer, a?.home?.id, b?.home?.id, emphasis ? row.id : row.mechanism, hidden, row.boundary && row.peer,
                     row.access ? [row.access.role, row.label] : row.layer === 'protection' || row.layer === 'state' ? siteKey(head.source) : null]);
                 if (!bundles.has(key)) bundles.set(key, { id: key, from, to, layer: row.layer, emphasis, entries: [],
                     fromFunction: from && a.pin, toFunction: to && b.pin,
                     observed: row.check && reached ? reached.has(row.id) : undefined,
+                    exchangeId: row.boundary ? row.exchangeId || null : undefined, peer: row.boundary ? row.peer : undefined,
                     start: a?.home?.name || row.peer || 'Unknown', end: b?.home?.name || row.peer || 'Unknown', hidden });
-                bundles.get(key).entries.push(row);
+                const bundle = bundles.get(key);
+                bundle.entries.push(row);
+                // The second direction of a merged pair: the organ end stays where it is, the line reads both ways.
+                if (row.boundary && !!from !== !!bundle.from) bundle.both = true;
             }
         }
         return Array.from(bundles.values()).sort((a, b) =>

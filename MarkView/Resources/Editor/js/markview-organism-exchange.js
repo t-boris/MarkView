@@ -33,6 +33,24 @@
             attach(types, type.source.filePath + '|' + type.name, type);
         }
         const protocol = new Set(['HTTP', 'gRPC', 'Bridge', 'Queue', 'IPC']);
+        // The drawn outside node of a boundary operation. The anatomy names its outside peers by transport, by the
+        // modules they touch and by the source lines that prove them; an operation belongs to the peer of its own
+        // transport that is proven on its line, else in its file, else that touches its module. No peer: no node.
+        const carriers = { HTTP: 'httpRpc', gRPC: 'grpc', Bridge: 'bridge', Queue: 'ipcQueue', IPC: 'ipcQueue',
+            Database: 'storage', File: 'storage' };
+        const stores = { Database: 'database', File: 'filesystem' };
+        const outside = (anatomy.externalExchanges || []).slice().sort((a, b) => a.id < b.id ? -1 : 1);
+        function outsideNode(kind, direction, actor, hub) {
+            const carrier = hub ? 'messageBus' : carriers[kind];
+            const source = actor.source;
+            const way = e => e.direction === direction || e.direction === 'bidirectional';
+            const proof = (e, exact) => (e.evidence || []).some(v =>
+                v.filePath === source.filePath && (!exact || v.line === source.line));
+            const peers = outside.filter(e => e.transport === carrier && (!stores[kind] || e.peerKind === stores[kind]));
+            const pick = test => peers.find(e => way(e) && test(e)) || peers.find(test);
+            return (pick(e => proof(e, true)) || pick(e => proof(e, false)) ||
+                pick(e => (e.connectedModuleIds || []).includes(actor.moduleId)))?.id || null;
+        }
         const brokers = new Map(), connections = new Map();
         const operations = new Map();
         function exchange(kind, operation, peer, direction, source, format, options = {}) {
@@ -58,6 +76,7 @@
                 declaration: declarations?.length === 1 ? declarations[0] : null,
                 initiator: inbound ? peer : actor.home?.name, replies: [], ...options };
             const entry = add('exchange', kind, label, points, { peer, boundary,
+                exchangeId: outsideNode(kind, direction, actor, options.hub),
                 gap: options.gap || (options.registration && !participant && !options.inline ? 'Handler unresolved' : '') });
             if (!entry) return null;
             entries.push(entry);

@@ -989,6 +989,7 @@
         }
         syncInspectorHeader();
         renderInspector();
+        projectSystems();
     }
 
     /** @param {boolean=} autoZoom */
@@ -2398,9 +2399,21 @@
         }
 
         // Living Biological Anatomy Legend: 6 physiological systems + 6 transport protocols + boundary
-        ['sensory', 'nervous', 'circulatory', 'digestive', 'skeletal', 'muscular', 'immune', 'connective', 'respiratory'].forEach(function (sysId) {
+        // A system of the legend is a button: it picks that system alone (the toolbar filter set to it), so its
+        // modules show through the organ shells; pressing it again, or Escape, shows every system.
+        const picked = soloLayerId();
+        Object.keys(M.SYSTEM_PALETTE).forEach(function (sysId) {
             const pal = M.systemPalette(sysId, dark);
-            addItem('', pal.icon, pal.label, pal.membrane);
+            const layer = M.normalizeLayerId(sysId);
+            const item = mkButton('', function () { soloAtlasLayer(layer, { toggleBackToAll: true }); },
+                'organism-legend-item organism-legend-system');
+            const icon = mkEl('span', 'organism-legend-sym', pal.icon);
+            icon.style.color = pal.membrane;
+            item.append(icon, document.createTextNode(pal.label));
+            item.dataset.legendSystem = sysId;
+            item.setAttribute('aria-pressed', String(picked === layer));
+            item.title = picked === layer ? 'Show every system' : 'Show only ' + pal.label;
+            legendBar.append(item);
         });
         legendBar.append(mkEl('span', 'organism-legend-sep', '|'));
         ['inProcess', 'messageBus', 'bridge', 'httpRpc', 'grpc', 'ipcQueue', 'storage', 'staticImport'].forEach(function (protoId) {
@@ -9100,7 +9113,7 @@
                 if (sceneApi) sceneApi.setSelection(null);
                 syncInspectorHeader();
                 renderInspector();
-            }
+            } else if (!isAllLayersEnabled()) setAllLayersEnabled(true);
         }
     });
 
