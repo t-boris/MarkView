@@ -15,6 +15,7 @@ MarkView runs `claude` in two ways and this file answers both without a model:
     {"write": "<file>", "text": "…"}           write a file in the project (append with "append": true)
     {"commit": "<message>"}                    git add -A and commit
     {"sleep": <seconds>}                       work for a while
+    {"quit": "<last words>"}                   print the words and end without a report, as a CLI that refuses to go on
     {"progress": {…}}                          markview_cockpit_report_progress with the ticket of this step
     {"complete": {"passed": true, "detail": "…", "build": ""}}   markview_cockpit_complete_step with the ticket of this step
     {"ask_many": {"template": "Question {i}?", "start": 1, "count": 26}}   markview_cockpit_ask once per i, results summarised
@@ -175,6 +176,11 @@ def step():
         elif "sleep" in action:
             time.sleep(action["sleep"])
             entry["result"] = {"slept": action["sleep"]}
+        elif "quit" in action:
+            entry["result"] = {"quit": action["quit"]}
+            log(entry)
+            print(action["quit"] + "\r", flush=True)
+            sys.exit(3)
         elif "progress" in action:
             entry["result"] = call(binary, root, "markview_cockpit_report_progress", dict(action["progress"], ticket=ticket))
         elif "complete" in action:

@@ -22,6 +22,7 @@ running app, the network or a real agent CLI.
 | S17 | toolbar marks of the singleton tabs: current, open in the background, closed, six states |
 | S18 | the assistant's title names the run: plan screen, run header and run list show it, the goal the person typed is kept in the saved plan; a plan with no title falls back to the goal's first line (S5) |
 | S19 | a step whose agent stays silent for the 20-minute threshold is interrupted by Cockpit, found to have left nothing behind and retried in a new terminal. Takes 23 minutes: run it by name |
+| S20 | an agent command that ends without a report leaves the terminal at its shell: Cockpit ends the attempt within a minute, quotes the terminal's last lines, retries once and then pauses for the person |
 
 Files: `e2e.py` (orchestrator), `scenarios.py` (plans, probe scripts, checks), `fake-claude.py` (`claude` stand-in: planner,
 step agent and supervisor modes), `e2eprobe.m` (probe dylib with AX steps), `make-fixture.sh` (fixture git project).
