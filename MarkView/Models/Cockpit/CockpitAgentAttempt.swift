@@ -9,10 +9,19 @@ import MarkViewCore
 struct CockpitStepPulse: Equatable {
     let started: Date
     private(set) var lastCall: Date?
+    /// How many checks in a row found the terminal back at its shell.
+    private(set) var shellChecks = 0
 
     init(started: Date) { self.started = started }
 
     mutating func noteCall(at date: Date) { lastCall = date }
+
+    /// One check of the terminal's foreground: true when no program of the shell runs in it, nil when that is not known
+    /// (the start command or the assignment is still on its way, or the terminal has no local PTY).
+    mutating func noteShell(inForeground: Bool?) { shellChecks = inForeground == true ? shellChecks + 1 : 0 }
+
+    /// The agent's command is gone: two checks in a row, so the moment between the typed command and its start does not count.
+    var agentEnded: Bool { shellChecks >= 2 }
 
     /// How long the attempt has shown no sign of life.
     func quiet(now: Date, lastOutput: Date?) -> TimeInterval {
@@ -23,9 +32,18 @@ struct CockpitStepPulse: Equatable {
     /// The reason an attempt is interrupted with, nil while it shows signs of life. The threshold is the one of the
     /// "gone quiet" notice (`CockpitRun.silenceThreshold`).
     func interruption(now: Date, lastOutput: Date?, threshold: TimeInterval = CockpitRun.silenceThreshold) -> String? {
+        if agentEnded { return "The agent's command ended and left its terminal at the shell prompt without reporting a result." }
         let seconds = quiet(now: now, lastOutput: lastOutput)
         guard seconds >= threshold else { return nil }
         return "The agent showed no sign of life for \(Int(seconds / 60)) minutes: nothing was printed in its terminal and it made no call to MarkView."
+    }
+
+    /// The reason with what the terminal showed last, so that a question the agent's program asked at its start
+    /// ("Trust this folder?") or the error it ended with is in the pause itself (BUG-149).
+    static func reason(_ reason: String, screen: String?) -> String {
+        let lines = (screen ?? "").split(whereSeparator: \.isNewline)
+            .map { String($0.trimmingCharacters(in: .whitespaces).prefix(160)) }.filter { !$0.isEmpty }.suffix(8)
+        return lines.isEmpty ? reason : reason + " The terminal's last lines:\n" + lines.joined(separator: "\n")
     }
 }
 
@@ -265,9 +283,21 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
     private func watchPulse() {
         pulse = CockpitStepPulse(started: Date())
         let key = pulseKey
-        PollingScheduler.app.every(60, key: key, pausesWhenHidden: false) { [weak self] in
-            guard let self, let pulse = self.pulse else { PollingScheduler.app.stop(key: key); return }
-            if let reason = pulse.interruption(now: Date(), lastOutput: self.session?.lastOutputAt) { self.cancel(reason: reason) }
+        PollingScheduler.app.every(20, key: key, pausesWhenHidden: false) { [weak self] in
+            guard let self, var pulse = self.pulse else { PollingScheduler.app.stop(key: key); return }
+            pulse.noteShell(inForeground: self.session?.shellInForeground)
+            self.pulse = pulse
+            guard let reason = pulse.interruption(now: Date(), lastOutput: self.session?.lastOutputAt) else { return }
+            self.pulse = nil
+            PollingScheduler.app.stop(key: key)
+            let ticket = self.ticket, session = self.session
+            // task: reads the terminal's screen once for the reason, then ends this attempt if it is still the same one
+            Task { [weak self] in
+                // The whole screen: a program that printed little leaves its text at the top and empty rows below.
+                let screen = await session?.screenTail(lines: 200)
+                guard let self, self.ticket == ticket else { return }
+                self.cancel(reason: CockpitStepPulse.reason(reason, screen: screen))
+            }
         }
     }
 

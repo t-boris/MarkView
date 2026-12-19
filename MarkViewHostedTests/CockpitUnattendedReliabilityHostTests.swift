@@ -107,6 +107,38 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
         XCTAssertEqual(CockpitRun.silenceThreshold, 20 * 60)
     }
 
+    /// An agent command that ended without a report (its CLI refused to start, its update failed, a start-up question was
+    /// answered "exit") is noticed by its terminal being back at the shell, and the pause quotes the screen (BUG-149).
+    func testAnAgentCommandThatEndedIsInterruptedWithWhatItsTerminalShowed() {
+        let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        var pulse = CockpitStepPulse(started: start)
+        let soon = start.addingTimeInterval(40)
+
+        // Not known (command or assignment still on its way) and a program in the foreground: nothing.
+        pulse.noteShell(inForeground: nil)
+        pulse.noteShell(inForeground: false)
+        XCTAssertNil(pulse.interruption(now: soon, lastOutput: soon))
+        // One check at the shell is the moment before the typed command starts; a program after it resets the count.
+        pulse.noteShell(inForeground: true)
+        XCTAssertFalse(pulse.agentEnded)
+        pulse.noteShell(inForeground: false)
+        pulse.noteShell(inForeground: true)
+        XCTAssertNil(pulse.interruption(now: soon, lastOutput: soon))
+        // Two in a row: the command is gone, whatever the terminal printed a moment ago.
+        pulse.noteShell(inForeground: true)
+        let reason = pulse.interruption(now: soon, lastOutput: soon)
+        XCTAssertEqual(reason, "The agent's command ended and left its terminal at the shell prompt without reporting a result.")
+
+        let screen = "\n  Trust this folder?  \n\n /tmp/new-project\n❯ No, exit\n  Yes, I trust this folder\n" + String(repeating: "x", count: 400) + "\n%  \n"
+        let quoted = CockpitStepPulse.reason(reason ?? "", screen: screen)
+        XCTAssertTrue(quoted.hasPrefix((reason ?? "") + " The terminal's last lines:\nTrust this folder?\n/tmp/new-project\n❯ No, exit\nYes, I trust this folder\n"))
+        XCTAssertTrue(quoted.hasSuffix(String(repeating: "x", count: 160) + "\n%"), "long lines are cut, empty ones dropped")
+        XCTAssertEqual(CockpitStepPulse.reason("Reason.", screen: nil), "Reason.", "a terminal that was never shown has no screen")
+        XCTAssertEqual(CockpitStepPulse.reason("Reason.", screen: " \n\n"), "Reason.")
+        let many = (1...20).map { "line \($0)" }.joined(separator: "\n")
+        XCTAssertEqual(CockpitStepPulse.reason("R.", screen: many).components(separatedBy: "\n").count, 9, "the reason and the last eight lines")
+    }
+
     func testBugFilingDisabledWithBugRecordStepIdentifiesBlockerAndPermittedAlternative() {
         var controls = CockpitControls()
         controls.fileBugs = false

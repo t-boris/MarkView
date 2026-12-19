@@ -528,6 +528,34 @@ def s19_verify(ctx):
     ctx.check("the agent was given the step again in a new terminal", len(starts) == 2, len(starts))
 
 
+# S20 -----------------------------------------------------------------------------------------------------------------------------
+# The agent's command ends without a report and leaves the terminal at its shell (a CLI that refuses to start, BUG-149).
+
+S20_WORDS = "E2E agent refuses to go on"
+S20_REASON = "The agent's command ended and left its terminal at the shell prompt without reporting a result."
+S20_PLAN = plan(step("Leaves", [{"quit": S20_WORDS}, done("Never said.")]))
+
+
+def s20_script(ctx):
+    return script(opening(ctx, "Work the scripted step.") + [BIG, "wait 1"] + propose_and_approve(ctx)
+                  + ["wait 150", "dump %s/dump-ended.txt" % ctx.out] + quit_app())
+
+
+def s20_verify(ctx):
+    run = only_run(ctx)
+    events = [(e.get("kind"), e.get("text") or "") for e in (run or {}).get("events") or []]
+    paused = [text for kind, text in events if kind == "paused" and text.startswith(S20_REASON)]
+    ctx.check("both attempts were ended by Cockpit with the reason", len(paused) == 2, [e for e in events if e[0] == "paused"])
+    # The run's event list shortens a long text; the pause itself keeps it whole.
+    waiting = (run or {}).get("waitingReason") or ""
+    ctx.check("the pause quotes what the terminal showed", waiting.startswith(S20_REASON + " The terminal's last lines:") and S20_WORDS in waiting, waiting[-200:])
+    ctx.check("the first interruption was retried once, the second left the run paused for the person",
+              len([1 for kind, text in events if kind == "recovered" and "retrying step 1" in text]) == 1 and (run or {}).get("status") == "paused",
+              ((run or {}).get("status"), [e for e in events if e[0] == "recovered"]))
+    starts = [e for e in ctx.agent_log() if e.get("event") == "step start"]
+    ctx.check("the agent was started twice", len(starts) == 2, len(starts))
+
+
 # S18 -----------------------------------------------------------------------------------------------------------------------------
 
 S18_GOAL = "Please check the greeting function in the sample project very carefully and tell me everything that is wrong with it"
@@ -613,6 +641,7 @@ ALL.update({
     "S13": supervisor_scenario("S13", "a step's model and the run's timeline", [S13_PLAN], verify=s13_verify),
     "S14": {"name": "S14", "title": "pictures of both screens", "seconds": 220, "plans": [S14_PLAN], "script": s14_script, "verify": s14_verify, "during": None},
     "S15": {"name": "S15", "title": "levers and notes on the instrument panel", "seconds": 300, "plans": [S15_PLAN], "script": s15_script, "verify": s15_verify, "during": None},
+    "S20": {"name": "S20", "title": "an agent command that ends without a report", "seconds": 260, "plans": [S20_PLAN], "script": s20_script, "verify": s20_verify, "during": None},
     "S19": {"name": "S19", "title": "a silent step is interrupted and retried", "seconds": 1400, "plans": [S19_PLAN], "script": s19_script, "verify": s19_verify, "during": None},
     "S18": {"name": "S18", "title": "the assistant's title names the run", "seconds": 200, "plans": [S18_PLAN], "script": s18_script, "verify": s18_verify, "during": None},
     "S17": {"name": "S17", "title": "toolbar marks of the singleton tabs", "seconds": 120, "plans": [], "script": s17_script, "verify": s17_verify, "during": None},

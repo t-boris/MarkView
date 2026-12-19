@@ -639,6 +639,14 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, TerminalC
     /// A prompt is waiting for the terminal to be ready for it.
     var hasPendingPaste: Bool { !pendingPastes.isEmpty }
 
+    /// The terminal is back at its shell: no program started from it is in the foreground. nil while that says nothing:
+    /// a terminal without a local PTY, a start command not typed yet, a prompt still waiting to be pasted.
+    var shellInForeground: Bool? {
+        guard masterFD >= 0, childPID > 0, !hasPendingPaste, startupSentAt != nil || (startupCommand?.isEmpty ?? true) else { return nil }
+        let group = tcgetpgrp(masterFD)
+        return group > 0 ? group == childPID : nil
+    }
+
     /// The last `lines` rows of what the terminal shows, scrollback included; nil until its page has loaded
     /// (a terminal that was never shown has no screen yet).
     func screenTail(lines: Int) async -> String? {
