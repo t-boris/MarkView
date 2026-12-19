@@ -285,6 +285,16 @@
       ]
     },
     {
+      "name": "discussion-live-run",
+      "script": "tools/tests/discussion-live-run.sh",
+      "tier": "live",
+      "sources": [
+        "MarkView/Models/Lifecycle/FeatureAI.swift",
+        "MarkView/Models/Lifecycle/FeaturePreviewAI.swift",
+        "MarkViewHostedTests/FeaturePreviewHostTests.swift"
+      ]
+    },
+    {
       "name": "prototype-live-run",
       "script": "tools/tests/prototype-live-run.sh",
       "tier": "live",
