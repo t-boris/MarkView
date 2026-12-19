@@ -15,6 +15,7 @@ MarkView runs `claude` in two ways and this file answers both without a model:
     {"write": "<file>", "text": "…"}           write a file in the project (append with "append": true)
     {"commit": "<message>"}                    git add -A and commit
     {"sleep": <seconds>}                       work for a while
+    {"chatter": <seconds>}                     print a line every second and call nothing, as an idle screen that repaints
     {"quit": "<last words>"}                   print the words and end without a report, as a CLI that refuses to go on
     {"progress": {…}}                          markview_cockpit_report_progress with the ticket of this step
     {"complete": {"passed": true, "detail": "…", "build": ""}}   markview_cockpit_complete_step with the ticket of this step
@@ -176,6 +177,12 @@ def step():
         elif "sleep" in action:
             time.sleep(action["sleep"])
             entry["result"] = {"slept": action["sleep"]}
+        elif "chatter" in action:
+            # An idle screen that repaints: a line every second and no call.
+            for tick in range(int(action["chatter"])):
+                print("idle %d\r" % tick, flush=True)
+                time.sleep(1)
+            entry["result"] = {"chattered": action["chatter"]}
         elif "quit" in action:
             entry["result"] = {"quit": action["quit"]}
             log(entry)

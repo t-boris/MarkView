@@ -508,7 +508,8 @@ def s16_verify(ctx):
 # Long by nature (the silence threshold is 20 minutes): run it by name, not with the quick scenarios.
 
 S19_REASON = "The agent showed no sign of life for 20 minutes"
-S19_PLAN = plan(step("Silent", [{"sleep": 1700}, done("Woke up.")]))
+S19_PLAN = plan(step("Silent", [{"progress": {"passNumber": 1, "activity": "Started", "latestChange": "none", "bugs": [], "fixes": [], "blockers": []}},
+                                {"sleep": 1700}, done("Woke up.")]))
 
 
 def s19_script(ctx):
@@ -526,6 +527,32 @@ def s19_verify(ctx):
     ctx.check("the step was started twice", len([1 for kind, _ in events if kind == "stepStarted"]) == 2, [k for k, _ in events])
     starts = [e for e in ctx.agent_log() if e.get("event") == "step start"]
     ctx.check("the agent was given the step again in a new terminal", len(starts) == 2, len(starts))
+
+
+# S21, S22 ------------------------------------------------------------------------------------------------------------------------
+# The agent never takes its assignment (BUG-150): no call to MarkView. S21: its terminal is silent as well (3 minutes).
+# S22: its screen keeps repainting (20 minutes; long by nature, run it by name).
+
+NOT_STARTED = "The agent did not start on its assignment"
+S21_PLAN = plan(step("Idle", [{"sleep": 1700}, done("Woke up.")]))
+S22_PLAN = plan(step("Repaints", [{"chatter": 1700}, done("Woke up.")]))
+
+
+def not_started_scenario(name, title, plan_, wait, words):
+    def run_script(ctx):
+        return script(opening(ctx, "Work the scripted step.") + [BIG, "wait 1"] + propose_and_approve(ctx)
+                      + ["wait %d" % wait, "dump %s/dump-idle.txt" % ctx.out] + quit_app())
+
+    def verify(ctx):
+        run = only_run(ctx)
+        events = [(e.get("kind"), e.get("text") or "") for e in (run or {}).get("events") or []]
+        paused = [text for kind, text in events if kind == "paused" and text.startswith(NOT_STARTED)]
+        ctx.check("the attempt was ended by Cockpit: " + words, len(paused) >= 1 and words in paused[0], [e for e in events if e[0] == "paused"])
+        ctx.check("the interruption left nothing behind and the step was retried",
+                  any(kind == "recovered" and "retrying step 1" in text for kind, text in events), [e for e in events if e[0] == "recovered"])
+        starts = [e for e in ctx.agent_log() if e.get("event") == "step start"]
+        ctx.check("the agent was given the step again in a new terminal", len(starts) == 2, len(starts))
+    return {"name": name, "title": title, "seconds": wait + 110, "plans": [plan_], "script": run_script, "verify": verify, "during": None}
 
 
 # S20 -----------------------------------------------------------------------------------------------------------------------------
@@ -642,6 +669,8 @@ ALL.update({
     "S14": {"name": "S14", "title": "pictures of both screens", "seconds": 220, "plans": [S14_PLAN], "script": s14_script, "verify": s14_verify, "during": None},
     "S15": {"name": "S15", "title": "levers and notes on the instrument panel", "seconds": 300, "plans": [S15_PLAN], "script": s15_script, "verify": s15_verify, "during": None},
     "S20": {"name": "S20", "title": "an agent command that ends without a report", "seconds": 260, "plans": [S20_PLAN], "script": s20_script, "verify": s20_verify, "during": None},
+    "S21": not_started_scenario("S21", "an agent that never takes its step, silent terminal", S21_PLAN, 260, "nothing was printed in its terminal"),
+    "S22": not_started_scenario("S22", "an agent that never takes its step, repainting screen", S22_PLAN, 1290, "it made no call to MarkView in the 2"),
     "S19": {"name": "S19", "title": "a silent step is interrupted and retried", "seconds": 1400, "plans": [S19_PLAN], "script": s19_script, "verify": s19_verify, "during": None},
     "S18": {"name": "S18", "title": "the assistant's title names the run", "seconds": 200, "plans": [S18_PLAN], "script": s18_script, "verify": s18_verify, "during": None},
     "S17": {"name": "S17", "title": "toolbar marks of the singleton tabs", "seconds": 120, "plans": [], "script": s17_script, "verify": s17_verify, "during": None},
