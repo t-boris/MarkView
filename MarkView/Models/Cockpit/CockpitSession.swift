@@ -522,6 +522,7 @@ final class CockpitSession: ObservableObject {
         return CockpitAgentAttempt(assistants: assistants, root: root,
             onFixCycle: { [weak self] count in if let stepID { self?.execution?.noteFixCycles(fromGate: count, stepID: stepID) } },
             onGate: { [weak self] tool, refusal in self?.execution?.noteGate(tool: tool, refusal: refusal, stepID: stepID) },
+            onReminder: { [weak self] quiet in self?.execution?.noteReminder(quiet: quiet, stepID: stepID) },
             askSupervisor: { [root] prompt, tool, model in
                 let supervising = AIOperation<CLICompletion.Request, CockpitSupervisor.Answer>(
                     name: "cockpit-supervisor",

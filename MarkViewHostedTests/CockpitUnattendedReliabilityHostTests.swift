@@ -76,36 +76,33 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
 
     // MARK: REQ-001 — Validate feasibility before launch (DEC-027, DEC-031)
 
-    /// A step attempt without a sign of life is interrupted at the silence threshold; one whose agent prints or calls
-    /// MarkView is left alone (BUG-148: a step that never started stood for 2 h 24 min until its terminal was closed by hand).
-    func testAStepWithoutASignOfLifeIsInterruptedAndAWorkingOneIsNot() {
+    /// A step that never started stood for 2 h 24 min until its terminal was closed by hand (BUG-148). An attempt's quiet time
+    /// counts from the later of its last call and its last output; an agent that took its step and then goes quiet, with a
+    /// silent terminal as well, is asked first and interrupted only when the question brings no call (DEC-041).
+    func testAStepThatWentQuietIsAskedAndThenInterrupted() {
         let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
         func minutes(_ value: Double) -> Date { start.addingTimeInterval(value * 60) }
         let untouched = CockpitStepPulse(started: start)
         XCTAssertEqual(untouched.quiet(now: minutes(144), lastOutput: nil), 144 * 60, "the 2 h 24 min of the real run")
-        var working = CockpitStepPulse(started: start)
-        working.noteCall(at: start)
-
-        // An agent that took its step and then went quiet: nothing printed, no further call.
-        XCTAssertNil(working.interruption(now: minutes(19.9), lastOutput: nil))
-        let reason = working.interruption(now: minutes(20), lastOutput: nil)
-        XCTAssertEqual(reason, "The agent showed no sign of life for 20 minutes: nothing was printed in its terminal and it made no call to MarkView.")
-
-        // A working agent keeps its terminal busy: silence counts from the last thing it printed.
-        XCTAssertNil(working.interruption(now: minutes(30), lastOutput: minutes(15)))
-        XCTAssertNotNil(working.interruption(now: minutes(36), lastOutput: minutes(15)))
-        XCTAssertNil(working.interruption(now: minutes(600), lastOutput: minutes(599)), "a long step is never interrupted while it prints")
-
-        // A call to MarkView (a report, a question to the supervisor, any gated tool) is a sign of life too.
-        var reporting = CockpitStepPulse(started: start)
-        reporting.noteCall(at: minutes(25))
-        XCTAssertNil(reporting.interruption(now: minutes(44), lastOutput: nil))
-        XCTAssertNotNil(reporting.interruption(now: minutes(45), lastOutput: nil))
-        XCTAssertNil(reporting.interruption(now: minutes(45), lastOutput: minutes(40)), "the later of the two signs counts")
-
         // Output older than the attempt (the shell's banner before the agent was given the step) does not make it older.
         XCTAssertEqual(untouched.quiet(now: minutes(5), lastOutput: minutes(-3)), 5 * 60)
-        // The threshold is the one of the "gone quiet" notice.
+
+        var working = CockpitStepPulse(started: start)
+        working.noteCall(at: start)
+        // Nothing printed, no further call: not ended at the threshold, asked.
+        XCTAssertNil(working.interruption(now: minutes(20), lastOutput: nil))
+        XCTAssertTrue(working.reminderDue(now: minutes(20)))
+        working.noteReminder(at: minutes(20))
+        XCTAssertNil(working.interruption(now: minutes(39.9), lastOutput: minutes(20)))
+        XCTAssertEqual(working.interruption(now: minutes(40), lastOutput: minutes(20)),
+                       "The agent stopped reporting: it made no call to MarkView for 40 minutes, 20 of them after Cockpit asked for a report in its terminal.")
+        // A long step that reports is never interrupted.
+        var reporting = CockpitStepPulse(started: start)
+        for minute in stride(from: 0.0, through: 600, by: 15) {
+            reporting.noteCall(at: minutes(minute))
+            XCTAssertFalse(reporting.reminderDue(now: minutes(minute + 14)))
+            XCTAssertNil(reporting.interruption(now: minutes(minute + 14), lastOutput: nil))
+        }
         XCTAssertEqual(CockpitRun.silenceThreshold, 20 * 60)
     }
 
@@ -135,6 +132,54 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
         XCTAssertNil(started.interruption(now: minutes(25), lastOutput: minutes(24.9)))
         XCTAssertNil(started.interruption(now: minutes(30), lastOutput: minutes(17.2)), "13 minutes of quiet after a call is under the limit")
         XCTAssertEqual(CockpitRun.startSilenceThreshold, 3 * 60)
+    }
+
+    /// An agent that took its step and then makes no call to MarkView is asked once in its terminal for a report, whatever
+    /// its screen prints (an idle Codex repaints for ever); it is interrupted only when the question brings no call either,
+    /// and a call clears the question so a later silence is asked about again (DEC-041).
+    func testAnAgentThatStoppedReportingIsAskedBeforeItIsInterrupted() throws {
+        let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        func minutes(_ value: Double) -> Date { start.addingTimeInterval(value * 60) }
+        var pulse = CockpitStepPulse(started: start)
+
+        // Before the first call the question is never asked: that case is restarted (BUG-150).
+        XCTAssertFalse(pulse.reminderDue(now: minutes(19)))
+        pulse.noteCall(at: minutes(1))
+        XCTAssertFalse(pulse.reminderDue(now: minutes(20.9)))
+        XCTAssertTrue(pulse.reminderDue(now: minutes(21)), "20 minutes after its last call")
+        // A repainting screen keeps the attempt alive, and does not stand for a report.
+        XCTAssertNil(pulse.interruption(now: minutes(21), lastOutput: minutes(20.99)))
+
+        pulse.noteReminder(at: minutes(21))
+        XCTAssertFalse(pulse.reminderDue(now: minutes(30)), "asked once per silence")
+        XCTAssertNil(pulse.interruption(now: minutes(40.9), lastOutput: minutes(40.89)))
+        XCTAssertEqual(pulse.interruption(now: minutes(41), lastOutput: minutes(40.99)),
+                       "The agent stopped reporting: it made no call to MarkView for 40 minutes, 20 of them after Cockpit asked for a report in its terminal.")
+
+        // An agent at work answers with a report: the question is settled, and the next silence is asked about again.
+        pulse.noteCall(at: minutes(24))
+        XCTAssertNil(pulse.remindedAt)
+        XCTAssertNil(pulse.interruption(now: minutes(43), lastOutput: minutes(42.99)))
+        XCTAssertTrue(pulse.reminderDue(now: minutes(44)))
+
+        // A command that ended is not asked anything: its terminal is a shell.
+        pulse.noteShell(inForeground: true)
+        pulse.noteShell(inForeground: true)
+        XCTAssertFalse(pulse.reminderDue(now: minutes(60)))
+        XCTAssertEqual(CockpitRun.reminderAnswerThreshold, 20 * 60)
+
+        // The run's timeline says that the agent was asked; a run that is not running notes nothing.
+        let plan = makePlan(steps: [step("One")])
+        var run = CockpitRun(plan: plan)
+        run.noteReminder(minutes: 20)
+        XCTAssertFalse((run.events ?? []).contains { $0.kind == .note })
+        XCTAssertTrue(run.start(approval: try XCTUnwrap(CockpitApproval(plan: plan, productionConfirmed: false)), at: 0))
+        run.noteReminder(minutes: 20, stepID: plan.steps[0].id)
+        let events: [CockpitRunEvent] = run.events ?? []
+        let noted: CockpitRunEvent = try XCTUnwrap(events.last)
+        XCTAssertEqual(noted.kind, .note)
+        XCTAssertEqual(noted.stepID, plan.steps[0].id.uuidString)
+        XCTAssertEqual(noted.text, "No call to MarkView from the step's agent for 20 minutes: Cockpit asked it in its terminal to report or to complete the step.")
     }
 
     /// An agent command that ended without a report (its CLI refused to start, its update failed, a start-up question was

@@ -665,6 +665,11 @@ final class CockpitExecution: ObservableObject {
         saveInBackground({ $0.noteRefusal("\(tool) refused: \(refusal)", stepID: stepID) }, failure: "A refusal could not be saved")
     }
 
+    /// Step `stepID`'s agent was asked in its terminal for a report after `quiet` seconds without a call.
+    func noteReminder(quiet: TimeInterval, stepID: UUID? = nil) {
+        saveInBackground({ $0.noteReminder(minutes: Int(quiet / 60), stepID: stepID) }, failure: "A reminder could not be saved")
+    }
+
     /// The gate saw step `stepID`'s agent move a bug into fixing: `count` such moves in that step.
     func noteFixCycles(fromGate count: Int, stepID: UUID) {
         meters[stepID]?.noteGate(cycles: count)

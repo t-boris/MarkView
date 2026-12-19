@@ -565,6 +565,13 @@ struct CockpitRun: Codable, Equatable {
 
     /// The coordinator paused or resumed the run (the person's Pause, a limit). The run's own status follows only at a step's end,
     /// so this is what puts the pause on the timeline.
+    /// Cockpit asked the agent of a step in its terminal for a report (DEC-041).
+    mutating func noteReminder(minutes: Int, stepID: UUID? = nil, now: Date = Date()) {
+        guard status == .running else { return }
+        let index = stepID.flatMap { id in currentMembers.first { steps[$0].stepID == id } } ?? currentIndex
+        log(.note, step: index, "No call to MarkView from the step's agent for \(minutes) minutes: Cockpit asked it in its terminal to report or to complete the step.", at: now)
+    }
+
     mutating func notePauseState(paused: Bool, reason: String, now: Date = Date()) {
         // A failed step already paused the run and said why; only a pause the person or a limit caused is news.
         if paused && status == .paused { return }
@@ -951,6 +958,11 @@ extension CockpitRun {
     /// given the step. In 247 recorded steps the first call came after 23 s (median) and 96 s (95 %); the late ones (17
     /// minutes at most) had a terminal at work the whole time.
     static let startSilenceThreshold: TimeInterval = 3 * 60
+
+    /// How long an agent that was asked in its terminal for a report may still make no call to MarkView (DEC-041). With the
+    /// 20 minutes before the question that is 40: in 1,551 recorded gaps between an agent's calls inside a step, agents at
+    /// work stayed without a call for 30 minutes at most (the one longer gap, 174 minutes, was an agent that waited).
+    static let reminderAnswerThreshold: TimeInterval = 20 * 60
 
     /// How long the running step's agent has been quiet: since its last sign of life, or since the step began when it has shown none.
     /// nil when no step is running. `activity` is a sign of life that was too small to save (a MarkView tool call).
