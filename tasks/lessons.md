@@ -749,3 +749,6 @@ redraw the preview) and say what was done; the assistant is told it cannot write
 permission. Boris: the discussion is the main way to change the preview, and the preview must reflect everything said there.
 Hosted tests refuse a real assistant (`AIAssistantRunner.MissingTestRunner`); a live run sets a test runner that calls
 `CLICompletion.run` with `toolOverride` (as `ManualPrototypeLiveHostTests` does), e.g. `tools/tests/discussion-live-run.sh codex`.
+A new suite in `tools/tests/manifest.json` also raises its `suiteCount`, which `RepositoryHygieneTests` checks; I skipped
+`swift test --package-path Packages/MarkViewCore` because no package file changed, and CI's `build` job of PR #544 failed on
+it (fixed in PR #545). Run the full verification list of CLAUDE.md on every pull request, the package tests included.
