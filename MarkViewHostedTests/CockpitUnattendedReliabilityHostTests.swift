@@ -82,17 +82,19 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
         let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
         func minutes(_ value: Double) -> Date { start.addingTimeInterval(value * 60) }
         let untouched = CockpitStepPulse(started: start)
-
-        // The agent never took its assignment: nothing printed, no call.
-        XCTAssertNil(untouched.interruption(now: minutes(19.9), lastOutput: nil))
-        let reason = untouched.interruption(now: minutes(20), lastOutput: nil)
-        XCTAssertEqual(reason, "The agent showed no sign of life for 20 minutes: nothing was printed in its terminal and it made no call to MarkView.")
         XCTAssertEqual(untouched.quiet(now: minutes(144), lastOutput: nil), 144 * 60, "the 2 h 24 min of the real run")
+        var working = CockpitStepPulse(started: start)
+        working.noteCall(at: start)
+
+        // An agent that took its step and then went quiet: nothing printed, no further call.
+        XCTAssertNil(working.interruption(now: minutes(19.9), lastOutput: nil))
+        let reason = working.interruption(now: minutes(20), lastOutput: nil)
+        XCTAssertEqual(reason, "The agent showed no sign of life for 20 minutes: nothing was printed in its terminal and it made no call to MarkView.")
 
         // A working agent keeps its terminal busy: silence counts from the last thing it printed.
-        XCTAssertNil(untouched.interruption(now: minutes(30), lastOutput: minutes(15)))
-        XCTAssertNotNil(untouched.interruption(now: minutes(36), lastOutput: minutes(15)))
-        XCTAssertNil(untouched.interruption(now: minutes(600), lastOutput: minutes(599)), "a long step is never interrupted while it prints")
+        XCTAssertNil(working.interruption(now: minutes(30), lastOutput: minutes(15)))
+        XCTAssertNotNil(working.interruption(now: minutes(36), lastOutput: minutes(15)))
+        XCTAssertNil(working.interruption(now: minutes(600), lastOutput: minutes(599)), "a long step is never interrupted while it prints")
 
         // A call to MarkView (a report, a question to the supervisor, any gated tool) is a sign of life too.
         var reporting = CockpitStepPulse(started: start)
@@ -105,6 +107,34 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
         XCTAssertEqual(untouched.quiet(now: minutes(5), lastOutput: minutes(-3)), 5 * 60)
         // The threshold is the one of the "gone quiet" notice.
         XCTAssertEqual(CockpitRun.silenceThreshold, 20 * 60)
+    }
+
+    /// An agent that never took its assignment (it was pasted into a start-up question and lost) has made no call to
+    /// MarkView. With a silent terminal it is restarted after 3 minutes; with a terminal that keeps printing (an idle Codex
+    /// repaints its screen) after 20, because a screen is no evidence of work before the first call (BUG-150).
+    func testAnAgentThatNeverTookItsAssignmentIsRestarted() {
+        let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        func minutes(_ value: Double) -> Date { start.addingTimeInterval(value * 60) }
+        let idle = CockpitStepPulse(started: start)
+
+        // Silent terminal (Claude Code at an empty prompt): the last thing printed was the CLI's start-up screen.
+        XCTAssertNil(idle.interruption(now: minutes(3.4), lastOutput: minutes(0.5)))
+        XCTAssertEqual(idle.interruption(now: minutes(3.5), lastOutput: minutes(0.5)),
+                       "The agent did not start on its assignment: 3 minutes after it was given the step it had made no call to MarkView and nothing was printed in its terminal.")
+        XCTAssertNotNil(idle.interruption(now: minutes(3), lastOutput: nil))
+
+        // Repainting terminal (an idle Codex): output a second ago, still no call.
+        XCTAssertNil(idle.interruption(now: minutes(19.9), lastOutput: minutes(19.89)))
+        XCTAssertEqual(idle.interruption(now: minutes(20), lastOutput: minutes(19.99)),
+                       "The agent did not start on its assignment: it made no call to MarkView in the 20 minutes since it was given the step.")
+
+        // The slowest real first call (17 minutes, terminal at work) is left alone, and so is everything after a first call.
+        XCTAssertNil(idle.interruption(now: minutes(17.1), lastOutput: minutes(17.09)))
+        var started = idle
+        started.noteCall(at: minutes(17.1))
+        XCTAssertNil(started.interruption(now: minutes(25), lastOutput: minutes(24.9)))
+        XCTAssertNil(started.interruption(now: minutes(30), lastOutput: minutes(17.2)), "13 minutes of quiet after a call is under the limit")
+        XCTAssertEqual(CockpitRun.startSilenceThreshold, 3 * 60)
     }
 
     /// An agent command that ended without a report (its CLI refused to start, its update failed, a start-up question was

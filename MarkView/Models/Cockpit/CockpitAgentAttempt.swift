@@ -31,9 +31,22 @@ struct CockpitStepPulse: Equatable {
 
     /// The reason an attempt is interrupted with, nil while it shows signs of life. The threshold is the one of the
     /// "gone quiet" notice (`CockpitRun.silenceThreshold`).
-    func interruption(now: Date, lastOutput: Date?, threshold: TimeInterval = CockpitRun.silenceThreshold) -> String? {
+    func interruption(now: Date, lastOutput: Date?, threshold: TimeInterval = CockpitRun.silenceThreshold,
+                      startThreshold: TimeInterval = CockpitRun.startSilenceThreshold) -> String? {
         if agentEnded { return "The agent's command ended and left its terminal at the shell prompt without reporting a result." }
         let seconds = quiet(now: now, lastOutput: lastOutput)
+        if lastCall == nil {
+            // The assignment was never taken (BUG-150): an agent at work reports within seconds, and its screen is not
+            // evidence of work, since an idle one can repaint for ever.
+            if seconds >= startThreshold {
+                return "The agent did not start on its assignment: \(Int(seconds / 60)) minutes after it was given the step it had made no call to MarkView and nothing was printed in its terminal."
+            }
+            let given = now.timeIntervalSince(started)
+            if given >= threshold {
+                return "The agent did not start on its assignment: it made no call to MarkView in the \(Int(given / 60)) minutes since it was given the step."
+            }
+            return nil
+        }
         guard seconds >= threshold else { return nil }
         return "The agent showed no sign of life for \(Int(seconds / 60)) minutes: nothing was printed in its terminal and it made no call to MarkView."
     }

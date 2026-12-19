@@ -947,6 +947,11 @@ extension CockpitRun {
     /// How long a running step may go without any sign of life before the person is warned.
     static let silenceThreshold: TimeInterval = 20 * 60
 
+    /// How long a step's agent may stay without a call to MarkView and without a line in its terminal right after it was
+    /// given the step. In 247 recorded steps the first call came after 23 s (median) and 96 s (95 %); the late ones (17
+    /// minutes at most) had a terminal at work the whole time.
+    static let startSilenceThreshold: TimeInterval = 3 * 60
+
     /// How long the running step's agent has been quiet: since its last sign of life, or since the step began when it has shown none.
     /// nil when no step is running. `activity` is a sign of life that was too small to save (a MarkView tool call).
     /// While a group runs, each member is quiet since its own last sign of life (`stepActivity`: its MarkView tool calls), and the run
