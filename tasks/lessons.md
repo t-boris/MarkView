@@ -721,3 +721,10 @@ plan with the real agent in a new folder: swap the harness's stand-in for a wrap
 steps (the last one is read-only) and the "Fix bugs" control on when a step writes a file. To see what a CLI shows first,
 start it in a PTY by hand with the app's flags and read the screen; do not guess.
 
+## Terminal output is not a sign of life (2026-12-18)
+
+BUG-148 took "the terminal printed something" for a working agent. An idle Codex repaints its screen all the time, so the
+rule never fired for it (BUG-150); I only saw it by running the real CLI and counting its output while idle. Before a rule
+rests on a signal, measure the signal on every real program it will meet, idle and at work. Thresholds come from the
+recorded runs (`.dde/cockpit/runs`: time from `stepStarted` to the agent's first report), not from a guess.
+

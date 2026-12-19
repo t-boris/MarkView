@@ -1,3 +1,26 @@
+# BUG-150 · Cockpit restarts an agent that never took its assignment (2026-12-18, 7.58.5)
+
+Found by a run with the real Codex 0.179.0: "Trust this folder?" in a new folder ("Trust and continue" preselected)
+takes the pasted assignment; Codex then waits at an empty prompt and repaints its screen all the time (545 chunks in 60
+idle seconds), so the silence rule of 7.58.3 never fired for it.
+
+- [x] N1 `CockpitStepPulse.interruption`: before the first call to MarkView, no call + silent terminal for 3 minutes
+      (`CockpitRun.startSilenceThreshold`) or no call for 20 minutes whatever is printed ends the attempt.
+- [x] N2 Threshold from data: 247 steps of 22 recorded runs, first call after 23 s (median), 96 s (95 %), 17 min at most.
+- [x] N3 Tests: `testAnAgentThatNeverTookItsAssignmentIsRestarted`; scenarios S21, S22, `chatter`; S19 reports once first.
+- [x] N4 Delivery: PR #539 merged (35d8dcde); release v7.58.5 (notarized, stapled, `spctl` accepts it).
+
+## Review
+
+- Cockpit hosted tests 72 passed; architecture lint; SwiftLint 49.
+- Invisible app copy: S21 interrupted after 3 min 12 s and retried; S22 after 20 min 14 s and retried; S19, S20, S5 pass.
+- The real Codex on main 7.58.4: first run in a new folder silent for 7 minutes; second run in the same folder (trust
+  saved by the first) finished, both steps passed.
+
+Not done: the real Codex in a new folder on 7.58.5 (20 minutes, retry, finish) was not run. An agent that called MarkView
+once and then stops at a repainting prompt without completing is still not ended. A CLI silent for more than 3 minutes
+before its first call would be restarted once.
+
 # BUG-149 · Cockpit notices an agent command that ended without a report (2026-12-18, 7.58.4)
 
 Found by the first run with the real Claude Code (see the follow-up under BUG-148): "Trust this folder?" in a folder the
