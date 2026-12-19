@@ -21,8 +21,9 @@ extension FeatureAssistant {
     /// preview is revised, its broken scripts included. A generated preview whose script does not parse gets one repair round
     /// and is never saved broken: the earlier preview stays (BUG-151). Returns nil when the overview link opens the new
     /// preview, else what went wrong (also in `error`).
+    /// The preview reflects the feature's discussion; `instruction` is what the person asks of the preview now (BUG-153).
     @discardableResult
-    func generatePreview(_ slug: String) async -> String? {
+    func generatePreview(_ slug: String, instruction: String = "") async -> String? {
         guard let feature = store.feature(slug) else { return "The feature \(slug) was not found." }
         let requirements = feature.activeRequirements.map { requirement in
             "### \(requirement.id) \(requirement.title)\n\(requirement.section("Statement").prefix(2_000))\n"
@@ -31,6 +32,7 @@ extension FeatureAssistant {
         let previewFolder = feature.folder.appendingPathComponent(FeaturePreview.folderName, isDirectory: true)
         let current = await Task.detached { FeaturePreview.textFiles(in: previewFolder, limit: 80_000) }.value
         let currentProblems = await Task.detached { FeaturePreviewScripts.problems(in: current) }.value
+        let discussion = store.discussion(slug, limit: 16_000)
         let prompt = """
         # Feature: \(feature.title)
 
@@ -38,6 +40,9 @@ extension FeatureAssistant {
         \(requirements.isEmpty ? "" : "\n## Requirements\n\n" + requirements.prefix(60_000))
         \(current.isEmpty ? "" : "\n## The current preview (\(FeaturePreview.folderName)/), to revise\n\n" + Self.listing(current)
             + (currentProblems.isEmpty ? "" : "\nIt opens blank because a script does not parse; fix it:\n" + Self.listing(currentProblems)))
+        \(discussion.isEmpty ? "" : "\n## The discussion\n\nWhat the team said about this feature, oldest first. The preview shows "
+            + "everything asked for here; where a later message changes an earlier one, the later one counts.\n\n" + discussion)
+        \(instruction.isEmpty ? "" : "\n## Asked of the preview now\n\n" + instruction)
 
         Task: make the HTML preview of this feature: a static mock-up that shows a reviewer what the proposed UI will look \
         like before anything is built. Read the project's code and styles (read-only) so the preview looks like the product \
@@ -47,6 +52,7 @@ extension FeatureAssistant {
         - When the feature touches several screens or is a new application, the reviewer must reach every affected screen.
         - The reviewer must reach every visually distinct state the specification names (for example loading, empty, error, \
         selected, disabled), also when only one screen changes. Links or lightweight controls (tabs, buttons) are enough.
+        - Show what the discussion asked for, and do first what is asked of the preview now.
         - Static HTML is enough: no real behaviour, no data loading, no build step.
         - It must open from disk from a fresh checkout: no network, no CDN, no external fonts or images; use CSS and inline \
         SVG. Every local file it needs is returned in `files` and referenced by a relative path.

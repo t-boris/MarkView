@@ -149,7 +149,15 @@ final class FeatureAssistant: ObservableObject {
     /// "Decide all for me" progress per feature: findings done, total.
     @Published var decideProgress: [String: (done: Int, total: Int)] = [:]
     /// The settlement apply running per feature (`applyDecisions`).
-    private var applying: [String: Task<Void, Never>] = [:]
+    private var applying: [String: Task<ApplyOutcome, Never>] = [:]
+
+    /// What an apply of the pending settlements did: the objects it rewrote ("REQ-002", "the overview"), whether it handed a UI
+    /// change to the preview, and whether it failed (the settlements stay pending for the next apply).
+    struct ApplyOutcome: Sendable {
+        var written: [String] = []
+        var previewHandled = false
+        var failed = false
+    }
 
     /// Steps being prepared (context, files) before their AI call — shown as running at once.
     @Published private(set) var preparing: Set<String> = []
@@ -1457,25 +1465,27 @@ final class FeatureAssistant: ObservableObject {
     /// One apply at a time per feature: a caller waits for a running one and then applies what is
     /// still pending, so a review never reads requirements half-way through being rewritten (BUG-024:
     /// a review started during the apply of a resolution reported the old text).
-    func applyDecisions(_ slug: String) async {
-        while let running = applying[slug] { await running.value }
+    @discardableResult
+    func applyDecisions(_ slug: String) async -> ApplyOutcome {
+        while let running = applying[slug] { _ = await running.value }
         let task = Task {
-            await self.applyPending(slug)
+            let outcome = await self.applyPending(slug)
             self.applying[slug] = nil
+            return outcome
         }
         applying[slug] = task
-        await task.value
+        return await task.value
     }
 
-    private func applyPending(_ slug: String) async {
+    private func applyPending(_ slug: String) async -> ApplyOutcome {
         let key = "apply:" + slug
-        guard let feature = store.feature(slug) else { return }
+        guard let feature = store.feature(slug) else { return ApplyOutcome() }
         let decisions = feature.settlementsToApply
-        guard !decisions.isEmpty else { return }
+        guard !decisions.isEmpty else { return ApplyOutcome() }
         preparing.insert(key)
         defer { preparing.remove(key) }
         let requirements = feature.activeRequirements
-        guard let routed = await decisionTargets(feature, decisions: decisions, requirements: requirements) else { return }
+        guard let routed = await decisionTargets(feature, decisions: decisions, requirements: requirements) else { return ApplyOutcome(failed: true) }
         let targets = routed.targets
         // Every rewrite is one assistant process, a few at a time. None reads another's answer (each prompt has the overview and its
         // requirement as they were before this apply) and each writes its own file, so the overview's rewrite runs among the
@@ -1497,7 +1507,7 @@ final class FeatureAssistant: ObservableObject {
                 return (edits > 0 ? "the overview" : nil, true)
             }
         })
-        guard let outcomes, outcomes.allSatisfy(\.ok) else { return }
+        guard let outcomes, outcomes.allSatisfy(\.ok) else { return ApplyOutcome(failed: true) }
         let rewritten = outcomes.compactMap(\.written)
         markApplied(decisions, in: slug)
         if !rewritten.isEmpty {
@@ -1507,6 +1517,7 @@ final class FeatureAssistant: ObservableObject {
             // A change of what the user sees is recorded and drawn into the preview before any hand-off (DEC-001, DEC-003).
             if routed.changesUI { await previewAfterSpecificationChange(slug) }
         }
+        return ApplyOutcome(written: rewritten, previewHandled: routed.changesUI && !rewritten.isEmpty)
     }
 
     private func markApplied(_ decisions: [FeatureObject], in slug: String) {
@@ -1755,22 +1766,38 @@ final class FeatureAssistant: ObservableObject {
 
     // MARK: - Discussion (free-form chat, with decision detection — spec §16, §32)
 
+    /// A message of the person in the feature's discussion (BUG-153). The facilitator replies, and what the message tells
+    /// MarkView to change is carried out: a change of the feature is recorded as the person's accepted decision, written into the
+    /// requirements and the overview and drawn into the preview; a change of the preview alone redraws it. The discussion log says
+    /// what was done. The next message waits until this one is carried out, so changes apply in the order they were asked.
     func chat(_ slug: String, message: String) async {
         preparing.insert("chat:" + slug)
         defer { preparing.remove("chat:" + slug) }
         guard let feature = store.feature(slug) else { return }
-        store.appendDiscussion(slug, speaker: store.defaultOwner.isEmpty ? "User" : store.defaultOwner, text: message)
+        let person = store.defaultOwner.isEmpty ? "User" : store.defaultOwner
+        store.appendDiscussion(slug, speaker: person, text: message)
         var item = FeatureResult(title: "Discussion", text: "", pending: true, feature: slug)
         results.insert(item, at: 0)
-        let prompt = await context(feature, query: message) + """
+        let prompt = await context(feature, query: message) + Self.previewState(feature) + """
 
-        ## New message
+        ## New message from \(person)
         \(message)
 
-        Task: reply as the facilitator (Markdown, concise; ask back when something is unclear). Then judge \
-        whether the discussion has reached a decision worth recording; if so, draft it.
+        Task: reply as the facilitator (Markdown, concise; ask back when something is unclear). You cannot write files; \
+        MarkView carries out what you return:
+        - `changes`: what this message tells you to change in the feature itself (how it behaves or what a user sees), each \
+        written as the person's decision. MarkView records each as an accepted decision, writes it into the requirements and \
+        the overview, and redraws the HTML preview. Empty when the message asks something, weighs options, or concerns only \
+        the preview.
+        - `preview_request`: when the message asks to fix or change only the HTML preview (it is blank or broken, or misses a \
+        screen or state the specification already names) without changing the feature: what to change in it. Empty otherwise.
+        - `has_decision` and `decision`: a decision the conversation reached that the person has not given as an instruction, \
+        offered to them to confirm. False when `changes` holds it.
+        In `reply`, say what will change. Never say that you changed, saved or verified a file, and never ask for permission \
+        to write: MarkView does the writing and reports it in the discussion.
         """
-        let schema = Self.object(["reply": Self.string, "has_decision": ["type": "boolean"], "decision": Self.decisionSchema])
+        let schema = Self.object(["reply": Self.string, "changes": Self.array(Self.decisionSchema), "preview_request": Self.string,
+                                  "has_decision": ["type": "boolean"], "decision": Self.decisionSchema])
         let result = await run("chat:" + slug, prompt: prompt, schema: schema)
         let object = result?.structured as? [String: Any] ?? [:]
         item.text = object["reply"] as? String ?? (error ?? "No answer")
@@ -1783,14 +1810,66 @@ final class FeatureAssistant: ObservableObject {
         let resultID = item.id
         updateResult(resultID) { $0 = item }
         store.appendDiscussion(slug, speaker: "AI", text: item.text)
+        guard result != nil else { return }
+        let recorded = (object["changes"] as? [[String: Any]] ?? []).compactMap { change in
+            makeDecision(change, in: slug, status: "accepted", sources: ["discussion"], provenance: "Stated by \(person) in the discussion")
+        }.map(\.id)
+        if !recorded.isEmpty {
+            store.appendDiscussion(slug, speaker: "AI recorded the decision",
+                                   text: "\(recorded.joined(separator: ", ")) recorded from \(person)'s message.")
+        }
+        let previewRequest = (object["preview_request"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        await carryOut(slug, decisions: recorded, previewRequest: previewRequest)
     }
 
-    /// "Create Decision" on a detected decision.
+    /// The HTML preview as the facilitator should know it: whether there is one and whether it works, so that "the preview is
+    /// empty" is understood as a request to repair it.
+    private static func previewState(_ feature: Feature) -> String {
+        guard FeaturePreview.changesUI(feature.front) == true, feature.front.string("intake") != FeaturePreview.uiStudioIntake else { return "" }
+        let check = FeaturePreview.check(overview: feature.overviewBody, folder: feature.folder)
+        let state = check.problem ?? "it opens (\(FeaturePreview.link(in: feature.overviewBody) ?? FeaturePreview.entryLink))"
+        return "## HTML preview\n\nThe feature changes the UI and has an HTML preview that MarkView draws: \(state)\n\n"
+    }
+
+    /// Carries out decisions settled in the discussion and a request for the preview (BUG-153): the decisions are written into the
+    /// requirements and the overview (an apply that changes the UI redraws the preview itself); the preview is redrawn, with the
+    /// discussion and the request, when the request asks for it or when decisions of a UI feature did not reach it. Every
+    /// outcome is written into the discussion.
+    func carryOut(_ slug: String, decisions: [String], previewRequest: String) async {
+        var previewHandled = false
+        if !decisions.isEmpty {
+            let applied = await applyDecisions(slug)
+            previewHandled = applied.previewHandled
+            let ids = decisions.joined(separator: ", ")
+            if applied.failed {
+                store.appendDiscussion(slug, speaker: "AI updated the requirements",
+                                       text: "\(ids) is recorded, but it was not written into the requirements: "
+                                           + "\(error ?? "the assistant did not answer."). It is written with the next review or resolution.")
+            } else if applied.written.isEmpty, store.feature(slug)?.list(.decision).contains(where: { decisions.contains($0.id) && !$0.front.string("applied").isEmpty }) == true {
+                store.appendDiscussion(slug, speaker: "AI updated the requirements", text: "\(ids) needed no change of the requirements or the overview.")
+            }
+        }
+        guard !previewHandled, let feature = store.feature(slug) else { return }
+        let ownPreview = FeaturePreview.link(in: feature.overviewBody).map { $0 == FeaturePreview.entryLink } ?? true
+        let uiFeature = FeaturePreview.changesUI(feature.front) == true && feature.front.string("intake") != FeaturePreview.uiStudioIntake
+        guard !previewRequest.isEmpty || (!decisions.isEmpty && uiFeature && ownPreview) else { return }
+        if let problem = await generatePreview(slug, instruction: previewRequest) {
+            store.appendDiscussion(slug, speaker: "AI updated the preview", text: "The HTML preview was not updated: \(problem)")
+        } else {
+            store.appendDiscussion(slug, speaker: "AI updated the preview", text: "The HTML preview was updated.")
+        }
+    }
+
+    /// "Create Decision" on a detected decision: it is recorded and carried out like a decision the person stated.
     func saveDecision(_ candidate: DecisionCandidate, in slug: String, from resultID: UUID) {
         let d: [String: Any] = ["title": candidate.title, "context": candidate.context, "alternatives": candidate.alternatives,
                                 "decision": candidate.decision, "reason": candidate.reason, "consequences": ""]
         if let decision = makeDecision(d, in: slug, status: "accepted", sources: ["discussion"], provenance: "Generated from discussion") {
             updateResult(resultID) { $0.decision = nil; $0.text += "\n\n→ Saved as \(decision.id)." }
+            // Under the discussion's own key: the next message waits until this decision is carried out.
+            start("chat:" + slug) { assistant in
+                await assistant.whilePreparing("chat:" + slug) { await assistant.carryOut(slug, decisions: [decision.id], previewRequest: "") }
+            }
         }
     }
 
