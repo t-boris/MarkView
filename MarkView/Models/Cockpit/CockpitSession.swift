@@ -1323,8 +1323,15 @@ extension CockpitSession {
             let blocking = managed.blockingFindings(at: revision, sameSource: sameSource)
             if !blocking.isEmpty {
                 let ids = blocking.prefix(40).map(\.id).joined(separator: ", ") + (blocking.count > 40 ? ", and \(blocking.count - 40) more" : "")
-                await execution?.updateManaged({ _ in }, event: "\(step.title) is blocked by review findings: \(ids).")
-                return CockpitHostReply(result: CockpitManagedRun.blockedByFindings(blocking, step: step, revision: revision, sameSource: sameSource), error: "")
+                let returns = CockpitManagedRun.returnsToVerification(blocking, step: step, revision: revision, sameSource: sameSource, managed: managed)
+                await execution?.updateManaged({ state in
+                    if returns { state.returnedToVerification = (state.returnedToVerification ?? []) + [step.id.uuidString] }
+                }, event: returns
+                    ? "\(step.title) waits for checks at the current revision: the source changed after \(ids) were verified. Cockpit goes back to the re-verification by itself."
+                    : "\(step.title) is blocked by review findings: \(ids).")
+                if returns { returnToVerification() }
+                return CockpitHostReply(result: CockpitManagedRun.blockedByFindings(blocking, step: step, revision: revision, sameSource: sameSource,
+                                                                                   returnsByItself: returns), error: "")
             }
         }
         if step.asksFirst == true {
@@ -1477,6 +1484,20 @@ extension CockpitSession {
                         productionConfirmed: approval.productionConfirmed,
                         recoveryMode: .managed(explanation: continuation.explanation))
         }, for: "continue-managed")
+    }
+
+    /// A delivery step was held back only by checks made before a source change (DEC-040): once the run has paused on that
+    /// step, it continues as the person's Continue would, from the first step current evidence does not support, which is
+    /// the tests and the re-verification at the new revision.
+    private func returnToVerification() {
+        guard let execution else { return }
+        let runID = execution.runID
+        tasks.store(Task { [weak self] in
+            // The step's result reaches the run a moment after the gate answered; the run is then paused on it.
+            for _ in 0..<300 where execution.record?.status != .paused && execution.isActive { try? await Task.sleep(nanoseconds: 200_000_000) }
+            guard let self, !Task.isCancelled, self.execution === execution, let run = execution.record, run.id == runID, run.status == .paused else { return }
+            self.continueManaged(run)
+        }, for: "return-to-verification")
     }
 
     /// Stops the processes of a step that are still alive and records which of them remain (REQ-003).

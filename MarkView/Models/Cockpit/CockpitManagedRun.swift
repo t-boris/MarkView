@@ -151,6 +151,8 @@ struct CockpitManagedState: Codable, Equatable {
     var environmentVerification: CockpitEnvironmentVerificationEvidence? = nil
     /// The delivery revision (PR merge commit, PR head, or branch HEAD) last observed by delivery probing.
     var observedDeliveryRevision: String? = nil
+    /// The delivery steps this run went back to re-verification for by itself, once each (DEC-040).
+    var returnedToVerification: [String]? = nil
 
     /// The processes step `step` left behind when it ended. They replace the recorded ones, except those of the other members of its
     /// group (`group`), which ended or end on their own.
@@ -499,8 +501,19 @@ enum CockpitManagedRun {
         return !results[(reviewed + 1)...].contains { work.contains($0.stepID) }
     }
 
+    /// Whether a delivery step held back only by checks made before a source change sends the run back to re-verification by
+    /// itself (DEC-040): every finding is fixed or accepted, and the run has not gone back for this step before. The second
+    /// block of the same step waits for the person, so a run whose source keeps changing cannot circle.
+    static func returnsToVerification(_ blocking: [CockpitReviewFinding], step: CockpitStep, revision: String?, sameSource: Set<String>,
+                                      managed: CockpitManagedState) -> Bool {
+        !blocking.isEmpty && blocking.allSatisfy { $0.isStale(at: revision, sameSource: sameSource) }
+            && managed.returnedToVerification?.contains(step.id.uuidString) != true
+    }
+
     /// What the gate of a merge or release says when review findings hold it back, and whether only a new check is missing.
-    static func blockedByFindings(_ blocking: [CockpitReviewFinding], step: CockpitStep, revision: String?, sameSource: Set<String>) -> CockpitHostResult {
+    /// `returnsByItself`: the run goes back to re-verification without the person (`returnsToVerification`).
+    static func blockedByFindings(_ blocking: [CockpitReviewFinding], step: CockpitStep, revision: String?, sameSource: Set<String>,
+                                  returnsByItself: Bool = false) -> CockpitHostResult {
         let short = String((revision ?? "unknown").prefix(9))
         let stale = blocking.allSatisfy { $0.isStale(at: revision, sameSource: sameSource) }
         let list = blocking.prefix(40).map { "- \($0.id) \($0.title) (violates \($0.basis == .criterion ? "acceptance criterion" : "project rule"): \($0.reference))" }
@@ -509,7 +522,9 @@ enum CockpitManagedRun {
         if stale {
             result.detail = "\(step.title) waits: the source changed after the review findings were verified, so \(blocking.count) of them have no check at revision \(short):\n"
                 + list.joined(separator: "\n")
-            result.neededInput = "Continue the run: Cockpit runs the tests and Verify the changes again at \(short), without a new review, and then comes back to \(step.title)."
+            result.neededInput = returnsByItself
+                ? "Nothing: Cockpit runs the tests and Verify the changes again at \(short) by itself, without a new review, and then comes back to \(step.title)."
+                : "Continue the run: Cockpit runs the tests and Verify the changes again at \(short), without a new review, and then comes back to \(step.title)."
         } else {
             result.detail = "\(step.title) is blocked by review findings without a verified fix or an accepted risk for revision \(short):\n" + list.joined(separator: "\n")
             result.neededInput = "Continue the run so that Fix the review findings and Verify the changes again handle them, or accept the risk of a finding against an acceptance criterion."
