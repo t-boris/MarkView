@@ -431,7 +431,7 @@ final class CockpitManagedRunHostTests: XCTestCase {
         XCTAssertTrue(continuation.preservedSteps.contains { $0.contains("approved to start") })
     }
 
-    func testADeliveryHeldBackByFindingsPausesAtOnceAndSaysWhatComesNext() {
+    func testADeliveryHeldBackByFindingsPausesAtOnceAndSaysWhatComesNext() throws {
         let plan = managedPlan(done(["deploy": .require]))
         let release = plan.steps.first { $0.kind == .release }!
         var state = CockpitManagedState()
@@ -444,10 +444,33 @@ final class CockpitManagedRunHostTests: XCTestCase {
         XCTAssertTrue(stale.detail.contains("source changed after the review findings were verified"), stale.detail)
         XCTAssertTrue(stale.detail.contains("and 5 more"), "a long list is cut")
         XCTAssertTrue(stale.neededInput?.contains("without a new review") == true)
+        XCTAssertTrue(stale.neededInput?.hasPrefix("Continue the run") == true)
+
+        // Only the checks are old: the run goes back to the re-verification by itself, once for this delivery step (DEC-040).
+        let blocking = state.blockingFindings(at: "r3")
+        XCTAssertTrue(CockpitManagedRun.returnsToVerification(blocking, step: release, revision: "r3", sameSource: [], managed: state))
+        let returning = CockpitManagedRun.blockedByFindings(blocking, step: release, revision: "r3", sameSource: [], returnsByItself: true)
+        XCTAssertEqual(returning.pauseForOwner, true, "the workflow still stops on the step: the run is continued from the re-verification")
+        XCTAssertTrue(returning.neededInput?.hasPrefix("Nothing: Cockpit runs the tests and Verify the changes again at r3 by itself") == true, returning.neededInput ?? "")
+        var returned = state
+        returned.returnedToVerification = [release.id.uuidString]
+        XCTAssertFalse(CockpitManagedRun.returnsToVerification(blocking, step: release, revision: "r3", sameSource: [], managed: returned),
+                       "a second block of the same step waits for the person")
+        let merge = plan.steps.first { $0.kind == .merge } ?? plan.steps[0]
+        XCTAssertTrue(CockpitManagedRun.returnsToVerification(blocking, step: merge, revision: "r3", sameSource: [], managed: returned), "each delivery step once")
+        XCTAssertFalse(CockpitManagedRun.returnsToVerification([], step: release, revision: "r3", sameSource: [], managed: state))
+        // A state saved before this field existed reads as "never returned", and the field survives a save.
+        let saved = try JSONEncoder().encode(returned)
+        XCTAssertEqual(try JSONDecoder().decode(CockpitManagedState.self, from: saved).returnedToVerification, [release.id.uuidString])
+        var old = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(state)) as? [String: Any])
+        old.removeValue(forKey: "returnedToVerification")
+        XCTAssertNil(try JSONDecoder().decode(CockpitManagedState.self, from: JSONSerialization.data(withJSONObject: old)).returnedToVerification)
         state.apply([CockpitFindingCheck(id: "R1", fixed: false, evidence: "still there")], revision: "r3", verified: true)
         let open = CockpitManagedRun.blockedByFindings(state.blockingFindings(at: "r3"), step: release, revision: "r3", sameSource: [])
         XCTAssertTrue(open.detail.contains("without a verified fix or an accepted risk"))
         XCTAssertTrue(open.neededInput?.contains("Fix the review findings") == true)
+        XCTAssertFalse(CockpitManagedRun.returnsToVerification(state.blockingFindings(at: "r3"), step: release, revision: "r3", sameSource: [], managed: state),
+                       "an open finding is repaired by the person's Continue, not by a return to the checks")
     }
 
     func testAReportCarriesACheckForEveryFindingAndTheAgentCanReadThemAll() throws {
