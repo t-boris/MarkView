@@ -735,3 +735,17 @@ the same folder after a rebuild and read 25 minutes of the old build's behaviour
 build a new `--work` folder, or delete `MarkViewE2E.app` in it first; when a result contradicts the source, check which
 binary ran before anything else. Also: `git add -A` in a worktree where the harness ran stages its `__pycache__`.
 
+
+## Code an assistant writes is checked before it is saved, and a conversation that cannot act is a dead end (2026-12-19)
+
+A generated feature preview was saved with a `preview.js` that did not parse, and the page opened blank; the only check was
+that the link opened (BUG-151). Whatever an assistant returns as code that MarkView saves and shows (a preview, a prototype
+screen) is checked by MarkView before it replaces the old one: a syntax check is exact and cheap (JavaScriptCore,
+`JSCheckScriptSyntax`), gets one repair round with file, line and message, and a still-broken answer is never saved. Run any new
+check over the person's real files before release (here 18 previews: two true failures, no false positive).
+The same feature's discussion answered "fixed in memory, blocked by read-only, permission received" four times (BUG-153):
+a surface where the person gives instructions must route them to the app's own action (record the decision, apply it,
+redraw the preview) and say what was done; the assistant is told it cannot write and must never claim a write or ask for
+permission. Boris: the discussion is the main way to change the preview, and the preview must reflect everything said there.
+Hosted tests refuse a real assistant (`AIAssistantRunner.MissingTestRunner`); a live run sets a test runner that calls
+`CLICompletion.run` with `toolOverride` (as `ManualPrototypeLiveHostTests` does), e.g. `tools/tests/discussion-live-run.sh codex`.

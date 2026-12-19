@@ -2,7 +2,7 @@
 type: bug
 id: BUG-152
 title: "A feature's priority cannot be recorded: sorting reads a field nothing writes"
-status: ready
+status: in-review
 severity: medium
 reporter: Boris Tsekinovsky
 created: 2026-12-19
