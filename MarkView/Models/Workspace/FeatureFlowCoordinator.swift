@@ -383,10 +383,8 @@ final class FeatureFlowCoordinator: ObservableObject {
     /// Shows the rendered HTML preview of the feature at `url` in a browser tab; the feature panel says why when it cannot.
     func openPreview(of url: URL) {
         guard let feature = feature(at: url) else { return }
-        switch FeaturePreview.check(overview: feature.overviewBody, folder: feature.folder) {
-        case .opens(_, let file): tabs?.openHTML(file)
-        case .failed(let problem): features.lastError = problem
-        }
+        let check = FeaturePreview.check(overview: feature.overviewBody, folder: feature.folder)
+        if let file = check.file { tabs?.openHTML(file) } else { features.lastError = check.problem }
     }
 
     private func feature(at url: URL) -> Feature? {

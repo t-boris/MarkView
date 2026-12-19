@@ -56,7 +56,7 @@ struct FeaturePreviewRow: View {
                             SmallButton(title: "Open preview", icon: "safari") { flow.openPreview(of: feature.folder) }
                         }
                         SmallButton(title: check.file == nil ? "Generate preview" : "Update preview", icon: "sparkles",
-                                    prominent: check.file == nil) {
+                                    prominent: check.problem != nil) {
                             assistant.start(key) { await $0.generatePreview(feature.slug) }
                         }
                     }
