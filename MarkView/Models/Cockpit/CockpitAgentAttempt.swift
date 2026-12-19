@@ -4,8 +4,8 @@ import Darwin
 import MarkViewCore
 
 /// One step gets a fresh existing agent terminal and a one-use reporting ticket.
-/// The signs of life of one step attempt: the agent's calls to MarkView and what its terminal prints. An agent that is working
-/// keeps its terminal busy; one that never took its assignment, or waits for an answer nobody will give, does neither.
+/// The signs of life of one step attempt: the agent's calls to MarkView and, until the first of them, what its terminal
+/// prints. An agent that never took its assignment is restarted; one that took it and stopped reporting is asked first.
 struct CockpitStepPulse: Equatable {
     let started: Date
     private(set) var lastCall: Date?
@@ -45,8 +45,9 @@ struct CockpitStepPulse: Equatable {
         return max(0, now.timeIntervalSince(latest))
     }
 
-    /// The reason an attempt is interrupted with, nil while it shows signs of life. The threshold is the one of the
-    /// "gone quiet" notice (`CockpitRun.silenceThreshold`).
+    /// The reason an attempt is interrupted with, nil while it shows signs of life: its command ended, it never took its
+    /// step (`startThreshold` with a silent terminal, `threshold` with a printing one), or it took it, stopped calling
+    /// MarkView and did not answer Cockpit's question within `answerThreshold`.
     func interruption(now: Date, lastOutput: Date?, threshold: TimeInterval = CockpitRun.silenceThreshold,
                       startThreshold: TimeInterval = CockpitRun.startSilenceThreshold,
                       answerThreshold: TimeInterval = CockpitRun.reminderAnswerThreshold) -> String? {
@@ -64,12 +65,10 @@ struct CockpitStepPulse: Equatable {
             }
             return nil
         }
-        if let remindedAt, let lastCall, now.timeIntervalSince(remindedAt) >= answerThreshold {
-            return "The agent stopped reporting: it made no call to MarkView for \(Int(now.timeIntervalSince(lastCall) / 60)) minutes, "
-                + "\(Int(now.timeIntervalSince(remindedAt) / 60)) of them after Cockpit asked for a report in its terminal."
-        }
-        guard seconds >= threshold else { return nil }
-        return "The agent showed no sign of life for \(Int(seconds / 60)) minutes: nothing was printed in its terminal and it made no call to MarkView."
+        // After its first call the agent is asked before it is ended, silent terminal or not (DEC-041).
+        guard let remindedAt, let lastCall, now.timeIntervalSince(remindedAt) >= answerThreshold else { return nil }
+        return "The agent stopped reporting: it made no call to MarkView for \(Int(now.timeIntervalSince(lastCall) / 60)) minutes, "
+            + "\(Int(now.timeIntervalSince(remindedAt) / 60)) of them after Cockpit asked for a report in its terminal."
     }
 
     /// The reason with what the terminal showed last, so that a question the agent's program asked at its start

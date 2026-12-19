@@ -21,7 +21,7 @@ running app, the network or a real agent CLI.
 | S16 | instrument panel with a failed step: the run goes on with the next step, the STEP FAILED lamp is on, pictures |
 | S17 | toolbar marks of the singleton tabs: current, open in the background, closed, six states |
 | S18 | the assistant's title names the run: plan screen, run header and run list show it, the goal the person typed is kept in the saved plan; a plan with no title falls back to the goal's first line (S5) |
-| S19 | a step whose agent reported once and then stays silent for the 20-minute threshold is interrupted by Cockpit, found to have left nothing behind and retried in a new terminal. Takes 23 minutes: run it by name |
+| S19 | a step whose agent reported once and then stays silent (nothing printed) is asked in its terminal after 20 minutes and, without an answer, interrupted 20 minutes later, found to have left nothing behind and retried. Takes 45 minutes: run it by name |
 | S20 | an agent command that ends without a report leaves the terminal at its shell: Cockpit ends the attempt within a minute, quotes the terminal's last lines, retries once and then pauses for the person |
 | S21 | an agent that never takes its step (no call to MarkView) and whose terminal is silent is restarted after 3 minutes |
 | S22 | the same with a screen that keeps repainting: restarted after 20 minutes. Takes 23 minutes: run it by name |

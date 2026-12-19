@@ -504,31 +504,6 @@ def s16_verify(ctx):
     ctx.check("the LIMIT lamp is off", any("Limit: off" in l for l in dump.splitlines()), [l for l in dump.splitlines() if "label=Limit" in l])
 
 
-# S19 -----------------------------------------------------------------------------------------------------------------------------
-# Long by nature (the silence threshold is 20 minutes): run it by name, not with the quick scenarios.
-
-S19_REASON = "The agent showed no sign of life for 20 minutes"
-S19_PLAN = plan(step("Silent", [{"progress": {"passNumber": 1, "activity": "Started", "latestChange": "none", "bugs": [], "fixes": [], "blockers": []}},
-                                {"sleep": 1700}, done("Woke up.")]))
-
-
-def s19_script(ctx):
-    return script(opening(ctx, "Work the scripted step.") + [BIG, "wait 1"] + propose_and_approve(ctx)
-                  + ["wait 1290", "dump %s/dump-silent.txt" % ctx.out] + quit_app())
-
-
-def s19_verify(ctx):
-    run = only_run(ctx)   # the scenario ends while the retried attempt is still running
-    events = [(e.get("kind"), e.get("text") or "") for e in (run or {}).get("events") or []]
-    paused = [text for kind, text in events if kind == "paused" and text.startswith(S19_REASON)]
-    ctx.check("the silent attempt was interrupted by Cockpit with the reason", len(paused) == 1, [e for e in events if e[0] == "paused"])
-    ctx.check("the interruption left nothing behind and the step was retried",
-              any(kind == "recovered" and "retrying step 1" in text for kind, text in events), [e for e in events if e[0] == "recovered"])
-    ctx.check("the step was started twice", len([1 for kind, _ in events if kind == "stepStarted"]) == 2, [k for k, _ in events])
-    starts = [e for e in ctx.agent_log() if e.get("event") == "step start"]
-    ctx.check("the agent was given the step again in a new terminal", len(starts) == 2, len(starts))
-
-
 # S21, S22 ------------------------------------------------------------------------------------------------------------------------
 # The agent never takes its assignment (BUG-150): no call to MarkView. S21: its terminal is silent as well (3 minutes).
 # S22: its screen keeps repainting (20 minutes; long by nature, run it by name).
@@ -564,6 +539,8 @@ STARTED = {"progress": {"passNumber": 1, "activity": "Started", "latestChange": 
 REMINDED = "Cockpit asked it in its terminal to report or to complete the step."
 S23_PLAN = plan(step("Answers", [STARTED, {"await_input": 2400}, done("Completed after Cockpit asked.")]))
 S24_PLAN = plan(step("Deaf", [STARTED, {"chatter": 3000}, done("Woke up.")]))
+# S19: the same with a silent terminal (an idle Claude Code prints nothing; BUG-148): asked, then interrupted.
+S19_PLAN = plan(step("Silent", [STARTED, {"sleep": 3000}, done("Woke up.")]))
 
 
 def reminder_scenario(name, title, plan_, wait, verify_more):
@@ -719,7 +696,7 @@ ALL.update({
     "S22": not_started_scenario("S22", "an agent that never takes its step, repainting screen", S22_PLAN, 1290, "it made no call to MarkView in the 2"),
     "S23": reminder_scenario("S23", "an agent that stopped reporting is asked in its terminal and goes on", S23_PLAN, 1330, s23_more),
     "S24": reminder_scenario("S24", "an agent that does not answer the question is interrupted and retried", S24_PLAN, 2560, s24_more),
-    "S19": {"name": "S19", "title": "a silent step is interrupted and retried", "seconds": 1400, "plans": [S19_PLAN], "script": s19_script, "verify": s19_verify, "during": None},
+    "S19": reminder_scenario("S19", "a silent agent that does not answer the question is interrupted and retried", S19_PLAN, 2560, s24_more),
     "S18": {"name": "S18", "title": "the assistant's title names the run", "seconds": 200, "plans": [S18_PLAN], "script": s18_script, "verify": s18_verify, "during": None},
     "S17": {"name": "S17", "title": "toolbar marks of the singleton tabs", "seconds": 120, "plans": [], "script": s17_script, "verify": s17_verify, "during": None},
     "S16": {"name": "S16", "title": "a failed step on the instrument panel", "seconds": 200, "plans": [S16_PLAN], "script": s16_script, "verify": s16_verify, "during": None},
