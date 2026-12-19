@@ -187,6 +187,7 @@ struct FeaturePanelView: View {
                 }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                 .help("Delete this feature")
+                FeaturePriorityMenu(store: store, feature: feature)
                 FeatureStatusMenu(store: store, feature: feature)
             }
             .confirmationDialog("Start \(feature.title) over?", isPresented: $confirmRestart) {
@@ -276,5 +277,27 @@ struct FeaturePanelView: View {
             Text(text).uiFont(size: 11).foregroundColor(palette.textDim).multilineTextAlignment(.center).padding(.horizontal, 16)
             Spacer()
         }.frame(maxWidth: .infinity)
+    }
+}
+
+/// The feature's priority in the panel header (BUG-152): none, or one of `FeatureVocabulary.featurePriorities`. A value written
+/// by hand that is not one of them (p0–p3) is shown as it is.
+private struct FeaturePriorityMenu: View {
+    @ObservedObject var store: FeatureStore
+    let feature: Feature
+
+    var body: some View {
+        let current = feature.front.string(FeatureVocabulary.priorityKey).trimmingCharacters(in: .whitespaces).lowercased()
+        Menu {
+            Button((current.isEmpty ? "✓ " : "") + "No Priority") { store.setPriority(feature.slug, nil) }
+            Divider()
+            ForEach(FeatureVocabulary.featurePriorities, id: \.self) { value in
+                Button((value == current ? "✓ " : "") + FeatureVocabulary.label(value)) { store.setPriority(feature.slug, value) }
+            }
+        } label: {
+            Text(current.isEmpty ? "Priority" : FeatureVocabulary.label(current)).uiFont(size: 10, weight: current.isEmpty ? .regular : .semibold)
+        }
+        .menuStyle(.borderlessButton).fixedSize()
+        .help("Feature priority — the Issues list sorts by it")
     }
 }

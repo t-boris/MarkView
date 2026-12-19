@@ -635,7 +635,7 @@ func fileModificationDate(_ url: URL) -> Date? {
 // What the Issues list filters and sorts by (Models/IssueListing.swift).
 extension Feature {
     var issueFacts: IssueFacts {
-        IssueFacts(kind: .feature, id: slug, title: title, status: front.string("status"), priority: front.string("priority"),
+        IssueFacts(kind: .feature, id: slug, title: title, status: front.string("status"), priority: front.string(FeatureVocabulary.priorityKey),
                    updated: front.string("updated"), created: front.string("created"), modified: modified)
     }
 

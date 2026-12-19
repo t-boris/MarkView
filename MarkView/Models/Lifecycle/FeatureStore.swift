@@ -757,6 +757,11 @@ final class FeatureStore: ObservableObject {
         }
     }
 
+    /// Records the feature's priority, one of `FeatureVocabulary.featurePriorities`; nil clears it (BUG-152).
+    func setPriority(_ slug: String, _ priority: String?) {
+        updateFeature(slug) { front, _ in front.set(FeatureVocabulary.priorityKey, priority) }
+    }
+
     /// The feature was handed to implementation by `tool` (an AI assistant, Create issues, UI Studio): a status before
     /// implementation becomes `implementing`, with the hand-off as the start evidence (DEC-011). Call it only after the
     /// hand-off succeeded; a failed one leaves the status alone (REQ-003).
