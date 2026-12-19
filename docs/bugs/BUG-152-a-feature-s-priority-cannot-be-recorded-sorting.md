@@ -2,11 +2,12 @@
 type: bug
 id: BUG-152
 title: "A feature's priority cannot be recorded: sorting reads a field nothing writes"
-status: backlog
+status: ready
 severity: medium
 reporter: Boris Tsekinovsky
 created: 2026-12-19
 provenance: Created by an AI agent through MarkView
+schema: 1
 ---
 
 # A feature's priority cannot be recorded: sorting reads a field nothing writes

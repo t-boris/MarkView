@@ -2,7 +2,7 @@
 type: bug
 id: BUG-151
 title: Feature HTML preview saved with a broken script stays empty, and the discussion cannot repair it
-status: backlog
+status: ready
 severity: high
 reporter: Boris Tsekinovsky
 created: 2026-12-19
