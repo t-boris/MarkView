@@ -1,3 +1,22 @@
+# DEC-041 and DEC-040 · a Cockpit run goes on without a person in two more cases (2026-12-18)
+
+Boris, 2026-12-18: "build 2 and 3 + reinstall" (DEC-040, DEC-041, then install). One pull request per decision, one release.
+
+DEC-041, an agent that took its step and then stops reporting (branch `feat/cockpit-report-reminder`):
+
+- [ ] R1 `CockpitStepPulse`: 20 minutes after the agent's last call Cockpit types one line into its terminal (no keyboard
+      focus taken) and notes it on the timeline; no call in the 20 minutes after it ends the attempt; a call settles it.
+- [ ] R2 Tests: pulse test, scenarios S23 (the agent answers and completes) and S24 (it does not: interrupted, retried).
+- [ ] R3 The real Claude Code and Codex: idle after the first report, and busy with a long command.
+
+DEC-040, a delivery step held back only by checks made before a source change (branch `feat/cockpit-return-to-verification`):
+
+- [ ] V1 The gate marks the step in the run's managed state and the session continues the run as the person's Continue
+      would, once per delivery step; the second block of the same step waits for the person.
+- [ ] V2 Tests of the rule, the wording and the saved state.
+
+- [ ] D1 Both pull requests merged, one release, installed.
+
 # BUG-150 · Cockpit restarts an agent that never took its assignment (2026-12-18, 7.58.5)
 
 Found by a run with the real Codex 0.179.0: "Trust this folder?" in a new folder ("Trust and continue" preselected)
