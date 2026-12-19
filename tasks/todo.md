@@ -1,3 +1,26 @@
+# BUG-149 · Cockpit notices an agent command that ended without a report (2026-12-18, 7.58.4)
+
+Found by the first run with the real Claude Code (see the follow-up under BUG-148): "Trust this folder?" in a folder the
+CLI has not seen, "No, exit" preselected; the pasted assignment and its Enter answer it, the CLI ends, the step stands at
+a shell prompt.
+
+- [x] E1 `TerminalSession.shellInForeground` (foreground process group is the shell) and `CockpitStepPulse.noteShell`:
+      two checks in a row, 20 s apart, end the attempt; the existing interrupted-step path retries once, then pauses.
+- [x] E2 Both interruptions quote the terminal's last eight lines (`CockpitStepPulse.reason(_:screen:)`).
+- [x] E3 Tests: `testAnAgentCommandThatEndedIsInterruptedWithWhatItsTerminalShowed`; scenario S20 and the `quit` action.
+- [x] E4 Delivery: PR #538 merged (489ba5e8), 16 checks green; release v7.58.4 (notarized, stapled, `spctl` accepts it).
+
+## Review
+
+- Hosted tests (Cockpit classes and all of `EditorHostTests`): 346 passed, 1 skipped. Architecture lint; SwiftLint 49.
+- S20, S5, S16 pass; S19 rerun on this build passes (the silence reason now carries the screen).
+- The real Claude Code 2.1.353 in a folder it had not seen: two attempts, run paused, the pause ends with "Claude Code
+  didn't start because this folder isn't trusted. Run claude again and choose Yes, or run it in another folder."
+
+Limits: a start-up question that keeps the CLI open is caught only by the 20-minute silence rule; the quote can hold the
+echo of the start command; Cockpit neither answers the question nor writes the CLI's trust record, the person trusts the
+folder once. Codex and the other CLIs were not run.
+
 # BUG-148 · Cockpit interrupts a step that shows no sign of life (2026-12-18, 7.58.3)
 
 The 07:50 interruption of the Product Promotion Desk run, looked at again after the stop hook named it unexplained.

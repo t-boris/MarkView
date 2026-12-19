@@ -2,12 +2,13 @@
 type: bug
 id: BUG-149
 title: A Cockpit step loses its assignment when the agent CLI opens with a start-up question
-status: backlog
+status: done
 severity: medium
 reporter: Boris Tsekinovsky
 created: 2026-12-19
 provenance: Created by an AI agent through MarkView
 related: BUG-148
+schema: 1
 ---
 
 # A Cockpit step loses its assignment when the agent CLI opens with a start-up question
