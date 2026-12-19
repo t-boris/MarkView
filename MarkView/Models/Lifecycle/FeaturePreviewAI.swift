@@ -18,7 +18,9 @@ extension FeatureAssistant {
     """
 
     /// Generates the feature's HTML preview from its specification and links it from the overview; an existing generated
-    /// preview is revised. Returns nil when the overview link opens the new preview, else what went wrong (also in `error`).
+    /// preview is revised, its broken scripts included. A generated preview whose script does not parse gets one repair round
+    /// and is never saved broken: the earlier preview stays (BUG-151). Returns nil when the overview link opens the new
+    /// preview, else what went wrong (also in `error`).
     @discardableResult
     func generatePreview(_ slug: String) async -> String? {
         guard let feature = store.feature(slug) else { return "The feature \(slug) was not found." }
@@ -26,14 +28,16 @@ extension FeatureAssistant {
             "### \(requirement.id) \(requirement.title)\n\(requirement.section("Statement").prefix(2_000))\n"
                 + requirement.acceptanceCriteria.map { "- \($0.text)" }.joined(separator: "\n")
         }.joined(separator: "\n\n")
-        let entry = feature.folder.appendingPathComponent(FeaturePreview.entryLink)
-        let current = (try? String(contentsOf: entry, encoding: .utf8)) ?? ""
+        let previewFolder = feature.folder.appendingPathComponent(FeaturePreview.folderName, isDirectory: true)
+        let current = await Task.detached { FeaturePreview.textFiles(in: previewFolder, limit: 80_000) }.value
+        let currentProblems = await Task.detached { FeaturePreviewScripts.problems(in: current) }.value
         let prompt = """
         # Feature: \(feature.title)
 
         \(feature.overviewBody.prefix(30_000))
         \(requirements.isEmpty ? "" : "\n## Requirements\n\n" + requirements.prefix(60_000))
-        \(current.isEmpty ? "" : "\n## The current preview (\(FeaturePreview.entryName)), to revise\n\n```html\n" + current.prefix(60_000) + "\n```")
+        \(current.isEmpty ? "" : "\n## The current preview (\(FeaturePreview.folderName)/), to revise\n\n" + Self.listing(current)
+            + (currentProblems.isEmpty ? "" : "\nIt opens blank because a script does not parse; fix it:\n" + Self.listing(currentProblems)))
 
         Task: make the HTML preview of this feature: a static mock-up that shows a reviewer what the proposed UI will look \
         like before anything is built. Read the project's code and styles (read-only) so the preview looks like the product \
@@ -48,14 +52,39 @@ extension FeatureAssistant {
         SVG. Every local file it needs is returned in `files` and referenced by a relative path.
         - `files`: the entry page is `\(FeaturePreview.entryName)`; other files (css, js, svg) are optional, with relative \
         paths beside it. Return every file in full, also the ones you did not change.
+        - Every script must parse: MarkView parses each one before saving and refuses a preview that does not.
         - `summary`: one or two sentences on which screens and states the preview shows.
         """
-        guard let object = await structured("preview:" + slug, prompt: prompt, schema: Self.previewSchema, effort: "medium", timeout: 900) else {
+        guard var files = await previewFiles(slug, prompt: prompt) else {
             return fail("The HTML preview was not generated: \(error ?? "the assistant did not answer.")")
         }
-        let files = (object["files"] as? [[String: Any]] ?? []).compactMap { file -> (path: String, content: String)? in
-            guard let path = file["path"] as? String, let content = file["content"] as? String else { return nil }
-            return (path, content)
+        let drawn = files
+        let problems = await Task.detached { FeaturePreviewScripts.problems(in: drawn) }.value
+        if !problems.isEmpty {
+            let repair = prompt + """
+
+
+            ## Your answer does not run
+
+            A script of the files you returned does not parse, so the page would open blank:
+            \(Self.listing(problems))
+
+            The files you returned:
+
+            \(Self.listing(files, limit: 160_000))
+
+            Task: return every file again in full with these scripts fixed. Change nothing else.
+            """
+            guard let repaired = await previewFiles(slug, prompt: repair) else {
+                return fail("The HTML preview was not saved: its script does not parse (\(Self.inline(problems))), and the repair "
+                            + "was not answered: \(error ?? "the assistant did not answer."). The earlier preview is kept.")
+            }
+            let stillBroken = await Task.detached { FeaturePreviewScripts.problems(in: repaired) }.value
+            guard stillBroken.isEmpty else {
+                return fail("The HTML preview was not saved: its script still does not parse after one repair "
+                            + "(\(Self.inline(stillBroken))). The earlier preview is kept.")
+            }
+            files = repaired
         }
         guard let folder = store.feature(slug)?.folder else { return fail("The feature \(slug) was closed before its preview was saved.") }
         do {
@@ -64,6 +93,36 @@ extension FeatureAssistant {
             return fail("The HTML preview was not saved: \(error.localizedDescription)")
         }
         return linkPreview(slug)
+    }
+
+    /// The files of one preview answer, or nil when the call failed (see `error`).
+    private func previewFiles(_ slug: String, prompt: String) async -> [(path: String, content: String)]? {
+        guard let object = await structured("preview:" + slug, prompt: prompt, schema: Self.previewSchema, effort: "medium", timeout: 900) else {
+            return nil
+        }
+        return (object["files"] as? [[String: Any]] ?? []).compactMap { file -> (path: String, content: String)? in
+            guard let path = file["path"] as? String, let content = file["content"] as? String else { return nil }
+            return (path, content)
+        }
+    }
+
+    /// Preview files for a prompt, each under its path, up to `limit` characters in all.
+    private static func listing(_ files: [(path: String, content: String)], limit: Int = 80_000) -> String {
+        var left = limit
+        return files.map { file in
+            let content = String(file.content.prefix(max(0, left)))
+            left -= content.count
+            let language = (file.path as NSString).pathExtension.lowercased()
+            return "### \(file.path)\n\n```\(language)\n\(content)\n```"
+        }.joined(separator: "\n\n")
+    }
+
+    private static func listing(_ problems: [FeaturePreviewScripts.Problem]) -> String {
+        problems.map { "- \($0.text)" }.joined(separator: "\n")
+    }
+
+    private static func inline(_ problems: [FeaturePreviewScripts.Problem]) -> String {
+        problems.prefix(3).map(\.text).joined(separator: "; ") + (problems.count > 3 ? "; and \(problems.count - 3) more" : "")
     }
 
     /// Takes the first HTML file among `attachments` as the feature's preview, with the other attached web assets beside it under

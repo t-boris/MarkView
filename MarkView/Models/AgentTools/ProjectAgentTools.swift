@@ -186,7 +186,7 @@ enum ProjectAgentTools {
              ["feature": feature, "title": ["type": "string"], "idea": ["type": "string", "description": "Replaces the Idea section of the overview"],
               "understanding": ["type": "object", "description": "Dimension → known|partial|unknown|n/a"],
               "changes_ui": changesUI,
-              "preview": ["type": "string", "description": "Path of the feature's HTML preview inside its folder, e.g. preview/index.html. Save the HTML and its local assets there first; MarkView links it from the overview (section Preview) and refuses a path that does not open"]],
+              "preview": ["type": "string", "description": "Path of the feature's HTML preview inside its folder, e.g. preview/index.html. Save the HTML and its local assets there first; MarkView links it from the overview (section Preview) and refuses a path that does not open or whose script does not parse"]],
              required: ["feature"]),
         tool("markview_update_object", "Correct a requirement, decision, question or finding: its title, any body section (replaced as a whole), its links, or a few fields. Read it first with markview_get_feature (id). Settling it (approved, accepted, answered) is the person's: see markview_set_status and markview_answer_question.",
              ["feature": feature, "id": ["type": "string", "description": "REQ-003, DEC-002, Q-004, F-001"], "title": ["type": "string"],
@@ -319,8 +319,9 @@ enum ProjectAgentTools {
     feature folder (docs/features/<slug>/preview/index.html) and linked from the overview. It shows every new or changed \
     component in the screen it belongs to and lets a reviewer reach every affected screen and every visually distinct state the \
     requirements name. This is the one kind of file you write into a feature folder yourself: save the files, then call \
-    markview_update_feature(feature, changes_ui: true, preview: "preview/index.html"). MarkView checks only that the link opens \
-    the file; a person inspects the rendering before the hand-off and returns the feature when it is stale or broken. When the UI \
+    markview_update_feature(feature, changes_ui: true, preview: "preview/index.html"). MarkView checks that the link opens \
+    the file and that every script its pages run parses (a syntax error leaves the page blank: the link is refused with the file \
+    and line); a person inspects the rendering before the hand-off and returns the feature when it is stale or broken. When the UI \
     requirements change, update the preview to match. A feature with no visible change records changes_ui: false and needs none; \
     a feature that was ready before this rule needs none until its UI requirements change; UI Studio features need none.
     """

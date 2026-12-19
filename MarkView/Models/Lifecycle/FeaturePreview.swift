@@ -4,8 +4,8 @@ import MarkViewCore
 #endif
 
 /// The HTML preview of a feature that changes the UI (feature required-html-previews-for-ui-features): what the feature records
-/// about changing the UI, the link from the overview to the HTML stored with the feature, and the one automated check, which
-/// is only that this link opens a local HTML file inside the feature folder (DEC-004).
+/// about changing the UI, the link from the overview to the HTML stored with the feature, and the automated check: the link
+/// opens a local HTML file inside the feature folder (DEC-004) and the scripts its pages run parse (BUG-151, DEC-008).
 enum FeaturePreview {
     /// Front matter of the overview: `yes` when the feature changes what a user sees, `no` when it does not. A feature without
     /// the key has no record yet.
@@ -99,15 +99,28 @@ enum FeaturePreview {
 
     enum Check: Equatable {
         case opens(link: String, file: URL)
+        /// The link opens, but a script its pages run does not parse, so the page opens blank or half drawn (BUG-151).
+        case scriptFails(link: String, file: URL, problem: String)
         /// What is missing or broken, written for the author.
         case failed(String)
 
-        var problem: String? { if case .failed(let text) = self { return text } else { return nil } }
-        var file: URL? { if case .opens(_, let file) = self { return file } else { return nil } }
+        var problem: String? {
+            switch self {
+            case .opens: return nil
+            case .scriptFails(_, _, let problem), .failed(let problem): return problem
+            }
+        }
+        /// The page the link opens, also when its script fails: the author may still look at it.
+        var file: URL? {
+            switch self {
+            case .opens(_, let file), .scriptFails(_, let file, _): return file
+            case .failed: return nil
+            }
+        }
     }
 
-    /// Whether the overview's link opens a local HTML file stored with the feature. Nothing else is checked: a page whose
-    /// stylesheet is missing passes, and the reviewer judges the rendering (DEC-004).
+    /// Whether the overview's link opens a local HTML file stored with the feature, and whether the scripts of the pages beside it
+    /// parse. Nothing else is checked: a page whose stylesheet is missing passes, and the reviewer judges the rendering (DEC-004).
     static func check(overview: String, folder: URL) -> Check {
         guard let link = link(in: overview) else {
             return .failed("The overview has no link to an HTML preview. Save the preview in the feature folder "
@@ -131,7 +144,15 @@ enum FeaturePreview {
         guard let start = try? handle.read(upToCount: 1), !start.isEmpty else {
             return .failed("The preview link \(link) opens an empty file.")
         }
+        let problems = FeaturePreviewScripts.problems(inFolder: file.deletingLastPathComponent(), base: folder)
+        if !problems.isEmpty { return .scriptFails(link: link, file: file, problem: scriptProblem(problems)) }
         return .opens(link: link, file: file)
+    }
+
+    /// The author's words for scripts of a preview that do not parse.
+    static func scriptProblem(_ problems: [FeaturePreviewScripts.Problem]) -> String {
+        let listed = problems.prefix(3).map(\.text).joined(separator: "; ") + (problems.count > 3 ? "; and \(problems.count - 3) more" : "")
+        return "The HTML preview opens blank: its script does not parse (\(listed)). Update the preview to repair it."
     }
 
     /// What a transition to Ready or a start of implementation reads (`LifecycleCondition.htmlPreview`).
@@ -151,7 +172,7 @@ enum FeaturePreview {
         case true?:
             switch check(overview: overview, folder: folder) {
             case .opens(let link, _): return .working(link: link)
-            case .failed(let problem): return .broken(problem)
+            case .scriptFails(_, _, let problem), .failed(let problem): return .broken(problem)
             }
         }
     }
@@ -169,6 +190,28 @@ enum FeaturePreview {
         guard !parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." || $0.hasPrefix(".") }) else { return nil }
         guard let last = parts.last, writableExtensions.contains((last as NSString).pathExtension.lowercased()) else { return nil }
         return parts.joined(separator: "/")
+    }
+
+    /// The text files of a preview folder (relative path, text), the entry page first, up to `limit` characters in all; empty
+    /// when there is no folder. What a revision is given to revise.
+    static func textFiles(in folder: URL, limit: Int) -> [(path: String, content: String)] {
+        guard let walker = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.isRegularFileKey],
+                                                          options: [.skipsHiddenFiles]) else { return [] }
+        let root = folder.standardizedFileURL.path + "/"
+        var files: [(path: String, content: String)] = []
+        for case let url as URL in walker where writableExtensions.contains(url.pathExtension.lowercased()) {
+            let path = url.standardizedFileURL.path
+            guard path.hasPrefix(root), (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
+                  let content = try? String(contentsOf: url, encoding: .utf8) else { continue }
+            files.append((String(path.dropFirst(root.count)), content))
+        }
+        files.sort { ($0.path == entryName ? "" : $0.path) < ($1.path == entryName ? "" : $1.path) }
+        var left = limit
+        return files.compactMap { file in
+            guard left > 0 else { return nil }
+            left -= file.content.count
+            return file
+        }
     }
 
     struct WriteFailure: LocalizedError {
