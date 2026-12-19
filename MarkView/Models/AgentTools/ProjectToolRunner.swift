@@ -243,7 +243,9 @@ enum ProjectToolRunner {
                 let n = f.list(kind).count
                 return n == 0 ? nil : "\(n) \(kind.prefix)"
             }.joined(separator: ", ")
-            return "\(f.slug) — \(f.title) [\(f.status)] readiness \(f.readiness)%" + (counts.isEmpty ? "" : " · \(counts)")
+            let priority = f.front.string(FeatureVocabulary.priorityKey)
+            return "\(f.slug) — \(f.title) [\(f.status)]" + (priority.isEmpty ? "" : " priority \(priority)")
+                + " readiness \(f.readiness)%" + (counts.isEmpty ? "" : " · \(counts)")
         }.joined(separator: "\n"))
     }
 
@@ -296,7 +298,8 @@ enum ProjectToolRunner {
         }
         var out = "\(feature.slug) — \(feature.title) [\(feature.status)] readiness \(feature.readiness)%\n"
         let owner = feature.front.string("owner"), created = feature.front.string("created"), updated = feature.front.string("updated")
-        out += "Owner: \(owner.isEmpty ? "-" : owner) · created \(created.isEmpty ? "-" : created) · updated \(updated.isEmpty ? "-" : updated)\n"
+        let priority = feature.front.string(FeatureVocabulary.priorityKey)
+        out += "Owner: \(owner.isEmpty ? "-" : owner) · priority \(priority.isEmpty ? "-" : priority) · created \(created.isEmpty ? "-" : created) · updated \(updated.isEmpty ? "-" : updated)\n"
         if !feature.issueNumbers.isEmpty { out += "GitHub issues: " + feature.issueNumbers.map { "#\($0)" }.joined(separator: " ") + (feature.epic.map { " (epic #\($0))" } ?? "") + "\n" }
         if !feature.planIssues.isEmpty { out += "Plan: \(feature.planIssues.count) issues (section plan)\n" }
         if let left = feature.questionsLeft { out += "Questions the AI still expects: \(left)\n" }
@@ -477,6 +480,7 @@ enum ProjectToolRunner {
         }
         let source = try ProjectAgentTools.text(args, "source")
         let related = try issueReference(store, args, "related")
+        let priority = try ProjectAgentTools.priority(args, clearable: false)
         guard let slug = store.createFeature(title: title, idea: idea) else {
             return .error(store.lastError ?? "The feature could not be created.")
         }
@@ -484,6 +488,7 @@ enum ProjectToolRunner {
             front.set("provenance", provenance(source))
             if let related, !related.isEmpty { front.set("related", related) }
             if let changesUI = args["changes_ui"] as? Bool { FeaturePreview.record(changesUI, in: &front) }
+            if let priority { front.set(FeatureVocabulary.priorityKey, priority) }
         }
         // A step the lifecycle refuses (ready without the HTML preview of a UI feature) leaves the feature where it was created.
         var refusal = ""

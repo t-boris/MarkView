@@ -119,7 +119,8 @@ enum ProjectAgentTools {
               "understanding": ["type": "object", "description": "Dimension → known|partial|unknown|n/a, for what the sources already settle. Dimensions: \(FeatureVocabulary.understanding.joined(separator: ", "))"],
               "source": ["type": "string", "description": "Where it comes from, e.g. \"prototype event-workspace v16\""],
               "related": ["type": "string", "description": "Feature slug or BUG-007 whose finished work this one follows from: independent new work is a new feature linked this way, not a reopening of the finished one"],
-              "changes_ui": changesUI],
+              "changes_ui": changesUI,
+              "priority": ["type": "string", "enum": FeatureVocabulary.featurePriorities, "description": "How urgent the feature is; the Issues list sorts by it"]],
              required: ["title"]),
         tool("markview_add_requirement", "Add a requirement to a feature: one testable behaviour with acceptance criteria.",
              ["feature": feature, "title": ["type": "string"], "statement": ["type": "string", "description": "\"The system shall …\""],
@@ -182,10 +183,11 @@ enum ProjectAgentTools {
               "summary": ["type": "string", "description": "One sentence: what the change is for"],
               "tool": ["type": "string", "description": "Your assistant's name, shown to the person"]],
              required: ["workflow", "summary"]),
-        tool("markview_update_feature", "Change a feature's title, its idea text, its understanding, whether it changes the UI, or its HTML preview link. Status goes through markview_set_status.",
+        tool("markview_update_feature", "Change a feature's title, its idea text, its understanding, its priority, whether it changes the UI, or its HTML preview link. Status goes through markview_set_status.",
              ["feature": feature, "title": ["type": "string"], "idea": ["type": "string", "description": "Replaces the Idea section of the overview"],
               "understanding": ["type": "object", "description": "Dimension → known|partial|unknown|n/a"],
               "changes_ui": changesUI,
+              "priority": ["type": "string", "enum": FeatureVocabulary.featurePriorities + [""], "description": "How urgent the feature is; the Issues list sorts by it. An empty string clears it"],
               "preview": ["type": "string", "description": "Path of the feature's HTML preview inside its folder, e.g. preview/index.html. Save the HTML and its local assets there first; MarkView links it from the overview (section Preview) and refuses a path that does not open or whose script does not parse"]],
              required: ["feature"]),
         tool("markview_update_object", "Correct a requirement, decision, question or finding: its title, any body section (replaced as a whole), its links, or a few fields. Read it first with markview_get_feature (id). Settling it (approved, accepted, answered) is the person's: see markview_set_status and markview_answer_question.",
@@ -478,6 +480,20 @@ enum ProjectAgentTools {
     static func choice(_ args: [String: Any], _ key: String, in allowed: [String], default fallback: String) throws -> String {
         guard let value = (args[key] as? String)?.trimmingCharacters(in: .whitespaces).lowercased(), !value.isEmpty else { return fallback }
         guard allowed.contains(value) else { throw Invalid(message: "`\(key)` must be one of: \(allowed.joined(separator: ", ")).") }
+        return value
+    }
+
+    /// The `priority` of a feature tool: nil when it is not given, "" to clear it (only where `clearable`; elsewhere an empty
+    /// value is as if not given), else one of `FeatureVocabulary.featurePriorities`.
+    static func priority(_ args: [String: Any], clearable: Bool) throws -> String? {
+        guard let raw = args["priority"] else { return nil }
+        let allowed = FeatureVocabulary.featurePriorities.joined(separator: ", ")
+        guard let text = raw as? String else { throw Invalid(message: "`priority` must be one of: \(allowed).") }
+        let value = text.trimmingCharacters(in: .whitespaces).lowercased()
+        if value.isEmpty { return clearable ? "" : nil }
+        guard FeatureVocabulary.featurePriorities.contains(value) else {
+            throw Invalid(message: "`priority` must be one of: \(allowed)" + (clearable ? "; an empty string clears it." : "."))
+        }
         return value
     }
 

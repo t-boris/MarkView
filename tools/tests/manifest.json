@@ -750,6 +750,8 @@
         "MarkView/Models/Prototype/PrototypeReference.swift",
         "MarkViewHostedTests/PrototypeWebHostTests.swift",
         "MarkViewHostedTests/FeatureStoreLifecycleHostTests.swift",
+        "MarkView/Models/AgentTools/ProjectToolRunner+Edit.swift",
+        "MarkView/Views/Lifecycle/FeaturePanelView.swift",
         "MarkView/Models/AI/ACPAssistant.swift",
         "Packages/MarkViewCore/Sources/MarkViewCore/StreamedText.swift",
         "MarkView/Models/Workspace/NewProject.swift",

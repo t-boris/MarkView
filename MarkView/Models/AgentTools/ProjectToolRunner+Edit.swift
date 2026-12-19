@@ -45,8 +45,9 @@ extension ProjectToolRunner {
         }
         let changesUI = args["changes_ui"] as? Bool
         let preview = try ProjectAgentTools.text(args, "preview")
-        guard !title.isEmpty || !idea.isEmpty || !states.isEmpty || changesUI != nil || !preview.isEmpty else {
-            throw Invalid(message: "Nothing to change: give `title`, `idea`, `understanding`, `changes_ui` or `preview`.")
+        let priority = try ProjectAgentTools.priority(args, clearable: true)
+        guard !title.isEmpty || !idea.isEmpty || !states.isEmpty || changesUI != nil || !preview.isEmpty || priority != nil else {
+            throw Invalid(message: "Nothing to change: give `title`, `idea`, `understanding`, `priority`, `changes_ui` or `preview`.")
         }
         if !preview.isEmpty {
             guard changesUI != false else { throw Invalid(message: "`preview` is for a feature that changes the UI; do not pass changes_ui: false with it.") }
@@ -78,9 +79,12 @@ extension ProjectToolRunner {
                 }
             }
             if !states.isEmpty { store.setUnderstanding(feature.slug, states) }
+            if let priority { store.setPriority(feature.slug, priority.isEmpty ? nil : priority) }
         }
         let after = store.feature(feature.slug) ?? feature
-        return .init(text: "Updated \(feature.slug)." + (changesUI != nil || !preview.isEmpty ? " " + ProjectToolRunner.previewLine(store, after) : ""))
+        let priorityLine = priority.map { $0.isEmpty ? " Priority cleared." : " Priority \($0)." } ?? ""
+        return .init(text: "Updated \(feature.slug)." + priorityLine
+                     + (changesUI != nil || !preview.isEmpty ? " " + ProjectToolRunner.previewLine(store, after) : ""))
     }
 
     static func updateObject(_ store: FeatureStore, _ args: [String: Any]) throws -> BrowserAgentTools.Reply {

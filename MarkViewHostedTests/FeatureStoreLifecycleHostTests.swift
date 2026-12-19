@@ -804,3 +804,62 @@ extension EditorHostTests {
         XCTAssertFalse(applied.object("DEC-001")?.front.string("applied").isEmpty ?? true, "the decision is marked applied")
     }
 }
+
+extension EditorHostTests {
+    /// A feature's priority is written by the project tools and the panel's menu, read back by them, and is what the Issues list
+    /// sorts by (BUG-152: the sort read a front matter key nothing wrote).
+    @MainActor func testAFeaturesPriorityIsRecordedAndSortedBy() throws {
+        let suiteName = "feature-priority-host-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("feature-priority-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = FeatureStore(settings: Settings(defaults))
+        store.setup(root: root)
+        store.reloadSync()
+        defer { store.reset() }
+        func slug(of reply: BrowserAgentTools.Reply) throws -> String {
+            let text = reply.text
+            let start = try XCTUnwrap(text.range(of: "Created feature ")).upperBound
+            return String(text[start...].prefix { $0 != " " })
+        }
+        func priority(_ slug: String) -> String { store.feature(slug)?.front.string(FeatureVocabulary.priorityKey) ?? "?" }
+
+        // An agent creates features with a priority, and without one.
+        let urgent = try slug(of: ProjectToolRunner.run("markview_create_feature", ["title": "Urgent", "idea": "x", "priority": "High"], store: store))
+        let later = try slug(of: ProjectToolRunner.run("markview_create_feature", ["title": "Later", "idea": "x", "priority": "low"], store: store))
+        let open = try slug(of: ProjectToolRunner.run("markview_create_feature", ["title": "Open", "idea": "x"], store: store))
+        XCTAssertEqual([priority(urgent), priority(later), priority(open)], ["high", "low", ""])
+        var reply = ProjectToolRunner.run("markview_create_feature", ["title": "Bad", "idea": "x", "priority": "urgent"], store: store)
+        XCTAssertTrue(reply.text.contains("`priority` must be one of: critical, high, medium, low"), reply.text)
+        XCTAssertNil(store.features.first { $0.title == "Bad" }, "a refused value creates nothing")
+
+        // It is changed and cleared with markview_update_feature, and read back with get and list.
+        reply = ProjectToolRunner.run("markview_update_feature", ["feature": open, "priority": "critical"], store: store)
+        XCTAssertTrue(reply.text.contains("Priority critical."), reply.text)
+        XCTAssertTrue(ProjectToolRunner.run("markview_get_feature", ["feature": open], store: store).text.contains("priority critical"))
+        XCTAssertTrue(ProjectToolRunner.run("markview_list_features", [:], store: store).text.contains("[\(store.feature(open)?.status ?? "")] priority critical"))
+        reply = ProjectToolRunner.run("markview_update_feature", ["feature": urgent, "priority": "p0"], store: store)
+        XCTAssertTrue(reply.text.contains("an empty string clears it"), reply.text)
+        XCTAssertEqual(priority(urgent), "high", "a refused value changes nothing")
+        reply = ProjectToolRunner.run("markview_update_feature", ["feature": later, "priority": ""], store: store)
+        XCTAssertTrue(reply.text.contains("Priority cleared."), reply.text)
+        XCTAssertEqual(priority(later), "")
+        XCTAssertTrue(ProjectToolRunner.run("markview_get_feature", ["feature": later], store: store).text.contains("priority -"))
+
+        // The panel's menu writes the same key; the files are read again as another window would.
+        store.setPriority(later, "medium")
+        store.reloadSync()
+        XCTAssertEqual(priority(later), "medium")
+
+        // The Issues list sorts by what was recorded: critical, high, medium.
+        let sorted = IssueSort(field: .priority, descending: true).sorted(store.features.filter { [urgent, later, open].contains($0.slug) }) { $0.issueFacts }
+        XCTAssertEqual(sorted.map(\.slug), [open, urgent, later])
+        store.setPriority(open, nil)
+        store.reloadSync()
+        XCTAssertEqual(priority(open), "")
+        let again = IssueSort(field: .priority, descending: true).sorted(store.features.filter { [urgent, later, open].contains($0.slug) }) { $0.issueFacts }
+        XCTAssertEqual(again.last?.slug, open, "a feature without a priority comes last")
+    }
+}

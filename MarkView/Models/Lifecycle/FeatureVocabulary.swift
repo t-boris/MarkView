@@ -29,6 +29,10 @@ enum FeatureVocabulary {
                                 "Acceptance Criteria"]
     /// known | partial | unknown | n/a
     static let understandingStates = ["known", "partial", "unknown", "n/a"]
+    /// A feature's priority, highest first, stored under `priorityKey` in its overview's front matter (BUG-152). The Issues list
+    /// sorts by it and also ranks p0–p3 written by hand (`IssueListing.featurePriorityRanks`).
+    static let featurePriorities = ["critical", "high", "medium", "low"]
+    static let priorityKey = "priority"
 
     static func label(_ value: String) -> String {
         value.replacingOccurrences(of: "-", with: " ").capitalized
