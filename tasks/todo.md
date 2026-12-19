@@ -17,9 +17,15 @@ idle seconds), so the silence rule of 7.58.3 never fired for it.
 - The real Codex on main 7.58.4: first run in a new folder silent for 7 minutes; second run in the same folder (trust
   saved by the first) finished, both steps passed.
 
-Not done: the real Codex in a new folder on 7.58.5 (20 minutes, retry, finish) was not run. An agent that called MarkView
-once and then stops at a repainting prompt without completing is still not ended. A CLI silent for more than 3 minutes
-before its first call would be restarted once.
+Run afterwards, main at 7.58.5, the real Codex 0.179.0 in a folder it had not seen, invisible app copy: step 1 started
+22:03:55, ended 22:24:03 with "The agent did not start on its assignment: it made no call to MarkView in the 20 minutes
+since it was given the step", retried at 22:24:06 (trust saved by the first attempt), both steps passed, run finished
+22:25:33 with nobody touching it.
+
+Not done: an agent that called MarkView once and then stops at a repainting prompt without completing is still not ended.
+A rule on calls alone would hit agents at work: in 1,551 gaps between an agent's consecutive recorded calls inside a step,
+10 are over 20 minutes, 2 over 30, 1 over 45 (max 174 minutes). That limit is the owner's decision. A CLI silent for more
+than 3 minutes before its first call would be restarted once.
 
 # BUG-149 · Cockpit notices an agent command that ended without a report (2026-12-18, 7.58.4)
 
