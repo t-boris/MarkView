@@ -728,3 +728,10 @@ rule never fired for it (BUG-150); I only saw it by running the real CLI and cou
 rests on a signal, measure the signal on every real program it will meet, idle and at work. Thresholds come from the
 recorded runs (`.dde/cockpit/runs`: time from `stepStarted` to the agent's first report), not from a guess.
 
+## The end-to-end harness keeps its copy of the app (2026-12-19)
+
+`cockpit-e2e/e2e.py` copies the Debug app into its `--work` folder only when no copy is there. I reran a live scenario in
+the same folder after a rebuild and read 25 minutes of the old build's behaviour as a failure of the new code. Give every
+build a new `--work` folder, or delete `MarkViewE2E.app` in it first; when a result contradicts the source, check which
+binary ran before anything else. Also: `git add -A` in a worktree where the harness ran stages its `__pycache__`.
+

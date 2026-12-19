@@ -2,20 +2,39 @@
 
 Boris, 2026-12-18: "build 2 and 3 + reinstall" (DEC-040, DEC-041, then install). One pull request per decision, one release.
 
-DEC-041, an agent that took its step and then stops reporting (branch `feat/cockpit-report-reminder`):
+DEC-041, an agent that took its step and then stops reporting (PR #540, merged, 7.59.0):
 
-- [ ] R1 `CockpitStepPulse`: 20 minutes after the agent's last call Cockpit types one line into its terminal (no keyboard
+- [x] R1 `CockpitStepPulse`: 20 minutes after the agent's last call Cockpit types one line into its terminal (no keyboard
       focus taken) and notes it on the timeline; no call in the 20 minutes after it ends the attempt; a call settles it.
-- [ ] R2 Tests: pulse test, scenarios S23 (the agent answers and completes) and S24 (it does not: interrupted, retried).
-- [ ] R3 The real Claude Code and Codex: idle after the first report, and busy with a long command.
+      The old rule that ended a silent step after 20 minutes without asking is gone: after its first call an agent is
+      always asked first.
+- [x] R2 Tests: pulse tests, scenarios S23 (the agent answers and completes), S24 and S19 (no answer, repainting and silent
+      terminal: interrupted 20 minutes after the question, retried).
+- [x] R3 The real Claude Code 2.1.353 and Codex 0.179.0.
 
-DEC-040, a delivery step held back only by checks made before a source change (branch `feat/cockpit-return-to-verification`):
+DEC-040, a delivery step held back only by checks made before a source change (PR #541, merged, 7.60.0):
 
-- [ ] V1 The gate marks the step in the run's managed state and the session continues the run as the person's Continue
+- [x] V1 The gate marks the step in the run's managed state and the session continues the run as the person's Continue
       would, once per delivery step; the second block of the same step waits for the person.
-- [ ] V2 Tests of the rule, the wording and the saved state.
+- [x] V2 Tests of the rule, the wording and the saved state.
 
-- [ ] D1 Both pull requests merged, one release, installed.
+- [ ] D1 Both pull requests merged, one release (v7.60.0), installed.
+
+## Review
+
+- Hosted tests: Cockpit classes 67 passed on both branches; `EditorHostTests` 275 with `testAClosedWorkspaceWindowLetsGoOfItsView`
+  failing while three app copies ran beside it and passing alone. Architecture lint clean, SwiftLint 49 = baseline. PR #540: 16 checks green.
+- Invisible app copy: S23, S24 and S19 pass (question 1,207 s after the last call, interruption 1,208 s after the question).
+- Real agents, two-step plan: an idle Codex was asked after 20 minutes, went on and the run finished; a Codex busy with
+  five `sleep 500` answered the question with a report in 3 seconds and was not interrupted; an idle Claude Code was asked
+  (not interrupted, as the old rule did 20 minutes in), woke up, asked the supervisor and reported.
+- Differences from the text of DEC-041 as proposed, both mine: the answer window is 20 minutes, not 10 (in the recorded
+  runs agents at work stayed without a call for up to 30 minutes), and the question is asked once per silence, not once
+  per attempt (a second stall after an answered question would otherwise never end).
+
+Not done: DEC-040's automatic continue was not run end to end (the harness has no managed run with a pull request); it is
+the same call as the Continue button, started when the gate's result has paused the run. An agent that answers every
+question with a report and never completes is ended only by the run's time limit.
 
 # BUG-150 · Cockpit restarts an agent that never took its assignment (2026-12-18, 7.58.5)
 
