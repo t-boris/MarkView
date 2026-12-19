@@ -712,3 +712,12 @@ showed no entry at all for the 2 h 24 min before it: the step had never started,
 action the cause. A behaviour that ends an agent by itself is proven in the real app, not only by a unit test: the
 cockpit-e2e harness can hold a scripted agent silent for the real threshold (S19, 23 minutes).
 
+## A scripted agent cannot show what the real CLI does at start-up (2026-12-18)
+
+Every Cockpit end-to-end scenario passed with the scripted `claude`, and the first run with the real one stood silent: the
+CLI opened with "Trust this folder?" and the pasted assignment was lost (BUG-149). Before a Cockpit release, run one small
+plan with the real agent in a new folder: swap the harness's stand-in for a wrapper that keeps planning scripted and
+`exec`s the real command for a step (real `HOME`, no `DYLD_*`, no `MV_PROBE*`, no `CFFIXED_USER_HOME`). The plan needs two
+steps (the last one is read-only) and the "Fix bugs" control on when a step writes a file. To see what a CLI shows first,
+start it in a PTY by hand with the app's flags and read the screen; do not guess.
+

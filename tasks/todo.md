@@ -36,6 +36,23 @@ Not done, and limits of the rule:
   waited indefinitely. One automatic retry per run (`CockpitReconciliation.defaultMaxRetries`), then the run pauses.
 - DEC-040 (automatic return to re-verification) stays proposed and unbuilt: it did not occur in that run.
 
+## Follow-up: a run with the real Claude Code (2026-12-18 evening)
+
+The Cockpit harness, in a scratch copy, with its `claude` stand-in replaced by a wrapper: planning and the supervisor stay
+scripted, a step is worked by the real `claude` (2.1.353) with the person's own settings. Debug build of main (7.58.3),
+invisible app copy, new fixture project.
+
+- Run 1: the step stood silent for 5.5 minutes, no Claude session was created. Cause found by starting the CLI by hand with
+  Cockpit's flags: "Trust this folder?" (shown also with `--dangerously-skip-permissions`, "No, exit" preselected). The
+  pasted assignment is lost in it. Filed as BUG-149 (backlog); not fixed.
+- Runs 2 and 3, folder trusted: the agent took the step in 2 s, asked the supervisor, reported progress and completed.
+  Both ended paused, correctly: my plan first made the writing step the read-only final step, then wrote a file with the
+  "Fix bugs" control off (control violation found by the before/after audit).
+- Run 4, two steps, "Fix bugs" on: `finished`, both steps passed, 37 s, the file is there.
+
+Left behind on the machine: one trust entry in `~/.claude.json` and the sessions of these runs under `~/.claude/projects`
+for the scratch fixture path. Not covered: Codex and the other agents, a long run, a delivery to GitHub.
+
 # BUG-147 · a closed terminal closes its PTY after its sources let go (2026-12-18, 7.58.2, PR #535)
 
 Found while looking for the cause of the app restart at 11:59 that interrupted the Product Promotion Desk run (BUG-146):
