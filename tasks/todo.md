@@ -1,3 +1,42 @@
+# BUG-151, BUG-152, BUG-153 · feature previews, the discussion and feature priority (2026-12-19)
+
+Boris, 2026-12-19: "Can't fix прототипирование" (a nodna feature preview was blank and its discussion could not repair it),
+then "MarkView has no way to record a feature's priority", then "the preview must reflect everything said in the discussion:
+I look at the preview, say in the discussion what to change, and it changes the preview and the requirements or decisions".
+Answers: check + repair + discussion; nodna previews repaired after the release with Update preview; priority values
+critical/high/medium/low in update_feature, create_feature and the panel; the discussion carries out the person's
+instruction without an extra click (scene confirmed). One pull request per bug, one release at the end.
+
+BUG-151, a generated preview whose script does not parse is saved and the page stays blank:
+
+- [ ] P1 Before a generated preview replaces the old one, every script it carries (`*.js` files and inline classic
+      `<script>` blocks of its HTML pages) is parsed with the system JavaScriptCore; no third-party library.
+- [ ] P2 A script that does not parse gets one repair round: the assistant receives the files, the file, line and
+      parser message; still broken, the earlier preview stays and the panel says which file and line.
+- [ ] P3 `FeaturePreview.check` (panel row, Ready condition, hand-off) also reports a saved preview whose script does not
+      parse, so Update preview repairs it. Recorded as a decision of required-html-previews-for-ui-features next to DEC-004.
+- [ ] P4 Tests: the three real nodna failures (missing `)`, unescaped apostrophe) are caught with file and line; a valid
+      preview passes; the earlier preview survives a failed repair.
+
+BUG-152, nothing writes a feature's priority although the list sorts by it:
+
+- [ ] Q1 `priority` (critical, high, medium, low; empty clears) in `markview_update_feature` and `markview_create_feature`.
+- [ ] Q2 A Priority menu in the feature panel header beside the status (none, critical, high, medium, low).
+- [ ] Q3 Tests: the tools write and clear the front matter key the sort reads; a value outside the four is refused.
+
+BUG-153, the feature discussion only talks:
+
+- [ ] D1 The discussion turn returns, beside its reply, the specification changes the person's message asks for and a
+      preview-only instruction; MarkView records each change as an accepted decision stated by the person (their words
+      quoted), applies it (requirements, overview) and redraws the preview; a preview-only instruction redraws the preview.
+- [ ] D2 The preview prompt carries the discussion, so the preview reflects everything said there.
+- [ ] D3 "Create Decision" on a discussion card applies the decision too.
+- [ ] D4 The discussion log says what MarkView did (ids, preview updated or why not); the facilitator is told it cannot
+      write files and never claims a write or a permission.
+- [ ] D5 Tests with a scripted assistant; one end-to-end run with the real assistant on a fixture feature.
+
+- [ ] R1 Three pull requests merged; one release; nodna previews repaired with Update preview after the install.
+
 # DEC-041 and DEC-040 · a Cockpit run goes on without a person in two more cases (2026-12-18)
 
 Boris, 2026-12-18: "build 2 and 3 + reinstall" (DEC-040, DEC-041, then install). One pull request per decision, one release.
