@@ -24,7 +24,12 @@ retried the step two seconds later. 2 h 24 min of the 9.5 h were this wait.
 
 Not done, and limits of the rule:
 - What kept the agent from starting on 2026-12-18 is unknown (the terminal's screen is gone): the fix ends the wait, it
-  does not remove that cause.
+  does not remove that cause. Looked for it a second time, nothing found: the system log holds no line of the app for
+  05:20-05:32, the shell history has no entry, no Claude session or session folder was created at 05:26 (the last one of
+  the project ended at 05:23:12 with the review step's `markview_cockpit_complete_step` call). One hypothesis tested and
+  rejected: a prompt pasted while the CLI is still loading (`pasteWhenReady` goes by 2 s of quiet). In a PTY experiment
+  an 8 KB bracketed paste sent 3.5 s before the program switched the terminal to raw mode arrived whole, in order, with
+  its Enter, when the switch does not flush input (Node's way); only a flushing switch loses the first 1 KB.
 - An agent that keeps printing but never calls MarkView (for example a client retrying a connection forever) is not
   caught: both signs must be absent.
 - An agent that asks the person something in its terminal is interrupted after 20 minutes without an answer; before, it
