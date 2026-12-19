@@ -2,12 +2,13 @@
 type: bug
 id: BUG-150
 title: A Cockpit step whose agent never took the assignment waits 20 minutes, or forever when the agent's screen keeps repainting
-status: backlog
+status: in-review
 severity: high
 reporter: Boris Tsekinovsky
 created: 2026-12-19
 provenance: Created by an AI agent through MarkView
 related: BUG-148
+schema: 1
 ---
 
 # A Cockpit step whose agent never took the assignment waits 20 minutes, or forever when the agent's screen keeps repainting
