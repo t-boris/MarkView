@@ -18,7 +18,8 @@ DEC-040, a delivery step held back only by checks made before a source change (P
       would, once per delivery step; the second block of the same step waits for the person.
 - [x] V2 Tests of the rule, the wording and the saved state.
 
-- [ ] D1 Both pull requests merged, one release (v7.60.0), installed.
+- [x] D1 Both pull requests merged; release v7.60.0 published 2026-12-19 (notarized, stapled, `spctl` accepts it);
+      install started on the owner's "reinstall" (log: the session scratchpad's `install-7.60.0.log`).
 
 ## Review
 
