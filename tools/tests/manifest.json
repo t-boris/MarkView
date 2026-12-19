@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "suiteCount": 36,
+  "suiteCount": 37,
   "suites": [
     {
       "name": "code-organism-web-tests",
