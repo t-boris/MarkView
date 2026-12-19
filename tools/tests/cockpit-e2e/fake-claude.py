@@ -16,6 +16,7 @@ MarkView runs `claude` in two ways and this file answers both without a model:
     {"commit": "<message>"}                    git add -A and commit
     {"sleep": <seconds>}                       work for a while
     {"chatter": <seconds>}                     print a line every second and call nothing, as an idle screen that repaints
+    {"await_input": <seconds>}                 repaint like chatter until a line is typed into the terminal (Cockpit's reminder)
     {"quit": "<last words>"}                   print the words and end without a report, as a CLI that refuses to go on
     {"progress": {…}}                          markview_cockpit_report_progress with the ticket of this step
     {"complete": {"passed": true, "detail": "…", "build": ""}}   markview_cockpit_complete_step with the ticket of this step
@@ -183,6 +184,23 @@ def step():
                 print("idle %d\r" % tick, flush=True)
                 time.sleep(1)
             entry["result"] = {"chattered": action["chatter"]}
+        elif "await_input" in action:
+            # An agent that ended its turn and waits at its prompt, repainting: it goes on when something is typed to it.
+            fd = sys.stdin.fileno()
+            old = termios.tcgetattr(fd)
+            tty.setraw(fd)
+            typed = b""
+            try:
+                for tick in range(int(action["await_input"])):
+                    print("idle %d\r" % tick, flush=True)
+                    ready, _, _ = select.select([fd], [], [], 1)
+                    if ready:
+                        typed += os.read(fd, 65536)
+                        if typed.endswith(b"\r") or typed.endswith(b"\n"):
+                            break
+            finally:
+                termios.tcsetattr(fd, termios.TCSADRAIN, old)
+            entry["result"] = {"typed": typed.decode("utf-8", "replace").replace("\x1b[200~", "").replace("\x1b[201~", "").strip()}
         elif "quit" in action:
             entry["result"] = {"quit": action["quit"]}
             log(entry)

@@ -11,10 +11,26 @@ struct CockpitStepPulse: Equatable {
     private(set) var lastCall: Date?
     /// How many checks in a row found the terminal back at its shell.
     private(set) var shellChecks = 0
+    /// When Cockpit asked the agent in its terminal for a report, nil once the agent has called MarkView again (DEC-041).
+    private(set) var remindedAt: Date?
 
     init(started: Date) { self.started = started }
 
-    mutating func noteCall(at date: Date) { lastCall = date }
+    mutating func noteCall(at date: Date) { lastCall = date; remindedAt = nil }
+
+    /// What Cockpit types into the terminal of an agent that took its step and then stopped reporting.
+    static let reminder = "Cockpit: no report from this step for a while. Call markview_cockpit_report_progress with what you are doing now, "
+        + "or markview_cockpit_complete_step if the step is done or cannot be done."
+
+    /// Whether the agent is asked for a report now: it took its step (it called MarkView at least once) and has made no call for
+    /// `threshold` since. What its terminal prints is not counted, since an idle agent's screen can repaint for ever (BUG-150);
+    /// an agent at work reads the line at its next pause and reports, an idle one wakes up on it. Asked once per silence.
+    func reminderDue(now: Date, threshold: TimeInterval = CockpitRun.silenceThreshold) -> Bool {
+        guard let lastCall, remindedAt == nil, !agentEnded else { return false }
+        return now.timeIntervalSince(lastCall) >= threshold
+    }
+
+    mutating func noteReminder(at date: Date) { remindedAt = date }
 
     /// One check of the terminal's foreground: true when no program of the shell runs in it, nil when that is not known
     /// (the start command or the assignment is still on its way, or the terminal has no local PTY).
@@ -32,7 +48,8 @@ struct CockpitStepPulse: Equatable {
     /// The reason an attempt is interrupted with, nil while it shows signs of life. The threshold is the one of the
     /// "gone quiet" notice (`CockpitRun.silenceThreshold`).
     func interruption(now: Date, lastOutput: Date?, threshold: TimeInterval = CockpitRun.silenceThreshold,
-                      startThreshold: TimeInterval = CockpitRun.startSilenceThreshold) -> String? {
+                      startThreshold: TimeInterval = CockpitRun.startSilenceThreshold,
+                      answerThreshold: TimeInterval = CockpitRun.reminderAnswerThreshold) -> String? {
         if agentEnded { return "The agent's command ended and left its terminal at the shell prompt without reporting a result." }
         let seconds = quiet(now: now, lastOutput: lastOutput)
         if lastCall == nil {
@@ -46,6 +63,10 @@ struct CockpitStepPulse: Equatable {
                 return "The agent did not start on its assignment: it made no call to MarkView in the \(Int(given / 60)) minutes since it was given the step."
             }
             return nil
+        }
+        if let remindedAt, let lastCall, now.timeIntervalSince(remindedAt) >= answerThreshold {
+            return "The agent stopped reporting: it made no call to MarkView for \(Int(now.timeIntervalSince(lastCall) / 60)) minutes, "
+                + "\(Int(now.timeIntervalSince(remindedAt) / 60)) of them after Cockpit asked for a report in its terminal."
         }
         guard seconds >= threshold else { return nil }
         return "The agent showed no sign of life for \(Int(seconds / 60)) minutes: nothing was printed in its terminal and it made no call to MarkView."
@@ -83,6 +104,8 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
     private let onFixCycle: (Int) -> Void
     /// Told of every MarkView tool call of the step's agent (the tool, and the reason when it was refused), for the run's timeline.
     private let onGate: (String, String?) -> Void
+    /// Told that the step's agent was asked in its terminal for a report, with how long it had made no call (DEC-041).
+    private let onReminder: (TimeInterval) -> Void
     /// The supervisor takes the prompt and the current step's model, and returns its answer or throws.
     private let askSupervisor: ((String, CLITool?, String?) async throws -> CockpitSupervisor.Answer)?
     /// Told of every question the step asked and what came back, for the run's log.
@@ -132,6 +155,7 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
 
     init(assistants: any AssistantProviding, root: URL, onFixCycle: @escaping (Int) -> Void = { _ in },
          onGate: @escaping (String, String?) -> Void = { _, _ in },
+         onReminder: @escaping (TimeInterval) -> Void = { _ in },
          askSupervisor: ((String, CLITool?, String?) async throws -> CockpitSupervisor.Answer)? = nil,
          onExchange: @escaping (CockpitSupervisorExchange) -> Void = { _ in },
          liveCuts: @escaping () -> CockpitLiveSwitches = { CockpitLiveSwitches() },
@@ -142,7 +166,7 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
          onBeforeSnapshot: (@MainActor (CockpitStepAudit.Snapshot) -> Void)? = nil,
          onStepEnded: (@MainActor (_ afterSnapshot: CockpitStepAudit.Snapshot?, _ hadSideEffects: Bool) -> Void)? = nil) {
         self.assistants = assistants; self.root = root.standardizedFileURL; self.onProgress = onProgress; self.onSurvivors = onSurvivors
-        self.onFixCycle = onFixCycle; self.onGate = onGate; self.askSupervisor = askSupervisor
+        self.onFixCycle = onFixCycle; self.onGate = onGate; self.onReminder = onReminder; self.askSupervisor = askSupervisor
         self.onExchange = onExchange; self.liveCuts = liveCuts; self.liveNotes = liveNotes; self.findings = findings
         self.onBeforeSnapshot = onBeforeSnapshot; self.onStepEnded = onStepEnded
     }
@@ -300,7 +324,17 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
             guard let self, var pulse = self.pulse else { PollingScheduler.app.stop(key: key); return }
             pulse.noteShell(inForeground: self.session?.shellInForeground)
             self.pulse = pulse
-            guard let reason = pulse.interruption(now: Date(), lastOutput: self.session?.lastOutputAt) else { return }
+            let now = Date()
+            guard let reason = pulse.interruption(now: now, lastOutput: self.session?.lastOutputAt) else {
+                // Asked in the agent's own terminal, as a person would: the line is the agent's next message (DEC-041).
+                if pulse.reminderDue(now: now), let session = self.session, !session.hasPendingPaste {
+                    session.pasteInBackground(CockpitStepPulse.reminder, submit: true)
+                    pulse.noteReminder(at: now)
+                    self.pulse = pulse
+                    self.onReminder(pulse.lastCall.map(now.timeIntervalSince) ?? 0)
+                }
+                return
+            }
             self.pulse = nil
             PollingScheduler.app.stop(key: key)
             let ticket = self.ticket, session = self.session

@@ -584,13 +584,19 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, TerminalC
     /// Insert text as a paste: full-screen programs (claude, codex) take it as one block,
     /// newlines included, without running it. `submit` presses Enter afterwards.
     func paste(_ text: String, submit: Bool = false) {
+        pasteInBackground(text, submit: submit)
+        focus()
+    }
+
+    /// The same paste without taking the keyboard: for a line MarkView types on its own while the person works elsewhere
+    /// (Cockpit's request for a report, DEC-041).
+    func pasteInBackground(_ text: String, submit: Bool = false) {
         write("\u{1b}[200~" + text + "\u{1b}[201~")
         if submit {
             // Give the program a moment to take the paste before Enter.
             // task: Enter 0.25 s after a paste so the program takes it first; weak self, writes to this session only
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.write("\r") }
         }
-        focus()
     }
 
     /// Paste of something that is not text: files copied in Finder are typed as their paths;

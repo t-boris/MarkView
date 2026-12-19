@@ -555,6 +555,52 @@ def not_started_scenario(name, title, plan_, wait, words):
     return {"name": name, "title": title, "seconds": wait + 110, "plans": [plan_], "script": run_script, "verify": verify, "during": None}
 
 
+# S23, S24 ------------------------------------------------------------------------------------------------------------------------
+# An agent that took its step, reported once and then makes no call while its screen keeps repainting (DEC-041). After 20
+# minutes Cockpit asks it in its terminal for a report. S23: the agent goes on when asked and completes the step.
+# S24: it does not answer, and is interrupted 20 minutes after the question. Long by nature: run them by name.
+
+STARTED = {"progress": {"passNumber": 1, "activity": "Started", "latestChange": "none", "bugs": [], "fixes": [], "blockers": []}}
+REMINDED = "Cockpit asked it in its terminal to report or to complete the step."
+S23_PLAN = plan(step("Answers", [STARTED, {"await_input": 2400}, done("Completed after Cockpit asked.")]))
+S24_PLAN = plan(step("Deaf", [STARTED, {"chatter": 3000}, done("Woke up.")]))
+
+
+def reminder_scenario(name, title, plan_, wait, verify_more):
+    def run_script(ctx):
+        return script(opening(ctx, "Work the scripted step.") + [BIG, "wait 1"] + propose_and_approve(ctx)
+                      + ["wait %d" % wait, "dump %s/dump-reminded.txt" % ctx.out] + quit_app())
+
+    def verify(ctx):
+        run = only_run(ctx)
+        events = [(e.get("kind"), e.get("text") or "", e.get("at") or 0) for e in (run or {}).get("events") or []]
+        started = next((at for kind, _, at in events if kind == "stepStarted"), 0)
+        asked = [(text, at) for kind, text, at in events if kind == "note" and text.endswith(REMINDED)]
+        ctx.check("Cockpit asked the agent once, 20 minutes after its last call",
+                  len(asked) == 1 and 1200 <= asked[0][1] - started <= 1290, [(text, round(at - started)) for text, at in asked])
+        verify_more(ctx, run, events, asked[0][1] if asked else 0)
+    return {"name": name, "title": title, "seconds": wait + 110, "plans": [plan_], "script": run_script, "verify": verify, "during": None}
+
+
+def s23_more(ctx, run, events, asked):
+    typed = [e.get("result", {}).get("typed", "") for e in ctx.agent_log() if "typed" in (e.get("result") or {})]
+    ctx.check("the line reached the agent's terminal as its next message", len(typed) == 1 and typed[0].startswith("Cockpit: no report from this step"), typed)
+    ctx.check("the agent went on and the run finished with the step passed",
+              (run or {}).get("status") == "finished" and [x.get("status") for x in (run or {}).get("steps") or []] == ["passed"],
+              ((run or {}).get("status"), [k for k, _, _ in events]))
+    ctx.check("nothing was interrupted", not any(kind in ("paused", "recovered") for kind, _, _ in events), [k for k, _, _ in events])
+
+
+def s24_more(ctx, run, events, asked):
+    paused = [(text, at) for kind, text, at in events if kind == "paused" and text.startswith("The agent stopped reporting: it made no call to MarkView for 4")]
+    ctx.check("the attempt was interrupted 20 minutes after the question", len(paused) == 1 and 1200 <= paused[0][1] - asked <= 1290,
+              [(text[:90], round(at - asked)) for text, at in paused] or [e for e in events if e[0] == "paused"])
+    ctx.check("the interruption left nothing behind and the step was retried",
+              any(kind == "recovered" and "retrying step 1" in text for kind, text, _ in events), [e[:2] for e in events if e[0] == "recovered"])
+    starts = [e for e in ctx.agent_log() if e.get("event") == "step start"]
+    ctx.check("the agent was given the step again in a new terminal", len(starts) == 2, len(starts))
+
+
 # S20 -----------------------------------------------------------------------------------------------------------------------------
 # The agent's command ends without a report and leaves the terminal at its shell (a CLI that refuses to start, BUG-149).
 
@@ -671,6 +717,8 @@ ALL.update({
     "S20": {"name": "S20", "title": "an agent command that ends without a report", "seconds": 260, "plans": [S20_PLAN], "script": s20_script, "verify": s20_verify, "during": None},
     "S21": not_started_scenario("S21", "an agent that never takes its step, silent terminal", S21_PLAN, 260, "nothing was printed in its terminal"),
     "S22": not_started_scenario("S22", "an agent that never takes its step, repainting screen", S22_PLAN, 1290, "it made no call to MarkView in the 2"),
+    "S23": reminder_scenario("S23", "an agent that stopped reporting is asked in its terminal and goes on", S23_PLAN, 1330, s23_more),
+    "S24": reminder_scenario("S24", "an agent that does not answer the question is interrupted and retried", S24_PLAN, 2560, s24_more),
     "S19": {"name": "S19", "title": "a silent step is interrupted and retried", "seconds": 1400, "plans": [S19_PLAN], "script": s19_script, "verify": s19_verify, "during": None},
     "S18": {"name": "S18", "title": "the assistant's title names the run", "seconds": 200, "plans": [S18_PLAN], "script": s18_script, "verify": s18_verify, "during": None},
     "S17": {"name": "S17", "title": "toolbar marks of the singleton tabs", "seconds": 120, "plans": [], "script": s17_script, "verify": s17_verify, "during": None},

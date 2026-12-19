@@ -25,6 +25,8 @@ running app, the network or a real agent CLI.
 | S20 | an agent command that ends without a report leaves the terminal at its shell: Cockpit ends the attempt within a minute, quotes the terminal's last lines, retries once and then pauses for the person |
 | S21 | an agent that never takes its step (no call to MarkView) and whose terminal is silent is restarted after 3 minutes |
 | S22 | the same with a screen that keeps repainting: restarted after 20 minutes. Takes 23 minutes: run it by name |
+| S23 | an agent that took its step and then makes no call for 20 minutes while its screen repaints is asked in its terminal for a report, goes on and completes the step. Takes 24 minutes: run it by name |
+| S24 | the same agent does not answer: interrupted 20 minutes after the question, retried. Takes 45 minutes: run it by name |
 
 Files: `e2e.py` (orchestrator), `scenarios.py` (plans, probe scripts, checks), `fake-claude.py` (`claude` stand-in: planner,
 step agent and supervisor modes), `e2eprobe.m` (probe dylib with AX steps), `make-fixture.sh` (fixture git project).
