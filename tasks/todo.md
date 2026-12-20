@@ -20,6 +20,8 @@ Feature A, step through features from the open feature (changes the UI):
 - [x] A3 One order for the list and the buttons: the list's filtering and sorting move into one FeatureStore function that
       both read; no second copy of the order.
 - [x] A4 No keyboard shortcut: Cmd-Alt-Up/Down already add a cursor in the editor (CodeMirror). Asked separately if wanted.
+- [x] A5 (REQ-004, Boris agreed 2026-12-20) A step shows the reached overview in the tab of the one it leaves when that tab
+      has no unsaved changes, so 18 steps leave one tab; a click in the list opens a tab as before.
 
 Feature B, readiness in the Issues list (changes the UI):
 
@@ -31,12 +33,23 @@ Process:
 
 - [x] P1 Both features recorded in MarkView with markview_create_feature (changes_ui, priority), requirements with
       acceptance criteria, and an HTML preview each that matches the real sidebar (compared with a render of the app).
-- [ ] P2 Boris approves the previews before the code.
+- [x] P2 Boris approves the previews before the code (2026-12-20: "мне нравится").
 - [x] P3 One branch and pull request per feature (minor bump each): #546 (7.63.0), #547 (7.64.0, stacked on #546). Hosted
       tests for the order, the neighbours and the readiness summary; both checked in the real Debug app through
       tools/tests/app-probe (a 160 pt sidebar wrapped "Issues" beside "18 / 18": fixed). Previews were first rendered on a
       copy of nodna; the repository is public, so they were redone on a neutral fixture before anything was committed.
-- [ ] P4 Both merged, one release at the end, installed when Boris says so.
+- [x] P4 Both merged (#546 with A5 added, #547 after main merged into it), one release v7.64.0. Install when Boris says so.
+
+Review (2026-12-20):
+
+- Delivered: PR #546 (merge 97b23d2b) and PR #547 (merge 286eb265), release https://github.com/t-boris/MarkView/releases/tag/v7.64.0
+  (signed, notarized, spctl accepted, Latest). Both features in-review; NOT installed, not seen by Boris in his app.
+- Checked: hosted tests on the merged code (priority sort, Previous/Next order, readiness row, tabs incl. the in-place step:
+  4 passed); the real Debug app through app-probe (steps 1/18 -> 4/18 -> 3/18 keep one overview tab showing each feature;
+  readiness percentages and colours wide and narrow, none on Done); pure tier 11/11; architecture lint; SwiftLint 49 = baseline.
+- Not checked in a real window: the priority sort order (probe cannot pick a non-toolbar menu) and a feature hidden by the
+  filter; both covered by hosted tests only. CI of 286eb265 was still running at release time (not blocked on, per rule).
+- Known edge: two steps within a few milliseconds (before the first overview is read) leave two tabs.
 
 # BUG-151, BUG-152, BUG-153 · feature previews, the discussion and feature priority (2026-12-19)
 
