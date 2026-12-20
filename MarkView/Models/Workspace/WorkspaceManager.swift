@@ -213,7 +213,10 @@ class WorkspaceManager: ObservableObject, FeatureFlowTabs, WindowSessionWindow, 
     }
 
     /// Open a file in a new tab or switch to existing tab
-    func openFile(_ url: URL) {
+    func openFile(_ url: URL) { openFile(url, inPlaceOf: nil) }
+
+    /// Open a file in the tab of `previous` when that tab holds no unsaved changes, else as `openFile(_:)` does.
+    func openFile(_ url: URL, inPlaceOf previous: URL?) {
         layout.workspaceArea = .files
         // Always init workspace for .md files if DB is missing or file is from different dir —
         // unless a project folder is open: a Markdown file from elsewhere (an agent's report in
@@ -227,7 +230,7 @@ class WorkspaceManager: ObservableObject, FeatureFlowTabs, WindowSessionWindow, 
             flow.showFeatureContext(feature.slug)
         }
 
-        tabs.openDocument(url)
+        tabs.openDocument(url, inPlaceOf: previous)
     }
 
     // MARK: - Window session

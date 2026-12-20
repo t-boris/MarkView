@@ -10,6 +10,7 @@ private final class PreviewTabsSpy: FeatureFlowTabs {
     var activeTab: OpenTab?
     private(set) var pages: [URL] = []
     func openFile(_ url: URL) {}
+    func openFile(_ url: URL, inPlaceOf previous: URL?) {}
     func openHTML(_ url: URL) { pages.append(url) }
     func showGitHubTab(_ item: GitHubItem, root: URL) {}
     func reloadChangedOpenFiles(all: Bool) async {}

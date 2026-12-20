@@ -167,9 +167,15 @@ final class TabsController: ObservableObject {
     // MARK: - Opening
 
     /// Shows `url` in a tab: the one that shows it already, or a new one of the kind the file asks for. A text file is read in the
-    /// background and its tab appears when the text is there.
-    func openDocument(_ url: URL) {
-        if selectTab(matching: url) != nil { return }
+    /// background and its tab appears when the text is there. With `previous` (a step from one feature to the next), the tab showing
+    /// `previous` gives way when it holds no unsaved changes: the text of `url` takes its place, or it closes when `url` is open already.
+    func openDocument(_ url: URL, inPlaceOf previous: URL? = nil) {
+        let leaving = previous == url ? nil : openTabs.first { $0.url == previous && $0.isFileBacked && !$0.isModified }?.id
+        if firstIndex(of: url) != nil {
+            if let leaving, let index = openTabs.firstIndex(where: { $0.id == leaving }) { removeTab(at: index) }
+            selectTab(matching: url)
+            return
+        }
 
         if FileType.from(url: url) == .pdf {
             appendDocumentTab(url, kind: .pdf(PDFReaderController()))
@@ -185,7 +191,7 @@ final class TabsController: ObservableObject {
             // The image viewer reads the file itself.
             appendDocumentTab(url, kind: .image)
         } else {
-            tasks.store(Task { await openTextFile(url) }, for: "open:" + url.path)
+            tasks.store(Task { await openTextFile(url, inPlaceOf: leaving) }, for: "open:" + url.path)
         }
     }
 
@@ -229,8 +235,9 @@ final class TabsController: ObservableObject {
         appendTab(tab)
     }
 
-    /// Reads `url` as text and opens its tab. A window that was emptied meanwhile (another folder opened) does not get the tab.
-    func openTextFile(_ url: URL) async {
+    /// Reads `url` as text and opens its tab, in place of the tab `leaving` when that tab is still open and still holds no unsaved
+    /// changes. A window that was emptied meanwhile (another folder opened) does not get the tab.
+    func openTextFile(_ url: URL, inPlaceOf leaving: UUID? = nil) async {
         guard selectTab(matching: url) == nil else { return }
         let opening = generation
         do {
@@ -243,7 +250,13 @@ final class TabsController: ObservableObject {
                 tab.headings = Self.headings(in: content)
             }
 
-            appendTab(tab)
+            if let leaving, let index = openTabs.firstIndex(where: { $0.id == leaving && !$0.isModified }) {
+                openTabs[index] = tab
+                activeTabIndex = index
+                forget([leaving])
+            } else {
+                appendTab(tab)
+            }
         } catch is CancellationError {
             return
         } catch {

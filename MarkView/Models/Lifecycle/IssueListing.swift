@@ -173,6 +173,29 @@ struct IssueFilter: Equatable {
     init(_ selected: Set<IssueFilterToggle> = []) { self.selected = selected }
 }
 
+/// Where an item stands in the Issues list and its neighbours, for the open feature's Previous and Next
+/// (step-through-features-from-the-open-feature REQ-001, REQ-003). No wrap-around.
+struct ListStep<ID: Equatable> {
+    /// 1-based; nil when the list does not hold the item (the filter hides it).
+    let place: Int?
+    let count: Int
+    let previous: ID?
+    let next: ID?
+
+    init(of id: ID?, in ids: [ID]) {
+        count = ids.count
+        guard let id, let index = ids.firstIndex(of: id) else {
+            place = nil
+            previous = nil
+            next = nil
+            return
+        }
+        place = index + 1
+        previous = index > 0 ? ids[index - 1] : nil
+        next = index + 1 < ids.count ? ids[index + 1] : nil
+    }
+}
+
 /// Order of the items within each section of the list (DEC-003, DEC-007, DEC-011).
 struct IssueSort: Equatable {
     enum Field: String, CaseIterable {

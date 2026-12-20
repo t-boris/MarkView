@@ -74,7 +74,48 @@ private enum TabsControllerChecks {
         await tabKindsOpenWithoutTextLoad()
         await xrayTabsAndOpenText()
         await githubTabsAndSavingBeforeAJobReadsTheDisk()
+        await aStepShowsTheNextFileInTheTabItLeaves()
 
+    }
+
+    /// A step from one feature to the next (the open feature's Previous and Next) shows the next overview in the tab of the one it
+    /// leaves, unless that tab holds unsaved changes; a plain open adds a tab as before (step-through-features REQ-004).
+    @MainActor
+    static func aStepShowsTheNextFileInTheTabItLeaves() async {
+        await folder { dir in
+            let url = { (name: String) in dir.appendingPathComponent(name + ".md") }
+            for name in ["other", "a", "b", "c", "d"] { try? "# \(name)\n".write(to: url(name), atomically: true, encoding: .utf8) }
+            let tabs = TabsController(prompts: Script())
+            let shown = { tabs.openTabs.map { $0.url.deletingPathExtension().lastPathComponent } }
+            let open = { (name: String, previous: String?) async in
+                tabs.openDocument(url(name), inPlaceOf: previous.map(url))
+                for _ in 0..<200 where tabs.activeTab?.url != url(name) { try? await Task.sleep(nanoseconds: 10_000_000) }
+            }
+            await tabs.openTextFile(url("other"))
+            await tabs.openTextFile(url("a"))
+
+            await open("b", "a")
+            check(shown() == ["other", "b"] && tabs.activeTabIndex == 1 && tabs.activeTab?.content == "# b\n",
+                  "a step shows the next file in the tab it leaves (\(shown()))")
+            await open("c", "b")
+            await open("d", "c")
+            check(shown() == ["other", "d"] && tabs.activeTabIndex == 1, "stepping on leaves one tab where the first one was (\(shown()))")
+
+            tabs.updateTabContent("# d edited\n", documentID: tabs.openTabs[1].id)
+            await open("c", "d")
+            check(shown() == ["other", "d", "c"] && tabs.activeTabIndex == 2 && tabs.openTabs[1].isModified,
+                  "a tab with unsaved changes stays and the next file gets a tab of its own (\(shown()))")
+
+            await open("other", "c")
+            check(shown() == ["other", "d"] && tabs.activeTabIndex == 0, "a step to a file open already selects it and closes the tab it leaves (\(shown()))")
+
+            await open("a", nil)
+            check(shown() == ["other", "d", "a"] && tabs.activeTabIndex == 2, "a plain open adds a tab (\(shown()))")
+            await open("a", "a")
+            await open("b", "c")
+            check(shown() == ["other", "d", "a", "b"], "a step from itself or from a file with no tab replaces nothing (\(shown()))")
+            tabs.shutdown()
+        }
     }
 
     @MainActor
