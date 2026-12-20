@@ -19,9 +19,7 @@ struct IssuesListView: View {
 
     var body: some View {
         let workflow = store.lifecycle.workflow
-        let features = store.issueSort.sorted(store.features.filter {
-            matches($0.title + " " + $0.slug) && store.issueFilter.matches($0.issueFacts(in: workflow))
-        }, facts: { $0.issueFacts(in: workflow) })
+        let features = store.listedFeatures().filter { matches($0.title + " " + $0.slug) }
         let bugs = store.issueSort.sorted(store.bugs.filter {
             matches($0.title + " " + $0.key) && store.issueFilter.matches($0.issueFacts(in: workflow))
         }, facts: { $0.issueFacts(in: workflow) })
@@ -312,6 +310,8 @@ struct FeatureNavigatorView: View {
     @Environment(\.palette) private var palette
     @ObservedObject var store: FeatureStore
     var onBack: (() -> Void)? = nil
+    /// Opens another feature as a click on its row in the Issues list does: Previous and Next (step-through-features REQ-001).
+    var onOpen: ((String) -> Void)? = nil
     @EnvironmentObject private var flow: FeatureFlowCoordinator
     @EnvironmentObject private var tabs: TabsController
     @State private var expanded: Set<String> = ["requirement", "question", "decision", "documents"]
@@ -323,16 +323,20 @@ struct FeatureNavigatorView: View {
     var body: some View {
         VStack(spacing: 0) {
             if let onBack {
-                Button(action: onBack) {
-                    HStack(spacing: 4) {
-                        Image(systemName: "chevron.left").uiFont(size: 9)
-                        Text("Issues").uiFont(size: 11)
-                        Spacer()
-                    }
-                    .foregroundColor(palette.blue)
-                    .padding(.horizontal, 10).padding(.vertical, 5)
-                    .contentShape(Rectangle())
-                }.buttonStyle(.plain)
+                HStack(spacing: 4) {
+                    Button(action: onBack) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "chevron.left").uiFont(size: 9)
+                            // Never wraps when the place ("18 / 18") takes the room of a narrow sidebar.
+                            Text("Issues").uiFont(size: 11).lineLimit(1).fixedSize()
+                            Spacer()
+                        }
+                        .foregroundColor(palette.blue)
+                        .contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                    if let onOpen { stepControls(onOpen) }
+                }
+                .padding(.horizontal, 10).padding(.vertical, 5)
                 Divider().background(palette.border)
             }
             if let feature = store.active {
@@ -376,6 +380,36 @@ struct FeatureNavigatorView: View {
             }
         }
         .background(palette.bgSidebar)
+    }
+
+    /// Previous, the open feature's place in the Issues list ("7 / 18") and Next, in the list's order; no wrap-around, and a
+    /// feature the filter hides has no place (step-through-features-from-the-open-feature REQ-001..003).
+    @ViewBuilder
+    private func stepControls(_ open: @escaping (String) -> Void) -> some View {
+        let listed = store.listedFeatures()
+        let step = ListStep(of: store.active?.slug, in: listed.map(\.slug))
+        let title = { (slug: String) in listed.first { $0.slug == slug }?.title ?? slug }
+        let unlisted = "This feature is not in the list"
+        stepButton("chevron.up", label: "Previous feature", to: step.previous, open: open,
+                   help: step.previous.map { "Previous feature: " + title($0) } ?? (step.place == nil ? unlisted : "First feature in the list"))
+        if let place = step.place {
+            Text("\(place) / \(step.count)").uiFont(size: 9, design: .monospaced).foregroundColor(palette.textDim).fixedSize()
+        }
+        stepButton("chevron.down", label: "Next feature", to: step.next, open: open,
+                   help: step.next.map { "Next feature: " + title($0) } ?? (step.place == nil ? unlisted : "Last feature in the list"))
+    }
+
+    private func stepButton(_ symbol: String, label: String, to slug: String?, open: @escaping (String) -> Void, help: String) -> some View {
+        Button(action: { if let slug { open(slug) } }) {
+            Image(systemName: symbol).uiFont(size: 9)
+                .foregroundColor(slug == nil ? palette.textDim.opacity(0.4) : palette.blue)
+                .frame(width: 16, height: 14)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(slug == nil)
+        .help(help)
+        .accessibilityLabel(label)
     }
 
     /// Object ids in the order the expanded sections show them (⇧-click ranges follow it).

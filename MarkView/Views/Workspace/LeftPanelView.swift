@@ -40,16 +40,9 @@ private struct LeftPanelContent: View {
             }
             if showingIssues {
                 if let slug = openFeature, store.feature(slug) != nil {
-                    FeatureNavigatorView(store: store, onBack: { openFeature = nil })
+                    FeatureNavigatorView(store: store, onBack: { openFeature = nil }, onOpen: openFromList)
                 } else {
-                    IssuesListView(store: store, batch: flow.bugBatch) { slug in
-                        store.activeSlug = slug
-                        openFeature = slug
-                        flow.showFeatureContext(slug)
-                        if let feature = store.feature(slug) {
-                            flow.open(feature.overviewURL)
-                        }
-                    }
+                    IssuesListView(store: store, batch: flow.bugBatch, open: openFromList)
                 }
                 // The basket stays in view while features are opened and closed (REQ-001).
                 BugBasketView(batch: flow.bugBatch, assistant: store.assistant)
@@ -58,6 +51,17 @@ private struct LeftPanelContent: View {
             }
         }
         .background(palette.bgSidebar)
+    }
+
+    /// A feature opened from the Issues list, or reached with the open feature's Previous and Next: it becomes the active one,
+    /// the sidebar shows it, the right panel follows and its overview opens.
+    private func openFromList(_ slug: String) {
+        store.activeSlug = slug
+        openFeature = slug
+        flow.showFeatureContext(slug)
+        if let feature = store.feature(slug) {
+            flow.open(feature.overviewURL)
+        }
     }
 
     private func sidebarButton(_ title: String, symbol: String, selected: Bool,

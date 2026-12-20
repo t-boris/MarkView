@@ -863,3 +863,60 @@ extension EditorHostTests {
         XCTAssertEqual(again.last?.slug, open, "a feature without a priority comes last")
     }
 }
+
+extension EditorHostTests {
+    /// The open feature's Previous and Next step through the features in the Issues list's order: the project's funnel filter
+    /// and sort, no wrap-around, and no place for a feature the filter hides (step-through-features-from-the-open-feature).
+    @MainActor func testPreviousAndNextFollowTheIssuesListOrder() throws {
+        let suiteName = "feature-step-host-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("feature-step-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = FeatureStore(settings: Settings(defaults))
+        store.setup(root: root)
+        store.reloadSync()
+        defer { store.reset() }
+        func create(_ title: String, _ priority: String) throws -> String {
+            let text = ProjectToolRunner.run("markview_create_feature", ["title": title, "idea": "x", "priority": priority], store: store).text
+            let start = try XCTUnwrap(text.range(of: "Created feature ")).upperBound
+            return String(text[start...].prefix { $0 != " " })
+        }
+        let alpha = try create("Alpha", "low")
+        let beta = try create("Beta", "critical")
+        let gamma = try create("Gamma", "high")
+        let delta = try create("Delta", "critical")
+        store.reloadSync()
+        /// "place / count, previous, next" with "-" for none.
+        func step(_ id: String, _ ids: [String]) -> String {
+            let step = ListStep(of: id, in: ids)
+            return "\(step.place.map(String.init) ?? "-") / \(step.count), \(step.previous ?? "-"), \(step.next ?? "-")"
+        }
+
+        // Sorted by priority, highest first: the critical ones (same day, so by id, newest first), then high, then low.
+        store.issueSort = IssueSort(field: .priority, descending: true)
+        let byPriority = store.listedFeatures().map(\.slug)
+        XCTAssertEqual(byPriority, [delta, beta, gamma, alpha])
+        XCTAssertEqual(step(delta, byPriority), "1 / 4, -, \(beta)", "first: no Previous")
+        XCTAssertEqual(step(beta, byPriority), "2 / 4, \(delta), \(gamma)")
+        XCTAssertEqual(step(gamma, byPriority), "3 / 4, \(beta), \(alpha)", "from the last high one to the first low one")
+        XCTAssertEqual(step(alpha, byPriority), "4 / 4, \(gamma), -", "last: no Next, no wrap")
+
+        // The other direction and the other field reorder the steps the same way they reorder the list.
+        store.issueSort = IssueSort(field: .priority, descending: false)
+        XCTAssertEqual(store.listedFeatures().map(\.slug), [alpha, gamma, delta, beta])
+        store.issueSort = IssueSort(field: .date, descending: false)
+        XCTAssertEqual(store.listedFeatures().map(\.slug), [alpha, beta, delta, gamma], "same day: by id, oldest first")
+
+        // A feature the funnel filter hides has no place and no neighbours.
+        store.issueFilter = IssueFilter([.closed])
+        let closedOnly = store.listedFeatures().map(\.slug)
+        XCTAssertEqual(closedOnly, [], "every feature here is open")
+        XCTAssertEqual(step(delta, closedOnly), "- / 0, -, -")
+        store.issueFilter = IssueFilter()
+
+        // A single feature: its place, and both buttons off.
+        XCTAssertEqual(step(alpha, [alpha]), "1 / 1, -, -")
+    }
+}

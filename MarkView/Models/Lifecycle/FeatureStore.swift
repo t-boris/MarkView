@@ -91,6 +91,13 @@ final class FeatureStore: ObservableObject {
 
     func feature(_ slug: String) -> Feature? { features.first { $0.slug == slug } }
 
+    /// The features the Issues list shows, in its order: this project's funnel filter and sort. The list's text field narrows
+    /// them further; the open feature's Previous and Next step through them (step-through-features-from-the-open-feature REQ-002).
+    func listedFeatures() -> [Feature] {
+        let workflow = lifecycle.workflow
+        return issueSort.sorted(features.filter { issueFilter.matches($0.issueFacts(in: workflow)) }, facts: { $0.issueFacts(in: workflow) })
+    }
+
     private static func activeKey(_ root: URL) -> SettingsKey<String> { Setting.featureActive(project: projectHash(root)) }
 
     /// Keys per-project settings.
