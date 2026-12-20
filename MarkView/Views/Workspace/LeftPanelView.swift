@@ -40,7 +40,7 @@ private struct LeftPanelContent: View {
             }
             if showingIssues {
                 if let slug = openFeature, store.feature(slug) != nil {
-                    FeatureNavigatorView(store: store, onBack: { openFeature = nil }, onOpen: openFromList)
+                    FeatureNavigatorView(store: store, onBack: { openFeature = nil }, onStep: step)
                 } else {
                     IssuesListView(store: store, batch: flow.bugBatch, open: openFromList)
                 }
@@ -53,15 +53,25 @@ private struct LeftPanelContent: View {
         .background(palette.bgSidebar)
     }
 
-    /// A feature opened from the Issues list, or reached with the open feature's Previous and Next: it becomes the active one,
-    /// the sidebar shows it, the right panel follows and its overview opens.
+    /// A feature opened from the Issues list: it becomes the active one, the sidebar shows it, the right panel follows and its
+    /// overview opens.
     private func openFromList(_ slug: String) {
+        show(slug)
+        if let feature = store.feature(slug) { flow.open(feature.overviewURL) }
+    }
+
+    /// A feature reached with the open feature's Previous and Next: as `openFromList`, but its overview takes the tab of the
+    /// overview it leaves (step-through-features REQ-004).
+    private func step(to slug: String) {
+        let leaving = openFeature.flatMap(store.feature)?.overviewURL
+        show(slug)
+        if let feature = store.feature(slug) { flow.open(feature.overviewURL, inPlaceOf: leaving) }
+    }
+
+    private func show(_ slug: String) {
         store.activeSlug = slug
         openFeature = slug
         flow.showFeatureContext(slug)
-        if let feature = store.feature(slug) {
-            flow.open(feature.overviewURL)
-        }
     }
 
     private func sidebarButton(_ title: String, symbol: String, selected: Bool,

@@ -13,6 +13,8 @@ protocol FeatureFlowTabs: AnyObject {
     var activeTab: OpenTab? { get }
     /// Shows `url` in a tab of the window.
     func openFile(_ url: URL)
+    /// Shows `url` in the tab of `previous` when that tab holds no unsaved changes, else as `openFile(_:)` does.
+    func openFile(_ url: URL, inPlaceOf previous: URL?)
     /// Shows the tab of a GitHub issue, pull request or workflow run of the project at `root`, or returns to it.
     func showGitHubTab(_ item: GitHubItem, root: URL)
     /// Shows a local HTML file rendered, in a browser tab of the window.
@@ -135,6 +137,12 @@ final class FeatureFlowCoordinator: ObservableObject {
     /// Shows `url` in a tab of the window: the document that a feature, a bug, an object or an issue row points at.
     func open(_ url: URL) {
         tabs?.openFile(url)
+    }
+
+    /// Shows `url` in the tab of `previous`, a step from one feature to the next (the open feature's Previous and Next): one tab
+    /// follows the steps instead of one tab per feature, unless `previous` holds unsaved changes.
+    func open(_ url: URL, inPlaceOf previous: URL?) {
+        tabs?.openFile(url, inPlaceOf: previous)
     }
 
     /// Keep the selected task visible beside its documents in the right column.

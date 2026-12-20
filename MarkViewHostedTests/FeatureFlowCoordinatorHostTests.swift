@@ -34,6 +34,7 @@ private final class FeatureFlowTabsSpy: FeatureFlowTabs {
     private(set) var opened: [URL] = []
     private(set) var pages: [URL] = []
     func openFile(_ url: URL) { opened.append(url) }
+    func openFile(_ url: URL, inPlaceOf previous: URL?) { opened.append(url) }
     func openHTML(_ url: URL) { pages.append(url) }
     func showGitHubTab(_ item: GitHubItem, root: URL) {}
     func reloadChangedOpenFiles(all: Bool) async {}
