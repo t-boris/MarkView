@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Preview: Step through features from the open feature</title>
+<style>
+  html, body { margin: 0; background: #141414; color: #cfcfcf; font: 13px -apple-system, BlinkMacSystemFont, sans-serif; }
+  .chrome { padding: 14px 18px 10px; max-width: 1200px; }
+  .chrome h1 { font-size: 15px; margin: 0 0 4px; color: #fff; font-weight: 600; }
+  .chrome p { margin: 0 0 10px; color: #9a9a9a; line-height: 1.45; }
+  .states { display: flex; flex-wrap: wrap; gap: 6px; }
+  .states button { background: #2a2a2c; color: #ddd; border: 1px solid #3a3a3d; border-radius: 6px; padding: 4px 10px; font: 12px -apple-system, sans-serif; cursor: pointer; }
+  .states button.on { background: #3b4a66; border-color: #5a74a3; color: #fff; }
+  .note { margin-top: 8px; color: #8a8a8a; font-size: 12px; }
+  /* The real window, rendered by MarkView 7.62.0 (Classic Dark) from a neutral fixture project; the overlay uses the theme's own colours. */
+  .window { position: relative; width: 1200px; height: 800px; margin: 0 18px 24px; background: #252526 no-repeat 0 0 / 1200px 800px; box-shadow: 0 0 0 1px #000, 0 8px 30px rgba(0,0,0,.5); }
+  /* New: the right part of the sidebar's "Issues" back row (x 60-220, y 116-139; the sidebar is 221 pt wide here). The "< Issues" link stays as the app draws it. */
+  .steps { position: absolute; left: 60px; top: 116px; width: 161px; height: 24px; background: #252526; box-sizing: border-box;
+           padding-right: 10px; display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
+  .step { width: 16px; height: 16px; display: grid; place-items: center; cursor: pointer; }
+  .step i { display: block; width: 5px; height: 8px; background: #569cd6;
+            -webkit-mask: url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAUAAAAICAYAAAAx8TU7AAAAU0lEQVR4nE3MsQmAUBRDUUEQBN3B0o0EXcHGxqEsBCsrwcK9jrziwysSyA1JhSppxpDBigtNARvOAJED7DhQl1XYhyl/h/V4c1HaDg+WDEMtbow/A9h/uXNHlrMAAAAASUVORK5CYII=) no-repeat 0 0 / 5px 8px; mask: url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAUAAAAICAYAAAAx8TU7AAAAU0lEQVR4nE3MsQmAUBRDUUEQBN3B0o0EXcHGxqEsBCsrwcK9jrziwysSyA1JhSppxpDBigtNARvOAJED7DhQl1XYhyl/h/V4c1HaDg+WDEMtbow/A9h/uXNHlrMAAAAASUVORK5CYII=) no-repeat 0 0 / 5px 8px; }
+  .step.up i { transform: rotate(90deg); }
+  .step.down i { transform: rotate(-90deg); }
+  .step.off { cursor: default; }
+  .step.off i { background: #808080; opacity: .4; }
+  .place { font: 9px ui-monospace, "SF Mono", Menlo, monospace; color: #808080; white-space: nowrap; }
+</style>
+</head>
+<body>
+<div class="chrome">
+  <h1>Step through features from the open feature</h1>
+  <p>The sidebar of a feature opened from the Issues list gets Previous (&#8963;) and Next (&#8964;) and the feature's place in the list.
+     The order is the Issues list's: here sorted by priority, 18 features. Each step opens the neighbour as a click in the list does:
+     the sidebar, the overview in the editor and the right panel all change.</p>
+  <div class="states" id="states"></div>
+  <div class="note" id="note"></div>
+</div>
+<div class="window" id="window">
+  <div class="steps">
+    <div class="step up" id="prev"><i></i></div>
+    <span class="place" id="place"></span>
+    <div class="step down" id="next"><i></i></div>
+  </div>
+</div>
+<script>
+  var screens = [
+    { key: "first", label: "1 / 18 · first", image: "assets/feature-1.png", place: 1, title: "Sync engine" },
+    { key: "second", label: "2 / 18", image: "assets/feature-2.png", place: 2, title: "Sign-in" },
+    { key: "third", label: "3 / 18", image: "assets/feature-3.png", place: 3, title: "Offline storage" },
+    { key: "last", label: "18 / 18 · last", image: "assets/feature-18.png", place: 18, title: "Import from other apps" },
+    { key: "hidden", label: "Hidden by the filter", image: "assets/feature-hidden.png", place: null, title: "Sharing links" }
+  ];
+  var count = 18;
+  var current = 0;
+  var stepOrder = [0, 1, 2, 3];
+
+  function neighbour(offset) {
+    var screen = screens[current];
+    if (screen.place === null) { return null; }
+    var at = stepOrder.indexOf(current);
+    var target = at + offset;
+    if (target < 0 || target >= stepOrder.length) { return null; }
+    return stepOrder[target];
+  }
+
+  function setButton(element, target, enabledHelp, disabledHelp) {
+    var on = target !== null;
+    element.className = element.className.replace(" off", "") + (on ? "" : " off");
+    element.title = on ? enabledHelp + screens[target].title : disabledHelp;
+  }
+
+  function show(index) {
+    current = index;
+    var screen = screens[index];
+    document.getElementById("window").style.backgroundImage = "url(" + screen.image + ")";
+    var place = document.getElementById("place");
+    place.textContent = screen.place === null ? "" : screen.place + " / " + count;
+    var hidden = screen.place === null;
+    setButton(document.getElementById("prev"), neighbour(-1), "Previous feature: ", hidden ? "This feature is not in the list" : "First feature in the list");
+    setButton(document.getElementById("next"), neighbour(1), "Next feature: ", hidden ? "This feature is not in the list" : "Last feature in the list");
+    var buttons = document.getElementById("states").children;
+    for (var i = 0; i < buttons.length; i++) { buttons[i].className = i === index ? "on" : ""; }
+    var notes = {
+      first: "First feature: Previous is off.",
+      second: "",
+      third: "This preview carries screens 1-3 and 18; Next from here jumps to 18 (4-17 work the same way in the app).",
+      last: "Last feature: Next is off. No wrap-around.",
+      hidden: "The funnel filter hides the open feature (for example after New Feature): both buttons are off and no place is shown."
+    };
+    document.getElementById("note").textContent = notes[screen.key];
+  }
+
+  document.getElementById("prev").addEventListener("click", function () {
+    var target = neighbour(-1);
+    if (target !== null) { show(target); }
+  });
+  document.getElementById("next").addEventListener("click", function () {
+    var target = neighbour(1);
+    if (target !== null) { show(target); }
+  });
+
+  var states = document.getElementById("states");
+  screens.forEach(function (screen, index) {
+    var button = document.createElement("button");
+    button.textContent = screen.label;
+    button.addEventListener("click", function () { show(index); });
+    states.appendChild(button);
+  });
+  show(0);
+</script>
+</body>
+</html>

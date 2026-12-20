@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Preview: Readiness in the Issues list</title>
+<style>
+  html, body { margin: 0; background: #141414; color: #cfcfcf; font: 13px -apple-system, BlinkMacSystemFont, sans-serif; }
+  .chrome { padding: 14px 18px 10px; max-width: 1200px; }
+  .chrome h1 { font-size: 15px; margin: 0 0 4px; color: #fff; font-weight: 600; }
+  .chrome p { margin: 0 0 10px; color: #9a9a9a; line-height: 1.45; }
+  .states { display: flex; flex-wrap: wrap; gap: 6px; }
+  .states button { background: #2a2a2c; color: #ddd; border: 1px solid #3a3a3d; border-radius: 6px; padding: 4px 10px; font: 12px -apple-system, sans-serif; cursor: pointer; }
+  .states button.on { background: #3b4a66; border-color: #5a74a3; color: #fff; }
+  .legend { margin-top: 8px; color: #8a8a8a; font-size: 12px; }
+  .legend b { font-weight: 500; }
+  /* The real window, rendered by MarkView 7.62.0 (Classic Dark) from a neutral fixture project; the overlay uses the theme's own colours. */
+  .window { position: relative; width: 1200px; height: 800px; margin: 0 18px 24px; background: #252526 no-repeat 0 0 / 1200px 800px; box-shadow: 0 0 0 1px #000, 0 8px 30px rgba(0,0,0,.5); }
+  /* Redrawn: the feature rows right of their icons (x 35 to the sidebar edge, rows of 20 px from y 163), sorted by priority. */
+  .rows { position: absolute; left: 35px; top: 163px; background: #252526; }
+  .row { height: 20px; display: flex; align-items: center; gap: 5px; padding-right: 8px; box-sizing: border-box; }
+  .title { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 11px; color: #d4d4d4; }
+  .pct { flex: none; font: 9px ui-monospace, "SF Mono", Menlo, monospace; cursor: default; }
+  .badge { flex: none; font-size: 9px; font-weight: 500; padding: 1px 4px; border-radius: 3px; line-height: 11px; }
+  .open { color: #569cd6; background: rgba(86, 156, 214, .15); }
+  .done { color: #4ec9b0; background: rgba(78, 201, 176, .15); }
+</style>
+</head>
+<body>
+<div class="chrome">
+  <h1>Readiness in the Issues list</h1>
+  <p>Each feature row shows the same readiness as the open feature's header, before its status, coloured as the readiness bar:
+     <span style="color:#ce9178">below 50</span>, <span style="color:#dcdcaa">50-79</span>, <span style="color:#4ec9b0">80 and above</span>.
+     A finished feature (Done here) shows none. Hover a percentage for its conditions.</p>
+  <div class="states" id="states"></div>
+  <div class="legend">The list is sorted by priority: critical, high, medium, low.</div>
+</div>
+<div class="window" id="window"><div class="rows" id="rows"></div></div>
+<script>
+  var rows = [
+ {
+  "title": "Sync engine",
+  "label": "Ready",
+  "readiness": 93,
+  "finished": false,
+  "tip": "Readiness 93%\nFeature understood 1/1\nRequirements approved 4/5\nAcceptance criteria defined 5/5"
+ },
+ {
+  "title": "Sign-in",
+  "label": "Ready",
+  "readiness": 100,
+  "finished": false,
+  "tip": "Readiness 100%\nFeature understood 1/1\nRequirements approved 4/4\nAcceptance criteria defined 4/4"
+ },
+ {
+  "title": "Offline storage",
+  "label": "Ready",
+  "readiness": 100,
+  "finished": false,
+  "tip": "Readiness 100%\nFeature understood 1/1\nRequirements approved 4/4\nAcceptance criteria defined 4/4"
+ },
+ {
+  "title": "Encryption at rest",
+  "label": "Ready",
+  "readiness": 80,
+  "finished": false,
+  "tip": "Readiness 80%\nFeature understood 1/1\nRequirements approved 3/5\nAcceptance criteria defined 4/5"
+ },
+ {
+  "title": "Data export",
+  "label": "Done",
+  "readiness": 100,
+  "finished": true,
+  "tip": "Readiness 100%\nFeature understood 1/1\nRequirements approved 3/3\nAcceptance criteria defined 3/3"
+ },
+ {
+  "title": "Crash reporting",
+  "label": "Draft",
+  "readiness": 75,
+  "finished": false,
+  "tip": "Readiness 75%\nFeature understood 1/1\nRequirements approved 2/4\nAcceptance criteria defined 3/4"
+ },
+ {
+  "title": "Tags",
+  "label": "Ready",
+  "readiness": 92,
+  "finished": false,
+  "tip": "Readiness 92%\nFeature understood 1/1\nRequirements approved 3/4\nAcceptance criteria defined 4/4"
+ },
+ {
+  "title": "Sharing links",
+  "label": "Exploring",
+  "readiness": 25,
+  "finished": false,
+  "tip": "Readiness 25%\nFeature understood 0/2\nRequirements approved 1/4\nAcceptance criteria defined 2/4"
+ },
+ {
+  "title": "Search",
+  "label": "Ready",
+  "readiness": 80,
+  "finished": false,
+  "tip": "Readiness 80%\nFeature understood 1/1\nRequirements approved 3/5\nAcceptance criteria defined 4/5"
+ },
+ {
+  "title": "Reminders",
+  "label": "Ready",
+  "readiness": 100,
+  "finished": false,
+  "tip": "Readiness 100%\nFeature understood 1/1\nRequirements approved 4/4\nAcceptance criteria defined 4/4"
+ },
+ {
+  "title": "Note editor",
+  "label": "Done",
+  "readiness": 100,
+  "finished": true,
+  "tip": "Readiness 100%\nFeature understood 1/1\nRequirements approved 6/6\nAcceptance criteria defined 6/6"
+ },
+ {
+  "title": "Attachments",
+  "label": "Draft",
+  "readiness": 50,
+  "finished": false,
+  "tip": "Readiness 50%\nFeature understood 0/2\nRequirements approved 2/4\nAcceptance criteria defined 4/4"
+ },
+ {
+  "title": "Themes",
+  "label": "Ready",
+  "readiness": 100,
+  "finished": false,
+  "tip": "Readiness 100%\nFeature understood 1/1\nRequirements approved 3/3\nAcceptance criteria defined 3/3"
+ },
+ {
+  "title": "Keyboard shortcuts",
+  "label": "Draft",
+  "readiness": 75,
+  "finished": false,
+  "tip": "Readiness 75%\nFeature understood 1/1\nRequirements approved 2/4\nAcceptance criteria defined 3/4"
+ },
+ {
+  "title": "Widgets",
+  "label": "Exploring",
+  "readiness": 11,
+  "finished": false,
+  "tip": "Readiness 11%\nFeature understood 0/2\nRequirements approved 0/3\nAcceptance criteria defined 1/3"
+ },
+ {
+  "title": "Voice notes",
+  "label": "Exploring",
+  "readiness": 22,
+  "finished": false,
+  "tip": "Readiness 22%\nFeature understood 0/2\nRequirements approved 1/3\nAcceptance criteria defined 1/3"
+ },
+ {
+  "title": "Templates",
+  "label": "Ready",
+  "readiness": 100,
+  "finished": false,
+  "tip": "Readiness 100%\nFeature understood 1/1\nRequirements approved 4/4\nAcceptance criteria defined 4/4"
+ },
+ {
+  "title": "Import from other apps",
+  "label": "Draft",
+  "readiness": 50,
+  "finished": false,
+  "tip": "Readiness 50%\nFeature understood 0/2\nRequirements approved 2/4\nAcceptance criteria defined 4/4"
+ }
+];
+  var screens = [
+    { label: "Sidebar 240 pt", image: "assets/list-wide.png", width: 240 },
+    { label: "Narrow sidebar 160 pt", image: "assets/list-narrow.png", width: 160 }
+  ];
+
+  function colour(value) {
+    return value >= 80 ? "#4ec9b0" : value >= 50 ? "#dcdcaa" : "#ce9178";
+  }
+
+  function render(index) {
+    var screen = screens[index];
+    document.getElementById("window").style.backgroundImage = "url(" + screen.image + ")";
+    var list = document.getElementById("rows");
+    list.style.width = (screen.width - 35) + "px";
+    list.innerHTML = "";
+    rows.forEach(function (row) {
+      var line = document.createElement("div");
+      line.className = "row";
+      var title = document.createElement("span");
+      title.className = "title";
+      title.textContent = row.title;
+      title.title = row.title;
+      line.appendChild(title);
+      if (!row.finished) {
+        var pct = document.createElement("span");
+        pct.className = "pct";
+        pct.textContent = row.readiness + "%";
+        pct.style.color = colour(row.readiness);
+        pct.title = row.tip;
+        line.appendChild(pct);
+      }
+      var badge = document.createElement("span");
+      badge.className = "badge " + (row.finished ? "done" : "open");
+      badge.textContent = row.label;
+      badge.title = "Status: " + row.label;
+      line.appendChild(badge);
+      list.appendChild(line);
+    });
+    var buttons = document.getElementById("states").children;
+    for (var i = 0; i < buttons.length; i++) { buttons[i].className = i === index ? "on" : ""; }
+  }
+
+  var states = document.getElementById("states");
+  screens.forEach(function (screen, index) {
+    var button = document.createElement("button");
+    button.textContent = screen.label;
+    button.addEventListener("click", function () { render(index); });
+    states.appendChild(button);
+  });
+  render(0);
+</script>
+</body>
+</html>
