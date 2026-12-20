@@ -76,8 +76,18 @@ struct IssuesListView: View {
             .buttonStyle(.plain)
             .help(feature.title + "\n" + feature.slug)
             IssueLinks(numbers: feature.issueNumbers)
+            let facts = feature.issueFacts(in: store.lifecycle.workflow)
+            // A finished feature's badge says it all (readiness-in-the-issues-list REQ-002).
+            if !IssueStatus.isClosed(facts) {
+                let readiness = feature.readiness
+                Text("\(readiness)%").uiFont(size: 9, design: .monospaced)
+                    .foregroundColor(ReadinessBar.color(readiness, palette))
+                    .fixedSize()
+                    .layoutPriority(1)
+                    .help(feature.readinessSummary)
+            }
             // Without a status the feature reads as its default (Idea / Draft), muted.
-            IssueStatusBadge(text: FeatureVocabulary.label(feature.status), tone: IssueStatus.tone(feature.issueFacts(in: store.lifecycle.workflow)),
+            IssueStatusBadge(text: FeatureVocabulary.label(feature.status), tone: IssueStatus.tone(facts),
                              muted: feature.front.string("status").isEmpty)
         }
         .padding(.leading, 18).padding(.trailing, 8)
@@ -605,11 +615,16 @@ struct ReadinessBar: View {
     @Environment(\.palette) private var palette
     let value: Int
 
+    /// Orange below 50, yellow below 80, green from 80: the bar and the Issues list's percentage (readiness-in-the-issues-list).
+    static func color(_ value: Int, _ palette: AppPalette) -> Color {
+        value >= 80 ? palette.green : value >= 50 ? palette.yellow : palette.orange
+    }
+
     var body: some View {
         GeometryReader { geometry in
             ZStack(alignment: .leading) {
                 RoundedRectangle(cornerRadius: 2).fill(palette.bgInput)
-                RoundedRectangle(cornerRadius: 2).fill(value >= 80 ? palette.green : value >= 50 ? palette.yellow : palette.orange)
+                RoundedRectangle(cornerRadius: 2).fill(Self.color(value, palette))
                     .frame(width: geometry.size.width * CGFloat(value) / 100)
             }
         }

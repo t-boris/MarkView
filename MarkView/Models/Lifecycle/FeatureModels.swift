@@ -493,6 +493,13 @@ struct Feature: Identifiable, Sendable {
         return Int((conditions.map(\.ratio).reduce(0, +) / Double(conditions.count) * 100).rounded())
     }
 
+    /// "Readiness 93%" and, one per line, the conditions that make it up: the tooltip of the percentage in the Issues list
+    /// (readiness-in-the-issues-list REQ-001). A condition with nothing to check is left out, as the percentage leaves it out.
+    var readinessSummary: String {
+        (["Readiness \(readiness)%"] + readinessConditions.filter { $0.total > 0 }.map { "\($0.name) \($0.done)/\($0.total)" })
+            .joined(separator: "\n")
+    }
+
     // MARK: Loading
 
     static func load(folder: URL) -> Feature? {
