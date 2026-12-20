@@ -920,3 +920,44 @@ extension EditorHostTests {
         XCTAssertEqual(step(alpha, [alpha]), "1 / 1, -, -")
     }
 }
+
+extension EditorHostTests {
+    /// The Issues list's percentage is the open header's readiness, its tooltip lists the conditions that make it up, and a
+    /// finished feature shows none (readiness-in-the-issues-list).
+    @MainActor func testTheIssuesListShowsTheReadinessOfUnfinishedFeatures() throws {
+        let suiteName = "feature-readiness-host-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("feature-readiness-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = FeatureStore(settings: Settings(defaults))
+        store.setup(root: root)
+        store.reloadSync()
+        defer { store.reset() }
+        let text = ProjectToolRunner.run("markview_create_feature", ["title": "Gamma", "idea": "x"], store: store).text
+        let slug = String(text[try XCTUnwrap(text.range(of: "Created feature ")).upperBound...].prefix { $0 != " " })
+        for (title, status) in [("One", "approved"), ("Two", "draft")] {
+            let reply = ProjectToolRunner.run("markview_add_requirement", ["feature": slug, "title": title, "statement": "The system shall \(title).",
+                                                                           "acceptance_criteria": ["It does \(title)."], "status": status], store: store)
+            XCTAssertTrue(reply.text.contains("Added REQ-"), reply.text)
+        }
+        // A finished feature written by hand, as the list's Closed filter reads it.
+        let done = root.appendingPathComponent("docs/features/shipped", isDirectory: true)
+        try FileManager.default.createDirectory(at: done, withIntermediateDirectories: true)
+        try "---\ntype: feature\nid: shipped\ntitle: Shipped\nstatus: done\nschema: 1\n---\n\n# Shipped\n".write(to: done.appendingPathComponent("overview.md"), atomically: true, encoding: .utf8)
+        store.reloadSync()
+
+        let feature = try XCTUnwrap(store.feature(slug))
+        XCTAssertEqual(feature.readiness, 50, "not understood yet (its dimensions are unknown) 0/1, approved 1/2, criteria 2/2")
+        XCTAssertEqual(feature.readinessSummary, """
+            Readiness 50%
+            Feature understood 0/1
+            Requirements approved 1/2
+            Acceptance criteria defined 2/2
+            """, "the conditions with nothing to check (no findings, no decisions) are left out, as the percentage leaves them out")
+        let workflow = store.lifecycle.workflow
+        XCTAssertFalse(IssueStatus.isClosed(feature.issueFacts(in: workflow)), "an unfinished feature shows its percentage")
+        XCTAssertTrue(IssueStatus.isClosed(try XCTUnwrap(store.feature("shipped")).issueFacts(in: workflow)), "a done feature shows none")
+    }
+}
