@@ -1,3 +1,41 @@
+# Step through features and readiness in the Issues list (2026-12-20)
+
+Boris, 2026-12-20, about nodna: "tasks are not sorted by priority". Cause: the 2026-12-19 prioritization review ran before
+BUG-152 added the `priority` field, so it recorded each feature's phase and rank only in a decision ("Delivery priority and
+requirement order"); the 18 overviews had no `priority`. Fixed in the data: an agent in the nodna window set all 18 with
+`markview_update_feature` (Phase 0 critical 6, Phase 1 high 6, Phase 2 medium 2, Phase 3-5 low 4; four levels are enough,
+Boris). Left uncommitted in nodna beside his own changes.
+
+Then: "open one feature and go to the next, the next, the next without going back to the list", and "show in the list how
+ready the features are". Answer: the readiness of each feature in its row (the same percentage as the open feature's header).
+
+Feature A, step through features from the open feature (changes the UI):
+
+- [ ] A1 The open feature's sidebar header (the "Issues" back row) gets Previous and Next buttons and its place, "7 / 18".
+      They open the neighbouring feature in the order the Issues list shows: the window's filter and sort, features only
+      (the text field is not kept when the list closes, so it does not count). Opening does what a click in the list does:
+      the feature becomes active, its overview opens, the right panel shows it.
+- [ ] A2 No wrap: Previous is off on the first feature, Next on the last. A feature the filter hides (opened with New
+      Feature) has no place: the buttons are off and the place is not shown.
+- [ ] A3 One order for the list and the buttons: the list's filtering and sorting move into one FeatureStore function that
+      both read; no second copy of the order.
+- [ ] A4 No keyboard shortcut: Cmd-Alt-Up/Down already add a cursor in the editor (CodeMirror). Asked separately if wanted.
+
+Feature B, readiness in the Issues list (changes the UI):
+
+- [ ] B1 Each feature row shows `Feature.readiness` as a percentage before its status badge, coloured as the header's
+      ReadinessBar (orange below 50, yellow below 80, green from 80); the tooltip lists the readiness conditions.
+- [ ] B2 A finished feature (role completed or cancelled) shows no percentage: its badge already says so.
+
+Process:
+
+- [ ] P1 Both features recorded in MarkView with markview_create_feature (changes_ui, priority), requirements with
+      acceptance criteria, and an HTML preview each that matches the real sidebar (compared with a render of the app).
+- [ ] P2 Boris approves the previews before the code.
+- [ ] P3 One branch and pull request per feature (minor bump each); tests: the order function and the neighbours (pure
+      suite), the row percentage and the buttons in the real app through tools/tests/app-probe (invisible windows).
+- [ ] P4 Both merged, one release at the end, installed when Boris says so.
+
 # BUG-151, BUG-152, BUG-153 · feature previews, the discussion and feature priority (2026-12-19)
 
 Boris, 2026-12-19: "Can't fix прототипирование" (a nodna feature preview was blank and its discussion could not repair it),
