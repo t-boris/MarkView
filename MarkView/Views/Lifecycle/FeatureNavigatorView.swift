@@ -320,8 +320,8 @@ struct FeatureNavigatorView: View {
     @Environment(\.palette) private var palette
     @ObservedObject var store: FeatureStore
     var onBack: (() -> Void)? = nil
-    /// Opens another feature as a click on its row in the Issues list does: Previous and Next (step-through-features REQ-001).
-    var onOpen: ((String) -> Void)? = nil
+    /// Opens another feature with Previous and Next, in the tab of the open one (step-through-features REQ-001, REQ-004).
+    var onStep: ((String) -> Void)? = nil
     @EnvironmentObject private var flow: FeatureFlowCoordinator
     @EnvironmentObject private var tabs: TabsController
     @State private var expanded: Set<String> = ["requirement", "question", "decision", "documents"]
@@ -344,7 +344,7 @@ struct FeatureNavigatorView: View {
                         .foregroundColor(palette.blue)
                         .contentShape(Rectangle())
                     }.buttonStyle(.plain)
-                    if let onOpen { stepControls(onOpen) }
+                    if let onStep { stepControls(onStep) }
                 }
                 .padding(.horizontal, 10).padding(.vertical, 5)
                 Divider().background(palette.border)
