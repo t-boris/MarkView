@@ -11,29 +11,31 @@ ready the features are". Answer: the readiness of each feature in its row (the s
 
 Feature A, step through features from the open feature (changes the UI):
 
-- [ ] A1 The open feature's sidebar header (the "Issues" back row) gets Previous and Next buttons and its place, "7 / 18".
+- [x] A1 The open feature's sidebar header (the "Issues" back row) gets Previous and Next buttons and its place, "7 / 18".
       They open the neighbouring feature in the order the Issues list shows: the window's filter and sort, features only
       (the text field is not kept when the list closes, so it does not count). Opening does what a click in the list does:
       the feature becomes active, its overview opens, the right panel shows it.
-- [ ] A2 No wrap: Previous is off on the first feature, Next on the last. A feature the filter hides (opened with New
+- [x] A2 No wrap: Previous is off on the first feature, Next on the last. A feature the filter hides (opened with New
       Feature) has no place: the buttons are off and the place is not shown.
-- [ ] A3 One order for the list and the buttons: the list's filtering and sorting move into one FeatureStore function that
+- [x] A3 One order for the list and the buttons: the list's filtering and sorting move into one FeatureStore function that
       both read; no second copy of the order.
-- [ ] A4 No keyboard shortcut: Cmd-Alt-Up/Down already add a cursor in the editor (CodeMirror). Asked separately if wanted.
+- [x] A4 No keyboard shortcut: Cmd-Alt-Up/Down already add a cursor in the editor (CodeMirror). Asked separately if wanted.
 
 Feature B, readiness in the Issues list (changes the UI):
 
-- [ ] B1 Each feature row shows `Feature.readiness` as a percentage before its status badge, coloured as the header's
+- [x] B1 Each feature row shows `Feature.readiness` as a percentage before its status badge, coloured as the header's
       ReadinessBar (orange below 50, yellow below 80, green from 80); the tooltip lists the readiness conditions.
-- [ ] B2 A finished feature (role completed or cancelled) shows no percentage: its badge already says so.
+- [x] B2 A finished feature (role completed or cancelled) shows no percentage: its badge already says so.
 
 Process:
 
-- [ ] P1 Both features recorded in MarkView with markview_create_feature (changes_ui, priority), requirements with
+- [x] P1 Both features recorded in MarkView with markview_create_feature (changes_ui, priority), requirements with
       acceptance criteria, and an HTML preview each that matches the real sidebar (compared with a render of the app).
 - [ ] P2 Boris approves the previews before the code.
-- [ ] P3 One branch and pull request per feature (minor bump each); tests: the order function and the neighbours (pure
-      suite), the row percentage and the buttons in the real app through tools/tests/app-probe (invisible windows).
+- [x] P3 One branch and pull request per feature (minor bump each): #546 (7.63.0), #547 (7.64.0, stacked on #546). Hosted
+      tests for the order, the neighbours and the readiness summary; both checked in the real Debug app through
+      tools/tests/app-probe (a 160 pt sidebar wrapped "Issues" beside "18 / 18": fixed). Previews were first rendered on a
+      copy of nodna; the repository is public, so they were redone on a neutral fixture before anything was committed.
 - [ ] P4 Both merged, one release at the end, installed when Boris says so.
 
 # BUG-151, BUG-152, BUG-153 · feature previews, the discussion and feature priority (2026-12-19)
