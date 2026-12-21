@@ -766,3 +766,14 @@ run to the action that serves it. Also: a step that fails with approval_required
 (it goes on past it); only a failed prerequisite or final verification stops for the owner, so a test of the autopilot needs one
 of those. A revision accepted while a step runs must be withdrawn when that step stops for the owner in both the Swift record and
 the Temporal workflow (`laterRevisionAfterFailureV1`), or the two disagree about which plan runs next.
+
+
+## A setting passed in the environment loses to the one the project writes down (2026-12-21)
+
+BUG-156's first fix gave a project's server a free port in PORT and was tested with a server that reads PORT. Boris's projects
+declare the port themselves (`next dev --port 3000` in vivaa, `PORT=3000 node …` in apartment-tracker's preview.json), which
+overrides the environment, so on 7.66.0 nothing changed for him ("похоже ничего не сделано"). Before shipping a fix that
+depends on how a project starts, read how the person's real projects do it (here one `grep '"dev"'` over his package.json
+files) and put each of those shapes into the test. Change the value where the project declares it, in the command MarkView
+runs, never only beside it.
+
