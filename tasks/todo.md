@@ -1,3 +1,43 @@
+# Talk to the supervisor of a paused Cockpit run (2026-12-20, plan, awaiting Boris)
+
+Boris, 2026-12-20, about the nodna run "Реализация NoDNA и запуск на Vercel" (unmanaged, paused at step 12 of 14, a
+prerequisite, cause needsApproval): the step lists decisions only he can make (billing account, region, paid plan, one
+database or two, how the auth secret reaches the operator), but the card offers only Retry prerequisite and Open remaining
+plan. Cause in code: the one-shot "Send & retry" field is offered only when the pause's actions include supplyInputAndRetry,
+and a needsApproval pause of an unmanaged run gets [retryStep, openPlanForReview]. Then: "I need to talk to the AI, so that it
+proposes changes to the remaining plan and I agree", "a conversation with the supervisor; the supervisor must be able to
+change the plan". Today the supervisor (CockpitSupervisor) only answers agents' questions, read-only, and cannot change the
+plan; the plan screen has a one-shot "Ask the Copilot to revise this plan".
+
+Feature, talk to the supervisor of a paused run (changes the UI):
+
+- [ ] S1 Every pause that waits for the person (needs approval, needs input, failed prerequisite, external authorization;
+      managed and unmanaged runs) shows a conversation with the run's supervisor on its card. It replaces the one-shot
+      "Send & retry" field, which is removed.
+- [ ] S2 The supervisor answers from the run: goal, controls, the plan with each step's status and evidence, the stopped
+      step's report and what it needs, its earlier exchanges and the person's notes. It may read the project; it runs and
+      changes nothing.
+- [ ] S3 The supervisor may propose a change to the steps not yet passed (change, add, remove, reorder; passed steps stay).
+      The proposal shows in the conversation as before/after of the remaining steps with Accept and Reject. Accept goes
+      through the existing revision of the active run (the same checks as "Review and approve changes") and the run
+      continues from the first step not passed.
+- [ ] S4 What the person decides in the conversation is kept as the run's decisions, shown on the card, and given to the next
+      attempt as the person's direct response (the existing stepResponse note), so the agent and the supervisor follow it.
+      Continue without a plan change retries the step with them.
+- [ ] S5 No secret values in the conversation: the supervisor asks how a secret is provided, never the value; a message that
+      looks like a key or token is not sent and the card says why.
+- [ ] S6 The conversation and the decisions are saved in the run record and survive an app restart.
+
+Process:
+
+- [ ] P1 Feature recorded in MarkView with requirements and an HTML preview of the pause card on a neutral run (the
+      repository is public), compared with a render of the real run screen.
+- [ ] P2 Boris approves the preview before the code.
+- [ ] P3 One branch and pull request (minor bump). Tests: the supervisor's reply with and without a proposal, a proposal
+      that touches a passed step is refused, the secret filter, the decisions reaching the retried step; the real app through
+      tools/tests/app-probe on a fixture paused run.
+- [ ] P4 Merged, released, installed when Boris says so.
+
 # Step through features and readiness in the Issues list (2026-12-20)
 
 Boris, 2026-12-20, about nodna: "tasks are not sorted by priority". Cause: the 2026-12-19 prioritization review ran before
