@@ -2,7 +2,7 @@
 type: feature
 id: step-through-features-from-the-open-feature
 title: Step through features from the open feature
-status: in-review
+status: done
 owner: Boris Tsekinovsky
 created: 2026-12-20
 provenance: Created by an AI agent through MarkView from Boris, 2026-12-20, while sorting the nodna features by priority
