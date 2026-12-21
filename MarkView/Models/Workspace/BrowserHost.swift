@@ -217,7 +217,7 @@ final class BrowserHost: BrowserSessionHost {
         session.isAppPreview = true
         session.preview = .searching
         guard let root = project.root else {
-            session.preview = .noApp
+            session.preview = .noApp(problem: nil)
             return
         }
         tasks.store(Task { [weak self] in
@@ -228,7 +228,7 @@ final class BrowserHost: BrowserSessionHost {
                 if let url = await WebAppPreview.firstAnswering(WebAppPreview.commonPorts) {
                     session.showPreview(url)
                 } else {
-                    session.preview = .noApp
+                    session.preview = .noApp(problem: await Self.webAppConfigurationProblem(in: root))
                 }
             case 1:
                 self.browserSession(session, startWebApp: targets[0])
@@ -241,6 +241,11 @@ final class BrowserHost: BrowserSessionHost {
     /// The web apps in a project, found on the disk off the main actor.
     private nonisolated static func webAppTargets(in root: URL) async -> [WebAppTarget] {
         WebAppPreview.targets(root: root)
+    }
+
+    /// Why the project's own `.markview/preview.json` was not used, read off the main actor (BUG-155).
+    private nonisolated static func webAppConfigurationProblem(in root: URL) async -> WebAppPreview.ConfigurationProblem? {
+        WebAppPreview.configurationProblem(root: root)
     }
 
     /// Show `target` in `session`: at once when its server answers, else after starting it.

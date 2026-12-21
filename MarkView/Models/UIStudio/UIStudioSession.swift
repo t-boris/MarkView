@@ -407,7 +407,10 @@ final class StudioSession: NSObject, ObservableObject, Identifiable, WKNavigatio
             self.targets = found
             guard let target = chosen ?? (found.count == 1 ? found[0] : nil) else {
                 if found.isEmpty {
-                    self.set(.failed, "No web application with a development server was found. Add .markview/preview.json with its command and port, then try again.")
+                    let problem = await Task.detached { WebAppPreview.configurationProblem(root: root) }.value
+                    let example = WebAppPreview.configurationExample
+                    self.set(.failed, problem.map { ".markview/preview.json cannot be used: \($0.reason). Write it as \(example), then try again." }
+                             ?? "No web application with a development server was found. Add .markview/preview.json, e.g. \(example), then try again.")
                 } else {
                     self.set(.analyzing, "Choose the application to open.")
                 }

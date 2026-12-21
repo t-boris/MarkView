@@ -191,17 +191,57 @@ enum WebAppPreview {
         return nil
     }
 
+    /// How a project declares its own server in `.markview/preview.json`, shown wherever that file is asked for.
+    static let configurationExample = #"{"command": "npm run dev", "port": 3000}"#
+
+    /// Why a `.markview/preview.json` cannot be used.
+    struct ConfigurationProblem: Error, Equatable {
+        let reason: String
+    }
+
     /// An explicit project-local command makes other servers available without guessing how to start them.
     /// The command is trusted project code, just like a package.json development script.
     private static func configuredTarget(in folder: URL, label: String) -> WebAppTarget? {
-        guard let config = readJSON(folder.appendingPathComponent(".markview/preview.json")),
-              let command = config["command"] as? String,
-              !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              command.utf8.count <= 4096,
-              let values = config["ports"] as? [Int], values.count <= 20,
-              values.allSatisfy({ (1...65535).contains($0) }) else { return nil }
+        try? configuration(in: folder, label: label)
+    }
+
+    /// Why the project root's `.markview/preview.json` cannot be used, or nil when there is none or it can (BUG-155).
+    static func configurationProblem(root: URL) -> ConfigurationProblem? {
+        do {
+            _ = try configuration(in: root, label: root.lastPathComponent)
+            return nil
+        } catch {
+            return error as? ConfigurationProblem
+        }
+    }
+
+    /// The server `.markview/preview.json` in `folder` declares: nil when there is no such file. Its port is `"port": 3000`
+    /// or `"ports": [3000, 3001]`, both accepted; a server that prints its own address declares `"ports": []` with
+    /// `"reuseRunningServer": false`.
+    private static func configuration(in folder: URL, label: String) throws -> WebAppTarget? {
+        guard let data = try? Data(contentsOf: folder.appendingPathComponent(".markview/preview.json")) else { return nil }
+        guard let config = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            throw ConfigurationProblem(reason: "it is not a JSON object")
+        }
+        guard let command = config["command"] as? String, !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw ConfigurationProblem(reason: "it has no \"command\"")
+        }
+        guard command.utf8.count <= 4096 else { throw ConfigurationProblem(reason: "its \"command\" is longer than 4096 bytes") }
+        var values: [Int] = []
+        if let port = config["port"] {
+            guard let port = port as? Int else { throw ConfigurationProblem(reason: "its \"port\" is not a number") }
+            values.append(port)
+        }
+        if let ports = config["ports"] {
+            guard let ports = ports as? [Int] else { throw ConfigurationProblem(reason: "its \"ports\" is not a list of numbers") }
+            guard ports.count <= 20 else { throw ConfigurationProblem(reason: "it lists more than 20 ports") }
+            values += ports
+        }
+        guard values.allSatisfy({ (1...65535).contains($0) }) else {
+            throw ConfigurationProblem(reason: "a port is outside 1-65535")
+        }
         let reuse = config["reuseRunningServer"] as? Bool ?? true
-        guard !values.isEmpty || !reuse else { return nil }
+        guard !values.isEmpty || !reuse else { throw ConfigurationProblem(reason: "it has no \"port\"") }
         return WebAppTarget(folder: folder, label: label, command: command, ports: unique(values), reuseRunningServer: reuse)
     }
 
