@@ -734,6 +734,7 @@ recorded runs (`.dde/cockpit/runs`: time from `stepStarted` to the agent's first
 the same folder after a rebuild and read 25 minutes of the old build's behaviour as a failure of the new code. Give every
 build a new `--work` folder, or delete `MarkViewE2E.app` in it first; when a result contradicts the source, check which
 binary ran before anything else. Also: `git add -A` in a worktree where the harness ran stages its `__pycache__`.
+It happened again on 2026-12-21 (an old prompt and a lost waiting item); since 7.66.0 `prepare_app` always copies the app afresh.
 
 
 ## Code an assistant writes is checked before it is saved, and a conversation that cannot act is a dead end (2026-12-19)
@@ -752,3 +753,16 @@ Hosted tests refuse a real assistant (`AIAssistantRunner.MissingTestRunner`); a 
 A new suite in `tools/tests/manifest.json` also raises its `suiteCount`, which `RepositoryHygieneTests` checks; I skipped
 `swift test --package-path Packages/MarkViewCore` because no package file changed, and CI's `build` job of PR #544 failed on
 it (fixed in PR #545). Run the full verification list of CLAUDE.md on every pull request, the package tests included.
+
+
+## An action that can refuse in silence needs its caller to watch the effect (2026-12-21)
+
+The Cockpit autopilot carries out the supervisor's decision by calling the same actions as the pause card. One of them,
+`retryInterruptedStep`, returns without a word for a managed run (`guard run.plan.feature == nil`), so a decision on a saved
+managed run would have been recorded as carried out while the run sat at its stop for good. A temporary three-second settle in a
+hosted test caught it: the watch that tells the owner "its decision was carried out, but the run did not go on" fired. When
+automation drives an action built for a person, watch the result (the run left the stop), not the call; and route each kind of
+run to the action that serves it. Also: a step that fails with approval_required and is no prerequisite does not pause the run
+(it goes on past it); only a failed prerequisite or final verification stops for the owner, so a test of the autopilot needs one
+of those. A revision accepted while a step runs must be withdrawn when that step stops for the owner in both the Swift record and
+the Temporal workflow (`laterRevisionAfterFailureV1`), or the two disagree about which plan runs next.

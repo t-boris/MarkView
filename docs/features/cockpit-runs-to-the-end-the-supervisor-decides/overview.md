@@ -2,7 +2,7 @@
 type: feature
 id: cockpit-runs-to-the-end-the-supervisor-decides
 title: "Cockpit runs to the end: the supervisor decides instead of pausing"
-status: in-progress
+status: in-review
 owner: Boris Tsekinovsky
 created: 2026-12-21
 provenance: Created by an AI agent through MarkView from Boris, 2026-12-21, NoDNA Cockpit run 60671FA4-BBB7-4309-9D0E-1F05F016DC6D
