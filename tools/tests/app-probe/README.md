@@ -14,7 +14,10 @@ mkdir -p /tmp/markview-probe && cp -R /tmp/MarkViewDerivedData/Build/Products/De
 ```
 
 The own bundle id keeps the probe's preferences apart from the installed app's. The preferences file
-`~/Library/Preferences/com.markview.MarkViewProbe.plist` is the only thing left outside `$PROBE_WORK`; delete it when done.
+`~/Library/Preferences/com.markview.MarkViewProbe.plist` is the only thing left outside `$PROBE_WORK`; delete it when done
+(`defaults delete com.markview.MarkViewProbe`: the preferences daemon keeps a copy of a file removed by hand). The windows AppKit
+restores are kept in the user's temporary folder; `run.sh` removes them before and after each run, so a run never reopens the
+project windows of the one before.
 
 ## Script
 
@@ -39,6 +42,7 @@ Use an absolute scratch path for `PROBE_WORK` and a single name containing only 
 | `clicklabel <label>` | clicks the first element whose accessibility label or title is `<label>` (independent of the layout) |
 | `clickcontains <text>` | the same, for the first element whose accessibility label or title contains `<text>` (a list row whose label is its texts put together) |
 | `drag x1 y1 x2 y2` | mouse down, five drags, mouse up (content coordinates, top-left origin) |
+| `scroll x y dy` | scrolls the scroll view under the point by `dy` points (down when positive), so an element below the window's height can be looked at and clicked |
 | `type <text>` | inserts the text into the picked window's text field that has the focus, as typing would (click the field first with `clicklabel`; the probe's app never has the keyboard) |
 | `cmdkey <char>` | presses ⌘<char> in the picked window (menu and `.keyboardShortcut` equivalents) |
 | `sheet on` / `sheet off` | with `on`, the steps that follow (`snap`, `ax`, `clicklabel`, `click`) act on the sheet attached to the window they would act on, so a SwiftUI `.sheet` can be looked at and dismissed with its own button; `off` returns to the window |

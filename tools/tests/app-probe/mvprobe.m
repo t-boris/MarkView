@@ -254,7 +254,7 @@ static void Later(NSTimeInterval s) {
 /// exception in the probed app is a crash with a system dialog on the screen of whoever runs the probe.
 static NSDictionary<NSString *, NSNumber *> *StepArguments(void) {
     return @{ @"wait": @1, @"pick": @1, @"picktitle": @1, @"size": @2, @"snap": @1, @"frame": @1, @"motion": @1, @"menuchoose": @1,
-             @"move": @2, @"click": @2, @"hit": @2, @"clicklabel": @1, @"clickcontains": @1, @"cmdkey": @1, @"drag": @4, @"openurl": @1, @"sheet": @1, @"fds": @1, @"type": @1 };
+             @"move": @2, @"click": @2, @"hit": @2, @"clicklabel": @1, @"clickcontains": @1, @"cmdkey": @1, @"drag": @4, @"openurl": @1, @"sheet": @1, @"fds": @1, @"type": @1, @"scroll": @3 };
 }
 
 static void RunNext(void) {
@@ -359,6 +359,25 @@ static void RunNext(void) {
             } else L(@"clicklabel %@: not found", name);
         }
         delay = 0.5;
+    } else if ([cmd isEqualToString:@"scroll"]) {
+        // `scroll x y dy`: scrolls the scroll view under the point (content coordinates, top-left origin) by dy points, down when
+        // positive, so an element below the window's height can be looked at and clicked.
+        if (w) {
+            NSView *cv = w.contentView;
+            NSPoint pt = [cv convertPoint:NSMakePoint(p[1].doubleValue, cv.isFlipped ? p[2].doubleValue : cv.bounds.size.height - p[2].doubleValue) toView:nil];
+            NSView *v = [cv.superview hitTest:[cv.superview convertPoint:pt fromView:nil]];
+            while (v && ![v isKindOfClass:[NSScrollView class]]) v = v.superview;
+            if (v) {
+                NSScrollView *sv = (NSScrollView *)v;
+                NSClipView *clip = sv.contentView;
+                NSRect b = clip.bounds;
+                b.origin.y += clip.isFlipped ? p[3].doubleValue : -p[3].doubleValue;
+                [clip scrollToPoint:[clip constrainBoundsRect:b].origin];
+                [sv reflectScrolledClipView:clip];
+                L(@"scroll: %@ at %.0f", NSStringFromClass([sv class]), clip.bounds.origin.y);
+            } else L(@"scroll: no scroll view at %@,%@", p[1], p[2]);
+        }
+        delay = 0.4;
     } else if ([cmd isEqualToString:@"type"]) {
         // `type Some words`: inserts the text into the picked window's text field that has the focus (click it first with `clicklabel`),
         // as typing would; the probe's app never has the keyboard, so no key event would reach it.
