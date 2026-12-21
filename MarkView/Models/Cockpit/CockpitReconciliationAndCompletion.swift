@@ -406,9 +406,13 @@ enum CockpitCompletionVerifier {
         var unresolved: [CockpitCompletionVerdict.FailureRecord] = []
         var resolved: [CockpitCompletionVerdict.FailureRecord] = []
         var seenFailedStepIDs = Set<UUID>()
+        // A step the supervisor parked for the owner (taken out of the plan, kept in what waits for them) is not a failure of the run:
+        // it waits for the owner (cockpit-runs-to-the-end-the-supervisor-decides, REQ-006).
+        let planned = Set(run.plan.steps.map(\.id))
+        let parked = Set((run.conversation?.waiting ?? []).compactMap { $0.step?.id }.filter { !planned.contains($0) })
 
         for (resultOffset, entry) in allResults.enumerated() where !entry.passed && entry.recoveryAttempt == nil && entry.interrupted != true {
-            guard seenFailedStepIDs.insert(entry.stepID).inserted else { continue }
+            guard !parked.contains(entry.stepID), seenFailedStepIDs.insert(entry.stepID).inserted else { continue }
             let stepIndex = run.plan.steps.firstIndex { $0.id == entry.stepID }
             let stepTitle = stepIndex.map { run.plan.steps[$0].title }
                 ?? entry.plan.steps.first(where: { $0.id == entry.stepID })?.title

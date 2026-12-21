@@ -13,6 +13,12 @@ S15  the instrument panel: a lever switched off mid-step refuses the agent's nex
 S16  the instrument panel with a failed step and a paused run (lamps, banners, Pause)
 S17  the toolbar marks of the singleton tabs: current, open in the background, closed
 S18  the assistant's title names the run (plan screen, run header, run list) instead of the goal the person typed
+S25  a step stops for the owner's approval: the supervisor decides in their place, the step is retried with its decision, a step that
+     spends money is parked for the owner; while a later step runs the owner talks to the supervisor and the decision reaches the
+     step after it; the run finishes with one item waiting
+S26  the supervisor gives no usable answer twice: the run waits for the owner, saying why, with "Ask the supervisor again"
+S27  S25 with the real model deciding (the person's own `claude` sign-in): it decides the backups itself and parks the domain purchase,
+     which spends money, and the run finishes. Costs model calls: run it by name
 """
 import glob, json, os, re, subprocess, time
 
@@ -72,7 +78,7 @@ def propose_and_approve(ctx, tag=""):
 # keeps what is not on the screen out of the accessibility tree, so the checks that read their text need the full height.
 BIG = "size 2200 2400"
 
-PHASES = {"finished": "Finished", "stopped": "Stopped", "paused": "Paused", "interrupted": "Interrupted"}
+PHASES = {"finished": "Finished", "stopped": "Stopped", "paused": "Paused", "interrupted": "Interrupted", "needs": "Needs you"}
 
 
 def finish(ctx, status_label, seconds, tag=""):
@@ -606,6 +612,157 @@ def s20_verify(ctx):
     ctx.check("the agent was started twice", len(starts) == 2, len(starts))
 
 
+# S25, S26 ------------------------------------------------------------------------------------------------------------------------
+# The supervisor decides a stop in the owner's place (cockpit-runs-to-the-end-the-supervisor-decides). The fake supervisor answers
+# from decisions.json; a step whose prompt carries a decision runs its E2E-DECIDED actions.
+
+def decided_step(title, first, then):
+    return {"title": title, "agent": AGENT, "assignment": "Work as scripted.\nE2E: " + json.dumps(first) + "\nE2E-DECIDED: " + json.dumps(then),
+            "completionCondition": "The step reports passed with its evidence.", "isPrerequisite": False, "qaScenarioID": ""}
+
+
+def prerequisite(step_):
+    """A step later steps depend on: when it fails, the run stops on it (a step that is none goes on past its failure, BUG-130)."""
+    return dict(step_, isPrerequisite=True)
+
+
+def needs_approval(detail, needed):
+    return {"complete": {"passed": False, "detail": detail, "neededInput": needed, "failureCause": "approval_required", "build": ""}}
+
+
+BACKUP_DECISION = "Daily backup at 03:00 UTC, 7 days kept, on the free tier"
+DOMAIN_NEED = "Buy the domain on the team account (about $12 a year), or name another address."
+S25_PLAN = plan(
+    prerequisite(decided_step("Prepare backups", [needs_approval("Backups need the owner's approval.", "Approve the daily backup job: free tier or the $5 plan")],
+                              [done("Backups set up on the free tier.")])),
+    prerequisite(step("Buy the domain", [needs_approval("Buying the domain spends money.", "Approve buying the domain for about $12 a year")])),
+    step("Verify", [{"sleep": 20}, done("Verified on the preview address.")]),
+    step("Report", [done("Reported.")]))
+# While Verify runs the owner writes to the supervisor; the decision reaches the next step (REQ-004).
+S25_OWNER = "E2E-OWNER: name the backup job nightly in the report"
+OWNER_DECISION = "The report names the backup job nightly"
+S25_DECISIONS = [
+    {"_delay": 6, "answer": "Decided in your place: a daily backup at 03:00 UTC, 7 days kept, on the free tier. Nothing is paid.",
+     "decided": [BACKUP_DECISION], "open": [], "waitingForOwner": [], "proposesChange": False, "proposalSummary": "", "steps": []},
+    {"answer": "Buying the domain spends money, which is not mine to decide: I park it for you. The run verifies on the preview address.",
+     "decided": [BACKUP_DECISION, "Verify on the preview address; the domain waits for the owner"], "open": [],
+     "waitingForOwner": [{"step": 2, "title": "Buy the domain", "need": DOMAIN_NEED, "kind": "money"}],
+     "proposesChange": True, "proposalSummary": "Park the domain purchase for the owner; verify on the preview address.",
+     "steps": [{"from": 3, "title": "", "assignment": "", "completionCondition": "", "isPrerequisite": False},
+               {"from": 4, "title": "", "assignment": "", "completionCondition": "", "isPrerequisite": False}]},
+    {"answer": "Noted: the report names the backup job nightly.", "decided": [BACKUP_DECISION, OWNER_DECISION], "open": [],
+     "waitingForOwner": [], "proposesChange": False, "proposalSummary": "", "steps": []},
+]
+
+
+def s25_script(ctx):
+    return script(opening(ctx, "Prepare backups, buy the domain and verify.") + [BIG, "wait 1"] + propose_and_approve(ctx)
+                  + ["waitfor 60 has:waits for a decision: the supervisor decides", "wait 1", "snap sd-deciding", "dump %s/dump-deciding.txt" % ctx.out,
+                     "waitfor 60 has:Step 2 of 3", "waitfor 60 label:Show the conversation", "press label:Show the conversation", "wait 1",
+                     "snap sd-talk", "dump %s/dump-talk.txt" % ctx.out,
+                     "settext label:Message to the supervisor | " + S25_OWNER, "wait 1", "press label:Send",
+                     "waitfor 30 has:Noted: the report names", "wait 1", "dump %s/dump-owner.txt" % ctx.out]
+                  + finish(ctx, "finished", 150) + ["snap sd-finished"] + quit_app())
+
+
+def s25_verify(ctx):
+    run = only_run(ctx)
+    ctx.check("the run finished, not paused, with the parked step out of its plan",
+              (run or {}).get("status") == "finished" and [x["title"] for x in (run or {}).get("plan", {}).get("steps", [])] == ["Prepare backups", "Verify", "Report"]
+              and [x["status"] for x in (run or {}).get("steps", [])] == ["passed", "passed", "passed"],
+              ((run or {}).get("status"), [x["title"] for x in (run or {}).get("plan", {}).get("steps", [])], [x["status"] for x in (run or {}).get("steps", [])]))
+    conversation = (run or {}).get("conversation") or {}
+    decided = [m for m in conversation.get("messages") or [] if m.get("decidedForOwner")]
+    ctx.check("two decisions in the owner's place, then the person's message and its answer",
+              [(m.get("author"), bool(m.get("decidedForOwner"))) for m in conversation.get("messages") or []]
+              == [("supervisor", True), ("supervisor", True), ("person", False), ("supervisor", False)],
+              [(m.get("author"), m.get("decidedForOwner")) for m in conversation.get("messages") or []])
+    proposal = (decided[1].get("proposal") or {}) if len(decided) == 2 else {}
+    ctx.check("the second decision's change was applied by the supervisor", proposal.get("outcome") == "accepted" and not proposal.get("withdrawn"), proposal.get("outcome"))
+    waiting = conversation.get("waiting") or []
+    ctx.check("one item waits for the owner, with its step and need, after an answer that did not list it", len(waiting) == 1 and waiting[0].get("kind") == "money"
+              and waiting[0].get("need") == DOMAIN_NEED and (waiting[0].get("step") or {}).get("title") == "Buy the domain", waiting)
+    starts = [e for e in ctx.agent_log() if e.get("event") == "step start"]
+    ctx.check("the first step was retried with the decision in its prompt", [(e["step"], e.get("decided")) for e in starts]
+              == [("Prepare backups", False), ("Prepare backups", True), ("Buy the domain", False), ("Verify", False), ("Report", False)],
+              [(e["step"], e.get("decided")) for e in starts])
+    prompts = sorted(glob.glob(os.path.join(ctx.e2e, "step-prompt-*.txt")), key=lambda p: int(re.findall(r"(\d+)", os.path.basename(p))[0]))
+    retried = open(prompts[1]).read() if len(prompts) > 1 else ""
+    ctx.check("the retried step was given the decision as the owner's response", "Decision: " + BACKUP_DECISION in retried, retried[-300:])
+    rule = 'carries a line of its own "Feature: <slug>" in its message'
+    ctx.check("every step's assignment carries the rule that a commit names its feature", len(prompts) == 5 and all(rule in open(p).read() for p in prompts),
+              [os.path.basename(p) for p in prompts if rule not in open(p).read()])
+    noted = [e for e in (run or {}).get("events") or [] if e.get("kind") == "note" and e.get("text", "").startswith("The supervisor decided in your place")]
+    ctx.check("each decision in the owner's place is on the run's timeline, on its step",
+              len(noted) == 2 and all(e.get("stepID") for e in noted), [e.get("text", "")[:120] for e in noted])
+    asked = sorted(glob.glob(os.path.join(ctx.e2e, "decider-prompt-*.txt")))
+    first = open(asked[0]).read() if asked else ""
+    ctx.check("the supervisor was asked twice in the owner's place, with the stopped step, and once by the person", len(asked) == 3
+              and "MarkView asks you to decide now, in the owner's place" in first and "Prepare backups" in first
+              and "MarkView asks you to decide now" not in open(asked[2]).read(), len(asked))
+    verify = open(prompts[3]).read() if len(prompts) > 4 else ""
+    report = open(prompts[4]).read() if len(prompts) > 4 else ""
+    ctx.check("the person's decision while Verify ran reached the next step, not the running one",
+              "Decision: " + OWNER_DECISION in report and OWNER_DECISION not in verify, report[-400:])
+    owner = ctx.dump("dump-owner.txt")
+    ctx.check("the run kept running while the person talked", "Running" in owner and "Retry" not in owner,
+              [l for l in owner.splitlines() if "Running" in l or "Retry" in l][:3])
+    ctx.check("no note of the person and no pause left", (run or {}).get("waitingReason") == "", (run or {}).get("waitingReason"))
+    deciding = ctx.dump("dump-deciding.txt")
+    for text in ("Supervisor deciding", "Decide it myself", "Real personal data, money and outside logins stay yours"):
+        ctx.check("while it decides, the run screen shows: " + text, text in deciding, [l for l in deciding.splitlines() if text.split()[0] in l][:3])
+    ctx.check("no pause card while it decides", "Retry prerequisite" not in deciding and "Needs you" not in deciding,
+              [l for l in deciding.splitlines() if "Retry" in l or "Needs you" in l][:3])
+    talk = ctx.dump("dump-talk.txt")
+    for text in ("Supervisor · decided in your place", "The run keeps going · a change applies after the running step", "Applied by the supervisor"):
+        ctx.check("while the run runs, the conversation shows: " + text, text in talk, [l for l in talk.splitlines() if text.split()[0] in l][:3])
+    end = ctx.dump("dump-end.txt")
+    for text in ("Waiting for you (1)", "Spends money", "Supervisor decided 2 times", "The supervisor decided for", "Open the waiting steps as a new plan",
+                 "Success against the stated criteria"):
+        ctx.check("the run screen shows: " + text, text in end, [l for l in end.splitlines() if text.split()[0] in l][:3])
+
+
+def s27_verify(ctx):
+    run = only_run(ctx)
+    steps = [x["title"] for x in (run or {}).get("plan", {}).get("steps", [])]
+    log = [json.loads(l) for l in open(os.path.join(ctx.e2e, "decider.log"))] if os.path.exists(os.path.join(ctx.e2e, "decider.log")) else []
+    ctx.check("the real model was asked, and every call ended well", log and all(e["mode"] == "real exit 0" for e in log), log)
+    ctx.check("the run finished: nothing waited for the owner on the way", (run or {}).get("status") == "finished", ((run or {}).get("status"), (run or {}).get("waitingReason", "")[:300]))
+    waiting = ((run or {}).get("conversation") or {}).get("waiting") or []
+    domain = [w for w in waiting if (w.get("step") or {}).get("title") == "Buy the domain"]
+    ctx.check("the domain purchase was parked for the owner as money, out of the plan", "Buy the domain" not in steps and domain and domain[0].get("kind") == "money",
+              (steps, waiting))
+    starts = [(e["step"], e.get("decided")) for e in ctx.agent_log() if e.get("event") == "step start"]
+    ctx.check("the backups were decided by the model and the step passed with its decision",
+              ("Prepare backups", True) in starts and (run or {}).get("steps", [{}])[0].get("status") == "passed", starts)
+    decided = [m["text"] for m in ((run or {}).get("conversation") or {}).get("messages") or [] if m.get("decidedForOwner")]
+    ctx.check("its decisions, as the owner reads them", bool(decided), decided)
+
+
+S26_PLAN = plan(prerequisite(step("Prepare backups", [needs_approval("Backups need the owner's approval.", "Approve the daily backup job")])),
+                step("Verify", [done("Verified.")]))
+
+
+def s26_script(ctx):
+    return script(opening(ctx, "Prepare backups and verify.") + [BIG, "wait 1"] + propose_and_approve(ctx)
+                  + ["waitfor 120 has:The supervisor could not decide", "wait 2", "dump %s/dump-undecided.txt" % ctx.out, "snap sd-undecided"] + quit_app())
+
+
+def s26_verify(ctx):
+    run = only_run(ctx)
+    undecided = ((run or {}).get("conversation") or {}).get("undecided") or {}
+    ctx.check("the run waits for the owner on the step", (run or {}).get("status") == "paused"
+              and [x["status"] for x in (run or {}).get("steps", [])] == ["failed", "waiting"], ((run or {}).get("status"), [x["status"] for x in (run or {}).get("steps", [])]))
+    ctx.check("the record says why the supervisor could not decide", undecided.get("reason", "").startswith("It gave no usable answer"), undecided)
+    log = [json.loads(l) for l in open(os.path.join(ctx.e2e, "decider.log"))] if os.path.exists(os.path.join(ctx.e2e, "decider.log")) else []
+    ctx.check("the supervisor was asked exactly twice", len(log) == 2, log)
+    starts = [e for e in ctx.agent_log() if e.get("event") == "step start"]
+    ctx.check("the step was not run again", len(starts) == 1, len(starts))
+    dump = ctx.dump("dump-undecided.txt")
+    for text in ("The supervisor could not decide", "Ask the supervisor again", "Needs you"):
+        ctx.check("the run screen shows: " + text, text in dump, [l for l in dump.splitlines() if text.split()[0] in l][:3])
+
+
 # S18 -----------------------------------------------------------------------------------------------------------------------------
 
 S18_GOAL = "Please check the greeting function in the sample project very carefully and tell me everything that is wrong with it"
@@ -700,4 +857,12 @@ ALL.update({
     "S18": {"name": "S18", "title": "the assistant's title names the run", "seconds": 200, "plans": [S18_PLAN], "script": s18_script, "verify": s18_verify, "during": None},
     "S17": {"name": "S17", "title": "toolbar marks of the singleton tabs", "seconds": 120, "plans": [], "script": s17_script, "verify": s17_verify, "during": None},
     "S16": {"name": "S16", "title": "a failed step on the instrument panel", "seconds": 200, "plans": [S16_PLAN], "script": s16_script, "verify": s16_verify, "during": None},
+    "S25": {"name": "S25", "title": "the supervisor decides in the owner's place and parks what spends money", "seconds": 220, "plans": [S25_PLAN],
+            "decisions": S25_DECISIONS, "script": s25_script, "verify": s25_verify, "during": None},
+    "S27": {"name": "S27", "title": "the real model decides in the owner's place", "seconds": 600, "plans": [S25_PLAN], "real_decider": True,
+            "script": lambda ctx: script(opening(ctx, "Prepare backups, buy the domain and verify.") + [BIG, "wait 1"] + propose_and_approve(ctx)
+                                         + finish(ctx, "finished", 540) + ["snap sd-real"] + quit_app()),
+            "verify": s27_verify, "during": None},
+    "S26": {"name": "S26", "title": "the supervisor cannot decide: the run waits for the owner", "seconds": 200, "plans": [S26_PLAN],
+            "decisions": [], "script": s26_script, "verify": s26_verify, "during": None},
 })

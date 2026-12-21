@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// The conversation with the run's supervisor on the card of a pause that waits for the person (talk-to-the-supervisor-of-a-paused-cockpit):
-/// the messages, a proposed change to the remaining plan with Accept and Reject, what is decided and what is open, and the field.
+/// The conversation with the run's supervisor (talk-to-the-supervisor-of-a-paused-cockpit), on the card of a pause that waits for the person
+/// or beside a run that runs (cockpit-runs-to-the-end-the-supervisor-decides, REQ-004): the messages, the decisions the supervisor took in
+/// the person's place, a proposed change to the remaining plan with Accept and Reject, what is decided and what is open, and the field.
 struct CockpitSupervisorConversationView: View {
     @ObservedObject var session: CockpitSession
     let run: CockpitRun
@@ -14,6 +15,8 @@ struct CockpitSupervisorConversationView: View {
 
     private var conversation: CockpitConversation { run.conversation ?? CockpitConversation() }
     private var answering: Bool { session.answeringRuns.contains(run.id) }
+    /// The run runs: a change applies after the running step, and nothing stops.
+    private var running: Bool { run.status == .running }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -42,7 +45,8 @@ struct CockpitSupervisorConversationView: View {
             Text("Talk to the supervisor").uiFont(size: 11, weight: .semibold).foregroundColor(palette.blue)
             Text(who).uiFont(size: 10).foregroundColor(palette.textDim)
             Spacer(minLength: 8)
-            Text("Reads the run and the project \u{00B7} changes nothing until you accept").uiFont(size: 10).foregroundColor(palette.textDim)
+            Text(running ? "The run keeps going \u{00B7} a change applies after the running step"
+                         : "Reads the run and the project \u{00B7} changes nothing until you accept").uiFont(size: 10).foregroundColor(palette.textDim)
         }
     }
 
@@ -55,7 +59,8 @@ struct CockpitSupervisorConversationView: View {
                 else { supervisorMessage(message, actionable: index == lastProposal) }
             }
             if answering {
-                Text("Supervisor is answering\u{2026}").uiFont(size: 11).foregroundColor(palette.textDim)
+                Text((session.decidingRuns[run.id] != nil) ? "The supervisor is deciding in your place\u{2026}" : "Supervisor is answering\u{2026}")
+                    .uiFont(size: 11).foregroundColor(palette.textDim)
             }
         }
     }
@@ -79,20 +84,24 @@ struct CockpitSupervisorConversationView: View {
 
     private func supervisorMessage(_ message: CockpitConversation.Message, actionable: Bool) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("Supervisor").uiFont(size: 10).foregroundColor(palette.textDim)
+            Text(message.decidedForOwner == true
+                 ? "Supervisor \u{00B7} decided in your place \u{00B7} \(message.at.formatted(date: .omitted, time: .shortened))" : "Supervisor")
+                .uiFont(size: 10, weight: message.decidedForOwner == true ? .semibold : .regular)
+                .foregroundColor(message.decidedForOwner == true ? palette.accent : palette.textDim)
             CockpitMarkdownView(text: message.text, fontSize: 12).textSelection(.enabled)
             if let proposal = message.proposal { proposalView(proposal, messageID: message.id, actionable: actionable) }
         }
         .padding(.leading, 8)
-        .overlay(alignment: .leading) { Rectangle().fill(palette.blue).frame(width: 2) }
+        .overlay(alignment: .leading) { Rectangle().fill(message.decidedForOwner == true ? palette.accent : palette.blue).frame(width: 2) }
         .padding(.trailing, 80)
     }
 
     // MARK: The proposal
 
     private func proposalView(_ proposal: CockpitConversation.Proposal, messageID: UUID, actionable: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("Proposed change to the remaining plan").uiFont(size: 11, weight: .semibold).foregroundColor(palette.blue)
+        let applied = proposal.outcome == .accepted && proposal.withdrawn != true
+        return VStack(alignment: .leading, spacing: 4) {
+            Text(applied ? "Change to the remaining plan" : "Proposed change to the remaining plan").uiFont(size: 11, weight: .semibold).foregroundColor(palette.blue)
             if !proposal.summary.isEmpty {
                 Text(proposal.summary).uiFont(size: 11).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             }
@@ -141,9 +150,13 @@ struct CockpitSupervisorConversationView: View {
 
     @ViewBuilder private func outcome(_ proposal: CockpitConversation.Proposal, messageID: UUID, actionable: Bool) -> some View {
         let at = proposal.decidedAt.map { $0.formatted(date: .omitted, time: .shortened) } ?? ""
+        let byOwner = conversation.messages.first { $0.id == messageID }?.decidedForOwner != true
         switch proposal.outcome {
+        case .accepted where proposal.withdrawn == true:
+            Text("Accepted \(at), then withdrawn: the running step failed before it applied").uiFont(size: 11).foregroundColor(palette.orange)
+                .fixedSize(horizontal: false, vertical: true).padding(.top, 4)
         case .accepted:
-            Text("\u{2713} Accepted \(at) \u{00B7} the run goes on from step \(proposal.from + 1) with the revised plan")
+            Text("\u{2713} " + (byOwner ? "Accepted" : "Applied by the supervisor") + " \(at) \u{00B7} the run goes on from step \(proposal.from + 1) with the revised plan")
                 .uiFont(size: 11).foregroundColor(palette.green).padding(.top, 4)
         case .rejected:
             Text("Rejected \(at) \u{00B7} the plan stays as it is").uiFont(size: 11).foregroundColor(palette.textDim).padding(.top, 4)
@@ -153,7 +166,9 @@ struct CockpitSupervisorConversationView: View {
                     .fixedSize(horizontal: false, vertical: true).padding(.top, 4)
             } else if actionable {
                 HStack(spacing: 8) {
-                    Button("Accept and continue from step \(proposal.from + 1)") { session.acceptProposal(messageID, run: run) }
+                    Button(running ? "Accept \u{00B7} applies after step \(proposal.from)" : "Accept and continue from step \(proposal.from + 1)") {
+                        session.acceptProposal(messageID, run: run)
+                    }
                         .buttonStyle(.borderedProminent).disabled(!canContinue || answering)
                     Button("Reject") { session.rejectProposal(messageID, run: run) }.disabled(answering)
                 }

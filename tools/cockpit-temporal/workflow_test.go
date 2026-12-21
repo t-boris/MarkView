@@ -1389,3 +1389,139 @@ func TestRunStartedBeforeFinalVerificationContinuationKeepsLegacyBehavior(t *tes
 		t.Fatalf("legacy non-prerequisite final step must record ContinuedAfterFailure and finish: %+v", state)
 	}
 }
+
+// laterRevisionRun runs a plan whose second step asks for the owner while a revision starting after it arrives, and returns the
+// state queried once the step ended, the steps called and the final state.
+func laterRevisionRun(t *testing.T, legacy bool) (State, []string, State) {
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	if legacy {
+		env.OnGetVersion(laterRevisionAfterFailureV1, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+	}
+	release := make(chan struct{})
+	var called []string
+	env.RegisterActivityWithOptions(func(_ context.Context, task StepTask) (Result, error) {
+		called = append(called, task.Step.ID+":"+task.PlanFingerprint)
+		if task.Step.ID == "decide" {
+			<-release
+			return Result{Passed: false, Detail: "Needs the owner's approval", PauseForOwner: true}, nil
+		}
+		return Result{Passed: true}, nil
+	}, activity.RegisterOptions{Name: "cockpit.run-step"})
+	steps := []Step{
+		{ID: "build", Title: "Build", Agent: "Codex", Assignment: "Work", CompletionCondition: "Done"},
+		{ID: "decide", Title: "Decide", Agent: "Codex", Assignment: "Work", CompletionCondition: "Done"},
+		{ID: "publish", Title: "Publish", Agent: "Codex", Assignment: "Work", CompletionCondition: "Done"},
+	}
+	old := Plan{Fingerprint: "old-plan", Steps: steps}
+	next := Plan{Fingerprint: "new-plan", Steps: append(append([]Step{}, steps[:2]...),
+		Step{ID: "privacy", Title: "Privacy page", Agent: "Codex", Assignment: "Write it", CompletionCondition: "Done"}, steps[2])}
+	var paused State
+	env.RegisterDelayedCallback(func() { env.SignalWorkflow("approve", Start{Fingerprint: "old-plan", Step: 0}) }, time.Second)
+	env.RegisterDelayedCallback(func() { env.SignalWorkflow("replan", Revision{ExpectedFingerprint: "old-plan", Plan: next, Step: 2}) }, 2*time.Second)
+	env.RegisterDelayedCallback(func() { close(release) }, 3*time.Second)
+	env.RegisterDelayedCallback(func() {
+		value, err := env.QueryWorkflow("state")
+		if err == nil {
+			_ = value.Get(&paused)
+		}
+		env.SignalWorkflow("control", "stop")
+	}, 4*time.Second)
+	env.ExecuteWorkflow(Execute, old)
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatal(err)
+	}
+	var final State
+	if err := env.GetWorkflowResult(&final); err != nil {
+		t.Fatal(err)
+	}
+	return paused, called, final
+}
+
+// A revision accepted while a step ran covers the steps after it; when that step fails, the run pauses on the failure (for the
+// supervisor or the owner to decide) and the revision is withdrawn instead of skipping the failed step.
+func TestLaterRevisionDoesNotSkipAFailedStep(t *testing.T) {
+	paused, called, final := laterRevisionRun(t, false)
+	if paused.Status != "paused" || paused.Current != 1 || paused.Fingerprint != "old-plan" || paused.PendingFingerprint != "" {
+		t.Fatalf("the failed step was not kept, or the revision stayed pending: %+v", paused)
+	}
+	if want := []string{"build:old-plan", "decide:old-plan"}; !reflect.DeepEqual(called, want) || final.Status != "stopped" {
+		t.Fatalf("calls %v (want %v), final %+v", called, want, final)
+	}
+}
+
+// A run started before the change keeps applying such a revision, so that its history replays as it was written.
+func TestLaterRevisionLegacyRunAppliesIt(t *testing.T) {
+	_, called, _ := laterRevisionRun(t, true)
+	if want := []string{"build:old-plan", "decide:old-plan", "privacy:new-plan", "publish:new-plan"}; !reflect.DeepEqual(called, want) {
+		t.Fatalf("legacy run: calls %v, want %v", called, want)
+	}
+}
+
+// recoveringRevisionRun runs build → decide (a prerequisite with a recovery) → publish. The first attempt of decide fails without an
+// owner pause; a revision starting after decide is accepted while the first attempt runs (duringRecovery false) or while its recovery
+// runs (duringRecovery true); the recovery fails. It returns the state at the pause and the activities called.
+func recoveringRevisionRun(t *testing.T, duringRecovery bool) (State, []string) {
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	release := make(chan struct{})
+	var called []string
+	env.RegisterActivityWithOptions(func(_ context.Context, task StepTask) (Result, error) {
+		called = append(called, fmt.Sprintf("%s:%s:%d", task.Step.ID, task.PlanFingerprint, task.RecoveryAttempt))
+		if task.Step.ID != "decide" {
+			return Result{Passed: true}, nil
+		}
+		if (task.RecoveryAttempt > 0) == duringRecovery {
+			<-release
+		}
+		return Result{Passed: false, Detail: "The hosting project is not ready"}, nil
+	}, activity.RegisterOptions{Name: "cockpit.run-step"})
+	steps := []Step{
+		{ID: "build", Title: "Build", Agent: "Codex", Assignment: "Work", CompletionCondition: "Done"},
+		{ID: "decide", Title: "Prepare hosting", Agent: "Codex", Assignment: "Work", CompletionCondition: "Done", Prerequisite: true,
+			Recovery: &StepRecovery{Assignment: "Fix the hosting project", MaxAttempts: 1}},
+		{ID: "publish", Title: "Publish", Agent: "Codex", Assignment: "Work", CompletionCondition: "Done"},
+	}
+	old := Plan{Fingerprint: "old-plan", Steps: steps}
+	next := Plan{Fingerprint: "new-plan", Steps: append(append([]Step{}, steps[:2]...),
+		Step{ID: "privacy", Title: "Privacy page", Agent: "Codex", Assignment: "Write it", CompletionCondition: "Done"}, steps[2])}
+	var paused State
+	env.RegisterDelayedCallback(func() { env.SignalWorkflow("approve", Start{Fingerprint: "old-plan", Step: 0}) }, time.Second)
+	env.RegisterDelayedCallback(func() { env.SignalWorkflow("replan", Revision{ExpectedFingerprint: "old-plan", Plan: next, Step: 2}) }, 2*time.Second)
+	env.RegisterDelayedCallback(func() { close(release) }, 3*time.Second)
+	env.RegisterDelayedCallback(func() {
+		value, err := env.QueryWorkflow("state")
+		if err == nil {
+			_ = value.Get(&paused)
+		}
+		env.SignalWorkflow("control", "stop")
+	}, 4*time.Second)
+	env.ExecuteWorkflow(Execute, old)
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatal(err)
+	}
+	return paused, called
+}
+
+// A revision that waits for the step boundary still holds a failed prerequisite's recovery back (the host records the pause): the
+// run waits at the step and the revision is withdrawn, with no recovery run and no later step.
+func TestLaterRevisionHoldsRecoveryBackAndIsWithdrawn(t *testing.T) {
+	paused, called := recoveringRevisionRun(t, false)
+	if paused.Status != "paused" || paused.Current != 1 || paused.Fingerprint != "old-plan" || paused.PendingFingerprint != "" {
+		t.Fatalf("the failed prerequisite was not kept, or the revision stayed pending: %+v", paused)
+	}
+	if want := []string{"build:old-plan:0", "decide:old-plan:0"}; !reflect.DeepEqual(called, want) {
+		t.Fatalf("calls %v, want %v", called, want)
+	}
+}
+
+// A revision accepted while the recovery ran is withdrawn when the recovery fails too: the failed prerequisite is never skipped.
+func TestLaterRevisionDuringRecoveryIsWithdrawn(t *testing.T) {
+	paused, called := recoveringRevisionRun(t, true)
+	if paused.Status != "paused" || paused.Current != 1 || paused.Fingerprint != "old-plan" || paused.PendingFingerprint != "" {
+		t.Fatalf("the failed prerequisite was not kept, or the revision stayed pending: %+v", paused)
+	}
+	if want := []string{"build:old-plan:0", "decide:old-plan:0", "decide:old-plan:1"}; !reflect.DeepEqual(called, want) {
+		t.Fatalf("calls %v, want %v", called, want)
+	}
+}

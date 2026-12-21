@@ -70,6 +70,11 @@ final class CockpitSession: ObservableObject {
     @Published private(set) var continuingManaged = false
     /// The runs whose supervisor is answering the person's message now (talk-to-the-supervisor-of-a-paused-cockpit).
     @Published var answeringRuns: Set<UUID> = []
+    /// The runs whose supervisor decides a stop in the owner's place now (`CockpitAutopilot`), each with the stop's key
+    /// (`CockpitAutopilot.pauseKey`), from the question until the run is past that stop.
+    @Published var decidingRuns: [UUID: String] = [:]
+    /// The stops (`CockpitAutopilot.pauseKey`) the supervisor was asked to decide, so that each is asked once.
+    var decidedPauses: Set<String> = []
     /// Pre-launch feasibility report for the plan on screen (REQ-001, DEC-031).
     @Published var feasibilityReport: CockpitFeasibilityReport?
     private var lastFeasibilityEnvironment: CockpitFeasibilityEnvironment?
@@ -133,10 +138,20 @@ final class CockpitSession: ObservableObject {
         guard let record = execution.record else { return }
         let before = observedRecord?.id == record.id ? observedRecord : nil
         observedRecord = record
+        // A decision of the supervisor ends once the run is past the stop it decided.
+        if let key = decidingRuns[record.id], CockpitAutopilot.pauseKey(record) != key { endDeciding(record.id) }
+        // A stop that waits for the owner goes to the supervisor first; nobody is told unless it cannot decide (REQ-001).
+        let takes = decideIfWaiting(record)
         let limitReached = execution.limitNotice.map { record.waitingReason == $0 } ?? false
-        if let notice = CockpitNotice.transition(from: before, to: record, limitReached: limitReached), !watching {
-            notifier.send(notice, root: root, runID: record.id)
+        if !takes, decidingRuns[record.id] == nil, let notice = CockpitNotice.transition(from: before, to: record, limitReached: limitReached) {
+            tell(notice, runID: record.id)
         }
+    }
+
+    /// Tells the person `notice` about the run `runID`, unless they are looking at the Cockpit.
+    func tell(_ notice: CockpitNotice, runID: UUID) {
+        guard !watching else { return }
+        notifier.send(notice, root: root, runID: runID)
     }
 
     /// A step that shows no sign of life for a long time may be waiting for an answer in its terminal, which nothing else here can see.
@@ -211,6 +226,22 @@ final class CockpitSession: ObservableObject {
     /// The person reviewed or hand-edited the steps after changing the goal or controls and chooses to keep them without AI re-planning.
     func acknowledgePlanRecheck() {
         planNeedsRecheck = false
+    }
+
+    /// Opens on the plan screen a new plan of the steps `run` parked for the owner (`CockpitAutopilot.waitingPlan`), to run them once
+    /// the owner has done what they need (cockpit-runs-to-the-end-the-supervisor-decides, REQ-006).
+    func openWaitingAsPlan(_ run: CockpitRun) {
+        guard let waiting = CockpitAutopilot.waitingPlan(for: run) else { return }
+        error = nil
+        recoveryRun = nil
+        preferredStartStep = 0
+        draft = nil
+        goal = waiting.goal
+        controls = waiting.controls
+        plan = waiting
+        feasibilityReport = nil
+        planNeedsRecheck = false
+        screen = .plan
     }
 
     /// Opens the Plan screen for a run (live or saved) so the person can edit steps or revise the plan directly.
@@ -748,15 +779,19 @@ final class CockpitSession: ObservableObject {
 
     /// Revises the run this window is running to `reviewed` from step `index`, once it passes `revisionApproval`; a run paused on a
     /// failed step goes on at once with the revised plan.
+    /// Revises this window's run from step `index` to `reviewed`, in its workflow (a running run at the next step boundary). Returns
+    /// why it did not start; `applied` runs once the workflow took the revision, and a failure there lands in `error`.
+    @discardableResult
     func revise(at index: Int, reviewed: CockpitPlan, productionConfirmed: Bool,
-                delegatedSubstitutions: Bool = false, blockersConfirmed: Bool = false) {
-        guard !revisingExecution, let execution, execution.isActive,
-              let fingerprint = try? CockpitTemporalPlan(reviewed).fingerprint,
-              pendingPlan == nil || pendingPlan == reviewed else { return }
+                delegatedSubstitutions: Bool = false, blockersConfirmed: Bool = false, applied: (() -> Void)? = nil) -> String? {
+        guard !revisingExecution else { return "Another change is under way." }
+        guard let execution, execution.isActive else { return "The run is no longer running in this window." }
+        guard let fingerprint = try? CockpitTemporalPlan(reviewed).fingerprint else { return "The revised plan could not be prepared." }
+        guard pendingPlan == nil || pendingPlan == reviewed else { return "Another change waits for the running step to end." }
         let approval: CockpitApproval
         switch revisionApproval(reviewed, at: index, record: execution.record, productionConfirmed: productionConfirmed,
                                 delegatedSubstitutions: delegatedSubstitutions, blockersConfirmed: blockersConfirmed) {
-        case .failure(let refusal): error = refusal.message; return
+        case .failure(let refusal): error = refusal.message; return refusal.message
         case .success(let approved): approval = approved
         }
         let wasPaused = execution.state?.status == "paused"
@@ -768,12 +803,14 @@ final class CockpitSession: ObservableObject {
             do {
                 try await execution.replan(reviewed, approval: approval, step: index)
                 if wasPaused { self?.screen = .live }
+                applied?()
             } catch {
                 self?.error = error.localizedDescription
                 if execution.record?.pendingRevision == nil { self?.pendingPlan = nil }
             }
             self?.revisingExecution = false
         }, for: "replan")
+        return nil
     }
 
     func control(_ command: String) {

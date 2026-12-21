@@ -62,6 +62,8 @@ struct CockpitRun: Codable, Equatable {
     private(set) var events: [CockpitRunEvent]? = nil
     /// What the person switched off on the run screen while the run was going (DEC-028). Absent in older runs and until a lever is used.
     private(set) var switches: CockpitLiveSwitches? = nil
+    /// The controls as the person left them: those approved at the start, narrowed by the levers moved while the run went.
+    var liveControls: CockpitControls { plan.controls.narrowed(by: switches ?? CockpitLiveSwitches()) }
     /// What the person told the supervisor, the latest `CockpitCuratorNote.capacity`. Absent in older runs.
     private(set) var notes: [CockpitCuratorNote]? = nil
     /// The decisions, review findings, external completions and surviving processes of a managed implementation run; nil otherwise.
@@ -140,6 +142,11 @@ struct CockpitRun: Codable, Equatable {
         let lastResult = stepID.flatMap { id in results.last { $0.stepID == id && !$0.passed } }
         let progress = index.flatMap { steps.indices.contains($0) ? steps[$0].progress : nil } ?? lastResult?.progress
         return Self.blockerSummary(detail: waitingReason, neededInput: neededInput ?? lastResult?.neededInput, progress: progress)
+    }
+
+    /// Paused on a step of the current group that failed (a prerequisite or not).
+    var isPausedOnFailedStep: Bool {
+        status == .paused && currentIndex != nil && currentMembers.contains { steps.indices.contains($0) && steps[$0].status == .failed }
     }
 
     /// True when the run is paused specifically because a prerequisite step failed.
@@ -550,8 +557,15 @@ struct CockpitRun: Codable, Equatable {
     /// The person's conversation with the supervisor changed: a message, an answer, a decision on a proposal, the decisions given to an
     /// attempt. It is not an event of the timeline; the conversation shows on the run's card.
     mutating func changeConversation(_ change: (inout CockpitConversation) -> Void) {
-        var next = conversation ?? CockpitConversation()
+        let before = conversation ?? CockpitConversation()
+        var next = before
         change(&next)
+        // A decision the supervisor took in the owner's place is on the run's timeline too (REQ-001).
+        let known = Set(before.messages.map(\.id))
+        for message in next.messages where message.decidedForOwner == true && !known.contains(message.id) {
+            let what = message.proposal?.summary ?? next.decided.first { !before.decided.contains($0) } ?? next.decided.last ?? ""
+            log(.note, stepID: message.stepID?.uuidString, "The supervisor decided in your place" + (what.isEmpty ? "." : ": " + what), at: message.at)
+        }
         conversation = next
     }
 
@@ -831,9 +845,19 @@ struct CockpitRun: Codable, Equatable {
     }
 
     mutating func discardPendingRevision(reason: String) {
-        guard pendingRevision != nil else { return }
+        guard let revision = pendingRevision else { return }
         pendingRevision = nil
         waitingReason = reason
+        // The proposal of the conversation this revision came from (the same first step and the same steps from there) was withdrawn
+        // with it: the supervisor sees it as such. A revision from the plan screen matches none.
+        let steps = revision.plan.steps.dropFirst(revision.step).map(\.id)
+        changeConversation { conversation in
+            guard let index = conversation.messages.lastIndex(where: { message in
+                guard let proposal = message.proposal, proposal.outcome != .rejected else { return false }
+                return proposal.from == revision.step && proposal.after.map(\.id) == steps
+            }) else { return }
+            conversation.messages[index].proposal?.withdrawn = true
+        }
     }
 
     /// The coordinator did not get the approved revision: the replan request failed and its state does not show the revision. The
@@ -1035,14 +1059,20 @@ struct CockpitNotice: Equatable {
         case .finished where before?.status != .finished:
             let verdict = after.completionVerdict
             let hasFailure = !verdict.unresolvedFailures.isEmpty || !verdict.unmetCriteria.isEmpty || !verdict.incompleteDelivery.isEmpty
+            // What the supervisor parked for the person waits for them in a finished run (REQ-006).
+            let waiting = after.conversation?.waiting?.count ?? 0
+            let waits = "\(waiting) \(waiting == 1 ? "item waits" : "items wait") for you"
             if !hasFailure {
-                return notice(.finished, "Cockpit run finished", name)
+                guard waiting > 0 else { return notice(.finished, "Cockpit run finished", name) }
+                return notice(.finished, "Cockpit run finished \u{00B7} \(waits)", name)
             }
             let failedCount = verdict.unresolvedFailures.count
+            // Criteria a parked step was to meet stay unmet until the owner does what it waits for: that is no failure of the run.
+            if failedCount == 0, waiting > 0 { return notice(.finished, "Cockpit run finished \u{00B7} \(waits)", "\(name): \(verdict.summary)") }
             let detail = failedCount > 0
                 ? "\(name): \(failedCount) \(failedCount == 1 ? "step" : "steps") failed"
                 : "\(name): \(verdict.summary)"
-            return notice(.finished, "Cockpit run finished with failures", detail)
+            return notice(.finished, "Cockpit run finished with failures", waiting > 0 ? "\(detail); \(waits)" : detail)
         case .paused where before?.status == .running || before == nil:
             if let index = after.currentMembers.first(where: { after.steps[$0].status == .failed }) {
                 return notice(.stepFailed, "A Cockpit step failed", "\(after.plan.steps[index].title): \(CockpitText.firstLine(after.steps[index].detail))")

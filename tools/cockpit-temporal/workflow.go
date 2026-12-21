@@ -23,6 +23,10 @@ const autonomousRecoveryV2 = "autonomous-recovery-v2"
 // finalVerificationContinuationV1 is the change id of the rule that failed final verification may run bounded continuation or pause for owner approval, and that tried remedies are never repeated.
 const finalVerificationContinuationV1 = "final-verification-continuation-v1"
 
+// laterRevisionAfterFailureV1 is the change id of the rule that a revision accepted while a step ran, and starting after that
+// step, never skips it when it fails: the revision is withdrawn and the failure is handled first.
+const laterRevisionAfterFailureV1 = "later-revision-after-failure-v1"
+
 // maxGroupMembers is the most steps one group runs at the same time; the app allows no more (CockpitPlan.groupLimit).
 const maxGroupMembers = 3
 
@@ -217,6 +221,10 @@ func Execute(ctx workflow.Context, plan Plan) (State, error) {
 	// Failed final verification may run bounded continuation or pause for owner input, and remedies already tried are never repeated.
 	// A run started before this change keeps the earlier behavior so that its history replays as it was written.
 	supportsFinalVerificationContinuation := workflow.GetVersion(ctx, finalVerificationContinuationV1, workflow.DefaultVersion, 1) == 1
+	// A revision accepted while a step ran covers the steps after it (cockpit-runs-to-the-end-the-supervisor-decides). When that
+	// step fails, the revision is withdrawn so that the failure is recovered or decided, not skipped. A run started before this
+	// change keeps applying it, so that its history replays as it was written.
+	withdrawsLaterRevision := workflow.GetVersion(ctx, laterRevisionAfterFailureV1, workflow.DefaultVersion, 1) == 1
 	starts := workflow.GetSignalChannel(ctx, "approve")
 	controls := workflow.GetSignalChannel(ctx, "control")
 	revisions := workflow.GetSignalChannel(ctx, "replan")
@@ -844,6 +852,13 @@ func Execute(ctx workflow.Context, plan Plan) (State, error) {
 			}
 			failedPrerequisite = step.Prerequisite
 			if pending != nil && failedPrerequisite && revisionBypassesPrerequisite(*pending, state.Results) {
+				pending = nil
+				state.PendingFingerprint = ""
+			}
+			// A revision accepted while the step (or its recovery) ran and starting after it would skip the failed step: it is
+			// withdrawn, so the run waits at the step. Here, after recovery, so that a pending revision still holds recovery back
+			// as the host's record expects.
+			if withdrawsLaterRevision && pending != nil && pending.Step > state.Current {
 				pending = nil
 				state.PendingFingerprint = ""
 			}

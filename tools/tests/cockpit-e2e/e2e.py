@@ -103,15 +103,16 @@ class Context:
 
 def prepare_app(app_src, work):
     app = os.path.join(work, "MarkViewE2E.app")
-    if not os.path.exists(app):
-        print("copying", app_src)
-        subprocess.run(["ditto", app_src, app], check=True)
-        plist_path = os.path.join(app, "Contents/Info.plist")
-        with open(plist_path, "rb") as f:
-            info = plistlib.load(f)
-        info["CFBundleIdentifier"] = BUNDLE_ID
-        with open(plist_path, "wb") as f:
-            plistlib.dump(info, f)
+    # A fresh copy every time: a copy kept from an earlier run would test an older build without saying so.
+    shutil.rmtree(app, ignore_errors=True)
+    print("copying", app_src)
+    subprocess.run(["ditto", app_src, app], check=True)
+    plist_path = os.path.join(app, "Contents/Info.plist")
+    with open(plist_path, "rb") as f:
+        info = plistlib.load(f)
+    info["CFBundleIdentifier"] = BUNDLE_ID
+    with open(plist_path, "wb") as f:
+        plistlib.dump(info, f)
     dylib = os.path.join(work, "e2eprobe.dylib")
     source = os.path.join(HERE, "e2eprobe.m")
     if not os.path.exists(dylib) or os.path.getmtime(dylib) < os.path.getmtime(source):
@@ -149,6 +150,9 @@ def run_scenario(sc, app, dylib, work, keep):
     os.symlink(os.path.join(HERE, "fake-claude.py"), claude)
     with open(os.path.join(ctx.e2e, "plans.json"), "w") as f:
         json.dump(sc["plans"], f)
+    if sc.get("decisions") is not None:
+        with open(os.path.join(ctx.e2e, "decisions.json"), "w") as f:
+            json.dump(sc["decisions"], f)
     script = os.path.join(ctx.dir, "probe.txt")
     with open(script, "w") as f:
         f.write(sc["script"](ctx))
@@ -156,6 +160,12 @@ def run_scenario(sc, app, dylib, work, keep):
                MV_PROBE_SCRIPT=script, MV_PROBE_OUT=ctx.out, MV_PROBE_SECONDS=str(sc["seconds"]), E2E_DIR=ctx.e2e)
     for key in ("CLAUDECODE", "NO_COLOR"):
         env.pop(key, None)
+    if sc.get("real_decider"):
+        # The supervisor's decisions come from the real `claude` with the person's own sign-in (S27); every other call stays scripted.
+        real = shutil.which("claude", path=os.environ.get("PATH", ""))
+        if not real:
+            raise SystemExit("S27 needs the real claude command on PATH")
+        env.update(E2E_REAL_CLAUDE=os.path.realpath(real), E2E_REAL_HOME=os.environ["HOME"])
     print("== %s: %s (up to %ds)" % (sc["name"], sc["title"], sc["seconds"]))
     started = time.time()
     ctx.app_binary = os.path.join(app, "Contents/MacOS/MarkView")

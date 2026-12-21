@@ -787,7 +787,8 @@ final class CockpitExecution: ObservableObject {
             } else {
                 guard next.applyRevision(fingerprint: state.fingerprint) else { throw Failure.unavailable }
             }
-        } else if state.pendingFingerprint.isEmpty, next.pendingRevision != nil, next.isPausedOnFailedPrerequisite {
+        } else if state.pendingFingerprint.isEmpty, next.pendingRevision != nil, next.isPausedOnFailedStep {
+            // The coordinator dropped it: it bypassed a failed prerequisite, or it starts after a step that failed while it waited.
             pendingSubstitution = nil
             next.discardPendingRevision(reason: state.reason)
         }
