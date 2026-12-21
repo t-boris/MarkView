@@ -43,6 +43,41 @@ final class BrowserFixtureServer {
     deinit { source.cancel() }
 }
 
+/// A development server started from `folder`, as a project's own is (`python3 -m http.server` on a free port). Only a server whose
+/// process was started from the project's folder is the project's (BUG-156): `BrowserFixtureServer` runs in the test's own process
+/// and stands for another project's.
+final class ProjectFolderServer {
+    let port: Int
+    private let process: Process
+
+    init(folder: URL) async throws {
+        let process = Process(), output = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = ["python3", "-u", "-m", "http.server", "0", "--bind", "127.0.0.1"]
+        process.currentDirectoryURL = folder
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        self.process = process
+        // "Serving HTTP on 127.0.0.1 port 53412 (http://127.0.0.1:53412/) ..."
+        let printed = await Task.detached { () -> Int? in
+            var text = ""
+            while !text.contains("\n") {
+                let data = output.fileHandleForReading.availableData
+                if data.isEmpty { break }
+                text += String(decoding: data, as: UTF8.self)
+            }
+            return text.range(of: #"port (\d+)"#, options: .regularExpression)
+                .flatMap { Int(text[$0].dropFirst("port ".count)) }
+        }.value
+        guard let printed else { process.terminate(); throw POSIXError(.EADDRNOTAVAIL) }
+        port = printed
+        for _ in 0..<200 where await !WebAppPreview.isListening(port) { try await Task.sleep(nanoseconds: 50_000_000) }
+    }
+
+    deinit { process.terminate() }
+}
+
 
 extension EditorHostTests {
     @MainActor func testRealBrowserHostTabLifecycle() throws {
@@ -410,7 +445,8 @@ extension EditorHostTests {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("browser-listener-" + UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        let server = try BrowserFixtureServer()
+        // The project's own server: only one started from the project's folder is reused (BUG-156).
+        let server = try await ProjectFolderServer(folder: root)
         let port = server.port
         let window = WorkspaceManager(prompts: QAPlayerPrompts(), recentFilesURL: root.appendingPathComponent("recent.json"))
         defer { window.composition.close() }
@@ -488,13 +524,28 @@ extension EditorHostTests {
         let root = URL(fileURLWithPath: "/tmp", isDirectory: true).appendingPathComponent("mv-output-" + UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        let server = try BrowserFixtureServer()
+        let own = try await ProjectFolderServer(folder: root)
+        let shown = try await previewOfPrintedAddress(own.port, root: root)
+        XCTAssertEqual(shown.url?.port, own.port)
+        XCTAssertNil(shown.preview)
+        // A printed address another project's server also listens on is never shown: either could answer (BUG-156).
+        let other = try BrowserFixtureServer()
+        let refused = try await previewOfPrintedAddress(other.port, root: root)
+        XCTAssertNil(refused.url)
+        if case .portInUse(_, let port) = refused.preview { XCTAssertEqual(port, other.port) } else { XCTFail("\(String(describing: refused.preview))") }
+        withExtendedLifetime(own) {}
+        withExtendedLifetime(other) {}
+    }
+
+    /// What a Browser tab of a project in `root` shows once its dev server's terminal printed `http://localhost:<port>/`. The
+    /// terminal's shell is ended with the tab.
+    @MainActor private func previewOfPrintedAddress(_ port: Int, root: URL) async throws -> (url: URL?, preview: WebPreviewState?) {
         let shell = root.appendingPathComponent("fixture-shell")
         let shellSource = """
         #!/bin/sh
         printf 'fixture ready\\n'
         IFS= read -r line || exit 1
-        printf 'Local: http://localhost:\(server.port)/\\n'
+        printf 'Local: http://localhost:\(port)/\\n'
         while IFS= read -r line; do :; done
         """
         try shellSource.write(to: shell, atomically: true, encoding: .utf8)
@@ -515,17 +566,16 @@ extension EditorHostTests {
             AgentToolServer.unregister(browser.controlID)
             window.composition.close()
             if AgentToolServer.socketPath?.hasPrefix(root.path + "/") == true { AgentToolServer.shutdown() }
-            withExtendedLifetime(server) {}
         }
         let session = browser.open(nil)
         let target = WebAppTarget(folder: root, label: "fixture", command: "fixture-command", ports: [], reuseRunningServer: false)
         browser.browserSession(session, startWebApp: target)
         for _ in 0..<800 {
-            if session.url?.port == server.port { break }
+            if session.url?.port == port { break }
+            if case .portInUse = session.preview { break }
             try await Task.sleep(nanoseconds: 10_000_000)
         }
-        XCTAssertEqual(session.url?.port, server.port)
-        XCTAssertNil(session.preview)
+        let result = (session.url, session.preview)
         let terminalID = try XCTUnwrap(session.previewTerminalID)
         let terminal = try XCTUnwrap(window.terminals.tabTerminal(terminalID))
         let pid = terminal.shellPID
@@ -533,6 +583,7 @@ extension EditorHostTests {
         browser.close()
         if let reap = terminal.terminate() { await reap.value }
         XCTAssertEqual(kill(pid, 0), -1)
+        return result
     }
 
     /// AC1, AC2, AC3, AC4 (foreground errors): Background browser tools interact with named tabs while
