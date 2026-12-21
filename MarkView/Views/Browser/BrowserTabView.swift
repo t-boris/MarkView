@@ -423,10 +423,11 @@ struct BrowserTabView: View {
             Text("Stop the other server or choose a free port, then try again.")
                 .uiFont(size: 11).foregroundColor(palette.textDim)
             Button("Try Again") { session.host?.browserSession(session, startWebApp: target) }
-        case .noApp:
+        case .noApp(let problem):
             Image(systemName: "globe").uiFont(size: 26).foregroundColor(palette.textDim)
             Text("No web app found in this project").uiFont(size: 13, weight: .semibold).foregroundColor(palette.text)
-            Text("No supported web app was found. Add .markview/preview.json with its command and port,\nor type the address of your server above, e.g. localhost:3000.")
+            Text(problem.map { ".markview/preview.json cannot be used: \($0.reason).\nWrite it as \(WebAppPreview.configurationExample), or type the address of your server above." }
+                 ?? "No supported web app was found. Add .markview/preview.json, e.g. \(WebAppPreview.configurationExample),\nor type the address of your server above, e.g. localhost:3000.")
                 .uiFont(size: 11).foregroundColor(palette.textDim).multilineTextAlignment(.center)
         }
     }

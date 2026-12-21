@@ -80,6 +80,8 @@ write("dotnet-ambiguous/b.csproj", #"<Project Sdk="Microsoft.NET.Sdk.Web"></Proj
 write("custom/.markview/preview.json", #"{"command":"go run ./cmd/web --port 4322","ports":[4322]}"#)
 write("custom/package.json", #"{"scripts":{"dev":"vite"},"devDependencies":{"vite":"5"}}"#)
 write("invalid/.markview/preview.json", #"{"command":"echo test","ports":[0,70000]}"#)
+write("custom-port/.markview/preview.json", #"{"command":"PORT=4324 node server/dev.js","port":4324}"#)
+write("custom-both/.markview/preview.json", #"{"command":"node server.js","port":4325,"ports":[4326,4325]}"#)
 write("titanium/pyproject.toml", "[project]\nname = \"titanium-color-engraving-platform\"\n")
 write("titanium/.venv/bin/titanium-platform", "#!/bin/sh\n")
 try! fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tmp.appendingPathComponent("titanium/.venv/bin/titanium-platform").path)
@@ -94,6 +96,19 @@ check("multiple ASP.NET web projects need configuration", !other.contains { $0.l
 check("Laravel is started on loopback", other.first { $0.label == "laravel" }?.command == "php artisan serve --host=127.0.0.1 --port=8000")
 check("explicit command takes precedence", other.first { $0.label == "custom" }?.command == "go run ./cmd/web --port 4322" && other.first { $0.label == "custom" }?.ports == [4322])
 check("invalid explicit ports are rejected", !other.contains { $0.label == "invalid" })
+check("BUG-155 a single \"port\" is read", other.first { $0.label == "custom-port" }?.ports == [4324] && other.first { $0.label == "custom-port" }?.command == "PORT=4324 node server/dev.js")
+check("BUG-155 \"port\" and \"ports\" together are both used", other.first { $0.label == "custom-both" }?.ports == [4325, 4326])
+func problem(_ name: String, _ config: String?) -> String? {
+    if let config { write(name + "/.markview/preview.json", config) } else { try? fm.createDirectory(at: tmp.appendingPathComponent(name), withIntermediateDirectories: true) }
+    return WebAppPreview.configurationProblem(root: tmp.appendingPathComponent(name))?.reason
+}
+check("BUG-155 no preview.json is no problem", problem("problem-none", nil) == nil)
+check("BUG-155 a usable preview.json is no problem", problem("problem-fine", #"{"command":"node a.js","port":3000}"#) == nil)
+check("BUG-155 a preview.json that is not JSON", problem("problem-json", "command: node a.js") == "it is not a JSON object")
+check("BUG-155 a preview.json without a command", problem("problem-command", #"{"port":3000}"#) == "it has no \"command\"")
+check("BUG-155 a preview.json without a port", problem("problem-port", #"{"command":"node a.js"}"#) == "it has no \"port\"")
+check("BUG-155 a port written as text", problem("problem-text", #"{"command":"node a.js","port":"3000"}"#) == "its \"port\" is not a number")
+check("BUG-155 ports outside the range", problem("problem-range", #"{"command":"echo test","ports":[0,70000]}"#) == "a port is outside 1-65535")
 let titanium = other.first { $0.label == "titanium" }
 check("Titanium uses a separate data directory and an ephemeral port", titanium?.command == "./.venv/bin/titanium-platform --data-dir .dde/studio/titanium-data --port 0" && titanium?.ports == [] && titanium?.reuseRunningServer == false && titanium?.usesIsolatedBackend == true)
 check("JSON ready line identifies ephemeral port", WebAppPreview.firstLocalURL(in: "starting\n{\"ready\":true,\"port\":43210,\"pid\":123}\n")?.absoluteString == "http://127.0.0.1:43210/")

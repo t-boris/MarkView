@@ -3863,6 +3863,54 @@ private func dynamicServerChecks() async {
     } else { check("the dynamic server reported its port", false) }
 }
 
+/// BUG-155: UI Studio opens a project whose `.markview/preview.json` names one "port", the word its own message uses,
+/// and a file it cannot use is named with the reason instead of being asked for again.
+@MainActor
+private func previewConfigurationChecks() async {
+    watchdog.reached("A preview.json with one port")
+    let fm = FileManager.default
+    // Only the served project has a page: an index.html alone would be found as a static site.
+    func project(_ name: String, config: String?, page: Bool = false) -> URL {
+        let root = fm.temporaryDirectory.appendingPathComponent("markview-studio-\(name)-\(UUID().uuidString)").resolvingSymlinksInPath()
+        try? fm.createDirectory(at: root.appendingPathComponent(".markview"), withIntermediateDirectories: true)
+        if page { try? "<!doctype html><title>One port</title><h1>One port</h1>".write(to: root.appendingPathComponent("index.html"), atomically: true, encoding: .utf8) }
+        if let config { try? config.write(to: root.appendingPathComponent(".markview/preview.json"), atomically: true, encoding: .utf8) }
+        return root
+    }
+    let port = freePort()
+    let root = project("one-port", config: #"{"command": "python3 -m http.server \#(port) --bind 127.0.0.1", "port": \#(port)}"#, page: true)
+    defer { try? fm.removeItem(at: root) }
+    let session = StudioSession(root: root)
+    session.start()
+    let settled = await waitUntil(90) { [.ready, .degraded, .failed].contains(session.state) }
+    let heading = (try? await session.call("return document.querySelector('h1')?.textContent;")) as? String
+    check("BUG-155 a preview.json with one \"port\" starts its command and opens the page",
+          settled && session.state != .failed && session.ownsServer && session.appURL?.port == port && heading == "One port",
+          "\(session.state) \(session.stateDetail) \(heading ?? "nil")")
+    await session.close()
+    let stopped = await WebAppPreview.isListening(port)
+    check("BUG-155 the server it started stops with the session", !stopped)
+
+    let broken = project("broken-port", config: #"{"command": "node server/dev.js", "port": "3000"}"#)
+    defer { try? fm.removeItem(at: broken) }
+    let refused = StudioSession(root: broken)
+    refused.start()
+    let failed = await waitUntil(20) { refused.state == .failed }
+    check("BUG-155 a preview.json that cannot be used is named with its reason and the expected form",
+          failed && refused.stateDetail.contains("\"port\" is not a number") && refused.stateDetail.contains(WebAppPreview.configurationExample)
+          && !refused.stateDetail.contains("No web application"), refused.stateDetail)
+    await refused.close()
+
+    let bare = project("no-config", config: nil)
+    defer { try? fm.removeItem(at: bare) }
+    let none = StudioSession(root: bare)
+    none.start()
+    let missing = await waitUntil(20) { none.state == .failed }
+    check("BUG-155 without a preview.json the message shows the form to write",
+          missing && none.stateDetail.contains("No web application") && none.stateDetail.contains(WebAppPreview.configurationExample), none.stateDetail)
+    await none.close()
+}
+
 private let authServer = #"""
 import base64, hashlib, hmac, json, os, sys, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -4246,6 +4294,10 @@ final class UIStudioSessionHostTests: XCTestCase {
             await dependencyInstallChecks()
             await dynamicServerChecks()
         }
+    }
+
+    @MainActor func testPreviewConfiguration() async {
+        await withAssistant { await previewConfigurationChecks() }
     }
 
     @MainActor func testScreensSideBySide() async {

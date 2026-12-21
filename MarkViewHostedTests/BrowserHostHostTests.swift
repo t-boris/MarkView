@@ -141,7 +141,7 @@ extension EditorHostTests {
         empty.browser.previewWebApp()
         let emptyPreview = try XCTUnwrap(empty.browser.sessions.first)
         XCTAssertTrue(emptyPreview.isAppPreview)
-        XCTAssertEqual(emptyPreview.preview, .noApp)
+        XCTAssertEqual(emptyPreview.preview, .noApp(problem: nil))
         XCTAssertTrue(empty.tabs.openTabs[0].url.path.hasPrefix(FileManager.default.temporaryDirectory.path))
 
         for name in ["api", "web"] {
