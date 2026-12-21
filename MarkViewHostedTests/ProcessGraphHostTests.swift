@@ -196,6 +196,40 @@ extension EditorHostTests {
         XCTAssertEqual(host.snapshot?.processGraphs?.count, 2)
     }
 
+    /// BUG-154: the assistant cites an entry a few lines past the end of its file (lines 21-120 of a 72-line file). A flow is kept
+    /// when its entry touches the scanned code of the scope, the part inside the file is saved, and a flow that does not touch the
+    /// code is left out on its own instead of discarding every suggested flow.
+    @MainActor func testProcessDiscoveryKeepsFlowsWhoseEntryTouchesTheCode() async throws {
+        let (root, graph, modules) = try processFixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let host = ProcessTestHost(root: root, graph: graph, modules: modules)
+        let store = ProcessGraphStore(host: host)
+        func flow(_ title: String, _ path: String, _ line: Int, _ endLine: Int) -> [String: Any] {
+            ["title": title, "question": "How does \(title.lowercased()) work?",
+             "source": ["path": path, "line": line, "endLine": endLine, "note": "Entry"]]
+        }
+        host.reply = { _ in
+            ["flows": [flow("Handle request", "flow.py", 1, 5),
+                       flow("Settle payment", "flow.py", 100, 200),
+                       flow("Send receipt", "flow.py", 130, 140),
+                       flow("Import data", "other.py", 1, 5),
+                       flow("handle request", "flow.py", 10, 12)]]
+        }
+        await store.run(.discover, target: ProcessTarget(), language: "document", root: root, db: nil)?.value
+        XCTAssertNil(host.error)
+        let flows = try XCTUnwrap(host.snapshot?.processCatalogs?.first?.flows)
+        XCTAssertEqual(flows.map(\.title), ["Handle request", "Settle payment"],
+                       "An entry that runs past the end of its file still touches the code; one past the end, outside the scanned files "
+                       + "or with a title already used does not")
+        XCTAssertEqual(flows.map(\.source.endLine), [5, 120], "The saved entry is the part inside the file")
+
+        host.reply = { _ in ["flows": [flow("Send receipt", "flow.py", 130, 140), flow("Import data", "other.py", 1, 5)]] }
+        await store.run(.discover, target: ProcessTarget(), language: "French", root: root, db: nil)?.value
+        XCTAssertEqual(host.snapshot?.processCatalogs?.count, 1, "No suggested flow touches the code: nothing is saved")
+        let error = try XCTUnwrap(host.error)
+        XCTAssertTrue(error.contains("None of the 2 suggested flows"), error)
+    }
+
     @MainActor func testProcessSymbolDiscoveryRequiresEvidenceInsideSelectedDeclaration() async throws {
         let (root, graph, modules) = try processFixture()
         defer { try? FileManager.default.removeItem(at: root) }

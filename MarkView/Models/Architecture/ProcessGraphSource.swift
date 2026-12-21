@@ -77,6 +77,19 @@ enum ProcessGraphSource {
                                     truncated: end < source.endLine || file.lines[(source.line - 1)..<end].contains { $0.count > 600 })
     }
 
+    /// The part of `source` inside its file, when the range touches the scanned code: the file is one of `allowedPaths` and the
+    /// range starts on one of its lines. A range that runs past the end of the file ends at its last line (BUG-154: an entry the
+    /// assistant cites a few lines too long still touches the code).
+    static func touching(_ source: ProcessGraph.Source, root: URL, allowedPaths: Set<String>) throws -> ProcessGraph.Source {
+        let file = try read(source, root: root, allowedPaths: allowedPaths)
+        guard source.line > 0, source.line <= file.lines.count else {
+            throw Failure(message: "It starts after the end of \(source.path).")
+        }
+        var inside = source
+        inside.endLine = min(max(source.endLine, source.line), file.lines.count)
+        return inside
+    }
+
     private static func read(_ source: ProcessGraph.Source, root: URL, allowedPaths: Set<String>) throws -> SourceFile {
         try Task.checkCancellation()
         let base = root.resolvingSymlinksInPath().standardizedFileURL
