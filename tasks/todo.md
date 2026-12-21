@@ -1,4 +1,4 @@
-# Talk to the supervisor of a paused Cockpit run (2026-12-20, plan, awaiting Boris)
+# Talk to the supervisor of a paused Cockpit run (2026-12-20, merged in 7.65.0, awaiting Boris)
 
 Boris, 2026-12-20, about the nodna run "Реализация NoDNA и запуск на Vercel" (unmanaged, paused at step 12 of 14, a
 prerequisite, cause needsApproval): the step lists decisions only he can make (billing account, region, paid plan, one
@@ -11,22 +11,22 @@ plan; the plan screen has a one-shot "Ask the Copilot to revise this plan".
 
 Feature, talk to the supervisor of a paused run (changes the UI):
 
-- [ ] S1 Every pause that waits for the person (needs approval, needs input, failed prerequisite, external authorization;
+- [x] S1 Every pause that waits for the person (needs approval, needs input, failed prerequisite, external authorization;
       managed and unmanaged runs) shows a conversation with the run's supervisor on its card. It replaces the one-shot
       "Send & retry" field, which is removed.
-- [ ] S2 The supervisor answers from the run: goal, controls, the plan with each step's status and evidence, the stopped
+- [x] S2 The supervisor answers from the run: goal, controls, the plan with each step's status and evidence, the stopped
       step's report and what it needs, its earlier exchanges and the person's notes. It may read the project; it runs and
       changes nothing.
-- [ ] S3 The supervisor may propose a change to the steps not yet passed (change, add, remove, reorder; passed steps stay).
+- [x] S3 The supervisor may propose a change to the steps not yet passed (change, add, remove, reorder; passed steps stay).
       The proposal shows in the conversation as before/after of the remaining steps with Accept and Reject. Accept goes
       through the existing revision of the active run (the same checks as "Review and approve changes") and the run
       continues from the first step not passed.
-- [ ] S4 What the person decides in the conversation is kept as the run's decisions, shown on the card, and given to the next
+- [x] S4 What the person decides in the conversation is kept as the run's decisions, shown on the card, and given to the next
       attempt as the person's direct response (the existing stepResponse note), so the agent and the supervisor follow it.
       Continue without a plan change retries the step with them.
-- [ ] S5 No secret values in the conversation: the supervisor asks how a secret is provided, never the value; a message that
+- [x] S5 No secret values in the conversation: the supervisor asks how a secret is provided, never the value; a message that
       looks like a key or token is not sent and the card says why.
-- [ ] S6 The conversation and the decisions are saved in the run record and survive an app restart.
+- [x] S6 The conversation and the decisions are saved in the run record and survive an app restart.
 
 Process:
 
@@ -35,11 +35,29 @@ Process:
       structure of a real record, every private string replaced and checked), cut around the new part, colours sampled from
       the render (its colour profile stripped so the browser shows them as sampled). Six states. Retry keeps its place and
       carries the decisions ("Retry prerequisite with 3 decisions") instead of a second retry button.
-- [ ] P2 Boris approves the preview before the code.
-- [ ] P3 One branch and pull request (minor bump). Tests: the supervisor's reply with and without a proposal, a proposal
+- [x] P2 Boris approves the preview before the code ("Согласен", 2026-12-20).
+- [x] P3 One branch and pull request (minor bump). Tests: the supervisor's reply with and without a proposal, a proposal
       that touches a passed step is refused, the secret filter, the decisions reaching the retried step; the real app through
       tools/tests/app-probe on a fixture paused run.
-- [ ] P4 Merged, released, installed when Boris says so.
+- [ ] P4 Merged, released, installed when Boris says so. PR #548 merged 2026-12-21 (2bbb03ae); release v7.65.0; not installed.
+
+Review (2026-12-21):
+
+- Built: `CockpitConversation` (model, prompt, schema, proposals, secret filter), `CockpitSession+Conversation`
+  (the call through `AIOperation` "cockpit-supervisor-conversation", Accept/Reject, decisions delivered once),
+  `CockpitSupervisorConversationView`; "Send & retry", `respondAndRetry`, `sendStepResponse` and the
+  `supplyInputAndRetry` action removed (old records read it as `retryStep`).
+- Deviation from S3, to confirm with Boris: Accept and Retry also work on a run that no window runs any more (after
+  MarkView restarted), by starting a new workflow that keeps the passed steps and their evidence; before, such a run
+  paused on a failed step could only be ended. Such runs now show Retry.
+- Checks: Debug build; CockpitConversationHostTests 10/10; Cockpit hosted regression 70/0; packaged-runtime test and a new
+  runtime test (a closed paused run goes on with the accepted plan); architecture lint; SwiftLint 49 = baseline; pure tier
+  11/11; the real app through the probe on a fixture with the real supervisor: two exchanges, 8 decisions, a proposal
+  adding a budget-alert step, Accept: running from step 12 of 15, 11 passed steps kept, decisions delivered.
+- Found on the way: the probe reopened the previous run's windows (AppKit's restored state in the temporary folder);
+  run.sh now removes it. The probe gained `type` and `scroll`.
+- Not checked: Boris's own paused noDNA run (now at step 8 of 10, live in his 7.64.0 window); a managed run's
+  "Continue from evidence" with decisions in the real app.
 
 # Step through features and readiness in the Issues list (2026-12-20)
 
