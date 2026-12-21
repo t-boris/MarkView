@@ -2,7 +2,7 @@
 type: bug
 id: BUG-156
 title: UI Studio in one project opens another project's dev server on the same port
-status: in-progress
+status: in-review
 severity: high
 reporter: Boris Tsekinovsky
 created: 2026-12-21
