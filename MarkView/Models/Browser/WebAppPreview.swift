@@ -22,13 +22,30 @@ struct WebAppTarget: Equatable {
     var reuseRunningServer = true
     /// The target owns a separate test database and its same-origin API may use it.
     var usesIsolatedBackend = false
+    /// The package script `command` runs (`npm run dev` runs `next dev --port 3000`), when it runs one: MarkView runs it itself
+    /// to start the server on another port (BUG-156).
+    var script: PackageScript? = nil
 
-    /// The target with `port` expected first: its server is started with that port in PORT (BUG-156).
+    /// The target with its server on `port` instead of the port it expects (BUG-156): `port` expected first, and the port the
+    /// project declares replaced by `port` in what is run (`WebAppPreview.command(of:moving:to:)`).
     func expecting(_ port: Int) -> WebAppTarget {
         var target = self
+        if let declared = ports.first, declared != port { target.command = WebAppPreview.command(of: self, moving: declared, to: port) }
         target.ports = [port] + ports.filter { $0 != port }
         return target
     }
+}
+
+/// A package.json script as its package manager runs it: by `/bin/sh` in the package's folder, with the `node_modules/.bin`
+/// of that folder and of every folder above it first on PATH.
+struct PackageScript: Equatable {
+    /// Its text: `next dev --port 3000`.
+    var text: String
+    /// What the package manager runs before it: npm runs `pre<name>` (`npm run predev`); nil when there is none, and for the
+    /// other package managers, which differ on it.
+    var before: String?
+    /// The `node_modules/.bin` folders the package manager puts first on PATH, nearest first.
+    var bins: [String]
 }
 
 /// Finds the project's web apps and their development servers (Preview Web App).
@@ -329,7 +346,39 @@ enum WebAppPreview {
         guard isWeb else { return nil }
         var ports = explicitPorts(in: script) + configPorts(folder: folder, files: webConfigFiles + configFiles(in: script))
         ports += defaultPorts(script: script, dependencies: Set(dependencies.keys))
-        return WebAppTarget(folder: folder, label: label, command: runCommand(name, manager: manager), ports: unique(ports))
+        return WebAppTarget(folder: folder, label: label, command: runCommand(name, manager: manager), ports: unique(ports),
+                            script: packageScript(name, scripts: scripts, manager: manager, folder: folder))
+    }
+
+    /// The script `name` of `scripts` as `manager` runs it in `folder`.
+    private static func packageScript(_ name: String, scripts: [String: String], manager: String, folder: URL) -> PackageScript? {
+        guard let text = scripts[name] else { return nil }
+        let before = manager == "npm" && scripts["pre" + name] != nil ? runCommand("pre" + name, manager: manager) : nil
+        var bins: [String] = []
+        var path = folder.standardizedFileURL.path
+        while true {
+            bins.append((path as NSString).appendingPathComponent("node_modules/.bin"))
+            guard path != "/" else { break }
+            path = (path as NSString).deletingLastPathComponent
+        }
+        return PackageScript(text: text, before: before, bins: bins)
+    }
+
+    /// What starts `target`'s server on `port` instead of the `declared` port (BUG-156). The declared port (`--port 3000`,
+    /// `-p 3000`, `--port=3000`, `PORT=3000`) is replaced in the command itself (a preview.json command), else in the package
+    /// script the command runs, which MarkView then runs as its package manager does (`PackageScript`). Unchanged when the port
+    /// is declared nowhere it can be replaced: a server that reads PORT gets it there (the callers give it), and one whose port
+    /// is fixed in a config file is refused beside the other server.
+    static func command(of target: WebAppTarget, moving declared: Int, to port: Int) -> String {
+        if explicitPorts(in: target.command).contains(declared) { return replacingPort(declared, with: port, in: target.command) }
+        guard let script = target.script, explicitPorts(in: script.text).contains(declared) else { return target.command }
+        let body = (script.before.map { $0 + " && " } ?? "") + replacingPort(declared, with: port, in: script.text)
+        return "PATH=" + (script.bins.map(shellQuoted) + ["\"$PATH\""]).joined(separator: ":") + " /bin/sh -c " + shellQuoted(body)
+    }
+
+    private static func replacingPort(_ declared: Int, with port: Int, in text: String) -> String {
+        text.replacingOccurrences(of: #"(--port[= ]|-p |PORT=)"# + String(declared) + #"(?!\d)"#, with: "$1" + String(port),
+                                  options: .regularExpression)
     }
 
     private static let webConfigFiles = ["vite.config.ts", "vite.config.js", "vite.config.mjs", "vite.config.mts", "angular.json",
@@ -366,7 +415,8 @@ enum WebAppPreview {
             var ports = explicitPorts(in: script)
             ports += configPorts(folder: folder, files: webConfigFiles + configFiles(in: script))
             ports += defaultPorts(script: script, dependencies: [])
-            return WebAppTarget(folder: folder, label: label, command: runCommand(name, manager: manager), ports: unique(ports), isElectron: true)
+            return WebAppTarget(folder: folder, label: label, command: runCommand(name, manager: manager), ports: unique(ports), isElectron: true,
+                                script: packageScript(name, scripts: scripts, manager: manager, folder: folder))
         }
         let existing = { (names: [String]) in names.first { fileManager.fileExists(atPath: folder.appendingPathComponent($0).path) } }
         guard let launcher = webOnlyLauncher?.path else { return nil }
@@ -647,9 +697,10 @@ enum WebAppPreview {
     }
 
     /// When another project's server holds the port `target` expects, a free port for this project's own server and who holds
-    /// the expected one (BUG-156). The server gets it in PORT, which Next, Remix, Create React App and Express servers read, so
-    /// two projects never answer on the same localhost port: `next dev` would otherwise take the same port on IPv6 beside a
-    /// server on 127.0.0.1, and "localhost" would reach the newer one from both windows. Nil when the port is free or its own.
+    /// the expected one (BUG-156). The server gets it in PORT, which Next, Remix, Create React App and Express servers read, and
+    /// in place of the port the project declares (`WebAppTarget.expecting`), so two projects never answer on the same localhost
+    /// port: `next dev` would otherwise take the same port on IPv6 beside a server on 127.0.0.1, and "localhost" would reach the
+    /// newer one from both windows. Nil when the port is free or its own.
     static func portBesideOtherServer(for target: WebAppTarget, root: URL) async -> (port: Int, other: String)? {
         guard target.reuseRunningServer, let expected = target.ports.first,
               let other = await otherServer(on: expected, root: root), let free = await freePort(after: expected) else { return nil }

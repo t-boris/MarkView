@@ -3913,8 +3913,9 @@ private func previewConfigurationChecks() async {
 
 /// BUG-156: a server another project runs on the port this project expects is not reused, and the project's own server never
 /// shares that port number: like `next dev`, the project's server listens on IPv6 and IPv4 and would take the port on IPv6 beside
-/// the other project's 127.0.0.1, where "localhost" would reach it from both windows. It is started with a free port in PORT; a
-/// server that ignores PORT is stopped and the other project named.
+/// the other project's 127.0.0.1, where "localhost" would reach it from both windows. It is started with a free port in PORT and
+/// in place of the port its command or its package script declares (`PORT=3000 node …`, `next dev --port 3000`); a server whose
+/// port is fixed where MarkView cannot change it is stopped and the other project named.
 @MainActor
 private func foreignServerChecks() async {
     watchdog.reached("A server of another project on the same port")
@@ -3948,7 +3949,10 @@ private func foreignServerChecks() async {
     // whose port is fixed in its own configuration.
     let server = """
     import http.server, os, socket, sys
-    port = int(sys.argv[1]) if len(sys.argv) > 2 else int(os.environ.get('PORT', sys.argv[1]))
+    args = sys.argv[1:]
+    if '--port' in args: port = int(args[args.index('--port') + 1])
+    elif len(args) > 1: port = int(args[0])
+    else: port = int(os.environ.get('PORT', args[0]))
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
             self.send_response(200)
@@ -3976,7 +3980,7 @@ private func foreignServerChecks() async {
           settled && session.state != .failed && session.ownsServer && ownPort != port && heading == "This project",
           "\(session.state) \(session.stateDetail) port=\(ownPort) heading=\(heading ?? "nil")")
     check("BUG-156 the free port is given to the server in PORT and the log says why",
-          session.sessionLog.entries.contains { $0.text.contains("Port \(port) is used by Python in") && $0.text.contains("PORT=\(ownPort)") },
+          session.sessionLog.entries.contains { $0.text.contains("Port \(port) is used by Python in") && $0.text.contains("started on port \(ownPort) (PORT=\(ownPort))") },
           session.sessionLog.entries.suffix(12).map(\.text).joined(separator: " | "))
     let otherPage = await localhost(port)
     check("BUG-156 localhost on the other project's port still reaches the other project", otherPage.contains("Other project"), otherPage)
@@ -3992,6 +3996,41 @@ private func foreignServerChecks() async {
     let afterStop = await localhost(port)
     check("BUG-156 after it stopped localhost reaches the other project again", afterStop.contains("Other project"), afterStop)
     await fixed.close()
+
+    // The port declared in the command itself (apartment-tracker's preview.json): PORT=3000 there overrides the one MarkView gives.
+    try? #"{"command": "PORT=\#(port) python3 server.py \#(port)", "port": \#(port)}"#.write(to: config, atomically: true, encoding: .utf8)
+    let declared = StudioSession(root: project)
+    declared.start()
+    let declaredSettled = await waitUntil(90) { [.ready, .degraded, .failed].contains(declared.state) }
+    let declaredHeading = (try? await declared.call("return document.querySelector('h1')?.textContent;")) as? String
+    let declaredPort = declared.appURL?.port ?? 0
+    check("BUG-156 a port the command declares is replaced by the free one, and this project's page is shown",
+          declaredSettled && declared.state != .failed && declaredPort != port && declaredHeading == "This project"
+          && declared.sessionLog.entries.contains { $0.text.contains("`PORT=\(declaredPort) python3 server.py \(port)`") },
+          "\(declared.state) \(declared.stateDetail) port=\(declaredPort) | " + declared.sessionLog.entries.suffix(6).map(\.text).joined(separator: " | "))
+    await declared.close()
+
+    // The port declared in the package script (vivaa's `next dev --port 3000`), with a script npm runs before it.
+    let app = base.appendingPathComponent("app")
+    let bin = app.appendingPathComponent("node_modules/.bin")
+    try? fm.createDirectory(at: bin, withIntermediateDirectories: true)
+    try? #"{"name": "app", "scripts": {"predev": "touch predev-ran", "dev": "next dev --port \#(port)"}, "devDependencies": {"next": "0.0.0"}}"#
+        .write(to: app.appendingPathComponent("package.json"), atomically: true, encoding: .utf8)
+    try? "{}".write(to: app.appendingPathComponent("package-lock.json"), atomically: true, encoding: .utf8)
+    try? server.write(to: app.appendingPathComponent("server.py"), atomically: true, encoding: .utf8)
+    try? "#!/bin/sh\nexec python3 \"$(dirname \"$0\")/../../server.py\" \"$@\"\n".write(to: bin.appendingPathComponent("next"), atomically: true, encoding: .utf8)
+    try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: bin.appendingPathComponent("next").path)
+    let scripted = StudioSession(root: app)
+    scripted.start()
+    let scriptedSettled = await waitUntil(90) { [.ready, .degraded, .failed].contains(scripted.state) }
+    let scriptedHeading = (try? await scripted.call("return document.querySelector('h1')?.textContent;")) as? String
+    let scriptedPort = scripted.appURL?.port ?? 0
+    check("BUG-156 a port the package script declares is replaced by the free one, the script run the way npm runs it",
+          scriptedSettled && scripted.state != .failed && scriptedPort != port && scriptedHeading == "This project"
+          && scripted.sessionLog.entries.contains { $0.text.contains("/bin/sh -c 'npm run predev && next dev --port \(scriptedPort)'") },
+          "\(scripted.state) \(scripted.stateDetail) port=\(scriptedPort) | " + scripted.sessionLog.entries.suffix(6).map(\.text).joined(separator: " | "))
+    check("BUG-156 the script npm runs before it ran first", fm.fileExists(atPath: app.appendingPathComponent("predev-ran").path))
+    await scripted.close()
 
     // Whose server it is: the listening process's working folder, compared with the project folder as the app names it.
     let unresolved = fm.temporaryDirectory.appendingPathComponent(base.lastPathComponent).appendingPathComponent("other")

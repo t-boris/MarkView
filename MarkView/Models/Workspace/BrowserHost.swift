@@ -264,10 +264,12 @@ final class BrowserHost: BrowserSessionHost {
                 session.showPreview(url)
                 return
             }
-            // Another project's server on the expected port: this one is started on a free port, given in PORT.
+            // Another project's server on the expected port: this one is started on a free port, given in PORT and in place of
+            // the port the project declares.
             let beside = await WebAppPreview.portBesideOtherServer(for: target, root: root)
-            let command = beside.map { "PORT=\($0.port) " + target.command } ?? target.command
-            let ports = beside.map { target.expecting($0.port).ports } ?? target.ports
+            let moved = beside.map { target.expecting($0.port) }
+            let command = moved.map { "PORT=\($0.ports[0]) " + $0.command } ?? target.command
+            let ports = moved?.ports ?? target.ports
             let key = target.folder.standardizedFileURL.path
             let terminal: TerminalSession
             if target.reuseRunningServer, let existing = self.terminals.previewTerminal(forApp: key) {
