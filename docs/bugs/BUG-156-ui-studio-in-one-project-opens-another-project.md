@@ -8,6 +8,7 @@ reporter: Boris Tsekinovsky
 created: 2026-12-21
 provenance: Created by an AI agent through MarkView
 schema: 1
+updated: 2026-12-21
 ---
 
 # UI Studio in one project opens another project's dev server on the same port
@@ -15,6 +16,8 @@ schema: 1
 ## Summary
 
 Boris, 2026-12-21 (7.65.2): UI Studio in the nodna window shows apartment-tracker. apartment-tracker's UI Studio started `node server/dev.js` on port 3000; nodna's target is `npm run dev` (Next) with port 3000 and reuseRunningServer = true, so StudioSession.launch took the first port that accepts a connection (WebAppPreview.firstListening) and attached to the other project's server without checking whose it is. The session then prepared a simulation rule for apartment-tracker's GET /api/state and saved it into nodna/.markview/studio/environment.json.
+
+Follow-up, Boris 2026-12-21 on 7.66.0 (vivaa-platform window, "похоже ничего не сделано"): the first fix (PR #551) no longer opens the other project, but the project's own server did not get the free port either. UI Studio failed with "The development server listens on port 3000, which node in ~/github.com/apartment-tracker also listens on…". The free port reached the server only in PORT, and a port the project declares in its command overrides it: vivaa's apps/client-web-app script is `next dev --port 3000`, and apartment-tracker's own preview.json command starts with `PORT=3000`. Agreed fix (Boris): MarkView rewrites the port the project declares (`--port 3000`, `-p 3000`, `--port=3000`, `PORT=3000`) in the command it runs: in a preview.json command directly, and for a package script its text run the way the package manager runs it. Project files are not changed.
 
 ## Steps to reproduce
 
