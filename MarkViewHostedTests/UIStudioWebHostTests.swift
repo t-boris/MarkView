@@ -1479,6 +1479,7 @@ private func ipcChecks(_ harness: UIStudioWebHarness) async {
         StudioRule(id: "save-broker", method: "PUT", path: base + "saveBroker", operation: .create, entity: "brokers"),
         StudioRule(id: "delete-broker", method: "DELETE", path: base + "deleteBroker/:id", operation: .delete, entity: "brokers"),
         respond("explode", "POST", base + "explode", 500, json(#"{"error":"internal","message":"The gateway is down"}"#)),
+        respond("apply", "POST", base + "apply/dark", 200, json(#"{"applied":"dark"}"#)),
         respond("test-connection", "POST", base + "testConnection/:id", 200, json(#"{"ok":true}"#)),
         respond("get-invoked", "GET", StudioIPC.origin + "/electron/ipcRenderer/invoke/settings:get-document", 200, json(#"{"via":"invoke"}"#)),
     ]
@@ -1588,6 +1589,27 @@ private func ipcChecks(_ harness: UIStudioWebHarness) async {
         """)
     check("REQ-016 a callback argument returns its unsubscribe function at once", subscribed == "function", subscribed)
     check("REQ-016 a callback gets what its channel pushes for a write, and nothing after it unsubscribes", pushed == "Tasty", pushed)
+
+    watchdog.reached("BUG-157 optional calls compiled to call and apply")
+    let compiled = await text("""
+        const settings = window.strikedesk.settings, get = settings.getDocument, test = settings.testConnection;
+        const answers = await Promise.all([get.call(settings), get.call.apply(get, [settings]), test.call.apply(test, [settings, 'b1']),
+          test.apply(settings, ['b1']), test.bind(settings)('b1'), test.apply(void 0, ['b1'])]);
+        return answers.map(a => a.theme || a.ok).join(',');
+        """)
+    check("BUG-157 call, apply and bind given the method's owner call the method itself", compiled == "dark,dark,true,true,true,true", compiled)
+    let named = await text("return (await window.strikedesk.settings.apply('dark')).applied;")
+    check("BUG-157 a bridge method that is itself named apply is still a request", named == "dark", named)
+    let optional = await text("""
+        const settings = window.strikedesk.settings, listen = settings.onBrokerSaved, names = [];
+        const off = listen.call(settings, broker => names.push(broker.name));
+        await new Promise(r => setTimeout(r, 300));
+        await settings.saveBroker({ id: 'b5', name: 'Optional' });
+        await new Promise(r => setTimeout(r, 500));
+        off();
+        return names.join(',');
+        """)
+    check("BUG-157 an optional subscription listens at the method's own address", optional == "Optional", optional)
     let withEvent = await text("""
         return await new Promise(resolve => {
           window.electron.ipcRenderer.on('order:status-update', (event, data) => resolve(typeof event + ' ' + ('sender' in event) + ' ' + data.status));
@@ -1607,7 +1629,7 @@ private func ipcChecks(_ harness: UIStudioWebHarness) async {
     let ipcOpens = Set(harness.channelMessages.filter { $0.action == .open && $0.transport == .ipc }.map(\.id))
     let opened = ipcOpens.count
     let closed = harness.channelMessages.filter { $0.action == .close && ipcOpens.contains($0.id) }.count
-    check("REQ-016 callbacks open and close channels with the ipc transport; once closes itself", opened == 3 && closed == 2,
+    check("REQ-016 callbacks open and close channels with the ipc transport; once closes itself", opened == 4 && closed == 3,
           "\(opened) opened, \(closed) closed")
     let waiting = await text("""
         const off = window.strikedesk.settings.onDocumentApplied(() => {});

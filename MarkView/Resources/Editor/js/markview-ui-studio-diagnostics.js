@@ -163,6 +163,9 @@
   // and the call returns its unsubscribe function at once; `on`, `once` and `addListener` with a channel all listen at
   // `…/on/<channel>`. `off` and `remove…Listener(s)` unsubscribe. Reading a property
   // gives the bridge below it, never a value (`then` is undefined, so awaiting it does not hang).
+  // `call`, `apply` and `bind` of a method are the function's own when they are given the method's owner: compilers turn
+  // `api.orders.list?.(...args)` into `list.call.apply(list, [api.orders].concat(args))`. Otherwise they are the bridge's
+  // methods of that name (`api.theme.apply('dark')`).
   if (config.electron) {
     var IPC_ORIGIN = 'http://electron.ipc';
     var IPC_ARGS_HEADER = 'x-markview-ipc-args';
@@ -350,6 +353,13 @@
       return ipcRequest(path, args);
     };
 
+    var IPC_FUNCTION_CALLS = { call: 1, apply: 1, bind: 1 };
+    var ipcOwnCall = function (path, args) {
+      if (path.length < 2 || IPC_FUNCTION_CALLS[path[path.length - 1]] !== 1 || !args.length) return false;
+      var owner = path.length === 2 ? window : ipcBridge(path.slice(0, -2));
+      return args[0] === owner || (args[0] == null && args.length > 1);
+    };
+
     var ipcBridges = Object.create(null);
     var ipcBridge = function (path) {
       var id = path.join('\u0000');
@@ -362,7 +372,10 @@
           if (key === 'toString' || key === 'valueOf') return function () { return ''; };
           return ipcBridge(path.concat(String(key)));
         },
-        apply: function (_, self, args) { return ipcCall(path, Array.prototype.slice.call(args)); }
+        apply: function (_, self, args) {
+          if (ipcOwnCall(path, args)) return Reflect.apply(Function.prototype[path[path.length - 1]], ipcBridge(path.slice(0, -1)), args);
+          return ipcCall(path, Array.prototype.slice.call(args));
+        }
       });
       ipcBridges[id] = bridge;
       return bridge;
