@@ -467,10 +467,11 @@ final class StudioSession: NSObject, ObservableObject, Identifiable, WKNavigatio
     }
 
     private func startServer(_ requested: WebAppTarget) async -> URL? {
-        // Another project's server holds the expected port: this one starts on a free port, given in PORT (BUG-156).
+        // Another project's server holds the expected port: this one starts on a free port, in PORT and in place of the declared one (BUG-156).
         let beside = await WebAppPreview.portBesideOtherServer(for: requested, root: root)
         let target = beside.map { requested.expecting($0.port) } ?? requested
-        if let beside { sessionLog.add(.notice, "Port \(requested.ports[0]) is used by \(beside.other): the project's server is started with PORT=\(beside.port)") }
+        if let beside { sessionLog.add(.notice, "Port \(requested.ports[0]) is used by \(beside.other): the project's server is started on port \(beside.port)"
+                                        + (target.command == requested.command ? " (PORT=\(beside.port))" : ": `\(target.command)`")) }
         let occupied = target.reuseRunningServer ? nil : await WebAppPreview.firstListening(target.ports)
         guard !closed, !Task.isCancelled else { return nil }
         if let occupied {
@@ -478,7 +479,7 @@ final class StudioSession: NSObject, ObservableObject, Identifiable, WKNavigatio
             return nil
         }
         let root = self.root, retry = failedInstallFolder == target.folder
-        let install = await Task.detached { WebAppPreview.missingDependencies(for: target, root: root, retry: retry) }.value
+        let install = await Task.detached { WebAppPreview.missingDependencies(for: requested, root: root, retry: retry) }.value
         guard !closed, !Task.isCancelled else { return nil }
         if let install {
             failedInstallFolder = target.folder
@@ -511,7 +512,7 @@ final class StudioSession: NSObject, ObservableObject, Identifiable, WKNavigatio
                 return nil
             }
             failedInstallFolder = nil
-            set(.starting, "Starting `\(target.command)` in \(target.label)")
+            set(.starting, "Starting `\(requested.command)` in \(target.label)" + (beside.map { " on port \($0.port)" } ?? ""))
         }
         var overrides = await prepareServerConnections(target)
         if let beside { overrides["PORT"] = String(beside.port) }
