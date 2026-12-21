@@ -30,8 +30,11 @@ Feature, talk to the supervisor of a paused run (changes the UI):
 
 Process:
 
-- [ ] P1 Feature recorded in MarkView with requirements and an HTML preview of the pause card on a neutral run (the
-      repository is public), compared with a render of the real run screen.
+- [x] P1 Feature recorded in MarkView (talk-to-the-supervisor-of-a-paused-cockpit, REQ-001..006 approved by Boris's "Да,
+      делай") with an HTML preview: the real run screen rendered by the probe from a neutral paused run (built from the
+      structure of a real record, every private string replaced and checked), cut around the new part, colours sampled from
+      the render (its colour profile stripped so the browser shows them as sampled). Six states. Retry keeps its place and
+      carries the decisions ("Retry prerequisite with 3 decisions") instead of a second retry button.
 - [ ] P2 Boris approves the preview before the code.
 - [ ] P3 One branch and pull request (minor bump). Tests: the supervisor's reply with and without a proposal, a proposal
       that touches a passed step is refused, the secret filter, the decisions reaching the retried step; the real app through

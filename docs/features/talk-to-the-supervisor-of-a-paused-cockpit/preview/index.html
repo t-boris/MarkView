@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Preview: Talk to the supervisor of a paused Cockpit run</title>
+<style>
+  html, body { margin: 0; background: #141414; color: #cfcfcf; font: 13px -apple-system, BlinkMacSystemFont, sans-serif; }
+  .chrome { padding: 14px 18px 10px; max-width: 1200px; }
+  .chrome h1 { font-size: 15px; margin: 0 0 4px; color: #fff; font-weight: 600; }
+  .chrome p { margin: 0 0 10px; color: #9a9a9a; line-height: 1.45; }
+  .states { display: flex; flex-wrap: wrap; gap: 6px; }
+  .states button { background: #2a2a2c; color: #ddd; border: 1px solid #3a3a3d; border-radius: 6px; padding: 4px 10px; font: 12px -apple-system, sans-serif; cursor: pointer; }
+  .states button.on { background: #3b4a66; border-color: #5a74a3; color: #fff; }
+  .note { margin-top: 8px; color: #8a8a8a; font-size: 12px; }
+
+  /* The real window, rendered by MarkView from a neutral fixture project (a launch run paused at step 12, a prerequisite whose
+     decisions belong to the owner). The window is cut below the card's "Needed to continue" box and above the card's bottom
+     edge; the part between is new and drawn with the colours sampled from that render. */
+  .window { width: 1200px; margin: 0 18px 24px; box-shadow: 0 0 0 1px #000, 0 8px 30px rgba(0,0,0,.5); }
+  .slice { width: 1200px; background: url(assets/paused-run.png) no-repeat; background-size: 1200px 900px; }
+  .slice.top { height: 536px; background-position: 0 0; }
+  .slice.bottom { height: 335px; background-position: 0 -565px; }
+  .middle { display: flex; }
+  .side { width: 220px; background: #212122; border-right: 1px solid #3c3c3c; }
+  .main { flex: 1; background: #1c1c1c; padding: 0 36px 0 19px; }
+  .card { background: #212122; border-left: 2px solid #956f59; border-right: 2px solid #956f59; padding: 10px 11px 0 37px;
+          font-size: 12px; color: #cecece; }
+
+  /* New: the conversation with the run's supervisor (REQ-001). */
+  .talk { border: 1px solid #343436; border-radius: 6px; background: #262628; padding: 8px; margin-bottom: 10px; }
+  .talk-head { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+  .talk-head b { font-size: 11px; font-weight: 600; color: #6089cf; }
+  .talk-head span { font-size: 10px; color: #757575; }
+  .talk-head .spacer { flex: 1; }
+  .hint { font-size: 11px; color: #757575; line-height: 1.45; padding: 2px 0 8px; }
+  .thread { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
+  .msg { max-width: 82%; line-height: 1.45; }
+  .msg .who { font-size: 10px; color: #757575; margin-bottom: 2px; }
+  .msg.you { align-self: flex-end; }
+  .msg.you .text { background: #303033; border-radius: 6px; padding: 6px 8px; }
+  .msg.sup { align-self: flex-start; border-left: 2px solid #6089cf; padding-left: 8px; }
+  .msg ul { margin: 4px 0 0; padding-left: 16px; }
+  .msg li { margin: 1px 0; }
+  .writing { font-size: 11px; color: #757575; }
+
+  /* New: what the person decided and what is still open (REQ-004). */
+  .decisions { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; border-top: 1px solid #343436; padding: 8px 0 2px; margin-bottom: 8px; }
+  .decisions h4 { margin: 0 0 3px; font-size: 10px; font-weight: 600; color: #757575; text-transform: uppercase; letter-spacing: .04em; }
+  .decisions div div { font-size: 11px; line-height: 1.5; }
+  .decided::before { content: "✓ "; color: #61c1a6; }
+  .open::before { content: "• "; color: #be8b6e; }
+  .none { color: #757575; font-size: 11px; }
+
+  /* New: a proposed change to the steps not yet passed (REQ-003). */
+  .proposal { border: 1px solid rgba(96,137,207,.55); background: rgba(96,137,207,.07); border-radius: 6px; padding: 8px; margin-top: 6px; }
+  .proposal .ph { font-size: 11px; font-weight: 600; color: #6089cf; }
+  .proposal .ps { font-size: 10px; color: #757575; margin: 1px 0 6px; }
+  .prow { display: grid; grid-template-columns: 78px 1fr 70px; gap: 6px; padding: 3px 0; border-top: 1px solid rgba(255,255,255,.05); font-size: 11px; }
+  .prow .n { color: #757575; font: 10px ui-monospace, "SF Mono", Menlo, monospace; padding-top: 1px; }
+  .prow .tag { font-size: 10px; text-align: right; }
+  .tag.changed { color: #6089cf; } .tag.added { color: #61c1a6; } .tag.same { color: #757575; }
+  .plus { color: #61c1a6; } .minus { color: #df4c42; text-decoration: line-through; }
+  .proposal .pact { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
+  .accepted { font-size: 11px; color: #61c1a6; margin-top: 8px; }
+
+  /* The field: the old one-shot "Send & retry" field gives way to it. */
+  .field { position: relative; }
+  .field textarea { box-sizing: border-box; width: 100%; height: 54px; resize: none; background: #1c1c1c; color: #cecece; border: 1px solid #3c3c3c;
+                    border-radius: 4px; padding: 6px 28px 6px 6px; font: 12px -apple-system, sans-serif; }
+  .field textarea::placeholder { color: #757575; }
+  .field .mic { position: absolute; right: 8px; bottom: 9px; width: 9px; height: 13px; border: 1.5px solid #757575; border-radius: 5px; box-sizing: border-box; }
+  .send { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
+  .send .dim { font-size: 10px; color: #757575; }
+  .send .spacer { flex: 1; }
+  .blocked { margin-top: 6px; font-size: 11px; color: #be8b6e; line-height: 1.45; }
+
+  .btn { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 5px; background: #464647; color: #cecece;
+         font-size: 11px; white-space: nowrap; cursor: default; }
+  .btn.pro { background: #3d6fc0; color: #fff; }
+  .btn.off { opacity: .45; }
+  .actions { display: flex; gap: 8px; height: 20px; }
+</style>
+</head>
+<body>
+<div class="chrome">
+  <h1>Talk to the supervisor of a paused Cockpit run</h1>
+  <p>A run paused for the person gets a conversation with its supervisor on the pause card. The supervisor answers from the run (plan,
+     reports, what the step needs) and the project, records the person's decisions, and may propose a change to the steps not yet
+     passed, which the person accepts or rejects. The run here: a 14-step launch paused at step 12, a prerequisite whose decisions
+     belong to the owner. Above and below the new part is the real window.</p>
+  <div class="states" id="states"></div>
+  <div class="note" id="note"></div>
+</div>
+<div class="window">
+  <div class="slice top"></div>
+  <div class="middle">
+    <div class="side"></div>
+    <div class="main"><div class="card">
+      <div class="talk">
+        <div class="talk-head">
+          <svg width="14" height="12" viewBox="0 0 14 12" aria-hidden="true"><path d="M1.5 1.5h7a1 1 0 0 1 1 1v3.5a1 1 0 0 1-1 1H5L3 8.6V7H1.5a1 1 0 0 1-1-1V2.5a1 1 0 0 1 1-1z" fill="none" stroke="#6089cf" stroke-width="1.1"/><path d="M10.5 4h2a1 1 0 0 1 1 1v3.4a1 1 0 0 1-1 1h-1v1.4L9.8 9.4H7.2" fill="none" stroke="#6089cf" stroke-width="1.1"/></svg>
+          <b>Talk to the supervisor</b>
+          <span>Claude Code · fable</span>
+          <div class="spacer"></div>
+          <span>Reads the run and the project · changes nothing until you accept</span>
+        </div>
+        <div id="thread-area"></div>
+        <div id="decisions-area"></div>
+        <div class="field">
+          <textarea id="field" placeholder="Write to the supervisor: a decision, a question, or a change to the remaining plan…" aria-label="Message to the supervisor"></textarea>
+          <div class="mic"></div>
+        </div>
+        <div class="send">
+          <span class="btn pro" id="send">Send</span>
+          <span class="dim">⌘↩ sends</span>
+          <div class="spacer"></div>
+          <span class="dim">Say how a secret is provided, never its value.</span>
+        </div>
+        <div id="blocked-area"></div>
+      </div>
+      <div class="actions" id="actions"></div>
+    </div></div>
+  </div>
+  <div class="slice bottom"></div>
+</div>
+<script>
+  var you1 = "Team billing account, Frankfurt, and the $25 plan with the EU mail sender are fine. What changes between one database and two?";
+  var sup1 = "Recorded three decisions. On the database:<ul>" +
+    "<li><b>One database</b> for sign-in and notes: one backup schedule, about $25/month in total; a restore brings both back together.</li>" +
+    "<li><b>Two databases</b>: sign-in kept apart from notes, two backup schedules, about $10/month more; useful when sign-in data must be restored on its own.</li>" +
+    "</ul>For this app one database with daily backups is enough. Still open: the database, and how the operator gets SESSION_SECRET.";
+  var you2 = "One database. The operator takes SESSION_SECRET from the team's password manager. Add a budget alert too.";
+  var sup2 = "Recorded. I propose this change to the remaining plan:";
+  var decidedA = ["Billing: Team account, services up to $2/month", "Region: Frankfurt", "Plan: $25/month with an EU mail sender"];
+  var openA = ["One database or two", "How the operator gets SESSION_SECRET"];
+  var decidedB = decidedA.concat(["One database for sign-in and notes, daily backups", "SESSION_SECRET: the operator takes it from the team's password manager"]);
+
+  function msg(who, cls, html) { return '<div class="msg ' + cls + '"><div class="who">' + who + '</div><div class="text">' + html + '</div></div>'; }
+  function proposal(accepted) {
+    return '<div class="proposal">' +
+      '<div class="ph">Proposed change to the remaining plan</div>' +
+      '<div class="ps">Steps 1–11 passed and stay as they are. Each remaining step is listed.</div>' +
+      '<div class="prow"><span class="n">12</span><span>Prepare the hosting project<br>' +
+        '<span class="minus">Ask the owner for billing, region and plan</span><br>' +
+        '<span class="plus">+ Team billing account, services up to $2/month; Frankfurt; $25/month plan with an EU mail sender; one database with daily backups</span></span>' +
+        '<span class="tag changed">changed</span></div>' +
+      '<div class="prow"><span class="n">13 new</span><span>Set a budget alert at $40/month on the team account</span><span class="tag added">added</span></div>' +
+      '<div class="prow"><span class="n">14 · was 13</span><span>Publish and create the first admin<br>' +
+        '<span class="plus">+ The operator sets SESSION_SECRET from the team\u2019s password manager before the first admin is created</span></span>' +
+        '<span class="tag changed">changed</span></div>' +
+      '<div class="prow"><span class="n">15 · was 14</span><span>Verify the live site</span><span class="tag same">unchanged</span></div>' +
+      (accepted
+        ? '<div class="accepted">✓ Accepted 22:18 · continuing from step 12 with the revised plan…</div>'
+        : '<div class="pact"><span class="btn pro">Accept and continue from step 12</span><span class="btn">Reject</span></div>') +
+      '</div>';
+  }
+  function decisions(decided, open) {
+    var d = decided.map(function (t) { return '<div class="decided">' + t + '</div>'; }).join("");
+    var o = open.length ? open.map(function (t) { return '<div class="open">' + t + '</div>'; }).join("") : '<div class="none">Nothing open</div>';
+    return '<div class="decisions"><div><h4>Decided</h4>' + d + '</div><div><h4>Open</h4>' + o + '</div></div>';
+  }
+  function actions(retryLabel, off) {
+    var c = off ? " off" : "";
+    return '<span class="btn pro' + c + '">' + retryLabel + '</span><span class="btn' + c + '">Open remaining plan</span>';
+  }
+
+  var screens = [
+    { label: "Paused · start", note: "Nothing said yet. The field is open on every pause that waits for the person, including this " +
+        "\u201cneeds approval\u201d pause of a run without a feature, which today offers no field at all.",
+      thread: '<div class="hint">Ask about this step, give your decisions, or ask to change the remaining plan. The supervisor answers ' +
+        'from the run\u2019s plan, its reports and the project.</div>',
+      decided: null, field: "", send: false, actions: actions("Retry prerequisite", false) },
+    { label: "Supervisor answering", note: "The message is sent; the field waits for the answer.",
+      thread: '<div class="thread">' + msg("You", "you", you1) + '<div class="writing">Supervisor is answering…</div></div>',
+      decided: null, field: "", send: false, sendOff: true, actions: actions("Retry prerequisite", true) },
+    { label: "Conversation", note: "The supervisor answers and records what the person decided. Retry now carries the decisions to step 12.",
+      thread: '<div class="thread">' + msg("You", "you", you1) + msg("Supervisor", "sup", sup1) + '</div>',
+      decided: [decidedA, openA], field: "", send: false, actions: actions("Retry prerequisite with 3 decisions", false) },
+    { label: "Plan change proposed", note: "The supervisor proposes a change to the steps not yet passed: one changed, one added, " +
+        "one changed after the renumbering, one unchanged. Accept applies it through the run\u2019s revision checks.",
+      thread: '<div class="thread">' + msg("You", "you", you1) + msg("Supervisor", "sup", sup1) + msg("You", "you", you2) +
+        msg("Supervisor", "sup", sup2 + proposal(false)) + '</div>',
+      decided: [decidedB, []], field: "", send: false, actions: actions("Retry prerequisite with 5 decisions", false) },
+    { label: "Accepted", note: "Accepted: the run continues from step 12 with the revised plan and the five decisions; the card then gives " +
+        "way to the running step.",
+      thread: '<div class="thread">' + msg("You", "you", you2) + msg("Supervisor", "sup", sup2 + proposal(true)) + '</div>',
+      decided: [decidedB, []], field: "", send: false, sendOff: true, actions: actions("Retry prerequisite with 5 decisions", true) },
+    { label: "Secret not sent", note: "A message that looks like a key, a token or a password is not sent and nothing of it is saved.",
+      thread: '<div class="thread">' + msg("You", "you", you1) + msg("Supervisor", "sup", sup1) + '</div>',
+      decided: [decidedA, openA], field: "SESSION_SECRET is sk_live_51Hc2v…", sendOff: true,
+      blocked: "Not sent: this looks like a secret key (sk_live_…). Tell the supervisor how the operator gets it, for example " +
+        "\u201cfrom the team\u2019s password manager\u201d, never the value.",
+      actions: actions("Retry prerequisite with 3 decisions", false) }
+  ];
+
+  function show(index) {
+    var s = screens[index];
+    document.getElementById("thread-area").innerHTML = s.thread;
+    document.getElementById("decisions-area").innerHTML = s.decided ? decisions(s.decided[0], s.decided[1]) : "";
+    document.getElementById("field").value = s.field;
+    document.getElementById("send").className = "btn pro" + ((s.sendOff || !s.field) ? " off" : "");
+    document.getElementById("blocked-area").innerHTML = s.blocked ? '<div class="blocked">' + s.blocked + '</div>' : "";
+    document.getElementById("actions").innerHTML = s.actions;
+    document.getElementById("note").textContent = s.note;
+    var buttons = document.getElementById("states").children;
+    for (var i = 0; i < buttons.length; i++) { buttons[i].className = i === index ? "on" : ""; }
+  }
+
+  var bar = document.getElementById("states");
+  screens.forEach(function (s, i) {
+    var b = document.createElement("button");
+    b.textContent = s.label;
+    b.onclick = function () { show(i); };
+    bar.appendChild(b);
+  });
+  // index.html#3 opens the fourth state, for a link or a screenshot.
+  var first = parseInt(location.hash.slice(1), 10);
+  show(first >= 0 && first < screens.length ? first : 0);
+</script>
+</body>
+</html>
