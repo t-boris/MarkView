@@ -2,7 +2,7 @@
 type: bug
 id: BUG-154
 title: X-Ray Find flows finds nothing
-status: in-review
+status: done
 severity: high
 reporter: Boris Tsekinovsky
 created: 2026-12-21
