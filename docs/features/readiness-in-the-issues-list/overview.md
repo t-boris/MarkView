@@ -2,7 +2,7 @@
 type: feature
 id: readiness-in-the-issues-list
 title: Readiness in the Issues list
-status: in-review
+status: done
 owner: Boris Tsekinovsky
 created: 2026-12-20
 provenance: Created by an AI agent through MarkView from Boris, 2026-12-20, while sorting the nodna features by priority
