@@ -441,7 +441,8 @@ final class StudioSession: NSObject, ObservableObject, Identifiable, WKNavigatio
         }
         set(.starting, "Looking for a running development server")
         // Listening is enough: a GET of a server-rendered page waits for its data calls (BUG-076).
-        var url = target.reuseRunningServer ? await WebAppPreview.firstListening(target.ports) : nil
+        // Only a server of this project is reused: another project's on the same port is not this one (BUG-156).
+        var url = target.reuseRunningServer ? await WebAppPreview.firstListening(WebAppPreview.projectPorts(target.ports, root: root)) : nil
         if url == nil {
             set(.starting, "Starting `\(target.command)` in \(target.label)")
             url = await startServer(target)
@@ -465,7 +466,11 @@ final class StudioSession: NSObject, ObservableObject, Identifiable, WKNavigatio
         scheduleScreenWork()
     }
 
-    private func startServer(_ target: WebAppTarget) async -> URL? {
+    private func startServer(_ requested: WebAppTarget) async -> URL? {
+        // Another project's server holds the expected port: this one starts on a free port, given in PORT (BUG-156).
+        let beside = await WebAppPreview.portBesideOtherServer(for: requested, root: root)
+        let target = beside.map { requested.expecting($0.port) } ?? requested
+        if let beside { sessionLog.add(.notice, "Port \(requested.ports[0]) is used by \(beside.other): the project's server is started with PORT=\(beside.port)") }
         let occupied = target.reuseRunningServer ? nil : await WebAppPreview.firstListening(target.ports)
         guard !closed, !Task.isCancelled else { return nil }
         if let occupied {
@@ -508,7 +513,8 @@ final class StudioSession: NSObject, ObservableObject, Identifiable, WKNavigatio
             failedInstallFolder = nil
             set(.starting, "Starting `\(target.command)` in \(target.label)")
         }
-        let overrides = await prepareServerConnections(target)
+        var overrides = await prepareServerConnections(target)
+        if let beside { overrides["PORT"] = String(beside.port) }
         let launch = await StudioLaunchEnvironment.make(overrides: overrides, nodePreload: Self.nodePreloadURL?.path)
         removedEnvironment = launch.removed
         serverLines = StudioLogLines()
@@ -545,10 +551,17 @@ final class StudioSession: NSObject, ObservableObject, Identifiable, WKNavigatio
             // The server is up once it listens (BUG-076). Rendering the page to find out would make its data calls before
             // their rules are prepared, again on every probe; the first load waits for the first compile instead.
             if let printed = WebAppPreview.firstLocalURL(in: server.output), await WebAppPreview.isListening(printed.port ?? 80) {
+                // A server that took a port another project also listens on (another address family) is never shown.
+                if let other = await WebAppPreview.otherServer(on: printed.port ?? 80, root: root) {
+                    await stopOwnedServer()
+                    set(.failed, "The development server listens on port \(printed.port ?? 80), which \(other) also listens on, so "
+                        + "the page could reach either. Make the project's server use another port, or stop the other server, then try again.")
+                    return nil
+                }
                 firstLoadAfterStart = true
                 return URL(string: "\(printed.scheme ?? "http")://\(printed.host ?? "localhost"):\(printed.port ?? 80)/")
             }
-            if round % 4 == 3, let listening = await WebAppPreview.firstListening(target.ports) {
+            if round % 4 == 3, let listening = await WebAppPreview.firstListening(WebAppPreview.projectPorts(target.ports, root: root)) {
                 firstLoadAfterStart = true
                 return listening
             }
