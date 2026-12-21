@@ -1,8 +1,10 @@
 import Foundation
 
-/// The person's conversation with the supervisor of a run that waits for them, and where it leads: a retry that carries the decisions,
-/// or an accepted change of the remaining plan (talk-to-the-supervisor-of-a-paused-cockpit). The conversation is kept in the run record
-/// wherever that lives: through the execution when this window runs the run, in its saved file when nothing runs it (after a restart).
+/// The person's conversation with the supervisor of a run, paused or running, and where it leads: a retry that carries the decisions,
+/// or an accepted change of the remaining plan (talk-to-the-supervisor-of-a-paused-cockpit). While the run runs, a change covers the steps
+/// after the running one and applies at the next step boundary, and the decisions reach the next steps as the person's notes
+/// (cockpit-runs-to-the-end-the-supervisor-decides, REQ-004). The conversation is kept in the run record wherever that lives: through the
+/// execution when this window runs the run, in its saved file when nothing runs it (after a restart).
 extension CockpitSession {
     /// Sends the person's message to the run's supervisor and saves its answer. Returns why the message was not sent (it looks like a
     /// secret); nothing of such a message is kept.
@@ -30,46 +32,71 @@ extension CockpitSession {
         }, for: "supervisor-reject:" + run.id.uuidString)
     }
 
-    /// The person accepts the proposal of the supervisor's answer `messageID`. After the checks of a revision (`revisionApproval`), the
-    /// run goes on from the proposal's first step with the revised plan and the decisions: this window's own run is revised in its
-    /// workflow; a run nothing runs any more continues in a new one that keeps its passed steps and their evidence.
-    func acceptProposal(_ messageID: UUID, run: CockpitRun) {
-        guard let proposal = run.conversation?.proposal(of: messageID), proposal.outcome == .open, proposal.refusal == nil,
-              !startingExecution, !revisingExecution, !answeringRuns.contains(run.id) else { return }
-        guard let plan = CockpitConversation.revisedPlan(proposal, run: run) else {
-            error = "The plan changed since this proposal. Ask the supervisor again."
-            return
+    /// The person accepts the proposal of the supervisor's answer `messageID`, or MarkView does for the supervisor's decision in their
+    /// place. After the checks of a revision (`revisionApproval`), the run goes on from the proposal's first step with the revised plan
+    /// and the decisions: this window's own run is revised in its workflow (a running one at the next step boundary); a run nothing runs
+    /// any more continues in a new one that keeps its passed steps and their evidence. The proposal counts as accepted once the revision
+    /// is applied or the run continues. Returns why it was not accepted, nil when it is under way.
+    @discardableResult
+    func acceptProposal(_ messageID: UUID, run: CockpitRun) -> String? {
+        // The run as it is now: a running run may have moved on since the proposal was made.
+        let execution = runs(run)
+        let latest = execution?.record ?? run
+        guard let proposal = latest.conversation?.proposal(of: messageID), proposal.outcome == .open, proposal.refusal == nil else {
+            return "The proposal can no longer be accepted."
         }
-        let live = runs(run) != nil
-        guard live || execution?.isActive != true else { error = Self.anotherRunGoes; return }
-        let productionConfirmed = run.approval?.productionConfirmed ?? false
+        guard !startingExecution, !revisingExecution, !answeringRuns.contains(run.id) else { return "Another change is under way." }
+        guard latest.pendingRevision == nil else { error = "A change already waits for the running step to end."; return error }
+        guard proposal.from >= CockpitConversation.firstChangeable(latest),
+              let plan = CockpitConversation.revisedPlan(proposal, run: latest) else {
+            error = "The run moved on since this proposal. Ask the supervisor again."
+            return error
+        }
+        let live = execution != nil
+        guard live || self.execution?.isActive != true else { error = Self.anotherRunGoes; return error }
+        let productionConfirmed = latest.approval?.productionConfirmed ?? false
         let approval: CockpitApproval
-        switch revisionApproval(plan, at: proposal.from, record: run, productionConfirmed: productionConfirmed) {
-        case .failure(let refusal): error = refusal.message; return
+        switch revisionApproval(plan, at: proposal.from, record: latest, productionConfirmed: productionConfirmed) {
+        case .failure(let refusal): error = refusal.message; return error
         case .success(let approved): approval = approved
         }
         error = nil
-        let responses = (run.conversation ?? CockpitConversation()).decisionNotes(at: Date())
+        let responses = (latest.conversation ?? CockpitConversation()).decisionNotes(at: Date())
         let now = Date()
+        let accepted: () -> Void = { [weak self] in
+            self?.tasks.store(Task { [weak self] in
+                _ = await self?.change(latest) { $0.decide(messageID, accepted: true, at: now) }
+            }, for: "supervisor-accepted:" + run.id.uuidString)
+        }
+        // The decisions reach the steps first, so that the first step of the revised plan has them.
         tasks.store(Task { [weak self] in
-            guard let self, let saved = await self.change(run, responses: responses, { conversation in
-                conversation.decide(messageID, accepted: true, at: now)
+            guard let self, let saved = await self.change(latest, responses: responses, { conversation in
                 if !responses.isEmpty { conversation.delivered = conversation.decided }
             }) else { return }
-            if live { self.revise(at: proposal.from, reviewed: plan, productionConfirmed: productionConfirmed) }
-            else { self.launch(plan: plan, approval: approval, index: proposal.from, recovering: saved, productionConfirmed: productionConfirmed) }
+            if live {
+                if let refusal = self.revise(at: proposal.from, reviewed: plan, productionConfirmed: productionConfirmed, applied: accepted) {
+                    self.error = refusal
+                }
+            } else {
+                self.launch(plan: plan, approval: approval, index: proposal.from, recovering: saved, productionConfirmed: productionConfirmed,
+                            started: { _ in accepted() })
+            }
         }, for: "supervisor-accept:" + run.id.uuidString)
+        return nil
     }
 
     /// Retries the step the run stopped at, with the conversation's decisions given to the attempt as the person's direct responses.
-    /// This window's own run retries in its workflow; a run nothing runs any more continues in a new one from that step.
+    /// This window's own run retries in its workflow; a run nothing runs any more continues in a new one from that step (a managed
+    /// run from the first step its evidence does not support, which is that step).
     func retryWithDecisions(_ run: CockpitRun) {
         let live = runs(run) != nil
         guard !startingExecution, live || execution?.isActive != true else { if !live { error = Self.anotherRunGoes }; return }
         error = nil
         tasks.store(Task { [weak self] in
             guard let self, let saved = await self.deliverDecisions(run) else { return }
-            if live { self.control("retry") } else { self.retryInterruptedStep(saved) }
+            if live { self.control("retry") }
+            else if saved.plan.feature != nil { self.continueManaged(saved) }
+            else { self.retryInterruptedStep(saved) }
         }, for: "supervisor-retry:" + run.id.uuidString)
     }
 
@@ -84,30 +111,26 @@ extension CockpitSession {
 
     // MARK: Asking
 
-    private static let anotherRunGoes = "Another run is going in this window. Continue this one when it ends."
+    static let anotherRunGoes = "Another run is going in this window. Continue this one when it ends."
 
     private func ask(_ run: CockpitRun, about messageID: UUID, change: @escaping @Sendable (inout CockpitConversation) -> Void) {
         answeringRuns.insert(run.id)
         error = nil
-        let root = root
         tasks.store(Task { [weak self] in
             defer { self?.answeringRuns.remove(run.id) }
             guard let self, let current = await self.change(run, change) else { return }
             let prompt = CockpitConversation.prompt(run: current, conversation: current.conversation ?? CockpitConversation())
-            let controls = current.plan.controls
             do {
-                let answer = try await AIOperation<CLICompletion.Request, CockpitConversation.Answer>(name: "cockpit-supervisor-conversation", parse: { result in
-                    guard let answer = CockpitConversation.parse(result.structured) else { throw CockpitSupervisor.Failure.unusable }
-                    return answer
-                }).execute(CLICompletion.Request(project: root, prompt: prompt, systemPrompt: CockpitConversation.systemPrompt,
-                                                 jsonSchema: CockpitConversation.schema, readableFolder: root,
-                                                 timeout: CockpitConversation.timeoutSeconds,
-                                                 toolOverride: CLITool.allCases.first { $0.displayName == controls.supervisorAgent },
-                                                 model: controls.supervisorModel, effort: "medium",
-                                                 label: "cockpit-supervisor-conversation")).output
+                let answer = try await self.supervisorAnswer(prompt: prompt, systemPrompt: CockpitConversation.systemPrompt,
+                                                             controls: current.plan.controls, operation: "cockpit-supervisor-conversation")
                 let proposal = answer.draft.flatMap { CockpitConversation.proposal($0, for: current) }.map { self.checked($0, run: current) }
                 let reply = CockpitConversation.Message(at: Date(), author: .supervisor, text: answer.text, proposal: proposal)
-                _ = await self.change(current) { $0.answer(messageID, with: reply, decided: answer.decided, open: answer.open) }
+                let waiting = CockpitConversation.waiting(answer.waiting, run: current, earlier: current.conversation?.waiting ?? [])
+                guard let saved = await self.change(current, {
+                    $0.answer(messageID, with: reply, decided: answer.decided, open: answer.open, waiting: waiting)
+                }) else { return }
+                // While the run runs, its next steps get the decisions at once (REQ-004).
+                if saved.status == .running { _ = await self.deliverDecisions(saved) }
             } catch {
                 let reason = error.localizedDescription
                 _ = await self.change(current) { $0.leaveUnanswered(messageID, reason: reason) }
@@ -115,8 +138,21 @@ extension CockpitSession {
         }, for: "supervisor-talk:" + run.id.uuidString)
     }
 
+    /// The supervisor's structured answer to `prompt`, from the agent and model the run's controls name, read-only in the project.
+    func supervisorAnswer(prompt: String, systemPrompt: String, controls: CockpitControls,
+                          operation: String) async throws -> CockpitConversation.Answer {
+        try await AIOperation<CLICompletion.Request, CockpitConversation.Answer>(name: operation, parse: { result in
+            guard let answer = CockpitConversation.parse(result.structured) else { throw CockpitSupervisor.Failure.unusable }
+            return answer
+        }).execute(CLICompletion.Request(project: root, prompt: prompt, systemPrompt: systemPrompt,
+                                         jsonSchema: CockpitConversation.schema, readableFolder: root,
+                                         timeout: CockpitConversation.timeoutSeconds,
+                                         toolOverride: CLITool.allCases.first { $0.displayName == controls.supervisorAgent },
+                                         model: controls.supervisorModel, effort: "medium", label: operation)).output
+    }
+
     /// `proposal` with MarkView's refusal when the revised plan does not pass the checks of a revision of the run.
-    private func checked(_ proposal: CockpitConversation.Proposal, run: CockpitRun) -> CockpitConversation.Proposal {
+    func checked(_ proposal: CockpitConversation.Proposal, run: CockpitRun) -> CockpitConversation.Proposal {
         guard proposal.refusal == nil else { return proposal }
         var proposal = proposal
         guard let plan = CockpitConversation.revisedPlan(proposal, run: run) else {
@@ -133,13 +169,13 @@ extension CockpitSession {
     // MARK: The record
 
     /// This window's execution, when it runs `run` now with its workflow alive.
-    private func runs(_ run: CockpitRun) -> CockpitExecution? {
+    func runs(_ run: CockpitRun) -> CockpitExecution? {
         guard let execution, execution.runID == run.id, execution.isActive else { return nil }
         return execution
     }
 
     /// Gives the conversation's decisions to the next attempt, unless it already has them; the record as it is afterwards.
-    private func deliverDecisions(_ run: CockpitRun) async -> CockpitRun? {
+    func deliverDecisions(_ run: CockpitRun) async -> CockpitRun? {
         let responses = (run.conversation ?? CockpitConversation()).decisionNotes(at: Date())
         guard !responses.isEmpty else { return run }
         return await change(run, responses: responses) { $0.delivered = $0.decided }
@@ -147,7 +183,7 @@ extension CockpitSession {
 
     /// Changes `run`'s conversation, and adds `responses` to its notes, where its record lives. The changed record, or nil when it
     /// could not be saved (`error` says why).
-    private func change(_ run: CockpitRun, responses: [CockpitCuratorNote] = [],
+    func change(_ run: CockpitRun, responses: [CockpitCuratorNote] = [],
                         _ change: @escaping @Sendable (inout CockpitConversation) -> Void) async -> CockpitRun? {
         if let execution = runs(run) {
             await execution.changeConversation(change, responses: responses)

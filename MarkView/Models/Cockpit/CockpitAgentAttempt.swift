@@ -82,6 +82,11 @@ struct CockpitStepPulse: Equatable {
 
 @MainActor
 final class CockpitAgentAttempt: TerminalCloseObserver {
+    /// How a step's commits name their work, so that MarkView ties the run's merged work to its features and bugs and their statuses can
+    /// complete (cockpit-runs-to-the-end-the-supervisor-decides, REQ-005): the association rules of `WorkAssociationRules`.
+    static let commitRule = "Every commit that implements a MarkView feature carries a line of its own \"Feature: <slug>\" in its message, the slug "
+        + "being the feature's folder name under docs/features; a commit that fixes a bug names its key (BUG-012). MarkView ties merged work "
+        + "to a feature or a bug only through these lines, so a feature without them can never be done."
     private weak var assistants: (any AssistantProviding)?
     private let root: URL
     private var session: TerminalSession?
@@ -265,6 +270,7 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
                     \(CockpitControls(storedJSON: task.controls).narrowed(by: liveCuts()).supervisor
                         ? "When you need a decision you cannot make from the assignment and the controls, call markview_cockpit_ask with ticket \(ticket.uuidString) and your question: the supervisor answers at once. Nobody else will be asked and nothing waits for a person, so do not print a question into the terminal and wait for it. If the answer says the matter is outside the plan, do not act on it: record it as a blocker."
                         : "There is no supervisor in this run and nobody to ask: decide conservatively inside the controls, say what you decided in your step report, or record a blocker.")
+                    \(CockpitAgentAttempt.commitRule)
                     When building is disabled, do not claim checks against a newly built version were performed. Build and checks are instructions only: MarkView cannot check them.
                     If this assignment names qaScenarioID, MarkView will run that exact reviewed QA scenario after your report; do not run it separately.
                     A prior result with continuedAfterFailure true is a step that failed and that the run went on past: take its blockers and the bugs it filed (progress.bugs) into account, and record a blocker when your assignment needs what it did not achieve.

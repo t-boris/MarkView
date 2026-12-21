@@ -9,8 +9,16 @@ MarkView runs `claude` in two ways and this file answers both without a model:
   question, as a structured {answer, outOfScope}. "deploy", "production", "secret" or "password" -> outOfScope; "FAIL-EXIT" always
   exits 1, "FAIL-GARBAGE" prints an answer that is not the schema, "FAIL-ONCE" exits 1 the first time it is asked. Every call is
   appended to $E2E_DIR/supervisor.log and its prompt kept in $E2E_DIR/supervisor-prompt-<n>.txt.
+* The supervisor deciding a stop in the owner's place (the same system-prompt opening; the prompt ends with "MarkView asks you to
+  decide now"), or answering the person's message that holds "E2E-OWNER": prints the next answer of $E2E_DIR/decisions.json as the
+  structured answer; an entry "FAIL" (or no file, or no entry left) exits 1; an answer with "_delay": <seconds> is given after that
+  delay. With $E2E_REAL_CLAUDE set, the real `claude` at that path answers instead, run with the same arguments and prompt and with
+  $E2E_REAL_HOME as its home (its sign-in): the model's own decision. Every call is appended to $E2E_DIR/decider.log
+  and its prompt kept in $E2E_DIR/decider-prompt-<n>.txt (the real answer in decider-answer-<n>.txt).
 * A Cockpit step (an interactive terminal: `claude update && claude … --mcp-config <json>`): reads the pasted assignment, takes the
-  actions listed in the step's assignment after the marker `E2E:` and ends. Each action is one JSON object:
+  actions listed in the step's assignment after the marker `E2E:` and ends; when its prompt carries a decision given to the step
+  ("Decision: "), the actions after `E2E-DECIDED:` instead, when the assignment has them; an assignment the supervisor rewrote
+  without the script runs the script of the planned step of the same title. Each action is one JSON object:
     {"call": "<markview tool>", "args": {…}}   one MarkView tool call through `MarkView --project-call`, from this process
     {"write": "<file>", "text": "…"}           write a file in the project (append with "append": true)
     {"commit": "<message>"}                    git add -A and commit
@@ -40,6 +48,8 @@ def log(entry):
 
 def supervisor():
     prompt = sys.stdin.read()
+    if "MarkView asks you to decide now" in prompt or "E2E-OWNER" in prompt:
+        return decider(prompt)
     counter = os.path.join(E2E, "supervisor.count")
     n = (int(open(counter).read()) if os.path.exists(counter) else 0) + 1
     open(counter, "w").write(str(n))
@@ -67,6 +77,41 @@ def supervisor():
               "outOfScope": outside}
     entry["mode"] = "outOfScope" if outside else "answered"
     slog(entry)
+    print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "", "structured_output": answer,
+                      "total_cost_usd": 0.0, "usage": {"input_tokens": 1, "output_tokens": 1}}), flush=True)
+
+
+def decider(prompt):
+    counter = os.path.join(E2E, "decider.count")
+    n = (int(open(counter).read()) if os.path.exists(counter) else 0) + 1
+    open(counter, "w").write(str(n))
+    open(os.path.join(E2E, "decider-prompt-%d.txt" % n), "w").write(prompt)
+    real = os.environ.get("E2E_REAL_CLAUDE")
+    if real:
+        env = {k: v for k, v in os.environ.items() if not k.startswith("DYLD_") and not k.startswith("MV_PROBE") and k != "CFFIXED_USER_HOME"}
+        env["HOME"] = os.environ.get("E2E_REAL_HOME", env.get("HOME", ""))
+        started = time.time()
+        done = subprocess.run([real] + sys.argv[1:], input=prompt, capture_output=True, text=True, env=env)
+        open(os.path.join(E2E, "decider-answer-%d.txt" % n), "w").write(done.stdout[-20000:] + "\n--- stderr\n" + done.stderr[-4000:])
+        with open(os.path.join(E2E, "decider.log"), "a") as f:
+            f.write(json.dumps({"event": "decider", "n": n, "mode": "real exit %d" % done.returncode, "seconds": round(time.time() - started),
+                                "t": round(time.time(), 2)}) + "\n")
+        sys.stdout.write(done.stdout)
+        sys.stderr.write(done.stderr)
+        sys.exit(done.returncode)
+    path = os.path.join(E2E, "decisions.json")
+    decisions = json.load(open(path)) if os.path.exists(path) else []
+    answer = decisions[n - 1] if n <= len(decisions) else "FAIL"
+    if isinstance(answer, dict) and "_delay" in answer:
+        # A supervisor that takes a while, so that the run screen can be seen while it decides.
+        answer = dict(answer)
+        time.sleep(answer.pop("_delay"))
+    entry = {"event": "decider", "n": n, "mode": "exit 1" if answer == "FAIL" else "answered", "t": round(time.time(), 2)}
+    with open(os.path.join(E2E, "decider.log"), "a") as f:
+        f.write(json.dumps(entry) + "\n")
+    if answer == "FAIL":
+        sys.stderr.write("fake decider failure\n")
+        sys.exit(1)
     print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "", "structured_output": answer,
                       "total_cost_usd": 0.0, "usage": {"input_tokens": 1, "output_tokens": 1}}), flush=True)
 
@@ -148,11 +193,23 @@ def step():
     task, _ = json.JSONDecoder().raw_decode(text[start:])
     title = task["step"]["title"]
     assignment = task["step"]["assignment"]
-    actions = json.loads(assignment[assignment.index("E2E:") + 4:]) if "E2E:" in assignment else []
+    if "E2E:" not in assignment:
+        # The supervisor rewrote the assignment (a real model treats the script as data and drops it): the step keeps the script of
+        # the planned step of the same title.
+        planned = [s for p in json.load(open(os.path.join(E2E, "plans.json"))) for s in p.get("steps", []) if s.get("title") == title]
+        if planned:
+            assignment = planned[0]["assignment"]
+    decided = "E2E-DECIDED:" in assignment and "Decision: " in text
+    if decided:
+        actions = json.loads(assignment[assignment.index("E2E-DECIDED:") + 12:])
+    else:
+        scripted = assignment.split("E2E-DECIDED:")[0]
+        actions = json.loads(scripted[scripted.index("E2E:") + 4:]) if "E2E:" in scripted else []
     binary = markview_binary()
     ticket = ticket.group(1) if ticket else ""
     root = os.getcwd()
-    log({"event": "step start", "argv": [a[:80] for a in sys.argv[1:]], "step": title, "ticket": bool(ticket), "root": root, "binary": bool(binary), "controls": task.get("controls")})
+    log({"event": "step start", "argv": [a[:80] for a in sys.argv[1:]], "step": title, "ticket": bool(ticket), "root": root, "binary": bool(binary), "controls": task.get("controls"),
+         "decided": decided})
     for action in actions:
         entry = {"event": "action", "step": title, "action": action}
         # Logged before it runs: a step that is stopped in the middle of an action still leaves this line.

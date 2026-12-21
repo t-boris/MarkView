@@ -27,9 +27,12 @@ running app, the network or a real agent CLI.
 | S22 | the same with a screen that keeps repainting: restarted after 20 minutes. Takes 23 minutes: run it by name |
 | S23 | an agent that took its step and then makes no call for 20 minutes while its screen repaints is asked in its terminal for a report, goes on and completes the step. Takes 24 minutes: run it by name |
 | S24 | the same agent does not answer: interrupted 20 minutes after the question, retried. Takes 45 minutes: run it by name |
+| S25 | two prerequisites stop for the owner's approval: the supervisor decides the first in the owner's place (the step is retried with its decision) and parks the second, which spends money; the run finishes with one item waiting; while a later step runs the owner talks to the supervisor and the decision reaches the step after it; the run screen while it decides, the conversation while a step runs, and the end |
+| S26 | the supervisor gives no usable answer twice: the run waits for the owner, saying why, with "Ask the supervisor again" |
+| S27 | S25 with the real model deciding (the person's own `claude` sign-in; every other call stays scripted). Costs model calls: run it by name |
 
 Files: `e2e.py` (orchestrator), `scenarios.py` (plans, probe scripts, checks), `fake-claude.py` (`claude` stand-in: planner,
-step agent and supervisor modes), `e2eprobe.m` (probe dylib with AX steps), `make-fixture.sh` (fixture git project).
+step agent, supervisor and decider modes), `e2eprobe.m` (probe dylib with AX steps), `make-fixture.sh` (fixture git project).
 
 Evidence per run is kept under `<work>/<scenario>/` (`e2e/agent.log`, `e2e/supervisor.log`, `e2e/*-prompt-*.txt`, `out/dump-*.txt`,
 the run JSON in the fixture). Pass `--keep` to keep the app's HOME too. The app copy lives in `<work>/MarkViewE2E.app` (delete it

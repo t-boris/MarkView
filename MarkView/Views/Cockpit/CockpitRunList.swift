@@ -5,9 +5,13 @@ enum CockpitRunPhase: Equatable {
     case running, needsYou, paused, interrupted, stopped, finished
     /// Finished, but some steps failed and the run went on past them (BUG-130): not a success.
     case finishedWithFailures
+    /// Stopped on a step, and the supervisor decides it in the owner's place now (`CockpitAutopilot`): the run is not waiting for them.
+    case deciding
 
-    /// `coordinator` is the live runtime's status when this run is the one running now.
-    init(run: CockpitRun, coordinator: String?) {
+    /// `coordinator` is the live runtime's status when this run is the one running now; `deciding`, whether its supervisor decides
+    /// its stop now.
+    init(run: CockpitRun, coordinator: String?, deciding: Bool = false) {
+        if deciding, run.status == .paused || coordinator == "paused" { self = .deciding; return }
         let failed = run.currentMembers.contains { run.steps[$0].status == .failed }
         let interrupted = run.steps.contains { $0.status == .interrupted }
         switch coordinator ?? run.status.rawValue {
@@ -32,6 +36,7 @@ enum CockpitRunPhase: Equatable {
         case .stopped: return "Stopped"
         case .finished: return "Finished"
         case .finishedWithFailures: return "Finished with failures"
+        case .deciding: return "Supervisor deciding"
         }
     }
 
@@ -44,12 +49,13 @@ enum CockpitRunPhase: Equatable {
         case .stopped: return "stop.circle.fill"
         case .finished: return "checkmark.circle.fill"
         case .finishedWithFailures: return "exclamationmark.triangle.fill"
+        case .deciding: return "scalemass.fill"
         }
     }
 
     func tint(_ palette: AppPalette) -> Color {
         switch self {
-        case .running: return palette.accent
+        case .running, .deciding: return palette.accent
         case .needsYou: return palette.red
         case .paused, .interrupted, .finishedWithFailures: return palette.orange
         case .stopped: return palette.textDim
@@ -60,6 +66,8 @@ enum CockpitRunPhase: Equatable {
     /// A run that waits for the person comes before one that is only history.
     var needsAttention: Bool { self == .needsYou || self == .paused || self == .interrupted }
     var isFinished: Bool { self == .finished || self == .finishedWithFailures }
+    /// The run goes on: a step runs, or the supervisor decides how it goes on.
+    var isGoing: Bool { self == .running || self == .deciding }
 }
 
 /// The left column of the Cockpit: a new plan, and the runs of this project.
@@ -117,7 +125,8 @@ struct CockpitRunList: View {
 
     private func draftState(_ draft: CockpitDraft) -> String {
         if let id = draft.runID, let run = (session.execution?.record.map { [$0] } ?? []).first(where: { $0.id == id }) ?? session.savedRuns.first(where: { $0.id == id }) {
-            return "Run: " + CockpitRunPhase(run: run, coordinator: session.execution?.runID == id ? session.execution?.state?.status : nil).title
+            return "Run: " + CockpitRunPhase(run: run, coordinator: session.execution?.runID == id ? session.execution?.state?.status : nil,
+                                             deciding: (session.decidingRuns[id] != nil)).title
         }
         switch draft.preparation {
         case .preparing: return "Preparing the plan…"
@@ -136,7 +145,7 @@ struct CockpitRunList: View {
 
     private func row(_ run: CockpitRun) -> some View {
         let isLive = run.id == live?.id
-        let phase = CockpitRunPhase(run: run, coordinator: isLive ? session.execution?.state?.status : nil)
+        let phase = CockpitRunPhase(run: run, coordinator: isLive ? session.execution?.state?.status : nil, deciding: (session.decidingRuns[run.id] != nil))
         return Button { session.screen = isLive ? .live : .saved(run.id) } label: {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
@@ -159,7 +168,7 @@ struct CockpitRunList: View {
             members.count > 1 ? "Steps \(members.lowerBound + 1)–\(members.upperBound) of \(total), together" : "Step \(index + 1) of \(total)"
         } ?? (phase.isFinished ? "\(total) of \(total) steps" : "\(total) steps")
         guard let began = run.began else { return position }
-        let end = phase == .running ? Date() : (run.lastKnownActivity ?? began)
+        let end = phase.isGoing ? Date() : (run.lastKnownActivity ?? began)
         return position + " · " + CockpitFormat.duration(end.timeIntervalSince(began))
     }
 

@@ -28,7 +28,7 @@ struct CockpitManagedAttention: View {
                     Button("Approve after all") { session.decide(stepID: declined.id, approved: true) }
                     Button("Stop") { session.control("stop") }
                 }
-            } else if phase == .needsYou || phase == .interrupted || phase == .paused || (!live && !phase.isFinished && phase != .running) {
+            } else if phase == .needsYou || phase == .interrupted || phase == .paused || (!live && !phase.isFinished && !phase.isGoing) {
                 CockpitPauseHandoffCard(session: session, run: run, live: live, phase: phase, canAct: canAct,
                                         liveNeededInput: live ? session.execution?.state?.neededInput : nil)
             }
@@ -103,6 +103,11 @@ struct CockpitPauseHandoffCard: View {
                     }
                     Text(handoff.causeSummary)
                         .uiFont(size: 12).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    if let undecided = run.conversation?.undecided, undecided.pause == CockpitAutopilot.pauseKey(run) {
+                        Label(undecided.byOwner == true ? undecided.reason : "The supervisor could not decide: \(undecided.reason)", systemImage: "scalemass")
+                            .uiFont(size: 11, weight: .semibold).foregroundColor(palette.red)
+                            .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    }
                     Label("Completed work preserved: \(handoff.preservedPassedSteps) passed \(handoff.preservedPassedSteps == 1 ? "step" : "steps")",
                           systemImage: "checkmark.circle")
                         .uiFont(size: 11)
@@ -207,6 +212,13 @@ struct CockpitPauseHandoffCard: View {
                 Button("Decline") { session.declinePendingWrite(run) }
                     .buttonStyle(.bordered).controlSize(.small)
                     .disabled(session.revisingExecution || session.startingExecution)
+            }
+            if run.liveControls.supervisor, CockpitConversation.isOffered(for: run), canAct || !live {
+                let again = run.conversation?.undecided.map { $0.pause == CockpitAutopilot.pauseKey(run) && $0.byOwner != true } ?? false
+                Button(again ? "Ask the supervisor again" : "Let the supervisor decide") { session.decideForOwner(run, byOwner: true) }
+                    .buttonStyle(.borderedProminent).controlSize(.small)
+                    .disabled(!canContinue(aliveDelegates: aliveDelegates) || answering)
+                    .help("The supervisor decides this stop in your place, inside the controls you approved, and the run goes on.")
             }
             if isOrdinaryInterrupted {
                 if let interruptedIndex {

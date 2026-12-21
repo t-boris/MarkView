@@ -51,7 +51,9 @@ struct CockpitRunScreen: View {
 
     // MARK: Derived
 
-    private func phase(_ run: CockpitRun) -> CockpitRunPhase { CockpitRunPhase(run: run, coordinator: isLive ? execution?.state?.status : nil) }
+    private func phase(_ run: CockpitRun) -> CockpitRunPhase {
+        CockpitRunPhase(run: run, coordinator: isLive ? execution?.state?.status : nil, deciding: (session.decidingRuns[run.id] != nil))
+    }
     private func step(_ run: CockpitRun, _ stepID: String) -> (index: Int, step: CockpitStep)? {
         run.plan.steps.enumerated().first { $0.element.id.uuidString == stepID }.map { ($0.offset, $0.element) }
     }
@@ -77,8 +79,8 @@ struct CockpitRunScreen: View {
 
     private func clockLine(_ run: CockpitRun, phase: CockpitRunPhase, now: Date) -> String {
         guard let began = run.began else { return "\(position(run)) of \(run.steps.count)" }
-        let end = phase == .running ? now : (run.lastKnownActivity ?? began)
-        let state = phase == .running ? "running for" : "ran for"
+        let end = phase.isGoing ? now : (run.lastKnownActivity ?? began)
+        let state = phase.isGoing ? "running for" : "ran for"
         return "\(position(run)) of \(run.steps.count) · started \(CockpitFormat.moment(began, now: now)) · \(state) \(CockpitFormat.duration(end.timeIntervalSince(began)))"
     }
 
@@ -94,6 +96,8 @@ struct CockpitRunScreen: View {
         let cycles = isLive ? (execution?.usedFixCycles ?? run.fixCyclesUsed ?? 0) : (run.fixCyclesUsed ?? 0)
         var parts = ["Agents worked \(CockpitFormat.duration(seconds))" + (run.plan.controls.timeLimitMinutes.map { " of \(CockpitFormat.duration(Double($0) * 60))" } ?? "")]
         parts.append("Fix cycles \(cycles)" + (run.plan.controls.fixCycleLimit.map { " of \($0)" } ?? ""))
+        let decided = CockpitAutopilot.decisions(in: run.conversation)
+        if decided > 0 { parts.append("Supervisor decided \(decided) \(decided == 1 ? "time" : "times")") }
         return parts.joined(separator: " · ")
     }
 
@@ -104,7 +108,9 @@ struct CockpitRunScreen: View {
         VStack(spacing: 8) {
             if let error = session.error ?? execution?.error { banner(icon: "xmark.octagon.fill", tint: palette.red, title: error) {} }
             if isLive, let notice = execution?.limitNotice { banner(icon: "hourglass", tint: palette.orange, title: notice) {} }
-            if run.plan.feature != nil {
+            if phase == .deciding {
+                CockpitSupervisorDecidingCard(session: session, run: run)
+            } else if run.plan.feature != nil {
                 CockpitManagedAttention(session: session, run: run, live: activeNow, phase: phase)
             } else {
                 if let blocker = session.startBlocker, !activeNow { banner(icon: "hand.raised.fill", tint: palette.orange, title: blocker) {} }
@@ -126,6 +132,10 @@ struct CockpitRunScreen: View {
                 }
             }
             if phase.isFinished { outcomeBanner(run) }
+            CockpitSupervisorDecidedCard(session: session, run: run, live: activeNow, phase: phase)
+            if let waiting = run.conversation?.waiting, !waiting.isEmpty {
+                CockpitWaitingForOwnerCard(session: session, run: run, waiting: waiting, phase: phase)
+            }
             if let pending = session.pendingPlan, isLive, execution?.isActive == true {
                 let fingerprint = try? CockpitTemporalPlan(pending).fingerprint
                 banner(icon: "arrow.triangle.2.circlepath", tint: palette.orange,

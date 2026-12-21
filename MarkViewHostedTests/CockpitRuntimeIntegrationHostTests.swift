@@ -1251,6 +1251,75 @@ final class CockpitRuntimeIntegrationHostTests: XCTestCase {
         }
     }
 
+    /// A change accepted while a step ran, and starting after it, is withdrawn when that step stops for the owner: the failed step is
+    /// never skipped by it, the record drops it and marks the accepted proposal withdrawn (cockpit-runs-to-the-end-the-supervisor-decides).
+    @MainActor func testALaterRevisionIsWithdrawnWhenTheRunningStepStopsForTheOwner() async throws {
+        #if arch(arm64)
+        let architecture = "arm64"
+        #else
+        let architecture = "amd64"
+        #endif
+        let path = ProcessInfo.processInfo.environment["MARKVIEW_TEST_RUNTIME"]
+            ?? Bundle.main.resourceURL?.appendingPathComponent("Cockpit/" + architecture).path
+        let runtime = try XCTUnwrap(path, "The packaged runtime path is unavailable")
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("cockpit-later-revision-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        defer { if AgentProcesses.count == 0 { try? FileManager.default.removeItem(at: root) } }
+        let service = CockpitService(root: root, bundled: URL(fileURLWithPath: runtime))
+        defer { service.stop() }
+        let build = CockpitStep(title: "Build", agent: "Codex", assignment: "Build", completionCondition: "Built")
+        let decide = CockpitStep(title: "Prepare hosting", agent: "Codex", assignment: "Prepare the hosting project", completionCondition: "Prepared",
+                                 isPrerequisite: true)
+        let publish = CockpitStep(title: "Publish", agent: "Codex", assignment: "Publish", completionCondition: "Published")
+        let plan = CockpitPlan(goal: "Launch", controls: CockpitControls(), scenarios: [], steps: [build, decide, publish],
+                               successCriteria: ["Live"], unavailableOutcomes: [], alternatives: [], productionQA: nil)
+        let latch = Latch(), events = Events()
+        let execution = CockpitExecution(root: root, service: service) { task in
+            await events.add(task)
+            guard task.step.id == decide.id.uuidString else {
+                return CockpitHostReply(result: CockpitHostResult(passed: true, detail: "Done", build: ""), error: "")
+            }
+            await latch.wait()
+            return CockpitHostReply(result: CockpitHostResult(passed: false, detail: "The owner must approve the plan", build: "",
+                                                              neededInput: "Approve the paid plan"), error: "")
+        }
+        defer { execution.shutdown(appClosing: false) }
+        try await execution.start(plan: plan, approval: try XCTUnwrap(CockpitApproval(plan: plan, productionConfirmed: false)), step: 0)
+        for _ in 0..<150 where execution.record?.steps[1].status != .running { try await Task.sleep(nanoseconds: 100_000_000) }
+        guard execution.record?.steps[1].status == .running, let running = execution.record else {
+            throw CockpitFixtureFailure("the second step did not start: \(execution.record?.steps.map(\.status) ?? [])")
+        }
+
+        // While step 2 runs: a privacy step before Publish, accepted in the conversation, waits for the step boundary.
+        let draft = CockpitConversation.Draft(summary: "Add the privacy page", steps: [
+            .init(from: 0, title: "Privacy page", assignment: "Write the privacy page", completionCondition: "Written", isPrerequisite: false),
+            .init(from: 3, title: "", assignment: "", completionCondition: "", isPrerequisite: false)])
+        let proposal = try XCTUnwrap(CockpitConversation.proposal(draft, for: running))
+        let revised = try XCTUnwrap(CockpitConversation.revisedPlan(proposal, run: running))
+        let message = CockpitConversation.Message(at: Date(), author: .supervisor, text: "Added the privacy page.", proposal: proposal)
+        await execution.changeConversation { $0.add(message); $0.decide(message.id, accepted: true, at: Date()) }
+        try await execution.replan(revised, approval: try XCTUnwrap(CockpitApproval(plan: revised, productionConfirmed: false, startingStep: proposal.from)),
+                                   step: proposal.from)
+        for _ in 0..<50 where execution.state?.pendingFingerprint.isEmpty != false { try await Task.sleep(nanoseconds: 100_000_000) }
+        guard execution.record?.pendingRevision != nil, execution.state?.pendingFingerprint.isEmpty == false else {
+            throw CockpitFixtureFailure("the change did not wait for the step boundary")
+        }
+
+        await latch.release()
+        for _ in 0..<150 where !(execution.state?.status == "paused" && execution.record?.pendingRevision == nil) {
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        let saved = try CockpitRunStore.load(try XCTUnwrap(execution.runID), root: root)
+        let ran = await events.tasks.map(\.step.title)
+        guard execution.state?.status == "paused", saved.status == .paused, saved.plan == plan, saved.pendingRevision == nil,
+              saved.steps.map(\.status) == [.passed, .failed, .waiting], ran == ["Build", "Prepare hosting"],
+              saved.conversation?.messages.last?.proposal?.withdrawn == true else {
+            throw CockpitFixtureFailure("the later revision was not withdrawn: status=\(saved.status), steps=\(saved.steps.map(\.status)), ran=\(ran), "
+                                        + "pending=\(saved.pendingRevision != nil), withdrawn=\(String(describing: saved.conversation?.messages.last?.proposal?.withdrawn))")
+        }
+        XCTAssertTrue(CockpitAutopilot.decides(saved), "the stop goes to the supervisor")
+    }
+
     /// Stop interrupts the step that was running, and the stopped run goes on from that step with the steps that passed kept (BUG-143).
     /// The step's agent hangs until the stop cancels it, as the pickup-sim agent stayed silent for 72 minutes.
     @MainActor func testAStoppedRunContinuesFromTheStepItStoppedOn() async throws {
