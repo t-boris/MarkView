@@ -2,7 +2,7 @@
 type: feature
 id: talk-to-the-supervisor-of-a-paused-cockpit
 title: Talk to the supervisor of a paused Cockpit run
-status: in-review
+status: done
 owner: Boris Tsekinovsky
 created: 2026-12-21
 provenance: Created by an AI agent through MarkView from Boris, 2026-12-20, nodna Cockpit run paused at step 12
