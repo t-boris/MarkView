@@ -225,7 +225,7 @@ final class BrowserHost: BrowserSessionHost {
             guard let self, !Task.isCancelled else { return }
             switch targets.count {
             case 0:
-                if let url = await WebAppPreview.firstAnswering(WebAppPreview.commonPorts) {
+                if let url = await WebAppPreview.firstAnswering(WebAppPreview.projectPorts(WebAppPreview.commonPorts, root: root)) {
                     session.showPreview(url)
                 } else {
                     session.preview = .noApp(problem: await Self.webAppConfigurationProblem(in: root))
@@ -258,17 +258,23 @@ final class BrowserHost: BrowserSessionHost {
                 session.preview = .portInUse(target, occupied.port ?? 0)
                 return
             }
-            if target.reuseRunningServer, let url = await WebAppPreview.firstAnswering(target.ports) {
+            // Only a server of this project is shown: another project's on the same port is not this one (BUG-156).
+            let root = self.project.root ?? target.folder
+            if target.reuseRunningServer, let url = await WebAppPreview.firstAnswering(WebAppPreview.projectPorts(target.ports, root: root)) {
                 session.showPreview(url)
                 return
             }
+            // Another project's server on the expected port: this one is started on a free port, given in PORT.
+            let beside = await WebAppPreview.portBesideOtherServer(for: target, root: root)
+            let command = beside.map { "PORT=\($0.port) " + target.command } ?? target.command
+            let ports = beside.map { target.expecting($0.port).ports } ?? target.ports
             let key = target.folder.standardizedFileURL.path
             let terminal: TerminalSession
             if target.reuseRunningServer, let existing = self.terminals.previewTerminal(forApp: key) {
                 terminal = existing
             } else {
                 guard let window = self.window else { return }
-                terminal = window.openTerminal(in: target.folder, startupCommand: target.command, title: "Dev server", activate: false)
+                terminal = window.openTerminal(in: target.folder, startupCommand: command, title: "Dev server", activate: false)
                 if target.reuseRunningServer { self.terminals.rememberPreviewTerminal(terminal, forApp: key) }
                 // A terminal tab starts its shell when its page is shown; this one starts now and
                 // keeps the output until the tab is opened.
@@ -284,10 +290,15 @@ final class BrowserHost: BrowserSessionHost {
             while Date() < deadline {
                 guard !session.isClosed, !Task.isCancelled, case .starting = session.preview else { return }
                 if let url = watch.url, await WebAppPreview.firstAnswering([url.port ?? 80], timeout: 1) != nil {
-                    session.showPreview(url)
+                    // A server that took a port another project also listens on is never shown: either could answer.
+                    if await WebAppPreview.otherServer(on: url.port ?? 80, root: root) != nil {
+                        session.preview = .portInUse(target, url.port ?? 80)
+                    } else {
+                        session.showPreview(url)
+                    }
                     return
                 }
-                if round % 3 == 0, let url = await WebAppPreview.firstAnswering(target.ports) {
+                if round % 3 == 0, let url = await WebAppPreview.firstAnswering(WebAppPreview.projectPorts(ports, root: root)) {
                     session.showPreview(url)
                     return
                 }

@@ -22,6 +22,13 @@ struct WebAppTarget: Equatable {
     var reuseRunningServer = true
     /// The target owns a separate test database and its same-origin API may use it.
     var usesIsolatedBackend = false
+
+    /// The target with `port` expected first: its server is started with that port in PORT (BUG-156).
+    func expecting(_ port: Int) -> WebAppTarget {
+        var target = self
+        target.ports = [port] + ports.filter { $0 != port }
+        return target
+    }
 }
 
 /// Finds the project's web apps and their development servers (Preview Web App).
@@ -604,6 +611,124 @@ enum WebAppPreview {
             return answering
         }
         return ports.first(where: answers.contains).flatMap { URL(string: "http://localhost:\($0)/") }
+    }
+
+    // MARK: - Whose server
+
+    /// A process that listens on a TCP port of this Mac: its name and its working folder.
+    struct Listener: Equatable {
+        let name: String
+        let folder: String
+
+        /// "node in ~/github.com/apartment-tracker", the way a message names another project's server.
+        var description: String {
+            let home = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.path
+            let shown = folder.hasPrefix(home + "/") ? "~" + folder.dropFirst(home.count) : folder
+            return "\(name) in \(shown)"
+        }
+    }
+
+    /// The ones of `ports`, in their order, where a process started from `root` or a folder inside it listens and no other
+    /// project's process does (BUG-156). A server of another project on the same port is not this project's: reusing it
+    /// would show and simulate that project. A server whose process cannot be read (another user's, a container's) is not
+    /// this project's either.
+    static func projectPorts(_ ports: [Int], root: URL) async -> [Int] {
+        var listening: [Int] = []
+        for port in ports where await isListening(port) { listening.append(port) }
+        guard !listening.isEmpty else { return [] }
+        let folder = folderPath(root)
+        return await Task.detached {
+            let found = listeners(ports: Set(listening))
+            return listening.filter { port in
+                let here = found[port, default: []]
+                return here.contains { inside($0.folder, folder) } && !here.contains { !inside($0.folder, folder) }
+            }
+        }.value
+    }
+
+    /// When another project's server holds the port `target` expects, a free port for this project's own server and who holds
+    /// the expected one (BUG-156). The server gets it in PORT, which Next, Remix, Create React App and Express servers read, so
+    /// two projects never answer on the same localhost port: `next dev` would otherwise take the same port on IPv6 beside a
+    /// server on 127.0.0.1, and "localhost" would reach the newer one from both windows. Nil when the port is free or its own.
+    static func portBesideOtherServer(for target: WebAppTarget, root: URL) async -> (port: Int, other: String)? {
+        guard target.reuseRunningServer, let expected = target.ports.first,
+              let other = await otherServer(on: expected, root: root), let free = await freePort(after: expected) else { return nil }
+        return (free, other)
+    }
+
+    /// Who else listens on `port`: a process that was not started from `root` or a folder inside it, or nil when only the
+    /// project's own server or nothing listens there (BUG-156). "another process" stands for one that cannot be read.
+    static func otherServer(on port: Int, root: URL) async -> String? {
+        guard await isListening(port) else { return nil }
+        let folder = folderPath(root)
+        return await Task.detached {
+            let here = listeners(ports: [port])[port, default: []]
+            if let other = here.first(where: { !inside($0.folder, folder) }) { return other.description }
+            return here.isEmpty ? "another process" : nil
+        }.value
+    }
+
+    /// The first port after `port` that nothing listens on, IPv4 or IPv6: where the project's own server is started when
+    /// another project's server holds the port it expects (BUG-156).
+    static func freePort(after port: Int) async -> Int? {
+        guard port < 65_535 else { return nil }
+        for candidate in (port + 1)...min(port + 100, 65_535) where await !isListening(candidate) { return candidate }
+        return nil
+    }
+
+    private static func folderPath(_ url: URL) -> String { url.resolvingSymlinksInPath().standardizedFileURL.path }
+
+    private static func inside(_ path: String, _ folder: String) -> Bool {
+        path == folder || path.hasPrefix(folder.hasSuffix("/") ? folder : folder + "/")
+    }
+
+    /// This user's processes that listen on a TCP port of `ports`, by port. It reads the processes' sockets the way `lsof`
+    /// does, without starting it.
+    private static func listeners(ports: Set<Int>) -> [Int: [Listener]] {
+        let capacity = Int(proc_listallpids(nil, 0)) + 64
+        guard capacity > 64 else { return [:] }
+        var pids = [pid_t](repeating: 0, count: capacity)
+        let count = Int(proc_listallpids(&pids, Int32(capacity * MemoryLayout<pid_t>.stride)))
+        var found: [Int: [Listener]] = [:]
+        for pid in pids.prefix(max(0, min(count, capacity))) where pid > 0 {
+            let open = listeningPorts(of: pid).intersection(ports)
+            guard !open.isEmpty, let listener = listener(pid) else { continue }
+            for port in open { found[port, default: []].append(listener) }
+        }
+        return found
+    }
+
+    /// The TCP ports `pid` listens on; empty for a process this user may not read.
+    private static func listeningPorts(of pid: pid_t) -> Set<Int> {
+        let bytes = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
+        guard bytes > 0 else { return [] }
+        let stride = MemoryLayout<proc_fdinfo>.stride
+        var descriptors = [proc_fdinfo](repeating: proc_fdinfo(), count: Int(bytes) / stride + 8)
+        let filled = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, &descriptors, Int32(descriptors.count * stride))
+        guard filled > 0 else { return [] }
+        var ports = Set<Int>()
+        for descriptor in descriptors.prefix(Int(filled) / stride) where descriptor.proc_fdtype == UInt32(PROX_FDTYPE_SOCKET) {
+            var info = socket_fdinfo()
+            let size = Int32(MemoryLayout<socket_fdinfo>.size)
+            guard proc_pidfdinfo(pid, descriptor.proc_fd, PROC_PIDFDSOCKETINFO, &info, size) == size,
+                  info.psi.soi_kind == SOCKINFO_TCP, info.psi.soi_proto.pri_tcp.tcpsi_state == TSI_S_LISTEN else { continue }
+            let port = UInt16(truncatingIfNeeded: info.psi.soi_proto.pri_tcp.tcpsi_ini.insi_lport)
+            ports.insert(Int(UInt16(bigEndian: port)))
+        }
+        return ports
+    }
+
+    /// The name and current directory of `pid`, the directory resolved as the kernel keeps it.
+    private static func listener(_ pid: pid_t) -> Listener? {
+        var info = proc_vnodepathinfo()
+        let size = Int32(MemoryLayout<proc_vnodepathinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &info, size) == size else { return nil }
+        let path = withUnsafeBytes(of: info.pvi_cdir.vip_path) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        guard !path.isEmpty else { return nil }
+        var name = [CChar](repeating: 0, count: 256)
+        let length = proc_name(pid, &name, UInt32(name.count))
+        let process = length > 0 ? String(decoding: name.prefix(Int(length)).map { UInt8(bitPattern: $0) }, as: UTF8.self) : "pid \(pid)"
+        return Listener(name: process, folder: URL(fileURLWithPath: path).standardizedFileURL.path)
     }
 
     // MARK: - Helpers
