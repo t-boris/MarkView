@@ -617,14 +617,16 @@ final class CockpitExecution: ObservableObject {
         saveInBackground({ $0.addNote(note) }, failure: "A note could not be saved")
     }
 
-    /// Records the person's direct response to a failed step before retrying it, awaiting persistence so the retried step and supervisor
-    /// both see it immediately.
-    func sendStepResponse(_ text: String) async {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard isActive, !trimmed.isEmpty else { return }
-        let note = CockpitCuratorNote(at: Date(), text: trimmed, kind: .stepResponse)
-        liveNotes = CockpitCuratorNote.appending(note, to: liveNotes)
-        await updateRecord({ $0.addNote(note) }, failure: "Your response could not be saved")
+    /// The person's conversation with the supervisor changed (talk-to-the-supervisor-of-a-paused-cockpit). `responses` are the person's
+    /// direct responses to the failed step, the decisions given to its next attempt: the save is awaited, so the retried step and the
+    /// supervisor both hear them at once.
+    func changeConversation(_ change: @escaping (inout CockpitConversation) -> Void, responses: [CockpitCuratorNote] = []) async {
+        guard isActive else { return }
+        for note in responses { liveNotes = CockpitCuratorNote.appending(note, to: liveNotes) }
+        await updateRecord({ run in
+            run.changeConversation(change)
+            for note in responses { run.addNote(note) }
+        }, failure: "The conversation with the supervisor could not be saved")
     }
 
     /// Starts `work` for this run and keeps its task, so that `shutdown()` ends it. Nothing starts once the shutdown was asked for. Each

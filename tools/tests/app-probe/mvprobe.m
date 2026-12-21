@@ -243,6 +243,8 @@ static void ChooseInToolbarMenu(NSWindow *w, NSString *title) {
 }
 
 static void RunNext(void);
+/// Where the last `clicklabel` clicked, in content coordinates (top-left origin): `type` finds its text field there.
+static CGPoint LastClick;
 
 static void Later(NSTimeInterval s) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(s * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ RunNext(); });
@@ -252,7 +254,7 @@ static void Later(NSTimeInterval s) {
 /// exception in the probed app is a crash with a system dialog on the screen of whoever runs the probe.
 static NSDictionary<NSString *, NSNumber *> *StepArguments(void) {
     return @{ @"wait": @1, @"pick": @1, @"picktitle": @1, @"size": @2, @"snap": @1, @"frame": @1, @"motion": @1, @"menuchoose": @1,
-             @"move": @2, @"click": @2, @"hit": @2, @"clicklabel": @1, @"clickcontains": @1, @"cmdkey": @1, @"drag": @4, @"openurl": @1, @"sheet": @1, @"fds": @1 };
+             @"move": @2, @"click": @2, @"hit": @2, @"clicklabel": @1, @"clickcontains": @1, @"cmdkey": @1, @"drag": @4, @"openurl": @1, @"sheet": @1, @"fds": @1, @"type": @1, @"scroll": @3 };
 }
 
 static void RunNext(void) {
@@ -350,12 +352,50 @@ static void RunNext(void) {
             int n = 0; CGPoint c = CGPointZero;
             if (FindAX(w.contentView, w, name, contains, 0, &n, &c)) {
                 L(@"clicklabel %@ at %.0f,%.0f", name, c.x, c.y);
+                LastClick = c;
                 MoveTo(w, c.x, c.y);
                 ClickAt(w, c.x, c.y, YES);
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.08 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ ClickAt(w, c.x, c.y, NO); });
             } else L(@"clicklabel %@: not found", name);
         }
         delay = 0.5;
+    } else if ([cmd isEqualToString:@"scroll"]) {
+        // `scroll x y dy`: scrolls the scroll view under the point (content coordinates, top-left origin) by dy points, down when
+        // positive, so an element below the window's height can be looked at and clicked.
+        if (w) {
+            NSView *cv = w.contentView;
+            NSPoint pt = [cv convertPoint:NSMakePoint(p[1].doubleValue, cv.isFlipped ? p[2].doubleValue : cv.bounds.size.height - p[2].doubleValue) toView:nil];
+            NSView *v = [cv.superview hitTest:[cv.superview convertPoint:pt fromView:nil]];
+            while (v && ![v isKindOfClass:[NSScrollView class]]) v = v.superview;
+            if (v) {
+                NSScrollView *sv = (NSScrollView *)v;
+                NSClipView *clip = sv.contentView;
+                NSRect b = clip.bounds;
+                b.origin.y += clip.isFlipped ? p[3].doubleValue : -p[3].doubleValue;
+                [clip scrollToPoint:[clip constrainBoundsRect:b].origin];
+                [sv reflectScrolledClipView:clip];
+                L(@"scroll: %@ at %.0f", NSStringFromClass([sv class]), clip.bounds.origin.y);
+            } else L(@"scroll: no scroll view at %@,%@", p[1], p[2]);
+        }
+        delay = 0.4;
+    } else if ([cmd isEqualToString:@"type"]) {
+        // `type Some words`: inserts the text into the picked window's text field that has the focus (click it first with `clicklabel`),
+        // as typing would; the probe's app never has the keyboard, so no key event would reach it.
+        NSString *text = [line substringFromIndex:cmd.length + 1];
+        id responder = w.firstResponder;
+        if (w && ![responder isKindOfClass:[NSTextView class]]) {
+            // A click in a window that is not key does not give a text view the focus; the view under the last click takes it.
+            NSView *cv = w.contentView;
+            NSPoint pt = [cv convertPoint:NSMakePoint(LastClick.x, cv.isFlipped ? LastClick.y : cv.bounds.size.height - LastClick.y) toView:nil];
+            NSView *v = [cv.superview hitTest:[cv.superview convertPoint:pt fromView:nil]];
+            while (v && ![v isKindOfClass:[NSTextView class]]) v = v.superview;
+            if (v && [w makeFirstResponder:v]) responder = v;
+        }
+        if ([responder isKindOfClass:[NSTextView class]]) {
+            [(NSTextView *)responder insertText:text replacementRange:((NSTextView *)responder).selectedRange];
+            L(@"type: %lu characters into %@", (unsigned long)text.length, NSStringFromClass([responder class]));
+        } else L(@"type: no text field has the focus (%@)", responder ? NSStringFromClass([responder class]) : @"nil");
+        delay = 0.3;
     } else if ([cmd isEqualToString:@"cmdkey"]) {
         // `cmdkey 8` presses ⌘8 in the picked window (menu and .keyboardShortcut equivalents).
         if (w && p.count > 1) {

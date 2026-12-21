@@ -93,6 +93,9 @@ struct CockpitRun: Codable, Equatable {
     private(set) var stepTelemetry: [String: CockpitStepTelemetry]? = nil
     /// Pending owner approval for a newly discovered write action required to satisfy final verification criteria (DEC-038, REQ-001).
     private(set) var pendingWriteApproval: CockpitPendingWriteApproval? = nil
+    /// The person's conversation with the supervisor while the run waited for them (talk-to-the-supervisor-of-a-paused-cockpit).
+    /// Absent in older runs.
+    private(set) var conversation: CockpitConversation? = nil
 
     /// The steps running now, or that the run stands at: the members of the current group from `currentIndex`, or the current step.
     var currentMembers: Range<Int> {
@@ -544,6 +547,14 @@ struct CockpitRun: Codable, Equatable {
     }
 
     /// The person told the supervisor something, or responded directly to a failed step.
+    /// The person's conversation with the supervisor changed: a message, an answer, a decision on a proposal, the decisions given to an
+    /// attempt. It is not an event of the timeline; the conversation shows on the run's card.
+    mutating func changeConversation(_ change: (inout CockpitConversation) -> Void) {
+        var next = conversation ?? CockpitConversation()
+        change(&next)
+        conversation = next
+    }
+
     mutating func addNote(_ note: CockpitCuratorNote) {
         guard !note.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         guard !(notes ?? []).contains(where: { $0.id == note.id }) else { return }
@@ -621,12 +632,15 @@ struct CockpitRun: Codable, Equatable {
         return true
     }
 
-    /// The user explicitly chose a starting point after reviewing an interrupted step's known evidence.
+    /// The user explicitly chose a starting point after reviewing an interrupted step's known evidence, or, on a run paused on a failed
+    /// step that no window runs any more, retried it or accepted a change of the remaining plan (talk-to-the-supervisor-of-a-paused-cockpit).
     /// In a group, every interrupted member leaves a partial result; when the run continues at the same group of the same plan, the
     /// members that passed before the interruption are kept and do not run again (REQ-006).
     mutating func continueAfterInterruption(plan newPlan: CockpitPlan, approval: CockpitApproval, at index: Int, now: Date = Date()) -> Bool {
         let interrupted = currentMembers.filter { steps[$0].status == .interrupted }
-        guard (status == .paused || status == .stopped), let oldIndex = currentIndex, steps.indices.contains(oldIndex), !interrupted.isEmpty,
+        let failed = status == .paused ? currentMembers.filter { steps[$0].status == .failed } : []
+        guard (status == .paused || status == .stopped), let oldIndex = currentIndex, steps.indices.contains(oldIndex),
+              !interrupted.isEmpty || !failed.isEmpty,
               approval.permits(newPlan), newPlan.steps.indices.contains(index) else { return false }
         let kept = newPlan == plan ? Set(currentMembers.filter { steps[$0].status == .passed }.map { steps[$0].stepID }) : []
         recordInterruptedMembers()
@@ -651,7 +665,7 @@ struct CockpitRun: Codable, Equatable {
         pauseHandoff = nil
         interruptedByAppClose = nil
         pendingWriteApproval = nil
-        log(.recovered, step: index, "Continuing from step \(index + 1) after an interruption.", at: now)
+        log(.recovered, step: index, "Continuing from step \(index + 1) after " + (interrupted.isEmpty ? "the step failed." : "an interruption."), at: now)
         beginMembers(from: index, at: now)
         return true
     }

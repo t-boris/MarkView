@@ -36,6 +36,10 @@ mkdir -p "$WORK"
 H="$WORK/home-$NAME"; OUT="$WORK/out-$NAME"; SOCK="$WORK/sock-$NAME"
 SECONDS_LIMIT="${PROBE_SECONDS:-90}"
 rm -rf "$H" "$OUT"; mkdir -p "$H/Library" "$OUT" "$SOCK"
+# With -ApplePersistenceIgnoreState, AppKit keeps the windows it restores in the user's temporary folder, not in the empty home:
+# a run would reopen the project windows of the run before it (2026-12-21). Each run starts without them and leaves none.
+SAVED_STATE="$(getconf DARWIN_USER_TEMP_DIR)$BUNDLE_ID.savedState"
+rm -rf "$SAVED_STATE"
 # PROBE_AI=1 lets the AI command line sign in from the probe's empty home: it needs the login file, its folder, the keychain folder and ~/.local (where `claude` is installed).
 # The probe then shares the Keychain with the installed app, so use it only on checks that read no saved password of yours.
 if [ -n "$PROBE_AI" ]; then
@@ -52,3 +56,4 @@ cat "$OUT/log.txt"
 # Children of the probe (an agent started by a tile) must not outlive it.
 sleep 1
 ps eww -A -o pid=,command= 2>/dev/null | grep -F "CFFIXED_USER_HOME=$H" | awk '{print $1}' | xargs -I{} kill {} 2>/dev/null || true
+rm -rf "$SAVED_STATE"

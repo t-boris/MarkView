@@ -73,8 +73,6 @@ struct CockpitPauseHandoffCard: View {
     let canAct: Bool
     let liveNeededInput: String?
     @Environment(\.palette) private var palette
-    @State private var failureResponse = ""
-    @FocusState private var failureResponseFocused: Bool
 
     var body: some View {
         let handoff = run.effectivePauseHandoff
@@ -85,7 +83,7 @@ struct CockpitPauseHandoffCard: View {
         let tint = causeTint(handoff.cause)
         let neededText = resolvedNeededAction(handoff)
         let stepHeading = handoff.stepNumber.map { "Step \($0) — \(handoff.stepTitle)" } ?? handoff.stepTitle
-        let showComposer = handoff.recommendedActions.contains(.supplyInputAndRetry) && canAct
+        let showConversation = CockpitConversation.isOffered(for: run) && (!live || canAct)
 
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 10) {
@@ -132,11 +130,11 @@ struct CockpitPauseHandoffCard: View {
                     neededBox(neededText, externalAuth: handoff.externalAuthorizationRequired, isPrereq: isPrereq)
                 }
             }
-            if showComposer {
-                composerView
+            if showConversation {
+                CockpitSupervisorConversationView(session: session, run: run, canContinue: canContinue(aliveDelegates: aliveDelegates))
                     .padding(.leading, 24)
             }
-            actionRow(handoff: handoff, isManaged: isManaged, isPrereq: isPrereq, aliveDelegates: aliveDelegates, showComposer: showComposer)
+            actionRow(handoff: handoff, isManaged: isManaged, isPrereq: isPrereq, aliveDelegates: aliveDelegates, showConversation: showConversation)
                 .padding(.leading, 24)
         }
         .cockpitCard(outline: tint)
@@ -168,29 +166,16 @@ struct CockpitPauseHandoffCard: View {
         .overlay(RoundedRectangle(cornerRadius: 6).stroke(boxTint.opacity(0.35), lineWidth: 1))
     }
 
-    private var composerView: some View {
-        DictationInput(text: $failureResponse, isFocused: { failureResponseFocused }, resetOn: run.id) { voice in
-            VStack(alignment: .leading, spacing: 4) {
-                ZStack(alignment: .topLeading) {
-                    TextEditor(text: $failureResponse).uiFont(size: 12).focused($failureResponseFocused).frame(height: 54)
-                        .accessibilityLabel("Response for failed step")
-                        .overlay(RoundedRectangle(cornerRadius: 4).stroke(palette.border))
-                        .overlay(alignment: .bottomTrailing) { voice.mic(compact: true).padding(6) }
-                    if failureResponse.isEmpty {
-                        Text("Respond with needed input, guidance, or a decision for the retry…")
-                            .uiFont(size: 11).foregroundColor(palette.textDim).padding(.horizontal, 6).padding(.vertical, 6)
-                            .allowsHitTesting(false)
-                    }
-                }
-                voice.status
-            }
-        }
+    /// The run may go on from the card now: nothing else starts or revises, no other run goes in this window, and no process of the
+    /// step still runs.
+    private func canContinue(aliveDelegates: [CockpitProcessRecord]) -> Bool {
+        !session.startingExecution && !session.revisingExecution && !(!live && session.execution?.isActive == true) && aliveDelegates.isEmpty
     }
 
     private func actionRow(handoff: CockpitPauseHandoff, isManaged: Bool, isPrereq: Bool,
-                           aliveDelegates: [CockpitProcessRecord], showComposer: Bool) -> some View {
+                           aliveDelegates: [CockpitProcessRecord], showConversation: Bool) -> some View {
         let actions = handoff.recommendedActions
-        let hasResponse = !failureResponse.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let answering = session.answeringRuns.contains(run.id)
         let isOrdinaryInterrupted = !isManaged && phase == .interrupted && (run.status == .paused || run.status == .stopped)
         let interruptedIndex = run.currentMembers.first(where: { run.steps[$0].status == .interrupted }) ?? run.currentIndex
         let nextAfterInterrupted: Int? = interruptedIndex.flatMap { idx in
@@ -199,16 +184,12 @@ struct CockpitPauseHandoffCard: View {
         }
         let blockedByOtherLiveRun = !live && session.execution?.isActive == true
         let isCurrentFailed = run.currentMembers.contains { run.steps[$0].status == .failed }
-        let canRetry = canAct && (isPrereq || isCurrentFailed)
+        // A run paused on a failed step that no window runs any more (after a restart) retries in a new workflow from that step.
+        let canRetry = (canAct || (!live && !isManaged && run.status == .paused)) && (isPrereq || isCurrentFailed)
+        let decisions = run.conversation.map { $0.decided != $0.delivered ? $0.decided.count : 0 } ?? 0
+        let retryLabel = (isPrereq ? "Retry prerequisite" : "Retry step")
+            + (decisions > 0 ? " with \(decisions) \(decisions == 1 ? "decision" : "decisions")" : "")
         return HStack(spacing: 8) {
-            if showComposer {
-                Button("Send & retry") {
-                    let text = failureResponse
-                    failureResponse = ""
-                    session.respondAndRetry(text)
-                }
-                .buttonStyle(.borderedProminent).controlSize(.small).disabled(!hasResponse)
-            }
             if actions.contains(.stopDelegates), !aliveDelegates.isEmpty {
                 Button("Stop these processes") { session.stopDelegates(run) }
                     .buttonStyle(.borderedProminent).controlSize(.small)
@@ -258,23 +239,23 @@ struct CockpitPauseHandoffCard: View {
                 }
             } else {
                 if actions.contains(.retryStep), canRetry {
-                    Button(isPrereq ? "Retry prerequisite" : "Retry step") {
-                        if isManaged { session.retryStep() } else { session.control("retry") }
-                    }
-                    .buttonStyle(.bordered).controlSize(.small).disabled(!aliveDelegates.isEmpty)
+                    let retry = Button(retryLabel) { session.retryWithDecisions(run) }
+                    let disabled = !canContinue(aliveDelegates: aliveDelegates) || answering
+                    if showConversation { retry.buttonStyle(.borderedProminent).controlSize(.small).disabled(disabled) }
+                    else { retry.buttonStyle(.bordered).controlSize(.small).disabled(disabled) }
                 }
                 if actions.contains(.resumeRun), canAct {
                     Button("Resume") { session.control("resume") }
                         .buttonStyle(.borderedProminent).controlSize(.small)
                 }
                 if isManaged, actions.contains(.continueFromEvidence) {
-                    Button(session.continuingManaged ? "Checking evidence…" : "Continue from evidence") { session.continueManaged(run) }
+                    Button(session.continuingManaged ? "Checking evidence…" : "Continue from evidence") { session.continueManagedWithDecisions(run) }
                         .buttonStyle(.borderedProminent).controlSize(.small)
-                        .disabled(!aliveDelegates.isEmpty || session.continuingManaged || blockedByOtherLiveRun)
+                        .disabled(!aliveDelegates.isEmpty || session.continuingManaged || blockedByOtherLiveRun || answering)
                 }
                 if actions.contains(.openPlanForReview) {
                     Button("Open remaining plan") { session.openPlanForRun(run) }
-                        .buttonStyle(.bordered).controlSize(.small)
+                        .buttonStyle(.bordered).controlSize(.small).disabled(answering)
                 }
             }
             if run.isUnfinished, (actions.contains(.endRun) || phase.needsAttention), (!live || phase == .interrupted) {

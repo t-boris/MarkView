@@ -347,7 +347,11 @@ final class CockpitRuntimeIntegrationHostTests: XCTestCase {
             refusedBypass = true
         }
         guard refusedBypass else { throw CockpitFixtureFailure("replan allowed bypassing an unpassed failed prerequisite") }
-        await prereqExec.sendStepResponse("Use disposable prod account")
+        // The decisions of the conversation with the supervisor reach the retried step as the person's direct responses.
+        var conversation = CockpitConversation()
+        conversation.decided = ["Use disposable prod account"]
+        let decided = conversation.decided
+        await prereqExec.changeConversation({ $0.decided = decided; $0.delivered = decided }, responses: conversation.decisionNotes(at: Date()))
         try await prereqExec.control("retry")
         for _ in 0..<150 where prereqExec.state?.status != "finished" { try await Task.sleep(nanoseconds: 100_000_000) }
         let finalPrereqTasks = await prereqEvents.tasks
@@ -356,8 +360,9 @@ final class CockpitRuntimeIntegrationHostTests: XCTestCase {
               finalPrereqTasks.count == 5,
               finalPrereqTasks[3].step.id == prereqStep.id.uuidString,
               finalPrereqTasks[4].step.id == dependentStep.id.uuidString,
-              savedPrereqRun.notes?.contains(where: { $0.kind == .stepResponse && $0.text == "Use disposable prod account" }) == true else {
-            throw CockpitFixtureFailure("respond-and-retry did not unblock prerequisite and run dependent step: status=\(prereqExec.state?.status ?? "nil"), tasks=\(finalPrereqTasks.count)")
+              savedPrereqRun.notes?.contains(where: { $0.kind == .stepResponse && $0.text == "Decision: Use disposable prod account" }) == true,
+              savedPrereqRun.conversation?.delivered == decided else {
+            throw CockpitFixtureFailure("a retry with the decisions did not unblock prerequisite and run dependent step: status=\(prereqExec.state?.status ?? "nil"), tasks=\(finalPrereqTasks.count)")
         }
         // BUG-130: through the packaged workflow, a failed step that is not a prerequisite is recorded and the next step runs and sees
         // it; the host's answer never decides it (the workflow tells the host before the step and overwrites the flag after it).
@@ -1306,6 +1311,88 @@ final class CockpitRuntimeIntegrationHostTests: XCTestCase {
                                         + "ran=\(ran.count) steps, steps=\(finished.steps.map(\.status))")
         }
     }
+
+    /// talk-to-the-supervisor-of-a-paused-cockpit: a run paused on a failed prerequisite when MarkView closed is no window's run any
+    /// more. The person's decisions and the change of the remaining plan they accepted reach a new workflow, which goes on from the
+    /// failed step with the revised plan and keeps the passed step and every earlier result.
+    @MainActor func testAPausedRunNoWindowRunsGoesOnWithTheAcceptedPlan() async throws {
+        #if arch(arm64)
+        let architecture = "arm64"
+        #else
+        let architecture = "amd64"
+        #endif
+        let path = ProcessInfo.processInfo.environment["MARKVIEW_TEST_RUNTIME"]
+            ?? Bundle.main.resourceURL?.appendingPathComponent("Cockpit/" + architecture).path
+        let runtime = try XCTUnwrap(path, "The packaged runtime path is unavailable")
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("cockpit-conversation-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        defer { if AgentProcesses.count == 0 { try? FileManager.default.removeItem(at: root) } }
+        let service = CockpitService(root: root, bundled: URL(fileURLWithPath: runtime))
+        defer { service.stop() }
+        let write = CockpitStep(title: "Write", agent: "Codex", assignment: "Write the app", completionCondition: "Written")
+        let host = CockpitStep(title: "Prepare hosting", agent: "Codex", assignment: "Prepare the hosting project", completionCondition: "Prepared",
+                               isPrerequisite: true)
+        let publish = CockpitStep(title: "Publish", agent: "Codex", assignment: "Publish", completionCondition: "Published")
+        let verify = CockpitStep(title: "Verify", agent: "Codex", assignment: "Verify", completionCondition: "Verified")
+        let plan = CockpitPlan(goal: "Launch", controls: CockpitControls(), scenarios: [], steps: [write, host, publish, verify],
+                               successCriteria: ["Live"], unavailableOutcomes: [], alternatives: [], productionQA: nil)
+        let approval = try XCTUnwrap(CockpitApproval(plan: plan, productionConfirmed: false))
+        let first = CockpitExecution(root: root, service: service) { task in
+            let passed = task.step.id != host.id.uuidString
+            return CockpitHostReply(result: CockpitHostResult(passed: passed, detail: passed ? "Done" : "The owner must choose the region",
+                                                              build: "", neededInput: passed ? nil : "Choose the region"), error: "")
+        }
+        try await first.start(plan: plan, approval: approval, step: 0)
+        for _ in 0..<150 where !(first.state?.status == "paused" && first.record?.steps[1].status == .failed) {
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        guard first.record?.steps.map(\.status) == [.passed, .failed, .waiting, .waiting] else {
+            throw CockpitFixtureFailure("the prerequisite did not pause the run: \(first.record?.steps.map(\.status) ?? [])")
+        }
+        first.shutdown()
+        var paused = try CockpitRunStore.load(try XCTUnwrap(first.runID), root: root)
+        guard paused.status == .paused, CockpitConversation.isOffered(for: paused) else {
+            throw CockpitFixtureFailure("the closed run does not wait for the person: status=\(paused.status)")
+        }
+        // What the conversation leaves in the record before the run goes on: the decision as the person's direct response, and the
+        // accepted proposal that publishes in the hosting step.
+        let draft = CockpitConversation.Draft(summary: "Publish as part of hosting", steps: [
+            .init(from: 2, title: "Prepare hosting and publish", assignment: "Prepare the hosting project in Frankfurt and publish",
+                  completionCondition: "Published", isPrerequisite: true),
+            .init(from: 4, title: "", assignment: "", completionCondition: "", isPrerequisite: false),
+        ])
+        let proposal = try XCTUnwrap(CockpitConversation.proposal(draft, for: paused))
+        let revised = try XCTUnwrap(CockpitConversation.revisedPlan(proposal, run: paused))
+        let revisedApproval = try XCTUnwrap(CockpitApproval(plan: revised, productionConfirmed: false, startingStep: proposal.from))
+        var conversation = CockpitConversation()
+        conversation.decided = ["Region: Frankfurt"]
+        paused.changeConversation { $0.decided = ["Region: Frankfurt"]; $0.delivered = ["Region: Frankfurt"] }
+        for note in conversation.decisionNotes(at: Date()) { paused.addNote(note) }
+        try CockpitRunStore.save(paused, root: root)
+
+        let events = Events()
+        let holder = ManagedHolder()
+        let continuing = CockpitExecution(root: root, service: service) { task in
+            await events.add(task)
+            let heard = await MainActor.run { holder.execution?.liveNotes.contains { $0.text == "Decision: Region: Frankfurt" } == true }
+            return CockpitHostReply(result: CockpitHostResult(passed: heard, detail: heard ? "Done" : "No decision heard", build: ""), error: "")
+        }
+        holder.execution = continuing
+        defer { continuing.shutdown(appClosing: false) }
+        try await continuing.start(plan: revised, approval: revisedApproval, step: proposal.from, recovering: paused)
+        for _ in 0..<150 where continuing.state?.status != "finished" { try await Task.sleep(nanoseconds: 100_000_000) }
+        let finished = try CockpitRunStore.load(paused.id, root: root)
+        let ran = await events.tasks.map(\.step.title)
+        guard continuing.state?.status == "finished", finished.status == .finished, ran == ["Prepare hosting and publish", "Verify"],
+              finished.plan.steps.map(\.title) == ["Write", "Prepare hosting and publish", "Verify"],
+              finished.steps.map(\.status) == [.passed, .passed, .passed],
+              finished.steps[0].detail == "Done",
+              finished.results.contains(where: { $0.stepID == host.id && !$0.passed }),
+              finished.conversation?.decided == ["Region: Frankfurt"] else {
+            throw CockpitFixtureFailure("the paused run did not go on with the accepted plan: status=\(finished.status), ran=\(ran), "
+                                        + "steps=\(finished.steps.map(\.status))")
+        }
+    }
 }
 
 private struct RoutedPrerequisiteResult: Sendable {
@@ -1422,7 +1509,7 @@ private enum UnattendedRuntimeFixture {
                 triedActions: [],
                 neededAction: neededAction,
                 externalAuthorizationRequired: externalAuth,
-                recommendedActions: [.supplyInputAndRetry, .retryStep, .openPlanForReview],
+                recommendedActions: [.retryStep, .openPlanForReview],
                 preservedPassedSteps: passedCount
             ))
         }

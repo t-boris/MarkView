@@ -433,8 +433,9 @@ enum QASecretGuard {
         "private[_-]?key", "auth[_-]?code", "otp", "pin"
     ]
 
-    /// High-confidence secret formats that must never be written into generated Playwright files.
-    private static let leakedSecretPatterns: [(label: String, pattern: String)] = [
+    /// High-confidence secret formats that must never be written into generated Playwright files, nor into a Cockpit run's
+    /// conversation with its supervisor (`CockpitConversation.secretPatterns`).
+    static let leakedSecretPatterns: [(label: String, pattern: String)] = [
         ("Bearer token", #"(?i)Bearer\s+[A-Za-z0-9._\-]{16,}"#),
         ("JWT token", #"eyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}"#),
         ("GitHub token", #"\b(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b"#),

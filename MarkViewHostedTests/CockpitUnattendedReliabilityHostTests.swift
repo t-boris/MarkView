@@ -539,7 +539,7 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
         XCTAssertTrue(handoff.triedActions.contains { $0.contains("Step attempt 1") })
         XCTAssertTrue(handoff.triedActions.contains { $0.contains("Recovery attempt 1") })
         XCTAssertTrue(handoff.neededAction.contains("broker authorization"))
-        XCTAssertTrue(handoff.recommendedActions.contains(.supplyInputAndRetry) || handoff.recommendedActions.contains(.retryStep))
+        XCTAssertTrue(handoff.recommendedActions.contains(.retryStep))
         XCTAssertTrue(handoff.recommendedActions.contains(.openPlanForReview))
     }
 

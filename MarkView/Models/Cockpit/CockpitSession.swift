@@ -68,6 +68,8 @@ final class CockpitSession: ObservableObject {
     /// The steps the last managed start or continuation skipped, with the evidence that supports each (DEC-027).
     @Published var evidenceNote: [String] = []
     @Published private(set) var continuingManaged = false
+    /// The runs whose supervisor is answering the person's message now (talk-to-the-supervisor-of-a-paused-cockpit).
+    @Published var answeringRuns: Set<UUID> = []
     /// Pre-launch feasibility report for the plan on screen (REQ-001, DEC-031).
     @Published var feasibilityReport: CockpitFeasibilityReport?
     private var lastFeasibilityEnvironment: CockpitFeasibilityEnvironment?
@@ -240,18 +242,6 @@ final class CockpitSession: ObservableObject {
             self.qaLogins = Set(saved.map { QALoginReference(host: $0.host, username: $0.username) })
             self.qaTargets = (selected.qaReviews ?? []).reduce(into: [:]) { $0[$1.scenarioID] = $1.targetID }
         }, for: "open-plan-qa")
-    }
-
-    /// Records the person's direct response to a failed step and immediately retries it.
-    func respondAndRetry(_ text: String) {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let execution, execution.isActive, !trimmed.isEmpty else { return }
-        error = nil
-        tasks.store(Task { [weak self] in
-            await execution.sendStepResponse(trimmed)
-            do { try await execution.control("retry") }
-            catch { self?.error = error.localizedDescription }
-        }, for: "respond-retry")
     }
 
     func preparedPlan(startingAt index: Int) throws -> CockpitPlan {
@@ -725,30 +715,49 @@ final class CockpitSession: ObservableObject {
 
     func applyRevision(at index: Int, reviewed: CockpitPlan, productionConfirmed: Bool,
                        delegatedSubstitutions: Bool = false, blockersConfirmed: Bool = false) {
-        guard !revisingExecution, let execution, execution.isActive,
-              (try? preparedPlan(startingAt: index)) == reviewed,
-              let fingerprint = try? CockpitTemporalPlan(reviewed).fingerprint,
-              pendingPlan == nil || pendingPlan == reviewed else { return }
+        guard (try? preparedPlan(startingAt: index)) == reviewed else { return }
+        revise(at: index, reviewed: reviewed, productionConfirmed: productionConfirmed,
+               delegatedSubstitutions: delegatedSubstitutions, blockersConfirmed: blockersConfirmed)
+    }
+
+    /// Why a revision of `record` (a run of this project) from step `index` to `reviewed` may not go on, or the approval it gets: the
+    /// mandatory feasibility blockers, the plan's own approval blockers and an unpassed prerequisite it would skip. "Review and approve
+    /// changes" on the plan screen and Accept in the conversation with the supervisor both pass these checks.
+    func revisionApproval(_ reviewed: CockpitPlan, at index: Int, record: CockpitRun?, productionConfirmed: Bool,
+                          delegatedSubstitutions: Bool = false, blockersConfirmed: Bool = false) -> Result<CockpitApproval, RevisionRefusal> {
         let matching = matchingFeasibility(for: reviewed, startingAt: index, productionConfirmed: productionConfirmed)
         if let matching, matching.isBlocked(startingAt: index, blockersConfirmed: blockersConfirmed) {
             let first = matching.mandatoryBlockers.first
             let detail = first.map { "\($0.missingPrerequisite): \($0.reason)" } ?? "Resolve the feasibility blockers before applying changes."
-            error = index > 0
+            return .failure(RevisionRefusal(message: index > 0
                 ? "Cannot apply revision from step \(index + 1): \(detail) Resolve the blocker or confirm proceeding despite the disclosed blockers."
-                : "Cannot apply revision from step 1 while a mandatory blocker is unresolved: \(detail)"
-            return
+                : "Cannot apply revision from step 1 while a mandatory blocker is unresolved: \(detail)"))
         }
         guard let approval = CockpitApproval(plan: reviewed, productionConfirmed: productionConfirmed,
                                              delegatedSubstitutions: delegatedSubstitutions,
                                              feasibility: matching, startingStep: index,
                                              blockersConfirmed: blockersConfirmed) else {
-            error = reviewed.approvalBlockers(productionConfirmed: productionConfirmed).first?.message
-                ?? "The revised plan could not be approved."
-            return
+            return .failure(RevisionRefusal(message: reviewed.approvalBlockers(productionConfirmed: productionConfirmed).first?.message
+                ?? "The revised plan could not be approved."))
         }
-        if let blocker = execution.record?.revisionPrerequisiteBlocker(plan: reviewed, startingAt: index) {
-            error = blocker
-            return
+        if let blocker = record?.revisionPrerequisiteBlocker(plan: reviewed, startingAt: index) { return .failure(RevisionRefusal(message: blocker)) }
+        return .success(approval)
+    }
+
+    struct RevisionRefusal: Error, Equatable { let message: String }
+
+    /// Revises the run this window is running to `reviewed` from step `index`, once it passes `revisionApproval`; a run paused on a
+    /// failed step goes on at once with the revised plan.
+    func revise(at index: Int, reviewed: CockpitPlan, productionConfirmed: Bool,
+                delegatedSubstitutions: Bool = false, blockersConfirmed: Bool = false) {
+        guard !revisingExecution, let execution, execution.isActive,
+              let fingerprint = try? CockpitTemporalPlan(reviewed).fingerprint,
+              pendingPlan == nil || pendingPlan == reviewed else { return }
+        let approval: CockpitApproval
+        switch revisionApproval(reviewed, at: index, record: execution.record, productionConfirmed: productionConfirmed,
+                                delegatedSubstitutions: delegatedSubstitutions, blockersConfirmed: blockersConfirmed) {
+        case .failure(let refusal): error = refusal.message; return
+        case .success(let approved): approval = approved
         }
         let wasPaused = execution.state?.status == "paused"
         reviewedExecutions[fingerprint] = ReviewedExecution(plan: reviewed, productionConfirmed: productionConfirmed)
@@ -856,6 +865,12 @@ final class CockpitSession: ObservableObject {
     }
 
     func cancelRecovery() { recoveryRun = nil }
+
+    /// A saved run this window changed on disk (its conversation with the supervisor): the list shows the saved record at once.
+    func showSaved(_ run: CockpitRun) {
+        guard let index = savedRuns.firstIndex(where: { $0.id == run.id }) else { return }
+        savedRuns[index] = run
+    }
 
     func openQAResult(scenarioID: String, runID: String) {
         guard let workspace else { return }
@@ -1442,9 +1457,6 @@ extension CockpitSession {
             await execution.updateManaged({ $0 = state }, event: "You accepted the risk of \(findingID) for revision \(String((revision ?? "").prefix(9))).")
         }, for: "accept-risk")
     }
-
-    /// Retries the step the live run waits on.
-    func retryStep() { control("retry") }
 
     /// Continues a managed run from the first step current evidence does not support (DEC-027): after a failed or interrupted step, a
     /// limit, a decline or a blocked merge. A live workflow is stopped first, the processes of an interrupted step must have ended, and
