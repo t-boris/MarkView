@@ -2,7 +2,7 @@
 type: bug
 id: BUG-155
 title: UI Studio ignores .markview/preview.json with "port" and says no web app was found
-status: in-review
+status: done
 severity: high
 reporter: Boris Tsekinovsky
 created: 2026-12-21
