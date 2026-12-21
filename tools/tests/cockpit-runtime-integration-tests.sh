@@ -18,4 +18,5 @@ MARKVIEW_SOCKET_DIR="$socket_dir" TEST_RUNNER_MARKVIEW_SOCKET_DIR="$socket_dir" 
   -only-testing:MarkViewHostedTests/CockpitRuntimeIntegrationHostTests/testGroupMembersRunTogetherThroughThePackagedRuntime \
   -only-testing:MarkViewHostedTests/CockpitRuntimeIntegrationHostTests/testUnattendedRecoveryAuthRoutingAndFinalVerificationContinuation \
   -only-testing:MarkViewHostedTests/CockpitRuntimeIntegrationHostTests/testAnUndeliveredRevisionIsWithdrawn \
-  -only-testing:MarkViewHostedTests/CockpitRuntimeIntegrationHostTests/testAStoppedRunContinuesFromTheStepItStoppedOn test
+  -only-testing:MarkViewHostedTests/CockpitRuntimeIntegrationHostTests/testAStoppedRunContinuesFromTheStepItStoppedOn \
+  -only-testing:MarkViewHostedTests/CockpitRuntimeIntegrationHostTests/testAPausedRunNoWindowRunsGoesOnWithTheAcceptedPlan test

@@ -145,7 +145,7 @@ extension CockpitSession {
             let recommended: [CockpitPauseHandoff.ActionKind]
             switch cause {
             case .externalAuthorization:
-                recommended = isManaged ? [.retryStep, .continueFromEvidence, .openPlanForReview] : [.supplyInputAndRetry, .retryStep, .openPlanForReview]
+                recommended = isManaged ? [.retryStep, .continueFromEvidence, .openPlanForReview] : [.retryStep, .openPlanForReview]
             case .controlBlocked, .planChangeNeeded, .limitReached:
                 recommended = [.openPlanForReview, .retryStep, .endRun]
             case .needsApproval:
@@ -153,7 +153,7 @@ extension CockpitSession {
             case .reconciliationUnknown:
                 recommended = isManaged ? [.continueFromEvidence, .openPlanForReview, .endRun] : [.retryStep, .openPlanForReview, .endRun]
             case .needsInput:
-                recommended = isManaged ? [.supplyInputAndRetry, .retryStep, .continueFromEvidence] : [.supplyInputAndRetry, .retryStep, .openPlanForReview]
+                recommended = isManaged ? [.retryStep, .continueFromEvidence] : [.retryStep, .openPlanForReview]
             default:
                 recommended = isManaged ? [.retryStep, .continueFromEvidence, .openPlanForReview] : [.retryStep, .openPlanForReview]
             }
@@ -376,11 +376,11 @@ extension CockpitSession {
             let recommended: [CockpitPauseHandoff.ActionKind]
             switch cause {
             case .externalAuthorization:
-                recommended = isManaged ? [.retryStep, .continueFromEvidence, .openPlanForReview] : [.supplyInputAndRetry, .retryStep, .openPlanForReview]
+                recommended = isManaged ? [.retryStep, .continueFromEvidence, .openPlanForReview] : [.retryStep, .openPlanForReview]
             case .controlBlocked, .planChangeNeeded, .limitReached:
                 recommended = [.openPlanForReview, .retryStep, .endRun]
             case .needsInput:
-                recommended = isManaged ? [.supplyInputAndRetry, .retryStep, .continueFromEvidence] : [.supplyInputAndRetry, .retryStep, .openPlanForReview]
+                recommended = isManaged ? [.retryStep, .continueFromEvidence] : [.retryStep, .openPlanForReview]
             default:
                 recommended = isManaged ? [.retryStep, .continueFromEvidence, .openPlanForReview] : [.retryStep, .openPlanForReview]
             }

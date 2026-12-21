@@ -995,7 +995,6 @@ struct CockpitPauseHandoff: Codable, Equatable, Sendable {
     }
 
     enum ActionKind: String, Codable, Equatable, Sendable {
-        case supplyInputAndRetry
         case retryStep
         case approveStep
         case approveWriteAction
@@ -1004,6 +1003,17 @@ struct CockpitPauseHandoff: Codable, Equatable, Sendable {
         case stopDelegates
         case resumeRun
         case endRun
+
+        /// Runs saved before 7.65.0 may name "supplyInputAndRetry", the one-shot response field the conversation with the supervisor
+        /// replaced; what it did was a retry. Reading it as one keeps every saved run readable.
+        init(from decoder: Decoder) throws {
+            let raw = try decoder.singleValueContainer().decode(String.self)
+            if raw == "supplyInputAndRetry" { self = .retryStep; return }
+            guard let kind = ActionKind(rawValue: raw) else {
+                throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Unknown pause action \(raw)"))
+            }
+            self = kind
+        }
     }
 
     var stepID: UUID?
@@ -1262,7 +1272,7 @@ struct CockpitPauseHandoff: Codable, Equatable, Sendable {
                 triedActions: tried,
                 neededAction: neededAction,
                 externalAuthorizationRequired: true,
-                recommendedActions: isManaged ? [.retryStep, .continueFromEvidence, .openPlanForReview] : [.supplyInputAndRetry, .retryStep, .openPlanForReview],
+                recommendedActions: isManaged ? [.retryStep, .continueFromEvidence, .openPlanForReview] : [.retryStep, .openPlanForReview],
                 preservedPassedSteps: passedCount
             )
         }
@@ -1288,7 +1298,7 @@ struct CockpitPauseHandoff: Codable, Equatable, Sendable {
                 triedActions: tried,
                 neededAction: neededInput,
                 externalAuthorizationRequired: false,
-                recommendedActions: isManaged ? [.supplyInputAndRetry, .retryStep, .continueFromEvidence] : [.supplyInputAndRetry, .retryStep, .openPlanForReview],
+                recommendedActions: isManaged ? [.retryStep, .continueFromEvidence] : [.retryStep, .openPlanForReview],
                 preservedPassedSteps: passedCount
             )
         }
