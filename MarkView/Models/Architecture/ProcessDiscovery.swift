@@ -153,18 +153,31 @@ struct ProcessDomain {
         let flows = try JSONDecoder().decode(Answer.self, from: JSONSerialization.data(withJSONObject: answer)).flows
         return try await ProcessGraphSource.offMain {
             guard flows.count <= 8 else { throw ProcessGraphSource.Failure(message: "Too many suggested flows.") }
-            var titles = Set<String>()
+            // Each flow is kept when its entry touches the code of the scope (BUG-154); one that does not is left out on its own.
+            var titles = Set<String>(), kept: [ProcessCatalog.Flow] = [], leftOut: [String] = []
             for flow in flows {
                 try Task.checkCancellation()
-                guard !flow.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, flow.title.count <= 200,
-                      !flow.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, flow.question.count <= 4000,
-                      titles.insert(flow.title.lowercased()).inserted else {
-                    throw ProcessGraphSource.Failure(message: "The suggested flows have invalid or duplicate descriptions.")
+                let title = flow.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !title.isEmpty, flow.title.count <= 200,
+                      !flow.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, flow.question.count <= 4000 else {
+                    leftOut.append("A flow has no title or no question."); continue
                 }
-                guard containsEntry(flow.source) else { throw ProcessGraphSource.Failure(message: "A flow starts outside the selected block.") }
-                _ = try ProcessGraphSource.snippet(key: "", source: flow.source, root: root, allowedPaths: paths, expectedHash: nil)
+                guard !titles.contains(title.lowercased()) else { leftOut.append("“\(title)” repeats another flow."); continue }
+                let entry: ProcessGraph.Source
+                do {
+                    entry = try ProcessGraphSource.touching(flow.source, root: root, allowedPaths: paths)
+                } catch let failure as ProcessGraphSource.Failure {
+                    leftOut.append("“\(title)”: \(failure.message)"); continue
+                }
+                guard containsEntry(entry) else { leftOut.append("“\(title)” starts outside the selected block."); continue }
+                titles.insert(title.lowercased())
+                kept.append(ProcessCatalog.Flow(title: flow.title, question: flow.question, source: entry))
             }
-            return flows
+            guard !kept.isEmpty || flows.isEmpty else {
+                throw ProcessGraphSource.Failure(message: "None of the \(flows.count) suggested flows touches the source of this scope. "
+                                                 + (leftOut.first ?? ""))
+            }
+            return kept
         }
     }
 }
