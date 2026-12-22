@@ -808,6 +808,8 @@
         "MarkViewHostedTests/CycleTimeHostTests.swift",
         "MarkViewHostedTests/AuditHostTests.swift",
         "MarkView/Models/Audit/AuditHost.swift",
+        "MarkView/Models/Audit/AuditSemanticPass.swift",
+        "MarkView/Views/Audit/AuditFindingsView.swift",
         "MarkView/Views/Audit/AuditView.swift",
         "MarkView/Models/QA/QAReview.swift",
         "MarkViewHostedTests/QAReviewHostTests.swift",
