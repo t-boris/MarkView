@@ -98,9 +98,13 @@ final class WindowComposition {
     func connect() {
         project.fileTree.polling = polling
         tabs.polling = polling
-        // The X-Ray of the window follows the repository the GitHub integration works with (the PR X-Ray reads it).
+        // The X-Ray and the Audit of the window follow the repository the GitHub integration works with (their pull requests).
         flow.gitHub.$selectedRepo
-            .sink { [weak self] repo in self?.codeXRay.architecture.review.gitHubRepo = repo }
+            .sink { [weak self] repo in
+                self?.codeXRay.architecture.review.gitHubRepo = repo
+                // The Audit lists the pull requests of the same repository.
+                self?.toolTabs.audit.gitHubRepo = repo
+            }
             .store(in: &connections)
         // The Git status changes without the top folder changing: look at it on every beat of the file watcher while the app is in front.
         project.fileTree.timerBeats

@@ -15,6 +15,13 @@ final class AuditHost: ObservableObject {
         case listing
         case measuring(files: Int)
         case history
+        /// Reading and measuring both sides of a change.
+        case change
+    }
+
+    /// What the tab audits: the project (whole, or chosen modules of it) or a change to it (REQ-010).
+    enum Mode: Equatable {
+        case project, change
     }
 
     /// The last finished run of the open project, or nil when it was never audited.
@@ -27,6 +34,19 @@ final class AuditHost: ObservableObject {
     @Published var period: AuditPeriod = .sixMonths
     /// The modules the tab shows; empty is the whole project (REQ-010).
     @Published var scope: Set<String> = []
+    @Published private(set) var mode: Mode = .project
+    /// The changes the person can choose from: this checkout, pull requests, branches.
+    @Published private(set) var changeSources: [PRSource] = []
+    @Published private(set) var listingChanges = false
+    /// The change the tab shows, and its last finished audit.
+    @Published private(set) var changeSource: PRSource?
+    @Published private(set) var change: AuditChangeRun?
+    /// Why the chosen change could not be read, or its saved audit cannot be shown.
+    @Published private(set) var changeProblem: String?
+    /// The repository whose pull requests are listed: the one the window's GitHub integration works with.
+    var gitHubRepo: GitHubRepo?
+    /// What the last audit of the change read in this session: the semantic pass reads the same text.
+    private var changeRead: AuditChangeReader.Audited?
 
     /// A semantic pass in progress.
     struct Pass: Equatable {
@@ -45,7 +65,8 @@ final class AuditHost: ObservableObject {
         var files: Int { slices.reduce(0) { $0 + $1.files.count } }
     }
 
-    /// The findings of the open project: the last pass's and the ones the person made from measured items.
+    /// The findings of what the tab shows (the project, or the chosen change): the last pass's and the ones the person made
+    /// from measured items. Each change keeps its own.
     @Published private(set) var findings = AuditFindingsFile()
     /// The semantic pass in progress, or nil.
     @Published private(set) var pass: Pass?
@@ -62,11 +83,11 @@ final class AuditHost: ObservableObject {
     private var root: URL?
     private static let store = SchemaVersionedStore<AuditRun>()
     private static let findingsStore = SchemaVersionedStore<AuditFindingsFile>()
+    private static let changeStore = SchemaVersionedStore<AuditChangeRun>()
+    private static let sourcesKey = "sources"
     private static let runKey = "run"
     private static let passKey = "pass"
     private static let recordKey = "record"
-    /// The front-matter field of a bug or feature recorded from a finding: recording it again finds the record.
-    nonisolated static let recordField = "audit_key"
 
     /// `open` shows a file of the project in the window.
     init(project: any ProjectProviding, features: FeatureStore, assistants: any AssistantPrompting, open: @escaping (URL) -> Void) {
@@ -82,6 +103,20 @@ final class AuditHost: ObservableObject {
 
     static func findingsFile(_ root: URL) -> URL {
         ProjectPaths.auditFolder(root).appendingPathComponent("findings.json")
+    }
+
+    /// Where the audit of one change is kept: runs of different scopes are saved separately (REQ-010).
+    static func changeFolder(_ root: URL, source: PRSource) -> URL {
+        let name = source.id.map { $0.isLetter || $0.isNumber || $0 == "-" ? String($0) : "_" }.joined().prefix(40)
+        return ProjectPaths.auditFolder(root).appendingPathComponent("changes/\(name)-\(ContentHash.of(source.id).prefix(8))", isDirectory: true)
+    }
+
+    /// The folder of what the tab shows, or nil in change mode before a change is chosen.
+    private func shownFolder(_ root: URL) -> URL? {
+        switch mode {
+        case .project: return ProjectPaths.auditFolder(root)
+        case .change: return changeSource.map { Self.changeFolder(root, source: $0) }
+        }
     }
 
     /// What opening the Audit tab does: the saved run of the folder is read.
@@ -105,6 +140,13 @@ final class AuditHost: ObservableObject {
         run = nil
         problem = nil
         pass = nil
+        mode = .project
+        changeSources = []
+        listingChanges = false
+        changeSource = nil
+        change = nil
+        changeProblem = nil
+        changeRead = nil
         findings = AuditFindingsFile()
         findingsProblem = nil
         guard let newRoot else { return }
@@ -112,15 +154,26 @@ final class AuditHost: ObservableObject {
         loaded.logProblem("AuditHost")
         run = loaded.value
         problem = loaded.problem
-        let saved = Self.findingsStore.load(from: Self.findingsFile(newRoot))
+        loadFindings(newRoot)
+    }
+
+    /// Reads the findings of what the tab shows.
+    private func loadFindings(_ root: URL) {
+        findings = AuditFindingsFile()
+        findingsProblem = nil
+        guard let folder = shownFolder(root) else { return }
+        let saved = Self.findingsStore.load(from: folder.appendingPathComponent("findings.json"))
         saved.logProblem("AuditHost")
         findings = saved.value ?? AuditFindingsFile()
         findingsProblem = saved.problem
     }
 
+    /// A run or a pass is under way: what the tab shows does not switch, because its findings are the ones being written.
+    var isBusy: Bool { stage != nil || pass != nil }
+
     /// Run audit: lists and measures the project, reads its history, and replaces the shown run when it is finished.
     func start() {
-        guard stage == nil, pass == nil, let root else { return }
+        guard !isBusy, mode == .project, let root else { return }
         stage = .listing
         problem = nil
         tasks.store(Task { [weak self] in
@@ -151,7 +204,7 @@ final class AuditHost: ObservableObject {
         stage = nil
         run = finished
         scope = scope.intersection(finished.modules)
-        if !findings.findings.isEmpty {
+        if mode == .project, !findings.findings.isEmpty {
             findings.refreshMeasured(run: finished)
             saveFindings()
         }
@@ -164,6 +217,86 @@ final class AuditHost: ObservableObject {
         }
         // Counts and the duration only; no path and no file content (REQ-009).
         AppLog.store.info("Audit run: \(finished.files.count) files, \(finished.functions.count) functions, \(Int(seconds * 1000)) ms")
+    }
+
+    // MARK: A change (REQ-010)
+
+    /// Switches between the project and a change. Showing changes lists them: this checkout, pull requests, branches.
+    func show(mode new: Mode) {
+        guard new != mode, !isBusy, let root else { return }
+        mode = new
+        loadFindings(root)
+        if new == .change { listChanges() }
+    }
+
+    /// Reads the list of changes again.
+    func listChanges() {
+        guard let root else { return }
+        listingChanges = true
+        let repo = gitHubRepo
+        // `gh` runs only while the opt-in GitHub integration is on; the switch is read here, on the main actor.
+        let gitHub = GitHubSettings.enabled
+        tasks.store(Task { [weak self] in
+            let sources = await Task.detached { AuditChangeReader.sources(root: root, repo: repo, gitHub: gitHub) }.value
+            guard !Task.isCancelled, let self, self.root?.standardizedFileURL == root.standardizedFileURL else { return }
+            self.changeSources = sources
+            self.listingChanges = false
+        }, for: Self.sourcesKey)
+    }
+
+    /// Shows a change: its last audit and its findings, when it was audited before. Nothing is read from git until Audit change.
+    func choose(change source: PRSource) {
+        guard !isBusy, mode == .change, let root else { return }
+        changeSource = source
+        changeRead = nil
+        let loaded = Self.changeStore.load(from: Self.changeFolder(root, source: source).appendingPathComponent("run.json"))
+        loaded.logProblem("AuditHost")
+        change = loaded.value
+        changeProblem = loaded.problem
+        loadFindings(root)
+    }
+
+    /// Audit change: reads both sides of the chosen change through git and measures them. `thenPass` goes on to the
+    /// semantic pass, which reads the text this audit read.
+    func startChange(thenPass: Bool = false) {
+        guard !isBusy, mode == .change, let root, let source = changeSource else { return }
+        stage = .change
+        changeProblem = nil
+        let repo = gitHubRepo
+        let gitHub = GitHubSettings.enabled
+        tasks.store(Task { [weak self] in
+            let started = Date()
+            // Whole seconds: the saved file keeps no fraction, and the run shown must equal the run read back.
+            let now = Date(timeIntervalSince1970: started.timeIntervalSince1970.rounded(.down))
+            let outcome = await Task.detached { AuditChangeReader.audit(source, root: root, repo: repo, gitHub: gitHub, now: now) }.value
+            guard !Task.isCancelled, let self, self.root?.standardizedFileURL == root.standardizedFileURL, self.changeSource == source else { return }
+            self.stage = nil
+            switch outcome {
+            case .failure(let failure):
+                self.changeProblem = failure.message
+            case .success(let audited):
+                self.finish(change: audited, source: source, root: root, seconds: Date().timeIntervalSince(started))
+                if thenPass { self.beginPass(root: root) }
+            }
+        }, for: Self.runKey)
+    }
+
+    private func finish(change audited: AuditChangeReader.Audited, source: PRSource, root: URL, seconds: TimeInterval) {
+        change = audited.run
+        changeRead = audited
+        if !findings.findings.isEmpty {
+            findings.refreshMeasured(run: audited.run.after)
+            saveFindings()
+        }
+        do {
+            let folder = Self.changeFolder(root, source: source)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Self.changeStore.save(audited.run, to: folder.appendingPathComponent("run.json"))
+        } catch {
+            changeProblem = "The audit of the change is shown but could not be saved: \(error.localizedDescription)"
+        }
+        // Counts and the duration only (REQ-009).
+        AppLog.store.info("Audit change: \(audited.run.files.count) files, \(audited.run.functions.count) functions, \(Int(seconds * 1000)) ms")
     }
 
     // MARK: What the tab shows
@@ -185,18 +318,46 @@ final class AuditHost: ObservableObject {
     /// The project's assistant and model, which a pass uses.
     private var passAssistant: CLICompletion.Assistant { CLICompletion.Assistant.project(project.aiProject ?? root) }
 
-    /// What a pass started now would read: the top hotspots of the shown scope and period, in slices by module.
+    /// What a pass started now would read: the top hotspots of the shown scope and period, or the most complex files of the
+    /// shown change, in slices by module.
     var passPlan: PassPlan? {
-        guard let run else { return nil }
-        let files = AuditFindings.targets(run: run, period: period, paths: scopePaths, limit: fileLimit)
+        let slices: [AuditSlice]
+        switch mode {
+        case .project:
+            guard let run else { return nil }
+            slices = AuditFindings.slices(files: AuditFindings.targets(run: run, period: period, paths: scopePaths, limit: fileLimit),
+                                          modules: run.modules)
+        case .change:
+            guard let change else { return nil }
+            slices = AuditFindings.slices(files: change.targets(limit: fileLimit), modules: change.after.modules)
+        }
         let assistant = passAssistant
-        return PassPlan(slices: AuditFindings.slices(files: files, modules: run.modules),
-                        assistant: AIAssistantPreferences.summary(tool: assistant.tool, model: assistant.model ?? ""))
+        return PassPlan(slices: slices, assistant: AIAssistantPreferences.summary(tool: assistant.tool, model: assistant.model ?? ""))
     }
 
     /// Starts the pass the person confirmed: every slice is read and its findings are checked, a few slices side by side.
+    /// A change is read again first, so the pass reads what is there now.
     func startPass() {
-        guard pass == nil, stage == nil, let root, let run, let plan = passPlan, !plan.slices.isEmpty else { return }
+        guard !isBusy, let root else { return }
+        if mode == .change { startChange(thenPass: true) } else { beginPass(root: root) }
+    }
+
+    private func beginPass(root: URL) {
+        guard !isBusy, let plan = passPlan, !plan.slices.isEmpty else { return }
+        let run: AuditRun
+        var read: AuditSemanticPass.Change?
+        switch mode {
+        case .project:
+            guard let measured = self.run else { return }
+            run = measured
+        case .change:
+            guard let change, let audited = changeRead else { return }
+            run = change.after
+            read = AuditSemanticPass.Change(title: change.title, baseName: change.baseName, texts: audited.texts,
+                                            ranges: Dictionary(uniqueKeysWithValues: change.ranges.keys.map { ($0, change.changedRanges(of: $0)) }),
+                                            folderIsHead: audited.folderIsHead)
+        }
+        let change = read
         let assistant = passAssistant
         let database = project.database
         pass = Pass(slices: plan.slices, assistant: plan.assistant)
@@ -207,7 +368,7 @@ final class AuditHost: ObservableObject {
             var dropped = 0
             // A cancelled pass throws here after the slices that were being read have returned; what they found is kept.
             _ = try? await SideBySide.map(plan.slices, limit: CLICompletion.sideBySide, work: { slice in
-                await AuditSemanticPass.read(slice, run: run, root: root, assistant: assistant, database: database)
+                await AuditSemanticPass.read(slice, run: run, root: root, assistant: assistant, database: database, change: change)
             }, done: { index, outcome in
                 found += outcome.findings
                 dropped += outcome.dropped
@@ -241,10 +402,10 @@ final class AuditHost: ObservableObject {
     }
 
     private func saveFindings() {
-        guard let root else { return }
+        guard let root, let folder = shownFolder(root) else { return }
         do {
-            try FileManager.default.createDirectory(at: ProjectPaths.auditFolder(root), withIntermediateDirectories: true)
-            try Self.findingsStore.save(findings, to: Self.findingsFile(root))
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Self.findingsStore.save(findings, to: folder.appendingPathComponent("findings.json"))
         } catch {
             findingsProblem = "The findings are shown but could not be saved: \(error.localizedDescription)"
         }
@@ -283,15 +444,17 @@ final class AuditHost: ObservableObject {
         findingsProblem = nil
         tasks.store(Task { [weak self] in
             guard let self else { return }
-            let known = await Self.recordedBugs(in: self.features.bugsFolder, keys: keys)
+            let recorder = AuditRecorder(features: self.features, project: self.project)
+            let known = await AuditRecorder.recordedBugs(in: self.features.bugsFolder, keys: keys)
             guard !Task.isCancelled, self.root?.standardizedFileURL == root.standardizedFileURL else { return }
             var existing: URL?
             for finding in self.chosen(keys) {
                 do {
-                    if let url = self.existingRecord(of: finding, known: known, root: root) {
-                        existing = url
+                    if let record = recorder.existing(of: finding, known: known, root: root) {
+                        existing = record.url
+                        self.findings.decide([finding.key], record.decision)
                     } else {
-                        try self.createRecord(of: finding, as: kind, root: root)
+                        self.findings.decide([finding.key], try recorder.create(finding, as: kind))
                     }
                 } catch {
                     self.findingsProblem = "\(finding.label) was not recorded: \(error.localizedDescription)"
@@ -301,61 +464,6 @@ final class AuditHost: ObservableObject {
             self.saveFindings()
             if keys.count == 1, let existing { self.open(existing) }
         }, for: Self.recordKey)
-    }
-
-    /// The record a finding already has: the one its decision names, a bug or a feature that carries its key.
-    private func existingRecord(of finding: AuditFinding, known: [String: URL], root: URL) -> URL? {
-        if case .recorded(_, _, let path) = finding.decision {
-            let url = root.appendingPathComponent(path)
-            if FileManager.default.fileExists(atPath: url.path) { return url }
-        }
-        if let url = known[finding.key] {
-            findings.decide([finding.key], .recorded(kind: .bug, id: features.bug(at: url)?.key ?? url.deletingPathExtension().lastPathComponent,
-                                                     path: project.relativePath(of: url)))
-            return url
-        }
-        if let feature = features.features.first(where: { $0.front.string(Self.recordField) == finding.key }) {
-            findings.decide([finding.key], .recorded(kind: .feature, id: feature.slug, path: project.relativePath(of: feature.overviewURL)))
-            return feature.overviewURL
-        }
-        return nil
-    }
-
-    private func createRecord(of finding: AuditFinding, as kind: AuditRecordKind, root: URL) throws {
-        switch kind {
-        case .bug:
-            guard let status = features.bugStatus(role: .notStarted) else {
-                throw BugReportWriter.Failure(message: "this project's bug workflow has no status with the role \"Not started\".")
-            }
-            var draft = BugReportDraft(title: finding.title, body: "## Finding\n\n\(finding.reportText)\n", status: status,
-                                       severity: finding.severity.rawValue, reporter: features.defaultOwner,
-                                       provenance: "Project Audit, \(finding.label)")
-            draft.fields = [(key: Self.recordField, value: finding.key)]
-            let bug = try features.createBug(draft)
-            findings.decide([finding.key], .recorded(kind: .bug, id: bug.id, path: project.relativePath(of: bug.url)))
-        case .feature:
-            guard let slug = features.createFeature(title: finding.title, idea: finding.reportText), let feature = features.feature(slug) else {
-                throw BugReportWriter.Failure(message: features.lastError ?? "the feature could not be created.")
-            }
-            features.updateFeature(slug) { front, _ in front.set(Self.recordField, finding.key) }
-            findings.decide([finding.key], .recorded(kind: .feature, id: slug, path: project.relativePath(of: feature.overviewURL)))
-        }
-    }
-
-    /// The bug reports that carry one of the keys, read off the main actor: the head of each report is enough.
-    private nonisolated static func recordedBugs(in folder: URL?, keys: Set<String>) async -> [String: URL] {
-        guard let folder, let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return [:] }
-        var found: [String: URL] = [:]
-        for name in names.sorted() where name.hasSuffix(".md") {
-            let url = folder.appendingPathComponent(name)
-            guard let handle = try? FileHandle(forReadingFrom: url) else { continue }
-            let head = String(decoding: (try? handle.read(upToCount: 16_384)) ?? Data(), as: UTF8.self)
-            try? handle.close()
-            guard head.contains(recordField) else { continue }
-            let key = FrontMatter.split(head).0.string(recordField)
-            if keys.contains(key), found[key] == nil { found[key] = url }
-        }
-        return found
     }
 
     /// Opens the bug or feature a finding was recorded as.
@@ -372,7 +480,9 @@ final class AuditHost: ObservableObject {
             findingsProblem = "The assistant is still working. Nothing was sent."
             return
         }
-        guard let terminal = assistants.sendToAssistant(AuditSemanticPass.fixPrompt(chosen), submit: true, work: chosen.count > 1 ? .items : .parts) else {
+        // A change that is not the working copy: the assistant is told which revision the line numbers belong to.
+        let revision = mode == .change && change?.head != nil ? change?.title : nil
+        guard let terminal = assistants.sendToAssistant(AuditSemanticPass.fixPrompt(chosen, revision: revision), submit: true, work: chosen.count > 1 ? .items : .parts) else {
             findingsProblem = "No assistant terminal could take the request. Nothing was sent."
             return
         }

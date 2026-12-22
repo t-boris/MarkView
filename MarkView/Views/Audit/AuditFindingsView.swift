@@ -49,17 +49,19 @@ struct AuditFindingsView: View {
             Text("Semantic pass").uiFont(size: 13, weight: .semibold).foregroundColor(palette.textBright)
             if let plan = host.passPlan, !plan.slices.isEmpty {
                 HStack(spacing: 6) {
-                    Text("Read the top").uiFont(size: 12).foregroundColor(palette.text)
+                    Text(host.mode == .change ? "Read up to" : "Read the top").uiFont(size: 12).foregroundColor(palette.text)
                     Stepper(value: $host.fileLimit, in: 5...100, step: 5) {
                         Text("\(host.fileLimit)").uiFont(size: 12, weight: .semibold).foregroundColor(palette.textBright).monospacedDigit()
                     }
                     .fixedSize()
-                    Text("hotspots of \(host.scope.isEmpty ? "the project" : "the chosen modules")").uiFont(size: 12).foregroundColor(palette.text)
+                    Text(host.mode == .change ? "changed files, the most complex first"
+                         : "hotspots of \(host.scope.isEmpty ? "the project" : "the chosen modules")").uiFont(size: 12).foregroundColor(palette.text)
                 }
                 Text("\(plan.assistant) will read \(count(plan.files, "file")) in \(count(plan.slices.count, "slice")) and return findings; "
                      + "a second call per slice checks every finding against the cited lines.")
                     .uiFont(size: 12).foregroundColor(palette.text).fixedSize(horizontal: false, vertical: true)
-                Text("Up to \(plan.slices.count * 2) assistant calls. The assistant reads the project folder and changes nothing.")
+                Text("Up to \(plan.slices.count * 2) assistant calls. The assistant reads the project folder and changes nothing."
+                     + (host.mode == .change ? " The change is read again first; a problem that was there before it is marked." : ""))
                     .uiFont(size: 11).foregroundColor(palette.textDim)
                 HStack(spacing: 8) {
                     Button("Start semantic pass") {
@@ -195,6 +197,7 @@ struct AuditFindingsView: View {
                             .strikethrough(finding.gone).lineLimit(1).truncationMode(.tail)
                         Spacer(minLength: 8)
                         if finding.gone { badge("gone", color: palette.textDim) }
+                        if finding.preExisting == true { badge("was there", color: palette.textDim) }
                         verdictBadge(finding)
                         Text(decisionText(finding.decision)).uiFont(size: 11)
                             .foregroundColor(finding.decision == .undecided ? palette.textDim : palette.text).frame(minWidth: 96, alignment: .trailing)
@@ -218,6 +221,9 @@ struct AuditFindingsView: View {
                 Text((finding.verdict == .confirmed ? "Confirmed: " : finding.verdict == .notConfirmed ? "Not confirmed: " : "Not checked: ") + finding.verdictReason)
                     .uiFont(size: 12).foregroundColor(finding.verdict == .notConfirmed ? palette.orange : palette.text)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            if finding.preExisting == true {
+                Text("This problem was there before the change.").uiFont(size: 11).foregroundColor(palette.textDim)
             }
             if finding.gone {
                 Text(finding.measured ? "The last run no longer measures this item over a threshold."

@@ -102,6 +102,8 @@ public struct AuditFileMeasurement: Equatable, Sendable {
     public let file: AuditFile
     public let functions: [AuditFunction]
     public let types: [AuditType]
+    /// The last line of each of `functions`, in the same order: what a change is compared with (REQ-010).
+    public let lastLines: [Int]
 }
 
 // MARK: - Languages
@@ -147,7 +149,7 @@ public enum CodeAudit {
         guard described.hasFunctionReader else {
             let file = AuditFile(path: path, language: described.name, lines: lineCount, isTest: isTest, hasFunctionReader: false,
                                  functions: 0, complexity: 0)
-            return AuditFileMeasurement(file: file, functions: [], types: [])
+            return AuditFileMeasurement(file: file, functions: [], types: [], lastLines: [])
         }
         let language = StaticCodeLanguage.detect(path: path)
         let stripped = StaticDependencyTracer.stripCommentsAndStrings(text, language: language)
@@ -157,12 +159,14 @@ public enum CodeAudit {
                                                            importLines: imports.importLines).symbols
 
         var functions: [AuditFunction] = []
+        var lastLines: [Int] = []
         var coveredUntil = 0
         for symbol in symbols.sorted(by: { ($0.startLine, -$0.endLine) < ($1.startLine, -$1.endLine) })
         where isCallable(symbol, stripped: stripped, language: language) {
             // A callable inside one already measured counts toward that one.
             if symbol.endLine <= coveredUntil { continue }
             coveredUntil = symbol.endLine
+            lastLines.append(symbol.endLine)
             functions.append(AuditFunction(
                 path: path, name: symbol.qualifiedName, line: symbol.startLine,
                 length: codeLineCount(codeLines, from: symbol.startLine, to: symbol.endLine),
@@ -176,7 +180,7 @@ public enum CodeAudit {
         }
         let file = AuditFile(path: path, language: described.name, lines: lineCount, isTest: isTest, hasFunctionReader: true,
                              functions: functions.count, complexity: functions.reduce(0) { $0 + $1.complexity })
-        return AuditFileMeasurement(file: file, functions: functions, types: types)
+        return AuditFileMeasurement(file: file, functions: functions, types: types, lastLines: lastLines)
     }
 
     // MARK: Callables

@@ -115,6 +115,8 @@ public struct AuditFinding: Codable, Equatable, Sendable, Identifiable {
     public var decision: AuditDecision
     /// The last pass read the file and did not find it again.
     public var gone: Bool
+    /// In the audit of a change: the problem was there before the change (REQ-010). Nil outside a change.
+    public var preExisting: Bool?
 
     public var id: String { key }
     public var label: String { "F-" + String(format: "%03d", number) }
@@ -141,6 +143,7 @@ public struct AuditFinding: Codable, Equatable, Sendable, Identifiable {
     /// The finding as the text of a record or of a request to fix it: evidence, recommendation and the acceptance count.
     public var reportText: String {
         var lines = ["**Principle:** \(principle.title) · **Severity:** \(severity.rawValue) · **Effort:** \(effort.rawValue)", ""]
+        if preExisting == true { lines += ["Was there before the audited change.", ""] }
         if measured {
             lines += ["Measured by the audit; no assistant wrote this finding.", ""]
         } else {
@@ -181,8 +184,12 @@ public struct AuditFindingDraft: Codable, Equatable, Sendable {
     public var evidence: [Lines]
     public var recommendation: String
     public var acceptance: String
+    /// In the audit of a change: whether the reviewer says the change itself brought the problem.
+    public var introduced: Bool?
 
-    public init(title: String, severity: String, effort: String, principle: String, evidence: [Lines], recommendation: String, acceptance: String) {
+    public init(title: String, severity: String, effort: String, principle: String, evidence: [Lines], recommendation: String, acceptance: String,
+                introduced: Bool? = nil) {
+        self.introduced = introduced
         self.title = title
         self.severity = severity
         self.effort = effort
@@ -284,8 +291,10 @@ public enum AuditFindings {
     }
 
     /// The findings of one slice that can be shown: every cited file is a measured file of the run and every cited line exists.
-    /// The others are counted as dropped (REQ-005).
-    public static func accept(_ drafts: [AuditFindingDraft], run: AuditRun) -> (findings: [AuditFinding], dropped: Int) {
+    /// The others are counted as dropped (REQ-005). With `changed` (the lines a change added, per path) every finding says
+    /// whether the change brought it: only when the reviewer says so and its evidence touches one of those lines.
+    public static func accept(_ drafts: [AuditFindingDraft], run: AuditRun,
+                              changed: [String: [ClosedRange<Int>]]? = nil) -> (findings: [AuditFinding], dropped: Int) {
         let lines = Dictionary(run.files.map { ($0.path, $0.lines) }, uniquingKeysWith: { first, _ in first })
         var findings: [AuditFinding] = []
         var dropped = 0
@@ -312,9 +321,16 @@ public enum AuditFindings {
                 key = "\(base)#\(copy)"
                 copy += 1
             }
-            findings.append(AuditFinding(key: key, title: title, severity: severity, effort: effort, principle: principle, evidence: evidence,
-                                         recommendation: draft.recommendation.trimmingCharacters(in: .whitespacesAndNewlines),
-                                         acceptance: draft.acceptance.trimmingCharacters(in: .whitespacesAndNewlines)))
+            var finding = AuditFinding(key: key, title: title, severity: severity, effort: effort, principle: principle, evidence: evidence,
+                                       recommendation: draft.recommendation.trimmingCharacters(in: .whitespacesAndNewlines),
+                                       acceptance: draft.acceptance.trimmingCharacters(in: .whitespacesAndNewlines))
+            if let changed {
+                let touches = evidence.contains { item in
+                    (changed[item.path] ?? []).contains { $0.overlaps(item.startLine...item.endLine) }
+                }
+                finding.preExisting = !(touches && draft.introduced != false)
+            }
+            findings.append(finding)
         }
         return (findings, dropped)
     }

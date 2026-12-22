@@ -4,7 +4,7 @@ import MarkViewCore
 #endif
 
 /// The Audit tab (Project Audit): the last run of the project as Summary, Hotspots, Functions and Findings, for the whole
-/// project or for chosen modules. A row opens its file at the line through `openFile`.
+/// project or for chosen modules, or the audit of a change (`AuditChangeView`). A row opens its file at the line through `openFile`.
 struct AuditView: View {
     @Environment(\.palette) private var palette
     @ObservedObject var host: AuditHost
@@ -24,7 +24,9 @@ struct AuditView: View {
         VStack(spacing: 0) {
             header
             Divider().background(palette.border)
-            if let stage = host.stage, host.run == nil {
+            if host.mode == .change {
+                AuditChangeView(host: host, openFile: openFile, expandedFindings: $expandedFindings)
+            } else if let stage = host.stage, host.run == nil {
                 progress(stage)
             } else if let run = host.run {
                 sections(run)
@@ -43,22 +45,28 @@ struct AuditView: View {
     private var header: some View {
         HStack(spacing: 10) {
             Text("Audit").uiFont(size: 14, weight: .semibold).foregroundColor(palette.textBright)
-            if let run = host.run {
-                scopeControl(run)
+            scopeControl
+            if host.mode == .change {
+                AuditChangePicker(host: host)
+            } else if let run = host.run {
                 Text(runLine(run)).uiFont(size: 11).foregroundColor(palette.textDim).lineLimit(1)
             }
             Spacer(minLength: 8)
-            if let problem = host.problem {
+            if let problem = host.mode == .change ? host.changeProblem : host.problem {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundColor(palette.orange).help(problem)
             }
             if let stage = host.stage {
-                if host.run != nil {
+                if host.mode == .change ? host.change != nil : host.run != nil {
                     ProgressView().controlSize(.small)
                     Text(stageTitle(stage)).uiFont(size: 11).foregroundColor(palette.textDim)
                 }
                 Button("Cancel") { host.cancel() }.controlSize(.small)
+            } else if host.mode == .change {
+                if host.change != nil {
+                    Button("Audit change") { host.startChange() }.controlSize(.small).keyboardShortcut(.defaultAction).disabled(host.isBusy)
+                }
             } else if host.run != nil {
-                Button("Run audit") { host.start() }.controlSize(.small).keyboardShortcut(.defaultAction)
+                Button("Run audit") { host.start() }.controlSize(.small).keyboardShortcut(.defaultAction).disabled(host.isBusy)
             }
         }
         .padding(.horizontal, 16).padding(.vertical, 10)
@@ -71,16 +79,20 @@ struct AuditView: View {
         return parts.joined(separator: " · ")
     }
 
-    private func scopeControl(_ run: AuditRun) -> some View {
+    /// What is audited: the whole project, chosen modules of it, or a change (REQ-010). It does not switch during a run or a pass.
+    private var scopeControl: some View {
         HStack(spacing: 6) {
-            Picker("", selection: Binding(get: { host.scope.isEmpty ? 0 : 1 }, set: { wantsModule in
-                if wantsModule == 0 { host.show(module: nil) } else { choosingModules = true }
+            Picker("", selection: Binding(get: { host.mode == .change ? 2 : host.scope.isEmpty ? 0 : 1 }, set: { chosen in
+                host.show(mode: chosen == 2 ? .change : .project)
+                guard chosen != 2, host.mode == .project else { return }
+                if chosen == 0 { host.show(module: nil) } else if host.run != nil { choosingModules = true }
             })) {
                 Text("Whole project").tag(0)
                 Text("Module").tag(1)
+                Text("Pull request").tag(2)
             }
-            .pickerStyle(.segmented).labelsHidden().fixedSize()
-            if !host.scope.isEmpty || choosingModules {
+            .pickerStyle(.segmented).labelsHidden().fixedSize().disabled(host.isBusy)
+            if host.mode == .project, let run = host.run, !host.scope.isEmpty || choosingModules {
                 Button { choosingModules.toggle() } label: {
                     HStack(spacing: 3) {
                         Text(scopeTitle).uiFont(size: 11).lineLimit(1)
@@ -149,6 +161,7 @@ struct AuditView: View {
 
     private func stageTitle(_ stage: AuditHost.Stage) -> String {
         switch stage {
+        case .change: return "Reading the change"
         case .listing: return "Listing files"
         case .measuring(let files): return "Measuring \(files.formatted()) files"
         case .history: return "Reading change history"
