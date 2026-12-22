@@ -1,0 +1,131 @@
+import Foundation
+
+/// What a run reads from the project folder: the source files to measure and what was left out, and the git facts
+/// (measured commit, uncommitted files, change history). Reads only; nothing under the project is written (REQ-009).
+public enum AuditSource {
+    public struct Files: Sendable {
+        /// Project-relative path -> text of every source file to measure.
+        public var texts: [String: String] = [:]
+        public var skipped: [AuditSkipReason: Int] = [:]
+    }
+
+    public struct GitFacts: Sendable {
+        public var commit: String?
+        public var uncommittedFiles = 0
+        public var history: AuditHistory
+    }
+
+    /// Why a listed path is not measured, or nil when it is a source file to read.
+    public static func skipReason(for path: String) -> AuditSkipReason? {
+        let components = path.split(separator: "/").map(String.init)
+        guard let name = components.last?.lowercased() else { return .notSource }
+        if components.dropLast().contains(where: { OrganismModelBuilder.skippedDirectories.contains($0) || $0 == "third_party" || $0 == "third-party" }) {
+            return .dependenciesAndBuild
+        }
+        if name.contains(".min.") || name.contains(".bundle.") || name.contains(".bundled.") || name.contains(".chunk.")
+            || name.contains(".generated.") || name.contains(".pb.") || name.hasSuffix(".g.dart")
+            || components.dropLast().contains(where: { ["generated", "__generated__", "gen"].contains($0.lowercased()) }) {
+            return .generatedOrMinified
+        }
+        return AuditLanguage.describe(path: path) == nil ? .notSource : nil
+    }
+
+    /// Lists the project the way git does (tracked and untracked, ignored files excluded), or walks the folder when it is
+    /// not a repository, and reads every source file. A tracked file deleted on disk is left out.
+    public static func readFiles(root: URL) async -> Files {
+        let canonicalRoot = ProjectPaths.canonical(root)
+        var result = Files()
+        for path in await listPaths(canonicalRoot: canonicalRoot) {
+            if Task.isCancelled { break }
+            // MarkView's own local data is not part of the project.
+            if path.hasPrefix(ProjectPaths.localFolderName + "/") { continue }
+            if let reason = skipReason(for: path) {
+                result.skipped[reason, default: 0] += 1
+                continue
+            }
+            let url = canonicalRoot.appendingPathComponent(path)
+            guard OrganismModelBuilder.isSafeRelativePath(path), ProjectPaths.containsStrictly(url, root: canonicalRoot),
+                  let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+                  values.isRegularFile == true, values.isSymbolicLink != true else { continue }
+            if let size = values.fileSize, size > OrganismModelBuilder.maxFileBytes {
+                result.skipped[.tooLarge, default: 0] += 1
+                continue
+            }
+            guard let data = try? Data(contentsOf: url), !data.contains(0),
+                  let text = String(data: data.starts(with: [0xEF, 0xBB, 0xBF]) ? Data(data.dropFirst(3)) : data, encoding: .utf8) else {
+                result.skipped[.unreadable, default: 0] += 1
+                continue
+            }
+            result.texts[path] = text
+        }
+        return result
+    }
+
+    private static func listPaths(canonicalRoot: URL) async -> [String] {
+        let listed = await Subprocess.run(SubprocessSpec(
+            executable: "git", arguments: ["-C", canonicalRoot.path, "ls-files", "-co", "--exclude-standard", "-z"],
+            timeout: 60, maxOutputBytes: SubprocessSpec.unboundedOutput
+        ))
+        if listed.succeeded {
+            return listed.stdout.split(separator: "\0").map { OrganismModelBuilder.normalizeRelativePath(String($0)) }.filter { !$0.isEmpty }.sorted()
+        }
+        guard let enumerator = FileManager.default.enumerator(
+            at: canonicalRoot, includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey]
+        ) else { return [] }
+        var paths: [String] = []
+        while let url = enumerator.nextObject() as? URL {
+            guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey]) else { continue }
+            if values.isSymbolicLink == true || values.isDirectory == true {
+                // A dependency folder is counted once, not walked.
+                if values.isSymbolicLink == true || OrganismModelBuilder.skippedDirectories.contains(url.lastPathComponent) {
+                    enumerator.skipDescendants()
+                }
+                continue
+            }
+            guard values.isRegularFile == true, let relative = ProjectPaths.relativePath(of: url, under: canonicalRoot) else { continue }
+            paths.append(OrganismModelBuilder.normalizeRelativePath(relative))
+        }
+        return paths.sorted()
+    }
+
+    /// The measured commit, the number of uncommitted files and the change history. One `git log` reads the history, with
+    /// no limit on its output and a 120 s timeout that is reported as such (REQ-003).
+    public static func readGit(root: URL, now: Date = Date()) async -> GitFacts {
+        let folder = ProjectPaths.canonical(root).path
+        func git(_ arguments: [String], timeout: TimeInterval = 30, unbounded: Bool = false) async -> SubprocessResult {
+            await Subprocess.run(SubprocessSpec(executable: "git", arguments: ["-C", folder] + arguments, timeout: timeout,
+                                                  maxOutputBytes: unbounded ? SubprocessSpec.unboundedOutput : 4 * 1024 * 1024))
+        }
+        guard await git(["rev-parse", "--is-inside-work-tree"]).succeeded else {
+            return GitFacts(history: .unavailable(.notARepository))
+        }
+        let head = await git(["rev-parse", "--short", "HEAD"])
+        let commit = head.succeeded ? head.stdout.trimmingCharacters(in: .whitespacesAndNewlines) : nil
+        // MarkView's own local data (the saved run among it) is not a change of the project.
+        let status = await git(["status", "--porcelain", "--", ".", ":(exclude)" + ProjectPaths.localFolderName], unbounded: true)
+        let uncommitted = status.succeeded ? status.stdout.split(separator: "\n").count : 0
+        // A repository with no commit yet has no history to read.
+        guard commit != nil else { return GitFacts(commit: nil, uncommittedFiles: uncommitted, history: .unavailable(.available)) }
+        let log = await git(AuditHistory.logArguments, timeout: 120, unbounded: true)
+        let history: AuditHistory = log.succeeded ? .parse(log: log.stdout, now: now) : .unavailable(log.timedOut ? .timedOut : .failed)
+        return GitFacts(commit: commit, uncommittedFiles: uncommitted, history: history)
+    }
+
+    /// Measures the files concurrently on the cooperative pool; a cancelled task returns what it has.
+    public static func measure(_ texts: [String: String]) async -> [AuditFileMeasurement] {
+        let paths = texts.keys.sorted()
+        let chunkSize = max(8, paths.count / max(1, ProcessInfo.processInfo.activeProcessorCount * 2) + 1)
+        var measured: [AuditFileMeasurement] = []
+        measured.reserveCapacity(paths.count)
+        await withTaskGroup(of: [AuditFileMeasurement].self) { group in
+            for start in stride(from: 0, to: paths.count, by: chunkSize) {
+                let chunk = Array(paths[start..<min(start + chunkSize, paths.count)])
+                group.addTask {
+                    chunk.compactMap { path in Task.isCancelled ? nil : texts[path].flatMap { CodeAudit.measure(path: path, text: $0) } }
+                }
+            }
+            for await part in group { measured.append(contentsOf: part) }
+        }
+        return measured.sorted { $0.file.path < $1.file.path }
+    }
+}

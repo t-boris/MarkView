@@ -54,6 +54,11 @@ public enum OrganismAnatomyAnalyzer {
         noiseCategory(for: relativePath) != nil
     }
 
+    /// True for a test, spec, mock or fixture file, by the same path rules that keep tests out of the organism.
+    public static func isTestPath(_ relativePath: String) -> Bool {
+        noiseCategory(for: relativePath) == .test
+    }
+
     private static func noiseCategory(for rawPath: String) -> NoiseCategory? {
         let norm = OrganismModelBuilder.normalizeRelativePath(rawPath)
         guard !norm.isEmpty else { return .config }

@@ -26,6 +26,13 @@ enum ToolTabViews {
         .qa: { AnyView(QATabView(model: $0.workspace.toolTabs.qa)) },
         .discussions: { AnyView(DiscussionsView(host: $0.workspace.toolTabs.discussions, store: $0.workspace.toolTabs.discussions.store)) },
         .changeReview: { AnyView(ProjectChangeReviewTab(review: $0.changeReview)) },
+        .audit: { context in
+            let workspace = context.workspace
+            return AnyView(AuditView(host: workspace.toolTabs.audit) { [weak workspace] path, line in
+                guard let workspace, let root = workspace.project.root else { return }
+                workspace.openFile(root.appendingPathComponent(path), line: line, endLine: nil)
+            })
+        },
         .uiStudio: { context in
             guard case .uiStudio(let session) = context.tab.kind else { return AnyView(EmptyView()) }
             return AnyView(UIStudioView(session: session))

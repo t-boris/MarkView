@@ -38,6 +38,8 @@ final class ToolTabsRouter: ToolOpening {
     private(set) lazy var deployments = DeploymentsHost(project: project, assistants: terminals, showTab: { [weak self] in self?.open(.deployments) })
     /// Questions asked before there is a feature, answered as pages (the Discussions tab).
     private(set) lazy var discussions = DiscussionsHost(project: project, showTab: { [weak self] in self?.open(.discussions) })
+    /// The measurements of the project and its last audit run (the Audit tab).
+    let audit = AuditHost()
     /// The state of the Workflow tab: the draft being edited survives a switch to another tab.
     let workflowEditor = WorkflowEditorModel()
     /// End-to-End QA: the scenarios of the project and the one being edited.
@@ -93,6 +95,7 @@ final class ToolTabsRouter: ToolOpening {
         switch id {
         case .deployments: return ToolOpener(prepare: { [unowned self] root in deployments.prepare(root) })
         case .discussions: return ToolOpener(prepare: { [unowned self] root in discussions.prepare(root) })
+        case .audit: return ToolOpener(prepare: { [unowned self] root in audit.prepare(root) })
         case .workflow: return ToolOpener(prepare: { [unowned self] _ in window.hostWindow?.makeKeyAndOrderFront(nil) })
         case .qa:
             return ToolOpener(prepare: { [unowned self] root in
@@ -137,6 +140,7 @@ final class ToolTabsRouter: ToolOpening {
     func projectOpened(_ root: URL) {
         deployments.projectOpened(root)
         discussions.projectOpened(root)
+        audit.projectOpened(root)
     }
 
     /// The window lets go of its folder: the stores forget it and the Cockpit ends its session for it.
@@ -145,12 +149,14 @@ final class ToolTabsRouter: ToolOpening {
         cockpit.projectClosed()
         deployments.projectClosed()
         discussions.projectClosed()
+        audit.projectClosed()
     }
 
     /// The window closes: the answers and records the tools started stop with it.
     func close() {
         tasks.cancelAll()
         discussions.close()
+        audit.close()
         uiStudio.close()
         deployments.close()
     }

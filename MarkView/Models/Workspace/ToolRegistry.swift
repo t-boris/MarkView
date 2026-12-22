@@ -18,6 +18,7 @@ struct ToolID: RawRepresentable, Hashable, Sendable {
     static let cockpit = ToolID(rawValue: "cockpit")
     static let discussions = ToolID(rawValue: "discussions")
     static let changeReview = ToolID(rawValue: "changeReview")
+    static let audit = ToolID(rawValue: "audit")
 }
 
 /// A keyboard shortcut as plain data; the menu turns it into a SwiftUI `KeyboardShortcut` and every other surface prints `hint`.
@@ -181,6 +182,13 @@ struct ToolRegistry: Sendable {
             toolbar: .afterBrowser,
             menu: ToolMenuEntry(slot: .afterAgents, order: 2, requiresFolder: false),
             welcome: ToolWelcomeTile(section: .start, order: 50, hint: "Ask before it is a feature"),
+            restorable: true
+        ),
+        ToolDescriptor(
+            id: .audit, title: "Audit", icon: "stethoscope", sentinelPath: ProjectPaths.sentinelRelativePath("audit"),
+            toolbar: .afterBrowser,
+            menu: ToolMenuEntry(slot: .afterWebPreview, order: 4, requiresFolder: true),
+            welcome: ToolWelcomeTile(section: .explore, order: 70, hint: "Complexity, size and hotspots"),
             restorable: true
         ),
         ToolDescriptor(

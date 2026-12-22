@@ -960,7 +960,7 @@ xcodebuild -project MarkView.xcodeproj -scheme MarkView -configuration Debug -de
 ```
 MarkView/
 ├── App/            MarkViewApp.swift: windows, menus, shortcuts, Finder "Open With"
-├── Models/         441 files in 22 domain folders (Workspace/, Shared/, AI/, Lifecycle/, Insight/, Git/, QA/, ...)
+├── Models/         441 files in 23 domain folders (Workspace/, Shared/, AI/, Lifecycle/, Insight/, Git/, QA/, ...)
 │   ├── Workspace/WorkspaceManager.swift   central state: tabs, files, AI routing, terminals
 │   ├── ArchitectureStore / Scanner, XRayCluster, CodeArchitecture
 │   │                                 X-Ray: scan, clustering, AI naming, overlays, PR X-Ray
@@ -978,7 +978,7 @@ MarkView/
 │   ├── CycleTime / CycleTimeReport / CycleTimeModel, EvidenceTimings, LifecycleLog, DefinitionOfDone
 │   ├── ProjectToolRunner, ControlToolRunner       the markview and markview-control MCP servers
 │   └── Remote/                       Remote Assistants (relay client)
-├── Views/          110 SwiftUI files in 20 domain folders: Workspace/ (ContentView, EditorView
+├── Views/          110 SwiftUI files in 21 domain folders: Workspace/ (ContentView, EditorView
 │                   (WKWebView), FileTreeView), Lifecycle/, Terminal/, Browser/, Git/,
 │                   Deployments/, Prototype/…
 ├── Bridge/         WebViewBridge (Swift ↔ JS), PDFExporter, BookPDFRenderer,
