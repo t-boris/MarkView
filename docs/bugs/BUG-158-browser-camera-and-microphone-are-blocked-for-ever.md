@@ -2,7 +2,7 @@
 type: bug
 id: BUG-158
 title: "Browser: camera and microphone are blocked for every site"
-status: in-review
+status: done
 severity: medium
 reporter: Boris Tsekinovsky
 created: 2026-12-22

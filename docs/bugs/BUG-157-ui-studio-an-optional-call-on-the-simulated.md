@@ -2,7 +2,7 @@
 type: bug
 id: BUG-157
 title: "UI Studio: an optional call on the simulated Electron bridge returns no promise"
-status: in-review
+status: done
 severity: high
 reporter: Boris Tsekinovsky
 created: 2026-12-21
