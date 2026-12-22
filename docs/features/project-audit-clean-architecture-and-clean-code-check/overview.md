@@ -2,7 +2,7 @@
 type: feature
 id: project-audit-clean-architecture-and-clean-code-check
 title: "Project Audit: Clean Architecture and Clean Code check for any project"
-status: backlog
+status: ready
 owner: Boris Tsekinovsky
 created: 2026-12-22
 provenance: Created by an AI agent through MarkView from Owner request 2026-12-22; docs/architecture/clean-code-audit-2026-12.md
