@@ -24,6 +24,7 @@ Feature specs and bug reports produced *by* the app live in [`docs/features`](..
 | 10 | [Operations runbook](./operations-runbook.md) | Build, run, debug a hang, logs, reset state, release |
 | 11 | [Glossary](./glossary.md) | Project vocabulary |
 | 12 | [Assistant call sites](./assistant-call-sites.md) | Every assistant call, the button behind it, and which calls run side by side (2026-11-27) |
+| 13 | [Clean Architecture and Clean Code audit, December 2026](./clean-code-audit-2026-12.md) | Audit of 7.66.2: measurements (complexity, size, duplication, unused code), hotspots, 8 defects to fix first, 10 patterns, 95 findings by slice with acceptance counts, and the owner's decision table |
 
 ## Module docs
 
