@@ -1,3 +1,63 @@
+# Project Audit: Clean Architecture and Clean Code check for any project (2026-12-22, plan awaiting Boris)
+
+Boris, 2026-12-22, after the manual audit of 7.66.2 (docs/architecture/clean-code-audit-2026-12.md): fix nothing and open no
+bugs now; make the audit a function of MarkView so that he runs it on every project, MarkView first. Earlier answers: on
+demand, local tools only, conventional thresholds, pragmatic Clean Architecture, per finding the choice report / record / fix.
+My six design questions got no separate answer; I took my own recommendations (built-in measurement, a tab of its own,
+semantic pass by button, stages). They are recorded as proposed decisions DEC-001..003, not accepted ones.
+
+Feature: project-audit-clean-architecture-and-clean-code-check (REQ-001..009 draft, DEC-001..003 proposed, HTML preview with
+13 states in the feature folder).
+
+Found while reading the code:
+
+- The AI menu already has "Codebase Audit" (WorkspaceManager+AIToolRuns.runAudit): the assistant writes documents into
+  docs/generated-architecture. It measures nothing. DEC-003 leaves it alone; renaming or folding it in is Boris's call.
+- MarkViewCore already strips comments and strings (StaticDependencyTracer.stripCommentsAndStrings) and gives function line
+  ranges (StaticSymbolIndex / StaticSymbolExtractor) for Swift, JS, TS, Python, Go, Rust and the C family. Nothing computes
+  per-function complexity or parameter count from them. ArchitectureScanner.functionComplexity counts words in unstripped
+  text and returns totals only.
+- No `git log --numstat` anywhere; ArchitectureScanner.gitHistory (private) is the closest reader of commits per path.
+- Adding a tool changes pinned hosted tests (WorkspaceAppearanceHostTests tool lists, WelcomeScreenHostTests tile order).
+- A Models/Audit folder may name Shared, AI and other feature domains, never Workspace; the host follows DiscussionsHost.
+
+Process:
+
+- [x] P1 Feature, requirements, decisions and preview recorded through the MarkView tools.
+- [ ] P2 Boris approves the preview and the stage order (and says what to do with the name clash) before any code.
+
+Stage 1, measurement and the tab (REQ-001, 002, 003, 009, saving of 007; minor bump, one pull request):
+
+- [ ] 1.1 MarkViewCore `CodeMetrics`: per function length, cyclomatic complexity, parameter count from stripped lines and
+      symbol ranges; per file and per type size; thresholds as one table. Tests: one fixture per language with expected
+      numbers, decision words in comments and strings, nested functions.
+- [ ] 1.2 MarkViewCore `AuditHistory`: parse one `git log --name-only` output into commits and bug-fix commits per path for
+      a period; hotspot score = commits x summed complexity. Tests on recorded log text; no git, deleted tracked file.
+- [ ] 1.3 MarkViewCore `AuditRun` (the saved result: commit, dirty flag, totals per language, functions over a threshold,
+      hotspots, skipped files with reasons) and `ProjectPaths.auditFolder`; the path-table test gets its row.
+- [ ] 1.4 App `Models/Audit/AuditHost` (after DiscussionsHost): lists files as git does, measures off the main thread with
+      stages and cancel through TaskBag, saves with SchemaVersionedStore, re-ranks hotspots on a period change without
+      measuring again.
+- [ ] 1.5 App `Views/Audit/AuditView`: empty, running, Summary, Hotspots, Functions; rows open the file at the line.
+- [ ] 1.6 Tool registration: ToolID `audit`, descriptor, builder, router opener and lifecycle hooks; the pinned hosted tests
+      updated; four pbxproj entries per file, `plutil -lint`.
+- [ ] 1.7 Verify: build, `swift test`, pure tier, `--changed`, architecture lint, SwiftLint ratchet; the real app through
+      app-probe on a fixture project and on MarkView itself, numbers compared with the lizard counts of the manual audit
+      and the differences explained. Then release.
+
+Stage 2, semantic pass and the three choices (REQ-005, 006): slices from hotspots, rubric prompt, findings schema,
+verification call, finding identity across runs, record through FeatureStore (duplicate key in front matter as
+QAFeatureStoreBugSink does), fix through AssistantPrompting.sendToAssistant. Planned in detail after stage 1 ships.
+
+Stage 3, dependency rule (REQ-004): rules file, proposed layering, violations and cycles, pure layers.
+
+Stage 4 (rest of REQ-007, REQ-008): control-number trend, Markdown report, optional external tools.
+
+Open for Boris:
+
+- The name clash with the existing "Codebase Audit" command (DEC-003).
+- Where the layers file lives (stage 3): in the project root so it is committed, or under .dde (local, git-ignored here).
+
 # Talk to the supervisor of a paused Cockpit run (2026-12-20, merged in 7.65.0, awaiting Boris)
 
 Boris, 2026-12-20, about the nodna run "Реализация NoDNA и запуск на Vercel" (unmanaged, paused at step 12 of 14, a

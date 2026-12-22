@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Preview: Project Audit</title>
+<style>
+  html, body { margin: 0; background: #141414; color: #cfcfcf; font: 13px -apple-system, BlinkMacSystemFont, sans-serif; }
+  .chrome { padding: 14px 18px 10px; max-width: 1200px; }
+  .chrome h1 { font-size: 15px; margin: 0 0 4px; color: #fff; font-weight: 600; }
+  .chrome p { margin: 0 0 10px; color: #9a9a9a; line-height: 1.45; }
+  .states { display: flex; flex-wrap: wrap; gap: 6px; }
+  .states button { background: #2a2a2c; color: #ddd; border: 1px solid #3a3a3d; border-radius: 6px; padding: 4px 10px; font: 12px -apple-system, sans-serif; cursor: pointer; }
+  .states button.on { background: #3b4a66; border-color: #5a74a3; color: #fff; }
+  .note { margin-top: 8px; color: #8a8a8a; font-size: 12px; min-height: 32px; line-height: 1.45; }
+
+  /* The Audit tab as it fills the window's tab area (Classic Dark). Fixture data, no real project. */
+  .window { width: 1200px; height: 760px; margin: 0 18px 24px; background: #1e1e1e; box-shadow: 0 0 0 1px #000, 0 8px 30px rgba(0,0,0,.5); display: flex; flex-direction: column; overflow: hidden; }
+  .tabbar { height: 30px; background: #252526; border-bottom: 1px solid #333; display: flex; align-items: flex-end; padding-left: 8px; gap: 2px; flex: none; }
+  .tabbar span { padding: 6px 12px; font-size: 12px; color: #8a8a8a; border-radius: 5px 5px 0 0; }
+  .tabbar span.cur { background: #1e1e1e; color: #e6e6e6; }
+  .head { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid #333; flex: none; }
+  .head .title { font-size: 14px; font-weight: 600; color: #fff; }
+  .head .meta { color: #8a8a8a; font-size: 12px; }
+  .head .grow { flex: 1; }
+  .btn { background: #333336; color: #ddd; border: 1px solid #45454a; border-radius: 5px; padding: 4px 10px; font-size: 12px; cursor: pointer; white-space: nowrap; }
+  .btn.pri { background: #0e639c; border-color: #1177bb; color: #fff; }
+  .btn.off { opacity: .45; cursor: default; }
+  .sections { display: flex; gap: 2px; padding: 8px 16px 0; border-bottom: 1px solid #333; flex: none; }
+  .sections div { padding: 5px 11px 7px; font-size: 12px; color: #9a9a9a; cursor: pointer; border-bottom: 2px solid transparent; }
+  .sections div.cur { color: #fff; border-bottom-color: #569cd6; }
+  .sections div b { font-weight: 500; color: #808080; margin-left: 4px; }
+  .body { flex: 1; overflow: auto; padding: 14px 16px; }
+  .center { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 10px; color: #9a9a9a; }
+  .center h2 { color: #e6e6e6; font-size: 16px; font-weight: 600; margin: 0; }
+  .center ul { text-align: left; line-height: 1.7; margin: 0; padding-left: 18px; }
+  .bar { width: 360px; height: 6px; background: #333; border-radius: 3px; overflow: hidden; }
+  .bar i { display: block; height: 100%; width: 46%; background: #569cd6; }
+  .cards { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; margin-bottom: 16px; }
+  .card { background: #252526; border: 1px solid #333; border-radius: 6px; padding: 10px 12px; }
+  .card .k { font-size: 11px; color: #8a8a8a; }
+  .card .v { font-size: 22px; color: #fff; font-weight: 600; margin: 2px 0; font-variant-numeric: tabular-nums; }
+  .card .d { font-size: 11px; }
+  .good { color: #6bbf73; } .bad { color: #e06c6c; } .dim { color: #808080; }
+  h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: #8a8a8a; margin: 16px 0 6px; font-weight: 600; }
+  table { border-collapse: collapse; width: 100%; font-size: 12px; }
+  th { text-align: left; color: #8a8a8a; font-weight: 500; padding: 5px 8px; border-bottom: 1px solid #333; white-space: nowrap; }
+  td { padding: 5px 8px; border-bottom: 1px solid #2a2a2a; white-space: nowrap; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
+  td.f { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11.5px; color: #9cdcfe; }
+  tr.row:hover td { background: #2a2d2e; cursor: pointer; }
+  tr.sel td { background: #094771; }
+  .warn { color: #d7ba7d; } .high { color: #e06c6c; font-weight: 600; }
+  .pill { display: inline-block; padding: 1px 7px; border-radius: 9px; font-size: 11px; }
+  .pill.critical { background: #5a1d1d; color: #ffb3b3; } .pill.hi { background: #5a3a1d; color: #ffd2a6; }
+  .pill.medium { background: #4d4a1f; color: #f0e6a0; } .pill.low { background: #2f3b2f; color: #b5d6b5; }
+  .pill.ok { background: #1f3d2a; color: #9be0b0; } .pill.no { background: #3a3a3d; color: #bbb; } .pill.st { background: #263a52; color: #a9cdf5; }
+  .filters { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; color: #8a8a8a; font-size: 12px; }
+  .seg { display: inline-flex; border: 1px solid #45454a; border-radius: 5px; overflow: hidden; }
+  .seg span { padding: 3px 9px; background: #2a2a2c; color: #bbb; border-right: 1px solid #45454a; }
+  .seg span:last-child { border-right: 0; } .seg span.cur { background: #3b4a66; color: #fff; }
+  .split { display: flex; gap: 14px; height: 100%; }
+  .split .list { flex: 1.25; overflow: auto; } .split .detail { flex: 1; background: #252526; border: 1px solid #333; border-radius: 6px; padding: 12px 14px; overflow: auto; }
+  .detail h2 { font-size: 14px; color: #fff; margin: 0 0 6px; line-height: 1.35; }
+  .detail p { margin: 6px 0; line-height: 1.5; color: #c8c8c8; white-space: normal; }
+  .detail .lbl { font-size: 11px; color: #8a8a8a; text-transform: uppercase; letter-spacing: .04em; margin-top: 12px; }
+  .ev { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11.5px; color: #9cdcfe; line-height: 1.7; }
+  .choices { display: flex; gap: 6px; margin-top: 14px; flex-wrap: wrap; }
+  .box { background: #252526; border: 1px solid #333; border-radius: 6px; padding: 12px 14px; margin-bottom: 12px; line-height: 1.55; }
+  .box.ask { border-color: #5a74a3; }
+  pre { background: #1a1a1a; border: 1px solid #333; border-radius: 5px; padding: 10px; font: 11.5px ui-monospace, "SF Mono", Menlo, monospace; color: #ce9178; margin: 8px 0; overflow: auto; }
+  input[type=checkbox] { accent-color: #569cd6; }
+</style>
+</head>
+<body>
+<div class="chrome">
+  <h1>Project Audit: the Audit tab</h1>
+  <p>A new tool tab. The buttons below walk through every state the requirements name; the section tabs and rows inside the window
+     are also clickable. All data is a made-up fixture project ("storefront").</p>
+  <div class="states" id="states"></div>
+  <div class="note" id="note"></div>
+</div>
+<div class="window">
+  <div class="tabbar"><span>README.md</span><span>Issues</span><span class="cur">Audit</span></div>
+  <div class="head" id="head"></div>
+  <div class="sections" id="sections"></div>
+  <div class="body" id="body"></div>
+</div>
+<script>
+  var sections = [
+    ["summary", "Summary", ""], ["hotspots", "Hotspots", "30"], ["functions", "Functions", "214"],
+    ["layers", "Layers", "9"], ["findings", "Findings", "17"], ["tools", "Tools", ""]
+  ];
+  var states = [
+    { key: "empty", label: "Never audited", section: null,
+      note: "REQ-001. Nothing has run and nothing runs by itself. One button; the text says what a run does and that it stays on this Mac." },
+    { key: "running", label: "Measuring", section: null,
+      note: "REQ-001. The stage is named, the run can be cancelled; the previous result (if any) stays until the new one is finished." },
+    { key: "summary", label: "Summary", section: "summary",
+      note: "REQ-002, REQ-007. Control numbers with the change since the previous run (green = better, red = worse), per-language table, what was skipped and why. Header: measured commit, uncommitted changes, Export report." },
+    { key: "hotspots", label: "Hotspots", section: "hotspots",
+      note: "REQ-003. Score = commits in the period x summed complexity. The period switch re-ranks without measuring again. A row opens the file." },
+    { key: "nogit", label: "Hotspots, no git", section: "hotspots",
+      note: "REQ-003. A folder that is not a git repository: measurements stay, hotspots say history is unavailable." },
+    { key: "functions", label: "Functions", section: "functions",
+      note: "REQ-002. Every function over a threshold: length, complexity, parameters; yellow = over the first threshold, red = over the second. A row opens the file at the line. 'Make a finding' turns a measured item into a finding (REQ-006)." },
+    { key: "proposal", label: "Layers: proposal", section: "layers",
+      note: "REQ-004. No rules file yet: MarkView proposes layers from the folders and imports. Nothing is checked until the person accepts or edits." },
+    { key: "layers", label: "Layers: violations", section: "layers",
+      note: "REQ-004. Violations per pair of layers, each with file and line; unassigned files are counted, uncovered languages are named." },
+    { key: "confirm", label: "Semantic pass: confirm", section: "findings",
+      note: "REQ-005. The pass starts only after this confirmation: how many slices and files, which assistant and model, that it reads only and changes nothing." },
+    { key: "reading", label: "Semantic pass: reading", section: "findings",
+      note: "REQ-005. Slice by slice; findings of finished slices are already listed as 'not checked' until the verification call confirms them. Cancel keeps what is done." },
+    { key: "findings", label: "Findings", section: "findings",
+      note: "REQ-005, REQ-006. Each finding: severity, effort, verification state, decision. The detail shows principle, evidence (clickable file:line), recommendation, acceptance count and the three choices." },
+    { key: "selection", label: "Findings: selection", section: "findings",
+      note: "REQ-006. Several findings selected: keep, record or send to fix in one action. One finding here is already recorded (link to BUG-012), one was sent to an assistant, one is gone since the last run." },
+    { key: "tools", label: "Tools", section: "tools",
+      note: "REQ-008. Installed analysis tools are optional and off by default; MarkView never installs one. A failed or missing tool leaves the built-in results unchanged." }
+  ];
+
+  function el(id) { return document.getElementById(id); }
+  function pill(c, t) { return '<span class="pill ' + c + '">' + t + '</span>'; }
+
+  function head(state) {
+    if (state === "empty") return '<span class="title">Audit</span><span class="meta">storefront</span><span class="grow"></span>';
+    if (state === "running") return '<span class="title">Audit</span><span class="meta">storefront · measuring…</span><span class="grow"></span><span class="btn">Cancel</span>';
+    return '<span class="title">Audit</span><span class="meta">storefront · run of 22 Dec 2026, 14:05 · commit 4f2a91c · 3 uncommitted files</span>' +
+           '<span class="grow"></span><span class="btn">Export report…</span><span class="btn">Semantic pass…</span><span class="btn pri">Run audit</span>';
+  }
+
+  var views = {
+    empty: function () {
+      return '<div class="center"><h2>This project has not been audited</h2>' +
+        '<ul><li>Measures every function: length, complexity, parameters</li><li>Finds files and types that grew too large</li>' +
+        '<li>Ranks hotspots: complex code that changes often</li><li>Runs on this Mac only; reads the project, changes nothing</li></ul>' +
+        '<span class="btn pri">Run audit</span><span class="dim">The assistant is not called. A semantic pass is a separate step you start yourself.</span></div>';
+    },
+    running: function () {
+      return '<div class="center"><h2>Measuring functions</h2><div class="bar"><i></i></div>' +
+        '<span>612 of 1,318 files · Swift, TypeScript, Python</span><span class="dim">Next: reading change history, ranking hotspots</span></div>';
+    },
+    summary: function () {
+      var c = [["Functions over complexity 10", "214", "−12 since 14 Dec", "good"], ["Functions over 50 lines", "96", "−4", "good"],
+               ["Files over 500 lines", "41", "+2", "bad"], ["Layer violations", "9", "no change", "dim"], ["Open findings", "17", "5 critical or high", "dim"]];
+      var h = '<div class="cards">' + c.map(function (x) {
+        return '<div class="card"><div class="k">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d ' + x[3] + '">' + x[2] + '</div></div>'; }).join("") + '</div>';
+      h += '<h3>By language (production code)</h3><table><tr><th>Language</th><th class="n">Files</th><th class="n">Functions</th><th class="n">Complexity &gt;10</th><th class="n">&gt;25</th><th class="n">Length &gt;50</th><th class="n">&gt;100</th><th class="n">Params &gt;5</th><th class="n">Files &gt;500</th><th class="n">&gt;1,000</th></tr>' +
+        [["Swift", 402, "5,120", 131, 22, 58, 11, 40, 27, 6], ["TypeScript", 611, "3,904", 74, 9, 33, 4, 12, 13, 1], ["Python", 88, 640, 9, 0, 5, 0, 3, 1, 0]].map(function (r) {
+          return '<tr><td>' + r[0] + '</td>' + r.slice(1).map(function (v) { return '<td class="n">' + v + '</td>'; }).join("") + '</tr>'; }).join("") + '</table>';
+      h += '<h3>Tests (shown separately)</h3><table><tr><td>217 files · 2,310 functions · 14 over complexity 10 · 31 over 50 lines</td></tr></table>';
+      h += '<h3>Not measured</h3><table><tr><td>Skipped 1,902 files: 1,740 dependencies and build output, 96 generated or minified, 4 over 512 KB, 62 configuration and data</td></tr>' +
+           '<tr><td>Size only, no function reader: Ruby (12 files), Shell (9 files)</td></tr></table>';
+      return h;
+    },
+    hotspots: function () {
+      var rows = [["src/checkout/CheckoutFlow.ts", 64, 11, 412, "1,840", "26,368"], ["App/Sync/SyncEngine.swift", 51, 9, 388, "1,612", "19,788"],
+                  ["src/catalog/filters.ts", 47, 4, 201, 930, "9,447"], ["App/Cart/CartStore.swift", 38, 7, 176, 744, "6,688"],
+                  ["api/orders/service.py", 29, 6, 148, 610, "4,292"], ["App/UI/ProductView.swift", 33, 2, 97, 880, "3,201"]];
+      return '<div class="filters">Period <span class="seg"><span>3 months</span><span class="cur">6 months</span><span>12 months</span><span>All</span></span>' +
+        '<span>214 commits in the period</span></div>' +
+        '<table><tr><th>File</th><th class="n">Commits</th><th class="n">Bug fixes</th><th class="n">Summed complexity</th><th class="n">Lines</th><th class="n">Score</th></tr>' +
+        rows.map(function (r) { return '<tr class="row"><td class="f">' + r[0] + '</td>' + r.slice(1).map(function (v) { return '<td class="n">' + v + '</td>'; }).join("") + '</tr>'; }).join("") + '</table>';
+    },
+    nogit: function () {
+      return '<div class="box">History is unavailable: this folder is not a git repository. Hotspots need the number of commits per file.' +
+        '<br><span class="dim">The measurements in Summary and Functions are complete.</span></div>';
+    },
+    functions: function () {
+      var rows = [["App/Sync/SyncEngine.swift", "reconcile(local:remote:)", 212, 148, "high", 61, "high", 4, ""],
+                  ["src/checkout/CheckoutFlow.ts", "submitOrder", 88, 132, "high", 44, "high", 7, "warn"],
+                  ["src/catalog/filters.ts", "applyFilters", 40, 96, "warn", 31, "high", 9, "high"],
+                  ["api/orders/service.py", "create_order", 55, 71, "warn", 18, "warn", 6, "warn"],
+                  ["App/Cart/CartStore.swift", "apply(_:)", 130, 58, "warn", 14, "warn", 2, ""]];
+      return '<div class="filters">Show <span class="seg"><span class="cur">Over a threshold</span><span>All</span></span>' +
+        '<span class="seg"><span class="cur">Production</span><span>Tests</span></span>' +
+        '<span class="seg"><span class="cur">All languages</span><span>Swift</span><span>TypeScript</span><span>Python</span></span><span style="flex:1"></span><span class="btn off">Make a finding</span></div>' +
+        '<table><tr><th></th><th>File</th><th>Function</th><th class="n">Line</th><th class="n">Length</th><th class="n">Complexity</th><th class="n">Parameters</th></tr>' +
+        rows.map(function (r) {
+          return '<tr class="row"><td><input type="checkbox"></td><td class="f">' + r[0] + '</td><td>' + r[1] + '</td><td class="n">' + r[2] + '</td>' +
+            '<td class="n ' + r[4] + '">' + r[3] + '</td><td class="n ' + r[6] + '">' + r[5] + '</td><td class="n ' + r[8] + '">' + r[7] + '</td></tr>'; }).join("") + '</table>' +
+        '<p class="dim">Thresholds: complexity 10 / 25 · length 50 / 100 lines · parameters 5 / 8. Nested functions and closures count toward the function that contains them.</p>';
+    },
+    proposal: function () {
+      return '<div class="box ask"><b>No layers are declared for this project.</b> The dependency rule needs to know which folders are inner and which are outer. ' +
+        'This is a proposal from the folder structure and the imports; nothing is checked until you accept or edit it.' +
+        '<pre>{\n  "layers": [            // inner first: a layer may use the ones above it in this list\n' +
+        '    { "name": "Domain",         "paths": ["App/Domain/**", "src/domain/**"], "pure": true },\n' +
+        '    { "name": "Application",    "paths": ["App/Sync/**", "App/Cart/**", "src/checkout/**", "src/catalog/**"] },\n' +
+        '    { "name": "Infrastructure", "paths": ["App/Storage/**", "App/Network/**", "api/**"] },\n' +
+        '    { "name": "UI",             "paths": ["App/UI/**", "src/components/**"] }\n  ]\n}</pre>' +
+        '<span class="dim">Saved as audit-rules.json in the project. 38 files match no layer.</span>' +
+        '<div class="choices"><span class="btn pri">Accept and check</span><span class="btn">Edit the file…</span><span class="btn">Not now</span></div></div>';
+    },
+    layers: function () {
+      var rows = [["App/Domain/Order.swift", 3, "Domain", "pure", "imports SwiftUI"], ["App/Domain/Price.swift", 41, "Domain → Infrastructure", "inward", "uses PriceCache"],
+                  ["src/domain/cart.ts", 2, "Domain → UI", "inward", "imports ../components/Toast"], ["App/Sync/SyncEngine.swift", 17, "Application → UI", "inward", "uses ProductView"]];
+      return '<div class="cards" style="grid-template-columns:repeat(4,1fr)"><div class="card"><div class="k">Violations</div><div class="v">9</div><div class="d dim">no change</div></div>' +
+        '<div class="card"><div class="k">Cycles between layers</div><div class="v">1</div><div class="d dim">Application ↔ UI</div></div>' +
+        '<div class="card"><div class="k">Unassigned files</div><div class="v">38</div><div class="d dim">match no layer</div></div>' +
+        '<div class="card"><div class="k">Not covered</div><div class="v">Python</div><div class="d dim">imports not resolved</div></div></div>' +
+        '<div class="filters"><span class="btn">Edit layers…</span><span style="flex:1"></span><span class="btn off">Make a finding</span></div>' +
+        '<table><tr><th></th><th>File</th><th class="n">Line</th><th>Layers</th><th>Rule</th><th>What</th></tr>' +
+        rows.map(function (r) { return '<tr class="row"><td><input type="checkbox"></td><td class="f">' + r[0] + '</td><td class="n">' + r[1] + '</td><td>' + r[2] + '</td><td>' +
+          (r[3] === "pure" ? "pure layer" : "depends outward") + '</td><td>' + r[4] + '</td></tr>'; }).join("") + '</table>';
+    },
+    confirm: function () {
+      return '<div class="box ask"><b>Semantic pass</b><br>The project\'s assistant reads the top hotspots by a Clean Architecture and Clean Code rubric and returns findings. ' +
+        'A second call then checks every finding against the cited lines.<br><br>' +
+        '<table style="width:auto"><tr><td class="dim">Assistant</td><td>Claude Code · the project\'s model</td></tr>' +
+        '<tr><td class="dim">Reads</td><td>Top <span class="seg"><span>10</span><span class="cur">30</span><span>60</span></span> hotspots = 30 files in 6 slices, about 21,000 lines</td></tr>' +
+        '<tr><td class="dim">Calls</td><td>6 reading calls + 6 verification calls</td></tr>' +
+        '<tr><td class="dim">Access</td><td>Reads the project folder only. Changes nothing.</td></tr></table>' +
+        '<div class="choices"><span class="btn pri">Start the pass</span><span class="btn">Cancel</span></div></div>';
+    },
+    reading: function () {
+      var s = [["checkout", "5 files", "4 findings · verified", "ok"], ["Sync", "6 files", "3 findings · verifying…", "st"], ["catalog", "5 files", "reading…", "st"],
+               ["Cart", "4 files", "waiting", "no"], ["api/orders", "5 files", "waiting", "no"], ["UI", "5 files", "waiting", "no"]];
+      return '<div class="filters"><b style="color:#e6e6e6">Semantic pass · slice 3 of 6</b><span style="flex:1"></span><span class="btn">Cancel (keeps finished slices)</span></div>' +
+        '<table><tr><th>Slice</th><th>Files</th><th>State</th></tr>' + s.map(function (r) {
+          return '<tr><td>' + r[0] + '</td><td>' + r[1] + '</td><td>' + pill(r[3], r[2]) + '</td></tr>'; }).join("") + '</table>';
+    },
+    findings: function () { return findings(false); },
+    selection: function () { return findings(true); },
+    tools: function () {
+      var t = [["jscpd", "Duplicated code", "installed", "TypeScript, Swift, Python", true, "1.8 % duplicated · 23 clones"],
+               ["Periphery", "Unused Swift code", "installed", "Swift", false, "off"],
+               ["SwiftLint", "Swift lint, default rules", "installed", "Swift", true, "failed: exit 2 (see details)"],
+               ["ESLint", "JavaScript and TypeScript lint", "not installed", "TypeScript", false, "not installed"]];
+      return '<div class="box">Tools already installed on this Mac can add their results to a run. They are optional: MarkView installs nothing and does not change the project\'s lint configuration.</div>' +
+        '<table><tr><th>Use</th><th>Tool</th><th>What it adds</th><th>Installed</th><th>Applies to</th><th>Last run</th></tr>' + t.map(function (r) {
+          return '<tr><td><input type="checkbox"' + (r[4] ? " checked" : "") + (r[2] === "not installed" ? " disabled" : "") + '></td><td>' + r[0] + '</td><td>' + r[1] + '</td><td>' +
+            pill(r[2] === "installed" ? "ok" : "no", r[2]) + '</td><td>' + r[3] + '</td><td class="' + (r[5].indexOf("failed") === 0 ? "bad" : "dim") + '">' + r[5] + '</td></tr>'; }).join("") + '</table>';
+    }
+  };
+
+  function findings(selecting) {
+    var rows = [
+      ["A-01", "critical", "L", "SyncEngine is the whole feature: state, network, storage and UI updates in one type", "confirmed", selecting ? "recorded · BUG-012" : "undecided"],
+      ["A-02", "hi", "M", "Order (Domain) imports SwiftUI to format prices", "confirmed", selecting ? "sent to fix · Claude Code" : "undecided"],
+      ["A-03", "hi", "M", "submitOrder decides the retry policy from words in the error message", "confirmed", "undecided"],
+      ["A-04", "medium", "S", "Three parsers for the same price string", "not confirmed", "undecided"],
+      ["A-05", "medium", "M", "CartStore.apply(_:) has 14 branches for 5 event kinds", "not checked", "kept in the report"],
+      ["A-06", "low", "S", "applyFilters takes 9 parameters, 6 always passed together", "confirmed", selecting ? "gone since the last run" : "undecided"]
+    ];
+    var sevName = { critical: "critical", hi: "high", medium: "medium", low: "low" };
+    var list = '<div class="filters">' + (selecting
+        ? '<b style="color:#e6e6e6">2 selected</b><span class="btn">Keep in the report</span><span class="btn">Record as bugs…</span><span class="btn pri">Fix with the assistant</span>'
+        : 'Severity <span class="seg"><span class="cur">All</span><span>Critical</span><span>High</span><span>Medium</span><span>Low</span></span>' +
+          '<span class="seg"><span class="cur">Undecided</span><span>All</span></span>') + '</div>' +
+      '<table><tr><th></th><th>Id</th><th>Severity</th><th>Effort</th><th>Finding</th><th>Checked</th><th>Decision</th></tr>' +
+      rows.map(function (r, i) {
+        var chosen = selecting ? (i === 2 || i === 3) : i === 2;
+        return '<tr class="row' + (chosen && !selecting ? " sel" : "") + '"><td><input type="checkbox"' + (selecting && chosen ? " checked" : "") + '></td><td>' + r[0] + '</td><td>' + pill(r[1], sevName[r[1]]) +
+          '</td><td>' + r[2] + '</td><td style="white-space:normal">' + r[3] + '</td><td>' + pill(r[4] === "confirmed" ? "ok" : "no", r[4]) + '</td><td class="dim">' + r[5] + '</td></tr>'; }).join("") + '</table>' +
+      '<p class="dim">2 findings dropped: the cited lines do not exist.</p>';
+    var detail = '<h2>A-03 · submitOrder decides the retry policy from words in the error message</h2>' +
+      pill("hi", "high") + ' ' + pill("no", "effort M") + ' ' + pill("ok", "confirmed") +
+      '<div class="lbl">Principle</div><p>State and decisions as strings: a domain decision depends on presentation text.</p>' +
+      '<div class="lbl">Evidence</div><div class="ev">src/checkout/CheckoutFlow.ts:131-149<br>src/checkout/CheckoutFlow.ts:204<br>src/checkout/errors.ts:12-30</div>' +
+      '<div class="lbl">Recommendation</div><p>Give the failure a typed cause (declined, timeout, out of stock) where it is produced and choose the retry from the cause.</p>' +
+      '<div class="lbl">Done when</div><p>Comparisons of <code>error.message</code> text in <code>src/checkout</code> = 0 (now 7).</p>' +
+      '<div class="lbl">Verification</div><p class="dim">The cited lines were read again: the three message comparisons are there and select the retry branch.</p>' +
+      '<div class="choices"><span class="btn">Keep in the report</span><span class="btn">Record as a bug…</span><span class="btn">Record as a feature…</span><span class="btn pri">Fix with the assistant</span></div>';
+    return '<div class="split"><div class="list">' + list + '</div><div class="detail">' + detail + '</div></div>';
+  }
+
+  var current = "summary";
+  function show(key) {
+    current = key;
+    var st = states.filter(function (s) { return s.key === key; })[0];
+    el("states").innerHTML = states.map(function (s) {
+      return '<button class="' + (s.key === key ? "on" : "") + '" data-key="' + s.key + '">' + s.label + '</button>'; }).join("");
+    el("note").textContent = st.note;
+    el("head").innerHTML = head(key);
+    el("sections").style.display = st.section ? "flex" : "none";
+    el("sections").innerHTML = sections.map(function (s) {
+      return '<div class="' + (s[0] === st.section ? "cur" : "") + '" data-section="' + s[0] + '">' + s[1] + (s[2] ? "<b>" + s[2] + "</b>" : "") + '</div>'; }).join("");
+    el("body").innerHTML = views[key]();
+  }
+  el("states").addEventListener("click", function (e) { var k = e.target.getAttribute("data-key"); if (k) show(k); });
+  el("sections").addEventListener("click", function (e) {
+    var t = e.target.closest("[data-section]"); if (!t) return;
+    var first = states.filter(function (s) { return s.section === t.getAttribute("data-section") && s.key !== "nogit" && s.key !== "proposal" && s.key !== "confirm" && s.key !== "reading"; })[0];
+    if (first) show(first.key);
+  });
+  show(current);
+</script>
+</body>
+</html>
