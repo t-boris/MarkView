@@ -685,6 +685,18 @@ extension BrowserSession: WKNavigationDelegate, WKUIDelegate {
         completionHandler(prompts.confirm(question, proceedingWith: 0))
     }
 
+    /// A page's camera or microphone request (BUG-158). A page the person is looking at gets WebKit's own question, which
+    /// names the site and the devices; a page an agent is driving, or one that is not on screen, is refused without one.
+    static func mediaCaptureDecision(automating: Bool, onScreen: Bool) -> WKPermissionDecision {
+        automating || !onScreen ? .deny : .prompt
+    }
+
+    func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo,
+                 type: WKMediaCaptureType, decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) {
+        let automating = activeAutomationCount > 0 || backgroundAutomationCount > 0
+        decisionHandler(Self.mediaCaptureDecision(automating: automating, onScreen: webView.window?.isVisible == true))
+    }
+
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor ([URL]?) -> Void) {
         if backgroundAutomationCount > 0 || (activeAutomationCount > 0 && webView.window == nil) {

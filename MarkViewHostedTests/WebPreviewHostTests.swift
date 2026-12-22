@@ -244,6 +244,12 @@ check("full url kept", BrowserAddress.url(from: "http://192.168.1.4:8080/x")?.ab
 check("words search", BrowserAddress.url(from: "swift concurrency")?.host == "duckduckgo.com")
 check("private address is local", BrowserAddress.isLocal("10.0.0.5") && BrowserAddress.isLocal("172.20.1.1") && !BrowserAddress.isLocal("8.8.8.8"))
 
+// MARK: Camera and microphone (BUG-158)
+
+check("a page on screen is asked about camera and microphone", BrowserSession.mediaCaptureDecision(automating: false, onScreen: true) == .prompt)
+check("a page an agent drives is refused the camera", BrowserSession.mediaCaptureDecision(automating: true, onScreen: true) == .deny)
+check("a page that is not on screen is refused the camera", BrowserSession.mediaCaptureDecision(automating: false, onScreen: false) == .deny)
+
 try? fm.removeItem(at: tmp)
 // MARK: Terminal browser bridge
 

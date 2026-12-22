@@ -92,6 +92,12 @@ final class BrowserPopup: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
         return nil
     }
 
+    /// A popup the person sees (a meeting or a device test opened by the page) asks like its tab does; a hidden one is refused.
+    func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo,
+                 type: WKMediaCaptureType, decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) {
+        decisionHandler(BrowserSession.mediaCaptureDecision(automating: false, onScreen: isVisible))
+    }
+
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
         let scheme = navigationAction.request.url?.scheme?.lowercased() ?? "about"
