@@ -43,23 +43,42 @@ public enum AuditSource {
                 result.skipped[reason, default: 0] += 1
                 continue
             }
-            let url = canonicalRoot.appendingPathComponent(path)
-            guard OrganismModelBuilder.isSafeRelativePath(path), ProjectPaths.containsStrictly(url, root: canonicalRoot),
-                  let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
-                  values.isRegularFile == true, values.isSymbolicLink != true else { continue }
-            if let size = values.fileSize, size > OrganismModelBuilder.maxFileBytes {
-                result.skipped[.tooLarge, default: 0] += 1
-                continue
+            switch text(of: path, canonicalRoot: canonicalRoot) {
+            case .success(let text): result.texts[path] = text
+            case .failure(.skipped(let reason)): result.skipped[reason, default: 0] += 1
+            case .failure(.notAFile): break
             }
-            guard let data = try? Data(contentsOf: url), !data.contains(0),
-                  let text = String(data: data.starts(with: [0xEF, 0xBB, 0xBF]) ? Data(data.dropFirst(3)) : data, encoding: .utf8) else {
-                result.skipped[.unreadable, default: 0] += 1
-                continue
-            }
-            result.texts[path] = text
         }
         return result
     }
+
+    /// Why the text of a listed path was not read.
+    public enum Unread: Error, Sendable {
+        /// Deleted on disk, a folder, a link, or a path that leaves the project.
+        case notAFile
+        case skipped(AuditSkipReason)
+    }
+
+    /// The text of a file of the project, read the way a run reads it: a regular file inside the folder (no link),
+    /// up to 512 KB, UTF-8.
+    public static func text(of path: String, canonicalRoot: URL) -> Result<String, Unread> {
+        let url = canonicalRoot.appendingPathComponent(path)
+        guard OrganismModelBuilder.isSafeRelativePath(path), ProjectPaths.containsStrictly(url, root: canonicalRoot),
+              let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+              values.isRegularFile == true, values.isSymbolicLink != true else { return .failure(.notAFile) }
+        if let size = values.fileSize, size > OrganismModelBuilder.maxFileBytes { return .failure(.skipped(.tooLarge)) }
+        guard let data = try? Data(contentsOf: url), let text = decoded(data) else { return .failure(.skipped(.unreadable)) }
+        return .success(text)
+    }
+
+    /// Source text from bytes: UTF-8 without a byte-order mark, or nil for binary data.
+    public static func decoded(_ data: Data) -> String? {
+        guard !data.contains(0) else { return nil }
+        return String(data: data.starts(with: [0xEF, 0xBB, 0xBF]) ? Data(data.dropFirst(3)) : data, encoding: .utf8)
+    }
+
+    /// The largest file a run reads.
+    public static var maxFileBytes: Int { OrganismModelBuilder.maxFileBytes }
 
     private static func listPaths(canonicalRoot: URL) async -> [String] {
         let listed = await Subprocess.run(SubprocessSpec(

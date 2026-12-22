@@ -23,21 +23,50 @@ enum AuditSemanticPass {
         let verdicts: [AuditVerdictDraft]
     }
 
+    /// The change a pass reads instead of the project's hotspots (REQ-010).
+    struct Change: Sendable {
+        /// What is audited and what it is compared with, as the tab names them.
+        let title: String
+        let baseName: String
+        /// Path -> text of each changed file as it is after the change.
+        let texts: [String: String]
+        /// Path -> the lines the change added or rewrote.
+        let ranges: [String: [ClosedRange<Int>]]
+        /// The project folder holds the files as they are after the change.
+        let folderIsHead: Bool
+
+        /// The changed parts of the slice's files with numbered lines, within what one request should carry.
+        func listing(of slice: AuditSlice) -> String {
+            let budget = max(4_000, 60_000 / max(1, slice.files.count))
+            return slice.files.compactMap { path -> String? in
+                guard let text = texts[path] else { return nil }
+                let listing = AuditChange.listing(path: path, text: text, ranges: ranges[path] ?? [])
+                guard listing.count > budget else { return listing }
+                return listing.prefix(budget) + "\n     ... (the listing of this file is cut here)"
+            }
+            .joined(separator: "\n\n")
+        }
+    }
+
     /// Reads one slice and checks its findings. A failure is the slice's own and is returned, never thrown; a cancelled read
     /// leaves the slice not read, and a cancelled or failed check leaves its findings not checked.
-    static func read(_ slice: AuditSlice, run: AuditRun, root: URL, assistant: CLICompletion.Assistant, database: SemanticDatabase?) async -> Outcome {
+    /// With `change` the slice is a part of that change and `run` is the changed files as they are after it.
+    static func read(_ slice: AuditSlice, run: AuditRun, root: URL, assistant: CLICompletion.Assistant, database: SemanticDatabase?,
+                     change: Change? = nil) async -> Outcome {
         let accepted: (findings: [AuditFinding], dropped: Int)
+        let listing = change?.listing(of: slice)
         do {
-            let answer: ReviewAnswer = try await ask(reviewPrompt(slice, run: run), schema: reviewSchema, name: "Audit: read a slice",
+            let prompt = change.map { changePrompt(slice, run: run, change: $0, listing: listing ?? "") } ?? reviewPrompt(slice, run: run)
+            let answer: ReviewAnswer = try await ask(prompt, schema: reviewSchema(ofChange: change != nil), name: "Audit: read a slice",
                                                      root: root, assistant: assistant, database: database)
-            accepted = AuditFindings.accept(answer.findings, run: run)
+            accepted = AuditFindings.accept(answer.findings, run: run, changed: change?.ranges)
         } catch {
             if error is CancellationError || Task.isCancelled { return Outcome(state: .notRead) }
             return Outcome(state: .failed, problem: error.localizedDescription)
         }
         guard !accepted.findings.isEmpty else { return Outcome(state: .read, dropped: accepted.dropped) }
         do {
-            let answer: VerifyAnswer = try await ask(verifyPrompt(accepted.findings), schema: verifySchema, name: "Audit: check findings",
+            let answer: VerifyAnswer = try await ask(verifyPrompt(accepted.findings, listing: change?.folderIsHead == false ? listing : nil), schema: verifySchema, name: "Audit: check findings",
                                                      root: root, assistant: assistant, database: database)
             return Outcome(state: .read, findings: AuditFindings.verified(accepted.findings, by: answer.verdicts), dropped: accepted.dropped)
         } catch {
@@ -77,7 +106,6 @@ enum AuditSemanticPass {
             return "- \(path) (\(file?.lines ?? 0) lines, summed complexity \(file?.complexity ?? 0)"
                 + (over.isEmpty ? ")" : "; measured over a threshold: " + over.joined(separator: ", ") + ")")
         }
-        let rubric = AuditPrinciple.allCases.map { "- \($0.rawValue): \($0.question)" }
         return """
             Read these files of the project in full. Paths are relative to the project folder. They are the files that are both \
             complex and changed most often.
@@ -86,6 +114,44 @@ enum AuditSemanticPass {
 
             You may open other files of the project to check a caller or a dependency.
 
+            \(findingInstructions)
+
+            The length and complexity of functions are measured already: report "complexity" or "size" only when you can say what \
+            to split and along which line. Return at most 8 findings, the most important first, and an empty list when nothing in \
+            these files deserves one.
+            """
+    }
+
+    /// The request for one slice of a change: the changed parts are in the request itself, with their line numbers.
+    static func changePrompt(_ slice: AuditSlice, run: AuditRun, change: Change, listing: String) -> String {
+        let folder = change.folderIsHead
+            ? "The project folder holds these files as they are after the change: open them, and any other file, to see the whole function or a caller."
+            : "The project folder is at another revision: for these files trust the listing below, not the folder. You may open other "
+                + "files of the project to check a caller or a dependency."
+        return """
+            Review a change to the project: \(change.title), compared with \(change.baseName). Below are the changed parts of \
+            \(slice.files.count == 1 ? "its file" : "\(slice.files.count) of its files") as they are after the change. Every line \
+            has its number in the file; a + in front marks a line the change added or rewrote. Lines the change removed are not shown.
+
+            \(listing)
+
+            \(folder)
+
+            Report problems of the changed code and of the functions it sits in. Do not review the rest of the project.
+
+            \(findingInstructions)
+            - introduced: true when this change brought the problem or made it worse; false when the problem was already there \
+            before the change and the change only passed by it
+
+            Evidence lines are the numbers shown in the listing. Return at most 8 findings, the most important first, and an \
+            empty list when the change deserves none.
+            """
+    }
+
+    /// What to look for and what a finding holds: the same for the project and for a change.
+    private static var findingInstructions: String {
+        let rubric = AuditPrinciple.allCases.map { "- \($0.rawValue): \($0.question)" }
+        return """
             Look for:
 
             \(rubric.joined(separator: "\n"))
@@ -100,14 +166,21 @@ enum AuditSemanticPass {
             - recommendation: what to change, concretely, in two to four sentences
             - acceptance: a count that tells when it is done: what must reach which number, and the number now, for example \
             "SQL statements in SyncEngine.swift = 0 (now 4)"
-
-            The length and complexity of functions are measured already: report "complexity" or "size" only when you can say what \
-            to split and along which line. Return at most 8 findings, the most important first, and an empty list when nothing in \
-            these files deserves one.
             """
     }
 
-    static func verifyPrompt(_ findings: [AuditFinding]) -> String {
+    /// `listing` is given when the folder does not hold the audited revision: the check then reads the cited lines from it.
+    static func verifyPrompt(_ findings: [AuditFinding], listing: String? = nil) -> String {
+        let source = listing.map {
+            """
+
+
+            The findings are about a change that is not checked out: the project folder is at another revision. These are the \
+            cited files as the findings saw them, every line with its number. Check the cited lines here, not in the folder:
+
+            \($0)
+            """
+        } ?? ""
         let list = findings.enumerated().map { index, finding in
             """
             \(index + 1). [\(finding.principle.rawValue)] \(finding.title)
@@ -125,14 +198,19 @@ enum AuditSemanticPass {
 
             \(list.joined(separator: "\n"))
 
-            Answer for every number.
+            Answer for every number.\(source)
             """
     }
 
     /// The request to fix findings, sent to an assistant terminal (REQ-006).
-    static func fixPrompt(_ findings: [AuditFinding]) -> String {
-        let intro = findings.count == 1 ? "Fix this finding of the project audit."
+    /// `revision` names the change the findings are about when the project folder does not hold it.
+    static func fixPrompt(_ findings: [AuditFinding], revision: String? = nil) -> String {
+        var intro = findings.count == 1 ? "Fix this finding of the project audit."
             : "Fix these \(findings.count) findings of the project audit, one at a time."
+        if let revision {
+            intro += " \(findings.count == 1 ? "It is" : "They are") about \(revision), which may not be what is checked out here: "
+                + "the line numbers are those of that revision. Check which branch you are on, and ask me before you switch it."
+        }
         let list = findings.map { "# \($0.label): \($0.title)\n\n\($0.reportText)" }
         return """
             \(intro)
@@ -149,15 +227,12 @@ enum AuditSemanticPass {
             """
     }
 
-    private static var reviewSchema: [String: Any] {
+    private static func reviewSchema(ofChange: Bool) -> [String: Any] {
         let lines: [String: Any] = [
             "type": "object", "additionalProperties": false, "required": ["path", "start_line", "end_line"],
             "properties": ["path": ["type": "string"], "start_line": ["type": "integer"], "end_line": ["type": "integer"]],
         ]
-        let finding: [String: Any] = [
-            "type": "object", "additionalProperties": false,
-            "required": ["title", "severity", "effort", "principle", "evidence", "recommendation", "acceptance"],
-            "properties": [
+        var properties: [String: Any] = [
                 "title": ["type": "string"],
                 "severity": ["type": "string", "enum": AuditSeverity.allCases.map(\.rawValue)],
                 "effort": ["type": "string", "enum": AuditEffort.allCases.map(\.rawValue)],
@@ -165,8 +240,9 @@ enum AuditSemanticPass {
                 "evidence": ["type": "array", "items": lines],
                 "recommendation": ["type": "string"],
                 "acceptance": ["type": "string"],
-            ],
         ]
+        if ofChange { properties["introduced"] = ["type": "boolean"] }
+        let finding: [String: Any] = ["type": "object", "additionalProperties": false, "required": properties.keys.sorted(), "properties": properties]
         return ["type": "object", "additionalProperties": false, "required": ["findings"],
                 "properties": ["findings": ["type": "array", "items": finding]]]
     }

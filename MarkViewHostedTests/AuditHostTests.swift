@@ -60,7 +60,8 @@ private final class AuditScript: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         if request.label == "Audit: check findings" { return ["verdicts": verdicts] }
         if failing.contains(where: { request.prompt.contains($0) }) { throw Failed() }
-        return ["findings": findings.first { request.prompt.contains("- " + $0.key + " (") }?.value ?? []]
+        // A file is named in the list of a project slice, or heads its listing in a slice of a change.
+        return ["findings": findings.first { request.prompt.contains("- " + $0.key + " (") || request.prompt.contains("=== " + $0.key + " (") }?.value ?? []]
     }
 }
 
@@ -322,8 +323,149 @@ final class AuditHostTests: XCTestCase {
         XCTAssertEqual(fresh.findings.findings[0].decision, .sent(assistant: "Claude Code"))
     }
 
+    /// REQ-010, pull request scope: a branch is audited against the default branch without a checkout, what it introduced is told
+    /// apart from what was there, and the change keeps its own run and findings.
+    @MainActor func testAChangeIsAuditedWithoutCheckoutAndKeepsItsOwnFindings() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("audit-change-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: root) }
+        try fm.createDirectory(at: root.appendingPathComponent("App"), withIntermediateDirectories: true)
+        @discardableResult func git(_ arguments: [String]) async -> String {
+            let result = await Subprocess.run(SubprocessSpec(
+                executable: "git", arguments: ["-C", root.path, "-c", "user.name=Audit", "-c", "user.email=audit@example.com",
+                                               "-c", "commit.gpgsign=false"] + arguments, timeout: 30))
+            XCTAssertTrue(result.succeeded, "git \(arguments.joined(separator: " ")): \(result.stderr)")
+            return result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        func engine(work: Int, firstOfOld: String) -> String {
+            func branches(_ count: Int, first: String? = nil) -> String {
+                (0..<count).map { $0 == 0 && first != nil ? "        if value == 0 { return \(first!) }" : "        if value == \($0) { return \($0) }" }
+                    .joined(separator: "\n")
+            }
+            return "struct Engine {\n    func work(_ value: Int) -> Int {\n\(branches(work))\n        return -1\n    }\n"
+                + "    func old(_ value: Int) -> Int {\n\(branches(12, first: firstOfOld))\n        return -2\n    }\n}\n"
+        }
+        let enginePath = root.appendingPathComponent("App/Engine.swift")
+        await git(["init", "-q", "-b", "main"])
+        try engine(work: 8, firstOfOld: "0").write(to: enginePath, atomically: true, encoding: .utf8)
+        try "# Notes\n".write(to: root.appendingPathComponent("NOTES.md"), atomically: true, encoding: .utf8)
+        await git(["add", "."])
+        await git(["commit", "-q", "-m", "Engine"])
+        await git(["checkout", "-q", "-b", "feature"])
+        try engine(work: 11, firstOfOld: "100").write(to: enginePath, atomically: true, encoding: .utf8)
+        try "func fresh() {}\n".write(to: root.appendingPathComponent("App/New.swift"), atomically: true, encoding: .utf8)
+        try "# Notes\n\nMore.\n".write(to: root.appendingPathComponent("NOTES.md"), atomically: true, encoding: .utf8)
+        await git(["add", "."])
+        await git(["commit", "-q", "-m", "Work grows"])
+        let featureCommit = await git(["rev-parse", "HEAD"])
+        await git(["checkout", "-q", "main"])
+
+        let assistant = AuditAssistant(root: root)
+        let host = makeHost(root, assistant: assistant)
+        let script = AuditScript()
+        AIAssistantRunner.setTestRunner { request, _, _ in
+            try CLICompletion.Result(text: "", structured: try await script.answer(request), inputTokens: 0, outputTokens: 0, costUSD: nil)
+        }
+        defer { AIAssistantRunner.setTestRunner(nil) }
+        func wait(_ what: String, until done: () -> Bool) async {
+            for _ in 0..<500 where !done() { try? await Task.sleep(nanoseconds: 20_000_000) }
+            XCTAssertTrue(done(), what)
+        }
+
+        // Choosing the scope lists the changes and writes nothing.
+        host.prepare(root)
+        host.show(mode: .change)
+        await wait("the changes are listed") { !host.listingChanges }
+        XCTAssertEqual(host.changeSources.map(\.id), ["local", "rev:feature"], "this checkout, then the other branches; no pull request without GitHub")
+        let branch = try XCTUnwrap(host.changeSources.last)
+        host.choose(change: branch)
+        XCTAssertNil(host.change)
+        XCTAssertNil(host.stage, "REQ-001: choosing a change reads nothing")
+        XCTAssertFalse(fm.fileExists(atPath: ProjectPaths.auditFolder(root).path))
+
+        host.startChange()
+        XCTAssertEqual(host.stage, .change)
+        await wait("the change is read") { host.stage == nil }
+        let change = try XCTUnwrap(host.change)
+        XCTAssertNil(host.changeProblem)
+        XCTAssertEqual([change.baseName, change.head], ["main", String(featureCommit.prefix(8))])
+        XCTAssertEqual(change.files.map(\.path), ["App/Engine.swift", "App/New.swift"])
+        XCTAssertEqual(change.files.map(\.status), [.modified, .added])
+        XCTAssertEqual(change.notMeasured, 1, "the changed document is counted, not measured")
+        let functions = Dictionary(uniqueKeysWithValues: change.functions.map { ($0.name, $0) })
+        XCTAssertEqual(Set(functions.keys), ["Engine.work", "Engine.old", "fresh"])
+        XCTAssertEqual([functions["Engine.work"]?.before?.complexity, functions["Engine.work"]?.after?.complexity], [9, 12])
+        XCTAssertEqual(functions["Engine.work"]?.origin, .introduced, "the change took it past complexity 10")
+        XCTAssertEqual(functions["Engine.old"]?.origin, .preExisting, "over the threshold before and after")
+        XCTAssertEqual(change.count(.introduced).functions, 1)
+        // The working copy stays as it is: still on main, with nothing changed and the branch's file not in it.
+        let branchNow = await git(["rev-parse", "--abbrev-ref", "HEAD"])
+        let statusNow = await git(["status", "--porcelain", "--", ".", ":(exclude).dde"])
+        XCTAssertEqual([branchNow, statusNow], ["main", ""], "REQ-010: nothing is checked out")
+        XCTAssertFalse(fm.fileExists(atPath: root.appendingPathComponent("App/New.swift").path))
+        // Saved apart from the project's run, which does not exist.
+        let folder = AuditHost.changeFolder(root, source: branch)
+        XCTAssertTrue(fm.fileExists(atPath: folder.appendingPathComponent("run.json").path))
+        XCTAssertFalse(fm.fileExists(atPath: AuditHost.runFile(root).path))
+
+        // The pass reads the change: the listing is in the request, and a finding is the change's only when the reviewer says
+        // so and its evidence touches a changed line.
+        XCTAssertEqual(host.passPlan?.slices.map(\.files), [["App/Engine.swift", "App/New.swift"]])
+        func finding(_ title: String, lines: ClosedRange<Int>, introduced: Bool) -> [String: Any] {
+            ["title": title, "severity": "medium", "effort": "S", "principle": "duplication",
+             "evidence": [["path": "App/Engine.swift", "start_line": lines.lowerBound, "end_line": lines.upperBound]],
+             "recommendation": "Use a table.", "acceptance": "comparisons = 1 (now 11)", "introduced": introduced]
+        }
+        script.set(findings: ["App/Engine.swift": [finding("work repeats the comparison", lines: 3...13, introduced: true),
+                                                   finding("old repeats it too", lines: 20...22, introduced: true)]],
+                   verdicts: [["index": 1, "verdict": "confirmed", "reason": "Eleven equal lines."]])
+        host.startPass()
+        await wait("the pass ends") { host.pass == nil && host.stage == nil && host.findings.date != nil }
+        XCTAssertEqual(host.findings.findings.map(\.title), ["work repeats the comparison", "old repeats it too"])
+        XCTAssertEqual(host.findings.findings.map(\.preExisting), [false, true], "REQ-010: a problem outside the changed lines predates the change")
+        XCTAssertEqual(host.findings.findings.map(\.verdict), [.confirmed, .notChecked])
+        let read = try XCTUnwrap(script.seen.first { $0.label == "Audit: read a slice" })
+        XCTAssertTrue(read.prompt.contains("=== App/Engine.swift (") && read.prompt.contains("+   17          if value == 0 { return 100 }"),
+                      "the changed lines are in the request, numbered and marked")
+        XCTAssertTrue(read.prompt.contains("trust the listing below, not the folder"), "the folder is at another revision")
+        let check = try XCTUnwrap(script.seen.first { $0.label == "Audit: check findings" })
+        XCTAssertTrue(check.prompt.contains("=== App/Engine.swift ("), "the check reads the cited lines from the listing, not from the folder")
+        XCTAssertTrue(fm.fileExists(atPath: folder.appendingPathComponent("findings.json").path))
+        XCTAssertFalse(fm.fileExists(atPath: AuditHost.findingsFile(root).path), "REQ-010: the change's findings are not the project's")
+
+        // A fix request says which revision the lines belong to.
+        let key = try XCTUnwrap(host.findings.findings.first?.key)
+        host.fix([key])
+        XCTAssertTrue(assistant.prompts.first?.contains("Branch feature vs main, which may not be what is checked out here") == true)
+
+        // The project's findings are its own; the change's are shown again when it is chosen, by a new window too.
+        let saved = host.findings
+        host.show(mode: .project)
+        XCTAssertTrue(host.findings.findings.isEmpty)
+        let reopened = makeHost(root, assistant: assistant)
+        reopened.prepare(root)
+        reopened.show(mode: .change)
+        reopened.choose(change: branch)
+        XCTAssertEqual(reopened.change, change)
+        XCTAssertEqual(reopened.findings, saved)
+
+        // This checkout: commits, uncommitted changes and new files, read from the folder.
+        try engine(work: 8, firstOfOld: "7").write(to: enginePath, atomically: true, encoding: .utf8)
+        try "func untracked() {}\n".write(to: root.appendingPathComponent("App/Untracked.swift"), atomically: true, encoding: .utf8)
+        let local = try XCTUnwrap(reopened.changeSources.first ?? host.changeSources.first)
+        reopened.choose(change: local)
+        XCTAssertTrue(reopened.findings.findings.isEmpty, "another change has its own findings")
+        reopened.startChange()
+        await wait("this checkout is read") { reopened.stage == nil }
+        let working = try XCTUnwrap(reopened.change)
+        XCTAssertNil(working.head, "the working copy has no commit of its own")
+        XCTAssertEqual(working.files.map(\.path), ["App/Engine.swift", "App/Untracked.swift"])
+        XCTAssertEqual(working.functions.map(\.name).sorted(), ["Engine.old", "untracked"])
+    }
+
     /// Manual: one real semantic pass by the project's assistant over a folder, with the installed CLI's login and allowance.
-    /// `TEST_RUNNER_MARKVIEW_MANUAL_AUDIT=1 TEST_RUNNER_MARKVIEW_MANUAL_AUDIT_ROOT=<folder>`; the folder gets `.dde/audit` only.
+    /// `TEST_RUNNER_MARKVIEW_MANUAL_AUDIT=1 TEST_RUNNER_MARKVIEW_MANUAL_AUDIT_ROOT=<folder>`, and `..._AUDIT_CHANGE=rev:<branch>` to read a
+    /// change of it; the folder gets `.dde/audit` only.
     @MainActor func testManualLiveSemanticPass() async throws {
         let env = ProcessInfo.processInfo.environment
         guard env["MARKVIEW_MANUAL_AUDIT"] == "1" else { throw XCTSkip("The manual live semantic pass is not enabled.") }
@@ -345,15 +487,25 @@ final class AuditHostTests: XCTestCase {
         defer { AIAssistantRunner.setTestRunner(nil) }
         let host = makeHost(root)
         host.prepare(root)
-        host.start()
+        if let change = env["MARKVIEW_MANUAL_AUDIT_CHANGE"] {
+            // `..._AUDIT_CHANGE=rev:<branch>` (or `local`): the pass reads that change instead of the project.
+            host.show(mode: .change)
+            for _ in 0..<200 where host.listingChanges || host.changeSources.isEmpty { try? await Task.sleep(nanoseconds: 50_000_000) }
+            host.choose(change: try XCTUnwrap(host.changeSources.first { $0.id == change }, "the change is in the list"))
+            host.startChange()
+        } else {
+            host.start()
+        }
         for _ in 0..<600 where host.stage != nil { try? await Task.sleep(nanoseconds: 50_000_000) }
         let plan = try XCTUnwrap(host.passPlan)
         print("AUDIT-LIVE plan: \(plan.files) files, \(plan.slices.count) slices, \(plan.assistant)")
         host.startPass()
-        while host.pass != nil { try? await Task.sleep(nanoseconds: 200_000_000) }
+        // A change is read again before its pass, so the pass starts when that reading ends.
+        while host.stage != nil || host.pass != nil { try? await Task.sleep(nanoseconds: 200_000_000) }
+        XCTAssertFalse(host.findings.slices.isEmpty, "the pass ran")
         for slice in host.findings.slices { print("AUDIT-LIVE slice \(slice.id) \(slice.files) \(slice.state.rawValue) \(slice.problem)") }
         for finding in host.findings.ordered {
-            print("AUDIT-LIVE \(finding.label) [\(finding.severity.rawValue)/\(finding.effort.rawValue)/\(finding.principle.rawValue)] \(finding.verdict.rawValue): "
+            print("AUDIT-LIVE \(finding.label) [\(finding.severity.rawValue)/\(finding.effort.rawValue)/\(finding.principle.rawValue)] \(finding.verdict.rawValue) pre-existing=\(String(describing: finding.preExisting)): "
                   + "\(finding.title) | \(finding.evidence.map(\.text).joined(separator: ", ")) | done when: \(finding.acceptance) | \(finding.verdictReason)")
         }
         print("AUDIT-LIVE dropped \(host.findings.dropped)")
