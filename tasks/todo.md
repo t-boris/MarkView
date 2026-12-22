@@ -3,11 +3,13 @@
 Boris, 2026-12-22, after the manual audit of 7.66.2 (docs/architecture/clean-code-audit-2026-12.md): fix nothing and open no
 bugs now; make the audit a function of MarkView so that he runs it on every project, MarkView first. Earlier answers: on
 demand, local tools only, conventional thresholds, pragmatic Clean Architecture, per finding the choice report / record / fix.
+Boris, same day, on the plan: the audit is needed not only for the whole code but also by module and by pull request
+(REQ-010 added, DEC-002 now five stages, preview extended with the three scope states).
 My six design questions got no separate answer; I took my own recommendations (built-in measurement, a tab of its own,
 semantic pass by button, stages). They are recorded as proposed decisions DEC-001..003, not accepted ones.
 
 Feature: project-audit-clean-architecture-and-clean-code-check (REQ-001..009 draft, DEC-001..003 proposed, HTML preview with
-13 states in the feature folder).
+16 states in the feature folder).
 
 Found while reading the code:
 
@@ -39,6 +41,8 @@ Stage 1, measurement and the tab (REQ-001, 002, 003, 009, saving of 007; minor b
       stages and cancel through TaskBag, saves with SchemaVersionedStore, re-ranks hotspots on a period change without
       measuring again.
 - [ ] 1.5 App `Views/Audit/AuditView`: empty, running, Summary, Hotspots, Functions; rows open the file at the line.
+- [ ] 1.5a Scope (REQ-010, project and module): scope switch, module picker (folders; X-Ray modules first), per-module
+      table in the whole-project Summary, runs saved per scope.
 - [ ] 1.6 Tool registration: ToolID `audit`, descriptor, builder, router opener and lifecycle hooks; the pinned hosted tests
       updated; four pbxproj entries per file, `plutil -lint`.
 - [ ] 1.7 Verify: build, `swift test`, pure tier, `--changed`, architecture lint, SwiftLint ratchet; the real app through
@@ -49,9 +53,13 @@ Stage 2, semantic pass and the three choices (REQ-005, 006): slices from hotspot
 verification call, finding identity across runs, record through FeatureStore (duplicate key in front matter as
 QAFeatureStoreBugSink does), fix through AssistantPrompting.sendToAssistant. Planned in detail after stage 1 ships.
 
-Stage 3, dependency rule (REQ-004): rules file, proposed layering, violations and cycles, pure layers.
+Stage 3, pull-request scope (REQ-010): open pull requests and branches against the default branch, the other revision read
+through git (no checkout), changed files and functions before and after, introduced versus pre-existing, semantic pass on
+the change.
 
-Stage 4 (rest of REQ-007, REQ-008): control-number trend, Markdown report, optional external tools.
+Stage 4, dependency rule (REQ-004): rules file, proposed layering, violations and cycles, pure layers.
+
+Stage 5 (rest of REQ-007, REQ-008): control-number trend, Markdown report, optional external tools.
 
 Open for Boris:
 

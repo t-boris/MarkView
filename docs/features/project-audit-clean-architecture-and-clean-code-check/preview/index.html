@@ -97,6 +97,12 @@
       note: "REQ-001. The stage is named, the run can be cancelled; the previous result (if any) stays until the new one is finished." },
     { key: "summary", label: "Summary", section: "summary",
       note: "REQ-002, REQ-007. Control numbers with the change since the previous run (green = better, red = worse), per-language table, what was skipped and why. Header: measured commit, uncommitted changes, Export report." },
+    { key: "module", label: "Scope: module", section: "summary",
+      note: "REQ-010. One or several folders are the scope: only their files are measured, ranked and read. Reached from the scope switch or from a row of the per-module table in the whole-project Summary." },
+    { key: "prpick", label: "Scope: pick a pull request", section: null,
+      note: "REQ-010. Open pull requests and branches, compared with the default branch. Works from branches alone when GitHub is not connected. The working tree is never switched." },
+    { key: "pr", label: "Scope: pull request", section: "summary",
+      note: "REQ-010. Changed files and functions with numbers before and after; what the change introduced is separated from what was already there. The semantic pass reads the change only." },
     { key: "hotspots", label: "Hotspots", section: "hotspots",
       note: "REQ-003. Score = commits in the period x summed complexity. The period switch re-ranks without measuring again. A row opens the file." },
     { key: "nogit", label: "Hotspots, no git", section: "hotspots",
@@ -125,7 +131,12 @@
   function head(state) {
     if (state === "empty") return '<span class="title">Audit</span><span class="meta">storefront</span><span class="grow"></span>';
     if (state === "running") return '<span class="title">Audit</span><span class="meta">storefront · measuring…</span><span class="grow"></span><span class="btn">Cancel</span>';
-    return '<span class="title">Audit</span><span class="meta">storefront · run of 22 Dec 2026, 14:05 · commit 4f2a91c · 3 uncommitted files</span>' +
+    var scope = state === "module" ? 1 : (state === "pr" || state === "prpick") ? 2 : 0;
+    var what = ["storefront · whole project", "storefront · module src/checkout", "storefront · PR #48 Guest checkout (guest-checkout → main)"][scope];
+    var seg = '<span class="seg">' + ["Whole project", "Module", "Pull request"].map(function (n, i) {
+      return '<span class="' + (i === scope ? "cur" : "") + '" data-scope="' + ["summary", "module", "prpick"][i] + '" style="cursor:pointer">' + n + '</span>'; }).join("") + '</span>';
+    if (state === "prpick") return '<span class="title">Audit</span>' + seg + '<span class="meta">storefront</span><span class="grow"></span>';
+    return '<span class="title">Audit</span>' + seg + '<span class="meta">' + what + ' · 22 Dec 2026, 14:05 · commit 4f2a91c' + (scope === 2 ? "" : " · 3 uncommitted files") + '</span>' +
            '<span class="grow"></span><span class="btn">Export report…</span><span class="btn">Semantic pass…</span><span class="btn pri">Run audit</span>';
   }
 
@@ -148,10 +159,44 @@
       h += '<h3>By language (production code)</h3><table><tr><th>Language</th><th class="n">Files</th><th class="n">Functions</th><th class="n">Complexity &gt;10</th><th class="n">&gt;25</th><th class="n">Length &gt;50</th><th class="n">&gt;100</th><th class="n">Params &gt;5</th><th class="n">Files &gt;500</th><th class="n">&gt;1,000</th></tr>' +
         [["Swift", 402, "5,120", 131, 22, 58, 11, 40, 27, 6], ["TypeScript", 611, "3,904", 74, 9, 33, 4, 12, 13, 1], ["Python", 88, 640, 9, 0, 5, 0, 3, 1, 0]].map(function (r) {
           return '<tr><td>' + r[0] + '</td>' + r.slice(1).map(function (v) { return '<td class="n">' + v + '</td>'; }).join("") + '</tr>'; }).join("") + '</table>';
+      h += '<h3>By module (a row opens that module\'s audit)</h3><table><tr><th>Module</th><th class="n">Files</th><th class="n">Complexity &gt;10</th><th class="n">Length &gt;50</th><th class="n">Files &gt;500</th><th class="n">Hotspot score</th><th class="n">Violations</th><th class="n">Open findings</th></tr>' +
+        [["src/checkout", 84, 31, 14, 5, "41,200", 2, 6], ["App/Sync", 37, 28, 12, 4, "33,900", 1, 4], ["src/catalog", 122, 19, 9, 3, "15,100", 1, 2], ["App/Cart", 29, 17, 8, 2, "9,800", 0, 3], ["api/orders", 41, 6, 3, 1, "5,400", 0, 1], ["App/UI", 96, 22, 11, 7, "4,900", 5, 1]].map(function (r) {
+          return '<tr class="row" data-scope="module"><td class="f">' + r[0] + '</td>' + r.slice(1).map(function (v) { return '<td class="n">' + v + '</td>'; }).join("") + '</tr>'; }).join("") + '</table>';
       h += '<h3>Tests (shown separately)</h3><table><tr><td>217 files · 2,310 functions · 14 over complexity 10 · 31 over 50 lines</td></tr></table>';
       h += '<h3>Not measured</h3><table><tr><td>Skipped 1,902 files: 1,740 dependencies and build output, 96 generated or minified, 4 over 512 KB, 62 configuration and data</td></tr>' +
            '<tr><td>Size only, no function reader: Ruby (12 files), Shell (9 files)</td></tr></table>';
       return h;
+    },
+    module: function () {
+      var c = [["Functions over complexity 10", "31", "−3 since 14 Dec", "good"], ["Functions over 50 lines", "14", "no change", "dim"],
+               ["Files over 500 lines", "5", "+1", "bad"], ["Violations from or into the module", "2", "no change", "dim"], ["Open findings", "6", "2 high", "dim"]];
+      return '<div class="filters">Module <span class="btn">src/checkout ▾</span><span class="dim">84 files · pick one or several folders; the modules X-Ray shows are offered first</span></div>' +
+        '<div class="cards">' + c.map(function (x) {
+          return '<div class="card"><div class="k">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d ' + x[3] + '">' + x[2] + '</div></div>'; }).join("") + '</div>' +
+        '<p class="dim">Hotspots, Functions, Layers and Findings below show this module only. The semantic pass reads this module only. Compared with the previous run of the same module.</p>';
+    },
+    prpick: function () {
+      var rows = [["#48", "Guest checkout", "guest-checkout", "14 files · +612 −140"], ["#47", "Faster catalog filters", "catalog-filters", "6 files · +201 −388"], ["", "Branch without a pull request", "sync-retry", "3 files · +58 −12"]];
+      return '<div class="box">Pick an open pull request or a branch. It is compared with <b>main</b>; the working tree is not switched.</div>' +
+        '<table><tr><th>PR</th><th>Title</th><th>Branch</th><th>Change</th></tr>' + rows.map(function (r) {
+          return '<tr class="row" data-scope="pr"><td>' + r[0] + '</td><td>' + r[1] + '</td><td class="f">' + r[2] + '</td><td class="dim">' + r[3] + '</td></tr>'; }).join("") + '</table>' +
+        '<p class="dim">GitHub is not connected in this window? The branch list still works.</p>';
+    },
+    pr: function () {
+      var c = [["Introduced by this change", "4", "2 functions · 1 file · 1 violation", "bad"], ["Improved by this change", "1", "submitOrder 44 → 37", "good"],
+               ["Already there, touched", "6", "pre-existing", "dim"], ["Findings about the change", "3", "1 high", "dim"]];
+      var rows = [["src/checkout/GuestFlow.ts", "startGuestCheckout", "new", "—", "58", "high", "—", "13", "warn", "introduced"],
+                  ["src/checkout/CheckoutFlow.ts", "submitOrder", "changed", "132", "121", "high", "44", "37", "high", "pre-existing, improved"],
+                  ["src/checkout/address.ts", "validateAddress", "changed", "38", "64", "warn", "9", "16", "warn", "introduced"],
+                  ["src/domain/cart.ts", "(import ../components/Toast)", "changed", "", "", "", "", "", "", "introduced · Domain → UI"],
+                  ["src/checkout/CheckoutFlow.ts", "(file) 498 → 531 lines", "changed", "", "", "", "", "", "", "introduced · file over 500"]];
+      return '<div class="cards" style="grid-template-columns:repeat(4,1fr)">' + c.map(function (x) {
+          return '<div class="card"><div class="k">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d ' + x[3] + '">' + x[2] + '</div></div>'; }).join("") + '</div>' +
+        '<div class="filters"><span class="seg"><span class="cur">Introduced</span><span>All changed</span></span><span style="flex:1"></span><span class="btn">Semantic pass on the change…</span></div>' +
+        '<table><tr><th>File</th><th>Function</th><th></th><th class="n">Length before</th><th class="n">after</th><th class="n">Complexity before</th><th class="n">after</th><th>Verdict</th></tr>' +
+        rows.map(function (r) { return '<tr class="row"><td class="f">' + r[0] + '</td><td>' + r[1] + '</td><td class="dim">' + r[2] + '</td><td class="n">' + r[3] + '</td><td class="n ' + r[5] + '">' + r[4] +
+          '</td><td class="n">' + r[6] + '</td><td class="n ' + r[8] + '">' + r[7] + '</td><td class="' + (r[9].indexOf("introduced") === 0 ? "bad" : "dim") + '">' + r[9] + '</td></tr>'; }).join("") + '</table>' +
+        '<p class="dim">14 changed files, 31 changed functions. Findings of the semantic pass are about the change; a problem that was there before is marked pre-existing.</p>';
     },
     hotspots: function () {
       var rows = [["src/checkout/CheckoutFlow.ts", 64, 11, 412, "1,840", "26,368"], ["App/Sync/SyncEngine.swift", 51, 9, 388, "1,612", "19,788"],
@@ -281,8 +326,11 @@
   el("states").addEventListener("click", function (e) { var k = e.target.getAttribute("data-key"); if (k) show(k); });
   el("sections").addEventListener("click", function (e) {
     var t = e.target.closest("[data-section]"); if (!t) return;
-    var first = states.filter(function (s) { return s.section === t.getAttribute("data-section") && s.key !== "nogit" && s.key !== "proposal" && s.key !== "confirm" && s.key !== "reading"; })[0];
+    var first = states.filter(function (s) { return s.section === t.getAttribute("data-section") && s.key !== "module" && s.key !== "pr" && s.key !== "nogit" && s.key !== "proposal" && s.key !== "confirm" && s.key !== "reading"; })[0];
     if (first) show(first.key);
+  });
+  document.querySelector(".window").addEventListener("click", function (e) {
+    var t = e.target.closest("[data-scope]"); if (t) show(t.getAttribute("data-scope"));
   });
   show(current);
 </script>
