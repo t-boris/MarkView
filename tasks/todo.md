@@ -1,4 +1,4 @@
-# Project Audit: Clean Architecture and Clean Code check for any project (2026-12-22, stage 1 merged in 7.67.0)
+# Project Audit: Clean Architecture and Clean Code check for any project (2026-12-22, stages 1 and 2 merged, 7.68.0)
 
 Boris, 2026-12-22, after the manual audit of 7.66.2 (docs/architecture/clean-code-audit-2026-12.md): fix nothing and open no
 bugs now; make the audit a function of MarkView so that he runs it on every project, MarkView first. Earlier answers: on
@@ -70,9 +70,29 @@ Also on 2026-12-22, BUG-158 (browser: camera and microphone blocked for every si
 7.66.3. The site itself opens in 7.66.2 (checked in a background tab: page loads, devices listed, permission "prompt"); what
 was refused is the device request. Not checked in the installed app: the question and the camera after Allow.
 
-Stage 2, semantic pass and the three choices (REQ-005, 006): slices from hotspots, rubric prompt, findings schema,
-verification call, finding identity across runs, record through FeatureStore (duplicate key in front matter as
-QAFeatureStoreBugSink does), fix through AssistantPrompting.sendToAssistant. Planned in detail after stage 1 ships.
+Stage 2, semantic pass and the three choices (REQ-005, 006), PR #558, 7.68.0:
+
+- [x] 2.1 Core `AuditFindings`: finding, rubric of eleven principles, slices by module (five files), accepted and dropped
+      answers, verdicts, identity (principle + file + enclosing function), merge across passes, measured items as findings.
+- [x] 2.2 `AuditSemanticPass`: prompts and schemas, two `AIOperation` calls per slice, read-only on the project folder.
+- [x] 2.3 `AuditHost`: plan before start, pass side by side (three slices), cancel, failed slice, findings saved in
+      `.dde/audit/findings.json`; keep, record (bug or feature, `audit_key`), fix through `sendToAssistant`.
+- [x] 2.4 `AuditFindingsView` and "Make a finding" in the Hotspots and Functions tables.
+- [x] 2.5 Tests: 7 package tests, the hosted test with a scripted assistant, one real pass, the probe.
+
+Review of stage 2:
+
+- Real pass by Claude Code on the fixture repository (5 files, 5 slices, 83 s with three side by side): 25 findings, all
+  answered by the second call, all confirmed, none dropped, no project file changed. The verifier corrected one detail in
+  its reason, which shows it read the code and did not repeat the claim. Not run: a pass on MarkView itself (30 hotspots,
+  about 12 calls on large files): that is Boris's first run.
+- Known gaps. Two slices can report the same cross-file duplication as two findings (F-015 and F-024 in the real pass).
+  A finding whose first evidence lies outside the files a pass read never becomes "gone". A finding from a dependency
+  violation waits for stage 4. The fix request goes to the window's shown assistant terminal; the "assistant it went to"
+  is that terminal's name. Recording a feature makes it the window's active feature (what `createFeature` does everywhere).
+- Not hand-checked in the installed app: the running pass with its slice list and Cancel, the last-pass line with failed
+  slices, Record as feature, Fix with assistant into a real terminal, Open BUG. The probe covered the plan box, Make a
+  finding from both tables, Keep and Record as bug.
 
 Stage 3, pull-request scope (REQ-010): open pull requests and branches against the default branch, the other revision read
 through git (no checkout), changed files and functions before and after, introduced versus pre-existing, semantic pass on
