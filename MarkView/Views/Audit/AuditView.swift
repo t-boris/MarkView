@@ -3,8 +3,8 @@ import SwiftUI
 import MarkViewCore
 #endif
 
-/// The Audit tab (Project Audit): the last run of the project as Summary, Hotspots and Functions, for the whole project or
-/// for chosen modules. A row opens its file at the line through `openFile`.
+/// The Audit tab (Project Audit): the last run of the project as Summary, Hotspots, Functions and Findings, for the whole
+/// project or for chosen modules. A row opens its file at the line through `openFile`.
 struct AuditView: View {
     @Environment(\.palette) private var palette
     @ObservedObject var host: AuditHost
@@ -13,9 +13,11 @@ struct AuditView: View {
     @State private var section: Section = .summary
     @State private var showTests = false
     @State private var choosingModules = false
+    /// The findings shown open in the Findings section.
+    @State private var expandedFindings: Set<String> = []
 
     enum Section: String, CaseIterable {
-        case summary = "Summary", hotspots = "Hotspots", functions = "Functions"
+        case summary = "Summary", hotspots = "Hotspots", functions = "Functions", findings = "Findings"
     }
 
     var body: some View {
@@ -160,6 +162,7 @@ struct AuditView: View {
         let counts: [Section: Int] = [
             .hotspots: run.hotspots(period: host.period, of: paths).count,
             .functions: run.functionsOverThreshold(of: paths, tests: false).count,
+            .findings: host.findings.findings.filter { !$0.gone }.count,
         ]
         return HStack(spacing: 2) {
             ForEach(Section.allCases, id: \.self) { item in
@@ -191,6 +194,7 @@ struct AuditView: View {
                     case .summary: summary(run, paths: paths)
                     case .hotspots: hotspots(run, paths: paths)
                     case .functions: functions(run, paths: paths)
+                    case .findings: AuditFindingsView(host: host, openFile: openFile, expanded: $expandedFindings)
                     }
                 }
                 .padding(16).frame(maxWidth: .infinity, alignment: .leading)
@@ -231,7 +235,7 @@ struct AuditView: View {
             AuditTable(columns: Self.totalsColumns(first: "Module") + [.number("Hotspot score")],
                        rows: run.moduleRows(period: host.period).map { row in
                 AuditTable.Row(id: row.module, cells: [moduleTitle(row.module)] + Self.totalsCells(row.totals) + [row.hotspotScore.formatted()])
-            }, monospacedFirst: true) { id in host.show(module: id) }
+            }, monospacedFirst: true, open: { id in host.show(module: id) })
         }
 
         let tests = run.totals(of: paths, tests: true)
@@ -319,10 +323,19 @@ struct AuditView: View {
                            rows: rows.prefix(200).map { spot in
                     AuditTable.Row(id: spot.id, cells: [spot.file.path, spot.commits.formatted(), spot.bugFixes.formatted(),
                                                         spot.file.complexity.formatted(), spot.file.lines.formatted(), spot.score.formatted()])
-                }, monospacedFirst: true) { path in openFile(path, nil) }
+                }, monospacedFirst: true, mark: { path in
+                    guard let spot = rows.first(where: { $0.id == path }) else { return }
+                    show(finding: host.makeFinding(hotspot: spot))
+                }) { path in openFile(path, nil) }
                 fact("Score = commits in the period × summed complexity of the file's functions.").opacity(0.7)
             }
         }
+    }
+
+    /// A measured item became a finding: it is shown, open, with its three choices.
+    private func show(finding key: String) {
+        expandedFindings.insert(key)
+        section = .findings
     }
 
     // MARK: Functions
@@ -346,7 +359,10 @@ struct AuditView: View {
                                levels: [3: AuditThresholds.functionLength.level(of: function.length),
                                         4: AuditThresholds.complexity.level(of: function.complexity),
                                         5: AuditThresholds.parameters.level(of: function.parameters)])
-            }, monospacedFirst: true) { id in
+            }, monospacedFirst: true, mark: { id in
+                guard let function = rows.first(where: { "\($0.path):\($0.line)" == id }) else { return }
+                show(finding: host.makeFinding(function: function))
+            }) { id in
                 guard let colon = id.lastIndex(of: ":") else { return }
                 openFile(String(id[..<colon]), Int(id[id.index(after: colon)...]))
             }
@@ -386,14 +402,24 @@ struct AuditTable: View {
     let columns: [Column]
     let rows: [Row]
     var monospacedFirst = false
+    /// "Make a finding" at the end of a row.
+    var mark: ((String) -> Void)?
     var open: ((String) -> Void)?
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 0) {
-            line(columns.map(\.title), levels: [:], header: true)
+            line(columns.map(\.title), levels: [:], header: true).padding(.trailing, mark == nil ? 0 : 26)
             ForEach(rows) { row in
                 if let open {
-                    Button { open(row.id) } label: { line(row.cells, levels: row.levels, header: false) }.buttonStyle(.plain)
+                    HStack(spacing: 0) {
+                        Button { open(row.id) } label: { line(row.cells, levels: row.levels, header: false) }.buttonStyle(.plain)
+                        if let mark {
+                            Button { mark(row.id) } label: {
+                                Image(systemName: "plus.circle").uiFont(size: 12).foregroundColor(palette.textDim).frame(width: 26, height: 22)
+                            }
+                            .buttonStyle(.plain).help("Make a finding").accessibilityLabel("Make a finding: \(row.cells.prefix(2).joined(separator: " "))")
+                        }
+                    }
                 } else {
                     line(row.cells, levels: row.levels, header: false)
                 }

@@ -39,7 +39,8 @@ final class ToolTabsRouter: ToolOpening {
     /// Questions asked before there is a feature, answered as pages (the Discussions tab).
     private(set) lazy var discussions = DiscussionsHost(project: project, showTab: { [weak self] in self?.open(.discussions) })
     /// The measurements of the project and its last audit run (the Audit tab).
-    let audit = AuditHost()
+    private(set) lazy var audit = AuditHost(project: project, features: features, assistants: terminals,
+                                            open: { [weak self] url in self?.window.openFile(url) })
     /// The state of the Workflow tab: the draft being edited survives a switch to another tab.
     let workflowEditor = WorkflowEditorModel()
     /// End-to-End QA: the scenarios of the project and the one being edited.
