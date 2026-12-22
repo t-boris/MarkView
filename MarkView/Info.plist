@@ -202,7 +202,9 @@
     <key>NSAppleEventsUsageDescription</key>
     <string>MarkView opens Terminal.app in a folder you choose ("Open in Terminal.app").</string>
     <key>NSMicrophoneUsageDescription</key>
-    <string>MarkView uses the microphone for voice input (dictation).</string>
+    <string>MarkView uses the microphone for voice input (dictation) and for a site in a browser tab that you allow to use it.</string>
+    <key>NSCameraUsageDescription</key>
+    <string>MarkView uses the camera only for a site in a browser tab that you allow to use it.</string>
     <key>NSSpeechRecognitionUsageDescription</key>
     <string>MarkView uses macOS speech recognition, on this Mac, to turn your dictation into text when no OpenAI key is set.</string>
 
