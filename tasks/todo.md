@@ -1,4 +1,4 @@
-# Project Audit: Clean Architecture and Clean Code check for any project (2026-12-22, plan awaiting Boris)
+# Project Audit: Clean Architecture and Clean Code check for any project (2026-12-22, stage 1 merged in 7.67.0)
 
 Boris, 2026-12-22, after the manual audit of 7.66.2 (docs/architecture/clean-code-audit-2026-12.md): fix nothing and open no
 bugs now; make the audit a function of MarkView so that he runs it on every project, MarkView first. Earlier answers: on
@@ -26,28 +26,49 @@ Found while reading the code:
 Process:
 
 - [x] P1 Feature, requirements, decisions and preview recorded through the MarkView tools.
-- [ ] P2 Boris approves the preview and the stage order (and says what to do with the name clash) before any code.
+- [x] P2 Boris approved the preview and the stage order ("Согласен - выполняй", 2026-12-22); REQ-001..010 approved,
+      DEC-001..003 accepted (the tab is Audit, the old Codebase Audit command is untouched).
 
 Stage 1, measurement and the tab (REQ-001, 002, 003, 009, saving of 007; minor bump, one pull request):
 
-- [ ] 1.1 MarkViewCore `CodeMetrics`: per function length, cyclomatic complexity, parameter count from stripped lines and
+- [x] 1.1 MarkViewCore `CodeMetrics`: per function length, cyclomatic complexity, parameter count from stripped lines and
       symbol ranges; per file and per type size; thresholds as one table. Tests: one fixture per language with expected
       numbers, decision words in comments and strings, nested functions.
-- [ ] 1.2 MarkViewCore `AuditHistory`: parse one `git log --name-only` output into commits and bug-fix commits per path for
+- [x] 1.2 MarkViewCore `AuditHistory`: parse one `git log --name-only` output into commits and bug-fix commits per path for
       a period; hotspot score = commits x summed complexity. Tests on recorded log text; no git, deleted tracked file.
-- [ ] 1.3 MarkViewCore `AuditRun` (the saved result: commit, dirty flag, totals per language, functions over a threshold,
+- [x] 1.3 MarkViewCore `AuditRun` (the saved result: commit, dirty flag, totals per language, functions over a threshold,
       hotspots, skipped files with reasons) and `ProjectPaths.auditFolder`; the path-table test gets its row.
-- [ ] 1.4 App `Models/Audit/AuditHost` (after DiscussionsHost): lists files as git does, measures off the main thread with
+- [x] 1.4 App `Models/Audit/AuditHost` (after DiscussionsHost): lists files as git does, measures off the main thread with
       stages and cancel through TaskBag, saves with SchemaVersionedStore, re-ranks hotspots on a period change without
       measuring again.
-- [ ] 1.5 App `Views/Audit/AuditView`: empty, running, Summary, Hotspots, Functions; rows open the file at the line.
-- [ ] 1.5a Scope (REQ-010, project and module): scope switch, module picker (folders; X-Ray modules first), per-module
+- [x] 1.5 App `Views/Audit/AuditView`: empty, running, Summary, Hotspots, Functions; rows open the file at the line.
+- [x] 1.5a Scope (REQ-010, project and module): scope switch, module picker (folders; X-Ray modules first), per-module
       table in the whole-project Summary, runs saved per scope.
-- [ ] 1.6 Tool registration: ToolID `audit`, descriptor, builder, router opener and lifecycle hooks; the pinned hosted tests
+- [x] 1.6 Tool registration: ToolID `audit`, descriptor, builder, router opener and lifecycle hooks; the pinned hosted tests
       updated; four pbxproj entries per file, `plutil -lint`.
-- [ ] 1.7 Verify: build, `swift test`, pure tier, `--changed`, architecture lint, SwiftLint ratchet; the real app through
+- [x] 1.7 Verify: build, `swift test`, pure tier, `--changed`, architecture lint, SwiftLint ratchet; the real app through
       app-probe on a fixture project and on MarkView itself, numbers compared with the lizard counts of the manual audit
       and the differences explained. Then release.
+
+Review of stage 1 (PR #557, merged, 7.67.0):
+
+- Done as planned, with these differences. The history is counted per period at run time (four numbers per file), not kept
+  as raw commits, so the period switch re-ranks the saved run. A module is a view over one whole-project run, not a run of
+  its own; modules come from the folder structure (a folder holding more than a quarter of the code is split, to four
+  levels). Not done: offering X-Ray's modules first (REQ-010 criterion 2, second half) and the "All functions" switch of
+  the preview (only functions over a threshold are listed; all are saved).
+- Checked: 12 package tests with numbers counted by hand per language; the host over a real folder (on demand, saved, read
+  again, cancel keeps the previous run, damaged file reported, writes only under .dde/audit); the pinned tool lists; the
+  real Debug app through app-probe on a fixture repository (empty state, run, Summary, Hotspots, Functions, a row opens
+  the file at its line, a module row narrows the scope). Not looked at: the Hotspots screenshot and the module pop-over.
+- MarkView measured by itself: 825 source files in 2 s. Swift 12,343 functions (lizard 11,765), complexity over 10: 1,161
+  (1,111), over 25: 288 (209), length over 50: 892 (510). JavaScript 1,855 functions against lizard's 5,057, because a
+  nested function counts toward the one that contains it (createScene: complexity 1,699). Hotspot order equals the manual
+  audit's. Known gaps of the reader: Swift deinit and subscript, a one-line class body in JavaScript.
+
+Also on 2026-12-22, BUG-158 (browser: camera and microphone blocked for every site; Boris named userinterviews.com): PR #556,
+7.66.3. The site itself opens in 7.66.2 (checked in a background tab: page loads, devices listed, permission "prompt"); what
+was refused is the device request. Not checked in the installed app: the question and the camera after Allow.
 
 Stage 2, semantic pass and the three choices (REQ-005, 006): slices from hotspots, rubric prompt, findings schema,
 verification call, finding identity across runs, record through FeatureStore (duplicate key in front matter as
