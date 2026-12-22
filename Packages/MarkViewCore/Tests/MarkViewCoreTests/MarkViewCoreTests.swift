@@ -496,6 +496,7 @@ final class MarkViewCoreTests: XCTestCase {
             (".dde/cockpit/runs", ProjectPaths.cockpitRunsFolder(root)),
             (".dde/cockpit/results", ProjectPaths.cockpitResultsFolder(root)),
             (".dde/cockpit/temporal", ProjectPaths.cockpitTemporalFolder(root)),
+            (".dde/audit", ProjectPaths.auditFolder(root)),
             (".dde/discussions", ProjectPaths.discussionsFolder(root)),
             (".dde/understanding", ProjectPaths.understandingFolder(root)),
             (".dde/xray-folders", ProjectPaths.xrayFoldersFolder(root)),
