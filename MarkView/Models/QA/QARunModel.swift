@@ -244,11 +244,16 @@ final class QARunModel: ObservableObject {
         reviewer = Task { [weak self] in
             // A queue ends when its branch has ended; a later branch's screens wait until then.
             for queue in queues {
-                for await job in queue {
-                    guard let self else { return }
-                    await self.review(job)
-                }
+                await Self.review(queue, on: { self })
             }
+        }
+    }
+
+    /// Reviews one branch's screens in order; ends at once when the model is gone.
+    private static func review(_ queue: AsyncStream<ReviewJob>, on model: () -> QARunModel?) async {
+        for await job in queue {
+            guard let owner = model() else { return }
+            await owner.review(job)
         }
     }
 

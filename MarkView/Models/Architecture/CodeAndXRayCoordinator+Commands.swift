@@ -139,6 +139,14 @@ extension CodeAndXRayCoordinator {
         }
     }
 
+    /// A question typed into the Book: a temporary filter that is understood and switched on.
+    private func askBook(_ question: String, on target: XRayTarget) {
+        setTemporaryFilter(question)
+        guard let filter = temporaryFilter else { return }
+        target.store.filters.understand(filter: filter, root: target.root, db: target.db)
+        target.store.filters.activate(filterId: filter.id)
+    }
+
     /// The ⚡ search, AI filters and ratings.
     private func performSearch(_ command: XRayCommand, on target: XRayTarget) {
         let architecture = target.store
@@ -146,11 +154,7 @@ extension CodeAndXRayCoordinator {
         let db = target.db
         switch command {
         case .askBook(let question):
-            setTemporaryFilter(question)
-            if let filter = temporaryFilter {
-                architecture.filters.understand(filter: filter, root: root, db: db)
-                architecture.filters.activate(filterId: filter.id)
-            }
+            askBook(question, on: target)
         case .temporaryFilter(let criterion):
             setTemporaryFilter(criterion)
         case .filterSearch(let filter):

@@ -23,7 +23,7 @@ protocol AITerminalsHost: TerminalLinkTarget {
 /// Everything else reaches the assistants through `AssistantProviding`.
 @MainActor
 final class AITerminalsController: ObservableObject, AssistantProviding, RemoteAssistantHost {
-    private weak var host: (any AITerminalsHost)?
+    weak var host: (any AITerminalsHost)?
     /// The folder, the project whose assistant choice applies and the folders linked to it.
     private let projectContext: any ProjectProviding
     /// How the terminals tell the person that an assistant's policy blocks MarkView's tools (`AR-22`).
@@ -50,9 +50,9 @@ final class AITerminalsController: ObservableObject, AssistantProviding, RemoteA
         didSet { if !sessions.isEmpty { saveAITerminals() } }
     }
     /// Terminals opened in folders, shown as editor tabs (keyed by tab id).
-    private var tabTerminals: [UUID: TerminalSession] = [:]
+    var tabTerminals: [UUID: TerminalSession] = [:]
     /// Dev server terminals started by Preview Web App, by app folder path.
-    private var previewTerminals: [String: UUID] = [:]
+    var previewTerminals: [String: UUID] = [:]
 
     init(host: any AITerminalsHost, project: any ProjectProviding, tasks: TaskBag, polling: PollingScheduler, prompts: any UserPrompts) {
         self.host = host
@@ -414,37 +414,6 @@ final class AITerminalsController: ObservableObject, AssistantProviding, RemoteA
     var assistantIsBusy: Bool {
         guard let session = assistantTerminal, session.isRunning else { return false }
         return session.printed(within: 3)
-    }
-
-    // MARK: - Terminals shown as editor tabs
-
-    /// A terminal in `folder` for an editor tab; `startupCommand` is typed once the shell is up. The window builds the tab.
-    func makeTabTerminal(in folder: URL, startupCommand: String?, title: String?) -> TerminalSession {
-        let session = TerminalSession(directory: folder.standardizedFileURL, title: title,
-                                      launch: TerminalLaunch(startupCommand: startupCommand), opening: TerminalOpening(links: host))
-        session.browserWindowID = host?.browserControlID
-        host?.registerBrowserControl()
-        tabTerminals[session.id] = session
-        host?.terminalStarted()
-        return session
-    }
-
-    /// The terminal of the editor tab `id`.
-    func tabTerminal(_ id: UUID) -> TerminalSession? { tabTerminals[id] }
-
-    /// A terminal tab was closed: end its shell.
-    func closeTabTerminal(_ id: UUID) {
-        tabTerminals.removeValue(forKey: id)?.terminate()
-        previewTerminals = previewTerminals.filter { $0.value != id }
-    }
-
-    /// The dev server terminal Preview Web App started for the app in `folderPath`, while it is still open.
-    func previewTerminal(forApp folderPath: String) -> TerminalSession? {
-        previewTerminals[folderPath].flatMap { tabTerminals[$0] }
-    }
-
-    func rememberPreviewTerminal(_ session: TerminalSession, forApp folderPath: String) {
-        previewTerminals[folderPath] = session.id
     }
 
     // MARK: - Closing
