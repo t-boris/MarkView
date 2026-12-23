@@ -777,3 +777,14 @@ depends on how a project starts, read how the person's real projects do it (here
 files) and put each of those shapes into the test. Change the value where the project declares it, in the command MarkView
 runs, never only beside it.
 
+
+## A feature's own test class does not cover the shared file the feature touched (2026-12-22)
+
+Stage 3 of the Project Audit added one line to `WindowComposition.connect()` (`toolTabs.audit.gitHubRepo = repo`). It built the
+tool tabs of every window at start, which `EditorHostTests.testRealWindowCompositionConstructsPartsOnDemand` forbids. I ran only
+`AuditHostTests` before merging PR #559, and `./tools/tests/run.sh --changed` answered 3 (no suite covers the files), which I
+read as "nothing more to run". The CI lane hosted-tests (4) failed after the merge and main stayed red for two pull requests.
+When a change touches a file outside the feature's folders (`Workspace/`, `Shared/`, the bridge), find the hosted tests that
+name that type (`grep -l WindowComposition MarkViewHostedTests`) and run them before the merge. A lazy part is wired by
+passing it what it needs at construction (here a closure that reads the repository), never by reaching into it from `connect()`.
+After a merge that was not waited for, read the pull request's checks before the next merge, not at the end of the day.

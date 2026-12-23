@@ -1,4 +1,4 @@
-# Project Audit: Clean Architecture and Clean Code check for any project (2026-12-22, stages 1 and 2 merged, 7.68.0)
+# Project Audit: Clean Architecture and Clean Code check for any project (2026-12-22, all five stages merged, 7.71.0, awaiting Boris)
 
 Boris, 2026-12-22, after the manual audit of 7.66.2 (docs/architecture/clean-code-audit-2026-12.md): fix nothing and open no
 bugs now; make the audit a function of MarkView so that he runs it on every project, MarkView first. Earlier answers: on
@@ -94,18 +94,50 @@ Review of stage 2:
   slices, Record as feature, Fix with assistant into a real terminal, Open BUG. The probe covered the plan box, Make a
   finding from both tables, Keep and Record as bug.
 
-Stage 3, pull-request scope (REQ-010): open pull requests and branches against the default branch, the other revision read
-through git (no checkout), changed files and functions before and after, introduced versus pre-existing, semantic pass on
-the change.
+- [x] Stage 3, pull-request scope (REQ-010), PR #559, 7.69.0: a pull request, a branch or this checkout's change against
+      the default branch; the other revision read through git (no checkout); changed files and functions before and after;
+      introduced versus was there; semantic pass on the change with pre-existing findings marked; each change keeps its own
+      audit and findings under `.dde/audit/changes/`.
+- [x] Stage 4, dependency rule (REQ-004), PR #560, 7.70.0: `audit-rules.json` in the project root (the approved preview
+      names it); a proposal from folders and imports until the person accepts or edits it; dependencies that go outward,
+      pure layers that use UI, storage, network or process frameworks, cycles, unassigned files, languages not covered; a
+      violation becomes a finding; the audit of a change marks a violation introduced or was there.
+- [x] PR #561, 7.70.1: stage 3 set the Audit's GitHub repository from `WindowComposition.connect()`, which built the tool
+      tabs of every window at start; the Audit host now asks for the repository when it lists pull requests.
+- [x] Stage 5 (rest of REQ-007, REQ-008), PR #562, 7.71.0: every Summary card shows its change since the previous run
+      (a module against the same folder); "Export report…" writes one Markdown report; Tools section with jscpd, Periphery,
+      SwiftLint and ESLint, off by default and per project, run through `Subprocess` with a timeout.
 
-Stage 4, dependency rule (REQ-004): rules file, proposed layering, violations and cycles, pure layers.
+Review of stages 3 to 5:
 
-Stage 5 (rest of REQ-007, REQ-008): control-number trend, Markdown report, optional external tools.
+- Checks on every stage: package tests (303, then 310, 0 failures), hosted `AuditHostTests` (6 tests, the manual live pass
+  skipped), Debug build, architecture lint, SwiftLint ratchet at 49, pure tier (11 suites), and the real Debug app driven
+  invisibly on a fixture repository. Stage 3: one real pass by Claude Code over a branch (1 slice, 5 findings, all
+  confirmed, working tree unchanged). Stage 4: proposal, Accept and check, two violations and a cycle, Make a finding; the
+  proposal also read on a copy of MarkView's sources (929 files). Stage 5: SwiftLint ran for real (8 errors, 20 warnings),
+  ESLint and Periphery failed with their own messages, jscpd not installed, the cards showed +1, -1 and no change.
+- The CI lane hosted-tests (4) of PR #559 failed after the merge on `testRealWindowCompositionConstructsPartsOnDemand`
+  (fixed in PR #561). `testAClosedWorkspaceWindowLetsGoOfItsView` fails on this Mac on unmodified main as well; it passes
+  on CI.
+- Releases: v7.69.0, v7.70.0 and v7.71.0 are published (signed, notarized, stapled). 7.70.1 had no release of its own. None
+  is installed: the installed app is 7.66.2.
+- The feature's acceptance criteria are not ticked and its status is not changed: both are the owner's.
 
-Open for Boris:
+Not done, or not checked:
 
-- The name clash with the existing "Codebase Audit" command (DEC-003).
-- Where the layers file lives (stage 3): in the project root so it is committed, or under .dde (local, git-ignored here).
+- REQ-010: the modules X-Ray shows are not offered first in the module picker; the per-module table has no "open findings"
+  column; the control numbers of a change are not compared between runs.
+- A GitHub pull request was not audited in the real app (branches and this checkout's change were).
+- The save panel of "Export report…" was not driven; writing the report is covered by a hosted test.
+- Periphery's JSON is read from its documented format: Periphery 3.8 cannot scan with the toolchain on this Mac. jscpd's
+  report was read from one `npx` run.
+- The layer proposal is a starting point; for a large project (MarkView: 55 folder patterns) it needs editing by hand.
+- Two slices can still report one cross-file duplication as two findings.
+- No semantic pass on MarkView itself: that is Boris's first run.
+
+Follow-up asked by Boris the same day ("which components or files are easy or hard for AI, how to speed the work up"):
+feature `audit-ai-readiness-of-files-and-modules` recorded with REQ-001..004 (draft), Q-001 and Q-002 (open) and an HTML
+preview with seven states. Nothing is built: it waits for his review of the requirements and the preview.
 
 # Talk to the supervisor of a paused Cockpit run (2026-12-20, merged in 7.65.0, awaiting Boris)
 

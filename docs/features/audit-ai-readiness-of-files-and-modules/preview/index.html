@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Audit: AI readiness (preview)</title>
+<style>
+  html, body { margin: 0; background: #141414; color: #cfcfcf; font: 13px -apple-system, BlinkMacSystemFont, sans-serif; }
+  .chrome { padding: 14px 18px 10px; max-width: 1200px; }
+  .chrome h1 { font-size: 15px; margin: 0 0 4px; color: #fff; font-weight: 600; }
+  .chrome p { margin: 0 0 10px; color: #9a9a9a; line-height: 1.45; }
+  .states { display: flex; flex-wrap: wrap; gap: 6px; }
+  .states button { background: #2a2a2c; color: #ddd; border: 1px solid #3a3a3d; border-radius: 6px; padding: 4px 10px; font: 12px -apple-system, sans-serif; cursor: pointer; }
+  .states button.on { background: #3b4a66; border-color: #5a74a3; color: #fff; }
+  .note { margin-top: 8px; color: #8a8a8a; font-size: 12px; min-height: 32px; line-height: 1.45; }
+
+  /* The Audit tab as it fills the window's tab area (Classic Dark). Fixture data, no real project. */
+  .window { width: 1200px; height: 760px; margin: 0 18px 24px; background: #1e1e1e; box-shadow: 0 0 0 1px #000, 0 8px 30px rgba(0,0,0,.5); display: flex; flex-direction: column; overflow: hidden; }
+  .tabbar { height: 30px; background: #252526; border-bottom: 1px solid #333; display: flex; align-items: flex-end; padding-left: 8px; gap: 2px; flex: none; }
+  .tabbar span { padding: 6px 12px; font-size: 12px; color: #8a8a8a; border-radius: 5px 5px 0 0; }
+  .tabbar span.cur { background: #1e1e1e; color: #e6e6e6; }
+  .head { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid #333; flex: none; }
+  .head .title { font-size: 14px; font-weight: 600; color: #fff; }
+  .head .meta { color: #8a8a8a; font-size: 12px; }
+  .head .grow { flex: 1; }
+  .btn { background: #333336; color: #ddd; border: 1px solid #45454a; border-radius: 5px; padding: 4px 10px; font-size: 12px; cursor: pointer; white-space: nowrap; }
+  .btn.pri { background: #0e639c; border-color: #1177bb; color: #fff; }
+  .btn.off { opacity: .45; cursor: default; }
+  .sections { display: flex; gap: 2px; padding: 8px 16px 0; border-bottom: 1px solid #333; flex: none; }
+  .sections div { padding: 5px 11px 7px; font-size: 12px; color: #9a9a9a; cursor: pointer; border-bottom: 2px solid transparent; }
+  .sections div.cur { color: #fff; border-bottom-color: #569cd6; }
+  .sections div b { font-weight: 500; color: #808080; margin-left: 4px; }
+  .body { flex: 1; overflow: auto; padding: 14px 16px; }
+  .center { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 10px; color: #9a9a9a; }
+  .center h2 { color: #e6e6e6; font-size: 16px; font-weight: 600; margin: 0; }
+  .center ul { text-align: left; line-height: 1.7; margin: 0; padding-left: 18px; }
+  .bar { width: 360px; height: 6px; background: #333; border-radius: 3px; overflow: hidden; }
+  .bar i { display: block; height: 100%; width: 46%; background: #569cd6; }
+  .cards { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; margin-bottom: 16px; }
+  .card { background: #252526; border: 1px solid #333; border-radius: 6px; padding: 10px 12px; }
+  .card .k { font-size: 11px; color: #8a8a8a; }
+  .card .v { font-size: 22px; color: #fff; font-weight: 600; margin: 2px 0; font-variant-numeric: tabular-nums; }
+  .card .d { font-size: 11px; }
+  .good { color: #6bbf73; } .bad { color: #e06c6c; } .dim { color: #808080; }
+  h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: #8a8a8a; margin: 16px 0 6px; font-weight: 600; }
+  table { border-collapse: collapse; width: 100%; font-size: 12px; }
+  th { text-align: left; color: #8a8a8a; font-weight: 500; padding: 5px 8px; border-bottom: 1px solid #333; white-space: nowrap; }
+  td { padding: 5px 8px; border-bottom: 1px solid #2a2a2a; white-space: nowrap; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
+  td.f { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11.5px; color: #9cdcfe; }
+  tr.row:hover td { background: #2a2d2e; cursor: pointer; }
+  tr.sel td { background: #094771; }
+  .warn { color: #d7ba7d; } .high { color: #e06c6c; font-weight: 600; }
+  .pill { display: inline-block; padding: 1px 7px; border-radius: 9px; font-size: 11px; }
+  .pill.critical { background: #5a1d1d; color: #ffb3b3; } .pill.hi { background: #5a3a1d; color: #ffd2a6; }
+  .pill.medium { background: #4d4a1f; color: #f0e6a0; } .pill.low { background: #2f3b2f; color: #b5d6b5; }
+  .pill.ok { background: #1f3d2a; color: #9be0b0; } .pill.no { background: #3a3a3d; color: #bbb; } .pill.st { background: #263a52; color: #a9cdf5; }
+  .filters { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; color: #8a8a8a; font-size: 12px; }
+  .seg { display: inline-flex; border: 1px solid #45454a; border-radius: 5px; overflow: hidden; }
+  .seg span { padding: 3px 9px; background: #2a2a2c; color: #bbb; border-right: 1px solid #45454a; }
+  .seg span:last-child { border-right: 0; } .seg span.cur { background: #3b4a66; color: #fff; }
+  .split { display: flex; gap: 14px; height: 100%; }
+  .split .list { flex: 1.25; overflow: auto; } .split .detail { flex: 1; background: #252526; border: 1px solid #333; border-radius: 6px; padding: 12px 14px; overflow: auto; }
+  .detail h2 { font-size: 14px; color: #fff; margin: 0 0 6px; line-height: 1.35; }
+  .detail p { margin: 6px 0; line-height: 1.5; color: #c8c8c8; white-space: normal; }
+  .detail .lbl { font-size: 11px; color: #8a8a8a; text-transform: uppercase; letter-spacing: .04em; margin-top: 12px; }
+  .ev { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11.5px; color: #9cdcfe; line-height: 1.7; }
+  .choices { display: flex; gap: 6px; margin-top: 14px; flex-wrap: wrap; }
+  .box { background: #252526; border: 1px solid #333; border-radius: 6px; padding: 12px 14px; margin-bottom: 12px; line-height: 1.55; }
+  .box.ask { border-color: #5a74a3; }
+  pre { background: #1a1a1a; border: 1px solid #333; border-radius: 5px; padding: 10px; font: 11.5px ui-monospace, "SF Mono", Menlo, monospace; color: #ce9178; margin: 8px 0; overflow: auto; }
+  input[type=checkbox] { accent-color: #569cd6; }
+  .cards.four { grid-template-columns: repeat(4, 1fr); }
+  .checks td { white-space: normal; }
+  .star { color: #808080; cursor: pointer; }
+</style>
+</head>
+<body>
+<div class="chrome">
+  <h1>Audit: AI readiness of files and modules</h1>
+  <p>A new section of the Audit tab. The buttons walk through every state the requirements name; the rows and section tabs
+     inside the window are clickable too. All data is a made-up fixture project ("storefront").</p>
+  <div class="states" id="states"></div>
+  <div class="note" id="note"></div>
+</div>
+<div class="window">
+  <div class="tabbar"><span>README.md</span><span class="cur">Audit</span></div>
+  <div class="head" id="head"></div>
+  <div class="sections" id="sections"></div>
+  <div class="body" id="body"></div>
+</div>
+<script>
+(function () {
+  var sections = [["Summary", ""], ["Hotspots", "30"], ["Functions", "214"], ["Layers", "9"], ["AI readiness", "23"], ["Findings", "17"], ["Tools", ""]];
+  var states = [
+    { key: "project", label: "Whole project", scope: 0,
+      note: "REQ-001, REQ-002, REQ-003. Measured with the run, no assistant call. Cards, what the project gives an assistant before it reads code, then the files that cost an assistant most, worst first, each with its reasons." },
+    { key: "file", label: "A file's reasons", scope: 0,
+      note: "REQ-002, REQ-004. A selected row shows every reason with its number and the recommendation; Make a finding turns it into a finding." },
+    { key: "finding", label: "Finding made", scope: 0,
+      note: "REQ-004. The finding is marked as measured, says when it is done as a number the next run measures, and takes the same three choices as every other finding." },
+    { key: "module", label: "Scope: module", scope: 1,
+      note: "REQ-002. In module scope the section shows that module's files only." },
+    { key: "pr", label: "Scope: pull request", scope: 2,
+      note: "REQ-002. For a pull request the changed files are shown with the numbers before and after: a change that takes a file past what an assistant reads in one go is marked introduced." },
+    { key: "summary", label: "Summary: per module", scope: 0,
+      note: "REQ-002. The per-module table of the Summary gets a column: the module's files that are hard for an assistant." },
+    { key: "old", label: "Run from before", scope: 0,
+      note: "REQ-002. A run made before this feature has no such numbers; the section asks for a new run instead of showing zeros." }
+  ];
+  function el(id) { return document.getElementById(id); }
+  function pill(c, t) { return '<span class="pill ' + c + '">' + t + '</span>'; }
+  function head(scope) {
+    var seg = ["Whole project", "Module", "Pull request"].map(function (t, i) { return '<span' + (i === scope ? ' class="cur"' : '') + '>' + t + '</span>'; }).join("");
+    var meta = scope === 2 ? "#48 Guest checkout · 14 files · +612 −140" : (scope === 1 ? "App/Sync · " : "") + "22 Dec 2026, 14:05 · commit 4f2a91c · 3 uncommitted files";
+    return '<span class="title">Audit</span><span class="seg">' + seg + '</span><span class="meta">' + meta + '</span><span class="grow"></span>' +
+      '<span class="btn">Export report…</span><span class="btn pri">' + (scope === 2 ? "Audit change" : "Run audit") + '</span>';
+  }
+  var files = [
+    ["App/Sync/SyncEngine.swift", "41,200", "high", "23", "9", "34", "no", "yes"],
+    ["App/Cart/CartStore.swift", "27,900", "high", "14", "4", "12", "no", "no"],
+    ["src/checkout/submitOrder.ts", "18,400", "warn", "11", "3", "21", "yes", "no"],
+    ["App/UI/ProductView.swift", "13,100", "warn", "6", "2", "8", "no", "yes"],
+    ["api/orders/service.py", "9,800", "", "17", "1", "5", "no", "no"],
+    ["App/Domain/Price.swift", "2,100", "", "3", "0", "0", "no", "yes"],
+    ["src/catalog/filters.ts", "6,300", "", "8", "1", "17", "yes", "yes"]
+  ];
+  function cards() {
+    var c = [["Files too large to read in one go", "2", "over 25,000 tokens · 2 more over 12,500", "bad"],
+             ["Files with no stated purpose", "61", "of 214 production files", "dim"],
+             ["Files no test names", "88", "an assistant cannot check its change", "dim"],
+             ["Type names declared more than once", "3", "Order, Config, Result", "dim"]];
+    return '<div class="cards four">' + c.map(function (x) {
+      return '<div class="card"><div class="k">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d ' + x[3] + '">' + x[2] + '</div></div>'; }).join("") + '</div>';
+  }
+  function checks() {
+    var r = [["Instructions file for assistants", pill("ok", "found"), "CLAUDE.md"],
+             ["It names the folders of the project", pill("ok", "found"), "CLAUDE.md:12"],
+             ["It names a command to build", pill("ok", "found"), "CLAUDE.md:48"],
+             ["It names a command to test", pill("no", "not found"), "an assistant has to guess how to check its work"],
+             ["Generated or vendored files an assistant can open", pill("no", "37 files"), "web/vendor (31), App/Generated (6): tracked by git, excluded by no ignore file"]];
+    return '<h3>What the project gives an assistant</h3><table class="checks">' + r.map(function (x) {
+      return '<tr><td style="width:300px">' + x[0] + '</td><td style="width:90px">' + x[1] + '</td><td class="dim">' + x[2] + '</td></tr>'; }).join("") + '</table>';
+  }
+  function table(rows, selected) {
+    return '<h3>Files that cost an assistant most (worst first: by the number and level of reasons)</h3>' +
+      '<table><tr><th>File</th><th class="n">Tokens</th><th class="n">Files to read</th><th class="n">Long functions</th><th class="n">Repeated lines</th><th>Purpose stated</th><th>Test names it</th><th></th></tr>' +
+      rows.map(function (r, i) {
+        return '<tr class="row' + (i === selected ? " sel" : "") + '" data-row="' + i + '"><td class="f">' + r[0] + '</td><td class="n ' + r[2] + '">' + r[1] + '</td><td class="n' + (parseInt(r[3], 10) > 15 ? " warn" : "") + '">' + r[3] +
+          '</td><td class="n">' + r[4] + '</td><td class="n' + (parseInt(r[5], 10) > 20 ? " warn" : "") + '">' + r[5] + '</td><td class="' + (r[6] === "no" ? "warn" : "dim") + '">' + r[6] +
+          '</td><td class="' + (r[7] === "no" ? "warn" : "dim") + '">' + r[7] + '</td><td class="star" title="Make a finding">⊕</td></tr>'; }).join("") + '</table>' +
+      '<p class="dim" style="font-size:11px;line-height:1.5">Tokens are estimated as characters ÷ 4. Over 25,000 an assistant cannot read the file in one go; over 12,500 is a warning. ' +
+      'Files to read: the project files this file uses. Repeated lines: non-trivial lines that occur more than once in the file, which an exact-text edit cannot address. ' +
+      'Not covered, uses not resolved: Go, Ruby. Test, generated and skipped files are not ranked.</p>';
+  }
+  function detail(found) {
+    return '<div class="detail"><h2>App/Sync/SyncEngine.swift</h2>' +
+      '<div class="lbl">Reasons</div>' +
+      '<p><span class="high">41,200 tokens</span>: 1.6 times what an assistant reads in one go; it works on this file in pieces.</p>' +
+      '<p><span class="warn">23 files to read</span> to change it; 31 files use it.</p>' +
+      '<p><span class="warn">34 repeated lines</span>, 9 functions over 50 lines.</p>' +
+      '<p><span class="warn">No stated purpose</span>: no comment at the top of the file or on SyncEngine.</p>' +
+      '<div class="lbl">Recommendation</div>' +
+      '<p>Split the file along its types and extensions (SyncEngine, SyncEngine+Retry, SyncEngine+Storage, SyncQueue), each under 12,500 tokens, and state on each what it is for in two lines.</p>' +
+      '<div class="lbl">Done when</div><p>tokens of every file split from App/Sync/SyncEngine.swift under 25,000; purpose stated = yes</p>' +
+      (found ? '<div class="lbl">Finding</div><p>' + pill("hi", "high") + ' F-018 · ' + pill("st", "measured") + ' · undecided</p>' +
+               '<div class="choices"><span class="btn">Keep in report</span><span class="btn">Record as bug</span><span class="btn">Record as feature</span><span class="btn pri">Fix with assistant</span></div>'
+             : '<div class="choices"><span class="btn pri">Make a finding</span><span class="btn">Open the file</span></div>') + '</div>';
+  }
+  var views = {
+    project: function () { return cards() + checks() + table(files, -1); },
+    file: function () { return '<div class="split"><div class="list">' + table(files, 0) + '</div>' + detail(false) + '</div>'; },
+    finding: function () { return '<div class="split"><div class="list">' + table(files, 0) + '</div>' + detail(true) + '</div>'; },
+    module: function () {
+      return '<div class="box">App/Sync: 31 files. 1 too large to read in one go, 9 with no stated purpose, 12 no test names.</div>' + table([files[0], ["App/Sync/SyncQueue.swift", "7,200", "", "9", "1", "6", "no", "no"], ["App/Sync/RetryPolicy.swift", "1,900", "", "2", "0", "0", "yes", "yes"]], -1);
+    },
+    pr: function () {
+      var rows = [["src/checkout/submitOrder.ts", "18,400 → 26,100", "introduced", "11 → 14", "21 → 29", "yes", "no"],
+                  ["src/checkout/guest.ts", "new 4,300", "", "new 6", "new 2", "no", "no"],
+                  ["App/Cart/CartStore.swift", "27,900 → 28,300", "was there", "14", "12", "no", "no"]];
+      return '<h3>Changed files</h3><table><tr><th>File</th><th class="n">Tokens</th><th>In this change</th><th class="n">Files to read</th><th class="n">Repeated lines</th><th>Purpose stated</th><th>Test names it</th></tr>' +
+        rows.map(function (r) { return '<tr class="row"><td class="f">' + r[0] + '</td><td class="n">' + r[1] + '</td><td class="' + (r[2] === "introduced" ? "high" : r[2] ? "warn" : "dim") + '">' + (r[2] || "–") +
+          '</td><td class="n">' + r[3] + '</td><td class="n">' + r[4] + '</td><td class="' + (r[5] === "no" ? "warn" : "dim") + '">' + r[5] + '</td><td class="' + (r[6] === "no" ? "warn" : "dim") + '">' + r[6] + '</td></tr>'; }).join("") + '</table>' +
+        '<p class="dim" style="font-size:11px">"introduced": the change took the file past what an assistant reads in one go. "was there": over it before and after.</p>';
+    },
+    summary: function () {
+      var rows = [["App/Sync", "31", "18", "372", "4", "10"], ["src", "58", "9", "183", "2", "6"], ["App/Cart", "22", "7", "96", "3", "4"], ["api", "40", "5", "61", "0", "3"]];
+      return '<h3>By module (a row shows that module)</h3><table><tr><th>Module</th><th class="n">Files</th><th class="n">Complexity &gt;10</th><th class="n">Hotspot score</th><th class="n">Violations</th><th class="n">Hard for AI</th></tr>' +
+        rows.map(function (r) { return '<tr class="row"><td class="f">' + r[0] + '</td>' + r.slice(1).map(function (c, i) { return '<td class="n' + (i === 4 ? " warn" : "") + '">' + c + '</td>'; }).join("") + '</tr>'; }).join("") + '</table>';
+    },
+    old: function () { return '<p>This run is from before AI readiness was measured. Run the audit again.</p>'; }
+  };
+  function show(key) {
+    var state = states.filter(function (s) { return s.key === key; })[0];
+    el("states").innerHTML = states.map(function (s) { return '<button data-key="' + s.key + '"' + (s.key === key ? ' class="on"' : '') + '>' + s.label + '</button>'; }).join("");
+    el("note").textContent = state.note;
+    el("head").innerHTML = head(state.scope);
+    var current = key === "summary" ? "Summary" : "AI readiness";
+    el("sections").innerHTML = sections.map(function (s) {
+      return '<div data-section="' + s[0] + '"' + (s[0] === current ? ' class="cur"' : '') + '>' + s[0] + (s[1] ? '<b>' + s[1] + '</b>' : '') + '</div>'; }).join("");
+    el("body").innerHTML = views[key]();
+  }
+  document.addEventListener("click", function (event) {
+    var target = event.target;
+    var button = target.closest("[data-key]");
+    if (button) { show(button.getAttribute("data-key")); return; }
+    var section = target.closest("[data-section]");
+    if (section) { var name = section.getAttribute("data-section"); if (name === "Summary") { show("summary"); } else if (name === "AI readiness") { show("project"); } return; }
+    if (target.textContent === "Make a finding" || target.classList.contains("star")) { show("finding"); return; }
+    if (target.closest("tr.row")) { show("file"); }
+  });
+  show("project");
+})();
+</script>
+</body>
+</html>
