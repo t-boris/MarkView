@@ -218,6 +218,92 @@ final class AuditHostTests: XCTestCase {
         XCTAssertEqual(host.run?.rulesProblem, "audit-rules.json is not valid JSON.")
     }
 
+    /// REQ-007, REQ-008: a run keeps the control numbers of the run before it, the report is written where the person says,
+    /// and a tool the person turned on adds its rows; a tool that fails says so and changes nothing else.
+    @MainActor func testPreviousRunReportAndExternalTools() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("audit-tools-\(UUID().uuidString)", isDirectory: true).resolvingSymlinksInPath()
+        defer { try? fm.removeItem(at: root) }
+        func write(_ path: String, _ text: String, executable: Bool = false) throws {
+            let url = root.appendingPathComponent(path)
+            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try text.write(to: url, atomically: true, encoding: .utf8)
+            if executable { try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path) }
+        }
+        func engine(branches: Int) -> String {
+            "export function reconcile(value: number): number {\n"
+                + (0..<branches).map { "  if (value === \($0)) { return \($0) }" }.joined(separator: "\n") + "\n  return -1\n}\n"
+        }
+        try write("src/engine.ts", engine(branches: 14))
+        try write("src/cart.ts", "var total = 1\nexport const cart = () => total\n")
+        // The project's own tools: one that reports and ends with a code as linters do, one that fails.
+        try write("node_modules/.bin/eslint", "#!/bin/sh\nprintf '[{\"filePath\":\"%s/src/cart.ts\",\"messages\":[{\"ruleId\":\"no-var\",\"severity\":2,"
+                  + "\"message\":\"Unexpected var.\",\"line\":1}]}]' \"$PWD\"\nexit 1\n", executable: true)
+        try write("node_modules/.bin/jscpd", "#!/bin/sh\necho 'boom' >&2\nexit 3\n", executable: true)
+        func settle(_ host: AuditHost) async {
+            for _ in 0..<1500 where host.stage != nil { try? await Task.sleep(nanoseconds: 20_000_000) }
+        }
+
+        let host = makeHost(root)
+        host.prepare(root)
+        XCTAssertTrue(host.toolsOn.isEmpty, "every tool is off until the person turns it on")
+        host.start()
+        await settle(host)
+        let first = try XCTUnwrap(host.run)
+        XCTAssertNil(first.previous, "a first run has nothing before it")
+        XCTAssertNil(first.tools, "no tool ran")
+        XCTAssertEqual(first.controlNumbers(findings: []).totals.complexityWarning, 1)
+
+        // The tools are looked for, not run; the choice is the project's and is read again.
+        host.lookForTools()
+        for _ in 0..<300 where host.toolsInstalled == nil { try? await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertEqual(host.toolsInstalled?[.eslint], true, "the project's own node_modules/.bin counts as installed")
+        XCTAssertEqual(host.run, first, "looking for tools runs nothing")
+        host.set(.eslint, on: true)
+        host.set(.jscpd, on: true)
+        host.set(.swiftlint, on: true)
+        let reopened = makeHost(root)
+        reopened.prepare(root)
+        XCTAssertEqual(reopened.toolsOn, [.eslint, .jscpd, .swiftlint])
+
+        _ = host.makeFinding(function: try XCTUnwrap(first.functions.first { $0.name == "reconcile" }))
+        try write("src/engine.ts", engine(branches: 3))
+        host.start()
+        await settle(host)
+        let second = try XCTUnwrap(host.run)
+        XCTAssertEqual(second.previous?.date, first.date)
+        let now = second.controlNumbers(findings: host.findings.findings), before = try XCTUnwrap(second.previousNumbers())
+        XCTAssertEqual([before.totals.complexityWarning, now.totals.complexityWarning], [1, 0], "the Summary can say: 1 fewer, better")
+        XCTAssertEqual([before.openFindings, now.openFindings], [1, 0], "the finding was open before this run and is gone after it")
+        XCTAssertEqual(second.tools?.map(\.tool), [.jscpd, .eslint], "SwiftLint is on but the project has no Swift: it does not run")
+        XCTAssertEqual(second.tools?.map(\.line), ["failed: exit 3: boom", "1 error · 0 warnings"])
+        XCTAssertEqual(second.tools?.last?.rows, [AuditToolRow(path: "src/cart.ts", line: 1, what: "Unexpected var. (no-var)")])
+        XCTAssertEqual(second.files.map(\.path), ["src/cart.ts", "src/engine.ts"], "a failed tool leaves the built-in results as they are")
+        XCTAssertEqual(SchemaVersionedStore<AuditRun>().load(from: AuditHost.runFile(root)).value, second)
+
+        // The report goes where the person said, and names what ran and what did not.
+        let report = root.appendingPathComponent("docs/audit.md")
+        try fm.createDirectory(at: report.deletingLastPathComponent(), withIntermediateDirectories: true)
+        host.writeReport(to: report)
+        XCTAssertEqual(host.reportNotice, "Report saved: docs/audit.md")
+        let text = try String(contentsOf: report, encoding: .utf8)
+        XCTAssertTrue(text.hasPrefix("# Audit report: \(root.lastPathComponent)\n"))
+        XCTAssertTrue(text.contains("| Functions over complexity 10 | 0 | 1 | −1 better |"), text)
+        XCTAssertTrue(text.contains("- jscpd: failed: exit 3: boom."))
+        XCTAssertTrue(text.contains("### ESLint: 1 error · 0 warnings"))
+
+        // A tool that is turned off no longer runs; cancelling a run ends the tool and keeps the previous result.
+        host.set(.jscpd, on: false)
+        try write("node_modules/.bin/eslint", "#!/bin/sh\nsleep 60\n", executable: true)
+        host.start()
+        for _ in 0..<1500 where host.stage != .tool("ESLint") { try? await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertEqual(host.stage, .tool("ESLint"))
+        host.cancel()
+        XCTAssertNil(host.stage)
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(host.run, second, "a cancelled run changes nothing")
+    }
+
     @MainActor func testSemanticPassFindingsAndTheThreeChoices() async throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent("audit-pass-\(UUID().uuidString)", isDirectory: true)

@@ -131,6 +131,10 @@ public struct AuditRun: Codable, Equatable, Sendable {
     public var proposalUnassigned: Int?
     /// Why the project's rules file could not be used.
     public var rulesProblem: String?
+    /// The control numbers of the run before this one (REQ-007), or nil for a first run.
+    public var previous: AuditSnapshot?
+    /// What the external tools the person turned on gave (REQ-008), or nil when none was on.
+    public var tools: [AuditToolResult]?
 
     public init(date: Date, commit: String?, uncommittedFiles: Int, history: AuditHistory, files: [AuditFile],
                 functions: [AuditFunction], types: [AuditType], skipped: [AuditSkipReason: Int]) {
