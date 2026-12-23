@@ -134,6 +134,23 @@ extension AuditHost {
         save(updated, with: Self.feedLogStore, to: Self.feedFile(root), what: "The feed")
     }
 
+    // MARK: Marks in the editor (REQ-014)
+
+    /// The open problems of one file for the code viewer, as a JSON object text: `{"places": [...]}`. The levels are the
+    /// viewer's own names for its colours.
+    func editorMarksJSON(for path: String) -> String {
+        struct Place: Encodable {
+            let start: Int, end: Int
+            let title: String, why: String, kind: String, level: String
+        }
+        struct Marks: Encodable { let places: [Place] }
+        let places = problems.filter { $0.path == path && $0.line > 0 }.sorted { ($0.line, $0.key) < ($1.line, $1.key) }.map {
+            Place(start: $0.line, end: $0.line, title: $0.title, why: $0.rule.why, kind: $0.group.title, level: $0.level == .high ? "critical" : "high")
+        }
+        guard let data = try? JSONEncoder().encode(Marks(places: places)), let text = String(data: data, encoding: .utf8) else { return "{\"places\":[]}" }
+        return text
+    }
+
     // MARK: Plan (REQ-015)
 
     /// Add to plan: the problems become steps. Nothing is sent to an assistant.

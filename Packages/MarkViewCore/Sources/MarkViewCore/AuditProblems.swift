@@ -370,7 +370,8 @@ public enum AuditScan {
         (try? NSRegularExpression(pattern: pattern, options: [.anchorsMatchLines])) ?? NSRegularExpression()
     }
 
-    private static let emptyCatch = regex(#"(?<!\.)\bcatch\b[^{};]*\{\s*\}"#)
+    /// A catch that names a cancellation is left out: stopping quietly when the work was cancelled is not a lost failure.
+    private static let emptyCatch = regex(#"(?<!\.)\bcatch\b(?![^{};]*(?:Cancell?ation|Cancell?ed|Abort))[^{};]*\{\s*\}"#)
     private static let emptyPromiseCatch = regex(#"\.catch\s*\(\s*(?:\(\s*\w*\s*\)|\w+)\s*=>\s*\{\s*\}\s*\)"#)
     private static let discardedTry = regex(#"^\s*(?:_\s*=\s*)?try\?\s(?!\s*await\s+Task\.sleep)"#)
     private static let pythonPass = regex(#"^\s*except\b[^:\n]*:\s*(?:\n\s*)?pass\s*$"#)
@@ -490,8 +491,8 @@ public enum AuditScan {
             for violation in layers.violations {
                 let rule: AuditRule = violation.rule == .pure ? .pureLayer : .dependsOutward
                 guard settings.isOn(rule) else { continue }
-                let detail = violation.rule == .pure ? "\(violation.from) uses \(violation.what)"
-                    : "\(violation.layers): \((violation.path as NSString).lastPathComponent) uses \(violation.what)"
+                let detail = violation.rule == .pure ? "\(violation.from) \(violation.what)"
+                    : "\(violation.layers): \((violation.path as NSString).lastPathComponent) \(violation.what)"
                 found.append(AuditProblem(rule: rule, path: violation.path, line: violation.line, symbol: "\(violation.layers)|\(violation.what)",
                                           level: .high, detail: detail))
             }
@@ -589,6 +590,27 @@ public enum AuditScan {
     }
 
     /// Every problem of a run, worst first: by group, level, then place.
+    /// Where to start in a project that has many problems: the serious ones, safety and architecture first, and inside a
+    /// kind the files that change most (a problem in code nobody touches can wait).
+    public static func startingPoints(_ problems: [AuditProblem], churn: [String: AuditChurn], limit: Int = 8) -> [AuditProblem] {
+        let groups = AuditRuleGroup.allCases
+        func changes(_ problem: AuditProblem) -> Int { churn[problem.path]?.commits[AuditPeriod.twelveMonths.rawValue] ?? 0 }
+        let serious = problems.filter { $0.level == .high }.sorted {
+            let left = (groups.firstIndex(of: $0.group) ?? 0, -changes($0), -($0.value ?? 0), $0.path, $0.line)
+            let right = (groups.firstIndex(of: $1.group) ?? 0, -changes($1), -($1.value ?? 0), $1.path, $1.line)
+            return left < right
+        }
+        // One file does not fill the list: at most two places of each.
+        var perFile: [String: Int] = [:]
+        var chosen: [AuditProblem] = []
+        for problem in serious where chosen.count < limit {
+            guard perFile[problem.path, default: 0] < 2 else { continue }
+            perFile[problem.path, default: 0] += 1
+            chosen.append(problem)
+        }
+        return chosen
+    }
+
     public static func ordered(_ problems: [AuditProblem]) -> [AuditProblem] {
         let groups = AuditRuleGroup.allCases
         return problems.sorted {

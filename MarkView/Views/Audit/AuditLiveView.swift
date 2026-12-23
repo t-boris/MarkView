@@ -14,7 +14,10 @@ struct AuditLiveView: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 14) {
-            AuditPanel(title: "") { feed }
+            VStack(spacing: 14) {
+                AuditPanel(title: "") { feed }
+                if events.isEmpty { start }
+            }
             VStack(spacing: 14) {
                 today
                 changing
@@ -64,6 +67,34 @@ struct AuditLiveView: View {
             }
             if events.count > 120 {
                 Text("The newest 120 of \(events.count.formatted()) are shown.").uiFont(size: 11).foregroundColor(palette.textDim)
+            }
+        }
+    }
+
+    /// While the feed is empty the screen says where to start: the serious problems in the code that changes most.
+    @ViewBuilder
+    private var start: some View {
+        let points = AuditScan.startingPoints(host.problems, churn: host.run?.churn ?? [:])
+        if !points.isEmpty {
+            AuditPanel(title: "Where to start") {
+                HStack(alignment: .top) {
+                    Text("The serious problems first: safety, then architecture, and inside a kind the files that changed most in the last "
+                         + "12 months. A problem in code nobody touches can wait.")
+                        .uiFont(size: 12).foregroundColor(palette.text).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
+                    Button("Add these \(points.count) to the plan") { host.addToPlan(Set(points.map(\.key))) }.controlSize(.small)
+                        .disabled(points.allSatisfy { host.plan.problemKeys.contains($0.key) })
+                }
+                ForEach(points) { problem in
+                    Divider().background(palette.border)
+                    AuditProblemRow(problem: problem, component: host.component(of: problem), showWhy: false, open: { show(problem) }) {
+                        HStack(spacing: 6) {
+                            Button("Show") { show(problem) }.controlSize(.small)
+                            Button(host.plan.problemKeys.contains(problem.key) ? "In the plan" : "Add to plan") { host.addToPlan([problem.key]) }
+                                .controlSize(.small).disabled(host.plan.problemKeys.contains(problem.key))
+                        }
+                    }
+                }
             }
         }
     }

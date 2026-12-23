@@ -14,6 +14,7 @@ struct AuditArchitectureView: View {
     let seeComponent: (String) -> Void
 
     private static let perBand = 7
+    private static let allowedDrawn = 36
     private static let bandHeight: CGFloat = 78
     private static let nodeSize = CGSize(width: 116, height: 36)
 
@@ -28,7 +29,9 @@ struct AuditArchitectureView: View {
                             key(palette.textDim, "allowed dependency")
                             if !architecture.layers.isEmpty { key(palette.red, "against the rule, with the number of places") }
                             Spacer()
-                            Text("The largest components of each layer are drawn. An inner layer is lower; a dependency may only point down.")
+                            Text(architecture.layers.isEmpty ? "The largest components and their \(Self.allowedDrawn) strongest dependencies are drawn."
+                                 : "The largest components of each layer are drawn, with the strongest dependencies. An inner layer is lower; "
+                                   + "a dependency may only point down.")
                                 .uiFont(size: 11).foregroundColor(palette.textDim)
                         }
                     }
@@ -100,7 +103,7 @@ struct AuditArchitectureView: View {
                     .offset(x: 10, y: CGFloat(index) * Self.bandHeight + 8)
                 }
                 Canvas { context, _ in
-                    for edge in architecture.edges.reversed() {
+                    for edge in drawn(architecture.edges, among: positions).reversed() {
                         guard let from = positions[edge.from], let to = positions[edge.to] else { continue }
                         draw(edge, from: from, to: to, in: &context)
                     }
@@ -123,6 +126,14 @@ struct AuditArchitectureView: View {
             }
         }
         .frame(height: CGFloat(bands.count) * Self.bandHeight)
+    }
+
+    /// Every dependency against the rule, and of the allowed ones the strongest: a line for each pair of components is a
+    /// grey cloud that says nothing.
+    private func drawn(_ edges: [AuditArchitecture.Edge], among positions: [String: CGPoint]) -> [AuditArchitecture.Edge] {
+        let visible = edges.filter { positions[$0.from] != nil && positions[$0.to] != nil }
+        let allowed = visible.filter { $0.forbidden == 0 }.sorted { ($1.count, $0.id) < ($0.count, $1.id) }
+        return visible.filter { $0.forbidden > 0 } + allowed.prefix(Self.allowedDrawn)
     }
 
     private func positions(_ bands: [(name: String, nodes: [AuditArchitecture.Node], hidden: Int)], width: CGFloat) -> [String: CGPoint] {

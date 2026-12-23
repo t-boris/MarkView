@@ -259,6 +259,11 @@ class WebViewBridge: NSObject {
         run(JS.call("window.setCodeNotes", args: [JS.JSONText(json)], ifDefined: true), what: "sending the code notes", in: webView)
     }
 
+    /// The Audit's problems in the file in the code viewer (markview-code.js). `json` is a JSON object text.
+    func setCodeAudit(_ json: String, in webView: WKWebView) {
+        run(JS.call("window.setCodeAudit", args: [JS.JSONText(json)], ifDefined: true), what: "sending the audit marks", in: webView)
+    }
+
     /// A go-to-definition / usages result or an AI answer for the code viewer.
     func sendCodeNavEvent(_ json: String, in webView: WKWebView) {
         run(JS.call("window.onCodeNavEvent", args: [JS.JSONText(json)], ifDefined: true), what: "sending the code navigation event", in: webView)

@@ -230,6 +230,25 @@ extension EditorHostTests {
         return hiddenBefore + '|' + document.querySelector('.code-notes').hidden;
         """)
         check(text == "true|false", "Explain from source/data reopens notes after they were hidden", text)
+
+        // Project Audit, REQ-014: the Audit's problems in a file are offered in the code viewer and shown on their lines.
+        text = js("""
+        window.setCodeContent('struct Loader {\\n    func load() {\\n        do { try read() } catch {}\\n    }\\n}', 'swift', 'Loader.swift', '');
+        for (let i = 0; i < 100 && !document.querySelector('.code-main .cm-content'); i++) await new Promise(r => setTimeout(r, 30));
+        const button = document.querySelector('.code-audit-btn');
+        const without = button.hidden;
+        window.setCodeAudit({ places: [{ start: 3, end: 3, title: 'Error swallowed in Loader.load', why: 'A failure disappears here.',
+                                         kind: 'Safety', level: 'critical' }] });
+        const offered = button.hidden + ':' + button.textContent + ':' + button.classList.contains('serious');
+        button.click();
+        await new Promise(r => setTimeout(r, 150));
+        const shown = document.querySelector('.code-notes-track').textContent + ':' + document.querySelector('.code-notes').hidden + ':' + button.hidden;
+        window.setCodeAudit({ places: [] });
+        await new Promise(r => setTimeout(r, 50));
+        return [without, offered, shown, button.hidden + ':' + document.querySelector('.code-notes-track').textContent.includes('Error swallowed')].join('|');
+        """)
+        check(text == "true|false:⚠ Audit · 1:true|Error swallowed in Loader.loadL3 · SafetyA failure disappears here.:false:true|true:false",
+              "Audit: the problems of the file are offered by a button, shown as notes on their lines, and gone when fixed", text)
         bridge.messages.removeAll()
         _ = js("document.querySelector('.code-document-btn').click(); return 'ok';")
         spin(0.1)

@@ -34,6 +34,21 @@ final class AuditProblemsTests: XCTestCase {
         XCTAssertEqual(problems("api/a.py", "def load():\n    try:\n        read()\n    except Exception:\n        pass\n").map(\.rule), [.swallowedError])
         XCTAssertEqual(problems("web/a.ts", "function load() {\n  try { read() } catch (e) {}\n  fetch(u).catch(() => {})\n}\n").map(\.line), [2, 3])
         XCTAssertEqual(problems("Tests/StoreTests.swift", "func testIt() {\n    let x = try! read()\n}\n"), [])
+        XCTAssertEqual(problems("App/Job.swift", "func run() async {\n    do { try await work() } catch is CancellationError {\n        // Stopped.\n    } catch {}\n}\n")
+            .map { "\($0.rule.rawValue) \($0.line)" }, ["swallowedError 4"], "stopping quietly on a cancellation is not a lost failure")
+    }
+
+    func testStartingPointsAreSeriousSafetyFirstAndInTheFilesThatChangeMost() {
+        func problem(_ rule: AuditRule, _ path: String, _ line: Int, _ level: AuditLevel) -> AuditProblem {
+            AuditProblem(rule: rule, path: path, line: line, symbol: "f\(line)", level: level, detail: "")
+        }
+        var busy = AuditChurn()
+        busy.commits[AuditPeriod.twelveMonths.rawValue] = 40
+        let problems = [problem(.complexFunction, "a.swift", 1, .high), problem(.swallowedError, "quiet.swift", 2, .high),
+                        problem(.swallowedError, "busy.swift", 3, .high), problem(.swallowedError, "busy.swift", 4, .high),
+                        problem(.swallowedError, "busy.swift", 5, .high), problem(.forcedUnwrap, "busy.swift", 6, .warning)]
+        XCTAssertEqual(AuditScan.startingPoints(problems, churn: ["busy.swift": busy]).map { "\($0.path):\($0.line)" },
+                       ["busy.swift:3", "busy.swift:4", "quiet.swift:2", "a.swift:1"])
     }
 
     func testNestingLimitsAndSwitchedOffRules() {

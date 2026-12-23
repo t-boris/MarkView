@@ -749,7 +749,8 @@ struct WorkspaceWindow: View {
                     }
                 }()
                 ZStack {
-                    EditorView(research: workspaceManager.research, insight: workspaceManager.insight, taskBag: workspaceManager.taskBag)
+                    EditorView(research: workspaceManager.research, insight: workspaceManager.insight, taskBag: workspaceManager.taskBag,
+                               audit: workspaceManager.toolTabs.audit)
                         .opacity(editorVisible ? 1 : 0)
                         .allowsHitTesting(editorVisible)
                         .accessibilityHidden(!editorVisible)

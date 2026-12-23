@@ -4586,6 +4586,10 @@ window.MVPanels = {
   explainButton.textContent = "\u2726 Explain";
   explainButton.title = "Explain this file section by section (AI)";
   main.appendChild(explainButton);
+  const auditButton = document.createElement("button");
+  auditButton.className = "code-audit-btn";
+  auditButton.hidden = true;
+  main.appendChild(auditButton);
   const editButton = document.createElement("button");
   editButton.className = "code-edit-btn";
   editButton.textContent = "\u270E Edit";
@@ -4838,6 +4842,7 @@ window.MVPanels = {
   window.setCodeContent = function(text, language, fileName, returnLabel) {
     if (window.closeCodeFloating) window.closeCodeFloating();
     if (fileName !== currentFile && typeof closeAI === "function") closeAI();
+    if (fileName !== currentFile) auditState = null;
     currentFile = fileName || null;
     enterCodeView(language);
     documentButton.hidden = !returnLabel && language !== "markdown";
@@ -5192,6 +5197,7 @@ window.MVPanels = {
     add("explain", "Explanation");
     if (notesState && notesState.pr) add("pr", "\u2387 Pull request");
     if (notesState && notesState.search) add("search", "\u26A1 " + notesState.search.question.slice(0, 40));
+    if (auditState) add("audit", "Audit \xB7 " + auditState.places.length);
     add("freshness", "Freshness");
     (notesState && notesState.filters || []).forEach(function(f) {
       add(f.id, f.name);
@@ -5202,6 +5208,7 @@ window.MVPanels = {
     }) ? keep : "explain";
   }
   let currentFile = null;
+  let auditState = null;
   let prFocusApplied = null;
   let prRequested = null;
   let searchFocusApplied = null;
@@ -5219,6 +5226,20 @@ window.MVPanels = {
       notesHidden = false;
       renderLensOptions();
       lens.value = "search";
+    }
+    const auditShown = lens.value === "audit" && !!auditState;
+    auditButton.hidden = !auditState || auditShown && !notesHidden;
+    if (auditState) {
+      const serious = auditState.places.filter(function(p) {
+        return p.level === "critical";
+      }).length;
+      auditButton.textContent = "\u26A0 Audit \xB7 " + auditState.places.length;
+      auditButton.classList.toggle("serious", serious > 0);
+      auditButton.title = auditState.places.length + (auditState.places.length === 1 ? " problem" : " problems") + " found by the Audit in this file" + (serious ? ", " + serious + " serious" : "");
+    }
+    if (auditShown) {
+      renderAuditNotes();
+      return;
     }
     if (lens.value === "search" && st.search) {
       renderSearchNotes(st);
@@ -5373,6 +5394,58 @@ window.MVPanels = {
     renderPRLegend(pr);
     queueLayout();
   }
+  function renderAuditNotes() {
+    notes.hidden = notesHidden;
+    explainButton.hidden = !notes.hidden;
+    container.classList.toggle("with-notes", !notes.hidden);
+    renderLensOptions();
+    notesStatus.textContent = "";
+    notesStatus.className = "code-notes-status";
+    info.hidden = true;
+    track.textContent = "";
+    marked = [];
+    auditState.places.forEach(function(place) {
+      const color = levelColors[place.level];
+      marked.push({ start: place.start, end: place.end, level: place.level, title: place.title });
+      const span = document.createElement("div");
+      span.className = "code-note-span";
+      span.style.background = color;
+      const card = document.createElement("div");
+      card.className = "code-note";
+      card.dataset.start = place.start;
+      card.dataset.end = place.end;
+      card.style.borderLeftColor = color;
+      card.style.setProperty("--note-color", color);
+      const head = document.createElement("div");
+      head.className = "code-note-title";
+      head.textContent = place.title;
+      const meta = document.createElement("span");
+      meta.className = "code-note-meta";
+      meta.textContent = "L" + place.start + " \xB7 " + place.kind;
+      head.appendChild(meta);
+      const body = document.createElement("div");
+      body.className = "code-note-body";
+      body.textContent = place.why || "";
+      card.appendChild(head);
+      card.appendChild(body);
+      card.title = place.title + "\n\n" + (place.why || "");
+      card.onclick = function() {
+        if (viewer) viewer.gotoLine(place.start, place.end);
+      };
+      track.appendChild(span);
+      track.appendChild(card);
+    });
+    renderBands();
+    legend.textContent = "";
+    legend.hidden = notes.hidden;
+    const title = document.createElement("b");
+    title.textContent = "Audit";
+    legend.appendChild(title);
+    const counts = document.createElement("span");
+    counts.textContent = " \xB7 " + auditState.places.length + (auditState.places.length === 1 ? " problem" : " problems") + " in this file \xB7 ignore one or plan its fix in the Audit tab";
+    legend.appendChild(counts);
+    queueLayout();
+  }
   function renderSearchNotes(st) {
     const search = st.search;
     notes.hidden = notesHidden;
@@ -5478,6 +5551,16 @@ window.MVPanels = {
     tempForm.querySelector("input").value = "";
     pendingTemp = null;
     postCode("tempFilter", { criterion: "" });
+  });
+  window.setCodeAudit = function(payload) {
+    auditState = payload && payload.places && payload.places.length ? payload : null;
+    renderNotes();
+  };
+  auditButton.addEventListener("click", function() {
+    notesHidden = false;
+    renderLensOptions();
+    lens.value = "audit";
+    renderNotes();
   });
   window.setCodeNotes = function(payload) {
     notesState = payload || null;
