@@ -152,6 +152,42 @@ final class AuditProblemsTests: XCTestCase {
         XCTAssertEqual(feed.counts(since: first.addingTimeInterval(30)).appeared, 0)
     }
 
+    func testACheckMeasuresOnlyWhatChangedAndGivesTheSameProblemsAsAFreshOne() async {
+        var texts = [
+            "App/Store.swift": "struct Store {\n    func save() {\n        do { try write() } catch { }\n    }\n}\n",
+            "App/Other.swift": "struct Other {\n    func load() -> Int { 1 }\n}\n",
+        ]
+        var state = AuditCheckState()
+        let settings = AuditRuleSettings()
+        let first = await AuditCheck.update(&state, texts: texts, settings: settings)
+        XCTAssertEqual(first, ["App/Store.swift", "App/Other.swift"])
+        var run = AuditRun(date: Date(timeIntervalSince1970: 0), commit: nil, uncommittedFiles: 0, history: .unavailable(.notARepository),
+                           files: [], functions: [], types: [], skipped: [:])
+        AuditCheck.apply(state, to: &run, rulesFile: nil, settings: settings)
+        XCTAssertEqual(run.problems?.map(\.rule), [.swallowedError])
+        XCTAssertEqual(run.files.map(\.path), ["App/Other.swift", "App/Store.swift"])
+
+        texts["App/Store.swift"] = "struct Store {\n    func save() throws {\n        try write()\n    }\n}\n"
+        texts["App/New.swift"] = "func make() {\n    let x = try! build()\n}\n"
+        texts["App/Other.swift"] = nil
+        let second = await AuditCheck.update(&state, texts: texts, settings: settings)
+        XCTAssertEqual(second, ["App/Store.swift", "App/New.swift", "App/Other.swift"])
+        let before = run.problems ?? []
+        AuditCheck.apply(state, to: &run, rulesFile: nil, settings: settings)
+        let change = AuditProblemChange.between(before, run.problems ?? [])
+        XCTAssertEqual(change.fixed.map(\.rule), [.swallowedError])
+        XCTAssertEqual(change.appeared.map(\.rule), [.forcedUnwrap])
+        XCTAssertEqual(run.files.map(\.path), ["App/New.swift", "App/Store.swift"])
+
+        var fresh = AuditCheckState()
+        await AuditCheck.update(&fresh, texts: texts, settings: settings)
+        var freshRun = run
+        AuditCheck.apply(fresh, to: &freshRun, rulesFile: nil, settings: settings)
+        XCTAssertEqual(freshRun.problems, run.problems)
+        let untouched = await AuditCheck.update(&state, texts: texts, settings: settings)
+        XCTAssertEqual(untouched, [])
+    }
+
     /// Not a check: prints what the rules find in this repository, to judge their noise. Run with AUDIT_TRIAL=<repo root>.
     func testTrialOnARealProject() async throws {
         guard let root = ProcessInfo.processInfo.environment["AUDIT_TRIAL"] else { throw XCTSkip("no AUDIT_TRIAL") }

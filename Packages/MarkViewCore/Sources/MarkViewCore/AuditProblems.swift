@@ -598,3 +598,80 @@ public enum AuditScan {
         }
     }
 }
+
+// MARK: - A check that remembers (REQ-012)
+
+/// What a check keeps between two looks at a project, so that the next one measures only the files that changed.
+public struct AuditCheckState: Sendable {
+    public internal(set) var texts: [String: String] = [:]
+    public internal(set) var measurements: [String: AuditFileMeasurement] = [:]
+    var fileProblems: [String: [AuditProblem]] = [:]
+    /// The limits the kept problems were found with.
+    var limits: [String: [Int]] = [:]
+
+    public init() {}
+
+    public var files: [AuditFile] { measurements.values.map(\.file).sorted { $0.path < $1.path } }
+}
+
+public enum AuditCheck {
+    /// Brings `state` up to `texts`: files that are new or changed are measured and scanned, files that are gone are
+    /// dropped. Returns the paths that differ from before. Rules that are off are still found; `AuditRuleSettings.shows`
+    /// decides what is shown.
+    @discardableResult
+    public static func update(_ state: inout AuditCheckState, texts: [String: String], settings: AuditRuleSettings) async -> Set<String> {
+        let every = AuditRuleSettings(limits: settings.limits)
+        if state.limits != settings.limits {
+            state.fileProblems = [:]
+            state.limits = settings.limits
+        }
+        var changed = Set(state.texts.keys).subtracting(texts.keys)
+        for path in changed {
+            state.measurements[path] = nil
+            state.fileProblems[path] = nil
+        }
+        let stale = texts.keys.filter { state.texts[$0] != texts[$0] || state.measurements[$0] == nil }.sorted()
+        let rescan = texts.keys.filter { state.fileProblems[$0] == nil }.sorted()
+        changed.formUnion(stale)
+        let known = state.measurements
+        let staleSet = Set(stale)
+        let work = Array(Set(stale).union(rescan)).sorted()
+        let chunkSize = max(8, work.count / max(1, ProcessInfo.processInfo.activeProcessorCount * 2) + 1)
+        typealias Done = (path: String, measurement: AuditFileMeasurement?, problems: [AuditProblem])
+        await withTaskGroup(of: [Done].self) { group in
+            for start in stride(from: 0, to: work.count, by: chunkSize) {
+                let chunk = Array(work[start..<min(start + chunkSize, work.count)])
+                group.addTask {
+                    chunk.compactMap { path -> Done? in
+                        guard !Task.isCancelled, let text = texts[path] else { return nil }
+                        let measurement = staleSet.contains(path) ? CodeAudit.measure(path: path, text: text) : known[path]
+                        guard let measurement else { return (path, nil, []) }
+                        return (path, measurement, AuditScan.file(AuditScan.FileInput(measurement: measurement, text: text), settings: every))
+                    }
+                }
+            }
+            for await part in group {
+                for done in part {
+                    state.measurements[done.path] = done.measurement
+                    state.fileProblems[done.path] = done.problems
+                }
+            }
+        }
+        state.texts = texts
+        return changed
+    }
+
+    /// Puts what `state` holds into `run` (the measured files, the layers, every problem) and leaves the facts a look at
+    /// the files cannot give (the commit, the change history) as they are.
+    public static func apply(_ state: AuditCheckState, to run: inout AuditRun, rulesFile: Data?, settings: AuditRuleSettings) {
+        let measured = state.measurements.values.sorted { $0.file.path < $1.file.path }
+        run.files = measured.map(\.file)
+        run.functions = measured.flatMap(\.functions)
+        run.types = measured.flatMap(\.types)
+        run.checkLayers(rulesFile: rulesFile, texts: state.texts)
+        var every = settings
+        every.off = []
+        let ofFiles = state.fileProblems.keys.sorted().flatMap { state.fileProblems[$0] ?? [] }
+        run.problems = AuditScan.ordered(ofFiles + AuditScan.project(run: run, texts: state.texts, settings: every))
+    }
+}
