@@ -135,6 +135,10 @@ public struct AuditRun: Codable, Equatable, Sendable {
     public var previous: AuditSnapshot?
     /// What the external tools the person turned on gave (REQ-008), or nil when none was on.
     public var tools: [AuditToolResult]?
+    /// Every place that breaks a rule that is on (REQ-011), or nil for a run saved before the rules existed.
+    public var problems: [AuditProblem]?
+    /// The project's logical components (REQ-013), or nil when they were not worked out.
+    public var components: [AuditComponent]?
 
     public init(date: Date, commit: String?, uncommittedFiles: Int, history: AuditHistory, files: [AuditFile],
                 functions: [AuditFunction], types: [AuditType], skipped: [AuditSkipReason: Int]) {

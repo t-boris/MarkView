@@ -101,6 +101,57 @@ final class AuditProblemsTests: XCTestCase {
         XCTAssertEqual(AuditProblemChange.between([was], [grown]).worse.map(\.after.value), [41])
     }
 
+    func testComponentsJoinTheLayersOfOneFeatureAndOwnTheirFiles() {
+        var texts: [String: String] = [:]
+        for feature in ["Cart", "Catalog", "Checkout"] {
+            for index in 1...3 {
+                texts["App/Models/\(feature)/\(feature)Store\(index).swift"] = "struct \(feature)Store\(index) {\n    func load() -> Int { \(index) }\n}\n"
+                texts["App/Views/\(feature)/\(feature)View\(index).swift"] = "struct \(feature)View\(index) {\n    func body() -> Int { \(index) }\n}\n"
+            }
+        }
+        let components = AuditComponents.infer(texts: texts)
+        XCTAssertEqual(components.map(\.name), ["Cart", "Catalog", "Checkout"])
+        XCTAssertEqual(components.first?.folders, ["App/Models/Cart", "App/Views/Cart"])
+        let index = AuditComponents.Index(components)
+        XCTAssertEqual(index.name(of: index.component(of: "App/Views/Cart/CartView1.swift")), "Cart")
+        XCTAssertEqual(index.name(of: index.component(of: "App/Models/Checkout/Deep/New.swift")), "Checkout")
+        XCTAssertNil(index.component(of: "README.swift"))
+    }
+
+    func testAPlanGroupsByFileOrdersByKindAndKnowsWhenAStepIsDone() {
+        let swallowed = AuditProblem(rule: .swallowedError, path: "App/Store.swift", line: 3, symbol: "save", level: .high, detail: "the catch block is empty")
+        let forced = AuditProblem(rule: .forcedUnwrap, path: "App/Store.swift", line: 9, symbol: "load", level: .warning, detail: "try! stops the program on an error")
+        let complex = AuditProblem(rule: .complexFunction, path: "App/Router.swift", line: 1, symbol: "route", level: .high, value: 41, detail: "complexity 41, limit 10")
+        let outward1 = AuditProblem(rule: .dependsOutward, path: "Domain/A.swift", line: 2, symbol: "Domain → UI|View", level: .high, detail: "Domain → UI: A.swift uses View")
+        let outward2 = AuditProblem(rule: .dependsOutward, path: "Domain/B.swift", line: 5, symbol: "Domain → UI|Screen", level: .high, detail: "Domain → UI: B.swift uses Screen")
+        var plan = AuditPlan()
+        plan.add([complex, outward1, forced, swallowed, outward2])
+        XCTAssertEqual(plan.steps.map(\.group), [.safety, .architecture, .cleanCode])
+        XCTAssertEqual(plan.steps.map(\.problemKeys.count), [2, 2, 1])
+        XCTAssertEqual(plan.steps[1].title, "Remove the dependency Domain → UI (2 places)")
+        plan.add([complex, swallowed])
+        XCTAssertEqual(plan.steps.map(\.problemKeys.count), [2, 2, 1], "A planned problem is not added twice")
+        XCTAssertEqual(plan.open(plan.steps[0], in: [forced, complex]), 1)
+        XCTAssertEqual(plan.open(plan.steps[0], in: [complex]), 0)
+        XCTAssertTrue(plan.text(project: "shop", problems: [complex]).contains("1. Simplify Router.swift") == false)
+        XCTAssertTrue(plan.text(project: "shop", problems: [complex]).contains("3. Simplify Router.swift (1 problem)"))
+    }
+
+    func testTheFeedKeepsWhatAChangeBroughtNewestFirst() {
+        let old = AuditProblem(rule: .complexFunction, path: "a.swift", line: 1, symbol: "f", level: .high, value: 38, detail: "complexity 38, limit 10")
+        let grown = AuditProblem(rule: .complexFunction, path: "a.swift", line: 4, symbol: "f", level: .high, value: 41, detail: "complexity 41, limit 10")
+        let new = AuditProblem(rule: .swallowedError, path: "a.swift", line: 9, symbol: "g", level: .high, detail: "the catch block is empty")
+        var feed = AuditFeed()
+        let first = Date(timeIntervalSince1970: 1_000)
+        feed.add(AuditProblemChange.between([old], [grown, new]), at: first)
+        XCTAssertEqual(feed.events.map(\.title), ["New: Error swallowed in g", "f grew from complexity 38 to 41"])
+        feed.add(AuditProblemChange.between([grown, new], [grown]), at: first.addingTimeInterval(60))
+        XCTAssertEqual(feed.events.first?.title, "Fixed: Error swallowed in g")
+        XCTAssertEqual(feed.counts(since: first).appeared, 1)
+        XCTAssertEqual(feed.counts(since: first).fixed, 1)
+        XCTAssertEqual(feed.counts(since: first.addingTimeInterval(30)).appeared, 0)
+    }
+
     /// Not a check: prints what the rules find in this repository, to judge their noise. Run with AUDIT_TRIAL=<repo root>.
     func testTrialOnARealProject() async throws {
         guard let root = ProcessInfo.processInfo.environment["AUDIT_TRIAL"] else { throw XCTSkip("no AUDIT_TRIAL") }
