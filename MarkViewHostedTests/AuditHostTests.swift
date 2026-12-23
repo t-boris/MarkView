@@ -69,7 +69,8 @@ private final class AuditScript: @unchecked Sendable {
 final class AuditHostTests: XCTestCase {
     @MainActor private func makeHost(_ root: URL, features: FeatureStore? = nil, assistant: AuditAssistant? = nil,
                                      open: @escaping (URL) -> Void = { _ in }) -> AuditHost {
-        AuditHost(project: AuditProject(root: root), features: features ?? FeatureStore(), assistants: assistant ?? AuditAssistant(root: root), open: open)
+        AuditHost(project: AuditProject(root: root), features: features ?? FeatureStore(), assistants: assistant ?? AuditAssistant(root: root),
+                  gitHubRepo: { nil }, open: open)
     }
 
     @MainActor func testRunIsOnDemandSavedAndReadAgain() async throws {

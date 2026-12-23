@@ -68,7 +68,8 @@ final class WindowComposition {
     private(set) lazy var insight = InsightCoordinator(host: host, project: project, tasks: taskBag, prompts: prompts)
     /// The tools of the window: the tab of each tool of `ToolRegistry`, and the stores that need the project.
     private(set) lazy var toolTabs = ToolTabsRouter(window: host, project: project, tabs: tabs, layout: layout, chrome: chrome,
-                                                    requests: requests, features: flow.features, assistants: terminals)
+                                                    requests: requests, features: flow.features, assistants: terminals,
+                                                    gitHubRepo: { [weak self] in self?.flow.gitHub.selectedRepo })
     /// PDF passage citations: saving selections into feature notes and reopening them from Markdown.
     private(set) lazy var pdfCitations = PDFCitationCoordinator(host: host, project: project, tabs: tabs, features: flow.features)
 
@@ -98,13 +99,9 @@ final class WindowComposition {
     func connect() {
         project.fileTree.polling = polling
         tabs.polling = polling
-        // The X-Ray and the Audit of the window follow the repository the GitHub integration works with (their pull requests).
+        // The X-Ray of the window follows the repository the GitHub integration works with (the PR X-Ray reads it).
         flow.gitHub.$selectedRepo
-            .sink { [weak self] repo in
-                self?.codeXRay.architecture.review.gitHubRepo = repo
-                // The Audit lists the pull requests of the same repository.
-                self?.toolTabs.audit.gitHubRepo = repo
-            }
+            .sink { [weak self] repo in self?.codeXRay.architecture.review.gitHubRepo = repo }
             .store(in: &connections)
         // The Git status changes without the top folder changing: look at it on every beat of the file watcher while the app is in front.
         project.fileTree.timerBeats
