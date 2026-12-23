@@ -5227,7 +5227,10 @@ window.MVPanels = {
       renderLensOptions();
       lens.value = "search";
     }
-    const auditShown = lens.value === "audit" && !!auditState;
+    const auditShown = (
+      /** @type {HTMLSelectElement} */
+      lens.value === "audit" && !!auditState
+    );
     auditButton.hidden = !auditState || auditShown && !notesHidden;
     if (auditState) {
       const serious = auditState.places.filter(function(p) {
