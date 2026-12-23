@@ -610,7 +610,7 @@
                     renderLensOptions();
                     lens.value = 'search';
                 }
-                const auditShown = lens.value === 'audit' && !!auditState;
+                const auditShown = /** @type {HTMLSelectElement} */ (lens).value === 'audit' && !!auditState;
                 auditButton.hidden = !auditState || (auditShown && !notesHidden);
                 if (auditState) {
                     const serious = auditState.places.filter(function(p) { return p.level === 'critical'; }).length;
@@ -750,7 +750,7 @@
                 renderLensOptions();
                 notesStatus.textContent = '';
                 notesStatus.className = 'code-notes-status';
-                info.hidden = true;
+                /** @type {HTMLElement} */ (info).hidden = true;
                 track.textContent = '';
                 marked = [];
                 auditState.places.forEach(function(place) {
@@ -776,7 +776,7 @@
                 });
                 renderBands();
                 legend.textContent = '';
-                legend.hidden = notes.hidden;
+                /** @type {HTMLElement} */ (legend).hidden = notes.hidden;
                 const title = document.createElement('b'); title.textContent = 'Audit';
                 legend.appendChild(title);
                 const counts = document.createElement('span');
@@ -879,14 +879,14 @@
             });
 
             // The Audit's problems in the file shown: { places: [{start, end, title, why, kind, level}] }, or none.
-            window.setCodeAudit = function(payload) {
+            /** @type {any} */ (window).setCodeAudit = function(payload) {
                 auditState = payload && payload.places && payload.places.length ? payload : null;
                 renderNotes();
             };
             auditButton.addEventListener('click', function() {
                 notesHidden = false;
                 renderLensOptions();
-                lens.value = 'audit';
+                /** @type {HTMLSelectElement} */ (lens).value = 'audit';
                 renderNotes();
             });
 
