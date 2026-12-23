@@ -1,8 +1,7 @@
 import Foundation
 
-// unchecked Sendable: the lock protects registrations; NotificationCenter supports removal from any thread.
 /// Owns block-based NotificationCenter registrations and removes them when their owner ends.
-public final class NotificationObservers: @unchecked Sendable {
+public final class NotificationObservers: @unchecked Sendable { // unchecked Sendable: the lock protects registrations; removal is safe on any thread
     private let lock = NSLock()
     private var registrations: [(NotificationCenter, NSObjectProtocol)] = []
 

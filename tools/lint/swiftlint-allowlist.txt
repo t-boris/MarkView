@@ -1,9 +1,1 @@
 # Maximum diagnostics by path and rule; counts may only shrink.
-2 MarkView/Models/AI/DiagramAI.swift force_try
-1 MarkView/Models/AI/Providers/CodexProvider.swift force_try
-19 MarkView/Models/Architecture/ArchitectureScanner.swift force_try
-5 MarkView/Models/Architecture/CodeNavigation.swift force_try
-2 MarkView/Models/Lifecycle/IssueSync.swift force_try
-2 MarkView/Models/Prototype/PrototypeThemes.swift force_try
-2 MarkView/Models/Remote/RemoteWorkspaceTools.swift force_try
-2 MarkView/Models/UIStudio/UIStudioRepairing.swift unused_closure_parameter
