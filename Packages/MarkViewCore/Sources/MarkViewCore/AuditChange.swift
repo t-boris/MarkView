@@ -83,6 +83,8 @@ public struct AuditChangeRun: Codable, Equatable, Sendable {
     public var after: AuditRun
     /// Line ranges the change added or rewrote, per path, as `[first, last]`.
     public var ranges: [String: [[Int]]]
+    /// The dependency-rule violations of the changed files (REQ-004, REQ-010), or nil when the project declares no layers.
+    public var violations: [AuditChangedViolation]?
     /// Changed files that are not source code the audit measures.
     public var notMeasured: Int
     /// Changed source files left out because the change has more than `AuditChange.fileLimit` of them.
@@ -118,6 +120,15 @@ public struct AuditChangeRun: Codable, Equatable, Sendable {
     public var orderedFiles: [AuditChangedFile] {
         files.sorted { ($0.origin, $0.path) < ($1.origin, $1.path) }
     }
+}
+
+/// A dependency-rule violation in a changed file, and whether the change brought it.
+public struct AuditChangedViolation: Codable, Equatable, Sendable, Identifiable {
+    public let violation: AuditViolation
+    /// False for a violation the file already had before the change.
+    public let introduced: Bool
+
+    public var id: String { violation.key }
 }
 
 // MARK: - Reading a change
@@ -247,6 +258,40 @@ public enum AuditChange {
             }
         }
         return result
+    }
+
+    // MARK: The dependency rule of a change
+
+    /// The violations of the changed files after the change, each marked as brought by the change or there before it.
+    /// `project` is the text of the project's files as the folder holds them; each side of the change is laid over it, so
+    /// a type is found in the file that declares it on that side.
+    public static func violations(rules: AuditRules, project: [String: String], projectTypes: [AuditType], inputs: [Input]) -> [AuditChangedViolation] {
+        let changed = Set(inputs.map(\.file.path))
+        func check(_ side: KeyPath<Input, String?>) -> [AuditViolation] {
+            var texts = project.filter { !changed.contains($0.key) }
+            var types = projectTypes.filter { !changed.contains($0.path) }
+            var files: [AuditFile] = []
+            for input in inputs {
+                guard let text = input[keyPath: side] else { continue }
+                texts[input.file.path] = text
+                if let measured = CodeAudit.measure(path: input.file.path, text: text) {
+                    types += measured.types
+                    files.append(measured.file)
+                }
+            }
+            // The other files only have to be placed in a layer, as targets.
+            let others = project.keys.filter { !changed.contains($0) }.compactMap { path -> AuditFile? in
+                AuditLanguage.describe(path: path).map {
+                    AuditFile(path: path, language: $0.name, lines: 0, isTest: OrganismAnatomyAnalyzer.isTestPath(path),
+                              hasFunctionReader: $0.hasFunctionReader, functions: 0, complexity: 0)
+                }
+            }
+            let dependencies = AuditLayers.read(texts: texts, types: types, only: changed)
+            return AuditLayers.check(rules, files: files + others, dependencies: dependencies).violations
+        }
+        let before = Set(check(\.before).map(\.key))
+        return check(\.after).map { AuditChangedViolation(violation: $0, introduced: !before.contains($0.key)) }
+            .sorted { ($0.introduced ? 0 : 1, $0.violation.path, $0.violation.line) < ($1.introduced ? 0 : 1, $1.violation.path, $1.violation.line) }
     }
 
     // MARK: The change as the assistant reads it

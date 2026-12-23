@@ -3,7 +3,7 @@ import SwiftUI
 import MarkViewCore
 #endif
 
-/// The Audit tab (Project Audit): the last run of the project as Summary, Hotspots, Functions and Findings, for the whole
+/// The Audit tab (Project Audit): the last run of the project as Summary, Hotspots, Functions, Layers and Findings, for the whole
 /// project or for chosen modules, or the audit of a change (`AuditChangeView`). A row opens its file at the line through `openFile`.
 struct AuditView: View {
     @Environment(\.palette) private var palette
@@ -17,7 +17,7 @@ struct AuditView: View {
     @State private var expandedFindings: Set<String> = []
 
     enum Section: String, CaseIterable {
-        case summary = "Summary", hotspots = "Hotspots", functions = "Functions", findings = "Findings"
+        case summary = "Summary", hotspots = "Hotspots", functions = "Functions", layers = "Layers", findings = "Findings"
     }
 
     var body: some View {
@@ -165,6 +165,7 @@ struct AuditView: View {
         case .listing: return "Listing files"
         case .measuring(let files): return "Measuring \(files.formatted()) files"
         case .history: return "Reading change history"
+        case .layers: return "Checking the layers"
         }
     }
 
@@ -172,9 +173,10 @@ struct AuditView: View {
 
     private func sections(_ run: AuditRun) -> some View {
         let paths = host.scopePaths
-        let counts: [Section: Int] = [
+        let counts: [Section: Int?] = [
             .hotspots: run.hotspots(period: host.period, of: paths).count,
             .functions: run.functionsOverThreshold(of: paths, tests: false).count,
+            .layers: run.layers.map { host.scope.isEmpty ? $0.violations.count : $0.violations(in: paths).count },
             .findings: host.findings.findings.filter { !$0.gone }.count,
         ]
         return HStack(spacing: 2) {
@@ -182,7 +184,7 @@ struct AuditView: View {
                 Button { section = item } label: {
                     HStack(spacing: 4) {
                         Text(item.rawValue).uiFont(size: 12, weight: section == item ? .semibold : .regular)
-                        if let count = counts[item] { Text(count.formatted()).uiFont(size: 11).foregroundColor(palette.textDim) }
+                        if let count = counts[item] ?? nil { Text(count.formatted()).uiFont(size: 11).foregroundColor(palette.textDim) }
                     }
                     .padding(.horizontal, 11).padding(.vertical, 6)
                     .foregroundColor(section == item ? palette.textBright : palette.textDim)
@@ -207,6 +209,9 @@ struct AuditView: View {
                     case .summary: summary(run, paths: paths)
                     case .hotspots: hotspots(run, paths: paths)
                     case .functions: functions(run, paths: paths)
+                    case .layers:
+                        AuditLayersView(host: host, run: run, paths: host.scope.isEmpty ? nil : paths, openFile: openFile,
+                                        made: { show(finding: $0) })
                     case .findings: AuditFindingsView(host: host, openFile: openFile, expanded: $expandedFindings)
                     }
                 }
@@ -235,6 +240,10 @@ struct AuditView: View {
                  "\(totals.filesHigh.formatted()) over \(AuditThresholds.fileLines.high.formatted())")
             card("Types over \(AuditThresholds.typeLines.warning) lines", totals.typesWarning,
                  "\(totals.typesHigh.formatted()) over \(AuditThresholds.typeLines.high)")
+            if let layers = run.layers {
+                card("Layer violations", (host.scope.isEmpty ? layers.violations : layers.violations(in: paths)).count,
+                     "\(layers.cycles.count) \(layers.cycles.count == 1 ? "cycle" : "cycles") between layers")
+            }
         }
         .padding(.bottom, 6)
 
@@ -245,9 +254,10 @@ struct AuditView: View {
 
         if host.scope.isEmpty {
             heading("By module (a row shows that module)")
-            AuditTable(columns: Self.totalsColumns(first: "Module") + [.number("Hotspot score")],
+            AuditTable(columns: Self.totalsColumns(first: "Module") + [.number("Hotspot score")] + (run.layers == nil ? [] : [.number("Violations")]),
                        rows: run.moduleRows(period: host.period).map { row in
-                AuditTable.Row(id: row.module, cells: [moduleTitle(row.module)] + Self.totalsCells(row.totals) + [row.hotspotScore.formatted()])
+                AuditTable.Row(id: row.module, cells: [moduleTitle(row.module)] + Self.totalsCells(row.totals) + [row.hotspotScore.formatted()]
+                               + (run.layers == nil ? [] : [row.violations.formatted()]))
             }, monospacedFirst: true, open: { id in host.show(module: id) })
         }
 

@@ -44,7 +44,7 @@ struct AuditChangeView: View {
     @State private var section: Section = .summary
 
     enum Section: String, CaseIterable {
-        case summary = "Summary", files = "Changed files", functions = "Functions", findings = "Findings"
+        case summary = "Summary", files = "Changed files", functions = "Functions", layers = "Layers", findings = "Findings"
     }
 
     var body: some View {
@@ -58,6 +58,7 @@ struct AuditChangeView: View {
                         case .summary: summary(change)
                         case .files: files(change)
                         case .functions: functions(change)
+                        case .layers: layers(change)
                         case .findings: AuditFindingsView(host: host, openFile: openFile, expanded: $expandedFindings)
                         }
                     }
@@ -129,9 +130,10 @@ struct AuditChangeView: View {
     // MARK: Sections
 
     private func sections(_ change: AuditChangeRun) -> some View {
-        let counts: [Section: Int] = [
+        let counts: [Section: Int?] = [
             .files: change.files.count,
             .functions: change.functions.count,
+            .layers: change.violations?.count,
             .findings: host.findings.findings.filter { !$0.gone }.count,
         ]
         return HStack(spacing: 2) {
@@ -139,7 +141,7 @@ struct AuditChangeView: View {
                 Button { section = item } label: {
                     HStack(spacing: 4) {
                         Text(item.rawValue).uiFont(size: 12, weight: section == item ? .semibold : .regular)
-                        if let count = counts[item] { Text(count.formatted()).uiFont(size: 11).foregroundColor(palette.textDim) }
+                        if let count = counts[item] ?? nil { Text(count.formatted()).uiFont(size: 11).foregroundColor(palette.textDim) }
                     }
                     .padding(.horizontal, 11).padding(.vertical, 6)
                     .foregroundColor(section == item ? palette.textBright : palette.textDim)
@@ -173,8 +175,10 @@ struct AuditChangeView: View {
             Text(problem).uiFont(size: 12).foregroundColor(palette.orange).fixedSize(horizontal: false, vertical: true).padding(.bottom, 8)
         }
         HStack(spacing: 10) {
-            card("Introduced by the change", introduced.functions + introduced.files,
-                 "\(count(introduced.functions, "function")) and \(count(introduced.files, "file")) past a threshold", level: .high)
+            let newViolations = change.violations?.filter(\.introduced).count
+            card("Introduced by the change", introduced.functions + introduced.files + (newViolations ?? 0),
+                 "\(count(introduced.functions, "function")) and \(count(introduced.files, "file")) past a threshold"
+                 + (newViolations.map { ", \(count($0, "new layer violation"))" } ?? ""), level: .high)
             card("Was there before", wasThere.functions + wasThere.files,
                  "touched by the change, over a threshold before and after", level: .warning)
             card("Improved", improved.functions + improved.files, "over a threshold before, under it or gone now", level: .ok)
@@ -256,6 +260,35 @@ struct AuditChangeView: View {
             }, monospacedFirst: true, open: { path in openFile(path, nil) })
             fact("Lines: file over \(AuditThresholds.fileLines.warning) / \(AuditThresholds.fileLines.high.formatted()) lines. "
                  + "\"introduced\": the change took the file past a threshold.").opacity(0.7)
+        }
+    }
+
+    /// The dependency rule in the changed files (REQ-004): what the change brought, then what was there.
+    @ViewBuilder
+    private func layers(_ change: AuditChangeRun) -> some View {
+        if let violations = change.violations {
+            if violations.isEmpty {
+                fact("No changed file breaks the dependency rule.")
+            } else {
+                AuditTable(columns: [.text("File"), .number("Line"), .number("In this change"), .text("Layers"), .text("Rule"), .text("What")],
+                           rows: violations.prefix(500).map { item in
+                    AuditTable.Row(id: item.id, cells: [item.violation.path, "\(item.violation.line)", item.introduced ? "introduced" : "was there",
+                                                        item.violation.layers, item.violation.ruleTitle, item.violation.what],
+                                   levels: [2: item.introduced ? .high : .warning])
+                }, monospacedFirst: true, mark: { id in
+                    guard let item = violations.first(where: { $0.id == id }) else { return }
+                    expandedFindings.insert(host.makeFinding(violation: item.violation))
+                    section = .findings
+                }, open: { id in
+                    guard let item = violations.first(where: { $0.id == id }) else { return }
+                    openFile(item.violation.path, item.violation.line)
+                })
+            }
+            fact("The layers are the ones in \(AuditRules.fileName) of this folder. The files the change does not touch are read from this "
+                 + "folder, so a type that exists only on a far branch is not seen.").opacity(0.7)
+        } else {
+            fact("The dependency rule is not checked: the project has no usable \(AuditRules.fileName). "
+                 + "Declare the layers in the Whole project scope (Layers), then audit the change again.")
         }
     }
 
