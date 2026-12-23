@@ -810,6 +810,12 @@ Rules:
   `node_modules`, which a fresh worktree does not have). `node --check` on the source passes and the app still shows
   the old page. Rule: after any edit of a first-party editor script, rebuild the bundle and check that the diff of the
   bundle holds only that change, before looking for the cause anywhere else.
+- The same edit has a second gate that no local Swift test runs: CI's `web-bundle` job (`npm run check:editor`, then
+  `./build.sh` and a diff of `Resources/Editor`). PR #563 went in with it red because five new untyped uses in
+  `markview-code.js` raised the editor type ratchet; a release had to be stopped and 7.72.1 made. Rule: after an edit of
+  a first-party editor script run, in `tools/web-vendor`, `npm run check:editor && ./build.sh` and commit what it
+  writes; new uses are typed where they are used (`/** @type {HTMLSelectElement} */ (x)`), never added to
+  `editor-type-errors.json`.
 - A project under the temporary folder is not watched: `ProjectChangeMonitor` resolves the root with
   `resolvingSymlinksInPath`, which drops `/private`, and the file events name `/private/var/...` or `/private/tmp/...`.
   A test or a probe of anything that watches files uses a folder under the home folder.

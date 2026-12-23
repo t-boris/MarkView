@@ -2153,7 +2153,7 @@ Boris, with a screenshot: the plan "looks terrible" (a text scroll, only `Claude
 
 
 
-## Project Audit redesign: live watch (DEC-004, REQ-011..015) — delivered 7.72.0, 2026-12-23
+## Project Audit redesign: live watch (DEC-004, REQ-011..015) — delivered 7.72.1, 2026-12-23
 
 Boris rejected the 7.71.0 Audit tab (numbers without criteria, actions or charts; folders as modules; a period control).
 He chose: feed first, marks in the tab and in the editor, assistant rules on request and before a commit, Fix goes to the
@@ -2179,7 +2179,8 @@ One branch (`feat/audit-live-watch`), one commit per stage, one pull request, on
 
 ### Review
 
-- Delivered: PR #563 (merge 764b4b40), version 7.72.0.
+- Delivered: PR #563 (merge 764b4b40, 7.72.0, not released) and PR #564 (7.72.1): #563 left CI's `web-bundle` check red
+  (the editor type ratchet on the Audit lens code); the 7.72.0 release was stopped before it was published.
 - Measured on a copy of this repository (Debug build): 1,141 files, 5,413 problems (489 safety, 4,545 clean code,
   39 repeated blocks, 340 undocumented public declarations), 1,397 past the high limit; no layers declared, so the
   architecture is "not judged" until the proposal is accepted.
