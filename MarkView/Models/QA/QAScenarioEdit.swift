@@ -54,11 +54,11 @@ extension QAScenario {
     /// A parent that already has lines out of it gets another one: a fork. Returns the new id, or nil when the parent is unknown (or the
     /// scenario already has steps and no parent was given).
     @discardableResult
-    mutating func addNode(_ kind: QANodeKind, title: String, after parent: String?, actor: String? = nil, label: String? = nil, at time: Date = Date()) -> String? {
+    mutating func addNode(_ kind: QANodeKind, title: String, after parent: String?, label: String? = nil, at time: Date = Date()) -> String? {
         if let parent, node(parent) == nil { return nil }
         if parent == nil && !nodes.isEmpty { return nil }
         let id = freshNodeID(prefix: QAScenario.idPrefix(for: kind))
-        let resolvedActor = actor ?? (parent.flatMap { node($0) }.flatMap { actorID(of: $0) }) ?? (actors.count == 1 ? actors[0].id : nil)
+        let resolvedActor = (parent.flatMap { node($0) }.flatMap { actorID(of: $0) }) ?? (actors.count == 1 ? actors[0].id : nil)
         nodes.append(QANode(id: id, kind: kind, title: title, actor: resolvedActor))
         if let parent { edges.append(QAEdge(from: parent, to: id, label: label)) } else { start = id }
         touch(time)

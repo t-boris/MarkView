@@ -51,22 +51,34 @@ struct QAFeatureStoreBugSink: QABugSink {
             return .notChanged(id: fallbackID, reason: store.lastError ?? "The report could not be rewritten.")
         }
         guard let bug = store.bugs.first(where: { $0.url.standardizedFileURL == file.standardizedFileURL }) else { return .updated(id: fallbackID) }
-        let flow = store.lifecycle.workflow.bug
-        let actor = LifecycleActor.human(store.lifecycleActor)
-        let current = LifecycleVocabulary.normalize(bug.status)
         // The steps are the workflow's own: the one that gives a bug up (closed, won't do, canceled) and the one that takes it back.
-        if let reason = change.cancelReason {
-            guard let step = flow.rules.first(where: { $0.kind == .cancellation && $0.from.contains(current) && $0.needs[.human] != nil }) else {
-                return flow.role(of: current)?.isFinished == true ? .updated(id: bug.key)
-                    : .notChanged(id: bug.key, reason: "This project's bug workflow has no step that closes a bug without a fix from \(bug.status).")
-            }
-            let result = await store.lifecycle.request(.bug, bug.key, to: step.to, actor: actor, reason: reason, cancellation: .invalid(reason), surface: false)
-            return result.reachedStatus ? .updated(id: bug.key) : .notChanged(id: bug.key, reason: result.explanation)
-        }
-        if previous == .notABug, let step = flow.rules.first(where: { $0.kind == .reopen && $0.from.contains(current) && $0.needs[.human] != nil }) {
-            let result = await store.lifecycle.request(.bug, bug.key, to: step.to, actor: actor, reason: "The QA mark \"Not a bug\" was taken back.", surface: false)
-            return result.reachedStatus ? .updated(id: bug.key) : .notChanged(id: bug.key, reason: result.explanation)
-        }
+        if let reason = change.cancelReason { return await giveUp(bug, reason: reason) }
+        if previous == .notABug { return await takeBack(bug) }
         return .updated(id: bug.key)
+    }
+
+    @MainActor
+    private func giveUp(_ bug: BugReport, reason: String) async -> QABugTriageOutcome {
+        let flow = store.lifecycle.workflow.bug
+        let current = LifecycleVocabulary.normalize(bug.status)
+        guard let step = flow.rules.first(where: { $0.kind == .cancellation && $0.from.contains(current) && $0.needs[.human] != nil }) else {
+            return flow.role(of: current)?.isFinished == true ? .updated(id: bug.key)
+                : .notChanged(id: bug.key, reason: "This project's bug workflow has no step that closes a bug without a fix from \(bug.status).")
+        }
+        let result = await store.lifecycle.request(.bug, bug.key, to: step.to, actor: LifecycleActor.human(store.lifecycleActor),
+                                                   with: TransitionRequestOptions(reason: reason, cancellation: .invalid(reason), surface: false))
+        return result.reachedStatus ? .updated(id: bug.key) : .notChanged(id: bug.key, reason: result.explanation)
+    }
+
+    @MainActor
+    private func takeBack(_ bug: BugReport) async -> QABugTriageOutcome {
+        let current = LifecycleVocabulary.normalize(bug.status)
+        let rules = store.lifecycle.workflow.bug.rules
+        guard let step = rules.first(where: { $0.kind == .reopen && $0.from.contains(current) && $0.needs[.human] != nil }) else {
+            return .updated(id: bug.key)
+        }
+        let result = await store.lifecycle.request(.bug, bug.key, to: step.to, actor: LifecycleActor.human(store.lifecycleActor),
+                                                   with: TransitionRequestOptions(reason: "The QA mark \"Not a bug\" was taken back.", surface: false))
+        return result.reachedStatus ? .updated(id: bug.key) : .notChanged(id: bug.key, reason: result.explanation)
     }
 }

@@ -383,7 +383,8 @@ extension EditorHostTests {
         check(decision.contains("## Alternatives\n\n1. a\n2. b") && decision.contains("## Decision\n\nd") && decision.contains("## Consequences\n\nq"), "decision body")
         let question = ProjectAgentTools.questionBody(question: "Who approves?", why: "Permissions", options: [("A", "Manager"), ("B", "Anyone")], recommended: "A")
         check(question.contains("## Question\n\nWho approves?") && question.contains("- **A**: Manager") && question.contains("## Recommended\n\nA"), "question body")
-        let bug = ProjectAgentTools.bugBody(title: "Crash", summary: "It crashes", steps: ["Open", "Click"], expected: "", actual: "Crash", environment: "")
+        let bug = ProjectAgentTools.bugBody(title: "Crash", description: .init(summary: "It crashes", steps: ["Open", "Click"], expected: "",
+                                                                             actual: "Crash", environment: ""))
         check(bug.hasPrefix("# Crash\n\n## Summary\n\nIt crashes") && bug.contains("1. Open\n2. Click") && !bug.contains("## Expected") && bug.contains("## Environment\n\nUnknown"), "bug body drops empty sections", bug)
 
         // MARK: Arguments

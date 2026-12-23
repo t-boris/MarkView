@@ -125,10 +125,7 @@ final class DocumentTranslator: ObservableObject {
         }
         showProgress()
         write(job.banner(0) + document(), to: job.tabID)
-        // A run never throws: a failed or stopped section keeps its source text, so the others go on.
-        _ = try? await SideBySide.map(translatable, limit: CLICompletion.sideBySide, work: { [weak self] index in
-            await self?.translateSection(job.chunks[index].text, job: job) ?? Outcome(text: nil, error: nil)
-        }, done: { position, outcome in
+        func record(_ position: Int, _ outcome: Outcome) {
             finished += 1
             let index = translatable[position]
             if !Task.isCancelled, let text = outcome.text {
@@ -140,7 +137,16 @@ final class DocumentTranslator: ObservableObject {
             }
             showProgress()
             write(job.banner(finished) + document(), to: job.tabID)
-        })
+        }
+        // A run never throws: a failed or stopped section keeps its source text, so the others go on.
+        do {
+            _ = try await SideBySide.map(translatable, limit: CLICompletion.sideBySide, work: { [weak self] index in
+                await self?.translateSection(job.chunks[index].text, job: job) ?? Outcome(text: nil, error: nil)
+            }, done: { position, outcome in record(position, outcome) })
+        } catch {
+            // Only the caller's cancellation arrives here: the sections not reached are kept in the original language below.
+            AppLog.workspace.debug("Translation stopped before every section was run")
+        }
         // A stopped translation keeps the sections it has not reached in the original language.
         let stopped = Task.isCancelled
         if stopped { failedChunks = translatable.indices.filter { translated[translatable[$0]] == nil }.map { $0 + 1 } }

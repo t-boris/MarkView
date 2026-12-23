@@ -30,13 +30,12 @@ final class PrototypeStudioHost {
     private let requests: WindowRequests
     private weak var tools: (any ToolOpening)?
 
-    init(project: any ProjectProviding, tabs: TabsController, layout: PanelLayout, chrome: WindowChrome, requests: WindowRequests,
-         tools: any ToolOpening) {
+    init(project: any ProjectProviding, surface: WindowSurface, tools: any ToolOpening) {
         self.project = project
-        self.tabs = tabs
-        self.layout = layout
-        self.chrome = chrome
-        self.requests = requests
+        tabs = surface.tabs
+        layout = surface.panels.layout
+        chrome = surface.panels.chrome
+        requests = surface.panels.requests
         self.tools = tools
     }
 

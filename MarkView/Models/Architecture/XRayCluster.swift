@@ -40,7 +40,16 @@ enum XRayCluster {
             weights[a][b, default: 0] += weight
             weights[b][a, default: 0] += weight
         }
+
+        /// Connects the two folders of a `pairKey`; a folder that is not a node is left out.
+        mutating func connect(pair key: String, _ weight: Double) {
+            let pair = key.components(separatedBy: "\u{1}")
+            guard pair.count == 2, let a = index[pair[0]], let b = index[pair[1]] else { return }
+            connect(a, b, weight)
+        }
     }
+
+    private static func pairKey(_ a: String, _ b: String) -> String { a + "\u{1}" + b }
 
     /// Clusters of the plan's units (deterministic for the same project).
     static func clusters(plan: XRayDigest.Plan, modules: ArchView, root: URL) -> [Cluster] {
@@ -58,33 +67,43 @@ enum XRayCluster {
         }
 
         // Imports and note links (one edge per file pair; heavy use counts sub-linearly).
-        var links: [String: Double] = [:]
-        for edge in modules.edges where edge.source.hasPrefix("m:") && edge.target.hasPrefix("m:") {
-            guard let a = unit(ofFile: String(edge.source.dropFirst(2))),
-                  let b = unit(ofFile: String(edge.target.dropFirst(2))), a != b else { continue }
-            links[a < b ? a + "\u{1}" + b : b + "\u{1}" + a, default: 0] += 1 + log2(Double(max(1, edge.weight)))
-        }
-        for (key, weight) in links.sorted(by: { $0.key < $1.key }) {
-            let pair = key.components(separatedBy: "\u{1}")
-            graph.connect(graph.index[pair[0]]!, graph.index[pair[1]]!, weight)
+        for (key, weight) in links(modules, unit: unit).sorted(by: { $0.key < $1.key }) {
+            graph.connect(pair: key, weight)
         }
 
         // Co-change: folders edited in the same (reasonably small) commit belong together.
         for (key, weight) in coChange(root: root, unit: unit).sorted(by: { $0.key < $1.key }) {
-            let pair = key.components(separatedBy: "\u{1}")
-            graph.connect(graph.index[pair[0]]!, graph.index[pair[1]]!, 2 * weight)
+            graph.connect(pair: key, 2 * weight)
         }
 
-        // Tree: a weak tie to the parent unit, so a folder with no links joins its family.
-        // The project root is not a family: tied to every top folder it would pull all the
-        // unlinked ones into one catch-all cluster.
+        connectFamilies(&graph, plan: plan)
+        return communities(of: graph)
+    }
+
+    /// Weight of the imports and note links between each pair of unit folders.
+    private static func links(_ modules: ArchView, unit: (String) -> String?) -> [String: Double] {
+        var links: [String: Double] = [:]
+        for edge in modules.edges where edge.source.hasPrefix("m:") && edge.target.hasPrefix("m:") {
+            guard let a = unit(String(edge.source.dropFirst(2))),
+                  let b = unit(String(edge.target.dropFirst(2))), a != b else { continue }
+            links[a < b ? pairKey(a, b) : pairKey(b, a), default: 0] += 1 + log2(Double(max(1, edge.weight)))
+        }
+        return links
+    }
+
+    /// Tree: a weak tie to the parent unit, so a folder with no links joins its family.
+    /// The project root is not a family: tied to every top folder it would pull all the
+    /// unlinked ones into one catch-all cluster.
+    private static func connectFamilies(_ graph: inout Graph, plan: XRayDigest.Plan) {
         for (parent, children) in plan.children.sorted(by: { $0.key < $1.key }) where !parent.isEmpty {
             guard let p = graph.index[parent] else { continue }
-            for child in children { if let c = graph.index[child] { graph.connect(p, c, 0.5) } }
+            for c in children.compactMap({ graph.index[$0] }) { graph.connect(p, c, 0.5) }
         }
+    }
 
-        // Components: the finest level that is not too many; subsystems: the coarsest level
-        // that still has a few groups.
+    /// Components: the finest level that is not too many; subsystems: the coarsest level
+    /// that still has a few groups.
+    private static func communities(of graph: Graph) -> [Cluster] {
         let levels = louvain(graph)
         let counts = levels.map { Set($0).count }
         let fine = levels.indices.first { counts[$0] <= maxClusters } ?? (levels.count - 1)
@@ -96,8 +115,9 @@ enum XRayCluster {
         var groupIds: [Int: String] = [:]
         return ordered.enumerated().map { offset, members in
             let coarseCommunity = levels[coarse][members[0]]
-            if groupIds[coarseCommunity] == nil { groupIds[coarseCommunity] = "s\(groupIds.count + 1)" }
-            return Cluster(id: "c\(offset + 1)", units: members.map { graph.nodes[$0] }, group: groupIds[coarseCommunity]!)
+            let group = groupIds[coarseCommunity] ?? "s\(groupIds.count + 1)"
+            groupIds[coarseCommunity] = group
+            return Cluster(id: "c\(offset + 1)", units: members.map { graph.nodes[$0] }, group: group)
         }
     }
 
@@ -114,7 +134,7 @@ enum XRayCluster {
             guard files <= 25, current.count >= 2 else { return }   // mass edits say nothing
             let units = current.sorted()
             let share = 1.0 / Double(units.count - 1)
-            for i in units.indices { for j in units.indices where j > i { pairs[units[i] + "\u{1}" + units[j], default: 0] += share } }
+            for i in units.indices { for j in units.indices where j > i { pairs[pairKey(units[i], units[j]), default: 0] += share } }
         }
         for line in log.split(separator: "\n", omittingEmptySubsequences: true) {
             if line == ">" { flush(); continue }
@@ -138,54 +158,84 @@ enum XRayCluster {
             let (assignment, moved) = localMoving(level)
             if !moved { break }
             // Renumber communities and aggregate.
-            var renumber: [Int: Int] = [:]
-            for c in assignment where renumber[c] == nil { renumber[c] = renumber.count }
-            membership = membership.map { renumber[assignment[$0]]! }
+            let (renumbered, count) = renumber(assignment)
+            membership = membership.map { renumbered[$0] }
             levels.append(membership)
-            var next = Array(repeating: [Int: Double](), count: renumber.count)
-            for (i, neighbours) in level.enumerated() {
-                let ci = renumber[assignment[i]]!
-                for (j, w) in neighbours {
-                    let cj = renumber[assignment[j]]!
-                    if ci != cj { next[ci][cj, default: 0] += w }
-                    else if i < j { next[ci][ci, default: 0] += 2 * w }   // internal weight as a self-loop
-                }
-            }
-            level = next
+            level = aggregate(level, into: renumbered, count: count)
             if level.count <= 1 { break }
         }
         return levels
     }
 
+    /// The communities numbered densely in order of first appearance, and how many there are.
+    private static func renumber(_ assignment: [Int]) -> ([Int], Int) {
+        var numbers: [Int: Int] = [:]
+        let renumbered = assignment.map { community -> Int in
+            if let known = numbers[community] { return known }
+            let next = numbers.count
+            numbers[community] = next
+            return next
+        }
+        return (renumbered, numbers.count)
+    }
+
+    /// The graph whose nodes are the communities of `level`.
+    private static func aggregate(_ level: [[Int: Double]], into community: [Int], count: Int) -> [[Int: Double]] {
+        var next = Array(repeating: [Int: Double](), count: count)
+        for (i, neighbours) in level.enumerated() {
+            let ci = community[i]
+            for (j, w) in neighbours {
+                let cj = community[j]
+                if ci != cj { next[ci][cj, default: 0] += w }
+                else if i < j { next[ci][ci, default: 0] += 2 * w }   // internal weight as a self-loop
+            }
+        }
+        return next
+    }
+
+    /// The assignment of nodes to communities while one pass moves them.
+    private struct Partition {
+        var community: [Int]
+        var communityDegree: [Double]
+        let degree: [Double]
+        let total: Double
+
+        /// Moves node `i` to the neighbouring community with the best modularity gain; false when it stays.
+        mutating func move(_ i: Int, neighbours: [Int: Double]) -> Bool {
+            let current = community[i]
+            var links: [Int: Double] = [:]
+            for (j, w) in neighbours where j != i { links[community[j], default: 0] += w }
+            communityDegree[current] -= degree[i]
+            var best = current
+            var bestGain = (links[current] ?? 0) - communityDegree[current] * degree[i] / total
+            for (c, w) in links.sorted(by: { $0.key < $1.key }) {
+                let gain = w - communityDegree[c] * degree[i] / total
+                if gain > bestGain + 1e-12 { best = c; bestGain = gain }
+            }
+            communityDegree[best] += degree[i]
+            community[i] = best
+            return best != current
+        }
+    }
+
     /// One Louvain pass: move nodes to the neighbouring community with the best modularity gain.
     private static func localMoving(_ weights: [[Int: Double]]) -> ([Int], Bool) {
         let n = weights.count
-        var community = Array(0..<n)
         let degree = weights.map { $0.values.reduce(0, +) }
         let total = degree.reduce(0, +)
-        guard total > 0 else { return (community, false) }
-        var communityDegree = degree
+        var partition = Partition(community: Array(0..<n), communityDegree: degree, degree: degree, total: total)
+        guard total > 0 else { return (partition.community, false) }
         var movedAny = false
         var improved = true
         var rounds = 0
         while improved && rounds < 20 {
-            improved = false
             rounds += 1
+            improved = false
             for i in 0..<n {
-                let current = community[i]
-                var links: [Int: Double] = [:]
-                for (j, w) in weights[i] where j != i { links[community[j], default: 0] += w }
-                communityDegree[current] -= degree[i]
-                var best = current
-                var bestGain = (links[current] ?? 0) - communityDegree[current] * degree[i] / total
-                for (c, w) in links.sorted(by: { $0.key < $1.key }) {
-                    let gain = w - communityDegree[c] * degree[i] / total
-                    if gain > bestGain + 1e-12 { best = c; bestGain = gain }
-                }
-                communityDegree[best] += degree[i]
-                if best != current { community[i] = best; improved = true; movedAny = true }
+                improved = partition.move(i, neighbours: weights[i]) || improved
             }
+            movedAny = movedAny || improved
         }
-        return (community, movedAny)
+        return (partition.community, movedAny)
     }
 }

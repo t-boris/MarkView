@@ -341,7 +341,8 @@ private enum TabClosingStoreTests {
         defer { workspace.windowWillClose() }
         let cache = try InsightCache(workspaceURL: root, sessionId: UUID(), pagePolicy: "test")
         let cockpitHost = CockpitHost(window: workspace, tabs: workspace.tabs, tools: workspace.toolTabs,
-                                      qa: workspace.toolTabs.qa, features: workspace.flow.features, assistants: workspace.terminals)
+                                      services: CockpitServices(qa: workspace.toolTabs.qa, features: workspace.flow.features,
+                                                                assistants: workspace.terminals))
         func tab(_ name: String, _ kind: TabKind) -> OpenTab {
             OpenTab(url: URL(fileURLWithPath: "/tmp/\(name)"), content: "", originalContent: "", kind: kind)
         }

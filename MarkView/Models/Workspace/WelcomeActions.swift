@@ -70,12 +70,18 @@ enum WelcomeCatalogue {
             guard let welcome = tool.welcome, isGitRepo || !welcome.requiresGitRepository else { return nil }
             return (welcome.section, welcome.order, tile(of: tool, hint: welcome.hint))
         }
-        let others = placements.map { (section: $0.section, order: $0.order, action: plain[$0.id]!) }
+        let others = placements.map { (section: $0.section, order: $0.order, action: plainTile($0.id)) }
         return WelcomeSection.allCases.map { section in
             (section, (tools + others).filter { $0.section == section }.sorted { $0.order < $1.order }.map(\.action))
         }
     }
 
     /// What a window without a folder offers.
-    static var emptyWindow: [WelcomeAction] { [.openFolder, .openFile, .newProject].map { plain[$0]! } }
+    static var emptyWindow: [WelcomeAction] { [.openFolder, .openFile, .newProject].map { plainTile($0) } }
+
+    /// The tile of an action that is no tool. Every such id named here has its entry in `plain`.
+    private static func plainTile(_ id: WelcomeActionID) -> WelcomeAction {
+        guard let action = plain[id] else { preconditionFailure("No welcome tile is defined for \(id)") }
+        return action
+    }
 }

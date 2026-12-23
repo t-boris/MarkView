@@ -1,4 +1,8 @@
 import Foundation
+import os
+#if canImport(MarkViewCore)
+import MarkViewCore
+#endif
 
 // End-to-End QA (feature end-to-end-qa, Q-010 option A): puts the retention rule (QARunRetention) to work on the runs in `.dde/qa/runs/`.
 // A run that starts prunes the older runs of its scenario; the Run panel asks the person before it deletes runs by hand. The bug reports
@@ -46,17 +50,20 @@ enum QARunCleanup {
         await Task.detached(priority: .userInitiated) {
             do {
                 guard let links else { throw QARunLinksUnavailable() }
-                return try links.withLock(root) {
-                    let linked = try links.linkedRunIDsLocked(root)
-                    guard plan.cockpitChecked, Set(plan.runIDs).intersection(linked).isSubset(of: Set(plan.namedByCockpit)) else {
-                        return QARunDeletion(deleted: 0, failed: plan.runIDs.count, firstFailure: "Cockpit links changed or could not be checked; review the deletion again.")
-                    }
-                    return QAStore.deleteRuns(root, runIDs: plan.runIDs)
-                }
+                return try links.withLock(root) { try deleteLocked(plan, root: root, links: links) }
             } catch {
                 return QARunDeletion(deleted: 0, failed: plan.runIDs.count, firstFailure: "Cockpit links could not be checked; nothing was deleted.")
             }
         }.value
+    }
+
+    /// Deletes the runs of `plan` unless the links changed since the person was asked. Call only while holding `links.withLock`.
+    private static func deleteLocked(_ plan: Plan, root: URL, links: any QARunLinks) throws -> QARunDeletion {
+        let linked = try links.linkedRunIDsLocked(root)
+        guard plan.cockpitChecked, Set(plan.runIDs).intersection(linked).isSubset(of: Set(plan.namedByCockpit)) else {
+            return QARunDeletion(deleted: 0, failed: plan.runIDs.count, firstFailure: "Cockpit links changed or could not be checked; review the deletion again.")
+        }
+        return QAStore.deleteRuns(root, runIDs: plan.runIDs)
     }
 
     /// Deletes the runs of `scenarioID` that the rule gives up, for a run that is starting (`runInProgress`, which holds one of the kept
@@ -65,13 +72,24 @@ enum QARunCleanup {
     static func prune(root: URL, scenarioID: String, runInProgress: String, filer: QABugFiler?, links: (any QARunLinks)?) async {
         guard let named = await runsNamedByBugs(filer), let links else { return }
         await Task.detached(priority: .utility) {
-            try? links.withLock(root) {
-                let linked = try links.linkedRunIDsLocked(root)
-                let runs = QAStore.loadRuns(root).filter { $0.scenarioID == scenarioID }
-                    .map { QARunRetention.Entry(id: $0.id, startedAt: $0.startedAt, isFinished: $0.finishedAt != nil) }
-                _ = QAStore.deleteRuns(root, runIDs: QARunRetention.runsToDelete(runs, referencedByBugs: named.union(linked), inProgress: runInProgress))
+            do {
+                try links.withLock(root) {
+                    try pruneLocked(root: root, scenarioID: scenarioID, runInProgress: runInProgress, named: named, links: links)
+                }
+            } catch {
+                // Nothing was deleted; the older runs are considered again when the next run starts.
+                AppLog.store.error("Older QA runs were not pruned: \(error.localizedDescription)")
             }
         }.value
+    }
+
+    /// Call only while holding `links.withLock`.
+    private static func pruneLocked(root: URL, scenarioID: String, runInProgress: String, named: Set<String>,
+                                    links: any QARunLinks) throws {
+        let linked = try links.linkedRunIDsLocked(root)
+        let runs = QAStore.loadRuns(root).filter { $0.scenarioID == scenarioID }
+            .map { QARunRetention.Entry(id: $0.id, startedAt: $0.startedAt, isFinished: $0.finishedAt != nil) }
+        _ = QAStore.deleteRuns(root, runIDs: QARunRetention.runsToDelete(runs, referencedByBugs: named.union(linked), inProgress: runInProgress))
     }
 
     private struct QARunLinksUnavailable: Error {}

@@ -486,8 +486,8 @@ struct EditorView: NSViewRepresentable {
             if fileType == .code || asNotes, let documentURL {
                 let language = FileType.sourceLanguage(for: documentURL)
                 let returnLabel = asNotes && fileType != .code ? (fileType == .markdown ? "Document" : "Viewer") : ""
-                bridge.loadCodeContent(markdown, language: language,
-                                       fileName: documentURL.lastPathComponent, returnLabel: returnLabel,
+                bridge.loadCodeContent(.init(content: markdown, language: language,
+                                             fileName: documentURL.lastPathComponent, returnLabel: returnLabel),
                                        documentID: tab?.id, into: webView)
                 currentCodeURL = documentURL.standardizedFileURL
                 applyPendingCodeReveal()

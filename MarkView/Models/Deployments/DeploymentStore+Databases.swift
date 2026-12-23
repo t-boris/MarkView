@@ -27,6 +27,16 @@ enum DatabaseOutcome {
     case blocked(String)
     case failed(String)
 
+    /// What the SQL box says about a statement that was typed there; nil leaves its message as it is.
+    var sqlBoxMessage: String? {
+        switch self {
+        case .ran(let result, let wrote): return result.empty ? (wrote ? "Done: the statement ran." : "The statement ran and returned no rows.") : nil
+        case .denied: return "Not run: you said no."
+        case .blocked(let why): return why
+        case .failed: return nil
+        }
+    }
+
     /// For an assistant to read.
     var summary: String {
         switch self {
@@ -36,6 +46,26 @@ enum DatabaseOutcome {
         case .failed(let why): return "Failed: " + why
         }
     }
+}
+
+/// One statement someone wants to run on a connected database.
+private struct SQLRequest {
+    let sql: String
+    let environment: DeploymentEnvironment
+    let target: String
+    /// "You" or "The assistant".
+    let origin: String
+    /// What the asker says it is for.
+    let purpose: String
+
+    /// The line of the command log: the start of the statement.
+    var logLine: String { "SQL on \(target): " + String(sql.replacingOccurrences(of: "\n", with: " ").prefix(240)) }
+}
+
+/// Whether a statement may run, and how.
+private enum SQLClearance {
+    case cleared(readOnly: Bool)
+    case refused(DatabaseOutcome)
 }
 
 @MainActor
@@ -124,12 +154,7 @@ extension DeploymentStore {
             guard !Task.isCancelled else { return }
             mutate(envID, target) { state in
                 state.running = false
-                switch outcome {
-                case .ran(let result, let wrote): if result.empty { state.message = wrote ? "Done: the statement ran." : "The statement ran and returned no rows." }
-                case .denied: state.message = "Not run: you said no."
-                case .blocked(let why): state.message = why
-                case .failed: break
-                }
+                if let message = outcome.sqlBoxMessage { state.message = message }
             }
             if case .ran(_, true) = outcome { startOverview(env: envID, target: target) }
         }, for: "query:" + Self.databaseKey(envID, target))
@@ -179,32 +204,47 @@ extension DeploymentStore {
         case .failure(let problem): return .failed(problem.message)
         case .success(let found): url = found
         }
-        let clipped = "SQL on \(target): " + String(sql.replacingOccurrences(of: "\n", with: " ").prefix(240))
-        var readOnly = true
-        switch SQLPolicy.classify(sql) {
-        case .blocked(let why):
-            note(CommandLogEntry(time: Date(), environment: envID, command: clipped, origin: origin, outcome: "blocked", status: nil))
-            return .blocked(why)
-        case .needsConfirmation(let why):
-            let shown = "On \(url.redacted):\n" + sql.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard await ask(env: env, command: shown, reason: why, origin: origin, purpose: purpose) else {
-                note(CommandLogEntry(time: Date(), environment: envID, command: clipped, origin: origin, outcome: "denied", status: nil))
-                return .denied
-            }
-            readOnly = false
-        case .readOnly: break
+        let request = SQLRequest(sql: sql, environment: env, target: target, origin: origin, purpose: purpose)
+        switch await clearance(for: request, url: url) {
+        case .refused(let outcome): return outcome
+        case .cleared(let readOnly): return await execute(request, url: url, readOnly: readOnly)
         }
-        let result = await PostgresClient.run(sql, url: url, executor: executor(for: env), readOnly: readOnly)
+    }
+
+    /// Blocked statements never run; one that is not a read asks the person first.
+    private func clearance(for request: SQLRequest, url: DatabaseURL) async -> SQLClearance {
+        switch SQLPolicy.classify(request.sql) {
+        case .blocked(let why):
+            note(request, outcome: "blocked", status: nil)
+            return .refused(.blocked(why))
+        case .needsConfirmation(let why):
+            let shown = "On \(url.redacted):\n" + request.sql.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard await ask(env: request.environment, command: shown, reason: why, origin: request.origin, purpose: request.purpose) else {
+                note(request, outcome: "denied", status: nil)
+                return .refused(.denied)
+            }
+            return .cleared(readOnly: false)
+        case .readOnly: return .cleared(readOnly: true)
+        }
+    }
+
+    private func execute(_ request: SQLRequest, url: DatabaseURL, readOnly: Bool) async -> DatabaseOutcome {
+        let envID = request.environment.id, target = request.target
+        let result = await PostgresClient.run(request.sql, url: url, executor: executor(for: request.environment), readOnly: readOnly)
         switch result {
         case .success(let rows):
-            note(CommandLogEntry(time: Date(), environment: envID, command: clipped, origin: origin, outcome: "ran", status: 0))
-            if !Task.isCancelled { mutate(envID, target) { $0.last = (sql, rows); $0.lastError = nil } }
+            note(request, outcome: "ran", status: 0)
+            if !Task.isCancelled { mutate(envID, target) { $0.last = (request.sql, rows); $0.lastError = nil } }
             return .ran(rows, wrote: !readOnly)
         case .failure(let problem):
-            note(CommandLogEntry(time: Date(), environment: envID, command: clipped, origin: origin, outcome: "ran", status: 1))
+            note(request, outcome: "ran", status: 1)
             if !Task.isCancelled { mutate(envID, target) { $0.lastError = problem.message } }
             return .failed(problem.message)
         }
+    }
+
+    private func note(_ request: SQLRequest, outcome: String, status: Int32?) {
+        note(CommandLogEntry(time: Date(), environment: request.environment.id, command: request.logLine, origin: request.origin, outcome: outcome, status: status))
     }
 
     /// A line per connected database for the report an assistant reads.

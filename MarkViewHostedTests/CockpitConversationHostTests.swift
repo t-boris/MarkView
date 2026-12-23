@@ -28,9 +28,9 @@ final class CockpitConversationHostTests: XCTestCase {
         let approval = try XCTUnwrap(CockpitApproval(plan: plan, productionConfirmed: false))
         var run = CockpitRun(plan: plan)
         XCTAssertTrue(run.start(approval: approval, at: 0))
-        XCTAssertTrue(run.completeCurrent(passed: true, detail: "Notes app written", build: "b1"))
-        XCTAssertTrue(run.completeCurrent(passed: false, detail: "The owner must choose billing, region and plan", build: "",
-                                          neededInput: "Choose the billing account, the region and the plan"))
+        XCTAssertTrue(run.completeCurrent(.init(passed: true, detail: "Notes app written", build: "b1")))
+        XCTAssertTrue(run.completeCurrent(.init(passed: false, detail: "The owner must choose billing, region and plan", build: "",
+                                          neededInput: "Choose the billing account, the region and the plan")))
         XCTAssertEqual(run.status, .paused)
         run.setPauseHandoff(CockpitPauseHandoff(stepID: steps[1].id, stepNumber: 2, stepTitle: steps[1].title, cause: cause,
                                                 causeSummary: "The step waits for the owner's decisions.", triedActions: [],
@@ -44,7 +44,7 @@ final class CockpitConversationHostTests: XCTestCase {
     private func stoppedAgain(_ run: CockpitRun) throws -> CockpitRun {
         var again = run
         XCTAssertTrue(again.retryFailedStep())
-        XCTAssertTrue(again.completeCurrent(passed: false, detail: "Still waiting for the owner", build: "", neededInput: "Choose the plan"))
+        XCTAssertTrue(again.completeCurrent(.init(passed: false, detail: "Still waiting for the owner", build: "", neededInput: "Choose the plan")))
         again.setPauseHandoff(try XCTUnwrap(run.pauseHandoff))
         return again
     }
@@ -69,9 +69,9 @@ final class CockpitConversationHostTests: XCTestCase {
         XCTAssertTrue(going.retryFailedStep())
         XCTAssertEqual(going.status, .running)
         XCTAssertFalse(CockpitConversation.isOffered(for: going), "a run that is going")
-        XCTAssertTrue(going.completeCurrent(passed: true, detail: "Hosting prepared", build: ""))
-        XCTAssertTrue(going.completeCurrent(passed: true, detail: "Published", build: ""))
-        XCTAssertTrue(going.completeCurrent(passed: true, detail: "Verified", build: ""))
+        XCTAssertTrue(going.completeCurrent(.init(passed: true, detail: "Hosting prepared", build: "")))
+        XCTAssertTrue(going.completeCurrent(.init(passed: true, detail: "Published", build: "")))
+        XCTAssertTrue(going.completeCurrent(.init(passed: true, detail: "Verified", build: "")))
         XCTAssertEqual(going.status, .finished)
         XCTAssertFalse(CockpitConversation.isOffered(for: going), "a finished run")
     }
@@ -130,17 +130,17 @@ final class CockpitConversationHostTests: XCTestCase {
         XCTAssertEqual(revised.steps[0], run.plan.steps[0], "the passed step stays as it is")
         XCTAssertEqual(revised.steps[1].id, run.plan.steps[1].id, "a changed step keeps its identity")
         XCTAssertEqual(revised.steps[2].agent, "Codex", "a new step gets the stopped step's agent")
-        XCTAssertNotNil(CockpitApproval(plan: revised, productionConfirmed: false, startingStep: 1), "the revised plan passes the plan's checks")
+        XCTAssertNotNil(CockpitApproval(plan: revised, productionConfirmed: false, review: CockpitLaunchReview(startingStep: 1)), "the revised plan passes the plan's checks")
         XCTAssertNil(run.revisionPrerequisiteBlocker(plan: revised, startingAt: 1))
 
         var pausedAgain = run
         XCTAssertTrue(pausedAgain.retryFailedStep())
-        XCTAssertTrue(pausedAgain.completeCurrent(passed: false, detail: "Still waiting", build: ""))
+        XCTAssertTrue(pausedAgain.completeCurrent(.init(passed: false, detail: "Still waiting", build: "")))
         XCTAssertNotNil(CockpitConversation.revisedPlan(proposal, run: pausedAgain), "the same plan, paused again: the proposal still fits")
         var edited = run
         var plan = run.plan
         plan.steps[2].title = "Publish twice"
-        guard let selected = plan.selectingStart(1), let approval = CockpitApproval(plan: selected, productionConfirmed: false, startingStep: 1) else {
+        guard let selected = plan.selectingStart(1), let approval = CockpitApproval(plan: selected, productionConfirmed: false, review: CockpitLaunchReview(startingStep: 1)) else {
             return XCTFail("the edited plan is approvable")
         }
         XCTAssertTrue(edited.continueAfterInterruption(plan: selected, approval: approval, at: 1))
@@ -216,7 +216,7 @@ final class CockpitConversationHostTests: XCTestCase {
         var revisedRun = try pausedRun()
         var plan = revisedRun.plan
         plan.steps[2].assignment = "Publish with one database"
-        guard let selected = plan.selectingStart(1), let revisedApproval = CockpitApproval(plan: selected, productionConfirmed: false, startingStep: 1) else {
+        guard let selected = plan.selectingStart(1), let revisedApproval = CockpitApproval(plan: selected, productionConfirmed: false, review: CockpitLaunchReview(startingStep: 1)) else {
             return XCTFail("the revised plan is approvable")
         }
         XCTAssertTrue(revisedRun.continueAfterInterruption(plan: selected, approval: revisedApproval, at: 1))
@@ -238,8 +238,9 @@ final class CockpitConversationHostTests: XCTestCase {
         try CockpitRunStore.save(run, root: root)
         let workspace = WorkspaceManager(prompts: NoPrompts(), recentFilesURL: root.appendingPathComponent("recent.json"))
         defer { workspace.windowWillClose() }
-        let host = CockpitHost(window: workspace, tabs: workspace.tabs, tools: workspace.toolTabs, qa: workspace.toolTabs.qa,
-                               features: workspace.flow.features, assistants: workspace.terminals)
+        let host = CockpitHost(window: workspace, tabs: workspace.tabs, tools: workspace.toolTabs,
+                               services: CockpitServices(qa: workspace.toolTabs.qa, features: workspace.flow.features,
+                                                         assistants: workspace.terminals))
         let session = CockpitSession(root: root, workspace: host)
         for _ in 0..<100 where session.savedRuns.isEmpty { try await Task.sleep(nanoseconds: 20_000_000) }
         XCTAssertEqual(session.savedRuns.map(\.id), [run.id])
@@ -442,11 +443,11 @@ final class CockpitConversationHostTests: XCTestCase {
             .init(from: 4, title: "", assignment: "", completionCondition: "", isPrerequisite: false)])
         let proposal = try XCTUnwrap(CockpitConversation.proposal(draft, for: run))
         let revised = try XCTUnwrap(CockpitConversation.revisedPlan(proposal, run: run))
-        let approval = try XCTUnwrap(CockpitApproval(plan: revised, productionConfirmed: false, startingStep: 1))
+        let approval = try XCTUnwrap(CockpitApproval(plan: revised, productionConfirmed: false, review: CockpitLaunchReview(startingStep: 1)))
         run.changeConversation { $0.waiting = waiting }
         XCTAssertTrue(run.continueAfterInterruption(plan: revised, approval: approval, at: 1))
-        XCTAssertTrue(run.completeCurrent(passed: true, detail: "Published", build: ""))
-        XCTAssertTrue(run.completeCurrent(passed: true, detail: "Verified", build: ""))
+        XCTAssertTrue(run.completeCurrent(.init(passed: true, detail: "Published", build: "")))
+        XCTAssertTrue(run.completeCurrent(.init(passed: true, detail: "Verified", build: "")))
         XCTAssertEqual(run.status, .finished)
         XCTAssertTrue(run.completionVerdict.unresolvedFailures.isEmpty, "the parked step waits for the owner, it did not fail the run")
         let notice = try XCTUnwrap(CockpitNotice.transition(from: try pausedRun(), to: run))
@@ -492,21 +493,21 @@ final class CockpitConversationHostTests: XCTestCase {
         var screen = run
         var other = revised
         other.steps.removeLast()
-        XCTAssertTrue(screen.queueRevision(plan: other, approval: try XCTUnwrap(CockpitApproval(plan: other, productionConfirmed: false, startingStep: 2)),
+        XCTAssertTrue(screen.queueRevision(plan: other, approval: try XCTUnwrap(CockpitApproval(plan: other, productionConfirmed: false, review: CockpitLaunchReview(startingStep: 2))),
                                            at: 2, fingerprint: "screen"))
         let screenMessage = CockpitConversation.Message(at: Date(), author: .supervisor, text: "Added the privacy page.", proposal: proposal)
         screen.changeConversation { $0.add(screenMessage); $0.decide(screenMessage.id, accepted: true, at: Date()) }
-        XCTAssertTrue(screen.completeCurrent(passed: false, detail: "Still no region", build: ""))
+        XCTAssertTrue(screen.completeCurrent(.init(passed: false, detail: "Still no region", build: "")))
         screen.discardPendingRevision(reason: "Withdrawn")
         XCTAssertNil(screen.pendingRevision)
         XCTAssertNil(screen.conversation?.messages.last?.proposal?.withdrawn, "the plan screen's revision matches no proposal")
 
         // Accepted while step 2 runs, the change waits for the step boundary; step 2 fails first: the change is withdrawn with it.
-        let approval = try XCTUnwrap(CockpitApproval(plan: revised, productionConfirmed: false, startingStep: 2))
+        let approval = try XCTUnwrap(CockpitApproval(plan: revised, productionConfirmed: false, review: CockpitLaunchReview(startingStep: 2)))
         XCTAssertTrue(run.queueRevision(plan: revised, approval: approval, at: 2, fingerprint: "revised"))
         let message = CockpitConversation.Message(at: Date(), author: .supervisor, text: "Added the privacy page.", proposal: proposal)
         run.changeConversation { $0.add(message); $0.decide(message.id, accepted: true, at: Date()) }
-        XCTAssertTrue(run.completeCurrent(passed: false, detail: "Still no region", build: ""))
+        XCTAssertTrue(run.completeCurrent(.init(passed: false, detail: "Still no region", build: "")))
         XCTAssertTrue(run.isPausedOnFailedStep)
         run.discardPendingRevision(reason: "Withdrawn")
         XCTAssertNil(run.pendingRevision)
@@ -530,8 +531,9 @@ final class CockpitConversationHostTests: XCTestCase {
         try CockpitRunStore.save(run, root: root)
         let workspace = WorkspaceManager(prompts: NoPrompts(), recentFilesURL: root.appendingPathComponent("recent.json"))
         defer { workspace.windowWillClose() }
-        let host = CockpitHost(window: workspace, tabs: workspace.tabs, tools: workspace.toolTabs, qa: workspace.toolTabs.qa,
-                               features: workspace.flow.features, assistants: workspace.terminals)
+        let host = CockpitHost(window: workspace, tabs: workspace.tabs, tools: workspace.toolTabs,
+                               services: CockpitServices(qa: workspace.toolTabs.qa, features: workspace.flow.features,
+                                                         assistants: workspace.terminals))
         let session = CockpitSession(root: root, workspace: host)
         for _ in 0..<100 where session.savedRuns.isEmpty { try await Task.sleep(nanoseconds: 20_000_000) }
 

@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import os
 #if canImport(MarkViewCore)
 import MarkViewCore
 #endif
@@ -72,40 +73,54 @@ enum PrototypeBaseline {
     static func screenFile(_ id: String) -> String { "screens/\(id).js" }
     static let shellFiles = ["index.html", "app.js", "data.js", "styles.css"]
 
-    /// The baseline of a finished build or sync. `screens` are the plan's screens that were written, with the files they were built from; `components` the linked source
-    /// components; `scope` the fingerprints of the scope's files; `site` the fingerprints of the prototype now. A named source that is
-    /// not a file under `root` is dropped and the unit is marked incomplete (REQ-009).
-    static func make(version: Int, plan: String, styles: [String], screens: [(id: String, name: String, sources: [String])],
-                     components: [PrototypeFiles.Component], scope: [String: String], site: [String: String],
+    /// What a build or a sync was made from: its plan, the stylesheets it copied and the screens it wrote with their source files.
+    struct Build: Sendable {
+        var plan: String
+        var styles: [String]
+        var screens: [(id: String, name: String, sources: [String])]
+    }
+
+    /// The fingerprints of the scope's source files and of the prototype's files at one moment.
+    struct Fingerprints: Sendable {
+        var scope: [String: String]
+        var site: [String: String]
+    }
+
+    /// The baseline of a finished build or sync. `build.screens` are the plan's screens that were written; `components` the linked source
+    /// components; `now` the fingerprints of the scope's files and of the prototype. A named source that is not a file under `root`
+    /// is dropped and the unit is marked incomplete (REQ-009).
+    static func make(version: Int, build: Build, components: [PrototypeFiles.Component], now: Fingerprints,
                      sourceExists: (String) -> Bool) -> Record {
-        func owned(_ paths: [String]) -> (sources: [String], incomplete: Bool) {
-            var kept: [String] = []
-            var dropped = false
-            for path in paths {
-                if sourceExists(path) { if !kept.contains(path) { kept.append(path) } } else { dropped = true }
-            }
-            return (kept, dropped || kept.isEmpty)
-        }
         func files(_ paths: [String]) -> [String: String] {
-            Dictionary(uniqueKeysWithValues: paths.compactMap { path in site[path].map { (path, $0) } })
+            Dictionary(uniqueKeysWithValues: paths.compactMap { path in now.site[path].map { (path, $0) } })
         }
         var units: [Unit] = []
-        let shellSources = owned(styles)
+        let shellSources = owned(build.styles, sourceExists: sourceExists)
         units.append(Unit(id: "shell", kind: .foundation, name: "Shell", sources: shellSources.sources, files: files(shellFiles),
                           incomplete: false))
-        for screen in screens {
-            let mapped = owned(screen.sources)
+        for screen in build.screens {
+            let mapped = owned(screen.sources, sourceExists: sourceExists)
             units.append(Unit(id: screen.id, kind: .screen, name: screen.name, sources: mapped.sources,
                               files: files([screenFile(screen.id)]), incomplete: mapped.incomplete))
         }
         for component in components {
-            let mapped = owned([component.path])
+            let mapped = owned([component.path], sourceExists: sourceExists)
             units.append(Unit(id: component.path, kind: .component, name: component.label, sources: mapped.sources,
                               files: files(component.page.map { [$0] } ?? []), incomplete: mapped.incomplete))
         }
-        var all = scope
+        var all = now.scope
         for unit in units { for path in unit.sources where all[path] == nil { all[path] = "" } }
-        return Record(syncedVersion: version, scope: all, units: units, plan: plan, styles: styles)
+        return Record(syncedVersion: version, scope: all, units: units, plan: build.plan, styles: build.styles)
+    }
+
+    /// The existing files among `paths`, each once; incomplete when one does not exist or none is left.
+    private static func owned(_ paths: [String], sourceExists: (String) -> Bool) -> (sources: [String], incomplete: Bool) {
+        var kept: [String] = []
+        var dropped = false
+        for path in paths {
+            if !sourceExists(path) { dropped = true } else if !kept.contains(path) { kept.append(path) }
+        }
+        return (kept, dropped || kept.isEmpty)
     }
 
     // MARK: - Comparing
@@ -272,6 +287,15 @@ enum PrototypeBaseline {
         let removed = Set(status.removed)
         let rebuild = status.toRebuild.filter { $0.unit.kind != .foundation }
         let restyle = status.units.contains { $0.unit.kind == .foundation && ($0.state == .codeChanged || $0.state == .bothChanged) }
+        let reasons = fullRebuildReasons(rebuild: rebuild, screens: screens, removed: removed)
+        let notes = syncNotes(status)
+        if !reasons.isEmpty { return SyncPlan(mode: .full, units: rebuild, reasons: reasons, restyle: restyle, notes: notes) }
+        if rebuild.isEmpty && !restyle { return SyncPlan(mode: .nothing, notes: notes) }
+        return SyncPlan(mode: .incremental, units: rebuild, restyle: restyle, notes: notes)
+    }
+
+    /// Why rebuilding only the units in `rebuild` is not safe; empty when it is.
+    private static func fullRebuildReasons(rebuild: [UnitStatus], screens: [Unit], removed: Set<String>) -> [String] {
         var reasons: [String] = []
         for item in rebuild where !item.unit.sources.isEmpty && item.unit.sources.allSatisfy({ removed.contains($0) }) {
             reasons.append("All source files of \"\(item.unit.name)\" were removed (\(list(item.unit.sources))), so it cannot be rebuilt on its own.")
@@ -283,6 +307,11 @@ enum PrototypeBaseline {
                 reasons.append("\(file) changed and \(users.count) of \(screens.count) screens are built from it, so the units that depend on it cannot be told apart.")
             }
         }
+        return reasons
+    }
+
+    /// What the person should know about files a sync does not reach.
+    private static func syncNotes(_ status: Status) -> [String] {
         var notes: [String] = []
         if !status.unclaimed.isEmpty {
             notes.append("Changed files that no unit lists, so the prototype may or may not depend on them: " + list(status.unclaimed, limit: 6) + ".")
@@ -290,9 +319,7 @@ enum PrototypeBaseline {
         if !status.added.isEmpty {
             notes.append("New source files that are not part of the prototype yet: " + list(status.added, limit: 6) + ". \"Rebuild everything\" includes them.")
         }
-        if !reasons.isEmpty { return SyncPlan(mode: .full, units: rebuild, reasons: reasons, restyle: restyle, notes: notes) }
-        if rebuild.isEmpty && !restyle { return SyncPlan(mode: .nothing, notes: notes) }
-        return SyncPlan(mode: .incremental, units: rebuild, restyle: restyle, notes: notes)
+        return notes
     }
 
     /// The baseline after an incremental sync (REQ-009, REQ-010). `rewritten` are the units whose prototype files the assistant wrote
@@ -301,19 +328,19 @@ enum PrototypeBaseline {
     /// it is refreshed. Everything else stays as it was, so a unit that failed to rebuild still shows "code changed", a Studio edit that
     /// was not overwritten still shows, and a changed file no unit lists is still reported.
     static func advanced(_ record: Record, version: Int, rewritten: Set<String>, refreshed: Set<String>,
-                         scope: [String: String], site: [String: String]) -> Record {
+                         now: Fingerprints) -> Record {
         var next = record
         next.syncedVersion = version
         var claimants: [String: [String]] = [:]
         for unit in record.units { for path in unit.sources { claimants[path, default: []].append(unit.id) } }
         var all = record.scope
-        for (path, ids) in claimants where ids.allSatisfy(refreshed.contains) { all[path] = scope[path] ?? "" }
+        for (path, ids) in claimants where ids.allSatisfy(refreshed.contains) { all[path] = now.scope[path] ?? "" }
         next.scope = all
         next.units = record.units.map { unit in
             guard rewritten.contains(unit.id) else { return unit }
             var copy = unit
             let paths = Set(unit.files.keys).union(defaultFiles(of: unit))
-            copy.files = Dictionary(uniqueKeysWithValues: paths.compactMap { path in site[path].map { (path, $0) } })
+            copy.files = Dictionary(uniqueKeysWithValues: paths.compactMap { path in now.site[path].map { (path, $0) } })
             return copy
         }
         return next
@@ -357,6 +384,11 @@ enum PrototypeBaseline {
     /// A review edit makes a new version with the same sources: its baseline is the earlier one, unchanged (REQ-009).
     static func carryForward(folder: URL, from version: Int, to next: Int) {
         guard let record = load(folder: folder, version: version) else { return }
-        try? save(record, folder: folder, version: next)
+        do {
+            try save(record, folder: folder, version: next)
+        } catch {
+            // The new version then has no baseline, which the sync status reports as such.
+            AppLog.store.error("The prototype baseline was not carried from v\(version) to v\(next): \(error.localizedDescription)")
+        }
     }
 }

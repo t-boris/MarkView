@@ -52,7 +52,7 @@ final class UIStudioFeatureInspectionTests: XCTestCase {
         store.setup(root: root)
         defer { store.reset() }
         let slug = try XCTUnwrap(store.createFeature(title: "Fixture feature", idea: "Example"))
-        let item = try XCTUnwrap(store.create(.requirement, in: slug, title: "Fixture requirement", body: "Real file body", provenance: "Test"))
+        let item = try XCTUnwrap(store.create(.requirement, in: slug, FeatureObjectDraft(title: "Fixture requirement", body: "Real file body", provenance: "Test")))
         XCTAssertEqual(store.overviews[slug]?.front.string("title"), "Fixture feature")
         XCTAssertTrue(store.objects.contains { $0.slug == slug && $0.id == item.id && $0.kind == .requirement && $0.body.contains("Real file body") })
         XCTAssertTrue(store.bugFiles.isEmpty)

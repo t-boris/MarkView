@@ -78,21 +78,25 @@ enum FileType: String {
 
     /// Determine file type from URL extension
     static func from(url: URL) -> FileType {
-        let ext = url.pathExtension.lowercased()
-        switch ext {
-        case _ where markdownExtensions.contains(ext): return .markdown
-        case "json": return .json
-        case "xml", "plist", "xsd", "xsl", "xslt", "svg": return .xml
-        case "yml", "yaml": return .yaml
-        case "canvas": return .canvas
-        case "pdf": return .pdf
-        case _ where tableExtensions.contains(ext): return .table
-        case _ where parquetExtensions.contains(ext): return .parquet
-        case _ where sqliteExtensions.contains(ext): return .sqlite
-        case _ where logExtensions.contains(ext): return .log
-        default: return .code
-        }
+        typesByExtension[url.pathExtension.lowercased()] ?? .code
     }
+
+    /// The extensions of every type that has a viewer of its own.
+    private static let typesByExtension: [String: FileType] = {
+        var map: [String: FileType] = [:]
+        func add(_ type: FileType, _ extensions: Set<String>) { extensions.forEach { map[$0] = type } }
+        add(.markdown, markdownExtensions)
+        add(.json, ["json"])
+        add(.xml, ["xml", "plist", "xsd", "xsl", "xslt", "svg"])
+        add(.yaml, ["yml", "yaml"])
+        add(.canvas, ["canvas"])
+        add(.pdf, ["pdf"])
+        add(.table, tableExtensions)
+        add(.parquet, parquetExtensions)
+        add(.sqlite, sqliteExtensions)
+        add(.log, logExtensions)
+        return map
+    }()
 
     /// CodeMirror language id for a recognized source file ("" = known plain text),
     /// or nil when the filename has no known highlighter. Ids match `languages` in tools/web-vendor/codemirror-entry.js.
@@ -130,18 +134,22 @@ enum FileType: String {
         defer { try? handle.close() }
         let data = try handle.read(upToCount: limit + 1) ?? Data()
         guard data.count <= limit else { throw TextReadError.tooLarge }
-        let text: String?
-        if data.starts(with: [0xFF, 0xFE, 0x00, 0x00]) || data.starts(with: [0x00, 0x00, 0xFE, 0xFF]) {
-            text = String(data: data, encoding: .utf32)
-        } else if data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]) {
-            text = String(data: data, encoding: .utf16)
-        } else {
-            text = String(data: data.starts(with: [0xEF, 0xBB, 0xBF]) ? data.dropFirst(3) : data, encoding: .utf8)
-        }
+        let text = decoded(data)
         guard let text, !text.unicodeScalars.contains(where: {
             $0.value < 32 && ![9, 10, 12, 13, 27].contains($0.value)
         }) else { throw TextReadError.binary }
         return text
+    }
+
+    /// The text in the encoding its byte-order mark names; UTF-8 without one.
+    private static func decoded(_ data: Data) -> String? {
+        if data.starts(with: [0xFF, 0xFE, 0x00, 0x00]) || data.starts(with: [0x00, 0x00, 0xFE, 0xFF]) {
+            return String(data: data, encoding: .utf32)
+        }
+        if data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]) {
+            return String(data: data, encoding: .utf16)
+        }
+        return String(data: data.starts(with: [0xEF, 0xBB, 0xBF]) ? data.dropFirst(3) : data, encoding: .utf8)
     }
 
     enum TextReadError: LocalizedError {

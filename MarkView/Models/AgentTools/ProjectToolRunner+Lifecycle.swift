@@ -67,8 +67,8 @@ enum LifecycleToolRunner {
         let reason = try ProjectAgentTools.text(args, "reason")
         let evidence = try ProjectAgentTools.text(args, "evidence")
         note(store, issue: feature.slug, args)
-        let result = await store.lifecycle.request(.feature, feature.slug, to: status, actor: actor(args), reason: reason.isEmpty ? nil : reason,
-                                                   acceptance: evidence.isEmpty ? nil : evidence, surface: false)
+        let result = await store.lifecycle.request(.feature, feature.slug, to: status, actor: actor(args), with: TransitionRequestOptions(
+            reason: reason.isEmpty ? nil : reason, acceptance: evidence.isEmpty ? nil : evidence, surface: false))
         return reply(result, issue: feature.slug)
     }
 
@@ -77,37 +77,63 @@ enum LifecycleToolRunner {
         guard let bug = store.bugs.first(where: { $0.key.uppercased() == id }) else {
             throw ProjectAgentTools.Invalid(message: "No bug report \(id).")
         }
-        let original = try ProjectAgentTools.text(args, "duplicate_of").uppercased()
-        if !original.isEmpty {
-            guard original != id else { throw ProjectAgentTools.Invalid(message: "A bug cannot be a duplicate of itself.") }
-            guard store.bugs.contains(where: { $0.key.uppercased() == original }) else {
-                throw ProjectAgentTools.Invalid(message: "No bug report \(original) to name as the original.")
-            }
-        }
-        let workflow = store.lifecycle.workflow
-        let current = LifecycleVocabulary.normalize(bug.status)
-        // A bug closed as a duplicate takes the step the workflow gives an AI for cancelling work that was not fixed.
-        let cancellations = workflow.bug.rules.filter { $0.kind == .cancellation && $0.from.contains(current) && $0.needs[.ai] != nil }
-        if !original.isEmpty, cancellations.isEmpty {
-            throw ProjectAgentTools.Invalid(message: "This project's bug workflow has no step that closes \(id) as a duplicate from \(current).")
-        }
-        let status = original.isEmpty ? try ProjectAgentTools.choice(args, "status", in: workflow.bug.statusIDs, default: "") : cancellations[0].to
-        guard !status.isEmpty else { throw ProjectAgentTools.Invalid(message: "`status` is required: \(workflow.bug.statusIDs.joined(separator: ", ")).") }
-        let reason = try ProjectAgentTools.text(args, "reason")
-        let evidence = try ProjectAgentTools.text(args, "evidence")
-        var cancellation: CancellationEvidence?
-        if !original.isEmpty {
-            cancellation = .duplicate(of: original)
-        } else if !evidence.isEmpty, workflow.bug.rules.contains(where: { $0.kind == .cancellation && $0.to == status && $0.from.contains(current) }) {
-            cancellation = .invalid(evidence)
-        }
+        let original = try duplicateOriginal(store, args, of: id)
+        let change = try bugStatusChange(store, args, bug: bug, original: original)
         note(store, issue: bug.key, args)
-        let result = await store.lifecycle.request(.bug, bug.key, to: status, actor: actor(args), reason: reason.isEmpty ? nil : reason,
-                                                   acceptance: evidence.isEmpty ? nil : evidence, cancellation: cancellation, surface: false)
+        let result = await store.lifecycle.request(.bug, bug.key, to: change.status, actor: actor(args), with: TransitionRequestOptions(
+            reason: change.reason, acceptance: change.evidence, cancellation: change.cancellation, surface: false))
         if result.isApplied, !original.isEmpty {
             store.updateBug(bug.url) { front, _ in front.set("duplicate_of", original) }
         }
         return reply(result, issue: bug.key)
+    }
+
+    /// What a status request for a bug carries besides who asks.
+    private struct BugStatusChange {
+        let status: String
+        let reason: String?
+        let evidence: String?
+        let cancellation: CancellationEvidence?
+    }
+
+    /// The bug `duplicate_of` names, checked to be another one of the project; empty when it names none.
+    private static func duplicateOriginal(_ store: FeatureStore, _ args: [String: Any], of id: String) throws -> String {
+        let original = try ProjectAgentTools.text(args, "duplicate_of").uppercased()
+        guard !original.isEmpty else { return original }
+        guard original != id else { throw ProjectAgentTools.Invalid(message: "A bug cannot be a duplicate of itself.") }
+        guard store.bugs.contains(where: { $0.key.uppercased() == original }) else {
+            throw ProjectAgentTools.Invalid(message: "No bug report \(original) to name as the original.")
+        }
+        return original
+    }
+
+    /// The status asked for, or the one that closes a duplicate, with the evidence that goes with it.
+    private static func bugStatusChange(_ store: FeatureStore, _ args: [String: Any], bug: BugReport, original: String) throws -> BugStatusChange {
+        let current = LifecycleVocabulary.normalize(bug.status)
+        let status = try original.isEmpty ? requestedBugStatus(store, args) : duplicateStatus(store, of: bug, from: current)
+        let reason = try ProjectAgentTools.text(args, "reason")
+        let evidence = try ProjectAgentTools.text(args, "evidence")
+        // Evidence on a step that cancels says why the report is invalid.
+        let cancels = store.lifecycle.workflow.bug.rules.contains { $0.kind == .cancellation && $0.to == status && $0.from.contains(current) }
+        let invalid: CancellationEvidence? = !evidence.isEmpty && cancels ? .invalid(evidence) : nil
+        return BugStatusChange(status: status, reason: reason.isEmpty ? nil : reason, evidence: evidence.isEmpty ? nil : evidence,
+                               cancellation: original.isEmpty ? invalid : .duplicate(of: original))
+    }
+
+    private static func requestedBugStatus(_ store: FeatureStore, _ args: [String: Any]) throws -> String {
+        let statuses = store.lifecycle.workflow.bug.statusIDs
+        let status = try ProjectAgentTools.choice(args, "status", in: statuses, default: "")
+        guard !status.isEmpty else { throw ProjectAgentTools.Invalid(message: "`status` is required: \(statuses.joined(separator: ", ")).") }
+        return status
+    }
+
+    /// A bug closed as a duplicate takes the step the workflow gives an AI for cancelling work that was not fixed.
+    private static func duplicateStatus(_ store: FeatureStore, of bug: BugReport, from current: String) throws -> String {
+        let rules = store.lifecycle.workflow.bug.rules
+        guard let step = rules.first(where: { $0.kind == .cancellation && $0.from.contains(current) && $0.needs[.ai] != nil }) else {
+            throw ProjectAgentTools.Invalid(message: "This project's bug workflow has no step that closes \(bug.key.uppercased()) as a duplicate from \(current).")
+        }
+        return step.to
     }
 
     // MARK: - Delivery

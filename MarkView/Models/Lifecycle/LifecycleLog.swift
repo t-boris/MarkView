@@ -1,6 +1,13 @@
 import Foundation
 import MarkViewCore
 
+/// What is known about an evidence line besides its stage and who caused it; `at` is when it happened, when that is known.
+struct EvidenceDetail {
+    var model: String?
+    var note: String?
+    var at: Date?
+}
+
 /// The delivery-evidence log of this Mac: one JSON-lines file in the app's Application Support folder, shared by every window. It
 /// holds what GitHub and git showed about a feature's delivery (see EvidenceTimings.swift), never a change of status - the workflow
 /// journal is the one record of those. Lines are only appended; the one way to remove any is `deleteProject`, which the person
@@ -69,14 +76,14 @@ final class LifecycleLog: ObservableObject {
     /// a feature to the AI), never later than now.
     @discardableResult
     func record(_ stage: EvidenceStage, project: String, feature: String, actor: String,
-                model: String? = nil, note: String? = nil, at time: Date? = nil) -> LifecycleEvent? {
+                detail: EvidenceDetail = EvidenceDetail()) -> LifecycleEvent? {
         guard !project.isEmpty, !feature.isEmpty else { return nil }
         func cleaned(_ text: String?) -> String? {
             guard let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
             return text
         }
-        let event = LifecycleEvent(id: UUID(), project: project, feature: feature, stage: stage, timestamp: min(time ?? Date(), Date()),
-                                   actor: actor, source: .automatic, model: cleaned(model), note: cleaned(note).map { String($0.prefix(500)) })
+        let event = LifecycleEvent(id: UUID(), project: project, feature: feature, stage: stage, timestamp: min(detail.at ?? Date(), Date()),
+                                   actor: actor, source: .automatic, model: cleaned(detail.model), note: cleaned(detail.note).map { String($0.prefix(500)) })
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.sortedKeys]
@@ -102,19 +109,24 @@ final class LifecycleLog: ObservableObject {
         let url = url
         queue.async {
             do {
-                guard let text = try? String(contentsOf: url, encoding: .utf8) else { return }
-                let decoder = JSONDecoder()
-                decoder.dateDecodingStrategy = .iso8601
-                let kept = text.split(separator: "\n").filter { line in
-                    // A line this version cannot read is not known to be this project's: it is kept as written.
-                    do { return try decoder.decode(LifecycleEvent.self, from: Data(line.utf8)).project != project } catch { return true }
-                }
-                try AtomicFile.write(kept.map(String.init).joined(separator: "\n") + (kept.isEmpty ? "" : "\n"), to: url)
+                try Self.removeLines(of: project, from: url)
             } catch {
                 let message = "Could not delete the delivery evidence: \(error.localizedDescription)"
                 Task { @MainActor in LifecycleLog.shared.lastError = message }
             }
         }
+    }
+
+    /// Rewrites the log without the lines of `project`; a log that cannot be read is left as it is.
+    nonisolated private static func removeLines(of project: String, from url: URL) throws {
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let kept = text.split(separator: "\n").filter { line in
+            // A line this version cannot read is not known to be this project's: it is kept as written.
+            do { return try decoder.decode(LifecycleEvent.self, from: Data(line.utf8)).project != project } catch { return true }
+        }
+        try AtomicFile.write(kept.map(String.init).joined(separator: "\n") + (kept.isEmpty ? "" : "\n"), to: url)
     }
 
     func clearError() { lastError = nil }

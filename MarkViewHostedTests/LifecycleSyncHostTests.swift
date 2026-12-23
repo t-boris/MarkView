@@ -623,7 +623,7 @@ extension EditorHostTests {
         // MARK: Handoff block
 
         do {
-            let steps = LifecyclePolicy.nextSteps(kind: .feature, status: "ready", actor: .ai, evidence: .none)
+            let steps = LifecyclePolicy.nextSteps(.init(kind: .feature, status: "ready", actor: .ai, evidence: .none))
             let block = IssueLifecycleContext.handoffBlock(kind: .feature, issue: "export-pdf", status: "ready", nextSteps: steps)
             let count = lineCount(block)
             check("the handoff block is 6 to 10 lines", count >= 6 && count <= 10)
@@ -640,7 +640,7 @@ extension EditorHostTests {
             check("it lists the next steps without the start condition", has(block, "Next steps open to you from ready: implementing; implemented (needs delivery evidence); archived."))
             check("it leaves out the specification stages", !has(block, "exploring"))
 
-            let bugSteps = LifecyclePolicy.nextSteps(kind: .bug, status: "open", actor: .ai, evidence: .none)
+            let bugSteps = LifecyclePolicy.nextSteps(.init(kind: .bug, status: "open", actor: .ai, evidence: .none))
             let bug = IssueLifecycleContext.handoffBlock(kind: .bug, issue: "BUG-012", status: " Open ", nextSteps: bugSteps)
             check("a bug names its own tool and status", has(bug, "bug BUG-012 (status: open)") && has(bug, "markview_set_bug_status") && !has(bug, "(markview_set_status)"))
             check("a bug lists fixing, fixed and closed", has(bug, "fixing; fixed (needs delivery evidence); closed (needs duplicate_of or the validity finding)"))

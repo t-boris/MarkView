@@ -113,67 +113,96 @@ actor RemoteWorkspace {
 
     private func perform(_ name: String, _ args: RemoteJSON) async throws -> RemoteJSON {
         guard !closed else { throw RemoteFailure.disconnected }
-        if RemoteWorkspaceTools.browserNames.contains(name) {
-            guard let browserCall else { throw RemoteFailure.invalid("This remote session has no connected browser window. Reconnect from MarkView.") }
-            return await browserCall(name, args)
-        }
+        if RemoteWorkspaceTools.browserNames.contains(name) { return try await browse(name, args) }
         switch name {
-        case "workspace_info":
-            return .textResult(String(data: try JSONEncoder().encode(describe()), encoding: .utf8)!)
-        case "list_directory":
-            let url = try resolve(args["path"].string ?? ".")
-            let entries = try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isDirectoryKey])
-                .sorted { $0.lastPathComponent < $1.lastPathComponent }
-            return .textResult(entries.prefix(5000).map {
-                $0.lastPathComponent + (((try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true) ? "/" : "")
-            }.joined(separator: "\n"))
-        case "read_file":
-            let url = try resolve(args.requiredString("path", limit: 8192))
-            let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-            guard size <= 2 * 1024 * 1024 else { throw RemoteFailure.invalid("File exceeds 2 MB. Use exec_command to read a selected portion.") }
-            let data = try Data(contentsOf: url)
-            let mime: String? = ["png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif", "webp": "image/webp"][url.pathExtension.lowercased()]
-            if let mime {
-                return .object(["content": .array([.object(["type": .string("image"), "data": .string(data.base64EncodedString()), "mimeType": .string(mime)])])])
-            }
-            guard let text = String(data: data, encoding: .utf8) else { throw RemoteFailure.invalid("This file is not UTF-8 text or a supported image.") }
-            let lines = text.components(separatedBy: "\n")
-            let offset = max(0, args["offset"].integer ?? 0)
-            let limit = min(10000, max(1, args["limit"].integer ?? 2000))
-            return .textResult(lines.dropFirst(offset).prefix(limit).enumerated().map { "\($0.offset + offset + 1):\($0.element)" }.joined(separator: "\n"))
-        case "write_file":
-            let url = try resolve(args.requiredString("path", limit: 8192))
-            let content = try args.requiredString("content", limit: 2 * 1024 * 1024)
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try AtomicFile.write(Data(content.utf8), to: url)
-            return .textResult("Wrote \(url.path).")
-        case "edit_file":
-            let url = try resolve(args.requiredString("path", limit: 8192))
-            let old = try args.requiredString("old_text"), new = try args.requiredString("new_text")
-            guard !old.isEmpty else { throw RemoteFailure.invalid("old_text must not be empty.") }
-            let data = try Data(contentsOf: url)
-            guard data.count <= 2 * 1024 * 1024, let text = String(data: data, encoding: .utf8) else { throw RemoteFailure.invalid("File is too large or is not UTF-8.") }
-            let parts = text.components(separatedBy: old)
-            guard parts.count > 1 else { throw RemoteFailure.invalid("old_text does not match the current file. Read it again.") }
-            guard args["replace_all"].bool == true || parts.count == 2 else { throw RemoteFailure.invalid("old_text has several matches. Include more context or set replace_all.") }
-            try AtomicFile.write(Data(parts.joined(separator: new).utf8), to: url)
-            return .textResult("Updated \(url.path).")
-        case "exec_command":
-            guard commands.count < 64 else { throw RemoteFailure.invalid("Too many command sessions. Finish an existing command first.") }
-            let cwd = try resolve(args["workdir"].string ?? ".")
-            let command = try RemoteCommand(command: args.requiredString("cmd"), directory: cwd)
-            let id = UUID().uuidString
-            commands[id] = command
-            return await poll(command, id: id, wait: args["yield_time_ms"].integer ?? 1000)
-        case "write_stdin":
-            let id = try args.requiredString("session_id", limit: 128)
-            guard let command = commands[id] else { throw RemoteFailure.invalid("This command session no longer exists.") }
-            if args["terminate"].bool == true { command.stop() }
-            else if let chars = args["chars"].string { try command.write(chars) }
-            if args["close_stdin"].bool == true { command.closeInput() }
-            return await poll(command, id: id, wait: args["yield_time_ms"].integer ?? 1000)
+        case "exec_command": return try await execCommand(args)
+        case "write_stdin": return try await writeStdin(args)
+        default: return try performFileTool(name, args)
+        }
+    }
+
+    private func browse(_ name: String, _ args: RemoteJSON) async throws -> RemoteJSON {
+        guard let browserCall else { throw RemoteFailure.invalid("This remote session has no connected browser window. Reconnect from MarkView.") }
+        return await browserCall(name, args)
+    }
+
+    private func performFileTool(_ name: String, _ args: RemoteJSON) throws -> RemoteJSON {
+        switch name {
+        case "workspace_info": return try workspaceInfo()
+        case "list_directory": return try listDirectory(args)
+        case "read_file": return try readFile(args)
+        case "write_file": return try writeFile(args)
+        case "edit_file": return try editFile(args)
         default: throw RemoteFailure.invalid("Unknown workspace tool: \(name).")
         }
+    }
+
+    private func workspaceInfo() throws -> RemoteJSON {
+        return .textResult(String(decoding: try JSONEncoder().encode(describe()), as: UTF8.self))
+    }
+
+    private func listDirectory(_ args: RemoteJSON) throws -> RemoteJSON {
+        let url = try resolve(args["path"].string ?? ".")
+        let entries = try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isDirectoryKey])
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        return .textResult(entries.prefix(5000).map {
+            $0.lastPathComponent + (((try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true) ? "/" : "")
+        }.joined(separator: "\n"))
+    }
+
+    private func readFile(_ args: RemoteJSON) throws -> RemoteJSON {
+        let url = try resolve(args.requiredString("path", limit: 8192))
+        let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        guard size <= 2 * 1024 * 1024 else { throw RemoteFailure.invalid("File exceeds 2 MB. Use exec_command to read a selected portion.") }
+        let data = try Data(contentsOf: url)
+        let mime: String? = ["png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif", "webp": "image/webp"][url.pathExtension.lowercased()]
+        if let mime {
+            return .object(["content": .array([.object(["type": .string("image"), "data": .string(data.base64EncodedString()), "mimeType": .string(mime)])])])
+        }
+        guard let text = String(data: data, encoding: .utf8) else { throw RemoteFailure.invalid("This file is not UTF-8 text or a supported image.") }
+        let lines = text.components(separatedBy: "\n")
+        let offset = max(0, args["offset"].integer ?? 0)
+        let limit = min(10000, max(1, args["limit"].integer ?? 2000))
+        return .textResult(lines.dropFirst(offset).prefix(limit).enumerated().map { "\($0.offset + offset + 1):\($0.element)" }.joined(separator: "\n"))
+    }
+
+    private func writeFile(_ args: RemoteJSON) throws -> RemoteJSON {
+        let url = try resolve(args.requiredString("path", limit: 8192))
+        let content = try args.requiredString("content", limit: 2 * 1024 * 1024)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try AtomicFile.write(Data(content.utf8), to: url)
+        return .textResult("Wrote \(url.path).")
+    }
+
+    private func editFile(_ args: RemoteJSON) throws -> RemoteJSON {
+        let url = try resolve(args.requiredString("path", limit: 8192))
+        let old = try args.requiredString("old_text"), new = try args.requiredString("new_text")
+        guard !old.isEmpty else { throw RemoteFailure.invalid("old_text must not be empty.") }
+        let data = try Data(contentsOf: url)
+        guard data.count <= 2 * 1024 * 1024, let text = String(data: data, encoding: .utf8) else { throw RemoteFailure.invalid("File is too large or is not UTF-8.") }
+        let parts = text.components(separatedBy: old)
+        guard parts.count > 1 else { throw RemoteFailure.invalid("old_text does not match the current file. Read it again.") }
+        guard args["replace_all"].bool == true || parts.count == 2 else { throw RemoteFailure.invalid("old_text has several matches. Include more context or set replace_all.") }
+        try AtomicFile.write(Data(parts.joined(separator: new).utf8), to: url)
+        return .textResult("Updated \(url.path).")
+    }
+
+    private func execCommand(_ args: RemoteJSON) async throws -> RemoteJSON {
+        guard commands.count < 64 else { throw RemoteFailure.invalid("Too many command sessions. Finish an existing command first.") }
+        let cwd = try resolve(args["workdir"].string ?? ".")
+        let command = try RemoteCommand(command: args.requiredString("cmd"), directory: cwd)
+        let id = UUID().uuidString
+        commands[id] = command
+        return await poll(command, id: id, wait: args["yield_time_ms"].integer ?? 1000)
+    }
+
+    private func writeStdin(_ args: RemoteJSON) async throws -> RemoteJSON {
+        let id = try args.requiredString("session_id", limit: 128)
+        guard let command = commands[id] else { throw RemoteFailure.invalid("This command session no longer exists.") }
+        if args["terminate"].bool == true { command.stop() }
+        else if let chars = args["chars"].string { try command.write(chars) }
+        if args["close_stdin"].bool == true { command.closeInput() }
+        return await poll(command, id: id, wait: args["yield_time_ms"].integer ?? 1000)
     }
 
     private func poll(_ command: RemoteCommand, id: String, wait: Int) async -> RemoteJSON {

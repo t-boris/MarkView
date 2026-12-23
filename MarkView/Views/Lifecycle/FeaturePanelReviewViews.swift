@@ -259,11 +259,12 @@ struct BeforeBuildSection: View {
                                 Text("• \(item.1)").uiFont(size: 10).foregroundColor(palette.text).fixedSize(horizontal: false, vertical: true)
                                 Spacer()
                                 SmallButton(title: "Ask") {
-                                    store.create(.question, in: feature.slug, title: "Is it true that: \(item.1)",
-                                                 fields: [("q_type", .string("clarification")), ("blocking", .list([])),
-                                                          ("sources", .list([.string(item.0)]))],
-                                                 body: "## Question\n\nConfirm or correct the assumption from \(item.0):\n\n> \(item.1)\n",
-                                                 provenance: "Derived from \(item.0)")
+                                    store.create(.question, in: feature.slug, FeatureObjectDraft(
+                                        title: "Is it true that: \(item.1)",
+                                        fields: [("q_type", .string("clarification")), ("blocking", .list([])),
+                                                 ("sources", .list([.string(item.0)]))],
+                                        body: "## Question\n\nConfirm or correct the assumption from \(item.0):\n\n> \(item.1)\n",
+                                        provenance: "Derived from \(item.0)"))
                                 }
                             }
                         }

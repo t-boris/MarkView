@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(MarkViewCore)
+import MarkViewCore
+#endif
 
 /// One entry of UI Studio's log (REQ-011): something the session did or saw. Its text is redacted before the entry exists.
 struct StudioLogEntry: Identifiable, Equatable, Sendable {
@@ -195,14 +198,22 @@ final class StudioLogFile: @unchecked Sendable {
         size > 0 && size + adding > limit
     }
 
+    /// Moves the full file over the previous one. When that fails, the line still goes into the current file.
+    private func rotate() {
+        let fm = FileManager.default
+        do {
+            if fm.fileExists(atPath: rotatedURL.path) { try fm.removeItem(at: rotatedURL) }
+            try fm.moveItem(at: url, to: rotatedURL)
+        } catch {
+            AppLog.workspace.error("UI Studio's log could not be rotated: \(error.localizedDescription)")
+        }
+    }
+
     func append(_ line: String) {
         let data = Data(line.utf8)
         let fm = FileManager.default
         let current = size ?? ((try? fm.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue ?? 0)
-        if Self.shouldRotate(size: current, adding: data.count, limit: limit) {
-            try? fm.removeItem(at: rotatedURL)
-            try? fm.moveItem(at: url, to: rotatedURL)
-        }
+        if Self.shouldRotate(size: current, adding: data.count, limit: limit) { rotate() }
         size = nil
         if !fm.fileExists(atPath: url.path) {
             StudioStore.prepareLocalFolder(root)

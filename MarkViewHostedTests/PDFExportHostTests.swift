@@ -548,8 +548,8 @@ extension PDFExportHostTests {
         let passages = BookPDFTransform.prepare(html).chunks.count
         XCTAssertGreaterThan(passages, 3, "the chapter is more passages than run at once")
         var steps: [String] = []
-        let result = try await BookPDFAssistant.rewrite(html, language: "German", reduction: 0, project: nil,
-                                                        slots: SideBySide.Slots(limit: CLICompletion.sideBySide)) { message, _ in steps.append(message) }
+        let result = try await BookPDFAssistant.rewrite(html, to: .init(language: "German", reduction: 0),
+                                                        session: .init(project: nil, slots: SideBySide.Slots(limit: CLICompletion.sideBySide))) { message, _ in steps.append(message) }
         XCTAssertEqual(result, texts.map { "<p>\($0.uppercased())</p>" }.joined(), "every passage comes back translated, in its place")
         XCTAssertEqual(gauge.calls, passages, "one call per passage")
         XCTAssertGreaterThan(gauge.peak, 1, "the passages are with the assistant at the same time")
@@ -581,8 +581,8 @@ extension PDFExportHostTests {
         let before = try await renderer.prosePassages(chapter.id)
         XCTAssertEqual(before.count, paragraphs.count, "each paragraph is a passage")
         var steps: [String] = []
-        try await BookPDFAssistant.rewriteChapter(renderer: renderer, id: chapter.id, html: html, language: "document", reduction: 50,
-                                                  project: nil, slots: SideBySide.Slots(limit: CLICompletion.sideBySide)) { message, _ in
+        try await BookPDFAssistant.rewriteChapter((id: chapter.id, text: html), renderer: renderer, to: .init(language: "document", reduction: 50),
+                                                  session: .init(project: nil, slots: SideBySide.Slots(limit: CLICompletion.sideBySide))) { message, _ in
             steps.append(message)
         }
         let after = try await renderer.prosePassages(chapter.id)

@@ -66,7 +66,8 @@ do {
     check(PrototypePrompts.isModal(modal) && !PrototypePrompts.isModal(widget) && !PrototypePrompts.isModal(host), "a modal is told by its route")
 
     func prompt(_ s: PrototypeAI.PlannedScreen, hosted: [PrototypeAI.PlannedScreen] = [], mode: PrototypeFiles.Mode = .code) -> String {
-        PrototypePrompts.screenPrompt(plan: "{}", screen: s, foundation: [], failure: nil, mode: mode, originalStyles: ["a.css"], hosted: hosted)
+        PrototypePrompts.screenPrompt(plan: "{}", screen: s, foundation: [], failure: nil,
+                                      options: .init(mode: mode, originalStyles: ["a.css"], hosted: hosted))
     }
     let widgetPrompt = prompt(widget)
     for phrase in ["a widget rendered inside another screen", "`App.renderScreen('order-list')` in the host's panel", "register it with `embedded: true`",
@@ -784,7 +785,8 @@ do {
     check(!PrototypePrompts.foundationPrompt(plan: "{}", failure: nil, mode: .requirements, originalStyles: ["a.css"]).contains("already copied"),
           "requirements mode never does")
     let widget = PrototypeAI.PlannedScreen(id: "w", name: "W", route: "/widgets/w", purpose: "", evidence: ["src/w.tsx"], components: [], embedded: true)
-    let screenPrompt = PrototypePrompts.screenPrompt(plan: "{}", screen: widget, foundation: [], failure: nil, mode: .code, originalStyles: ["a.css"])
+    let screenPrompt = PrototypePrompts.screenPrompt(plan: "{}", screen: widget, foundation: [], failure: nil,
+                                                     options: .init(mode: .code, originalStyles: ["a.css"]))
     check(screenPrompt.contains("already copied into the prototype unchanged") && screenPrompt.contains("- src/w.tsx"), "the code screen prompt carries the note and the evidence")
     let system = PrototypePrompts.codePlanSystem(language: "")
     for phrase in ["`styles`", "`themes`", "`defaultTheme`", "at most 40", "`embedded` true", "`hosts` lists", "Never merge several widgets or modals into one entry",

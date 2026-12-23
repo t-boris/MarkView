@@ -201,12 +201,14 @@ final class NewProjectFlow: ObservableObject {
         draft.lastError = nil
         settings.set(parentFolder.path, for: Setting.newProjectParentFolder)
         let readme = ProjectFoundation.readme(
-            title: feature.title, idea: goal,
-            problem: ProjectFoundation.section("Problem", of: feature.overviewBody),
-            scope: ProjectFoundation.section("Scope", of: feature.overviewBody),
-            specificationPath: FeatureStore.folderName + "/" + slug,
-            requirements: feature.activeRequirements.map { (id: $0.id, title: $0.title) },
-            openQuestions: feature.list(.question).filter { $0.status == "open" }.map { (id: $0.id, title: $0.title) })
+            ProjectFoundation.Brief(
+                title: feature.title, idea: goal,
+                problem: ProjectFoundation.section("Problem", of: feature.overviewBody),
+                scope: ProjectFoundation.section("Scope", of: feature.overviewBody)),
+            specification: ProjectFoundation.Specification(
+                path: FeatureStore.folderName + "/" + slug,
+                requirements: feature.activeRequirements.map { (id: $0.id, title: $0.title) },
+                openQuestions: feature.list(.question).filter { $0.status == "open" }.map { (id: $0.id, title: $0.title) }))
         let drafts = drafts
         do {
             let url = try await ProjectBootstrap.run(&draft, specification: feature.folder, slug: slug, readme: readme) { saved in

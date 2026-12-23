@@ -12,7 +12,7 @@ case "${1:-}" in
     MarkView/Models/Remote/RemoteWorkspace.swift \
     MarkView/Models/Remote/RemoteCommand.swift \
     \
-    MarkView/Models/AgentTools/BrowserAgentTools.swift \
+    MarkView/Models/AgentTools/BrowserAgentTools.swift MarkView/Models/AgentTools/BrowserAgentTools+Client.swift \
     MarkView/Models/Remote/RemoteWorkspaceTools.swift \
     MarkView/Models/Remote/RemoteToolBridge.swift \
     MarkView/Models/Remote/RemoteProviderConfiguration.swift MarkView/Models/AI/Providers/*.swift \

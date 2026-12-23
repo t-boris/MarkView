@@ -73,30 +73,38 @@ final class ArchiveModel: ObservableObject {
     private func rebuild() {
         guard phase == .loaded else { return }
         let query = filter.trimmingCharacters(in: .whitespaces)
-        if !query.isEmpty {
-            rows = entries.filter { !$0.isDirectory && $0.path.localizedCaseInsensitiveContains(query) }.prefix(2000).map {
-                Row(id: $0.path, entry: $0, depth: 0, title: $0.path, isDirectory: false, expanded: false)
-            }
-            return
+        rows = query.isEmpty ? treeRows() : searchRows(query)
+    }
+
+    private func searchRows(_ query: String) -> [Row] {
+        entries.filter { !$0.isDirectory && $0.path.localizedCaseInsensitiveContains(query) }.prefix(2000).map {
+            Row(id: $0.path, entry: $0, depth: 0, title: $0.path, isDirectory: false, expanded: false)
         }
-        // Directories, listed or implied, and files, in path order with folders before files at each level.
-        var folders: [String: ArchiveEntry] = [:]
+    }
+
+    /// The entries of each folder, keyed by the folder's path ("" for the top). Directories are listed or implied.
+    private func entriesByFolder() -> [String: [ArchiveEntry]] {
+        var folders = Set<String>()
         var children: [String: [ArchiveEntry]] = [:]
         for entry in entries {
             let parts = entry.path.split(separator: "/").map(String.init)
             for depth in 1..<max(parts.count, 1) {
                 let folder = parts[..<depth].joined(separator: "/")
-                if folders[folder] == nil {
-                    folders[folder] = ArchiveEntry(path: folder, isDirectory: true, isSymlink: false, size: 0, modified: "")
-                    children[parent(of: folder), default: []].append(folders[folder]!)
+                if folders.insert(folder).inserted {
+                    let implied = ArchiveEntry(path: folder, isDirectory: true, isSymlink: false, size: 0, modified: "")
+                    children[parent(of: folder), default: []].append(implied)
                 }
             }
-            if entry.isDirectory {
-                if folders[entry.path] == nil { folders[entry.path] = entry; children[parent(of: entry.path), default: []].append(entry) }
-            } else {
+            if !entry.isDirectory || folders.insert(entry.path).inserted {
                 children[parent(of: entry.path), default: []].append(entry)
             }
         }
+        return children
+    }
+
+    /// The open part of the tree, in path order with folders before files at each level.
+    private func treeRows() -> [Row] {
+        let children = entriesByFolder()
         var out: [Row] = []
         func walk(_ folder: String, depth: Int) {
             let list = (children[folder] ?? []).sorted {
@@ -109,7 +117,7 @@ final class ArchiveModel: ObservableObject {
             }
         }
         walk("", depth: 0)
-        rows = out
+        return out
     }
 
     private func parent(of path: String) -> String {

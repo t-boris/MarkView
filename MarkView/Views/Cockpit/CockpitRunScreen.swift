@@ -241,9 +241,11 @@ struct CockpitRunScreen: View {
     private func cockpit(_ run: CockpitRun, now: Date) -> some View {
         let phase = phase(run)
         let cuts = (isLive ? execution?.liveCuts : nil) ?? run.switches ?? CockpitLiveSwitches()
-        let readings = CockpitReadings(run: run, live: activeNow, now: now, usedSeconds: isLive ? execution?.usedSeconds : nil,
-                                       usedFixCycles: isLive ? execution?.usedFixCycles : nil, cuts: cuts, activity: isLive ? execution?.lastSignal : nil,
-                                       stepActivity: isLive ? execution?.stepActivity ?? [:] : [:])
+        let ahead = CockpitReadings.LiveValues(usedSeconds: isLive ? execution?.usedSeconds : nil,
+                                               usedFixCycles: isLive ? execution?.usedFixCycles : nil, cuts: cuts,
+                                               activity: isLive ? execution?.lastSignal : nil,
+                                               stepActivity: isLive ? execution?.stepActivity ?? [:] : [:])
+        let readings = CockpitReadings(run: run, live: activeNow, now: now, ahead: ahead)
         let notes = isLive ? (execution?.liveNotes ?? run.notes ?? []) : (run.notes ?? [])
         let signal = isLive ? (execution?.lastSignal ?? run.lastSignal) : run.lastSignal
         return VStack(alignment: .leading, spacing: 12) {

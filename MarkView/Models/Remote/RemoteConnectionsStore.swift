@@ -17,6 +17,15 @@ struct SavedRemoteConnection: Codable, Identifiable {
     var revoking = false
 }
 
+/// What the person entered to connect to a home Mac.
+struct RemoteConnectionRequest {
+    var name: String
+    var code: String
+    var provider: CLITool
+    var model: String?
+    var resume: Bool
+}
+
 @MainActor
 final class RemoteConnectionsStore: ObservableObject {
     static let shared = RemoteConnectionsStore()
@@ -44,19 +53,23 @@ final class RemoteConnectionsStore: ObservableObject {
          relaySettings: RemoteRelaySettings? = nil) {
         self.keychain = keychain
         self.relaySettings = relaySettings
-        loading = Task { [weak self] in
-            guard let self else { return }
-            do {
-                let value = try await keychain.read(account: account)
-                if !value.isEmpty { entries = try JSONDecoder().decode([SavedRemoteConnection].self, from: Data(value.utf8)) }
-                isLoading = false
-                for entry in entries {
-                    if entry.revoking { scheduleRevocation(entry) }
-                    else if entry.role == .home { startHost(entry) }
-                    else { update(entry.id, .offline, "Open the saved project to reconnect.") }
-                }
-            } catch { isLoading = false; storageError = error.localizedDescription }
-        }
+        loading = Task { [weak self] in await self?.load(from: keychain) }
+    }
+
+    private func load(from keychain: RemoteRelayKeychain) async {
+        do {
+            let value = try await keychain.read(account: account)
+            if !value.isEmpty { entries = try JSONDecoder().decode([SavedRemoteConnection].self, from: Data(value.utf8)) }
+            isLoading = false
+            for entry in entries { restore(entry) }
+        } catch { isLoading = false; storageError = error.localizedDescription }
+    }
+
+    /// Brings a saved connection back after launch.
+    private func restore(_ entry: SavedRemoteConnection) {
+        if entry.revoking { scheduleRevocation(entry) }
+        else if entry.role == .home { startHost(entry) }
+        else { update(entry.id, .offline, "Open the saved project to reconnect.") }
     }
 
     func ready() async { await loading?.value }
@@ -67,7 +80,7 @@ final class RemoteConnectionsStore: ObservableObject {
     }
 
     private func persist() async throws {
-        let value = String(data: try JSONEncoder().encode(entries), encoding: .utf8)!
+        let value = String(decoding: try JSONEncoder().encode(entries), as: UTF8.self)
         let previous = saving, keychain = keychain, account = account
         let task = Task { await previous?.value; try await keychain.save(value, account: account) }
         // Order snapshots even when a second connection is added while Keychain is busy.
@@ -76,32 +89,40 @@ final class RemoteConnectionsStore: ObservableObject {
         catch { storageError = error.localizedDescription; throw error }
     }
 
-    func allow(name: String, relay: String) async throws {
+    /// Waits for the saved connections; a change on top of an unreadable store is refused.
+    private func requireStorage() async throws {
         await ready()
-        guard storageError == nil else { throw RemoteFailure.invalid(storageError!) }
+        if let storageError { throw RemoteFailure.invalid(storageError) }
+    }
+
+    func allow(name: String, relay: String) async throws {
+        try await requireStorage()
         guard let url = URL(string: relay.trimmingCharacters(in: .whitespacesAndNewlines)) else { throw RemoteFailure.invalid("Enter an HTTPS relay URL.") }
         let invitation = try RemoteInvitation(relay: url, persistent: true)
         let entry = SavedRemoteConnection(name: label(name, fallback: "Work Mac"), code: try invitation.code, role: .home)
-        entries.append(entry)
-        do { try await persist() } catch { entries.removeAll { $0.id == entry.id }; throw error }
+        try await add(entry)
         startHost(entry)
     }
 
-    func connect(name: String, code: String, provider: CLITool, model: String?, resume: Bool,
-                 host: any RemoteAssistantHost) async throws {
-        await ready()
-        guard storageError == nil else { throw RemoteFailure.invalid(storageError!) }
-        let invitation = try RemoteInvitation(code: code)
+    func connect(_ request: RemoteConnectionRequest, host: any RemoteAssistantHost) async throws {
+        try await requireStorage()
+        let invitation = try RemoteInvitation(code: request.code)
         guard invitation.isPersistent else { throw RemoteFailure.invalid("Create a saved connection code with the updated MarkView on the home Mac first.") }
         guard let root = host.root else { throw RemoteFailure.invalid("Open a project folder first.") }
         guard !entries.contains(where: { (try? RemoteInvitation(code: $0.code).room) == invitation.room }) else {
             throw RemoteFailure.invalid("This connection is already saved. Use its existing row, or create another connection on the home Mac.")
         }
-        let entry = SavedRemoteConnection(name: label(name, fallback: "Home Mac"), code: try invitation.code, role: .work,
-                                          rootPath: canonical(root.path), provider: provider.rawValue, model: model, resume: resume)
+        let entry = SavedRemoteConnection(name: label(request.name, fallback: "Home Mac"), code: try invitation.code, role: .work,
+                                          rootPath: canonical(root.path), provider: request.provider.rawValue,
+                                          model: request.model, resume: request.resume)
+        try await add(entry)
+        try await open(entry, host: host)
+    }
+
+    /// Saves a new connection; it is dropped again when the Keychain refuses it.
+    private func add(_ entry: SavedRemoteConnection) async throws {
         entries.append(entry)
         do { try await persist() } catch { entries.removeAll { $0.id == entry.id }; throw error }
-        try await open(entry, host: host)
     }
 
     // MARK: Requests of the connections window
@@ -121,11 +142,8 @@ final class RemoteConnectionsStore: ObservableObject {
     }
 
     /// Connect to a home Mac with its code (see `connect`).
-    func startConnect(name: String, code: String, provider: CLITool, model: String?, resume: Bool, host: any RemoteAssistantHost,
-                      finished: @escaping (Error?) -> Void) {
-        request("connect", finished: finished) {
-            try await $0.connect(name: name, code: code, provider: provider, model: model, resume: resume, host: host)
-        }
+    func startConnect(_ connection: RemoteConnectionRequest, host: any RemoteAssistantHost, finished: @escaping (Error?) -> Void) {
+        request("connect", finished: finished) { try await $0.connect(connection, host: host) }
     }
 
     /// Reconnect a saved connection (see `reconnect`).
@@ -199,22 +217,28 @@ final class RemoteConnectionsStore: ObservableObject {
     private func scheduleRevocation(_ entry: SavedRemoteConnection) {
         guard revocations[entry.id] == nil else { return }
         update(entry.id, .revoking, "Revoking access…")
-        revocations[entry.id] = Task { [weak self] in
-            guard let self else { return }
-            while !Task.isCancelled {
-                do {
-                    let invitation = try RemoteInvitation(code: entry.code)
-                    let channel = RemoteChannel(invitation: invitation, role: entry.role)
-                    do { try await channel.revokeAccess() } catch { await channel.close(); throw error }
-                    entries.removeAll { $0.id == entry.id }; states[entry.id] = nil
-                    try await persist(); revocations[entry.id] = nil
-                    return
-                } catch {
-                    update(entry.id, .revoking, "Waiting for relay to confirm access is revoked. " + error.localizedDescription)
-                    try? await Task.sleep(nanoseconds: 5_000_000_000)
-                }
+        revocations[entry.id] = Task { [weak self] in await self?.revokeUntilConfirmed(entry) }
+    }
+
+    /// Retries until the relay confirms and the removal is saved, or the task is cancelled.
+    private func revokeUntilConfirmed(_ entry: SavedRemoteConnection) async {
+        while !Task.isCancelled {
+            do {
+                try await revoke(entry)
+                return
+            } catch {
+                update(entry.id, .revoking, "Waiting for relay to confirm access is revoked. " + error.localizedDescription)
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
             }
         }
+    }
+
+    private func revoke(_ entry: SavedRemoteConnection) async throws {
+        let invitation = try RemoteInvitation(code: entry.code)
+        let channel = RemoteChannel(invitation: invitation, role: entry.role)
+        do { try await channel.revokeAccess() } catch { await channel.close(); throw error }
+        entries.removeAll { $0.id == entry.id }; states[entry.id] = nil
+        try await persist(); revocations[entry.id] = nil
     }
 
     func connectionStopped(_ id: UUID) {

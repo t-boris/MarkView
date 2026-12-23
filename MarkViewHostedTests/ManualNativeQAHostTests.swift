@@ -342,7 +342,7 @@ func liveAttached(fixture: URL, identifier: String, singleInstance: Bool) async 
             let approved = gate.approve(acknowledgedProduction: false)
             let runSessions = QARunSessions()
             var options = QARunner.Config(); options.keepSessions = true; options.captureFrames = false; options.captureInputs = false; options.measureScreens = false
-            let runner = QARunner(scenario: scenario, plan: plan, gate: gate, factory: factory, assistant: NativeFixtureAssistant(), runID: "attach-fixture", confirm: { _ in false }, config: options, sessions: runSessions)
+            let runner = QARunner(job: QARunJob(id: "attach-fixture", scenario: scenario, plan: plan, gate: gate), services: QARunServices(factory: factory, assistant: NativeFixtureAssistant(), confirm: { _ in false }), config: options, sessions: runSessions)
             let record = await runner.run()
             if !approved || record.results.count != 2 || record.results.contains(where: { $0.verdict.outcome != .passed }) {
                 print("attached runner diagnostics: approved=\(approved), problems=\(plan.problems.map(\.message)), results=\(record.results.map { "\($0.verdict.outcome.rawValue): \($0.verdict.reason)" })")
@@ -358,7 +358,7 @@ func liveAttached(fixture: URL, identifier: String, singleInstance: Bool) async 
                 ("error", NativeFailAssistant() as QAAssistant, false)
             ] {
                 let runControl = (assistant as? NativeStopAssistant)?.control ?? QARunControl()
-                let stoppedRunner = QARunner(scenario: scenario, plan: plan, gate: gate, factory: factory, assistant: assistant, runID: "attach-\(label)", confirm: { _ in false }, config: options, control: runControl)
+                let stoppedRunner = QARunner(job: QARunJob(id: "attach-\(label)", scenario: scenario, plan: plan, gate: gate), services: QARunServices(factory: factory, assistant: assistant, confirm: { _ in false }), config: options, control: runControl)
                 let stoppedRecord = await stoppedRunner.run()
                 let expected = control ? stoppedRecord.results.contains { $0.verdict.interruption == .stoppedByUser } : stoppedRecord.results.contains { $0.verdict.outcome == .blocked }
                 let next = QANativeActor(request: request, credentials: QACredentials(username: nil, password: nil), config: .init(bringToFront: false))
@@ -368,7 +368,7 @@ func liveAttached(fixture: URL, identifier: String, singleInstance: Bool) async 
             }
             if let firstBranch = plan.branches.first, let firstNode = firstBranch.nodes.first {
                 options.startPoint = QAStartPoint(branch: firstBranch.id, node: firstNode)
-                let retry = QARunner(scenario: scenario, plan: plan, gate: gate, factory: factory, assistant: NativeFixtureAssistant(), runID: "attach-retry", confirm: { _ in false }, config: options, sessions: runSessions)
+                let retry = QARunner(job: QARunJob(id: "attach-retry", scenario: scenario, plan: plan, gate: gate), services: QARunServices(factory: factory, assistant: NativeFixtureAssistant(), confirm: { _ in false }), config: options, sessions: runSessions)
                 let retried = await retry.run()
                 check("attached runner: retry reattaches to the user's process", retried.results.contains { $0.branch == firstBranch.id && $0.nodesMet.contains(firstNode) && $0.verdict.outcome == .uncovered } && NSRunningApplication.runningApplications(withBundleIdentifier: identifier).count == 1 && !userApp.isTerminated)
             }
@@ -483,7 +483,7 @@ if let identifier = ProcessInfo.processInfo.environment["QA_NATIVE_EXISTING_RUN"
         var gate = QAGate(plan: plan)
         let approved = gate.approve(acknowledgedProduction: false)
         var options = QARunner.Config(); options.keepSessions = true; options.captureFrames = false; options.captureInputs = false; options.measureScreens = false
-        let runner = QARunner(scenario: scenario, plan: plan, gate: gate, factory: QANativeDriverFactory(), assistant: NativeReadOnlyAssistant(identifier), runID: "read-only-attach", confirm: { _ in false }, config: options)
+        let runner = QARunner(job: QARunJob(id: "read-only-attach", scenario: scenario, plan: plan, gate: gate), services: QARunServices(factory: QANativeDriverFactory(), assistant: NativeReadOnlyAssistant(identifier), confirm: { _ in false }), config: options)
         let record = await runner.run()
         let identity = record.timeline.filter { $0.text.contains("PID \(running[0].processIdentifier)") }
         check("consumer: baseline and one read-only step pass on PID \(running[0].processIdentifier)", approved && record.results.count == 1 && record.results[0].verdict.outcome == .passed && record.results[0].nodesMet.contains("observe") && identity.count == 1 && !running[0].isTerminated)
@@ -500,7 +500,7 @@ if let identifier = ProcessInfo.processInfo.environment["QA_NATIVE_EXISTING_BUND
         do {
             let reading = try await driver.read()
             print(reading.diagnostics.summary)
-            let snapshot = QANativeSnapshot.render(app: "Existing consumer", windowTitle: "Consumer", elements: reading.elements, menus: reading.menus, omitted: reading.omitted)
+            let snapshot = QANativeSnapshot.render(app: "Existing consumer", windowTitle: "Consumer", elements: reading.elements, menus: reading.menus, coverage: QANativeCoverage(omitted: reading.omitted))
             for label in ["Positions", "POSITIONS", "Visible strikes", "Working order", "Active accounts only"] {
                 print("Existing consumer contains \(label): \(snapshot.text.contains(label))")
             }
@@ -520,7 +520,7 @@ if let identifier = ProcessInfo.processInfo.environment["QA_NATIVE_EXISTING_BUND
                 await driver.publish(snapshot.refs)
                 _ = try await driver.inspect(region.key, offset: 24)
                 let scopedReading = try await driver.read()
-                let scopedSnapshot = QANativeSnapshot.render(app: "Consumer", windowTitle: "Region", elements: scopedReading.elements, menus: scopedReading.menus, omitted: scopedReading.omitted, scoped: true)
+                let scopedSnapshot = QANativeSnapshot.render(app: "Consumer", windowTitle: "Region", elements: scopedReading.elements, menus: scopedReading.menus, coverage: QANativeCoverage(omitted: scopedReading.omitted, scoped: true))
                 check("existing consumer continuation has cell pointer refs", scopedSnapshot.refs.values.contains { $0.kind == "cell" })
                 _ = try await driver.inspect("")
                 let restored = try await driver.read()

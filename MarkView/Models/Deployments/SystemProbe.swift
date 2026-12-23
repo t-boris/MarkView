@@ -143,27 +143,41 @@ enum SystemProbe {
             return "if systemctl is-active --quiet \(target) 2>/dev/null; then chk \(id) ok active; else chk \(id) fail \"$(systemctl is-active \(target) 2>&1 | head -1)\"; fi"
         case .docker:
             return "state=$(docker inspect -f '{{.State.Status}}' \(target) 2>&1 | head -1); if [ \"$state\" = running ]; then chk \(id) ok running; else chk \(id) fail \"$state\"; fi"
-        case .port:
-            let parts = check.target.split(separator: ":").map(String.init)
-            let rawHost = parts.count > 1 ? parts[0] : "localhost"
-            let rawPort = parts.last ?? ""
-            let safeHost = rawHost.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "." || $0 == "-" || $0 == "_" }) && !rawHost.isEmpty ? rawHost : "localhost"
-            let safePort = (Int(rawPort).flatMap { (1...65535).contains($0) ? String($0) : nil }) ?? "0"
-            return "if bash -c \(quoted("exec 3<>/dev/tcp/\(safeHost)/\(safePort)")) 2>/dev/null || nc -z -w 3 \(quoted(safeHost)) \(quoted(safePort)) 2>/dev/null; then chk \(id) ok listening; else chk \(id) fail closed; fi"
-        case .http:
-            let wanted = quoted(check.expect)
-            return "code=$(curl -s -o /dev/null -m 8 -w '%{http_code}' \(target) 2>/dev/null); want=\(wanted); case \"$code\" in 000|'') chk \(id) fail 'no answer';; *) if [ -z \"$want\" ]; then case \"$code\" in 2*|3*) chk \(id) ok \"$code\";; *) chk \(id) fail \"$code\";; esac; else case \"$want\" in *x) pre=${want%xx}; case \"$code\" in $pre*) chk \(id) ok \"$code\";; *) chk \(id) fail \"$code\";; esac;; *) if [ \"$code\" = \"$want\" ]; then chk \(id) ok \"$code\"; else chk \(id) fail \"$code\"; fi;; esac; fi;; esac"
+        case .port: return portSnippet(id: id, target: check.target)
+        case .http: return httpSnippet(id: id, target: target, expect: check.expect)
         case .postgres:
-            return "if out=$(pg_isready \(check.target.isEmpty ? "" : check.target.split(separator: " ").map { quoted(String($0)) }.joined(separator: " ")) 2>&1); then chk \(id) ok \"$out\"; else chk \(id) fail \"$out\"; fi"
+            return "if out=$(pg_isready \(quotedArguments(check.target)) 2>&1); then chk \(id) ok \"$out\"; else chk \(id) fail \"$out\"; fi"
         case .redis:
-            return "out=$(redis-cli \(check.target.isEmpty ? "" : check.target.split(separator: " ").map { quoted(String($0)) }.joined(separator: " ")) ping 2>&1 | head -1); if [ \"$out\" = PONG ]; then chk \(id) ok PONG; else chk \(id) fail \"$out\"; fi"
+            return "out=$(redis-cli \(quotedArguments(check.target)) ping 2>&1 | head -1); if [ \"$out\" = PONG ]; then chk \(id) ok PONG; else chk \(id) fail \"$out\"; fi"
         case .mysql:
-            return "if out=$(mysqladmin \(check.target.isEmpty ? "" : check.target.split(separator: " ").map { quoted(String($0)) }.joined(separator: " ")) ping 2>&1 | head -1); then chk \(id) ok \"$out\"; else chk \(id) fail \"$out\"; fi"
-        case .command:
-            // Only a read-only command runs by itself; the caller leaves the others out.
-            let want = quoted(check.expect)
-            return "res=$(sh -c \(target) 2>&1; printf '\\n@@RC=%s' \"$?\"); rc=${res##*@@RC=}; out=$(printf '%s' \"${res%@@RC=*}\" | head -c 400 | tr '\\n' ' '); want=\(want); if [ -n \"$want\" ]; then case \"$out\" in *\"$want\"*) chk \(id) ok \"$want\";; *) chk \(id) fail \"$out\";; esac; elif [ \"$rc\" = 0 ]; then chk \(id) ok 'exit 0'; else chk \(id) fail \"exit $rc: $out\"; fi"
+            return "if out=$(mysqladmin \(quotedArguments(check.target)) ping 2>&1 | head -1); then chk \(id) ok \"$out\"; else chk \(id) fail \"$out\"; fi"
+        case .command: return commandSnippet(id: id, target: target, expect: check.expect)
         }
+    }
+
+    /// The words of a `-h host`-style target, each quoted.
+    private static func quotedArguments(_ target: String) -> String {
+        target.split(separator: " ").map { quoted(String($0)) }.joined(separator: " ")
+    }
+
+    private static func portSnippet(id: String, target: String) -> String {
+        let parts = target.split(separator: ":").map(String.init)
+        let rawHost = parts.count > 1 ? parts[0] : "localhost"
+        let rawPort = parts.last ?? ""
+        let safeHost = rawHost.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "." || $0 == "-" || $0 == "_" }) && !rawHost.isEmpty ? rawHost : "localhost"
+        let safePort = (Int(rawPort).flatMap { (1...65535).contains($0) ? String($0) : nil }) ?? "0"
+        return "if bash -c \(quoted("exec 3<>/dev/tcp/\(safeHost)/\(safePort)")) 2>/dev/null || nc -z -w 3 \(quoted(safeHost)) \(quoted(safePort)) 2>/dev/null; then chk \(id) ok listening; else chk \(id) fail closed; fi"
+    }
+
+    private static func httpSnippet(id: String, target: String, expect: String) -> String {
+        let wanted = quoted(expect)
+        return "code=$(curl -s -o /dev/null -m 8 -w '%{http_code}' \(target) 2>/dev/null); want=\(wanted); case \"$code\" in 000|'') chk \(id) fail 'no answer';; *) if [ -z \"$want\" ]; then case \"$code\" in 2*|3*) chk \(id) ok \"$code\";; *) chk \(id) fail \"$code\";; esac; else case \"$want\" in *x) pre=${want%xx}; case \"$code\" in $pre*) chk \(id) ok \"$code\";; *) chk \(id) fail \"$code\";; esac;; *) if [ \"$code\" = \"$want\" ]; then chk \(id) ok \"$code\"; else chk \(id) fail \"$code\"; fi;; esac; fi;; esac"
+    }
+
+    private static func commandSnippet(id: String, target: String, expect: String) -> String {
+        // Only a read-only command runs by itself; the caller leaves the others out.
+        let want = quoted(expect)
+        return "res=$(sh -c \(target) 2>&1; printf '\\n@@RC=%s' \"$?\"); rc=${res##*@@RC=}; out=$(printf '%s' \"${res%@@RC=*}\" | head -c 400 | tr '\\n' ' '); want=\(want); if [ -n \"$want\" ]; then case \"$out\" in *\"$want\"*) chk \(id) ok \"$want\";; *) chk \(id) fail \"$out\";; esac; elif [ \"$rc\" = 0 ]; then chk \(id) ok 'exit 0'; else chk \(id) fail \"exit $rc: $out\"; fi"
     }
 
     /// The checks that may run unattended: everything but a command that is not read-only.
@@ -183,35 +197,77 @@ enum SystemProbe {
         for line in output.split(separator: "\n") where line.hasPrefix(marker + "|") {
             let fields = line.dropFirst(marker.count + 1).split(separator: "|", omittingEmptySubsequences: false).map(String.init)
             guard let kind = fields.first else { continue }
-            let rest = Array(fields.dropFirst())
-            func int(_ i: Int) -> Int64 { i < rest.count ? Int64(rest[i].trimmingCharacters(in: .whitespaces)) ?? 0 : 0 }
-            switch kind {
-            case "os": snapshot.os = rest.first ?? ""
-            case "host": snapshot.host = rest.first ?? ""
-            case "kernel": snapshot.kernel = rest.first ?? ""
-            case "uptime": snapshot.uptimeSeconds = int(0)
-            case "cpus": snapshot.cpus = Int(int(0))
-            case "load": snapshot.load = (rest.first ?? "").split(separator: " ").compactMap { Double($0) }
-            case "memtotal": snapshot.memTotalKB = int(0)
-            case "memavail": snapshot.memAvailableKB = int(0)
-            case "disk":
-                guard rest.count >= 4 else { continue }
-                snapshot.disks.append(.init(mount: rest[0], sizeKB: int(1), usedKB: int(2), percent: Int(int(3))))
-            case "proc":
-                guard rest.count >= 4 else { continue }
-                snapshot.processes.append(.init(pid: rest[0], cpu: Double(rest[1]) ?? 0, memory: Double(rest[2]) ?? 0, name: rest[3...].joined(separator: "|")))
-            case "container":
-                guard rest.count >= 2 else { continue }
-                snapshot.containers.append(.init(name: rest[0], status: rest[1], image: rest.count > 2 ? rest[2] : ""))
-            case "failed": if let unit = rest.first, !unit.isEmpty { snapshot.failedUnits.append(unit) }
-            case "check":
-                guard rest.count >= 2 else { continue }
-                let status = SystemSnapshot.CheckResult.Status(rawValue: rest[1]) ?? .unknown
-                snapshot.checks.append(.init(id: rest[0], status: status, detail: rest.count > 2 ? rest[2...].joined(separator: "|") : ""))
-            default: continue
-            }
+            apply(ProbeRecord(kind: kind, fields: Array(fields.dropFirst())), to: &snapshot)
         }
         return snapshot
+    }
+
+    /// One `@@MV|kind|field|…` line of the output.
+    private struct ProbeRecord {
+        let kind: String
+        let fields: [String]
+
+        var first: String { fields.first ?? "" }
+
+        func int(_ i: Int) -> Int64 { i < fields.count ? Int64(fields[i].trimmingCharacters(in: .whitespaces)) ?? 0 : 0 }
+    }
+
+    private static func apply(_ record: ProbeRecord, to snapshot: inout SystemSnapshot) {
+        switch record.kind {
+        case "os", "host", "kernel": applyIdentity(record, to: &snapshot)
+        case "uptime", "cpus", "load", "memtotal", "memavail": applyMeasure(record, to: &snapshot)
+        case "disk", "proc", "container": applyListing(record, to: &snapshot)
+        case "failed", "check": applyFinding(record, to: &snapshot)
+        default: break
+        }
+    }
+
+    private static func applyIdentity(_ record: ProbeRecord, to snapshot: inout SystemSnapshot) {
+        switch record.kind {
+        case "os": snapshot.os = record.first
+        case "host": snapshot.host = record.first
+        case "kernel": snapshot.kernel = record.first
+        default: break
+        }
+    }
+
+    private static func applyMeasure(_ record: ProbeRecord, to snapshot: inout SystemSnapshot) {
+        switch record.kind {
+        case "uptime": snapshot.uptimeSeconds = record.int(0)
+        case "cpus": snapshot.cpus = Int(record.int(0))
+        case "load": snapshot.load = record.first.split(separator: " ").compactMap { Double($0) }
+        case "memtotal": snapshot.memTotalKB = record.int(0)
+        case "memavail": snapshot.memAvailableKB = record.int(0)
+        default: break
+        }
+    }
+
+    private static func applyListing(_ record: ProbeRecord, to snapshot: inout SystemSnapshot) {
+        let rest = record.fields
+        switch record.kind {
+        case "disk":
+            guard rest.count >= 4 else { return }
+            snapshot.disks.append(.init(mount: rest[0], sizeKB: record.int(1), usedKB: record.int(2), percent: Int(record.int(3))))
+        case "proc":
+            guard rest.count >= 4 else { return }
+            snapshot.processes.append(.init(pid: rest[0], cpu: Double(rest[1]) ?? 0, memory: Double(rest[2]) ?? 0, name: rest[3...].joined(separator: "|")))
+        case "container":
+            guard rest.count >= 2 else { return }
+            snapshot.containers.append(.init(name: rest[0], status: rest[1], image: rest.count > 2 ? rest[2] : ""))
+        default: break
+        }
+    }
+
+    /// A failed unit or the answer of a check.
+    private static func applyFinding(_ record: ProbeRecord, to snapshot: inout SystemSnapshot) {
+        let rest = record.fields
+        if record.kind == "failed" {
+            if !record.first.isEmpty { snapshot.failedUnits.append(record.first) }
+            return
+        }
+        guard rest.count >= 2 else { return }
+        let status = SystemSnapshot.CheckResult.Status(rawValue: rest[1]) ?? .unknown
+        snapshot.checks.append(.init(id: rest[0], status: status, detail: rest.count > 2 ? rest[2...].joined(separator: "|") : ""))
     }
 
     /// "3 d 4 h", "5 h 12 min", "42 min".

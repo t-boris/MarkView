@@ -134,28 +134,14 @@ final class StudioPreparationQueue: ObservableObject {
             records[contract]?.requests += 1
             return await task.value
         }
-        if let record = records[contract], record.generation == generation {
-            switch record.status {
-            case .failed: return .failed(record.message)
-            case .timedOut: return .timedOut
-            case .unsupported: return .unsupported(record.message)
-            case .limit: return .limitReached
-            default: break
-            }
-        }
-        let prepared = records.values.filter { $0.generation == generation && $0.status != .cancelled && $0.status != .stale }.count
-        if prepared >= limits.maxContracts {
-            records[contract] = Record(contract: contract, generation: generation, status: .limit,
-                                       message: "The preparation budget of this session is used up (\(limits.maxContracts) contracts).")
-            records[contract]?.finished = Date()
-            report(contract)
-            return .limitReached
-        }
+        if let settled = settledOutcome(contract, generation: generation) { return settled }
+        if budgetIsUsedUp(generation: generation) { return refuseOverBudget(contract, generation: generation) }
         records[contract] = Record(contract: contract, generation: generation, status: .waiting)
         report(contract)
         let task = Task { @MainActor [weak self] () -> StudioPreparationOutcome in
             guard let self else { return .cancelled }
-            return await self.run(context, generation: generation, preparer: preparer, currentGeneration: currentGeneration, commit: commit)
+            let job = Job(preparer: preparer, generation: generation, currentGeneration: currentGeneration, commit: commit)
+            return await self.run(context, job)
         }
         running[contract] = task
         if let group = context.group { groups[contract] = [group] }
@@ -164,6 +150,30 @@ final class StudioPreparationQueue: ObservableObject {
         groups[contract] = nil
         finish(contract, generation: generation, outcome: outcome)
         return outcome
+    }
+
+    /// The answer a contract that already failed in this generation gets again, without another preparation.
+    private func settledOutcome(_ contract: String, generation: Int) -> StudioPreparationOutcome? {
+        guard let record = records[contract], record.generation == generation else { return nil }
+        switch record.status {
+        case .failed: return .failed(record.message)
+        case .timedOut: return .timedOut
+        case .unsupported: return .unsupported(record.message)
+        case .limit: return .limitReached
+        default: return nil
+        }
+    }
+
+    private func budgetIsUsedUp(generation: Int) -> Bool {
+        records.values.filter { $0.generation == generation && $0.status != .cancelled && $0.status != .stale }.count >= limits.maxContracts
+    }
+
+    private func refuseOverBudget(_ contract: String, generation: Int) -> StudioPreparationOutcome {
+        records[contract] = Record(contract: contract, generation: generation, status: .limit,
+                                   message: "The preparation budget of this session is used up (\(limits.maxContracts) contracts).")
+        records[contract]?.finished = Date()
+        report(contract)
+        return .limitReached
     }
 
     /// Prepares the requests of a page before it loads (BUG-074). One preparation per contract however many callers wait;
@@ -180,7 +190,8 @@ final class StudioPreparationQueue: ObservableObject {
         report(contract)
         let task = Task { @MainActor [weak self] () -> StudioPreparationOutcome in
             guard let self else { return .cancelled }
-            return await self.run(context, generation: generation, preparer: preparer, currentGeneration: { generation }, commit: commit)
+            let job = Job(preparer: preparer, generation: generation, currentGeneration: { generation }, commit: commit)
+            return await self.run(context, job)
         }
         ahead[contract] = task
         groups[contract] = services
@@ -227,8 +238,8 @@ final class StudioPreparationQueue: ObservableObject {
         let generation = Self.environmentGeneration
         let task = Task { @MainActor [weak self] () -> StudioPreparationOutcome in
             guard let self else { return .cancelled }
-            return await self.run(context, generation: generation, preparer: preparer, currentGeneration: { generation },
-                                  commit: commit, usesSlot: false)
+            let job = Job(preparer: preparer, generation: generation, currentGeneration: { generation }, commit: commit)
+            return await self.run(context, job, usesSlot: false)
         }
         mapTasks[contract] = task
         let outcome = await task.value
@@ -254,48 +265,76 @@ final class StudioPreparationQueue: ObservableObject {
 
     // MARK: Running
 
-    private func run(_ context: StudioPreparationContext, generation: Int, preparer: StudioRulePreparing,
-                     currentGeneration: @escaping @MainActor () -> Int,
-                     commit: @escaping @MainActor (StudioProposal) -> [String],
-                     usesSlot: Bool = true) async -> StudioPreparationOutcome {
+    /// What one preparation works with: who prepares, the generation it was asked in and where the answer is registered.
+    private struct Job {
+        let preparer: StudioRulePreparing
+        let generation: Int
+        let currentGeneration: @MainActor () -> Int
+        let commit: @MainActor (StudioProposal) -> [String]
+
+        /// The scenario was reset or changed since the preparation was asked for.
+        @MainActor var isStale: Bool { currentGeneration() != generation }
+    }
+
+    /// What one attempt came to.
+    private enum Attempt {
+        case finished(StudioPreparationOutcome)
+        /// To be tried again with `problems`; `failure` is the outcome's message when no attempt is left.
+        case rejected(problems: [String], failure: String)
+    }
+
+    private func run(_ context: StudioPreparationContext, _ job: Job, usesSlot: Bool = true) async -> StudioPreparationOutcome {
         if usesSlot, !(await acquireSlot(until: Date().addingTimeInterval(limits.queueWait))) {
             return Task.isCancelled ? .cancelled : .timedOut
         }
         defer { if usesSlot { releaseSlot() } }
         records[context.contract]?.status = .preparing
+        return await attempts(context, job)
+    }
+
+    private func attempts(_ context: StudioPreparationContext, _ job: Job) async -> StudioPreparationOutcome {
         var problems: [String] = []
         for attempt in 1...max(1, limits.maxAttempts) {
             if Task.isCancelled { return .cancelled }
-            if currentGeneration() != generation { return .stale }
+            if job.isStale { return .stale }
             records[context.contract]?.attempts = attempt
             var attemptContext = context
             attemptContext.attempt = attempt
             attemptContext.problems = problems
-            let request = attemptContext
-            modelCalls += 1
-            let answer = await Self.withDeadline(Date().addingTimeInterval(limits.deadline(for: context))) { try await preparer.prepare(request) }
-            // Every check happens here, on the main actor, right before the state could change.
-            if Task.isCancelled { return .cancelled }
-            if currentGeneration() != generation { return .stale }
-            switch answer {
-            case .timedOut: return .timedOut
-            case .cancelled: return .cancelled
-            case .failed(let message):
-                problems = [message]
-                if attempt == limits.maxAttempts { return .failed(message) }
-            case .value(let proposal):
-                // An answer that arrived is used even when the request that asked for it has given up: its rules serve
-                // the next request (BUG-074). The deadline is enforced by cancelling the agent, not by dropping answers.
-                if proposal.unsupported { return .unsupported(proposal.reason.isEmpty ? "a dependency outside the first release" : proposal.reason) }
-                let refused = commit(proposal)
-                if refused.isEmpty { return .registered(rules: proposal.rules.map(\.id)) }
-                problems = refused
-                if attempt == limits.maxAttempts {
-                    return .failed("The proposed rule was not valid: " + refused.prefix(4).joined(separator: "; "))
-                }
+            switch await ask(attemptContext, job) {
+            case .finished(let outcome): return outcome
+            case .rejected(let found, let failure):
+                problems = found
+                if attempt == limits.maxAttempts { return .failed(failure) }
             }
         }
         return .failed(problems.first ?? "No rule was prepared.")
+    }
+
+    private func ask(_ request: StudioPreparationContext, _ job: Job) async -> Attempt {
+        modelCalls += 1
+        let preparer = job.preparer
+        let answer = await Self.withDeadline(Date().addingTimeInterval(limits.deadline(for: request))) { try await preparer.prepare(request) }
+        // Every check happens here, on the main actor, right before the state could change.
+        if Task.isCancelled { return .finished(.cancelled) }
+        if job.isStale { return .finished(.stale) }
+        switch answer {
+        case .timedOut: return .finished(.timedOut)
+        case .cancelled: return .finished(.cancelled)
+        case .failed(let message): return .rejected(problems: [message], failure: message)
+        case .value(let proposal): return register(proposal, job)
+        }
+    }
+
+    /// An answer that arrived is used even when the request that asked for it has given up: its rules serve the next request
+    /// (BUG-074). The deadline is enforced by cancelling the agent, not by dropping answers.
+    private func register(_ proposal: StudioProposal, _ job: Job) -> Attempt {
+        if proposal.unsupported {
+            return .finished(.unsupported(proposal.reason.isEmpty ? "a dependency outside the first release" : proposal.reason))
+        }
+        let refused = job.commit(proposal)
+        if refused.isEmpty { return .finished(.registered(rules: proposal.rules.map(\.id))) }
+        return .rejected(problems: refused, failure: "The proposed rule was not valid: " + refused.prefix(4).joined(separator: "; "))
     }
 
     private func finish(_ contract: String, generation: Int, outcome: StudioPreparationOutcome) {

@@ -747,8 +747,8 @@ final class QAScenarioHostTests: XCTestCase {
         do {
             let request = QAGenerationRequest(goal: "g", appKind: .web, apps: [QAApp(id: "app", name: "App")], now: now)
             func run(_ assistant: FakeAssistant, attempts: Int = 3, seen: (@Sendable (Int) -> Void)? = nil) -> Result<QAGenerator.Outcome, Error> {
-                runAsync { try await QAGenerator.generate(request, maxAttempts: attempts, onAttempt: seen, prepare: { CLICompletion.Request(project: nil, prompt: $0) },
-                                                          runner: assistant.run) }
+                runAsync { try await QAGenerator.generate(request, maxAttempts: attempts, prepare: { CLICompletion.Request(project: nil, prompt: $0) },
+                                                          progress: .init(onAttempt: seen), runner: assistant.run) }
             }
 
             let good = FakeAssistant([(answer(title: "First"), 0.1)])
@@ -981,34 +981,34 @@ final class QAScenarioHostTests: XCTestCase {
             let task = QAStepTask(id: "n2", kind: .act, title: "Pay with a valid card", detail: "Use the test card", actorName: "Buyer", appName: "Shop")
             let page = QAObservation(address: "http://localhost:3000/cart", title: "Cart", snapshot: "[e1] button \"Pay\"\nTotal 12")
             let history = (1...9).map { QAHistoryItem(narration: "n", action: "click [e\($0)]", result: "ok \($0)") }
-            let text = QAStepPrompt.prompt(kind: .web, task: task, goal: "A buyer pays", history: history, observation: page)
+            let text = QAStepPrompt.prompt(kind: .web, task: task, history: history, observation: page, background: .init(goal: "A buyer pays"))
             check("step prompt: the goal, the application, the player, the step and its details", ["A buyer pays", "Shop", "Buyer", "Pay with a valid card", "Use the test card"].allSatisfy(text.contains))
             check("step prompt: the page", text.contains("http://localhost:3000/cart") && text.contains("Title: Cart") && text.contains("[e1] button \"Pay\""))
             check("step prompt: the last six actions only, with what came of them", text.contains("click [e9] → ok 9") && text.contains("click [e4] → ok 4") && !text.contains("click [e3] → ok 3"))
             let baselineHistory = [QAHistoryItem(narration: "Baseline has two events: /events/old-a and /events/old-b", action: "click [e1]", result: "ok")]
                 + (1...9).map { QAHistoryItem(narration: "Navigation \($0)", action: "click [e\($0 + 1)]", result: "ok") }
-            let remembered = QAStepPrompt.prompt(kind: .web, task: task, goal: "g", history: baselineHistory, observation: page)
+            let remembered = QAStepPrompt.prompt(kind: .web, task: task, history: baselineHistory, observation: page, background: .init(goal: "g"))
             check("step prompt: recorded baseline survives more than six navigation actions", remembered.contains("Baseline has two events: /events/old-a and /events/old-b"))
             let hugeEvidence = "initial baseline" + String(repeating: "x", count: 30000) + "latest event ID"
             let bounded = QAStepPrompt.boundedEvidence(hugeEvidence)
             check("step prompt: long evidence keeps initial and latest facts and declares omitted material", bounded.hasPrefix("initial baseline") && bounded.hasSuffix("latest event ID") && bounded.contains("evidence omitted") && bounded.count < 12100)
             check("step prompt: the assistant is not told it has a budget of actions", !text.contains("left for this step") && !QAStepPrompt.systemPrompt(.web).contains("actions left"))
-            check("step prompt: no history, no history heading", !QAStepPrompt.prompt(kind: .web, task: task, goal: "g", history: [], observation: page).contains("What you did so far"))
-            check("step prompt: a check is told to change nothing", QAStepPrompt.prompt(kind: .web, task: QAStepTask(id: "n3", kind: .verify, title: "t", detail: "", actorName: "B", appName: "S"), goal: "g", history: [], observation: page).contains("do not change anything"))
-            check("step prompt: requests are allowed only for preparation", text.contains("may not use http") && QAStepPrompt.prompt(kind: .web, task: QAStepTask(id: "s", kind: .act, title: "t", detail: "", actorName: "B", appName: "S", allowsHTTP: true), goal: "g", history: [], observation: page).contains("you may use http"))
+            check("step prompt: no history, no history heading", !QAStepPrompt.prompt(kind: .web, task: task, history: [], observation: page, background: .init(goal: "g")).contains("What you did so far"))
+            check("step prompt: a check is told to change nothing", QAStepPrompt.prompt(kind: .web, task: QAStepTask(id: "n3", kind: .verify, title: "t", detail: "", actorName: "B", appName: "S"), history: [], observation: page, background: .init(goal: "g")).contains("do not change anything"))
+            check("step prompt: requests are allowed only for preparation", text.contains("may not use http") && QAStepPrompt.prompt(kind: .web, task: QAStepTask(id: "s", kind: .act, title: "t", detail: "", actorName: "B", appName: "S", allowsHTTP: true), history: [], observation: page, background: .init(goal: "g")).contains("you may use http"))
             let long = QAObservation(address: "a", title: "t", snapshot: String(repeating: "x", count: 20_000))
-            let cut = QAStepPrompt.prompt(kind: .web, task: task, goal: "g", history: [], observation: long)
+            let cut = QAStepPrompt.prompt(kind: .web, task: task, history: [], observation: long, background: .init(goal: "g"))
             check("step prompt: a long page is cut and says so", cut.count < 9000 && cut.contains("the page continues"))
             check("step prompt: the system prompt keeps passwords away from the assistant", QAStepPrompt.systemPrompt(.web).contains("{{password}}") && QAStepPrompt.systemPrompt(.web).contains("Never type, guess or write a real password"))
 
             // A native application
             let window = QAObservation(address: "app://com.example.shop/Cart", title: "Cart", snapshot: "[e1] button \"Pay\"\nTotal 12")
-            let nativeText = QAStepPrompt.prompt(kind: .nativeMacOS, task: task, goal: "A buyer pays", history: [], observation: window)
+            let nativeText = QAStepPrompt.prompt(kind: .nativeMacOS, task: task, history: [], observation: window, background: .init(goal: "A buyer pays"))
             check("native step prompt: the window, not a page, and no address", nativeText.contains("Window now:") && nativeText.contains("Title: Cart") && !nativeText.contains("Address:") && !nativeText.contains("app://"))
             check("step prompt: no language named, no language line", !text.contains("Narration language"))
-            let named = QAStepPrompt.prompt(kind: .web, task: task, goal: "g", history: [], observation: page, language: "Russian")
+            let named = QAStepPrompt.prompt(kind: .web, task: task, history: [], observation: page, background: .init(goal: "g", language: "Russian"))
             check("step prompt: a named language is asked for outright", named.contains("Narration language: Russian, the language of this scenario. Write the narration in it, whatever language the application is in."))
-            check("native step prompt: a named language is asked for too", QAStepPrompt.prompt(kind: .nativeMacOS, task: task, goal: "g", history: [], observation: window, language: "English").contains("Narration language: English"))
+            check("native step prompt: a named language is asked for too", QAStepPrompt.prompt(kind: .nativeMacOS, task: task, history: [], observation: window, background: .init(goal: "g", language: "English")).contains("Narration language: English"))
             check("language: an English scenario is English", QALanguage.name(ofText: "Sign in to the demo app. A tester signs in to the demo application and chooses a role. Look at the sign-in window.") == "English")
             check("language: a Russian scenario is Russian", QALanguage.name(ofText: "Войти в демонстрационное приложение. Тестировщик входит в приложение и выбирает роль. Посмотреть на окно входа.") == "Russian")
             check("language: a Spanish scenario is Spanish", QALanguage.name(ofText: "Iniciar sesión en la aplicación de demostración. El probador inicia sesión y elige un rol.") == "Spanish")
@@ -1016,7 +1016,7 @@ final class QAScenarioHostTests: XCTestCase {
             var spanishIds = shop()
             spanishIds.id = "es-12"
             check("language: the scenario's own texts decide, not its id", QALanguage.name(of: spanishIds) == "English")
-            check("native step prompt: a long window is cut and says so", QAStepPrompt.prompt(kind: .nativeMacOS, task: task, goal: "g", history: [], observation: long).contains("the window continues"))
+            check("native step prompt: a long window is cut and says so", QAStepPrompt.prompt(kind: .nativeMacOS, task: task, history: [], observation: long, background: .init(goal: "g")).contains("the window continues"))
             check("native step prompt: its own system prompt names the application and the shortcuts", QAStepPrompt.systemPrompt(.nativeMacOS).contains("native macOS application") && QAStepPrompt.systemPrompt(.nativeMacOS).contains("cmd+n"))
             check("native step prompt: it offers no browser actions", !QAStepPrompt.systemPrompt(.nativeMacOS).contains("navigate") && !QAStepPrompt.systemPrompt(.nativeMacOS).contains("http"))
             check("native step prompt: named group tabs have an explicit safe inspection route", QAStepPrompt.systemPrompt(.nativeMacOS).contains("inspect that exact group") && QAStepPrompt.systemPrompt(.nativeMacOS).contains("verify the requested tab opened") && QAStepPrompt.systemPrompt(.nativeMacOS).contains("Do not click unrelated labels or order-action controls"))
@@ -1217,9 +1217,11 @@ final class QAScenarioHostTests: XCTestCase {
                 recorder.onEvent = observe
                 let confirmations = ConfirmationLog()
                 var tick = 0.0
-                let runner = QARunner(scenario: scenario, plan: plan, gate: gate, factory: factory, assistant: assistant, runID: "r1",
-                                      confirm: { confirmation in confirmations.append(confirmation.id); return confirm }, observer: recorder,
-                                      now: { tick += 1; return now.addingTimeInterval(tick) }, config: config, control: control, sessions: sessions)
+                let runner = QARunner(job: QARunJob(id: "r1", scenario: scenario, plan: plan, gate: gate),
+                                      services: QARunServices(factory: factory, assistant: assistant,
+                                                              confirm: { confirmation in confirmations.append(confirmation.id); return confirm }, observer: recorder,
+                                                              now: { tick += 1; return now.addingTimeInterval(tick) }),
+                                      config: config, control: control, sessions: sessions)
                 let result = try? runAsync { (await runner.run(), await runner.gate) }.get()
                 let record = result?.0 ?? QARunRecord(id: "lost", scenarioID: "", targetID: "", targetKind: .local, selected: [], startedAt: now)
                 return Setup(record: record, factory: factory, assistant: assistant, recorder: recorder, asked: confirmations.values, gate: result?.1 ?? gate)
@@ -1563,7 +1565,8 @@ final class QAScenarioHostTests: XCTestCase {
                 gate.approve(acknowledgedProduction: true)
                 gate.stop()
                 let factory = FakeFactory()
-                let runner = QARunner(scenario: changed(local) { $0.clearSelection(); $0.setSelected(mainLine, true) }, plan: plan, gate: gate, factory: factory, assistant: ScriptedAssistant(), runID: "r2", confirm: { _ in true })
+                let runner = QARunner(job: QARunJob(id: "r2", scenario: changed(local) { $0.clearSelection(); $0.setSelected(mainLine, true) }, plan: plan, gate: gate),
+                                      services: QARunServices(factory: factory, assistant: ScriptedAssistant(), confirm: { _ in true }))
                 let record = try? runAsync { await runner.run() }.get()
                 return record?.results.first?.verdict.blockReason == .approvalMissing && factory.drivers.isEmpty
             }())

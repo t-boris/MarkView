@@ -935,7 +935,8 @@ struct IntakeSheet: View {
         working = true
         failed = nil
         // The flow makes it in the background and, when it is made, closes the sheet and shows it; the sheet hears only that it failed.
-        flow.submitIntake(kind, from: input, attachments: attachments, linkedIssue: linkedIssue, commentOnIssue: commentOnIssue) { problem in
+        let material = IntakeMaterial(input: input, attachments: attachments, linkedIssue: linkedIssue, commentOnIssue: commentOnIssue)
+        flow.submitIntake(kind, material) { problem in
             working = false
             failed = problem
         }

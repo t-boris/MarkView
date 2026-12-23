@@ -1,0 +1,121 @@
+import Foundation
+#if canImport(MarkViewCore)
+import MarkViewCore
+#endif
+
+// MARK: - Deterministic scan
+
+extension ArchitectureStore {
+    /// Deterministic scan (no AI). Keeps AI descriptions and the Deployment view
+    /// from the previous snapshot for nodes that still exist.
+    func scan(root: URL, db: SemanticDatabase?) {
+        guard !busy else { return }
+        let token = beginRun()
+        tasks.store(Task {
+            _ = await performScan(root: root, db: db)
+            // Explicit, not deferred: the outlines below run after the flag is released.
+            endRun(token)
+            // Contents: stored outlines at once, then new or changed files.
+            if token == runToken { outlineContents(root: root) }
+        }, for: "scan")
+    }
+
+    /// The scan itself, shared by `scan` and the automatic pipeline. Returns the scanner's
+    /// result once it is committed, or nil when the run was cancelled or the store moved
+    /// to another root meanwhile (nothing is committed then).
+    func performScan(root: URL, db: SemanticDatabase?) async -> ArchitectureScanner.Result? {
+        setStatus("Scanning project…")
+        let previous = snapshot
+        let result = await runScanner(root: root)
+        // Cancelled by `reset` or moved to another workspace: commit nothing.
+        guard !Task.isCancelled, rootPath == root.standardizedFileURL.path else { return nil }
+        if progress?.steps == 1 { progress = nil }
+        var next = Self.rescanned(previous: previous, result: result)
+        next.codeCoverage = await codeCoverage(modules: result.modules, model: previous?.codeModel, skipped: result.skipped)
+        guard !Task.isCancelled, rootPath == root.standardizedFileURL.path else { return nil }
+        pendingDeploymentSignature = result.deploymentSignature
+        next = LogicalView.apply(next)
+        commit(next, db: db)
+        setStatus(nil)
+        // Local structure is available without an assistant. AI enrichment starts
+        // only from the visible Analyze action or the automatic pipeline.
+        return result
+    }
+
+    /// The scanner off the main thread, its phases shown in `progress`.
+    private func runScanner(root: URL) async -> ArchitectureScanner.Result {
+        let started = Date()
+        progress = AnalysisProgress(step: 1, steps: 1, title: "Scanning the project", scope: nil,
+                                    startedAt: started, stepStartedAt: started)
+        var configured = ArchitectureScanner(root: root)
+        configured.onProgress = { [weak self] phase, done, total in
+            Task { @MainActor in
+                guard let self, self.progress?.steps == 1 else { return }
+                self.progress?.current = phase
+                self.progress?.done = done
+                self.progress?.total = total
+                self.progress?.unit = total > 0 ? "files" : nil
+            }
+        }
+        let scanner = configured
+        return await Task.detached(priority: .userInitiated) { scanner.run() }.value
+    }
+
+    /// The previous snapshot's AI work carried onto the fresh scan.
+    private static func rescanned(previous: ArchitectureSnapshot?, result: ArchitectureScanner.Result) -> ArchitectureSnapshot {
+        let modules = carryDescriptions(from: previous?.view("modules"), into: result.modules)
+        var views = [modules]
+        if let deployment = previous?.view("deployment") { views.append(deployment) }
+        views.append(carryBookAnnotations(from: previous?.view("docs"), into: result.docs))
+        return ArchitectureSnapshot(views: views, coverage: result.coverage, metrics: result.metrics,
+                                    coverageReport: result.coverageReport,
+                                    deploymentSignature: previous?.deploymentSignature,
+                                    systemName: previous?.systemName, systemPurpose: previous?.systemPurpose,
+                                    components: previous?.components ?? [],
+                                    assignments: previous?.assignments ?? [:],
+                                    overrides: previous?.overrides ?? [:],
+                                    logicalSignature: previous?.logicalSignature,
+                                    language: previous?.language,
+                                    logicalDraft: previous?.logicalDraft ?? false,
+                                    ratings: (previous?.ratings ?? [:]).mapValues {
+                                        keepBookRatings(XRayFilterStore.keepCurrentRatings($0, modules: modules), docs: result.docs)
+                                    },
+                                    deploymentHints: result.deploymentHints, scannedAt: Date(),
+                                    enrichedAt: previous?.enrichedAt, gitHead: result.gitHead,
+                                    codeSequences: previous?.codeSequences, codeModel: previous?.codeModel,
+                                    processGraphs: previous?.processGraphs, processCatalogs: previous?.processCatalogs)
+    }
+
+    /// AI descriptions (and names of folders) of the nodes that still exist.
+    private static func carryDescriptions(from old: ArchView?, into scanned: ArchView) -> ArchView {
+        guard let old else { return scanned }
+        var modules = scanned
+        let byId = Dictionary(old.nodes.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        for i in modules.nodes.indices {
+            guard let before = byId[modules.nodes[i].id] else { continue }
+            modules.nodes[i].summary = before.summary
+            modules.nodes[i].role = before.role
+            modules.nodes[i].summarySignature = before.summarySignature
+            if before.kind != "file", before.name != modules.nodes[i].name, before.summary != nil {
+                modules.nodes[i].name = before.name
+            }
+        }
+        return modules
+    }
+
+    /// What the code model covers of the scanned sources, computed off the main thread.
+    func codeCoverage(modules: ArchView, model: CodeArchitectureModel?,
+                      skipped: [CodeCoverage.Skipped]) async -> CodeCoverage {
+        let sourceFileCount = automaticSourceFileCount(modules)
+        return await Task.detached(priority: .userInitiated) {
+            CodeArchitecture.coverage(modules: modules, model: model, skipped: skipped, capabilities: .current,
+                                      sourceFileCount: sourceFileCount)
+        }.value
+    }
+
+    /// The source file count behind the size cap of the automatic analysis (DEC-003), for
+    /// the coverage reasons; nil for a folder X-Ray, which is never analyzed automatically.
+    private func automaticSourceFileCount(_ modules: ArchView) -> Int? {
+        projectRoot == nil ? modules.nodes.filter { $0.kind == "file" && $0.language != "markdown" }.count : nil
+    }
+}

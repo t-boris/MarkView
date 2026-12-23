@@ -8,6 +8,15 @@ import MarkViewCore
 // regional visual expectation setup, non-interactive external setup, single-use per-run production
 // approval, pre-export verification on the buggy revision, and standalone Playwright bundle export.
 
+/// The finding a regression test is made from, with the run and scenario it was found in.
+struct QARegressionOrigin {
+    var finding: QAFinding
+    var run: QARunRecord
+    var scenario: QAScenario
+    /// The picture of the finding, from which a visual reference can be cut.
+    var findingFrameURL: URL?
+}
+
 @MainActor
 final class QARegressionExportModel: ObservableObject {
     enum ExpectationMode: String, CaseIterable, Identifiable, Equatable, Sendable {
@@ -54,7 +63,8 @@ final class QARegressionExportModel: ObservableObject {
     }
     @Published var productionConfirmedForPendingRun: Bool = false
     @Published private(set) var exportedSpecURL: URL?
-    @Published private(set) var exportError: String?
+    /// Also set by the expectation editing (`QARegressionExportModel+Expectation.swift`).
+    @Published var exportError: String?
     @Published private(set) var exportedBundle: QARegressionExportBundle?
 
     let findingFrameURL: URL?
@@ -64,27 +74,25 @@ final class QARegressionExportModel: ObservableObject {
     private let replayEngine: QARegressionReplayEngine
     private let onExported: ((String) -> Void)?
     private let tasks = TaskBag()
-    private var savedBehavioral = QABehavioralAssertion()
-    private var savedVisual = QAVisualExpectation()
+    /// What was entered for the expectation mode that is not selected, so switching back restores it.
+    var savedBehavioral = QABehavioralAssertion()
+    var savedVisual = QAVisualExpectation()
 
     init(
-        finding: QAFinding,
-        run: QARunRecord,
-        scenario: QAScenario,
+        origin: QARegressionOrigin,
         projectRoot: URL?,
         bugFiler: QABugFiler?,
-        findingFrameURL: URL?,
         replayEngine: QARegressionReplayEngine = QARegressionReplayEngine(),
         onExported: ((String) -> Void)? = nil
     ) {
-        self.draft = QARegressionDraft.make(finding: finding, run: run, scenario: scenario)
+        self.draft = QARegressionDraft.make(finding: origin.finding, run: origin.run, scenario: origin.scenario)
         self.projectRoot = projectRoot
         self.bugFiler = bugFiler
-        self.findingFrameURL = findingFrameURL
+        self.findingFrameURL = origin.findingFrameURL
         self.replayEngine = replayEngine
         self.onExported = onExported
         self.savedVisual.rendering = draft.rendering
-        lookupLinkedBug(runID: run.id, findingID: finding.id)
+        lookupLinkedBug(runID: origin.run.id, findingID: origin.finding.id)
     }
 
     /// Cancels any active background bug-link lookup or pre-export replay task.
@@ -105,7 +113,13 @@ final class QARegressionExportModel: ObservableObject {
     }
 
     var previewBundle: QARegressionExportBundle? {
-        try? QARegressionExporter.generate(from: draft, requireVerified: false)
+        do {
+            return try QARegressionExporter.generate(from: draft, requireVerified: false)
+        } catch {
+            // A draft that is not complete yet has no preview; the view shows what is missing from the draft itself.
+            AppLog.app.debug("QA export preview not generated: \(error.localizedDescription)")
+            return nil
+        }
     }
 
     var requiredEnvVars: [String] {
@@ -136,176 +150,6 @@ final class QARegressionExportModel: ObservableObject {
         return exportedSpecURL.path
     }
 
-    // MARK: - Step editing & ambiguity resolution
-
-    func updateStep(at index: Int, _ mutate: (inout QARecordedStep) -> Void) {
-        guard draft.steps.indices.contains(index) else { return }
-        let oldChanges = draft.canonicalProductionChanges
-        mutate(&draft.steps[index])
-        if draft.canonicalProductionChanges != oldChanges {
-            productionConfirmedForPendingRun = false
-        }
-    }
-
-    func selectCandidate(_ candidate: QALocatorCandidate, forStepAt index: Int) {
-        updateStep(at: index) { step in
-            var locator = step.locator ?? QALocatorSpec()
-            locator.select(candidate)
-            step.locator = locator
-        }
-    }
-
-    func resolveAmbiguity(forStepAt index: Int, nth: Int?) {
-        updateStep(at: index) { step in
-            guard var locator = step.locator else { return }
-            locator.nth = nth.map { max(0, $0) }
-            locator.ambiguityResolved = true
-            step.locator = locator
-        }
-    }
-
-    func addStep() {
-        let nextNumber = draft.steps.count + 1
-        let step = QARecordedStep(
-            id: "manual-\(UUID().uuidString.prefix(8))",
-            time: (draft.steps.last?.time ?? 0) + 0.1,
-            branch: draft.branchID ?? "",
-            node: nil,
-            actor: draft.steps.last?.actor,
-            app: draft.finding.app,
-            kind: .click,
-            description: "Step \(nextNumber)",
-            pageURL: draft.targetURL,
-            locator: QALocatorSpec(strategy: .role, value: "", role: "button"),
-            value: "",
-            valueKind: .plain,
-            changesData: .no,
-            source: .manual
-        )
-        draft.steps.append(step)
-    }
-
-    func removeStep(at index: Int) {
-        guard draft.steps.indices.contains(index) else { return }
-        draft.steps.remove(at: index)
-    }
-
-    func moveStep(from source: Int, to destination: Int) {
-        guard draft.steps.indices.contains(source),
-              destination >= 0, destination < draft.steps.count,
-              source != destination else { return }
-        let item = draft.steps.remove(at: source)
-        draft.steps.insert(item, at: destination)
-    }
-
-    // MARK: - Measurable expectation editing
-
-    func setExpectationMode(_ mode: ExpectationMode) {
-        guard mode != expectationMode else { return }
-        switch draft.expectation {
-        case .behavioral(let assertion):
-            savedBehavioral = assertion
-        case .visual(let visual):
-            savedVisual = visual
-        case .none:
-            break
-        }
-        switch mode {
-        case .none:
-            draft.expectation = .none
-        case .behavioral:
-            draft.expectation = .behavioral(savedBehavioral)
-        case .visual:
-            if savedVisual.referenceImagePNG == nil {
-                savedVisual.rendering = draft.rendering
-            }
-            draft.expectation = .visual(savedVisual)
-        }
-    }
-
-    func updateBehavioralAssertion(_ mutate: (inout QABehavioralAssertion) -> Void) {
-        var assertion: QABehavioralAssertion
-        if case .behavioral(let current) = draft.expectation {
-            assertion = current
-        } else {
-            assertion = savedBehavioral
-        }
-        mutate(&assertion)
-        savedBehavioral = assertion
-        draft.expectation = .behavioral(assertion)
-    }
-
-    func updateVisualExpectation(_ mutate: (inout QAVisualExpectation) -> Void) {
-        var visual: QAVisualExpectation
-        if case .visual(let current) = draft.expectation {
-            visual = current
-        } else {
-            visual = savedVisual
-        }
-        mutate(&visual)
-        savedVisual = visual
-        draft.expectation = .visual(visual)
-    }
-
-    func setVisualReferenceImage(_ data: Data, sourcePath: String) {
-        guard let normalized = QAVisualDiff.normalizePNG(data) else {
-            exportError = "The selected image could not be decoded as a valid PNG or JPEG."
-            return
-        }
-        var visual: QAVisualExpectation
-        if case .visual(let current) = draft.expectation {
-            visual = current
-        } else {
-            visual = savedVisual
-        }
-        visual.referenceImagePNG = normalized
-        visual.sourceImagePath = sourcePath
-        visual.approved = false
-        visual.approvedAt = nil
-        savedVisual = visual
-        draft.expectation = .visual(visual)
-        exportError = nil
-    }
-
-    func cropFindingFrameAsReference(x: Int, y: Int, width: Int, height: Int) {
-        guard let findingFrameURL else {
-            exportError = "No finding screenshot is available to crop."
-            return
-        }
-        guard let data = try? Data(contentsOf: findingFrameURL),
-              let cropped = QAVisualDiff.cropPNG(data, x: x, y: y, width: width, height: height) else {
-            exportError = "Could not crop the finding screenshot with region (\(x), \(y), \(width)x\(height))."
-            return
-        }
-        var visual: QAVisualExpectation
-        if case .visual(let current) = draft.expectation {
-            visual = current
-        } else {
-            visual = savedVisual
-        }
-        visual.referenceImagePNG = cropped
-        visual.sourceImagePath = findingFrameURL.path
-        visual.region = .clip(x: x, y: y, width: width, height: height)
-        visual.approved = false
-        visual.approvedAt = nil
-        savedVisual = visual
-        draft.expectation = .visual(visual)
-        exportError = nil
-    }
-
-    func setVisualReferenceApproved(_ approved: Bool) {
-        guard case .visual(var visual) = draft.expectation else { return }
-        if approved && (visual.referenceImagePNG == nil || visual.referenceImagePNG?.isEmpty == true) {
-            visual.approved = false
-            visual.approvedAt = nil
-        } else {
-            visual.approved = approved
-            visual.approvedAt = approved ? Date() : nil
-        }
-        savedVisual = visual
-        draft.expectation = .visual(visual)
-    }
-
     // MARK: - Per-run production approval & pre-export verification
 
     func resetProductionApprovalForFreshRun() {
@@ -321,30 +165,8 @@ final class QARegressionExportModel: ObservableObject {
         productionConfirmedForPendingRun = false
 
         let snapshotDraft = draft
-        let approval: QARegressionApproval?
-        if snapshotDraft.requiresProductionApproval && confirmed {
-            approval = QARegressionApproval.make(
-                mode: .local,
-                runID: runID,
-                target: snapshotDraft.targetURL,
-                intendedChanges: snapshotDraft.canonicalProductionChanges,
-                confirmed: true
-            )
-        } else {
-            approval = nil
-        }
-
-        var environment: [String: String] = [:]
-        for name in requiredEnvVars {
-            if let typed = replayEnvValues[name], !typed.isEmpty {
-                environment[name] = typed
-            } else if let inherited = ProcessInfo.processInfo.environment[name], !inherited.isEmpty {
-                environment[name] = inherited
-            }
-        }
-        for (key, value) in replayEnvValues where !value.isEmpty && environment[key] == nil {
-            environment[key] = value
-        }
+        let approval = confirmed ? Self.localApproval(for: snapshotDraft, runID: runID) : nil
+        let environment = replayEnvironment()
 
         let replayRoot = projectRoot ?? FileManager.default.temporaryDirectory
         let options = QARegressionReplayOptions(
@@ -372,6 +194,36 @@ final class QARegressionExportModel: ObservableObject {
             self.replayProgress = result.outcome.summary
             self.productionConfirmedForPendingRun = false
         }, for: "replay")
+    }
+
+    /// The person's confirmation as an approval of this one run; nil when the draft needs none.
+    private static func localApproval(for draft: QARegressionDraft, runID: String) -> QARegressionApproval? {
+        guard draft.requiresProductionApproval else { return nil }
+        return QARegressionApproval.make(
+            for: QARegressionApprovalScope(
+                mode: .local,
+                runID: runID,
+                target: draft.targetURL,
+                intendedChanges: draft.canonicalProductionChanges
+            ),
+            confirmed: true
+        )
+    }
+
+    /// The environment variables of a replay: what the person typed, else what the process inherited for a required name.
+    private func replayEnvironment() -> [String: String] {
+        var environment: [String: String] = [:]
+        for name in requiredEnvVars {
+            if let typed = replayEnvValues[name], !typed.isEmpty {
+                environment[name] = typed
+            } else if let inherited = ProcessInfo.processInfo.environment[name], !inherited.isEmpty {
+                environment[name] = inherited
+            }
+        }
+        for (key, value) in replayEnvValues where !value.isEmpty && environment[key] == nil {
+            environment[key] = value
+        }
+        return environment
     }
 
     func stopReplay() {
@@ -425,7 +277,8 @@ final class QARegressionExportModel: ObservableObject {
                 do {
                     _ = try await filer.allFiledKeys()
                 } catch {
-                    // Best-effort wait for any in-flight filing; still scan docs/bugs directly below.
+                    // The wait for a filing in progress is best effort: docs/bugs is scanned directly below.
+                    AppLog.app.debug("QA bug filing could not be awaited: \(error.localizedDescription)")
                 }
             }
             guard !Task.isCancelled else { return }

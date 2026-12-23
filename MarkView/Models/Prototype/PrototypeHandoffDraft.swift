@@ -315,6 +315,14 @@ extension PrototypeHandoff {
         let old = before.isEmpty ? [] : before.components(separatedBy: "\n"), new = after.isEmpty ? [] : after.components(separatedBy: "\n")
         let difference = new.difference(from: old)
         guard !difference.isEmpty else { return "" }
+        return renderDiff(diffRows(old: old, new: new, difference: difference), context: context, limit: limit)
+    }
+
+    /// One line of a difference: kept (" "), removed ("-") or added ("+").
+    private typealias DiffRow = (mark: Character, text: String)
+
+    /// Walks both sequences together: a line is kept, removed (old only) or added (new only).
+    private static func diffRows(old: [String], new: [String], difference: CollectionDifference<String>) -> [DiffRow] {
         var removed = Set<Int>(), inserted = Set<Int>()
         for change in difference {
             switch change {
@@ -322,14 +330,18 @@ extension PrototypeHandoff {
             case .insert(let offset, _, _): inserted.insert(offset)
             }
         }
-        // Walk both sequences together: a line is kept, removed (old only) or added (new only).
-        var rows: [(mark: Character, text: String)] = []
+        var rows: [DiffRow] = []
         var i = 0, j = 0
         while i < old.count || j < new.count {
             if i < old.count, removed.contains(i) { rows.append(("-", old[i])); i += 1 }
             else if j < new.count, inserted.contains(j) { rows.append(("+", new[j])); j += 1 }
             else { if j < new.count { rows.append((" ", new[j])) }; i += 1; j += 1 }
         }
+        return rows
+    }
+
+    /// The changed rows with `context` rows around each, "…" for what is left out, cut to `limit` characters.
+    private static func renderDiff(_ rows: [DiffRow], context: Int, limit: Int) -> String {
         var keep = [Bool](repeating: false, count: rows.count)
         for (index, row) in rows.enumerated() where row.mark != " " {
             for near in max(0, index - context)...min(rows.count - 1, index + context) { keep[near] = true }

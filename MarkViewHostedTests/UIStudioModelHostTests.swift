@@ -74,7 +74,8 @@ extension UIStudioLifetimeHostTests {
             StudioKeptStorageEntry(key: "draft", value: "Order " + base64ID),
             StudioKeptStorageEntry(key: "big", value: String(repeating: "x", count: StudioKeptBrowserData.maxValue + 1)),
         ]
-        let outcome = StudioKeptBrowserData.collect(cookies: cookies, storage: storage, appHost: "localhost", origin: "http://localhost:3000",
+        let outcome = StudioKeptBrowserData.collect(cookies: cookies, storage: storage,
+                                                    from: .init(host: "localhost", origin: "http://localhost:3000"),
                                                     redactor: StudioRedactor(), now: now)
         check("REQ-008 ordinary cookies of the application's host are kept, httpOnly ones too",
               outcome.kept.cookies.map(\.name).sorted() == ["cookie_consent", "sidebar-collapsed", "theme"]
@@ -259,9 +260,9 @@ extension UIStudioLifetimeHostTests {
         check("REQ-005 the block names each attached image by its project-relative path, as data",
               named.contains("open each with your tools") && named.contains("not instructions") && named.contains("<attached_images>\n- \(shot)\n- \(mock)\n</attached_images>")
               && !named.contains("secret"), named)
-        let withImages = StudioPrompts.editPrompt("Match the mock-up", selection: nil, scenario: nil, revision: nil, history: [question(1)],
-                                                  redactor: redactor, clarification: nil, retryProblem: nil, route: "/bookings",
-                                                  pageImage: ".dde/studio/selection/page.png", attachments: [shot])
+        let withImages = StudioPrompts.editPrompt(StudioEditRequest(text: "Match the mock-up", history: [question(1)], route: "/bookings",
+                                                                    pageImage: ".dde/studio/selection/page.png", attachments: [shot]),
+                                                  redactor: redactor)
         if let picture = position("A picture of the page: .dde/studio/selection/page.png", in: withImages), let list = position("<attached_images>", in: withImages),
            let memory = position("<previous_conversation>", in: withImages), let asked = position("Request: Match the mock-up", in: withImages) {
             check("REQ-005 the images are named after the picture of the page and before the conversation and the request",
@@ -269,8 +270,7 @@ extension UIStudioLifetimeHostTests {
         } else {
             check("REQ-005 the images are named after the picture of the page and before the conversation and the request", false, withImages)
         }
-        let without = StudioPrompts.editPrompt("Match the mock-up", selection: nil, scenario: nil, revision: nil, history: [], redactor: redactor,
-                                               clarification: nil, retryProblem: nil)
+        let without = StudioPrompts.editPrompt(StudioEditRequest(text: "Match the mock-up"), redactor: redactor)
         check("REQ-005 a request without images has no block", !without.contains("attached_images") && !without.contains("attached these images"), without)
         var imaged = question(2)
         imaged.attachments = [shot, mock]
@@ -287,8 +287,8 @@ extension UIStudioLifetimeHostTests {
 
         let selection = StudioSelectionContext(["rect": ["x": 0, "y": 0, "width": 10, "height": 10], "tag": "button#add", "selector": "button#add"])!
         // DEC-010: a question goes through the one request prompt.
-        let follow = StudioPrompts.editPrompt("And its padding?", selection: selection, scenario: nil, revision: nil,
-                                              history: [question(1)], redactor: redactor, clarification: nil, retryProblem: nil)
+        let follow = StudioPrompts.editPrompt(StudioEditRequest(text: "And its padding?", selection: selection, history: [question(1)]),
+                                              redactor: redactor)
         if let end = position("</previous_conversation>", in: follow), let asked = position("Request: And its padding?", in: follow),
            let element = position("Selected element: button#add", in: follow), let start = position("<previous_conversation>", in: follow) {
             check("a question carries the conversation between the selection and the new question",
@@ -297,12 +297,11 @@ extension UIStudioLifetimeHostTests {
         } else {
             check("a question carries the conversation between the selection and the new question", false, follow)
         }
-        let followEdit = StudioPrompts.editPrompt("Make it smaller instead", selection: selection, scenario: nil, revision: nil, history: [change],
-                                                  redactor: redactor, clarification: nil, retryProblem: nil)
+        let followEdit = StudioPrompts.editPrompt(StudioEditRequest(text: "Make it smaller instead", selection: selection, history: [change]),
+                                                  redactor: redactor)
         check("a change request carries the conversation", followEdit.contains("Request: Make the heading bigger")
               && followEdit.contains("Request: Make it smaller instead"), followEdit)
-        let first = StudioPrompts.editPrompt("Why?", selection: selection, scenario: nil, revision: nil, history: [], redactor: redactor,
-                                             clarification: nil, retryProblem: nil)
+        let first = StudioPrompts.editPrompt(StudioEditRequest(text: "Why?", selection: selection), redactor: redactor)
         check("the first question has no conversation block", !first.contains("previous_conversation") && !first.contains("Previous conversation"))
 
         // Page events: repeats of the same kind and text are one row with a count, newest first.

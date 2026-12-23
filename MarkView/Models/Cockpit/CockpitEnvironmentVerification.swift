@@ -71,54 +71,14 @@ struct CockpitEnvironmentVerificationEvidence: Codable, Equatable, Sendable {
         targetEnvironment: String?,
         deliveryRevision: String?
     ) -> CockpitEnvironmentVerificationEvidence? {
-        // 1. Target environment must be configured and enabled.
+        // The target environment is configured and enabled, the observation is of it (AC #18) and its smoke check passed
+        // (AC #17, #23).
         guard let target = targetEnvironment,
-              !CockpitStepPolicy.isDeploymentDisabled(target) else {
-            return nil
-        }
-        // 2. Observation must match the run's target environment (AC #18).
-        guard observation.matchesEnvironment(target) else {
-            return nil
-        }
-        // 3. Smoke-check result for the observation must be Pass (AC #17, #23).
-        guard observation.smokeCheckResult == .pass else {
-            return nil
-        }
-        // 4. Observed running revision must be known and non-empty.
-        guard let rawObserved = observation.observedRevision else {
-            return nil
-        }
-        let observed = DeploymentRevision.normalize(rawObserved)
-        guard !observed.isEmpty else {
-            return nil
-        }
-        // 5. Observation's own expected revision must be non-empty and match the observed revision.
-        guard let rawObsExpected = observation.expectedRevision else {
-            return nil
-        }
-        let obsExpected = DeploymentRevision.normalize(rawObsExpected)
-        guard !obsExpected.isEmpty,
-              DeploymentRevision.matches(observed, obsExpected) else {
-            return nil
-        }
-        // 6. Current expected revision for the environment must be known and match both observed and observation's expected (AC #20).
-        guard let rawCurrentExpected = currentExpectedRevision else {
-            return nil
-        }
-        let currentExpected = DeploymentRevision.normalize(rawCurrentExpected)
-        guard !currentExpected.isEmpty,
-              DeploymentRevision.matches(observed, currentExpected),
-              DeploymentRevision.matches(obsExpected, currentExpected) else {
-            return nil
-        }
-        // 7. Run's delivery revision must be known and match observed and current expected revisions (AC #19, #24).
-        guard let rawDelivery = deliveryRevision else {
-            return nil
-        }
-        let delivery = DeploymentRevision.normalize(rawDelivery)
-        guard !delivery.isEmpty,
-              DeploymentRevision.matches(observed, delivery),
-              DeploymentRevision.matches(currentExpected, delivery) else {
+              !CockpitStepPolicy.isDeploymentDisabled(target),
+              observation.matchesEnvironment(target),
+              observation.smokeCheckResult == .pass,
+              let revisions = agreedRevisions(of: observation, currentExpected: currentExpectedRevision,
+                                              delivery: deliveryRevision) else {
             return nil
         }
 
@@ -127,12 +87,31 @@ struct CockpitEnvironmentVerificationEvidence: Codable, Equatable, Sendable {
             environmentID: observation.environmentID,
             environmentName: observation.environmentName,
             githubEnvironment: observation.githubEnvironment,
-            expectedRevision: currentExpected,
-            observedRevision: observed,
+            expectedRevision: revisions.currentExpected,
+            observedRevision: revisions.observed,
             deploymentStatus: observation.deploymentStatus.rawValue,
             smokeCheckResult: observation.smokeCheckResult,
             observedAt: observation.observedAt
         )
+    }
+
+    /// The observed and the currently expected revision, when every revision is known and they all agree: the observation's own
+    /// expectation, the environment's current one (AC #20) and the run's delivery (AC #19, #24).
+    private static func agreedRevisions(of observation: EnvironmentVerificationObservation, currentExpected: String?,
+                                        delivery: String?) -> (observed: String, currentExpected: String)? {
+        guard let observed = knownRevision(observation.observedRevision),
+              let reported = knownRevision(observation.expectedRevision),
+              let current = knownRevision(currentExpected),
+              let delivered = knownRevision(delivery) else { return nil }
+        let pairs = [(observed, reported), (observed, current), (reported, current), (observed, delivered), (current, delivered)]
+        guard pairs.allSatisfy({ DeploymentRevision.matches($0.0, $0.1) }) else { return nil }
+        return (observed, current)
+    }
+
+    private static func knownRevision(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let revision = DeploymentRevision.normalize(raw)
+        return revision.isEmpty ? nil : revision
     }
 
     /// Convenience overload when no separate live `currentExpectedRevision` override is available:

@@ -65,15 +65,7 @@ enum CockpitStepAudit {
     static func violations(before: Snapshot, after: Snapshot, controls: CockpitControls, changes: ChangeRule = .fixBugsControl) -> [String] {
         var found: [String] = []
         if changes.checksSources(controls), before.isGitRepository, after.isGitRepository {
-            let paths = changedSources(before: before, after: after)
-            if !paths.isEmpty {
-                let shown = paths.prefix(listed).joined(separator: ", ")
-                found.append("\(changes.reason), but the step changed \(paths.count) source file(s): \(shown)"
-                             + (paths.count > listed ? " and \(paths.count - listed) more" : "") + ".")
-            }
-            if let was = before.head, let now = after.head, was != now {
-                found.append("\(changes.reason), but a commit was made (\(was.prefix(7)) to \(now.prefix(7))).")
-            }
+            found += sourceViolations(before: before, after: after, reason: changes.reason)
         }
         if !controls.createScenarios || changes == .group || changes == .forbidden {
             let created = after.scenarios.subtracting(before.scenarios).sorted()
@@ -81,6 +73,21 @@ enum CockpitStepAudit {
                 let why = (changes == .group || changes == .forbidden) ? changes.reason : "Create scenarios is off"
                 found.append("\(why), but the step created scenario(s): \(created.joined(separator: ", ")).")
             }
+        }
+        return found
+    }
+
+    /// The changed source files and the commit, when the step may make neither.
+    private static func sourceViolations(before: Snapshot, after: Snapshot, reason: String) -> [String] {
+        var found: [String] = []
+        let paths = changedSources(before: before, after: after)
+        if !paths.isEmpty {
+            let shown = paths.prefix(listed).joined(separator: ", ")
+            found.append("\(reason), but the step changed \(paths.count) source file(s): \(shown)"
+                         + (paths.count > listed ? " and \(paths.count - listed) more" : "") + ".")
+        }
+        if let was = before.head, let now = after.head, was != now {
+            found.append("\(reason), but a commit was made (\(was.prefix(7)) to \(now.prefix(7))).")
         }
         return found
     }

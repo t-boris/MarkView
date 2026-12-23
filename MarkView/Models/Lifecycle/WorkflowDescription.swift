@@ -53,22 +53,37 @@ enum WorkflowDescription {
         if old.name != new.name { out.append("The workflow is renamed from \u{201C}\(old.name)\u{201D} to \u{201C}\(new.name)\u{201D}.") }
         for kind in [IssueKind.feature, .bug] {
             let before = old.lifecycle(kind), after = new.lifecycle(kind)
-            for status in after.statuses where before.status(status.id) == nil {
-                out.append("\(label(kind)) status added: \(status.id) (\(status.title); \(status.role.title.lowercased())).")
-            }
-            for status in before.statuses where after.status(status.id) == nil {
-                out.append("\(label(kind)) status removed: \(status.id). Items in it need a replacement status when the change is saved.")
-            }
-            for status in after.statuses {
-                guard let was = before.status(status.id), was != status else { continue }
-                if was.title != status.title { out.append("\(label(kind)) status \(status.id) is renamed from \u{201C}\(was.title)\u{201D} to \u{201C}\(status.title)\u{201D}.") }
-                if was.role != status.role {
-                    out.append("\(label(kind)) status \(status.id) changes its role from \(was.role.title.lowercased()) to \(status.role.title.lowercased()).")
-                }
-            }
+            out += statusDifferences(label: label(kind), old: before, new: after)
             out += ruleDifferences(label: "\(label(kind)) step", old: before.rules, new: after.rules)
         }
+        out += variantDifferences(from: old, to: new)
+        for kind in [IssueKind.feature, .bug] {
+            let was = old.defaultVariantID(kind), now = new.defaultVariantID(kind)
+            if was != now { out.append("The default \(kind.rawValue) process changes from \(was) to \(now).") }
+        }
+        return out
+    }
 
+    private static func statusDifferences(label: String, old: IssueLifecycleDefinition, new: IssueLifecycleDefinition) -> [String] {
+        var out: [String] = []
+        for status in new.statuses where old.status(status.id) == nil {
+            out.append("\(label) status added: \(status.id) (\(status.title); \(status.role.title.lowercased())).")
+        }
+        for status in old.statuses where new.status(status.id) == nil {
+            out.append("\(label) status removed: \(status.id). Items in it need a replacement status when the change is saved.")
+        }
+        for status in new.statuses {
+            guard let was = old.status(status.id), was != status else { continue }
+            if was.title != status.title { out.append("\(label) status \(status.id) is renamed from \u{201C}\(was.title)\u{201D} to \u{201C}\(status.title)\u{201D}.") }
+            if was.role != status.role {
+                out.append("\(label) status \(status.id) changes its role from \(was.role.title.lowercased()) to \(status.role.title.lowercased()).")
+            }
+        }
+        return out
+    }
+
+    private static func variantDifferences(from old: ProjectWorkflow, to new: ProjectWorkflow) -> [String] {
+        var out: [String] = []
         for variant in new.variants where old.variant(variant.id) == nil {
             out.append("Process added: \(variant.id) (\u{201C}\(variant.name)\u{201D}, \(variant.kind.rawValue)): \(variant.description).")
         }
@@ -79,36 +94,48 @@ enum WorkflowDescription {
             guard let was = old.variant(variant.id), was != variant else { continue }
             out += processDifferences(was, variant)
         }
-        for kind in [IssueKind.feature, .bug] {
-            let was = old.defaultVariantID(kind), now = new.defaultVariantID(kind)
-            if was != now { out.append("The default \(kind.rawValue) process changes from \(was) to \(now).") }
-        }
         return out
     }
 
+    private static func quoted(_ text: String) -> String { "\u{201C}\(text)\u{201D}" }
+
     private static func processDifferences(_ was: RuleVariant, _ now: RuleVariant) -> [String] {
         let name = "Process \u{201C}\(now.name)\u{201D}"
+        return workDifferences(was, now, name: name) + acceptanceDifferences(was, now, name: name)
+            + ownStepDifferences(was, now, name: name)
+    }
+
+    /// What changes about how the work of a process is started and reaches the branch.
+    private static func workDifferences(_ was: RuleVariant, _ now: RuleVariant, name: String) -> [String] {
         var out: [String] = []
         if was.name != now.name { out.append("Process \u{201C}\(was.name)\u{201D} is renamed to \u{201C}\(now.name)\u{201D}.") }
-        func quoted(_ text: String) -> String { "\u{201C}\(text)\u{201D}" }
         if was.start != now.start { out.append("\(name): the start changes from \(quoted(was.start.title)) to \(quoted(now.start.title)).") }
         if was.integration != now.integration {
             out.append("\(name): the way work reaches the branch changes from \(quoted(was.integration.title)) to \(quoted(now.integration.title)).")
         }
         if was.checks != now.checks { out.append("\(name): checks become \(now.checks ? "required" : "not required").") }
+        return out
+    }
+
+    /// What changes about the delivery event of a process, its acceptance and its description.
+    private static func acceptanceDifferences(_ was: RuleVariant, _ now: RuleVariant, name: String) -> [String] {
+        var out: [String] = []
         if was.delivery != now.delivery { out.append("\(name): the delivery event changes from \(quoted(was.delivery.title)) to \(quoted(now.delivery.title)).") }
         if was.confirmer != now.confirmer && (was.delivery.isConfirmedBySomeone || now.delivery.isConfirmedBySomeone) {
             out.append("\(name): the delivery event is confirmed by \(quoted(now.confirmer.title)) instead of \(quoted(was.confirmer.title)).")
         }
         if was.acceptance != now.acceptance { out.append("\(name): acceptance changes from \(quoted(was.acceptance.title)) to \(quoted(now.acceptance.title)).") }
         if was.summary != now.summary { out.append("\(name): its description changes.") }
-        switch (was.rules, now.rules) {
-        case (nil, nil): break
-        case (nil, .some(let own)): out.append("\(name) gets its own \(own.count) steps instead of following the steps of its type.")
-        case (.some, nil): out.append("\(name) follows the steps of its type again; its own steps are gone.")
-        case (.some(let before), .some(let after)): out += ruleDifferences(label: "\(name): step", old: before, new: after)
-        }
         return out
+    }
+
+    private static func ownStepDifferences(_ was: RuleVariant, _ now: RuleVariant, name: String) -> [String] {
+        switch (was.rules, now.rules) {
+        case (nil, nil): return []
+        case (nil, .some(let own)): return ["\(name) gets its own \(own.count) steps instead of following the steps of its type."]
+        case (.some, nil): return ["\(name) follows the steps of its type again; its own steps are gone."]
+        case (.some(let before), .some(let after)): return ruleDifferences(label: "\(name): step", old: before, new: after)
+        }
     }
 
     private static func ruleDifferences(label: String, old: [LifecycleRule], new: [LifecycleRule]) -> [String] {
@@ -131,6 +158,10 @@ enum WorkflowDescription {
 /// the code decodes it with, so a value that the code accepts is in the guide (checked by the workflow suite).
 enum WorkflowFormatGuide {
     static var text: String {
+        [introduction, tableSection, processSection, limitsSection].joined(separator: "\n\n")
+    }
+
+    private static var introduction: String {
         """
         The workflow of a project says which statuses features and bugs have, which steps move an item between them, who may make each step \
         and with what evidence, and how work is delivered. It is the file .dde/workflow/workflow.json. You never write it. To change it:
@@ -141,7 +172,11 @@ enum WorkflowFormatGuide {
         problem (correct them and propose again) or with the differences in words.
         3. A valid proposal is only held in the person's window. Tell the person to open the Workflow tab of this window, look at the \
         proposal and press Save. Nothing is changed until they do, and you cannot save it. Do not say that it is saved.
+        """
+    }
 
+    private static var tableSection: String {
+        """
         TOP LEVEL
         schema (1), name, revision (copy the number you read; a proposal made on an older revision is outdated), feature and bug (each has \
         statuses and rules), variants (the processes), defaultFeatureVariant and defaultBugVariant (ids of variants of that kind).
@@ -162,7 +197,11 @@ enum WorkflowFormatGuide {
         Save refuses it. Events are not retroactive: an item whose event has already happened is not moved when the rule is saved.
         - Completion rules must require "delivery-evidence" from everyone listed, and each type needs one completion rule from an active status \
         that is open to "system", so that finished work is recorded by MarkView.
+        """
+    }
 
+    private static var processSection: String {
+        """
         PROCESSES (variants): {"id": "standard-bug", "name": "Standard bug", "kind": "bug", "start": "agent", "integration": "pull-request", \
         "checks": true, "delivery": {"type": "human-confirmed", "name": "Installed on mac"}, "confirmedBy": "person-or-ai", \
         "acceptance": "ai-with-evidence", "summary": "..."}. A process may have its own "rules" (same format as above); without them its items \
@@ -175,7 +214,11 @@ enum WorkflowFormatGuide {
         - confirmedBy (only with "human-confirmed"; absent = a person only): \(DeliveryConfirmer.allCases.map { "\"\($0.rawValue)\" (\($0.title.lowercased()))" }.joined(separator: ", ")). \
         An assistant confirms with markview_confirm_delivery and the evidence of what it verified.
         - acceptance: \(AcceptanceMode.allCases.map { "\"\($0.rawValue)\" (\($0.title.lowercased()))" }.joined(separator: ", ")).
+        """
+    }
 
+    private static var limitsSection: String {
+        """
         EXAMPLES
         - Let an assistant move a bug from in-progress to in-review: add or edit the rule {"from": ["in-progress"], "to": "in-review", "kind": "spec", "human": [], "ai": []}.
         - Move a bug to in-review by itself when its investigation finishes: {"from": ["in-progress"], "to": "in-review", "kind": "spec", "human": [], "ai": [], "system": [], "event": "investigation-finished"}.
@@ -200,19 +243,19 @@ enum WorkflowFormatGuide {
 }
 
 extension TransitionKind {
+    private static let meanings: [TransitionKind: String] = [
+        .spec: "a move between stages before and around the work, with no evidence needed",
+        .start: "work begins; must end in an active status and needs start evidence",
+        .completion: "work is delivered; must end in a completed status and needs delivery evidence",
+        .acceptance: "delivered work is accepted or closed after a fix",
+        .cancellation: "work is dropped before it was completed",
+        .archive: "completed work is put away",
+        .reopen: "completed work goes back to unfinished work",
+        .rollback: "unfinished work goes back to an earlier stage",
+        .unlisted: "a step that is not in the table; only a person's forced move is recorded this way, do not write it",
+        .replacement: "a person replaced a status that the workflow no longer has; recorded by MarkView, do not write it",
+    ]
+
     /// For the guide: what kind of step it is.
-    var meaning: String {
-        switch self {
-        case .spec: return "a move between stages before and around the work, with no evidence needed"
-        case .start: return "work begins; must end in an active status and needs start evidence"
-        case .completion: return "work is delivered; must end in a completed status and needs delivery evidence"
-        case .acceptance: return "delivered work is accepted or closed after a fix"
-        case .cancellation: return "work is dropped before it was completed"
-        case .archive: return "completed work is put away"
-        case .reopen: return "completed work goes back to unfinished work"
-        case .rollback: return "unfinished work goes back to an earlier stage"
-        case .unlisted: return "a step that is not in the table; only a person's forced move is recorded this way, do not write it"
-        case .replacement: return "a person replaced a status that the workflow no longer has; recorded by MarkView, do not write it"
-        }
-    }
+    var meaning: String { Self.meanings[self] ?? rawValue }
 }

@@ -74,22 +74,25 @@ enum AgentToolServer {
             return false
         }
         listener = opened
-        let thread = Thread {
-            while true {
-                let client = accept(opened.fd, nil, nil)
-                if client < 0 {
-                    if errno == EINTR { continue }
-                    break
-                }
-                DispatchQueue.global(qos: .userInitiated).async { serve(client, listener: opened) }
-            }
-        }
+        let thread = Thread { acceptClients(of: opened) }
         thread.name = "MarkView agent tools"
         thread.start()
         // Enumerating a large temporary directory can take seconds. The current process's
         // socket is already listening and is excluded from cleanup, so do this off the UI thread.
         DispatchQueue.global(qos: .utility).async { removeStaleSockets(near: path) }
         return true
+    }
+
+    /// Serves each connection on its own queue item until the listening socket is closed.
+    private nonisolated static func acceptClients(of opened: PrivateSocket.Listener) {
+        while true {
+            let client = accept(opened.fd, nil, nil)
+            if client < 0 {
+                if errno == EINTR { continue }
+                break
+            }
+            DispatchQueue.global(qos: .userInitiated).async { serve(client, listener: opened) }
+        }
     }
 
     /// Stops accepting new connections and removes the control socket and token files (`FU-03`).
@@ -193,44 +196,61 @@ enum AgentToolServer {
         let known = id.flatMap { windows[$0] != nil ? $0 : nil } ?? TerminalBrowserBridge.windowID(forAncestors: pids)
         let windowID: UUID?
         if let known { windowID = known } else { windowID = await windowForFolder(cwd) }
-        guard let windowID, var window = windows[windowID] else {
-            let open = windows.values.compactMap { $0.root()?.path }.sorted()
-            return .error(BrowserAgentTools.noWindowPrefix + " this agent works in (\(cwd.isEmpty ? "unknown" : cwd)) open."
-                          + (open.isEmpty ? "" : " Open project windows: " + open.joined(separator: ", ")))
-        }
-        var toolArguments = args
-        if isProjectTool, let supplied = toolArguments.removeValue(forKey: "project_folder") {
-            guard let text = supplied as? String else { return .error("project_folder must be a path. Nothing was done.") }
-            let folder = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !folder.isEmpty {
-                guard let root = window.root()?.path else { return .error("This window has no project open. Nothing was done.") }
-                // task: the request awaits path resolution and checks that the window still holds the same project.
-                let matches = await Task.detached { BrowserAgentTools.folder(folder, isInProject: root) }.value
-                guard let current = windows[windowID], current.root()?.path == root else {
-                    return .error("The project window changed. Nothing was done.")
-                }
-                guard matches else {
-                    return .error("project_folder does not match the selected window’s project. Nothing was done.")
-                }
-                window = current
+        guard let windowID, let window = windows[windowID] else { return noWindow(for: cwd) }
+        if isProjectTool { return await performProjectTool(tool, args, window: window, id: windowID) }
+        return await window.browser(tool, args)
+    }
+
+    private static func noWindow(for cwd: String) -> BrowserAgentTools.Reply {
+        let open = windows.values.compactMap { $0.root()?.path }.sorted()
+        return .error(BrowserAgentTools.noWindowPrefix + " this agent works in (\(cwd.isEmpty ? "unknown" : cwd)) open."
+                      + (open.isEmpty ? "" : " Open project windows: " + open.joined(separator: ", ")))
+    }
+
+    /// A tool of the project server, on the store of `window` that its family works with.
+    private static func performProjectTool(_ tool: String, _ args: [String: Any], window: AgentToolWindow, id: UUID) async -> BrowserAgentTools.Reply {
+        var arguments = args
+        var window = window
+        if let supplied = arguments.removeValue(forKey: "project_folder") {
+            do {
+                window = try await restrict(window, id: id, toFolder: supplied)
+            } catch {
+                return .error((error as? ProjectAgentTools.Invalid)?.message ?? error.localizedDescription)
             }
         }
-        if isProjectTool, DeploymentAgentTools.names.contains(tool) {
+        if DeploymentAgentTools.names.contains(tool) {
             guard let store = window.deployments() else { return .error("This window has no project open.") }
-            return await DeploymentToolRunner.run(tool, toolArguments, store: store)
+            return await DeploymentToolRunner.run(tool, arguments, store: store)
         }
-        if isProjectTool, DiscussionAgentTools.names.contains(tool) {
+        if DiscussionAgentTools.names.contains(tool) {
             guard let store = window.discussions() else { return .error("This window has no project open.") }
-            return DiscussionToolRunner.run(tool, toolArguments, store: store)
+            return DiscussionToolRunner.run(tool, arguments, store: store)
         }
-        if isProjectTool {
-            guard let store = window.features() else { return .error("This window has no project open.") }
-            if tool == "markview_cockpit_report_progress" { return await ProjectToolRunner.reportCockpitProgress(toolArguments, store: store) }
-            if tool == "markview_cockpit_ask" { return await ProjectToolRunner.askCockpitSupervisor(toolArguments, store: store) }
-            if LifecycleToolRunner.handles(tool, toolArguments) { return await LifecycleToolRunner.run(tool, toolArguments, store: store) }
-            return ProjectToolRunner.run(tool, toolArguments, store: store)
+        guard let store = window.features() else { return .error("This window has no project open.") }
+        return await performFeatureTool(tool, arguments, store: store)
+    }
+
+    private static func performFeatureTool(_ tool: String, _ args: [String: Any], store: FeatureStore) async -> BrowserAgentTools.Reply {
+        if tool == "markview_cockpit_report_progress" { return await ProjectToolRunner.reportCockpitProgress(args, store: store) }
+        if tool == "markview_cockpit_ask" { return await ProjectToolRunner.askCockpitSupervisor(args, store: store) }
+        if LifecycleToolRunner.handles(tool, args) { return await LifecycleToolRunner.run(tool, args, store: store) }
+        return ProjectToolRunner.run(tool, args, store: store)
+    }
+
+    /// A legacy `project_folder` only restricts the call: it must lie in the project of the selected window, which is
+    /// read again after the paths are resolved. Returns that window.
+    private static func restrict(_ window: AgentToolWindow, id: UUID, toFolder supplied: Any) async throws -> AgentToolWindow {
+        guard let text = supplied as? String else { throw ProjectAgentTools.Invalid(message: "project_folder must be a path. Nothing was done.") }
+        let folder = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !folder.isEmpty else { return window }
+        guard let root = window.root()?.path else { throw ProjectAgentTools.Invalid(message: "This window has no project open. Nothing was done.") }
+        // task: the request awaits path resolution and checks that the window still holds the same project.
+        let matches = await Task.detached { BrowserAgentTools.folder(folder, isInProject: root) }.value
+        guard let current = windows[id], current.root()?.path == root else {
+            throw ProjectAgentTools.Invalid(message: "The project window changed. Nothing was done.")
         }
-        return await window.browser(tool, toolArguments)
+        guard matches else { throw ProjectAgentTools.Invalid(message: "project_folder does not match the selected window’s project. Nothing was done.") }
+        return current
     }
 
     /// Resolve filesystem aliases away from the main actor; a changed or closed window is never selected afterward.

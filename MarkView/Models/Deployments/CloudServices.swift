@@ -156,29 +156,44 @@ enum CloudServices {
 
     private static func flyMachines(_ root: Any, app: String, now: Date) -> [CloudService] {
         guard let list = root as? [[String: Any]] else { return [] }
-        return list.compactMap { machine in
-            guard let id = machine["id"] as? String else { return nil }
-            let state = (machine["state"] as? String ?? "").lowercased()
-            var level: CloudService.Level = state == "started" ? .ok : ["failed", "destroyed"].contains(state) ? .bad : ["starting", "stopping", "replacing"].contains(state) ? .warn : .unknown
-            // A health check that complains makes a started machine a problem.
-            for check in machine["checks"] as? [[String: Any]] ?? [] {
-                switch (check["status"] as? String ?? "").lowercased() {
-                case "critical": level = max(level, .bad)
-                case "warning": level = max(level, .warn)
-                default: break
-                }
+        return list.compactMap { flyMachine($0, app: app, now: now) }
+            .sorted { rank($0.level) != rank($1.level) ? rank($0.level) < rank($1.level) : $0.name < $1.name }
+    }
+
+    private static func flyMachine(_ machine: [String: Any], app: String, now: Date) -> CloudService? {
+        guard let id = machine["id"] as? String else { return nil }
+        let state = (machine["state"] as? String ?? "").lowercased()
+        var s = CloudService(id: "machine:" + id, group: "Machines", name: (machine["name"] as? String) ?? id,
+                             details: flyDetails(machine, now: now))
+        s.state = state.isEmpty ? nil : state
+        s.level = flyLevel(state: state, checks: machine["checks"] as? [[String: Any]] ?? [])
+        if isName(id), isName(app) { s.logCommand = "fly logs -a \(app) --machine \(id) --no-tail" }
+        if isName(app) { s.consoleURL = "https://fly.io/apps/\(app)/machines/\(id)" }
+        return s
+    }
+
+    /// The machine's state, made worse by a health check that complains.
+    private static func flyLevel(state: String, checks: [[String: Any]]) -> Level {
+        var level: Level = state == "started" ? .ok : ["failed", "destroyed"].contains(state) ? .bad : ["starting", "stopping", "replacing"].contains(state) ? .warn : .unknown
+        for check in checks {
+            switch (check["status"] as? String ?? "").lowercased() {
+            case "critical": level = max(level, .bad)
+            case "warning": level = max(level, .warn)
+            default: break
             }
-            var details: [String] = []
-            if let region = machine["region"] as? String { details.append(region) }
-            if let image = (machine["image_ref"] as? [String: Any]).flatMap({ ($0["repository"] as? String).map { repo in repo.split(separator: "/").last.map(String.init) ?? repo } }) { details.append(image) }
-            if let updated = (machine["updated_at"] as? String).flatMap(date) { details.append("updated " + ago(updated, now: now)) }
-            var s = CloudService(id: "machine:" + id, group: "Machines", name: (machine["name"] as? String) ?? id, details: details)
-            s.state = state.isEmpty ? nil : state
-            s.level = level
-            if isName(id), isName(app) { s.logCommand = "fly logs -a \(app) --machine \(id) --no-tail" }
-            if isName(app) { s.consoleURL = "https://fly.io/apps/\(app)/machines/\(id)" }
-            return s
-        }.sorted { rank($0.level) != rank($1.level) ? rank($0.level) < rank($1.level) : $0.name < $1.name }
+        }
+        return level
+    }
+
+    /// Region, image name and how long ago the machine changed, as far as the answer says.
+    private static func flyDetails(_ machine: [String: Any], now: Date) -> [String] {
+        var details: [String] = []
+        if let region = machine["region"] as? String { details.append(region) }
+        if let repository = (machine["image_ref"] as? [String: Any])?["repository"] as? String {
+            details.append(repository.split(separator: "/").last.map(String.init) ?? repository)
+        }
+        if let updated = (machine["updated_at"] as? String).flatMap(date) { details.append("updated " + ago(updated, now: now)) }
+        return details
     }
 
     /// Problems first, then what runs, then what is quiet (a stopped machine is usually meant to be).

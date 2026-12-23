@@ -6,35 +6,22 @@ enum GitFileState: String, CaseIterable {
     case modified, added, deleted, renamed, copied, typeChanged, conflicted, untracked, ignored, tracked
 
     /// One-letter badge, as the file tree writes it (untracked is U, a conflict is !).
-    var letter: String {
-        switch self {
-        case .modified: return "M"
-        case .added: return "A"
-        case .deleted: return "D"
-        case .renamed: return "R"
-        case .copied: return "C"
-        case .typeChanged: return "T"
-        case .conflicted: return "!"
-        case .untracked: return "U"
-        case .ignored: return "I"
-        case .tracked: return "·"
-        }
-    }
+    var letter: String { Self.labels[self]?.letter ?? "" }
 
-    var title: String {
-        switch self {
-        case .modified: return "Modified"
-        case .added: return "Added"
-        case .deleted: return "Deleted"
-        case .renamed: return "Renamed"
-        case .copied: return "Copied"
-        case .typeChanged: return "Type changed"
-        case .conflicted: return "Conflict"
-        case .untracked: return "Untracked"
-        case .ignored: return "Ignored"
-        case .tracked: return "Tracked, unchanged"
-        }
-    }
+    var title: String { Self.labels[self]?.title ?? rawValue }
+
+    private static let labels: [GitFileState: (letter: String, title: String)] = [
+        .modified: ("M", "Modified"),
+        .added: ("A", "Added"),
+        .deleted: ("D", "Deleted"),
+        .renamed: ("R", "Renamed"),
+        .copied: ("C", "Copied"),
+        .typeChanged: ("T", "Type changed"),
+        .conflicted: ("!", "Conflict"),
+        .untracked: ("U", "Untracked"),
+        .ignored: ("I", "Ignored"),
+        .tracked: ("·", "Tracked, unchanged"),
+    ]
 
     /// `X` or `Y` of a porcelain entry ("." = unchanged).
     init?(code: Character) {
@@ -188,55 +175,88 @@ struct GitRepoStatus: Equatable, Sendable {
     static func parse(_ output: String) -> GitRepoStatus {
         var status = GitRepoStatus()
         var collected: [GitStatusEntry] = []
-        let records = output.split(separator: "\0", omittingEmptySubsequences: true).map(String.init)
-        var i = 0
-        while i < records.count {
-            let record = records[i]
-            i += 1
+        var records = output.split(separator: "\0", omittingEmptySubsequences: true).map(String.init).makeIterator()
+        while let record = records.next() {
             if record.hasPrefix("# ") {
-                let parts = record.dropFirst(2).split(separator: " ", maxSplits: 1).map(String.init)
-                guard parts.count == 2 else { continue }
-                switch parts[0] {
-                case "branch.head": status.head = parts[1]
-                case "branch.upstream": status.upstream = parts[1]
-                case "branch.ab":
-                    for word in parts[1].split(separator: " ") {
-                        if word.hasPrefix("+") { status.ahead = Int(word.dropFirst()) ?? 0 }
-                        if word.hasPrefix("-") { status.behind = Int(word.dropFirst()) ?? 0 }
-                    }
-                default: break
-                }
-                continue
-            }
-            guard let kind = record.first else { continue }
-            switch kind {
-            case "1", "2":
-                // 1 XY sub mH mI mW hH hI path        2 XY sub mH mI mW hH hI Xscore path <NUL> origPath
-                let fields = record.split(separator: " ", maxSplits: kind == "1" ? 8 : 9, omittingEmptySubsequences: false)
-                guard fields.count == (kind == "1" ? 9 : 10), fields[1].count == 2 else { continue }
-                let xy = Array(fields[1])
-                var entry = GitStatusEntry(path: String(fields[fields.count - 1]))
-                entry.index = GitFileState(code: xy[0])
-                entry.worktree = GitFileState(code: xy[1])
-                if kind == "2", i < records.count { entry.origin = records[i]; i += 1 }
-                if entry.index != nil || entry.worktree != nil { collected.append(entry) }
-            case "u":
-                // u XY sub m1 m2 m3 mW h1 h2 h3 path
-                let fields = record.split(separator: " ", maxSplits: 10, omittingEmptySubsequences: false)
-                guard fields.count == 11 else { continue }
-                var entry = GitStatusEntry(path: String(fields[10]))
-                entry.special = .conflicted
+                status.readHeader(record.dropFirst(2))
+            } else if let entry = entry(from: record, following: &records) {
                 collected.append(entry)
-            case "?", "!":
-                guard record.count > 2 else { continue }
-                var entry = GitStatusEntry(path: String(record.dropFirst(2)))
-                entry.special = kind == "?" ? .untracked : .ignored
-                collected.append(entry)
-            default: continue
             }
         }
         status.entries = collected
         return status
+    }
+
+    /// A `# branch.…` line.
+    private mutating func readHeader(_ header: Substring) {
+        let parts = header.split(separator: " ", maxSplits: 1).map(String.init)
+        guard parts.count == 2 else { return }
+        switch parts[0] {
+        case "branch.head": head = parts[1]
+        case "branch.upstream": upstream = parts[1]
+        case "branch.ab": readAheadBehind(parts[1])
+        default: break
+        }
+    }
+
+    private mutating func readAheadBehind(_ counts: String) {
+        for word in counts.split(separator: " ") {
+            if word.hasPrefix("+") { ahead = Int(word.dropFirst()) ?? 0 }
+            if word.hasPrefix("-") { behind = Int(word.dropFirst()) ?? 0 }
+        }
+    }
+
+    /// The entry one record describes. A rename's record is followed by its original path, which is taken from `records`.
+    private static func entry(from record: String, following records: inout IndexingIterator<[String]>) -> GitStatusEntry? {
+        switch record.first {
+        case "1":
+            return changedEntry(record, pathField: 8).flatMap(listed)
+        case "2":
+            guard var entry = changedEntry(record, pathField: 9) else { return nil }
+            entry.origin = records.next()
+            return listed(entry)
+        case "u":
+            return conflictedEntry(record)
+        case "?":
+            return unlistedEntry(record, as: .untracked)
+        case "!":
+            return unlistedEntry(record, as: .ignored)
+        default:
+            return nil
+        }
+    }
+
+    /// 1 XY sub mH mI mW hH hI path        2 XY sub mH mI mW hH hI Xscore path <NUL> origPath
+    private static func changedEntry(_ record: String, pathField: Int) -> GitStatusEntry? {
+        let fields = record.split(separator: " ", maxSplits: pathField, omittingEmptySubsequences: false)
+        guard fields.count == pathField + 1, fields[1].count == 2 else { return nil }
+        let xy = Array(fields[1])
+        var entry = GitStatusEntry(path: String(fields[pathField]))
+        entry.index = GitFileState(code: xy[0])
+        entry.worktree = GitFileState(code: xy[1])
+        return entry
+    }
+
+    /// A changed record counts only when it names a change.
+    private static func listed(_ entry: GitStatusEntry) -> GitStatusEntry? {
+        entry.index != nil || entry.worktree != nil ? entry : nil
+    }
+
+    /// u XY sub m1 m2 m3 mW h1 h2 h3 path
+    private static func conflictedEntry(_ record: String) -> GitStatusEntry? {
+        let fields = record.split(separator: " ", maxSplits: 10, omittingEmptySubsequences: false)
+        guard fields.count == 11 else { return nil }
+        var entry = GitStatusEntry(path: String(fields[10]))
+        entry.special = .conflicted
+        return entry
+    }
+
+    /// An untracked or ignored path: the mark, a space, the path.
+    private static func unlistedEntry(_ record: String, as state: GitFileState) -> GitStatusEntry? {
+        guard record.count > 2 else { return nil }
+        var entry = GitStatusEntry(path: String(record.dropFirst(2)))
+        entry.special = state
+        return entry
     }
 
     /// Tracked files without any change: `git ls-files -z` minus the changed paths.

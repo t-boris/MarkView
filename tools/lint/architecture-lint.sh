@@ -39,7 +39,8 @@
 #   unchecked-sendable   (AR-43) every `@unchecked Sendable` and `nonisolated(unsafe)` in MarkView/ and Packages/ says what guards it, in a
 #                        `// unchecked Sendable: <what guards it>` comment on the same or the previous line; a type that can be
 #                        checked says `Sendable` and a value behind a lock is an OSAllocatedUnfairLock, so the escape hatch stays rare
-#   studio-part-tasks    (AR-16) a part of a UI Studio session (a file under MarkView/Models/UIStudio with `unowned let session: StudioSession`)
+#   studio-part-tasks    (AR-16) a part of a UI Studio session (a file under MarkView/Models/UIStudio with `unowned let session: StudioSession`,
+#                        or with an extension of such a class)
 #                        starts no `Task { }`, `Timer`, `.asyncAfter` or `DispatchQueue.main` of its own, and says why its `unowned` is safe:
 #                        the task it starts holds the part but not the session, and a read of `session` after an `await` traps once the
 #                        session is released, so a part starts every task with `session.startPartTask { session in ... }` (the task holds the
@@ -732,9 +733,14 @@ for path in app_swift + package_swift:
 part_session = re.compile(r"\bunowned\s+let\s+session\s*:\s*StudioSession\b")
 part_task = re.compile(r"(?<![A-Za-z0-9_.])Task\s*(?:\(\s*priority[^)]*\)\s*)?(?:@\w+\s*)?\{|(?<![A-Za-z0-9_.])Timer\s*(?:\.|\()|\.asyncAfter\s*\(|DispatchQueue\.main\b")
 part_reason = re.compile(r"//\s*task:\s*\S")
-for path in swift_files("MarkView/Models/UIStudio"):
-    source = path.read_text(encoding="utf-8", errors="replace").splitlines()
-    if not any(part_session.search(line) for line in source):
+part_class = re.compile(r"\bclass\s+(\w+)")
+part_sources = {path: path.read_text(encoding="utf-8", errors="replace").splitlines() for path in swift_files("MarkView/Models/UIStudio")}
+part_names = {match.group(1) for source in part_sources.values() if any(part_session.search(line) for line in source)
+              for match in map(part_class.search, source) if match}
+for path, source in part_sources.items():
+    # A part's extensions in files of their own are the part too.
+    extends_part = any(line.startswith("extension ") and line.split()[1].rstrip(":{") in part_names for line in source)
+    if not extends_part and not any(part_session.search(line) for line in source):
         continue
     for number, line in code_lines(path):
         text = re.split(r"\s//", re.sub(r'"(?:[^"\\]|\\.)*"', '""', line))[0]

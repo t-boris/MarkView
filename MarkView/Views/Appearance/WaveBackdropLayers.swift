@@ -2,8 +2,8 @@ import AppKit
 import QuartzCore
 
 final class WaveInterferenceBackdrop: BackdropDrawing {
-    static let descriptor = BackdropDescriptor.scene("wave-interference", title: "Wave Interference", symbol: "waveform.path", order: 170,
-        ambientDescription: "Two sources send out circular waves in step. Bright crests and blue troughs move outward. Where they meet in phase the motion is stronger. Along the quiet bands the two waves largely cancel.")
+    static let descriptor = BackdropDescriptor.scene("wave-interference", title: "Wave Interference", symbol: "waveform.path", order: 170)
+        .explained("Two sources send out circular waves in step. Bright crests and blue troughs move outward. Where they meet in phase the motion is stronger. Along the quiet bands the two waves largely cancel.")
 
     static func layers(_ builder: BackdropBuilder) -> [CALayer] {
         [builder.waveInterference()]

@@ -235,7 +235,7 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
         XCTAssertNotNil(blocker?.alternative)
         XCTAssertTrue(report.isBlocked(startingAt: 0, blockersConfirmed: false))
         XCTAssertTrue(report.isBlocked(startingAt: 0, blockersConfirmed: true), "step 0 always blocks mandatory blockers")
-        XCTAssertNil(CockpitApproval(plan: plan, productionConfirmed: false, feasibility: report, startingStep: 0, blockersConfirmed: true))
+        XCTAssertNil(CockpitApproval(plan: plan, productionConfirmed: false, review: CockpitLaunchReview(blockersConfirmed: true, feasibility: report)))
     }
 
     func testUnavailableOutcomesOnExecutablePlanDoNotFalselyBlockAndUnverifiedPrerequisitesAreAdvisories() throws {
@@ -338,7 +338,7 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
         // Starting from step 0 sees both step 1 and step 2 blockers and cannot launch even if confirmed.
         let fromStart = CockpitFeasibility.evaluate(plan: plan, startingAt: 0, environment: env())
         XCTAssertEqual(fromStart.mandatoryBlockers.count, 2)
-        XCTAssertNil(CockpitApproval(plan: plan, productionConfirmed: false, feasibility: fromStart, startingStep: 0, blockersConfirmed: true))
+        XCTAssertNil(CockpitApproval(plan: plan, productionConfirmed: false, review: CockpitLaunchReview(blockersConfirmed: true, feasibility: fromStart)))
 
         // Starting from step 2 (index 1) leaves step 1 unverified, discloses step 2 blocker, blocks without confirmation,
         // and allows launch after explicit confirmation with completion criteria and permissions unchanged (DEC-031).
@@ -346,10 +346,10 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
         XCTAssertEqual(fromSelected.mandatoryBlockers.count, 1)
         XCTAssertEqual(fromSelected.mandatoryBlockers.first?.stepID, step2.id)
         XCTAssertTrue(fromSelected.isBlocked(startingAt: 1, blockersConfirmed: false))
-        XCTAssertNil(CockpitApproval(plan: plan, productionConfirmed: false, feasibility: fromSelected, startingStep: 1, blockersConfirmed: false))
+        XCTAssertNil(CockpitApproval(plan: plan, productionConfirmed: false, review: CockpitLaunchReview(startingStep: 1, feasibility: fromSelected)))
 
         let confirmed = try XCTUnwrap(
-            CockpitApproval(plan: plan, productionConfirmed: false, feasibility: fromSelected, startingStep: 1, blockersConfirmed: true)
+            CockpitApproval(plan: plan, productionConfirmed: false, review: CockpitLaunchReview(startingStep: 1, blockersConfirmed: true, feasibility: fromSelected))
         )
         XCTAssertTrue(confirmed.blockersConfirmed)
         XCTAssertEqual(confirmed.disclosedBlockers.map(\.stepID), [step2.id])
@@ -371,7 +371,7 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
         XCTAssertFalse(defaultApproval.delegatedSubstitutions, "delegation must default to off unless explicitly granted")
 
         let delegatedApproval = try XCTUnwrap(
-            CockpitApproval(plan: plan, productionConfirmed: false, delegatedSubstitutions: true, substitutionLimit: 2)
+            CockpitApproval(plan: plan, productionConfirmed: false, delegation: CockpitSubstitutionDelegation(allowed: true, maxSubstitutions: 2))
         )
         XCTAssertTrue(delegatedApproval.delegatedSubstitutions)
         XCTAssertEqual(delegatedApproval.substitutionLimit, 2)
@@ -396,20 +396,24 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
         )
         let plan = makePlan(steps: [ciStep], controls: controls)
 
-        let first = CockpitRecoveryPlanner.diagnose(
-            step: ciStep, plan: plan, failureDetail: "architecture-lint failed", neededInput: nil,
-            attemptsUsed: 1, maxAttempts: 2, triedRemedies: ["Fix failing unit test on feature branch"]
-        )
+        let first = CockpitRecoveryPlanner.diagnose(CockpitRecoveryRequest(
+            step: ciStep,
+            plan: plan,
+            failure: CockpitFailureReport(detail: "architecture-lint failed", neededInput: nil),
+            attempts: CockpitAttemptBudget(used: 1, max: 2, tried: ["Fix failing unit test on feature branch"])
+        ))
         guard case .tryRemedy(let assignment, _) = first else {
             return XCTFail("Expected alternate authorized remedy, got \(first)")
         }
         XCTAssertTrue(assignment.contains("lint"))
 
         // Already tried that alternate remedy and attempts exhausted -> pause for owner.
-        let exhausted = CockpitRecoveryPlanner.diagnose(
-            step: ciStep, plan: plan, failureDetail: "lint still fails", neededInput: "Check lint baseline",
-            attemptsUsed: 2, maxAttempts: 2, triedRemedies: ["Fix failing unit test on feature branch", assignment]
-        )
+        let exhausted = CockpitRecoveryPlanner.diagnose(CockpitRecoveryRequest(
+            step: ciStep,
+            plan: plan,
+            failure: CockpitFailureReport(detail: "lint still fails", neededInput: "Check lint baseline"),
+            attempts: CockpitAttemptBudget(used: 2, max: 2, tried: ["Fix failing unit test on feature branch", assignment])
+        ))
         guard case .pauseForOwner(let cause, _, let externalAuth) = exhausted else {
             return XCTFail("Expected pauseForOwner when attempts exhausted")
         }
@@ -417,10 +421,12 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
         XCTAssertFalse(externalAuth)
 
         // External authorization stays with the authorized person even with attempts remaining.
-        let extAuth = CockpitRecoveryPlanner.diagnose(
-            step: ciStep, plan: plan, failureDetail: "Broker qualification requires read-only authorization", neededInput: "Approve broker access",
-            attemptsUsed: 0, maxAttempts: 2, triedRemedies: []
-        )
+        let extAuth = CockpitRecoveryPlanner.diagnose(CockpitRecoveryRequest(
+            step: ciStep,
+            plan: plan,
+            failure: CockpitFailureReport(detail: "Broker qualification requires read-only authorization", neededInput: "Approve broker access"),
+            attempts: CockpitAttemptBudget(used: 0, max: 2, tried: [])
+        ))
         guard case .pauseForOwner(let authCause, _, let isExternal) = extAuth else {
             return XCTFail("Expected externalAuthorization pause")
         }
@@ -437,20 +443,30 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
         let approvedPlan = makePlan(steps: [s1, s2], controls: controls, criteria: ["Tests pass"])
 
         // Without explicit delegation: rejected.
-        let noDelegation = try XCTUnwrap(CockpitApproval(plan: approvedPlan, productionConfirmed: false, delegatedSubstitutions: false))
+        let noDelegation = try XCTUnwrap(CockpitApproval(plan: approvedPlan, productionConfirmed: false, delegation: CockpitSubstitutionDelegation(allowed: false)))
         let candidate = CockpitRecoveryPlanner.substituteAgent(in: approvedPlan, stepIndex: 0, newAgent: "Claude Code")
-        let rejectedNoDelegation = CockpitSubstitutionValidator.validate(
-            candidate: candidate, replacing: approvedPlan, approval: noDelegation,
-            fromStepIndex: 0, reason: "Codex unavailable", evidence: "Binary missing", environment: env()
-        )
+        let rejectedNoDelegation = CockpitSubstitutionValidator.validate(CockpitSubstitutionProposal(
+            candidate: candidate,
+            approvedPlan: approvedPlan,
+            approval: noDelegation,
+            fromStepIndex: 0,
+            reason: "Codex unavailable",
+            evidence: "Binary missing",
+            environment: env()
+        ))
         XCTAssertEqual(rejectedNoDelegation, .failure(.delegationNotGranted))
 
         // With explicit delegation: valid equivalent substitute is accepted.
-        let withDelegation = try XCTUnwrap(CockpitApproval(plan: approvedPlan, productionConfirmed: false, delegatedSubstitutions: true, substitutionLimit: 2))
-        let accepted = CockpitSubstitutionValidator.validate(
-            candidate: candidate, replacing: approvedPlan, approval: withDelegation,
-            fromStepIndex: 0, reason: "Codex unavailable", evidence: "Binary missing", environment: env()
-        )
+        let withDelegation = try XCTUnwrap(CockpitApproval(plan: approvedPlan, productionConfirmed: false, delegation: CockpitSubstitutionDelegation(allowed: true, maxSubstitutions: 2)))
+        let accepted = CockpitSubstitutionValidator.validate(CockpitSubstitutionProposal(
+            candidate: candidate,
+            approvedPlan: approvedPlan,
+            approval: withDelegation,
+            fromStepIndex: 0,
+            reason: "Codex unavailable",
+            evidence: "Binary missing",
+            environment: env()
+        ))
         guard case .success(let newApproval) = accepted else {
             return XCTFail("Expected valid equivalent substitution to pass: \(accepted)")
         }
@@ -459,10 +475,15 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
         // Widening permissions (enabling fileBugs) is rejected.
         var widened = candidate
         widened.controls.fileBugs = true
-        let rejectedWiden = CockpitSubstitutionValidator.validate(
-            candidate: widened, replacing: approvedPlan, approval: withDelegation,
-            fromStepIndex: 0, reason: "Enable bugs", evidence: "Needed", environment: env()
-        )
+        let rejectedWiden = CockpitSubstitutionValidator.validate(CockpitSubstitutionProposal(
+            candidate: widened,
+            approvedPlan: approvedPlan,
+            approval: withDelegation,
+            fromStepIndex: 0,
+            reason: "Enable bugs",
+            evidence: "Needed",
+            environment: env()
+        ))
         guard case .failure(.permissionsWidened) = rejectedWiden else {
             return XCTFail("Expected permissionsWidened rejection, got \(rejectedWiden)")
         }
@@ -470,19 +491,29 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
         // Changing completion criteria is rejected.
         var alteredCriteria = candidate
         alteredCriteria.successCriteria = ["Weaker check"]
-        let rejectedCriteria = CockpitSubstitutionValidator.validate(
-            candidate: alteredCriteria, replacing: approvedPlan, approval: withDelegation,
-            fromStepIndex: 0, reason: "Relax", evidence: "Too hard", environment: env()
-        )
+        let rejectedCriteria = CockpitSubstitutionValidator.validate(CockpitSubstitutionProposal(
+            candidate: alteredCriteria,
+            approvedPlan: approvedPlan,
+            approval: withDelegation,
+            fromStepIndex: 0,
+            reason: "Relax",
+            evidence: "Too hard",
+            environment: env()
+        ))
         XCTAssertEqual(rejectedCriteria, .failure(.criteriaChanged))
 
         // Introducing/altering production QA requires separate owner approval.
         var prodQA = candidate
         prodQA.productionQA = CockpitProductionQA(exactPlan: "Run prod", dataChangingActions: ["Delete"])
-        let rejectedProdQA = CockpitSubstitutionValidator.validate(
-            candidate: prodQA, replacing: approvedPlan, approval: withDelegation,
-            fromStepIndex: 0, reason: "Add prod QA", evidence: "Extra check", environment: env()
-        )
+        let rejectedProdQA = CockpitSubstitutionValidator.validate(CockpitSubstitutionProposal(
+            candidate: prodQA,
+            approvedPlan: approvedPlan,
+            approval: withDelegation,
+            fromStepIndex: 0,
+            reason: "Add prod QA",
+            evidence: "Extra check",
+            environment: env()
+        ))
         guard case .failure(.qaOrProductionConfirmationRequired) = rejectedProdQA else {
             return XCTFail("Expected qaOrProductionConfirmationRequired rejection, got \(rejectedProdQA)")
         }
@@ -490,7 +521,7 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
         // Applying the accepted substitution records what changed and why in the same run, keeping prior results intact.
         var run = CockpitRun(plan: approvedPlan)
         XCTAssertTrue(run.start(approval: withDelegation, at: 0))
-        XCTAssertTrue(run.completeCurrent(passed: true, detail: "Step 1 done", build: "b1"))
+        XCTAssertTrue(run.completeCurrent(.init(passed: true, detail: "Step 1 done", build: "b1")))
         let record = CockpitSubstitutionRecord(
             at: Date(),
             replacedStepIDs: [s2.id],
@@ -503,7 +534,7 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
             priorFingerprint: "old",
             newFingerprint: "new"
         )
-        XCTAssertTrue(run.applyDelegatedSubstitution(record, plan: candidate, approval: newApproval, at: 1, explanation: "Continuing at step 2 with substitute."))
+        XCTAssertTrue(run.applyDelegatedSubstitution(.init(record: record, plan: candidate, approval: newApproval, step: 1, explanation: "Continuing at step 2 with substitute.")))
         XCTAssertEqual(run.substitutions?.count, 1)
         XCTAssertEqual(run.results.first?.plan, approvedPlan, "prior results keep original plan association")
         XCTAssertEqual(run.results.first?.build, "b1", "prior results keep original build association")
@@ -524,9 +555,9 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
         let approval = try XCTUnwrap(CockpitApproval(plan: plan, productionConfirmed: false))
         var run = CockpitRun(plan: plan)
         XCTAssertTrue(run.start(approval: approval, at: 0))
-        XCTAssertTrue(run.completeCurrent(passed: true, detail: "Checkout ready", build: "rev1"))
-        XCTAssertTrue(run.completeCurrent(passed: false, detail: "Missing read-only broker qualification authorization", build: "", neededInput: "Grant read-only broker authorization or attach redacted evidence"))
-        XCTAssertTrue(run.completeCurrent(passed: false, detail: "No cached authorization token found", build: "", neededInput: "Grant read-only broker authorization or attach redacted evidence", recoveryAttempt: 1))
+        XCTAssertTrue(run.completeCurrent(.init(passed: true, detail: "Checkout ready", build: "rev1")))
+        XCTAssertTrue(run.completeCurrent(.init(passed: false, detail: "Missing read-only broker qualification authorization", build: "", neededInput: "Grant read-only broker authorization or attach redacted evidence")))
+        XCTAssertTrue(run.completeCurrent(.init(passed: false, detail: "No cached authorization token found", build: "", neededInput: "Grant read-only broker authorization or attach redacted evidence", recoveryAttempt: 1)))
 
         XCTAssertEqual(run.status, .paused)
         let handoff = run.effectivePauseHandoff
@@ -590,14 +621,14 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
         )
         let composed = CockpitManagedRun.compose(
             work: [step("Implement work")], criteria: ["Done"], feature: feature,
-            implementer: "Codex", reviewer: "Claude Code", delegation: []
+            agents: CockpitManagedAgents(implementer: "Codex", reviewer: "Claude Code", delegation: [])
         )
         let plan = makePlan(steps: composed.steps, criteria: composed.criteria, feature: feature)
         let approval = try XCTUnwrap(CockpitApproval(plan: plan, productionConfirmed: false))
         var run = CockpitRun(plan: plan)
         XCTAssertTrue(run.start(approval: approval, at: 0))
-        XCTAssertTrue(run.completeCurrent(passed: true, detail: "On branch", build: worktreeHead))
-        XCTAssertTrue(run.completeCurrent(passed: true, detail: "Implemented", build: worktreeHead))
+        XCTAssertTrue(run.completeCurrent(.init(passed: true, detail: "On branch", build: worktreeHead)))
+        XCTAssertTrue(run.completeCurrent(.init(passed: true, detail: "Implemented", build: worktreeHead)))
         run.updateManaged({ $0.revisions[plan.steps[0].id.uuidString] = worktreeHead; $0.revisions[plan.steps[1].id.uuidString] = worktreeHead })
 
         let continuation = CockpitContinuationPlan.make(run: run, delivery: delivery)
@@ -622,16 +653,22 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
         // Case 1: External evidence confirms interrupted PR step actually completed -> auto-continue while MarkView stays open (DEC-032).
         var completedDelivery = CockpitDeliveryEvidence(head: "abc123", currentBranch: "feat/recon", branchExists: true, github: true)
         completedDelivery.pullRequest = .init(number: 42, url: "https://example.invalid/42", state: "OPEN", headSHA: "abc123", mergeCommit: nil)
-        let completedOutcome = CockpitReconciliation.reconcile(
-            step: prStep, stepIndex: 0, run: run, beforeSnapshot: nil, afterSnapshot: nil, delivery: completedDelivery
-        )
+        let completedOutcome = CockpitReconciliation.reconcile(CockpitInterruption(
+            step: prStep,
+            stepIndex: 0,
+            run: run,
+            beforeSnapshot: nil,
+            afterSnapshot: nil,
+            delivery: completedDelivery
+        ))
         guard case .completedVerified(let ev, _) = completedOutcome else {
             return XCTFail("Expected completedVerified, got \(completedOutcome)")
         }
         XCTAssertTrue(ev.contains("#42"))
 
         let openDecision = CockpitReconciliation.decide(
-            outcome: completedOutcome, run: run, stepIndex: 0, appClosed: false, approval: approval
+            outcome: completedOutcome,
+            resumption: CockpitResumption(run: run, stepIndex: 0, appClosed: false, approval: approval)
         )
         guard case .autoContinueCompleted(let nextIndex, _, _) = openDecision else {
             return XCTFail("Expected autoContinueCompleted while MarkView stays open, got \(openDecision)")
@@ -640,7 +677,8 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
 
         // Case 2: Same verified outcome, EXCEPT MarkView closed -> MUST require explicit owner decision (DEC-032 AC #8)!
         let closedDecision = CockpitReconciliation.decide(
-            outcome: completedOutcome, run: run, stepIndex: 0, appClosed: true, approval: approval
+            outcome: completedOutcome,
+            resumption: CockpitResumption(run: run, stepIndex: 0, appClosed: true, approval: approval)
         )
         guard case .requireOwnerDecision(let closedReason, _) = closedDecision else {
             return XCTFail("Expected requireOwnerDecision when MarkView closed, got \(closedDecision)")
@@ -650,14 +688,21 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
         // Case 3: Interrupted operation left NO local/external effects -> auto-retry once while open (AC #6).
         let cleanSnap = CockpitStepAudit.Snapshot(isGitRepository: true, head: "abc123", files: ["a.swift": "h1"], scenarios: [])
         let noPRDelivery = CockpitDeliveryEvidence(head: "abc123", currentBranch: "feat/recon", branchExists: true, github: true)
-        let cleanOutcome = CockpitReconciliation.reconcile(
-            step: prStep, stepIndex: 0, run: run, beforeSnapshot: cleanSnap, afterSnapshot: cleanSnap, delivery: noPRDelivery, preStepDelivery: noPRDelivery
-        )
+        let cleanOutcome = CockpitReconciliation.reconcile(CockpitInterruption(
+            step: prStep,
+            stepIndex: 0,
+            run: run,
+            beforeSnapshot: cleanSnap,
+            afterSnapshot: cleanSnap,
+            delivery: noPRDelivery,
+            preStepDelivery: noPRDelivery
+        ))
         guard case .noEffectsVerified = cleanOutcome else {
             return XCTFail("Expected noEffectsVerified, got \(cleanOutcome)")
         }
         let retryDecision = CockpitReconciliation.decide(
-            outcome: cleanOutcome, run: run, stepIndex: 0, appClosed: false, approval: approval, reconciliationRetriesUsed: 0
+            outcome: cleanOutcome,
+            resumption: CockpitResumption(run: run, stepIndex: 0, appClosed: false, approval: approval, reconciliationRetriesUsed: 0)
         )
         guard case .autoContinueRetry(let retryIndex, _) = retryDecision else {
             return XCTFail("Expected autoContinueRetry for verified clean slate, got \(retryDecision)")
@@ -666,15 +711,21 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
 
         // Case 4: Dirty files / moved HEAD -> outcome unknown -> MUST pause and require owner decision (AC #7).
         let dirtySnap = CockpitStepAudit.Snapshot(isGitRepository: true, head: "def456", files: ["a.swift": "h2"], scenarios: [])
-        let unknownOutcome = CockpitReconciliation.reconcile(
-            step: prStep, stepIndex: 0, run: run, beforeSnapshot: cleanSnap, afterSnapshot: dirtySnap, delivery: noPRDelivery
-        )
+        let unknownOutcome = CockpitReconciliation.reconcile(CockpitInterruption(
+            step: prStep,
+            stepIndex: 0,
+            run: run,
+            beforeSnapshot: cleanSnap,
+            afterSnapshot: dirtySnap,
+            delivery: noPRDelivery
+        ))
         guard case .unknown(_, let effects) = unknownOutcome else {
             return XCTFail("Expected unknown when HEAD and files changed, got \(unknownOutcome)")
         }
         XCTAssertFalse(effects.isEmpty)
         let unknownDecision = CockpitReconciliation.decide(
-            outcome: unknownOutcome, run: run, stepIndex: 0, appClosed: false, approval: approval
+            outcome: unknownOutcome,
+            resumption: CockpitResumption(run: run, stepIndex: 0, appClosed: false, approval: approval)
         )
         guard case .requireOwnerDecision = unknownDecision else {
             return XCTFail("Expected requireOwnerDecision for unknown outcome, got \(unknownDecision)")
@@ -696,9 +747,9 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
 
         // Step 1 fails (non-prerequisite), run records failure and continues independent work (Step 2).
         let qaProgress = CockpitProgress(passNumber: 1, activity: "QA failed", scenarioCoverage: [], bugs: ["BUG-901"], fixes: [], latestChange: "", blockers: [], buildLogPath: nil)
-        XCTAssertTrue(run.completeCurrent(passed: false, detail: "Checkout failed: BUG-901", build: "b1", progress: qaProgress, continuedAfterFailure: true))
-        XCTAssertTrue(run.completeCurrent(passed: true, detail: "Docs audited", build: "b1"))
-        XCTAssertTrue(run.completeCurrent(passed: true, detail: "Fixed BUG-901", build: "b2"))
+        XCTAssertTrue(run.completeCurrent(.init(passed: false, detail: "Checkout failed: BUG-901", build: "b1", progress: qaProgress, continuedAfterFailure: true)))
+        XCTAssertTrue(run.completeCurrent(.init(passed: true, detail: "Docs audited", build: "b1")))
+        XCTAssertTrue(run.completeCurrent(.init(passed: true, detail: "Fixed BUG-901", build: "b2")))
 
         // Final verification confirms all criteria with evidence AND explicitly confirms resolution of Step 1 / BUG-901.
         let finalProgress = CockpitProgress(
@@ -717,7 +768,7 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
             resolvedFailures: ["Discovery QA", "BUG-901"]
         )
         XCTAssertTrue(run.recordProgress(finalProgress, stepID: finalCheck.id))
-        XCTAssertTrue(run.completeCurrent(passed: true, detail: "Verified complete", build: "b2", progress: finalProgress))
+        XCTAssertTrue(run.completeCurrent(.init(passed: true, detail: "Verified complete", build: "b2", progress: finalProgress)))
 
         XCTAssertEqual(run.status, .finished)
         let verdict = run.completionVerdict
@@ -739,7 +790,7 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
 
         var run = CockpitRun(plan: plan)
         XCTAssertTrue(run.start(approval: approval, at: 0))
-        XCTAssertTrue(run.completeCurrent(passed: false, detail: "Checkout broken", build: "b1", continuedAfterFailure: true))
+        XCTAssertTrue(run.completeCurrent(.init(passed: false, detail: "Checkout broken", build: "b1", continuedAfterFailure: true)))
         let partialProgress = CockpitProgress(
             passNumber: 1, activity: "Checked", scenarioCoverage: [], bugs: [], fixes: [], latestChange: "", blockers: [], buildLogPath: nil,
             criteriaResults: [
@@ -748,7 +799,7 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
             ]
         )
         XCTAssertTrue(run.recordProgress(partialProgress, stepID: finalCheck.id))
-        XCTAssertTrue(run.completeCurrent(passed: true, detail: "Ended", build: "b1", progress: partialProgress))
+        XCTAssertTrue(run.completeCurrent(.init(passed: true, detail: "Ended", build: "b1", progress: partialProgress)))
 
         let verdict = run.completionVerdict
         XCTAssertEqual(verdict.status, .failed)
@@ -781,19 +832,19 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
         let t0 = Date(timeIntervalSince1970: 1_800_000_000)
         var run = CockpitRun(plan: plan)
         XCTAssertTrue(run.start(approval: approval, at: 0, now: t0))
-        XCTAssertTrue(run.completeCurrent(passed: true, detail: "Designed", build: "b1", now: t0.addingTimeInterval(120)))
-        XCTAssertTrue(run.completeCurrent(passed: true, detail: "Coded", build: "b2", now: t0.addingTimeInterval(420)))
+        XCTAssertTrue(run.completeCurrent(.init(passed: true, detail: "Designed", build: "b1"), now: t0.addingTimeInterval(120)))
+        XCTAssertTrue(run.completeCurrent(.init(passed: true, detail: "Coded", build: "b2"), now: t0.addingTimeInterval(420)))
 
         let eventsByAgent: [String: [UsageEvent]] = [
             "Claude Code": [
-                UsageEvent(date: t0.addingTimeInterval(30), tokens: 12_000, costUSD: 0.18, inputTokens: 8_000, outputTokens: 2_000, cachedTokens: 2_000),
-                UsageEvent(date: t0.addingTimeInterval(90), tokens: 8_000, costUSD: 0.12, inputTokens: 5_000, outputTokens: 1_500, cachedTokens: 1_500)
+                UsageEvent(date: t0.addingTimeInterval(30), tokens: 12_000, costUSD: 0.18, split: .init(input: 8_000, output: 2_000, cached: 2_000)),
+                UsageEvent(date: t0.addingTimeInterval(90), tokens: 8_000, costUSD: 0.12, split: .init(input: 5_000, output: 1_500, cached: 1_500))
             ],
             "Codex": [
-                UsageEvent(date: t0.addingTimeInterval(200), tokens: 50_000, costUSD: nil, inputTokens: 30_000, outputTokens: 10_000, cachedTokens: 10_000),
-                UsageEvent(date: t0.addingTimeInterval(350), tokens: 30_000, costUSD: nil, inputTokens: 20_000, outputTokens: 5_000, cachedTokens: 5_000),
+                UsageEvent(date: t0.addingTimeInterval(200), tokens: 50_000, costUSD: nil, split: .init(input: 30_000, output: 10_000, cached: 10_000)),
+                UsageEvent(date: t0.addingTimeInterval(350), tokens: 30_000, costUSD: nil, split: .init(input: 20_000, output: 5_000, cached: 5_000)),
                 // Live running step (step 3: testStep, running at t0+420..t0+480)
-                UsageEvent(date: t0.addingTimeInterval(450), tokens: 10_000, costUSD: nil, inputTokens: 7_000, outputTokens: 2_000, cachedTokens: 1_000)
+                UsageEvent(date: t0.addingTimeInterval(450), tokens: 10_000, costUSD: nil, split: .init(input: 7_000, output: 2_000, cached: 1_000))
             ]
         ]
 
@@ -852,7 +903,7 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
         let approval = try XCTUnwrap(CockpitApproval(plan: plan, productionConfirmed: false))
         var run = CockpitRun(plan: plan)
         XCTAssertTrue(run.start(approval: approval, at: 0))
-        XCTAssertTrue(run.complete(stepID: step1.id, passed: true, detail: "Inventory complete", build: ""))
+        XCTAssertTrue(run.complete(stepID: step1.id, .init(passed: true, detail: "Inventory complete", build: "")))
 
         let actualCause = "The approved QA plan changed; review and approve the new plan."
         run.prepareAfterRestart(reason: actualCause, appClosed: false)
@@ -1025,16 +1076,16 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
         ]
 
         // Case A: WITH new evidence obtained after both failures supporting fallback B.
-        let decisionB = CockpitRecoveryPlanner.diagnose(
+        let decisionB = CockpitRecoveryPlanner.diagnose(CockpitRecoveryRequest(
             step: prereq,
             plan: plan,
-            failureDetail: "Staging port 9090 returned HTTP 500: stale build cache checksum mismatch",
-            neededInput: nil,
-            attemptsUsed: 2,
-            maxAttempts: 3,
-            triedRemedies: [primary, altA],
-            priorFailureDetails: priorFailures
-        )
+            failure: CockpitFailureReport(
+                detail: "Staging port 9090 returned HTTP 500: stale build cache checksum mismatch",
+                neededInput: nil,
+                priorDetails: priorFailures
+            ),
+            attempts: CockpitAttemptBudget(used: 2, max: 3, tried: [primary, altA])
+        ))
         guard case .tryRemedy(let chosenAssignment, _) = decisionB else {
             return XCTFail("Expected fallback B to be selected when supported by new evidence, got \(decisionB)")
         }
@@ -1042,30 +1093,30 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
 
         // Once fallback B is already tried, it must NOT be tried again even if an attempt appeared available,
         // nor once attemptsUsed reaches maxAttempts (3).
-        let alreadyTriedB = CockpitRecoveryPlanner.diagnose(
+        let alreadyTriedB = CockpitRecoveryPlanner.diagnose(CockpitRecoveryRequest(
             step: prereq,
             plan: plan,
-            failureDetail: "Staging port 9090 returned HTTP 500: stale build cache checksum mismatch",
-            neededInput: nil,
-            attemptsUsed: 2,
-            maxAttempts: 3,
-            triedRemedies: [primary, altA, altB],
-            priorFailureDetails: priorFailures + ["Staging port 9090 returned HTTP 500: stale build cache checksum mismatch"]
-        )
+            failure: CockpitFailureReport(
+                detail: "Staging port 9090 returned HTTP 500: stale build cache checksum mismatch",
+                neededInput: nil,
+                priorDetails: priorFailures + ["Staging port 9090 returned HTTP 500: stale build cache checksum mismatch"]
+            ),
+            attempts: CockpitAttemptBudget(used: 2, max: 3, tried: [primary, altA, altB])
+        ))
         guard case .pauseForOwner = alreadyTriedB else {
             return XCTFail("Expected pauseForOwner once fallback B is already tried, got \(alreadyTriedB)")
         }
 
-        let budgetExhausted = CockpitRecoveryPlanner.diagnose(
+        let budgetExhausted = CockpitRecoveryPlanner.diagnose(CockpitRecoveryRequest(
             step: prereq,
             plan: plan,
-            failureDetail: "Cache rebuild failed with missing artifact manifest",
-            neededInput: nil,
-            attemptsUsed: 3,
-            maxAttempts: 3,
-            triedRemedies: [primary, altA, altB],
-            priorFailureDetails: priorFailures + ["Staging port 9090 returned HTTP 500: stale build cache checksum mismatch"]
-        )
+            failure: CockpitFailureReport(
+                detail: "Cache rebuild failed with missing artifact manifest",
+                neededInput: nil,
+                priorDetails: priorFailures + ["Staging port 9090 returned HTTP 500: stale build cache checksum mismatch"]
+            ),
+            attempts: CockpitAttemptBudget(used: 3, max: 3, tried: [primary, altA, altB])
+        ))
         guard case .pauseForOwner = budgetExhausted else {
             return XCTFail("Expected pauseForOwner once all 3 attempts are used, got \(budgetExhausted)")
         }
@@ -1074,17 +1125,17 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
         let approval = try XCTUnwrap(CockpitApproval(plan: plan, productionConfirmed: false))
         var run = CockpitRun(plan: plan)
         XCTAssertTrue(run.start(approval: approval, at: 0))
-        XCTAssertTrue(run.completeCurrent(passed: false, detail: "Port 8080 connection refused", build: "", nextRecoveryPlanned: true))
+        XCTAssertTrue(run.completeCurrent(.init(passed: false, detail: "Port 8080 connection refused", build: "", nextRecoveryPlanned: true)))
         XCTAssertEqual(run.status, .running)
-        XCTAssertTrue(run.completeCurrent(passed: false, detail: "Proxy restart failed; staging port 9090 ready", build: "", recoveryAttempt: 1, nextRecoveryPlanned: true))
+        XCTAssertTrue(run.completeCurrent(.init(passed: false, detail: "Proxy restart failed; staging port 9090 ready", build: "", recoveryAttempt: 1, nextRecoveryPlanned: true)))
         XCTAssertEqual(run.status, .running)
-        XCTAssertTrue(run.completeCurrent(passed: false, detail: "Staging port 9090 returned HTTP 500: stale build cache checksum mismatch", build: "", recoveryAttempt: 2, nextRecoveryPlanned: true))
+        XCTAssertTrue(run.completeCurrent(.init(passed: false, detail: "Staging port 9090 returned HTTP 500: stale build cache checksum mismatch", build: "", recoveryAttempt: 2, nextRecoveryPlanned: true)))
         XCTAssertEqual(run.status, .running)
-        XCTAssertTrue(run.completeCurrent(passed: true, detail: "Cleared stale build cache and rebuilt artifacts", build: "b1", recoveryAttempt: 3))
+        XCTAssertTrue(run.completeCurrent(.init(passed: true, detail: "Cleared stale build cache and rebuilt artifacts", build: "b1", recoveryAttempt: 3)))
         XCTAssertEqual(run.status, .running)
         XCTAssertEqual(run.currentIndex, 0, "Passing fallback B must recheck the original prerequisite before advancing")
         XCTAssertEqual(run.steps[0].status, .running)
-        XCTAssertTrue(run.completeCurrent(passed: true, detail: "Build proxy returned HTTP 200 on recheck", build: "b1"))
+        XCTAssertTrue(run.completeCurrent(.init(passed: true, detail: "Build proxy returned HTTP 200 on recheck", build: "b1")))
         XCTAssertEqual(run.steps[0].status, .passed)
         XCTAssertEqual(run.currentIndex, 1)
 
@@ -1097,16 +1148,12 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
             "No new evidence supporting stale build cache cleanup"
         ]
         for detail in unsupportedDetails {
-            let decision = CockpitRecoveryPlanner.diagnose(
+            let decision = CockpitRecoveryPlanner.diagnose(CockpitRecoveryRequest(
                 step: prereq,
                 plan: plan,
-                failureDetail: detail,
-                neededInput: nil,
-                attemptsUsed: 2,
-                maxAttempts: 3,
-                triedRemedies: [primary, altA],
-                priorFailureDetails: priorFailures
-            )
+                failure: CockpitFailureReport(detail: detail, neededInput: nil, priorDetails: priorFailures),
+                attempts: CockpitAttemptBudget(used: 2, max: 3, tried: [primary, altA])
+            ))
             guard case .pauseForOwner(let cause, _, let externalAuth) = decision else {
                 return XCTFail("Must NOT try fallback B for unsupported failure \"\(detail)\", got \(decision)")
             }
@@ -1134,31 +1181,23 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
         let reproducedDetail = "No credentials are required. The lint check failed."
         XCTAssertFalse(CockpitRecoveryPlanner.requiresExternalAuthorization(reproducedDetail))
 
-        let untypedCIDecision = CockpitRecoveryPlanner.diagnose(
+        let untypedCIDecision = CockpitRecoveryPlanner.diagnose(CockpitRecoveryRequest(
             step: ciStep,
             plan: ciPlan,
-            failureDetail: reproducedDetail,
-            neededInput: nil,
-            attemptsUsed: 0,
-            maxAttempts: 2,
-            triedRemedies: [],
-            failureCause: nil
-        )
+            failure: CockpitFailureReport(detail: reproducedDetail, neededInput: nil, cause: nil),
+            attempts: CockpitAttemptBudget(used: 0, max: 2, tried: [])
+        ))
         guard case .tryRemedy(let untypedAssignment, _) = untypedCIDecision else {
             return XCTFail("Expected repair path for untyped no-credentials lint failure, got \(untypedCIDecision)")
         }
         XCTAssertFalse(untypedAssignment.isEmpty)
 
-        let typedCIDecision = CockpitRecoveryPlanner.diagnose(
+        let typedCIDecision = CockpitRecoveryPlanner.diagnose(CockpitRecoveryRequest(
             step: ciStep,
             plan: ciPlan,
-            failureDetail: reproducedDetail,
-            neededInput: nil,
-            attemptsUsed: 0,
-            maxAttempts: 2,
-            triedRemedies: [],
-            failureCause: .lintFailure
-        )
+            failure: CockpitFailureReport(detail: reproducedDetail, neededInput: nil, cause: .lintFailure),
+            attempts: CockpitAttemptBudget(used: 0, max: 2, tried: [])
+        ))
         guard case .tryRemedy(let typedAssignment, _) = typedCIDecision else {
             return XCTFail("Expected repair path for typed lint_failure, got \(typedCIDecision)")
         }
@@ -1172,30 +1211,22 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
             prerequisite: true
         )
         let nonCIPlan = makePlan(steps: [localLintStep, verifyStep], controls: repairControls, criteria: ["Lint passes"])
-        let untypedNonCIDecision = CockpitRecoveryPlanner.diagnose(
+        let untypedNonCIDecision = CockpitRecoveryPlanner.diagnose(CockpitRecoveryRequest(
             step: localLintStep,
             plan: nonCIPlan,
-            failureDetail: reproducedDetail,
-            neededInput: nil,
-            attemptsUsed: 0,
-            maxAttempts: 2,
-            triedRemedies: [],
-            failureCause: nil
-        )
+            failure: CockpitFailureReport(detail: reproducedDetail, neededInput: nil, cause: nil),
+            attempts: CockpitAttemptBudget(used: 0, max: 2, tried: [])
+        ))
         guard case .tryRemedy = untypedNonCIDecision else {
             return XCTFail("Expected untyped non-CI prerequisite lint failure to stay on repair path, got \(untypedNonCIDecision)")
         }
 
-        let nonCIDecision = CockpitRecoveryPlanner.diagnose(
+        let nonCIDecision = CockpitRecoveryPlanner.diagnose(CockpitRecoveryRequest(
             step: localLintStep,
             plan: nonCIPlan,
-            failureDetail: reproducedDetail,
-            neededInput: nil,
-            attemptsUsed: 0,
-            maxAttempts: 2,
-            triedRemedies: [],
-            failureCause: .lintFailure
-        )
+            failure: CockpitFailureReport(detail: reproducedDetail, neededInput: nil, cause: .lintFailure),
+            attempts: CockpitAttemptBudget(used: 0, max: 2, tried: [])
+        ))
         guard case .tryRemedy = nonCIDecision else {
             return XCTFail("Expected typed non-CI prerequisite lint failure to stay on repair path, got \(nonCIDecision)")
         }
@@ -1203,31 +1234,23 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
         // Source-file code diagnostic naming CredentialsManager.swift with negated auth stays on repair path.
         let sourceDiagnostic = "No authorization needed; swiftlint warning in CredentialsManager.swift"
         XCTAssertFalse(CockpitRecoveryPlanner.requiresExternalAuthorization(sourceDiagnostic))
-        let sourceDiagDecision = CockpitRecoveryPlanner.diagnose(
+        let sourceDiagDecision = CockpitRecoveryPlanner.diagnose(CockpitRecoveryRequest(
             step: ciStep,
             plan: ciPlan,
-            failureDetail: sourceDiagnostic,
-            neededInput: nil,
-            attemptsUsed: 0,
-            maxAttempts: 2,
-            triedRemedies: [],
-            failureCause: nil
-        )
+            failure: CockpitFailureReport(detail: sourceDiagnostic, neededInput: nil, cause: nil),
+            attempts: CockpitAttemptBudget(used: 0, max: 2, tried: [])
+        ))
         guard case .tryRemedy = sourceDiagDecision else {
             return XCTFail("Expected repair path for swiftlint diagnostic mentioning CredentialsManager.swift, got \(sourceDiagDecision)")
         }
 
         // Actual authentication challenge: typed failureCause: .authenticationRequired pauses with one specific request.
-        let typedAuthDecision = CockpitRecoveryPlanner.diagnose(
+        let typedAuthDecision = CockpitRecoveryPlanner.diagnose(CockpitRecoveryRequest(
             step: ciStep,
             plan: ciPlan,
-            failureDetail: "Registry returned HTTP 401",
-            neededInput: nil,
-            attemptsUsed: 0,
-            maxAttempts: 2,
-            triedRemedies: [],
-            failureCause: .authenticationRequired
-        )
+            failure: CockpitFailureReport(detail: "Registry returned HTTP 401", neededInput: nil, cause: .authenticationRequired),
+            attempts: CockpitAttemptBudget(used: 0, max: 2, tried: [])
+        ))
         guard case .pauseForOwner(let typedAuthCause, let typedAuthNeed, let typedExternalAuth) = typedAuthDecision else {
             return XCTFail("Expected pauseForOwner for typed authentication_required, got \(typedAuthDecision)")
         }
@@ -1237,16 +1260,16 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
         XCTAssertTrue(typedAuthNeed.contains("Registry returned HTTP 401"))
 
         // Actual authentication challenge: untyped 401 Unauthorized with explicit neededInput.
-        let untypedAuthDecision = CockpitRecoveryPlanner.diagnose(
+        let untypedAuthDecision = CockpitRecoveryPlanner.diagnose(CockpitRecoveryRequest(
             step: ciStep,
             plan: ciPlan,
-            failureDetail: "GitHub API returned 401 Unauthorized; sign-in required",
-            neededInput: "Run gh auth login and retry",
-            attemptsUsed: 0,
-            maxAttempts: 2,
-            triedRemedies: [],
-            failureCause: nil
-        )
+            failure: CockpitFailureReport(
+                detail: "GitHub API returned 401 Unauthorized; sign-in required",
+                neededInput: "Run gh auth login and retry",
+                cause: nil
+            ),
+            attempts: CockpitAttemptBudget(used: 0, max: 2, tried: [])
+        ))
         guard case .pauseForOwner(let untypedAuthCause, let untypedAuthNeed, let untypedExternalAuth) = untypedAuthDecision else {
             return XCTFail("Expected pauseForOwner for untyped 401 challenge, got \(untypedAuthDecision)")
         }
@@ -1259,11 +1282,11 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
         var lintPausedRun = CockpitRun(plan: nonCIPlan)
         XCTAssertTrue(lintPausedRun.start(approval: lintApproval, at: 0))
         XCTAssertTrue(lintPausedRun.completeCurrent(
-            passed: false,
+            .init(passed: false,
             detail: "Lint violation in AuthBanner.swift: login required string exceeded line length",
             build: "",
             failureCause: .lintFailure,
-            pauseForOwner: true
+            pauseForOwner: true)
         ))
         lintPausedRun.setPauseHandoff(nil)
         let lintHandoff = CockpitPauseHandoff.make(for: lintPausedRun)
@@ -1273,12 +1296,12 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
         var authPausedRun = CockpitRun(plan: nonCIPlan)
         XCTAssertTrue(authPausedRun.start(approval: lintApproval, at: 0))
         XCTAssertTrue(authPausedRun.completeCurrent(
-            passed: false,
+            .init(passed: false,
             detail: "Upstream registry rejected request",
             build: "",
             neededInput: "Authenticate with the package registry and retry",
             failureCause: .authenticationRequired,
-            pauseForOwner: true
+            pauseForOwner: true)
         ))
         authPausedRun.setPauseHandoff(nil)
         let authHandoff = CockpitPauseHandoff.make(for: authPausedRun)
@@ -1320,8 +1343,8 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
         var evidenceRun = CockpitRun(plan: evidencePlan)
         let evidenceRunID = evidenceRun.id
         XCTAssertTrue(evidenceRun.start(approval: evidenceApproval, at: 0))
-        XCTAssertTrue(evidenceRun.completeCurrent(passed: true, detail: "Feature implemented", build: "b1"))
-        XCTAssertTrue(evidenceRun.completeCurrent(passed: true, detail: "Tests passed", build: "b2"))
+        XCTAssertTrue(evidenceRun.completeCurrent(.init(passed: true, detail: "Feature implemented", build: "b1")))
+        XCTAssertTrue(evidenceRun.completeCurrent(.init(passed: true, detail: "Tests passed", build: "b2")))
 
         let missingEvidenceProgress = CockpitProgress(
             passNumber: 1,
@@ -1338,25 +1361,22 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
         )
         let missingPreview = evidenceRun.previewingStepResult(
             stepID: finalStep.id,
-            passed: true,
+            .init(passed: true,
             detail: "Verification ended without criterion evidence",
             build: "b2",
-            progress: missingEvidenceProgress
+            progress: missingEvidenceProgress)
         )
         let missingVerdict = missingPreview.completionVerdict
         XCTAssertEqual(missingVerdict.status, .incomplete)
         XCTAssertFalse(missingVerdict.missingEvidence.isEmpty)
 
-        let gatherDecision = CockpitCompletionVerifier.planPostVerification(
+        let gatherDecision = CockpitCompletionVerifier.planPostVerification(CockpitPostVerificationRequest(
             run: missingPreview,
             finalStep: finalStep,
             verdict: missingVerdict,
-            failureDetail: "Missing evidence for All checks pass",
-            neededInput: nil,
-            failureCause: .missingEvidence,
-            attemptsUsed: 0,
-            triedRemedies: []
-        )
+            failure: CockpitFailureReport(detail: "Missing evidence for All checks pass", neededInput: nil, cause: .missingEvidence),
+            attempts: CockpitAttemptBudget(used: 0, tried: [])
+        ))
         guard case .gatherFreshEvidence(let gatherAssignment, let missingCriteria, _) = gatherDecision else {
             return XCTFail("Expected gatherFreshEvidence for missing final evidence, got \(gatherDecision)")
         }
@@ -1364,35 +1384,32 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
         XCTAssertTrue(gatherAssignment.lowercased().contains("read-only"))
 
         // Loop guard: passing the same read-only assignment in triedRemedies must not repeat it endlessly.
-        let repeatedGather = CockpitCompletionVerifier.planPostVerification(
+        let repeatedGather = CockpitCompletionVerifier.planPostVerification(CockpitPostVerificationRequest(
             run: missingPreview,
             finalStep: finalStep,
             verdict: missingVerdict,
-            failureDetail: "Missing evidence for All checks pass",
-            neededInput: nil,
-            failureCause: .missingEvidence,
-            attemptsUsed: 1,
-            triedRemedies: [gatherAssignment]
-        )
+            failure: CockpitFailureReport(detail: "Missing evidence for All checks pass", neededInput: nil, cause: .missingEvidence),
+            attempts: CockpitAttemptBudget(used: 1, tried: [gatherAssignment])
+        ))
         guard case .pauseForOwner = repeatedGather else {
             return XCTFail("Expected pauseForOwner when identical evidence-gathering remedy was already tried, got \(repeatedGather)")
         }
 
         // Simulate read-only evidence recovery passing (recoveryAttempt: 1), then final verification recheck.
         XCTAssertTrue(evidenceRun.completeCurrent(
-            passed: false,
+            .init(passed: false,
             detail: "Missing evidence for All checks pass",
             build: "b2",
             progress: missingEvidenceProgress,
             nextRecoveryPlanned: true,
-            failureCause: .missingEvidence
+            failureCause: .missingEvidence)
         ))
         XCTAssertEqual(evidenceRun.status, .running)
         XCTAssertTrue(evidenceRun.completeCurrent(
-            passed: true,
+            .init(passed: true,
             detail: "Gathered read-only test log showing all checks passed on b2",
             build: "b2",
-            recoveryAttempt: 1
+            recoveryAttempt: 1)
         ))
         XCTAssertEqual(evidenceRun.status, .running)
         XCTAssertEqual(evidenceRun.currentIndex, 2)
@@ -1411,7 +1428,7 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
             ]
         )
         XCTAssertTrue(evidenceRun.recordProgress(verifiedEvidenceProgress, stepID: finalStep.id))
-        XCTAssertTrue(evidenceRun.completeCurrent(passed: true, detail: "Verified complete", build: "b2", progress: verifiedEvidenceProgress))
+        XCTAssertTrue(evidenceRun.completeCurrent(.init(passed: true, detail: "Verified complete", build: "b2", progress: verifiedEvidenceProgress)))
 
         XCTAssertEqual(evidenceRun.id, evidenceRunID)
         XCTAssertEqual(evidenceRun.status, .finished)
@@ -1443,8 +1460,8 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
         var ciRun = CockpitRun(plan: ciPlan)
         let ciRunID = ciRun.id
         XCTAssertTrue(ciRun.start(approval: ciApproval, at: 0))
-        XCTAssertTrue(ciRun.completeCurrent(passed: true, detail: "Implemented change", build: "sha-1"))
-        XCTAssertTrue(ciRun.completeCurrent(passed: true, detail: "Initial CI check ran", build: "sha-1"))
+        XCTAssertTrue(ciRun.completeCurrent(.init(passed: true, detail: "Implemented change", build: "sha-1")))
+        XCTAssertTrue(ciRun.completeCurrent(.init(passed: true, detail: "Initial CI check ran", build: "sha-1")))
 
         let ciGapProgress = CockpitProgress(
             passNumber: 1,
@@ -1462,23 +1479,20 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
         )
         let ciPreview = ciRun.previewingStepResult(
             stepID: ciFinalStep.id,
-            passed: false,
+            .init(passed: false,
             detail: "CI checks failed on feat/demo",
             build: "sha-1",
             progress: ciGapProgress,
-            failureCause: .ciFailure
+            failureCause: .ciFailure)
         )
         let ciVerdict = ciPreview.completionVerdict
-        let ciDecision = CockpitCompletionVerifier.planPostVerification(
+        let ciDecision = CockpitCompletionVerifier.planPostVerification(CockpitPostVerificationRequest(
             run: ciPreview,
             finalStep: ciFinalStep,
             verdict: ciVerdict,
-            failureDetail: "CI checks failed on feat/demo",
-            neededInput: nil,
-            failureCause: .ciFailure,
-            attemptsUsed: 0,
-            triedRemedies: []
-        )
+            failure: CockpitFailureReport(detail: "CI checks failed on feat/demo", neededInput: nil, cause: .ciFailure),
+            attempts: CockpitAttemptBudget(used: 0, tried: [])
+        ))
         guard case .invokeAuthorizedRepair(let repairAssignment, let sourceStepID, _) = ciDecision else {
             return XCTFail("Expected invokeAuthorizedRepair for recoverable CI gap, got \(ciDecision)")
         }
@@ -1487,19 +1501,19 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
 
         // Execute authorized CI repair (recoveryAttempt: 1) and recheck final verification in the same run.
         XCTAssertTrue(ciRun.completeCurrent(
-            passed: false,
+            .init(passed: false,
             detail: "CI checks failed on feat/demo",
             build: "sha-1",
             progress: ciGapProgress,
             nextRecoveryPlanned: true,
-            failureCause: .ciFailure
+            failureCause: .ciFailure)
         ))
         XCTAssertEqual(ciRun.status, .running)
         XCTAssertTrue(ciRun.completeCurrent(
-            passed: true,
+            .init(passed: true,
             detail: "Repaired CI check on feat/demo and pushed sha-2",
             build: "sha-2",
-            recoveryAttempt: 1
+            recoveryAttempt: 1)
         ))
         XCTAssertEqual(ciRun.status, .running)
 
@@ -1518,7 +1532,7 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
             ]
         )
         XCTAssertTrue(ciRun.recordProgress(ciVerifiedProgress, stepID: ciFinalStep.id))
-        XCTAssertTrue(ciRun.completeCurrent(passed: true, detail: "Verified complete after CI repair", build: "sha-2", progress: ciVerifiedProgress))
+        XCTAssertTrue(ciRun.completeCurrent(.init(passed: true, detail: "Verified complete after CI repair", build: "sha-2", progress: ciVerifiedProgress)))
 
         XCTAssertEqual(ciRun.id, ciRunID)
         XCTAssertEqual(ciRun.status, .finished)
@@ -1542,8 +1556,8 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
         var run = CockpitRun(plan: plan)
         let originalRunID = run.id
         XCTAssertTrue(run.start(approval: approval, at: 0))
-        XCTAssertTrue(run.completeCurrent(passed: true, detail: "Export UI built", build: "b1"))
-        XCTAssertTrue(run.completeCurrent(passed: true, detail: "Smoke check passed", build: "b2"))
+        XCTAssertTrue(run.completeCurrent(.init(passed: true, detail: "Export UI built", build: "b1")))
+        XCTAssertTrue(run.completeCurrent(.init(passed: true, detail: "Smoke check passed", build: "b2")))
 
         let unmetProgress = CockpitProgress(
             passNumber: 1,
@@ -1561,20 +1575,19 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
         )
         let preview = run.previewingStepResult(
             stepID: s3.id,
-            passed: false,
+            .init(passed: false,
             detail: "Export button does not persist JSON",
             build: "b2",
-            progress: unmetProgress
+            progress: unmetProgress)
         )
         let verdict = preview.completionVerdict
-        let decision = CockpitCompletionVerifier.planPostVerification(
+        let decision = CockpitCompletionVerifier.planPostVerification(CockpitPostVerificationRequest(
             run: preview,
             finalStep: s3,
             verdict: verdict,
-            failureDetail: "Export button does not persist JSON",
-            neededInput: nil,
-            attemptsUsed: 0
-        )
+            failure: CockpitFailureReport(detail: "Export button does not persist JSON", neededInput: nil),
+            attempts: CockpitAttemptBudget(used: 0)
+        ))
         guard case .requestOwnerWriteApproval(let proposedAction, let missingCriteria, let reason) = decision else {
             return XCTFail("Expected requestOwnerWriteApproval for unmet criterion without authorized repair, got \(decision)")
         }
@@ -1592,11 +1605,11 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
         run.setPendingWriteApproval(pendingWrite)
         XCTAssertTrue(run.recordProgress(unmetProgress, stepID: s3.id))
         XCTAssertTrue(run.completeCurrent(
-            passed: false,
+            .init(passed: false,
             detail: "Owner approval required before writing JSON export fix",
             build: "b2",
             progress: unmetProgress,
-            pauseForOwner: true
+            pauseForOwner: true)
         ))
 
         XCTAssertEqual(run.status, .paused, "Run must pause for owner approval rather than finishing")
@@ -1644,7 +1657,7 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
         XCTAssertNil(run.pendingWriteApproval)
 
         // Complete the approved write step and re-run read-only final verification.
-        XCTAssertTrue(run.completeCurrent(passed: true, detail: "Implemented JSON persistence for Export button", build: "b3"))
+        XCTAssertTrue(run.completeCurrent(.init(passed: true, detail: "Implemented JSON persistence for Export button", build: "b3")))
         XCTAssertEqual(run.currentIndex, 3)
         XCTAssertEqual(run.steps[2].status, .passed)
         XCTAssertEqual(run.steps[3].status, .running)
@@ -1664,7 +1677,7 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
             ]
         )
         XCTAssertTrue(run.recordProgress(finalVerifiedProgress, stepID: s3.id))
-        XCTAssertTrue(run.completeCurrent(passed: true, detail: "Verified complete", build: "b3", progress: finalVerifiedProgress))
+        XCTAssertTrue(run.completeCurrent(.init(passed: true, detail: "Verified complete", build: "b3", progress: finalVerifiedProgress)))
 
         XCTAssertEqual(run.id, originalRunID)
         XCTAssertEqual(run.status, .finished)
@@ -1672,15 +1685,14 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
         XCTAssertEqual(run.steps.map(\.status), [.passed, .passed, .passed, .passed])
 
         // AC 8 handoff triggers: exhausted time limit, exhausted fix cycle limit, exhausted attempt budget, and unknown side effects.
-        let timeLimitDecision = CockpitCompletionVerifier.planPostVerification(
+        let timeLimitDecision = CockpitCompletionVerifier.planPostVerification(CockpitPostVerificationRequest(
             run: preview,
             finalStep: s3,
             verdict: verdict,
-            failureDetail: "Export button does not persist JSON",
-            neededInput: nil,
-            attemptsUsed: 0,
-            remainingTimeSeconds: 0
-        )
+            failure: CockpitFailureReport(detail: "Export button does not persist JSON", neededInput: nil),
+            attempts: CockpitAttemptBudget(used: 0),
+            conditions: CockpitRecoveryConditions(limits: CockpitRunLimits(remainingTimeSeconds: 0))
+        ))
         guard case .pauseForOwner(let timeCause, let timeNeed, let timeExtAuth) = timeLimitDecision else {
             return XCTFail("Expected pauseForOwner on exhausted time limit, got \(timeLimitDecision)")
         }
@@ -1688,15 +1700,14 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
         XCTAssertFalse(timeNeed.isEmpty)
         XCTAssertFalse(timeExtAuth)
 
-        let fixCycleLimitDecision = CockpitCompletionVerifier.planPostVerification(
+        let fixCycleLimitDecision = CockpitCompletionVerifier.planPostVerification(CockpitPostVerificationRequest(
             run: preview,
             finalStep: s3,
             verdict: verdict,
-            failureDetail: "Export button does not persist JSON",
-            neededInput: nil,
-            attemptsUsed: 0,
-            remainingFixCycles: 0
-        )
+            failure: CockpitFailureReport(detail: "Export button does not persist JSON", neededInput: nil),
+            attempts: CockpitAttemptBudget(used: 0),
+            conditions: CockpitRecoveryConditions(limits: CockpitRunLimits(remainingFixCycles: 0))
+        ))
         guard case .pauseForOwner(let cycleCause, let cycleNeed, let cycleExtAuth) = fixCycleLimitDecision else {
             return XCTFail("Expected pauseForOwner on exhausted fix cycle limit, got \(fixCycleLimitDecision)")
         }
@@ -1704,15 +1715,13 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
         XCTAssertFalse(cycleNeed.isEmpty)
         XCTAssertFalse(cycleExtAuth)
 
-        let attemptBudgetDecision = CockpitCompletionVerifier.planPostVerification(
+        let attemptBudgetDecision = CockpitCompletionVerifier.planPostVerification(CockpitPostVerificationRequest(
             run: preview,
             finalStep: s3,
             verdict: verdict,
-            failureDetail: "Export button does not persist JSON",
-            neededInput: nil,
-            attemptsUsed: 3,
-            maxAttempts: 3
-        )
+            failure: CockpitFailureReport(detail: "Export button does not persist JSON", neededInput: nil),
+            attempts: CockpitAttemptBudget(used: 3, max: 3)
+        ))
         guard case .pauseForOwner(let budgetCause, let budgetNeed, let budgetExtAuth) = attemptBudgetDecision else {
             return XCTFail("Expected pauseForOwner on exhausted attempt budget, got \(attemptBudgetDecision)")
         }
@@ -1720,15 +1729,13 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
         XCTAssertFalse(budgetNeed.isEmpty)
         XCTAssertFalse(budgetExtAuth)
 
-        let unknownSideEffectsPostDecision = CockpitCompletionVerifier.planPostVerification(
+        let unknownSideEffectsPostDecision = CockpitCompletionVerifier.planPostVerification(CockpitPostVerificationRequest(
             run: preview,
             finalStep: s3,
             verdict: verdict,
-            failureDetail: "Remote deploy command dropped connection mid-flight",
-            neededInput: nil,
-            failureCause: .unknownSideEffects,
-            attemptsUsed: 0
-        )
+            failure: CockpitFailureReport(detail: "Remote deploy command dropped connection mid-flight", neededInput: nil, cause: .unknownSideEffects),
+            attempts: CockpitAttemptBudget(used: 0)
+        ))
         guard case .pauseForOwner(let unknownPostCause, let unknownPostNeed, let unknownPostExtAuth) = unknownSideEffectsPostDecision else {
             return XCTFail("Expected pauseForOwner for unknown side effects, got \(unknownSideEffectsPostDecision)")
         }
@@ -1736,16 +1743,12 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
         XCTAssertFalse(unknownPostNeed.isEmpty)
         XCTAssertFalse(unknownPostExtAuth)
 
-        let unknownSideEffectsDiag = CockpitRecoveryPlanner.diagnose(
+        let unknownSideEffectsDiag = CockpitRecoveryPlanner.diagnose(CockpitRecoveryRequest(
             step: s1,
             plan: plan,
-            failureDetail: "Remote command dropped connection mid-flight",
-            neededInput: nil,
-            attemptsUsed: 0,
-            maxAttempts: 3,
-            triedRemedies: [],
-            failureCause: .unknownSideEffects
-        )
+            failure: CockpitFailureReport(detail: "Remote command dropped connection mid-flight", neededInput: nil, cause: .unknownSideEffects),
+            attempts: CockpitAttemptBudget(used: 0, max: 3, tried: [])
+        ))
         guard case .pauseForOwner(let unknownDiagCause, let unknownDiagNeed, let unknownDiagExtAuth) = unknownSideEffectsDiag else {
             return XCTFail("Expected pauseForOwner for unknown side effects in planner diagnosis, got \(unknownSideEffectsDiag)")
         }
@@ -1753,32 +1756,26 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
         XCTAssertFalse(unknownDiagNeed.isEmpty)
         XCTAssertFalse(unknownDiagExtAuth)
 
-        let timeLimitDiag = CockpitRecoveryPlanner.diagnose(
+        let timeLimitDiag = CockpitRecoveryPlanner.diagnose(CockpitRecoveryRequest(
             step: s1,
             plan: plan,
-            failureDetail: "Still failing",
-            neededInput: nil,
-            attemptsUsed: 0,
-            maxAttempts: 3,
-            triedRemedies: [],
-            remainingTimeSeconds: 0
-        )
+            failure: CockpitFailureReport(detail: "Still failing", neededInput: nil),
+            attempts: CockpitAttemptBudget(used: 0, max: 3, tried: []),
+            conditions: CockpitRecoveryConditions(limits: CockpitRunLimits(remainingTimeSeconds: 0))
+        ))
         guard case .pauseForOwner(let timeDiagCause, _, let timeDiagExtAuth) = timeLimitDiag else {
             return XCTFail("Expected pauseForOwner on exhausted time limit in planner diagnosis, got \(timeLimitDiag)")
         }
         XCTAssertEqual(timeDiagCause, .limitReached)
         XCTAssertFalse(timeDiagExtAuth)
 
-        let fixCycleLimitDiag = CockpitRecoveryPlanner.diagnose(
+        let fixCycleLimitDiag = CockpitRecoveryPlanner.diagnose(CockpitRecoveryRequest(
             step: s1,
             plan: plan,
-            failureDetail: "Still failing",
-            neededInput: nil,
-            attemptsUsed: 0,
-            maxAttempts: 3,
-            triedRemedies: [],
-            remainingFixCycles: 0
-        )
+            failure: CockpitFailureReport(detail: "Still failing", neededInput: nil),
+            attempts: CockpitAttemptBudget(used: 0, max: 3, tried: []),
+            conditions: CockpitRecoveryConditions(limits: CockpitRunLimits(remainingFixCycles: 0))
+        ))
         guard case .pauseForOwner(let cycleDiagCause, _, let cycleDiagExtAuth) = fixCycleLimitDiag else {
             return XCTFail("Expected pauseForOwner on exhausted fix cycle limit in planner diagnosis, got \(fixCycleLimitDiag)")
         }
@@ -1788,11 +1785,11 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
         var unknownPausedRun = CockpitRun(plan: plan)
         XCTAssertTrue(unknownPausedRun.start(approval: approval, at: 0))
         XCTAssertTrue(unknownPausedRun.completeCurrent(
-            passed: false,
+            .init(passed: false,
             detail: "Remote mutation timed out with unknown side effects",
             build: "",
             failureCause: .unknownSideEffects,
-            pauseForOwner: true
+            pauseForOwner: true)
         ))
         let unknownHandoff = CockpitPauseHandoff.make(for: unknownPausedRun)
         XCTAssertEqual(unknownHandoff.cause, .reconciliationUnknown)
@@ -1833,20 +1830,20 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
             let approval = try XCTUnwrap(CockpitApproval(plan: plan, productionConfirmed: false))
             var run = CockpitRun(plan: plan)
             XCTAssertTrue(run.start(approval: approval, at: 0, now: t0))
-            XCTAssertTrue(run.completeCurrent(passed: false, detail: "Port 8080 refused", build: "", nextRecoveryPlanned: true, now: t0.addingTimeInterval(10)))
-            XCTAssertTrue(run.completeCurrent(passed: false, detail: "Port 8080 restart failed", build: "", recoveryAttempt: 1, nextRecoveryPlanned: true, now: t0.addingTimeInterval(20)))
+            XCTAssertTrue(run.completeCurrent(.init(passed: false, detail: "Port 8080 refused", build: "", nextRecoveryPlanned: true), now: t0.addingTimeInterval(10)))
+            XCTAssertTrue(run.completeCurrent(.init(passed: false, detail: "Port 8080 restart failed", build: "", recoveryAttempt: 1, nextRecoveryPlanned: true), now: t0.addingTimeInterval(20)))
             if autonomous {
-                XCTAssertTrue(run.completeCurrent(passed: false, detail: "Port 9090 stale build cache mismatch", build: "", recoveryAttempt: 2, nextRecoveryPlanned: true, now: t0.addingTimeInterval(30)))
-                XCTAssertTrue(run.completeCurrent(passed: true, detail: "Cleared stale build cache", build: "b1", recoveryAttempt: 3, now: t0.addingTimeInterval(40)))
+                XCTAssertTrue(run.completeCurrent(.init(passed: false, detail: "Port 9090 stale build cache mismatch", build: "", recoveryAttempt: 2, nextRecoveryPlanned: true), now: t0.addingTimeInterval(30)))
+                XCTAssertTrue(run.completeCurrent(.init(passed: true, detail: "Cleared stale build cache", build: "b1", recoveryAttempt: 3), now: t0.addingTimeInterval(40)))
             } else {
-                XCTAssertTrue(run.completeCurrent(passed: false, detail: "Port 9090 failed after A", build: "", recoveryAttempt: 2, pauseForOwner: true, now: t0.addingTimeInterval(30)))
+                XCTAssertTrue(run.completeCurrent(.init(passed: false, detail: "Port 9090 failed after A", build: "", recoveryAttempt: 2, pauseForOwner: true), now: t0.addingTimeInterval(30)))
                 run.notePauseState(paused: false, reason: "", now: t0.addingTimeInterval(40))
                 XCTAssertTrue(run.retryFailedStep())
             }
-            XCTAssertTrue(run.completeCurrent(passed: true, detail: "Proxy ready", build: "b1", now: t0.addingTimeInterval(50)))
+            XCTAssertTrue(run.completeCurrent(.init(passed: true, detail: "Proxy ready", build: "b1"), now: t0.addingTimeInterval(50)))
             let prog = verifiedProgress(["Proxy ready"])
             XCTAssertTrue(run.recordProgress(prog, stepID: verify.id, now: t0.addingTimeInterval(55)))
-            XCTAssertTrue(run.completeCurrent(passed: true, detail: "Verified", build: "b1", progress: prog, now: t0.addingTimeInterval(60)))
+            XCTAssertTrue(run.completeCurrent(.init(passed: true, detail: "Verified", build: "b1", progress: prog), now: t0.addingTimeInterval(60)))
             return run
         }
 
@@ -1862,29 +1859,29 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
             XCTAssertTrue(run.start(approval: approval, at: 0, now: t0))
             if autonomous {
                 XCTAssertTrue(run.completeCurrent(
-                    passed: false,
+                    .init(passed: false,
                     detail: "No credentials are required. The lint check failed.",
                     build: "",
                     nextRecoveryPlanned: true,
-                    failureCause: .lintFailure,
+                    failureCause: .lintFailure),
                     now: t0.addingTimeInterval(10)
                 ))
-                XCTAssertTrue(run.completeCurrent(passed: true, detail: "Fixed lint violation", build: "b2", recoveryAttempt: 1, now: t0.addingTimeInterval(20)))
+                XCTAssertTrue(run.completeCurrent(.init(passed: true, detail: "Fixed lint violation", build: "b2", recoveryAttempt: 1), now: t0.addingTimeInterval(20)))
             } else {
                 XCTAssertTrue(run.completeCurrent(
-                    passed: false,
+                    .init(passed: false,
                     detail: "No credentials are required. The lint check failed.",
                     build: "",
-                    pauseForOwner: true,
+                    pauseForOwner: true),
                     now: t0.addingTimeInterval(10)
                 ))
                 run.notePauseState(paused: false, reason: "", now: t0.addingTimeInterval(20))
                 XCTAssertTrue(run.retryFailedStep())
             }
-            XCTAssertTrue(run.completeCurrent(passed: true, detail: "CI checks green", build: "b2", now: t0.addingTimeInterval(30)))
+            XCTAssertTrue(run.completeCurrent(.init(passed: true, detail: "CI checks green", build: "b2"), now: t0.addingTimeInterval(30)))
             let prog = verifiedProgress(["CI checks pass"])
             XCTAssertTrue(run.recordProgress(prog, stepID: verify.id, now: t0.addingTimeInterval(35)))
-            XCTAssertTrue(run.completeCurrent(passed: true, detail: "Verified", build: "b2", progress: prog, now: t0.addingTimeInterval(40)))
+            XCTAssertTrue(run.completeCurrent(.init(passed: true, detail: "Verified", build: "b2", progress: prog), now: t0.addingTimeInterval(40)))
             return run
         }
 
@@ -1896,24 +1893,24 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
             let approval = try XCTUnwrap(CockpitApproval(plan: plan, productionConfirmed: false))
             var run = CockpitRun(plan: plan)
             XCTAssertTrue(run.start(approval: approval, at: 0, now: t0))
-            XCTAssertTrue(run.completeCurrent(passed: true, detail: "Implemented", build: "b1", now: t0.addingTimeInterval(10)))
+            XCTAssertTrue(run.completeCurrent(.init(passed: true, detail: "Implemented", build: "b1"), now: t0.addingTimeInterval(10)))
             if autonomous {
                 XCTAssertTrue(run.completeCurrent(
-                    passed: false,
+                    .init(passed: false,
                     detail: "Missing evidence for All checks pass",
                     build: "b1",
                     nextRecoveryPlanned: true,
-                    failureCause: .missingEvidence,
+                    failureCause: .missingEvidence),
                     now: t0.addingTimeInterval(20)
                 ))
-                XCTAssertTrue(run.completeCurrent(passed: true, detail: "Gathered read-only test output", build: "b1", recoveryAttempt: 1, now: t0.addingTimeInterval(30)))
+                XCTAssertTrue(run.completeCurrent(.init(passed: true, detail: "Gathered read-only test output", build: "b1", recoveryAttempt: 1), now: t0.addingTimeInterval(30)))
             } else {
                 XCTAssertTrue(run.completeCurrent(
-                    passed: false,
+                    .init(passed: false,
                     detail: "Missing evidence for All checks pass",
                     build: "b1",
                     failureCause: .missingEvidence,
-                    pauseForOwner: true,
+                    pauseForOwner: true),
                     now: t0.addingTimeInterval(20)
                 ))
                 run.notePauseState(paused: false, reason: "", now: t0.addingTimeInterval(30))
@@ -1921,7 +1918,7 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
             }
             let prog = verifiedProgress(["All checks pass"])
             XCTAssertTrue(run.recordProgress(prog, stepID: verify.id, now: t0.addingTimeInterval(35)))
-            XCTAssertTrue(run.completeCurrent(passed: true, detail: "Verified", build: "b1", progress: prog, now: t0.addingTimeInterval(40)))
+            XCTAssertTrue(run.completeCurrent(.init(passed: true, detail: "Verified", build: "b1", progress: prog), now: t0.addingTimeInterval(40)))
             return run
         }
 
@@ -1934,21 +1931,21 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
             var run = CockpitRun(plan: plan)
             XCTAssertTrue(run.start(approval: approval, at: 0, now: t0))
             XCTAssertTrue(run.completeCurrent(
-                passed: false,
+                .init(passed: false,
                 detail: "Registry returned HTTP 401 Unauthorized",
                 build: "",
                 neededInput: "Complete registry login and retry",
                 failureCause: .authenticationRequired,
-                pauseForOwner: true,
+                pauseForOwner: true),
                 now: t0.addingTimeInterval(10)
             ))
             run.addNote(CockpitCuratorNote(at: t0.addingTimeInterval(20), text: "Completed registry login", kind: .stepResponse))
             run.notePauseState(paused: false, reason: "", now: t0.addingTimeInterval(25))
             XCTAssertTrue(run.retryFailedStep())
-            XCTAssertTrue(run.completeCurrent(passed: true, detail: "Registry access confirmed", build: "b1", now: t0.addingTimeInterval(35)))
+            XCTAssertTrue(run.completeCurrent(.init(passed: true, detail: "Registry access confirmed", build: "b1"), now: t0.addingTimeInterval(35)))
             let prog = verifiedProgress(["Registry verified"])
             XCTAssertTrue(run.recordProgress(prog, stepID: verify.id, now: t0.addingTimeInterval(40)))
-            XCTAssertTrue(run.completeCurrent(passed: true, detail: "Verified", build: "b1", progress: prog, now: t0.addingTimeInterval(45)))
+            XCTAssertTrue(run.completeCurrent(.init(passed: true, detail: "Verified", build: "b1", progress: prog), now: t0.addingTimeInterval(45)))
             return run
         }
 
@@ -1960,7 +1957,7 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
             let approval = try XCTUnwrap(CockpitApproval(plan: plan, productionConfirmed: false))
             var run = CockpitRun(plan: plan)
             XCTAssertTrue(run.start(approval: approval, at: 0, now: t0))
-            XCTAssertTrue(run.completeCurrent(passed: true, detail: "Implemented", build: "b1", now: t0.addingTimeInterval(10)))
+            XCTAssertTrue(run.completeCurrent(.init(passed: true, detail: "Implemented", build: "b1"), now: t0.addingTimeInterval(10)))
             let pending = CockpitPendingWriteApproval(
                 stepID: verify.id,
                 missingCriteria: ["Export persists JSON"],
@@ -1970,10 +1967,10 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
             )
             run.setPendingWriteApproval(pending, now: t0.addingTimeInterval(20))
             XCTAssertTrue(run.completeCurrent(
-                passed: false,
+                .init(passed: false,
                 detail: "Owner approval required before writing fix",
                 build: "b1",
-                pauseForOwner: true,
+                pauseForOwner: true),
                 now: t0.addingTimeInterval(20)
             ))
             run.decidePendingWriteApproval(approved: true, now: t0.addingTimeInterval(30))
@@ -1987,10 +1984,10 @@ final class CockpitUnattendedReliabilityHostTests: XCTestCase {
                 actionSummary: approved.proposedAction,
                 now: t0.addingTimeInterval(35)
             ))
-            XCTAssertTrue(run.completeCurrent(passed: true, detail: "Wrote JSON persistence fix", build: "b2", now: t0.addingTimeInterval(45)))
+            XCTAssertTrue(run.completeCurrent(.init(passed: true, detail: "Wrote JSON persistence fix", build: "b2"), now: t0.addingTimeInterval(45)))
             let prog = verifiedProgress(["Export persists JSON"])
             XCTAssertTrue(run.recordProgress(prog, stepID: verify.id, now: t0.addingTimeInterval(50)))
-            XCTAssertTrue(run.completeCurrent(passed: true, detail: "Verified", build: "b2", progress: prog, now: t0.addingTimeInterval(55)))
+            XCTAssertTrue(run.completeCurrent(.init(passed: true, detail: "Verified", build: "b2", progress: prog), now: t0.addingTimeInterval(55)))
             return run
         }
 

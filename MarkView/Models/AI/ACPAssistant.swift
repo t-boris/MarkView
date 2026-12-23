@@ -1,5 +1,4 @@
 import Foundation
-import Darwin
 #if canImport(MarkViewCore)
 import MarkViewCore
 #endif
@@ -23,306 +22,160 @@ enum ACPAssistant {
         return support.launchProfile(effort: effort)
     }
 
-    /// Ask `tool` once. Mirrors `CLICompletion.run` for the other assistants.
-    static func run(_ request: CLICompletion.Request, tool: CLITool, toolPath: String, model: String?, workDir: URL,
+    /// Which assistant is started for a request, and where.
+    struct Launch {
+        let tool: CLITool
+        let toolPath: String
+        let model: String?
+        let workDir: URL
+    }
+
+    /// Ask `launch.tool` once. Mirrors `CLICompletion.run` for the other assistants.
+    static func run(_ request: CLICompletion.Request, launch: Launch,
                     onDelta: (@Sendable (String) -> Void)?,
                     onActivity: (@Sendable (CLICompletion.Activity) -> Void)?) async throws -> CLICompletion.Result {
+        let tool = launch.tool
         let profile = profile(tool, effort: request.effort)
-        let root = request.readableFolder?.standardizedFileURL
-        let roots = [root].compactMap { $0 } + request.extraReadableFolders.map(\.standardizedFileURL)
-        // Reads inside the project (and the further readable folders) and searches; nothing when
-        // the request may not see files.
-        let permit: (String, [String: Any]) -> Bool = { kind, input in
-            guard let root else { return false }
-            switch kind {
-            case "search":
-                return true
-            case "read":
-                var paths = ((input["files"] as? [[String: Any]]) ?? []).compactMap { $0["path"] as? String }
-                paths += [input["path"] as? String].compactMap { $0 }
-                paths += (input["paths"] as? [String]) ?? [input["paths"] as? String].compactMap { $0 }
-                // A search without paths runs in the working directory: the project.
-                return paths.allSatisfy { path in
-                    let url = path.hasPrefix("/") ? URL(fileURLWithPath: path) : root.appendingPathComponent(path)
-                    let full = url.standardizedFileURL.path
-                    return roots.contains { full == $0.path || full.hasPrefix($0.path + "/") }
-                }
-            default:
-                return false
-            }
-        }
-        let state = RunState(onDelta: onDelta, onActivity: onActivity, noticePrefix: profile.noticePrefix)
-        let connection = ACPConnection(tool: tool, executable: toolPath, arguments: profile.arguments, workDir: workDir,
-                                       permit: permit, onUpdate: { update in state.receive(update) })
+        let state = ACPRunState(onDelta: onDelta, onActivity: onActivity, noticePrefix: profile.noticePrefix)
+        let command = ACPConnection.Command(executable: launch.toolPath, arguments: profile.arguments, workDir: launch.workDir)
+        let connection = ACPConnection(tool: tool, command: command,
+                                       permit: permission(for: request), onUpdate: { update in state.receive(update) })
 
         return try await withTaskCancellationHandler {
             try await connection.start()
             defer { connection.close() }
-            let timeout = request.timeout.map { seconds in
-                // task: this request's own timer; the `defer` right below cancels it when the request ends, however it ends
-                Task.detached {
-                    try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-                    if !Task.isCancelled { connection.fail(.timedOut(tool, seconds)) }
-                }
-            }
+            let timeout = timer(for: request, tool: tool, connection: connection)
             defer { timeout?.cancel() }
 
-            _ = try await connection.request("initialize", [
-                "protocolVersion": 1,
-                "clientCapabilities": ["fs": ["readTextFile": false, "writeTextFile": false], "terminal": false],
-                "clientInfo": ["name": "MarkView", "version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""],
-            ])
-            let session = try await connection.request("session/new", ["cwd": workDir.path, "mcpServers": []])
-            guard let sessionId = session["sessionId"] as? String else {
-                throw CLICompletion.Failure.invalidOutput(tool, "no session id")
-            }
-            connection.sessionId = sessionId
-            // Cline's Plan mode turns its editing tools off; the permissions above refuse the rest.
-            if let mode = profile.readOnlyMode {
-                _ = try await connection.request("session/set_mode", ["sessionId": sessionId, "modeId": mode])
-            }
-            if let model, !model.isEmpty {
-                // Cline accepts any model id and then answers nothing: check it against the account.
-                let offered = ((session["models"] as? [String: Any])?["availableModels"] as? [[String: Any]] ?? [])
-                    .compactMap { $0["modelId"] as? String }
-                if !offered.isEmpty, !offered.contains(model) {
-                    throw CLICompletion.Failure.failed(tool, "model “\(model)” is not offered by your \(tool.displayName) account. "
-                        + "Choose another \(tool.displayName) model in the toolbar's assistant menu.")
-                }
-                do {
-                    _ = try await connection.request("session/set_model", ["sessionId": sessionId, "modelId": model])
-                } catch {
-                    throw CLICompletion.Failure.failed(tool, "model “\(model)” is not available: \(error.localizedDescription) "
-                        + "Choose another \(tool.displayName) model in the toolbar's assistant menu.")
-                }
-            }
-
-            var reply = try await answer(composePrompt(request), tool: tool, connection: connection,
-                                         state: state, schema: request.jsonSchema)
-            var text = reply.text
-            var structured: Any?
-            if let schema = request.jsonSchema {
-                structured = parseJSON(text, schema: schema)
-                // A repair turn only helps a complete but malformed answer; re-sending a long one
-                // that already hit the output limit just truncates it again.
-                if structured == nil, !looksCutOff(text) {
-                    // One repair turn in the same session: the model sees its own answer.
-                    let repaired = try await answer("""
-                        Your last answer was not one valid JSON object matching the schema. Reply again with \
-                        only that JSON object — no prose, no Markdown fences.
-                        """, tool: tool, connection: connection, state: state, schema: schema)
-                    structured = parseJSON(repaired.text, schema: schema)
-                    if structured != nil { text = repaired.text; reply = repaired }
-                }
-                guard structured != nil else {
-                    throw CLICompletion.Failure.invalidOutput(tool, looksCutOff(text)
-                        ? "the answer was cut off before its JSON ended (\(text.count) characters"
-                          + (reply.continuations > 0
-                             ? " after \(reply.continuations) continuation turn" + (reply.continuations == 1 ? "" : "s")
-                             : "") + "). "
-                          + "Choose a model with a larger output limit, or split the request into smaller steps."
-                        : "expected JSON, got \(text.prefix(200))")
-                }
-            }
-            guard !text.isEmpty || structured != nil else {
-                throw CLICompletion.Failure.invalidOutput(tool, "empty answer")
-            }
-            return try CLICompletion.Result(text: text, structured: structured, inputTokens: state.inputTokens,
-                                        outputTokens: state.outputTokens, costUSD: nil)
+            try await openSession(launch, readOnlyMode: profile.readOnlyMode, connection: connection)
+            return try await complete(request, in: Session(tool: tool, connection: connection, state: state))
         } onCancel: {
             connection.cancel()
         }
     }
 
-    /// Why a turn ended, as far as the answer is concerned.
-    private enum TurnStop {
-        /// The model finished what it wanted to say.
-        case ended
-        /// It stopped at its output-token or tool-call limit, so the answer is unfinished.
-        case cutOff
-    }
-
-    /// How many continuation turns one answer may take; a long prototype file needs several.
-    private static let continuationLimit = 10
-
-    /// How much of the answer's beginning identifies a continuation that restarts it instead of
-    /// resuming, and how much of its end is compared against a continuation that repeats itself.
-    private static let restartProbe = 120
-    private static let overlapProbe = 600
-    /// How much of the unfinished answer the continuation prompt quotes back to the model; a model
-    /// that repeats itself usually repeats exactly this.
-    private static let quotedTail = 200
-    /// Shorter repeats are too likely to be ordinary text (indentation, a closing brace) to cut.
-    private static let minimumOverlap = 24
-    /// A continuation this short with no quote or escape in it is the model saying it has finished, not more
-    /// of a JSON answer; after two in a row the attempt ends instead of spending the rest of the budget.
-    private static let declineLength = 400
-    private static let declinesAllowed = 2
-    /// How many places where the answer may have started again `parseJSON` tries, latest first.
-    private static let restartCandidates = 40
-
-    /// A whole answer and how many continuation turns it took.
-    private struct Answer {
-        var text: String
-        var continuations: Int
-    }
-
-    /// A whole answer: the first turn plus continuation turns for as long as it is unfinished.
-    /// Without this a long structured answer (a whole prototype file) comes back cut in half and
-    /// fails to parse as JSON. A structured answer is unfinished while its JSON is still open —
-    /// a CLI may report a truncated turn as a normal end, so its stop reason cannot be trusted
-    /// alone; any other answer is unfinished when the CLI says the model stopped at a limit.
-    /// A structured answer that already parses is finished even when its text looks open: Copilot
-    /// streams every internal turn it takes at its output limit, so the text can hold a cut-off
-    /// first attempt before the complete one (BUG-056).
-    private static func answer(_ text: String, tool: CLITool, connection: ACPConnection,
-                               state: RunState, schema: [String: Any]?) async throws -> Answer {
-        var (whole, stop) = try await prompt(text, tool: tool, connection: connection, state: state)
-        var continuations = 0
-        var declined = 0
-        func unfinished() -> Bool {
-            guard let schema else { return stop == .cutOff }
-            return looksCutOff(whole) && parseJSON(whole, schema: schema) == nil
-        }
-        while continuations < continuationLimit, unfinished() {
-            continuations += 1
-            let (more, nextStop) = try await prompt("""
-                Your previous message stopped before the answer was complete. Continue it from exactly the \
-                character where it stopped: no repetition of what you already sent, no preamble, no Markdown \
-                fence, no closing remark. Your two messages are joined together character by character.
-
-                It ended with:
-                \(String(whole.suffix(quotedTail)))
-                """, tool: tool, connection: connection, state: state)
-            // The model is asked to resume, but it may repeat its tail or start the answer again;
-            // joined as-is, both leave an answer that never parses however many turns are spent.
-            guard let joined = join(whole, more) else { break }
-            whole = joined
-            stop = nextStop
-            if schema != nil, declines(more) {
-                declined += 1
-                if declined >= declinesAllowed { break }
-            } else {
-                declined = 0
+    /// Reads inside the project (and the further readable folders) and searches; nothing when
+    /// the request may not see files.
+    private static func permission(for request: CLICompletion.Request) -> (String, [String: Any]) -> Bool {
+        let root = request.readableFolder?.standardizedFileURL
+        let roots = [root].compactMap { $0 } + request.extraReadableFolders.map(\.standardizedFileURL)
+        return { kind, input in
+            guard let root else { return false }
+            switch kind {
+            case "search":
+                return true
+            case "read":
+                // A search without paths runs in the working directory: the project.
+                return requestedPaths(input).allSatisfy { isInside($0, roots: roots, relativeTo: root) }
+            default:
+                return false
             }
         }
-        return Answer(text: whole.trimmingCharacters(in: .whitespacesAndNewlines), continuations: continuations)
     }
 
-    /// The answer so far with the continuation turn `more` appended, or nil when it adds nothing new.
-    private static func join(_ whole: String, _ more: String) -> String? {
-        guard !more.isEmpty else { return nil }
-        // A restart: the continuation begins the way the answer itself began. Only a longer restart
-        // can carry the answer further than what is already here.
-        let head = String(whole.prefix(restartProbe))
-        if head.count == restartProbe, more.hasPrefix(head) {
-            return more.count > whole.count ? more : nil
-        }
-        // A repeat of exactly what the continuation prompt quoted back: the common case, and the
-        // only one that is unambiguous when the answer repeats itself in other ways too.
-        let quote = String(whole.suffix(quotedTail))
-        if quote.count >= minimumOverlap, more.hasPrefix(quote) {
-            let addition = String(more.dropFirst(quote.count))
-            return addition.isEmpty ? nil : whole + addition
-        }
-        // Any other repeat of the answer's end: take the longest one the two sides agree on.
-        let tail = Array(whole.suffix(overlapProbe))
-        let start = Array(more.prefix(overlapProbe))
-        var overlap = min(tail.count, start.count)
-        while overlap >= minimumOverlap {
-            if tail.suffix(overlap) == start.prefix(overlap) { break }
-            overlap -= 1
-        }
-        let addition = overlap >= minimumOverlap ? String(more.dropFirst(overlap)) : more
-        return addition.isEmpty ? nil : whole + addition
+    private static func requestedPaths(_ input: [String: Any]) -> [String] {
+        var paths = ((input["files"] as? [[String: Any]]) ?? []).compactMap { $0["path"] as? String }
+        paths += [input["path"] as? String].compactMap { $0 }
+        paths += (input["paths"] as? [String]) ?? [input["paths"] as? String].compactMap { $0 }
+        return paths
     }
 
-    /// Whether a continuation turn is prose that declines to continue ("The answer is complete.",
-    /// "Nothing further to add.") rather than more of the answer: short, no quote or escape that more
-    /// JSON would carry, and the wording of a model that believes it has finished.
-    private static func declines(_ more: String) -> Bool {
-        guard more.count < declineLength, !more.contains("\""), !more.contains("\\") else { return false }
-        return more.range(of: #"\b(complete|completed|finished|done|delivered|nothing (further|more|else|left)|no further|no (remaining|more) (content|text|characters))\b"#,
-                          options: [.regularExpression, .caseInsensitive]) != nil
+    private static func isInside(_ path: String, roots: [URL], relativeTo root: URL) -> Bool {
+        let url = path.hasPrefix("/") ? URL(fileURLWithPath: path) : root.appendingPathComponent(path)
+        let full = url.standardizedFileURL.path
+        return roots.contains { full == $0.path || full.hasPrefix($0.path + "/") }
     }
 
-    /// Whether the JSON in `text` is left open, i.e. the answer stopped in the middle of it.
-    /// A model often narrates before the answer ("I'll read the key files…") and that narration can
-    /// contain a complete `{…}` of its own, so every brace region is scanned: the answer is
-    /// unfinished when the last one never closes. Text with no JSON at all is not cut off: it is a
-    /// different answer than the one asked for, and a repair turn can still fix that.
-    private static func looksCutOff(_ text: String) -> Bool {
-        guard let last = jsonRegions(text).last else { return false }
-        return !last.closed
-    }
-
-    /// Every top-level brace region of `text`, in order: where it starts, the text of the region,
-    /// and whether it ever closed. A region that closes is followed by a search for the next one.
-    private static func jsonRegions(_ text: String) -> [(text: String, closed: Bool)] {
-        var regions: [(text: String, closed: Bool)] = []
-        var index = text.startIndex
-        while let start = text[index...].firstIndex(of: "{") {
-            var depth = 0
-            var inString = false
-            var escaped = false
-            var end: String.Index?
-            var cursor = start
-            while cursor < text.endIndex {
-                let character = text[cursor]
-                if escaped { escaped = false } else if inString {
-                    switch character {
-                    case "\\": escaped = true
-                    case "\"": inString = false
-                    default: break
-                    }
-                } else {
-                    switch character {
-                    case "\"": inString = true
-                    case "{", "[": depth += 1
-                    case "}", "]":
-                        depth -= 1
-                        if depth == 0 { end = cursor }
-                    default: break
-                    }
-                }
-                if end != nil { break }
-                cursor = text.index(after: cursor)
+    /// The request's own time limit: when it passes, the connection fails as timed out.
+    private static func timer(for request: CLICompletion.Request, tool: CLITool, connection: ACPConnection) -> Task<Void, Never>? {
+        request.timeout.map { seconds in
+            // task: this request's own timer; the `defer` of `run` cancels it when the request ends, however it ends
+            Task.detached {
+                try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                if !Task.isCancelled { connection.fail(.timedOut(tool, seconds)) }
             }
-            guard let end else {
-                regions.append((String(text[start...]), false))
-                return regions
-            }
-            regions.append((String(text[start...end]), true))
-            index = text.index(after: end)
         }
-        return regions
     }
 
-    /// One `session/prompt` turn: the answer text streamed while it ran, and why it stopped.
-    /// The text is not trimmed — a continuation turn resumes mid-token and its leading whitespace
-    /// can belong to the answer.
-    private static func prompt(_ text: String, tool: CLITool, connection: ACPConnection,
-                               state: RunState) async throws -> (text: String, stop: TurnStop) {
-        guard let sessionId = connection.sessionId else { throw CLICompletion.Failure.failed(tool, "no session") }
-        state.reset()   // anything streamed before this turn is not its answer
-        let result = try await connection.request("session/prompt", [
-            "sessionId": sessionId, "prompt": [["type": "text", "text": text]],
+    /// The handshake: a session in the working directory, in the read-only mode and with the model asked for.
+    private static func openSession(_ launch: Launch, readOnlyMode: String?, connection: ACPConnection) async throws {
+        _ = try await connection.request("initialize", [
+            "protocolVersion": 1,
+            "clientCapabilities": ["fs": ["readTextFile": false, "writeTextFile": false], "terminal": false],
+            "clientInfo": ["name": "MarkView", "version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""],
         ])
-        // Copilot reports the turn's tokens; Cline does not.
-        if let usage = result["usage"] as? [String: Any] {
-            state.addUsage(input: (usage["inputTokens"] as? NSNumber)?.intValue ?? 0,
-                           output: (usage["outputTokens"] as? NSNumber)?.intValue ?? 0)
+        let session = try await connection.request("session/new", ["cwd": launch.workDir.path, "mcpServers": []])
+        guard let sessionId = session["sessionId"] as? String else {
+            throw CLICompletion.Failure.invalidOutput(launch.tool, "no session id")
         }
-        switch result["stopReason"] as? String {
-        case "cancelled":
-            throw CancellationError()
-        case "refusal":
-            throw CLICompletion.Failure.failed(tool, "the model refused the request")
-        case "max_tokens", "max_turn_requests":
-            return (state.text, .cutOff)
-        default:
-            return (state.text, .ended)
+        connection.sessionId = sessionId
+        // Cline's Plan mode turns its editing tools off; the permissions above refuse the rest.
+        if let mode = readOnlyMode {
+            _ = try await connection.request("session/set_mode", ["sessionId": sessionId, "modeId": mode])
         }
+        if let model = launch.model, !model.isEmpty {
+            try await choose(model, offeredBy: session, tool: launch.tool, connection: connection)
+        }
+    }
+
+    private static func choose(_ model: String, offeredBy session: [String: Any], tool: CLITool,
+                               connection: ACPConnection) async throws {
+        // Cline accepts any model id and then answers nothing: check it against the account.
+        let offered = ((session["models"] as? [String: Any])?["availableModels"] as? [[String: Any]] ?? [])
+            .compactMap { $0["modelId"] as? String }
+        if !offered.isEmpty, !offered.contains(model) {
+            throw CLICompletion.Failure.failed(tool, "model “\(model)” is not offered by your \(tool.displayName) account. "
+                + "Choose another \(tool.displayName) model in the toolbar's assistant menu.")
+        }
+        do {
+            _ = try await connection.request("session/set_model", ["sessionId": session["sessionId"] ?? "", "modelId": model])
+        } catch {
+            throw CLICompletion.Failure.failed(tool, "model “\(model)” is not available: \(error.localizedDescription) "
+                + "Choose another \(tool.displayName) model in the toolbar's assistant menu.")
+        }
+    }
+
+    /// The answer to `request`, read as JSON when the request has a schema.
+    private static func complete(_ request: CLICompletion.Request, in session: Session) async throws -> CLICompletion.Result {
+        var reply = try await answer(composePrompt(request), in: session, schema: request.jsonSchema)
+        var structured: Any?
+        if let schema = request.jsonSchema {
+            let read = try await structuredAnswer(reply, schema: schema, in: session)
+            (reply, structured) = (read.reply, read.structured)
+        }
+        guard !reply.text.isEmpty || structured != nil else {
+            throw CLICompletion.Failure.invalidOutput(session.tool, "empty answer")
+        }
+        return try CLICompletion.Result(text: reply.text, structured: structured, inputTokens: session.state.inputTokens,
+                                        outputTokens: session.state.outputTokens, costUSD: nil)
+    }
+
+    /// The JSON object of `first`, asking once more when it is complete but malformed.
+    private static func structuredAnswer(_ first: Answer, schema: [String: Any],
+                                         in session: Session) async throws -> (reply: Answer, structured: Any) {
+        if let structured = parseJSON(first.text, schema: schema) { return (first, structured) }
+        // A repair turn only helps a complete but malformed answer; re-sending a long one
+        // that already hit the output limit just truncates it again.
+        if !looksCutOff(first.text) {
+            // One repair turn in the same session: the model sees its own answer.
+            let repaired = try await answer("""
+                Your last answer was not one valid JSON object matching the schema. Reply again with \
+                only that JSON object — no prose, no Markdown fences.
+                """, in: session, schema: schema)
+            if let structured = parseJSON(repaired.text, schema: schema) { return (repaired, structured) }
+        }
+        throw CLICompletion.Failure.invalidOutput(session.tool, unreadable(first))
+    }
+
+    /// Why an answer that has no JSON object could not be read.
+    private static func unreadable(_ reply: Answer) -> String {
+        guard looksCutOff(reply.text) else { return "expected JSON, got \(reply.text.prefix(200))" }
+        var turns = ""
+        if reply.continuations > 0 {
+            turns = " after \(reply.continuations) continuation turn" + (reply.continuations == 1 ? "" : "s")
+        }
+        return "the answer was cut off before its JSON ended (\(reply.text.count) characters" + turns + "). "
+            + "Choose a model with a larger output limit, or split the request into smaller steps."
     }
 
     /// Instructions first (ACP has no system prompt), then the schema, then the prompt.
@@ -350,46 +203,14 @@ enum ACPAssistant {
         return parts.joined(separator: "\n\n")
     }
 
-    /// The JSON object in `text` (a fenced block, one of its brace regions, or the outermost
-    /// braces), when it has every top-level key the schema requires. A model may narrate before
-    /// the answer, and that narration may contain braces of its own, so each complete brace region
-    /// is a candidate — the largest first, because the answer is the substantial one.
-    static func parseJSON(_ text: String, schema: [String: Any]) -> Any? {
-        var candidates = [text.trimmingCharacters(in: .whitespacesAndNewlines)]
-        if let fence = text.range(of: #"```(?:json)?\s*([\s\S]*?)```"#, options: .regularExpression) {
-            candidates.append(String(text[fence]).replacingOccurrences(of: #"^```(?:json)?\s*|```$"#, with: "", options: .regularExpression))
-        }
-        candidates += jsonRegions(text).filter(\.closed).map(\.text).sorted { $0.count > $1.count }
-        // A restart can begin inside the previous attempt's unfinished string, with whitespace after
-        // its opening brace. Look for schema keys so nested records cannot crowd out the real answer.
-        let required = schema["required"] as? [String] ?? []
-        let keys = Set((schema["properties"] as? [String: Any])?.keys.map { $0 } ?? []).union(required)
-        let keyPattern = keys.isEmpty ? #"(?:[^"\\]|\\.)*"# : keys.sorted().map(NSRegularExpression.escapedPattern(for:)).joined(separator: "|")
-        let pattern = #"\{\s*"(?:\#(keyPattern))"\s*:"#
-        let matches = (try? NSRegularExpression(pattern: pattern))?.matches(in: text, range: NSRange(text.startIndex..., in: text)) ?? []
-        let starts = matches.suffix(restartCandidates).compactMap { Range($0.range, in: text)?.lowerBound }
-        for start in starts.reversed() where start != text.startIndex {
-            if let region = jsonRegions(String(text[start...])).first, region.closed { candidates.append(region.text) }
-        }
-        if let open = text.firstIndex(of: "{"), let close = text.lastIndex(of: "}"), open < close {
-            candidates.append(String(text[open...close]))
-        }
-        for candidate in candidates {
-            guard let data = candidate.data(using: .utf8),
-                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  required.allSatisfy({ object[$0] != nil }) else { continue }
-            return object
-        }
-        return nil
-    }
-
     // MARK: - Models
 
     /// Start the assistant, open a session (no prompt, no tokens) and return the models it offers (`ACPModelListing`).
     static func listModels(_ tool: CLITool, toolPath: String) async throws -> [AIModelOption] {
         // Listing models runs no tool and needs no updates.
-        let connection = ACPConnection(tool: tool, executable: toolPath, arguments: profile(tool, effort: nil).arguments,
-                                       workDir: FileManager.default.temporaryDirectory,
+        let command = ACPConnection.Command(executable: toolPath, arguments: profile(tool, effort: nil).arguments,
+                                            workDir: FileManager.default.temporaryDirectory)
+        let connection = ACPConnection(tool: tool, command: command,
                                        permit: { _, _ in false }, onUpdate: { _ in })
         try await connection.start()
         defer { connection.close() }
@@ -408,269 +229,5 @@ enum ACPAssistant {
             return AIModelOption(id: id, name: row["name"] as? String ?? id, detail: (row["description"] as? String ?? id) + usage)
         }
         return models
-    }
-
-    // MARK: - Streaming state
-
-    /// The answer as it streams, and progress for the caller.
-    // unchecked Sendable: `lock` guards the answer and the token counts; the callbacks and the notice prefix are `let`.
-    private final class RunState: @unchecked Sendable {
-        private let lock = NSLock()
-        private var answer = ""
-        private var tokens = (input: 0, output: 0)
-        private let noticePrefix: String?
-        private let onDelta: (@Sendable (String) -> Void)?
-        private let onActivity: (@Sendable (CLICompletion.Activity) -> Void)?
-
-        init(onDelta: (@Sendable (String) -> Void)?, onActivity: (@Sendable (CLICompletion.Activity) -> Void)?,
-             noticePrefix: String?) {
-            self.onDelta = onDelta
-            self.onActivity = onActivity
-            self.noticePrefix = noticePrefix
-        }
-
-        var text: String { lock.lock(); defer { lock.unlock() }; return answer }
-        var inputTokens: Int { lock.lock(); defer { lock.unlock() }; return tokens.input }
-        var outputTokens: Int { lock.lock(); defer { lock.unlock() }; return tokens.output }
-
-        func reset() { lock.lock(); answer = ""; lock.unlock() }
-
-        func addUsage(input: Int, output: Int) {
-            lock.lock(); tokens.input += input; tokens.output += output; lock.unlock()
-        }
-
-        func receive(_ update: [String: Any]) {
-            switch update["sessionUpdate"] as? String {
-            case "agent_message_chunk":
-                guard let chunk = (update["content"] as? [String: Any])?["text"] as? String, !chunk.isEmpty else { return }
-                if let noticePrefix, chunk.hasPrefix(noticePrefix) { return }
-                lock.lock(); answer += chunk; let count = answer.count; lock.unlock()
-                onDelta?(chunk)
-                onActivity?(.writing(count))
-                onActivity?(.answerDelta(chunk))
-            case "agent_thought_chunk":
-                onActivity?(.thinking)
-            case "tool_call":
-                let input = update["rawInput"] as? [String: Any] ?? [:]
-                switch update["kind"] as? String {
-                case "read":
-                    // Copilot reports its grep/glob searches as reads too.
-                    if let pattern = input["pattern"] as? String {
-                        onActivity?(.search(pattern))
-                        return
-                    }
-                    let files = ((input["files"] as? [[String: Any]]) ?? []).compactMap { $0["path"] as? String }
-                    onActivity?(.read(files.first ?? (input["path"] as? String ?? "")))
-                case "search":
-                    let queries = (input["queries"] as? [String]) ?? [input["query"] as? String ?? ""]
-                    onActivity?(.search(queries.joined(separator: ", ")))
-                case "execute":
-                    onActivity?(.run(update["title"] as? String ?? "command"))
-                default:
-                    break
-                }
-            default:
-                break
-            }
-        }
-    }
-}
-
-// MARK: - JSON-RPC connection
-
-/// One `<cli> --acp` process and its JSON-RPC traffic. All state lives on `queue`.
-// unchecked Sendable: all state is touched only on `queue`, a serial queue; `permit` and `onUpdate` are fixed at construction.
-private final class ACPConnection: @unchecked Sendable {
-    /// Whether a tool call of `kind` with `input` may run.
-    let permit: (String, [String: Any]) -> Bool
-    /// `session/update` notifications (the `update` object).
-    let onUpdate: ([String: Any]) -> Void
-    var sessionId: String?
-
-    private let tool: CLITool
-    private let spec: SubprocessSpec
-    private let queue = DispatchQueue(label: "markview.acp")
-    private var child: SubprocessChild?
-    private var nextId = 1
-    private var pending: [Int: CheckedContinuation<Data, Error>] = [:]
-    private var lineBuffer = Data()
-    private var stderrTail = ""
-    private var failure: Error?
-
-    init(tool: CLITool, executable: String, arguments: [String], workDir: URL,
-         permit: @escaping (String, [String: Any]) -> Bool, onUpdate: @escaping ([String: Any]) -> Void) {
-        self.tool = tool
-        self.permit = permit
-        self.onUpdate = onUpdate
-        // Standard input stays open for the JSON-RPC requests; a stop ends the child's whole group two seconds after the request.
-        self.spec = SubprocessSpec(
-            executable: executable, arguments: arguments, cwd: workDir, timeout: 0
-        ).with {
-            $0.environment = ["PATH": CLIToolLocator.subprocessPath(toolPath: executable)]
-            $0.keepsInputOpen = true
-            $0.terminationGrace = 2
-        }
-    }
-
-    func start() async throws {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            queue.async { self.launch(continuation) }
-        }
-    }
-
-    /// Starts the process on `queue`, where its output and its exit are delivered too (in that order).
-    private func launch(_ continuation: CheckedContinuation<Void, Error>) {
-        do {
-            let started = try Subprocess.start(spec, queue: queue, onStdout: { [weak self] data in
-                self?.consume(data)
-            }, onStderr: { [weak self] data in
-                guard let self else { return }
-                self.stderrTail = String((self.stderrTail + String(decoding: data, as: UTF8.self)).suffix(3000))
-            }, onExit: { [weak self] child, exit in
-                AgentProcesses.remove(child)
-                guard let self else { return }
-                let detail = self.stderrTail.trimmingCharacters(in: .whitespacesAndNewlines)
-                let killed = exit.signaled && exit.status == SIGKILL
-                let name = self.tool.displayName
-                let message = (killed ? self.tool.provider.acp?.killedMessage : nil)
-                    ?? "\(name) exited (\(exit.status))" + (detail.isEmpty ? "" : ": \(detail.suffix(400))")
-                self.failAll(self.failure ?? CLICompletion.Failure.failed(self.tool, message))
-            })
-            child = started
-            AgentProcesses.add(started)
-            continuation.resume()
-        } catch {
-            continuation.resume(throwing: CLICompletion.Failure.failed(tool, error.localizedDescription))
-        }
-    }
-
-    /// Send a request and wait for its result.
-    func request(_ method: String, _ params: [String: Any]) async throws -> [String: Any] {
-        // The parameters reach the queue as JSON bytes (a Sendable value), not as a `[String: Any]`.
-        let encoded = try JSONSerialization.data(withJSONObject: params)
-        let result: Data = try await withCheckedThrowingContinuation { continuation in
-            queue.async {
-                if let failure = self.failure { continuation.resume(throwing: failure); return }
-                let id = self.nextId
-                self.nextId += 1
-                self.pending[id] = continuation
-                let params = (try? JSONSerialization.jsonObject(with: encoded)) ?? [String: Any]()
-                self.write(["jsonrpc": "2.0", "id": id, "method": method, "params": params])
-            }
-        }
-        guard let object = try JSONSerialization.jsonObject(with: result) as? [String: Any] else {
-            throw CLICompletion.Failure.invalidOutput(tool, "the ACP response was not a JSON object")
-        }
-        return object
-    }
-
-    /// Stop the turn (if any) and the process; waiting requests end as cancelled.
-    func cancel() {
-        queue.async {
-            if let sessionId = self.sessionId {
-                self.write(["jsonrpc": "2.0", "method": "session/cancel", "params": ["sessionId": sessionId]])
-            }
-            self.failAll(CancellationError())
-        }
-        // task: the kill that follows a polite stop 1 s later; weak self, and terminate() is idempotent
-        queue.asyncAfter(deadline: .now() + 1) { [weak self] in self?.terminate() }
-    }
-
-    /// End everything with `error` (a timeout).
-    func fail(_ error: CLICompletion.Failure) {
-        queue.async {
-            self.failAll(error)
-            self.terminate()
-        }
-    }
-
-    func close() {
-        queue.async { self.terminate() }
-    }
-
-    // MARK: - Private (on queue)
-
-    private func terminate() {
-        child?.closeInput()
-        child?.terminate()
-    }
-
-    private func failAll(_ error: Error) {
-        if failure == nil { failure = error }
-        let waiting = pending
-        pending.removeAll()
-        waiting.values.forEach { $0.resume(throwing: failure ?? error) }
-    }
-
-    private func write(_ message: [String: Any]) {
-        guard let child, var data = try? JSONSerialization.data(withJSONObject: message) else { return }
-        data.append(0x0A)
-        try? child.writeInput(data)
-    }
-
-    private func consume(_ data: Data) {
-        lineBuffer.append(data)
-        while let newline = lineBuffer.firstIndex(of: 0x0A) {
-            let line = lineBuffer[lineBuffer.startIndex..<newline]
-            lineBuffer = Data(lineBuffer[lineBuffer.index(after: newline)...])
-            guard let message = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] else { continue }
-            handle(message)
-        }
-    }
-
-    private func handle(_ message: [String: Any]) {
-        let method = message["method"] as? String
-        // A response to one of our requests.
-        if method == nil, let id = (message["id"] as? NSNumber)?.intValue, let continuation = pending.removeValue(forKey: id) {
-            if let error = message["error"] as? [String: Any] {
-                continuation.resume(throwing: CLICompletion.Failure.failed(tool, Self.readable(error, tool: tool)))
-            } else {
-                do {
-                    let result = message["result"] as? [String: Any] ?? [:]
-                    continuation.resume(returning: try JSONSerialization.data(withJSONObject: result))
-                } catch {
-                    continuation.resume(throwing: CLICompletion.Failure.invalidOutput(tool, "the ACP response was not valid JSON"))
-                }
-            }
-            return
-        }
-        guard let method else { return }
-        let params = message["params"] as? [String: Any] ?? [:]
-        // A request from Cline: only permissions are answered; the rest is declined.
-        if let id = message["id"] {
-            if method == "session/request_permission" {
-                let call = params["toolCall"] as? [String: Any] ?? [:]
-                let kind = call["kind"] as? String ?? "other"
-                let allowed = permit(kind, call["rawInput"] as? [String: Any] ?? [:])
-                let options = params["options"] as? [[String: Any]] ?? []
-                let wanted = allowed ? ["allow_once", "allow_always"] : ["reject_once", "reject_always"]
-                if let option = options.first(where: { wanted.contains($0["kind"] as? String ?? "") }),
-                   let optionId = option["optionId"] {
-                    write(["jsonrpc": "2.0", "id": id, "result": ["outcome": ["outcome": "selected", "optionId": optionId]]])
-                } else {
-                    write(["jsonrpc": "2.0", "id": id, "result": ["outcome": ["outcome": "cancelled"]]])
-                }
-            } else {
-                write(["jsonrpc": "2.0", "id": id, "error": ["code": -32601, "message": "\(method) is not supported by MarkView"]])
-            }
-            return
-        }
-        if method == "session/update", let update = params["update"] as? [String: Any] {
-            onUpdate(update)
-        }
-    }
-
-    /// A JSON-RPC error as a sentence; sign-in problems say how to sign in.
-    private static func readable(_ error: [String: Any], tool: CLITool) -> String {
-        var message = error["message"] as? String ?? "error \(error["code"] ?? "")"
-        if let data = error["data"] as? [String: Any], let detail = data["message"] as? String ?? data["details"] as? String {
-            message += ": " + detail
-        } else if let detail = error["data"] as? String {
-            message += ": " + detail
-        }
-        if message.localizedCaseInsensitiveContains("unauthorized") || message.localizedCaseInsensitiveContains("auth") {
-            message += " — sign in with `\(tool.binaryName) \(tool.loginCommand)` (DDE Settings → \(tool.displayName) → Login in Terminal)."
-        }
-        return message
     }
 }

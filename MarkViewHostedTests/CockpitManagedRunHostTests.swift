@@ -29,7 +29,7 @@ final class CockpitManagedRunHostTests: XCTestCase {
     private func managedPlan(_ checklist: DefinitionOfDone, work steps: [CockpitStep]? = nil) -> CockpitPlan {
         let context = feature(checklist)
         let composed = CockpitManagedRun.compose(work: steps ?? [work()], criteria: ["The feature works"], feature: context,
-                                                 implementer: "Codex", reviewer: "Claude Code", delegation: ["Codex"])
+                                                 agents: CockpitManagedAgents(implementer: "Codex", reviewer: "Claude Code", delegation: ["Codex"]))
         var plan = CockpitPlan(goal: "Implement", controls: CockpitControls(), scenarios: [], steps: composed.steps,
                                successCriteria: composed.criteria, unavailableOutcomes: [], alternatives: [], productionQA: nil)
         plan.feature = context
@@ -145,7 +145,7 @@ final class CockpitManagedRunHostTests: XCTestCase {
         delivery.head = "abc"
         delivery.github = false
         XCTAssertEqual(plan.steps[CockpitManagedRun.firstUnsupported(plan: plan, results: Array(results), managed: managed, delivery: delivery).index].kind, .pullRequest)
-        guard case .uncertain = CockpitManagedRun.support(for: plan.steps[prIndex], feature: plan.feature!, results: [], managed: managed, delivery: delivery) else {
+        guard case .uncertain = CockpitManagedRun.support(for: plan.steps[prIndex], feature: plan.feature!, evidence: .init(results: [], managed: managed, delivery: delivery)) else {
             return XCTFail("an unknown pull request must stay pending")
         }
     }
@@ -215,12 +215,12 @@ final class CockpitManagedRunHostTests: XCTestCase {
         let merge = plan.steps.first { $0.kind == .merge }!
         var delivery = CockpitDeliveryEvidence(head: "abc", currentBranch: "feat/sample", branchExists: true, github: true)
         delivery.pullRequest = .init(number: 9, url: "https://example.invalid/9", state: "OPEN", headSHA: "abc", mergeCommit: nil)
-        guard case .unsupported = CockpitManagedRun.support(for: merge, feature: plan.feature!, results: [], managed: .init(), delivery: delivery) else {
+        guard case .unsupported = CockpitManagedRun.support(for: merge, feature: plan.feature!, evidence: .init(results: [], managed: .init(), delivery: delivery)) else {
             return XCTFail("an open pull request is not merged")
         }
         // An agent merged it through its terminal: the merge step is supported by GitHub's answer, so the gate skips the action.
         delivery.pullRequest = .init(number: 9, url: "https://example.invalid/9", state: "MERGED", headSHA: "abc", mergeCommit: "0123456789abcdef")
-        guard case .supported(let evidence) = CockpitManagedRun.support(for: merge, feature: plan.feature!, results: [], managed: .init(), delivery: delivery) else {
+        guard case .supported(let evidence) = CockpitManagedRun.support(for: merge, feature: plan.feature!, evidence: .init(results: [], managed: .init(), delivery: delivery)) else {
             return XCTFail("a merged pull request is evidence of the merge")
         }
         XCTAssertEqual(evidence, "Pull request #9 is merged as 012345678.")
@@ -396,7 +396,7 @@ final class CockpitManagedRunHostTests: XCTestCase {
         for step in before { managed.revisions[step.id.uuidString] = "r1" }
         managed.revisions[reverify.id.uuidString] = "r2"
         let ran = before.map { passed(plan, $0) }
-        guard case .supported = CockpitManagedRun.support(for: tests, in: plan.steps, feature: plan.feature!, results: ran, managed: managed, delivery: delivery) else {
+        guard case .supported = CockpitManagedRun.support(for: tests, in: plan.steps, feature: plan.feature!, evidence: .init(results: ran, managed: managed, delivery: delivery)) else {
             return XCTFail("the tests ran again in the re-verification at the current revision")
         }
         XCTAssertEqual(plan.steps[CockpitManagedRun.firstUnsupported(plan: plan, results: ran, managed: managed, delivery: delivery).index].kind, .pullRequest)
@@ -419,10 +419,10 @@ final class CockpitManagedRunHostTests: XCTestCase {
         // at the release, it continued from step 1 and began to implement the feature again.
         let plan = managedPlan(done())
         let fix = try XCTUnwrap(plan.steps.firstIndex { $0.kind == .fix })
-        let approval = try XCTUnwrap(CockpitApproval(plan: plan, productionConfirmed: false, startingStep: fix))
+        let approval = try XCTUnwrap(CockpitApproval(plan: plan, productionConfirmed: false, review: CockpitLaunchReview(startingStep: fix)))
         var run = CockpitRun(plan: plan)
         XCTAssertTrue(run.start(approval: approval, at: fix))
-        XCTAssertTrue(run.completeCurrent(passed: true, detail: "No open findings", build: ""))
+        XCTAssertTrue(run.completeCurrent(.init(passed: true, detail: "No open findings", build: "")))
         run.prepareAfterRestart(reason: "Interrupted")
         let delivery = CockpitDeliveryEvidence(head: "r1", currentBranch: "feat/sample", branchExists: true, github: true)
         let continuation = CockpitContinuationPlan.make(run: run, delivery: delivery)
@@ -504,7 +504,7 @@ final class CockpitManagedRunHostTests: XCTestCase {
         store.setup(root: folder)
         defer { store.reset() }
         let root = try XCTUnwrap(store.root)
-        let ticket = CockpitAgentRegistry.register(root: root, findings: { state.findingsList() }) { _ in }
+        let ticket = CockpitAgentRegistry.register(root: root, handlers: .init(findings: { state.findingsList() })) { _ in }
         XCTAssertEqual(CockpitAgentRegistry.findings(root: root, token: ticket), list)
         XCTAssertNil(CockpitAgentRegistry.findings(root: root.appendingPathComponent("other"), token: ticket), "a ticket of another project reads nothing")
         // The tool an agent calls answers from the same ticket, in the project it belongs to.
@@ -527,8 +527,12 @@ final class CockpitManagedRunHostTests: XCTestCase {
         let fix = plan.steps.first { $0.kind == .fix }!
         let detail = "Completion condition unmet (missing_evidence): the individual findings were not delivered. npm run lint exited 0."
         func remedy(_ cause: CockpitFailureCause?) -> String? {
-            guard case .tryRemedy(let assignment, _) = CockpitRecoveryPlanner.diagnose(step: fix, plan: plan, failureDetail: detail, neededInput: nil,
-                                                                                    attemptsUsed: 0, maxAttempts: 3, triedRemedies: [], failureCause: cause) else { return nil }
+            guard case .tryRemedy(let assignment, _) = CockpitRecoveryPlanner.diagnose(CockpitRecoveryRequest(
+                step: fix,
+                plan: plan,
+                failure: CockpitFailureReport(detail: detail, neededInput: nil, cause: cause),
+                attempts: CockpitAttemptBudget(used: 0, max: 3, tried: [])
+            )) else { return nil }
             return assignment
         }
         XCTAssertEqual(remedy(nil)?.contains("lint failure"), true, "an untyped failure is still read from its words")
@@ -558,8 +562,8 @@ final class CockpitManagedRunHostTests: XCTestCase {
         var run = CockpitRun(plan: plan)
         XCTAssertTrue(run.start(approval: try XCTUnwrap(CockpitApproval(plan: plan, productionConfirmed: false)), at: 0))
         let merge = try XCTUnwrap(plan.steps.firstIndex { $0.kind == .merge })
-        for _ in 0..<merge { XCTAssertTrue(run.completeCurrent(passed: true, detail: "Done", build: "")) }
-        XCTAssertTrue(run.completeCurrent(passed: false, detail: "Merge the pull request is blocked by review findings without a verified fix", build: ""))
+        for _ in 0..<merge { XCTAssertTrue(run.completeCurrent(.init(passed: true, detail: "Done", build: ""))) }
+        XCTAssertTrue(run.completeCurrent(.init(passed: false, detail: "Merge the pull request is blocked by review findings without a verified fix", build: "")))
         let lines = CockpitManagedRun.deliveryStatus(run)
         guard case .blocked(let reason)? = lines.first(where: { $0.stepID == plan.steps[merge].id })?.state else { return XCTFail("merge is not shown as blocked") }
         XCTAssertTrue(reason.contains("review findings"))
@@ -573,7 +577,7 @@ final class CockpitManagedRunHostTests: XCTestCase {
         let approval = try XCTUnwrap(CockpitApproval(plan: plan, productionConfirmed: false))
         var run = CockpitRun(plan: plan)
         XCTAssertTrue(run.start(approval: approval, at: 0))
-        XCTAssertTrue(run.completeCurrent(passed: true, detail: "On the branch", build: ""))
+        XCTAssertTrue(run.completeCurrent(.init(passed: true, detail: "On the branch", build: "")))
         run.prepareAfterRestart(reason: "Time limit reached")
         XCTAssertTrue(run.isUnfinished)
         XCTAssertTrue(run.continueManaged(at: 1))

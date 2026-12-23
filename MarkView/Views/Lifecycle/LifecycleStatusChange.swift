@@ -35,7 +35,7 @@ enum LifecycleStatusChange {
     /// Asks for `status` of the item. Returns true when the status is now the requested one.
     private static func perform(store: FeatureStore, kind: IssueKind, issue: String, to status: String) async -> Bool {
         let actor = LifecycleActor.human(store.lifecycleActor)
-        let result = await store.lifecycle.request(kind, issue, to: status, actor: actor, surface: false)
+        let result = await store.lifecycle.request(kind, issue, to: status, actor: actor, with: TransitionRequestOptions(surface: false))
         switch result {
         case .applied, .unchanged, .duplicate:
             return true
@@ -45,7 +45,8 @@ enum LifecycleStatusChange {
             return true
         case .rejected(let rejection):
             guard let reason = askToForce(issue: issue, status: status, rejection: rejection) else { return false }
-            let forced = await store.lifecycle.request(kind, issue, to: status, actor: actor, reason: reason, force: true, surface: false)
+            let forced = await store.lifecycle.request(kind, issue, to: status, actor: actor,
+                                                       with: TransitionRequestOptions(reason: reason, force: true, surface: false))
             if forced.reachedStatus { return true }
             store.lastError = forced.explanation
             return false
@@ -61,11 +62,12 @@ enum LifecycleStatusChange {
         guard let reason = askReason(title: "Reopen \(issue)", message: "\(issue) goes back to \(status). The history keeps your reason.",
                                      button: "Reopen") else { return false }
         let actor = LifecycleActor.human(store.lifecycleActor)
-        let result = await store.lifecycle.request(kind, issue, to: status, actor: actor, reason: reason, surface: false)
+        let result = await store.lifecycle.request(kind, issue, to: status, actor: actor, with: TransitionRequestOptions(reason: reason, surface: false))
         if result.reachedStatus { return true }
         if case .rejected(let rejection) = result {
             guard let forced = askToForce(issue: issue, status: status, rejection: rejection) else { return false }
-            let again = await store.lifecycle.request(kind, issue, to: status, actor: actor, reason: forced, force: true, surface: false)
+            let again = await store.lifecycle.request(kind, issue, to: status, actor: actor,
+                                                      with: TransitionRequestOptions(reason: forced, force: true, surface: false))
             if again.reachedStatus { return true }
             store.lastError = again.explanation
             return false

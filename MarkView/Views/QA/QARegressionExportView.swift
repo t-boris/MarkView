@@ -23,12 +23,9 @@ struct QARegressionExportSheet: View {
         onClose: @escaping () -> Void
     ) {
         _model = StateObject(wrappedValue: QARegressionExportModel(
-            finding: finding,
-            run: run,
-            scenario: scenario,
+            origin: QARegressionOrigin(finding: finding, run: run, scenario: scenario, findingFrameURL: findingFrameURL),
             projectRoot: projectRoot,
             bugFiler: bugFiler,
-            findingFrameURL: findingFrameURL,
             onExported: onExported
         ))
         self.onClose = onClose

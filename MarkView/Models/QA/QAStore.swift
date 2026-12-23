@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 #if canImport(MarkViewCore)
 import MarkViewCore
 #endif
@@ -94,10 +95,19 @@ enum QAStore {
     /// Creates `.dde/qa/` with a `.gitignore` that ignores everything in it: runs hold frames and video.
     static func prepareLocalFolder(_ root: URL) {
         let folder = localFolder(root)
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        } catch {
+            // What is written into the folder next reports its own failure to the person.
+            AppLog.store.error("QA local folder could not be created: \(error.localizedDescription)")
+        }
         let ignore = folder.appendingPathComponent(".gitignore")
         if !FileManager.default.fileExists(atPath: ignore.path) {
-            try? AtomicFile.write("# End-to-End QA runs: recordings, frames and evidence stay out of Git.\n*\n", to: ignore)
+            do {
+                try AtomicFile.write("# End-to-End QA runs: recordings, frames and evidence stay out of Git.\n*\n", to: ignore)
+            } catch {
+                AppLog.store.error("QA .gitignore could not be written: \(error.localizedDescription)")
+            }
         }
     }
 
@@ -163,7 +173,12 @@ enum QAStore {
 
     static func deleteScenario(_ id: String, root: URL) {
         guard safeID(id) == id else { return }
-        try? FileManager.default.removeItem(at: scenariosFolder(root).appendingPathComponent(id + ".json"))
+        do {
+            try FileManager.default.removeItem(at: scenariosFolder(root).appendingPathComponent(id + ".json"))
+        } catch {
+            // The file stays, so the next load lists the scenario again.
+            AppLog.store.error("QA scenario could not be deleted: \(error.localizedDescription)")
+        }
     }
 
     // MARK: Runs

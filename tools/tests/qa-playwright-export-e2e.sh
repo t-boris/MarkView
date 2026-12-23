@@ -327,22 +327,26 @@ out_root = Path(sys.argv[2])
 port = sys.argv[3]
 work_dir = Path(sys.argv[4])
 
-swift_src = (repo_root / "MarkView/Models/QA/QARegressionExporter.swift").read_text(encoding="utf-8")
+swift_src = (repo_root / "MarkView/Models/QA/QARegressionExporter+Runner.swift").read_text(encoding="utf-8")
 
-def extract_raw_multiline(func_name: str) -> str:
-    anchor = f"private static func {func_name}("
-    start = swift_src.find(anchor)
-    assert start != -1, f"missing {func_name}"
-    open_marker = '#"""\n'
-    open_idx = swift_src.find(open_marker, start)
-    assert open_idx != -1, f"missing raw open in {func_name}"
-    body_start = open_idx + len(open_marker)
-    close_idx = swift_src.find('\n"""#', body_start)
-    assert close_idx != -1, f"missing raw close in {func_name}"
-    return swift_src[body_start:close_idx]
+def extract_raw_multiline(constant: str) -> str:
+    anchor = f"static let {constant} = "
+    for name in ("QARegressionRuntime.swift", "QARegressionRuntime+PNG.swift"):
+        runtime_text = (repo_root / "MarkView/Models/QA" / name).read_text(encoding="utf-8")
+        start = runtime_text.find(anchor)
+        if start == -1:
+            continue
+        open_marker = '#"""\n'
+        open_idx = runtime_text.find(open_marker, start)
+        assert open_idx != -1, f"missing raw open in {constant}"
+        body_start = open_idx + len(open_marker)
+        close_idx = runtime_text.find('\n"""#', body_start)
+        assert close_idx != -1, f"missing raw close in {constant}"
+        return runtime_text[body_start:close_idx]
+    raise AssertionError(f"missing {constant}")
 
-def extract_indented_multiline(func_name: str) -> str:
-    anchor = f"private static func {func_name}("
+def extract_indented_multiline(func_name: str, declaration: str = "static func {}(") -> str:
+    anchor = declaration.format(func_name)
     start = swift_src.find(anchor)
     assert start != -1, f"missing {func_name}"
     open_marker = '"""\n'
@@ -366,9 +370,13 @@ def extract_indented_multiline(func_name: str) -> str:
 def js_str(s: str) -> str:
     return json.dumps(s, ensure_ascii=False)
 
-runtime_js = extract_raw_multiline("renderRuntime")
+runtime_js = "\n\n".join(extract_raw_multiline(name) for name in (
+    "approvalSource", "setupSource", "pngDecodingSource", "visualComparisonSource"
+))
 config_js = extract_indented_multiline("renderConfig").replace("\\\\", "\\")
-runner_tpl = extract_indented_multiline("renderLocalRunner")
+runner_tpl = "\n\n".join([extract_indented_multiline("renderLocalRunner")] + [
+    extract_indented_multiline(name, "static let {} = ") for name in ("localRunnerProcess", "localRunnerMain")
+])
 
 def render_runner(base_url: str, target_kind: str, changes: list[str]) -> str:
     if not changes:
@@ -841,12 +849,26 @@ EOF
 
   swiftc -o "$WORK_DIR/swift-exporter" \
     MarkView/Models/QA/QARecordedAction.swift \
+    MarkView/Models/QA/QASecretGuard.swift \
     MarkView/Models/QA/QARegressionTest.swift \
     MarkView/Models/QA/QAVisualDiff.swift \
     MarkView/Models/QA/QARegressionExporter.swift \
+    MarkView/Models/QA/QARegressionAssertion.swift \
+    MarkView/Models/QA/QARegressionApproval.swift \
+    MarkView/Models/QA/QARegressionDraft+Make.swift \
+    MarkView/Models/QA/QARegressionDraft+Steps.swift \
+    MarkView/Models/QA/QARegressionExporter+Readme.swift \
+    MarkView/Models/QA/QARegressionExporter+Runner.swift \
+    MarkView/Models/QA/QARegressionExporter+Spec.swift \
+    MarkView/Models/QA/QARegressionExporter+Steps.swift \
+    MarkView/Models/QA/QARegressionExporter+Text.swift \
+    MarkView/Models/QA/QARegressionExporter+Write.swift \
+    MarkView/Models/QA/QARegressionRuntime.swift \
+    MarkView/Models/QA/QARegressionRuntime+PNG.swift \
     MarkView/Models/QA/QAEffort.swift \
     MarkView/Models/QA/QARun.swift \
     MarkView/Models/QA/QAScenario.swift \
+    MarkView/Models/QA/QAScenario+Problems.swift \
     MarkView/Models/QA/QAStore.swift \
     MarkView/Models/QA/QATestImage.swift \
     MarkView/Models/QA/QACredentials.swift \

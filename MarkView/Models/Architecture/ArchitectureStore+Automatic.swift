@@ -1,0 +1,216 @@
+import Foundation
+#if canImport(MarkViewCore)
+import MarkViewCore
+#endif
+
+// MARK: - Automatic code analysis (REQ-002 of automatic-code-architecture)
+
+extension ArchitectureStore {
+    /// What the automatic code analysis of the project is doing (REQ-002 of
+    /// automatic-code-architecture); the Code view shows it as one status line.
+    enum AutomaticState: Equatable {
+        case idle
+        case scanning
+        case analyzing(step: String)
+        case done(Date)
+        /// No CLI agent, or it is signed out (DEC-004).
+        case unavailable(reason: String)
+        /// The `xray.autoAnalyze` switch is off (DEC-001).
+        case off
+        /// The project exceeds the size cap (DEC-003); only the manual Refresh analyzes it.
+        case tooLarge(files: Int)
+        /// Nothing to analyze (for example no source files).
+        case skipped(reason: String)
+    }
+
+    /// Analyze the project's code in the background, without the X-Ray tab: a local scan,
+    /// then — when the source changed since the saved model — the code analysis and the
+    /// automatic scenario traces, one run at a time. Project scope only: folder X-Rays stay
+    /// manual. A start while a scan or analysis runs (the X-Ray tab restored first) is
+    /// taken up when that run ends; `reset` (project close or switch) cancels the run, and
+    /// a cancelled run commits nothing. With the `xray.autoAnalyze` switch off nothing runs
+    /// and the state is `.off` (DEC-001); the size cap (DEC-003) and a missing or signed-out
+    /// agent (DEC-004) end the run after the local scan, in `automaticState`. Either way the
+    /// project is watched for changes from here on (`noteProjectChanged`), so a later switch
+    /// or Refresh works without reopening. `force` is the Code view's Refresh (DEC-002): it
+    /// runs now, with the switch off, above the size cap and inside the 15 min interval, and
+    /// reads the model again even when the source did not change (cached answers make that free).
+    func startAutomaticCodeAnalysis(root: URL, db: SemanticDatabase?, force: Bool = false) {
+        guard projectRoot == nil else { return }
+        automaticContext = (root, db)
+        watchProjectChanges(root)
+        guard AIAssistantPreferences.autoAnalyze || force else {
+            automaticState = .off
+            return
+        }
+        guard !busy else {
+            // `endRun` of the active run arms the scheduler, whose decision is then to run.
+            scheduler.requestRun()
+            return
+        }
+        if rootPath == nil { rootPath = root.standardizedFileURL.path }
+        guard rootPath == root.standardizedFileURL.path else { return }
+        scheduler.lastChange = nil
+        let token = beginRun()
+        tasks.store(Task {
+            defer { endRun(token) }
+            await runAutomaticPipeline(root: root, db: db, force: force, token: token)
+        }, for: "analysis")
+    }
+
+    /// Changes below the project root reach `noteProjectChanged` through an FSEvents
+    /// stream (the file tree only reports its top level); one watcher per root.
+    private func watchProjectChanges(_ root: URL) {
+        if let watcher = changeWatcher {
+            if watcher.root.standardizedFileURL == root.standardizedFileURL { return }
+            watcher.stop()
+        }
+        let watcher = ProjectChangeWatcher(root: root) { [weak self] in self?.noteProjectChanged() }
+        watcher.start()
+        changeWatcher = watcher
+    }
+
+    /// The Code view's Refresh: the automatic pipeline, forced, for the project; a folder
+    /// X-Ray (outside the pipeline) re-runs its manual code analysis.
+    func refreshCode(root: URL, db: SemanticDatabase?) {
+        guard !busy else { return }
+        if projectRoot == nil {
+            startAutomaticCodeAnalysis(root: root, db: db, force: true)
+        } else {
+            analyzeCode(root: root, db: db)
+        }
+    }
+
+    /// The stages, chained explicitly inside one task so that cancellation reaches each.
+    /// `token` is this run's: after `reset` every state write is skipped, so a cancelled
+    /// run cannot overwrite the next workspace's state.
+    private func runAutomaticPipeline(root: URL, db: SemanticDatabase?, force: Bool, token: Int) async {
+        show(.scanning, run: token)
+        await showStoredSnapshot(db: db, run: token)
+        guard isLive(token) else { return }
+        guard let result = await performScan(root: root, db: db) else {
+            show(.idle, run: token)
+            return
+        }
+        guard isLive(token) else { return }
+        outlineContents(root: root)
+        scheduler.sourceFileCount = result.sourceFileCount
+        if !force, AutoAnalysisScheduler.exceedsSizeCap(result.sourceFileCount) {
+            show(.tooLarge(files: result.sourceFileCount), run: token)
+            return
+        }
+        guard let code = Self.codeFiles(in: snapshot) else {
+            show(.skipped(reason: "No source files to analyze"), run: token)
+            return
+        }
+        let (modelIsCurrent, tracesMissing) = staleness(of: code.modules)
+        if modelIsCurrent, !tracesMissing, !force {
+            show(.done(snapshot?.codeModel?.analyzedAt ?? Date()), run: token)
+            return
+        }
+
+        // DEC-004: no agent or signed out — local layers only, one quiet status line.
+        show(.analyzing(step: "Checking the assistant"), run: token)
+        let problem = await assistantProblem()
+        guard isLive(token) else { return }
+        if let problem {
+            show(.unavailable(reason: problem), run: token)
+            return
+        }
+        await analyzeAndTrace(root: root, db: db, readCode: !modelIsCurrent || force, token: token)
+    }
+
+    /// The saved architecture, read on the database's actor so the open does not block the UI.
+    private func showStoredSnapshot(db: SemanticDatabase?, run token: Int) async {
+        guard snapshot == nil else { return }
+        let stored = await storedSnapshot(db: db)
+        guard isLive(token), snapshot == nil, let stored else { return }
+        snapshot = stored
+        revision += 1
+    }
+
+    /// The run still owns the store: not reset and not cancelled.
+    private func isLive(_ token: Int) -> Bool {
+        token == runToken && !Task.isCancelled
+    }
+
+    private func show(_ state: AutomaticState, run token: Int) {
+        guard isLive(token) else { return }
+        automaticState = state
+    }
+
+    private func staleness(of modules: ArchView) -> (modelIsCurrent: Bool, tracesMissing: Bool) {
+        let signature = Self.sourceSignature(of: modules)
+        let model = snapshot?.codeModel
+        let modelIsCurrent = model != nil && signature != nil && model?.signature == signature
+        // Traces are current when the model chose none, when automatic sequences exist, or
+        // when the last automatic run traced this very source (even if every trace failed).
+        let tracesMissing = !(model?.scenarios ?? []).isEmpty
+            && snapshot?.codeSequences?.contains(where: \.auto) != true
+            && model?.tracedSignature != signature
+        return (modelIsCurrent, tracesMissing)
+    }
+
+    /// Why the project's assistant cannot be used now; nil when it can.
+    private func assistantProblem() async -> String? {
+        let tool = AIAssistantPreferences.backend(project: project)
+        let probe = await CLIToolLocator.probe(tool)
+        if let problem = probe.error { return "\(tool.displayName) is not available: \(problem)" }
+        return probe.loggedIn == false ? "\(tool.displayName) is signed out" : nil
+    }
+
+    private func analyzeAndTrace(root: URL, db: SemanticDatabase?, readCode: Bool, token: Int) async {
+        scheduler.lastAIRun = Date()
+        if readCode {
+            show(.analyzing(step: "Reading the code architecture"), run: token)
+            switch await performCodeAnalysis(root: root, db: db) {
+            case .analyzed: break
+            case .cancelled, .failed: show(.idle, run: token); return
+            }
+        }
+        guard isLive(token) else { return }
+        show(.analyzing(step: "Tracing scenarios"), run: token)
+        await performAutoScenarios(root: root, db: db)
+        show(.done(Date()), run: token)
+    }
+
+    /// The project's files changed (file-tree reload): refresh after the quiet period,
+    /// locally or with the assistant as `AutoAnalysisScheduler` decides (DEC-003).
+    /// Ignored for a project the automatic analysis never started for.
+    func noteProjectChanged() {
+        guard automaticContext != nil else { return }
+        scheduler.lastChange = Date()
+        armAutomaticRefresh()
+    }
+
+    /// Act on the scheduler's decision now, or sleep until it can decide.
+    func armAutomaticRefresh() {
+        tasks.cancel(key: "refresh")
+        guard let context = automaticContext else { return }
+        scheduler.enabled = AIAssistantPreferences.autoAnalyze
+        scheduler.runActive = busy
+        switch scheduler.decision(at: Date()) {
+        case .nothing, .waitForRun:
+            // The switch, the size cap or no change: nothing; a run's end arms again.
+            return
+        case .wait(let until):
+            sleepUntil(until)
+        case .rescan(let aiAllowedAt):
+            // Local only; the change stays recorded so the AI run follows when allowed.
+            scheduler.lastRescan = Date()
+            scan(root: context.root, db: context.db)
+            sleepUntil(aiAllowedAt)
+        case .analyze:
+            startAutomaticCodeAnalysis(root: context.root, db: context.db)
+        }
+    }
+
+    private func sleepUntil(_ date: Date) {
+        let seconds = max(0, date.timeIntervalSinceNow)
+        tasks.store(Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            self?.armAutomaticRefresh()
+        }, for: "refresh")
+    }
+}

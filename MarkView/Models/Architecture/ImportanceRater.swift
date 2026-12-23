@@ -105,6 +105,12 @@ enum ImportanceRater {
         var provisional: Bool?
     }
 
+    /// The items one rating call covers, and what they are all part of.
+    struct Batch {
+        var context: String
+        var items: [Item]
+    }
+
     static func schema(_ filter: Filter) -> [String: Any] { [
         "type": "object",
         "properties": [
@@ -177,10 +183,10 @@ enum ImportanceRater {
 
     /// A rating call: one pass over the given items — no file access, the fast model at
     /// low effort, short reasons — so an answer takes seconds, not minutes.
-    static func request(subject: Subject, filter: Filter = importance, context: String, items: [Item],
+    static func request(_ batch: Batch, subject: Subject, filter: Filter = importance,
                         language: String? = nil, project: URL?) -> CLICompletion.Request {
         let languageLine = language.map { "\n\nWrite the reasons in \($0). Keep the level values exactly as specified." } ?? ""
-        var request = CLICompletion.Request(project: project, prompt: prompt(context: context, items: items),
+        var request = CLICompletion.Request(project: project, prompt: prompt(context: batch.context, items: batch.items),
                                             systemPrompt: systemPrompt(for: subject, filter: filter) + languageLine,
                                             jsonSchema: schema(filter))
         request.model = request.xrayModel

@@ -81,16 +81,41 @@ enum WorkspaceTabState: Codable {
         case "file":
             self = .file(url: try body.decode(URL.self, forKey: Key("url")), draft: try body.decodeIfPresent(WorkspaceDraft.self, forKey: Key("draft")),
                          notes: try body.decode(Bool.self, forKey: Key("notes")), scroll: try body.decode(Double.self, forKey: Key("scroll")))
-        case "image": self = .image(try body.decode(URL.self, forKey: .value))
-        case "pdf": self = .pdf(try body.decode(URL.self, forKey: .value))
-        case "archive": self = .archive(try body.decode(URL.self, forKey: .value))
         case "github": self = .github(try body.decode(GitHubItem.self, forKey: .value))
         case "architecture": self = .architecture(try body.decode(String.self, forKey: .value))
-        case "terminal": self = .terminal(try body.decode(URL.self, forKey: .value))
-        case "browser": self = .browser(try body.decode(URL.self, forKey: .value))
-        case "data": self = .data(try body.decode(URL.self, forKey: .value))
-        // Any other name is a tool; one this version does not have is skipped when the window is restored.
-        default: self = .tool(ToolID(rawValue: name.stringValue))
+        default:
+            if let make = Self.urlCase(named: name.stringValue) {
+                self = make(try body.decode(URL.self, forKey: .value))
+            } else {
+                // Any other name is a tool; one this version does not have is skipped when the window is restored.
+                self = .tool(ToolID(rawValue: name.stringValue))
+            }
+        }
+    }
+
+    /// The case saved under `name` whose one value is a URL; nil for every other name.
+    private static func urlCase(named name: String) -> ((URL) -> WorkspaceTabState)? {
+        switch name {
+        case "image": return WorkspaceTabState.image
+        case "pdf": return WorkspaceTabState.pdf
+        case "archive": return WorkspaceTabState.archive
+        case "terminal": return WorkspaceTabState.terminal
+        case "browser": return WorkspaceTabState.browser
+        case "data": return WorkspaceTabState.data
+        default: return nil
+        }
+    }
+
+    /// The name and the URL of a case whose one value is a URL; nil for every other case.
+    private var urlValue: (name: String, url: URL)? {
+        switch self {
+        case .image(let url): return ("image", url)
+        case .pdf(let url): return ("pdf", url)
+        case .archive(let url): return ("archive", url)
+        case .terminal(let directory): return ("terminal", directory)
+        case .browser(let url): return ("browser", url)
+        case .data(let url): return ("data", url)
+        case .file, .github, .architecture, .tool: return nil
         }
     }
 
@@ -100,6 +125,7 @@ enum WorkspaceTabState: Codable {
             var body = outer.nestedContainer(keyedBy: Key.self, forKey: Key(name))
             try body.encode(value, forKey: .value)
         }
+        if let urlValue { return try single(urlValue.name, urlValue.url) }
         switch self {
         case .file(let url, let draft, let notes, let scroll):
             var body = outer.nestedContainer(keyedBy: Key.self, forKey: Key("file"))
@@ -107,15 +133,10 @@ enum WorkspaceTabState: Codable {
             try body.encodeIfPresent(draft, forKey: Key("draft"))
             try body.encode(notes, forKey: Key("notes"))
             try body.encode(scroll, forKey: Key("scroll"))
-        case .image(let url): try single("image", url)
-        case .pdf(let url): try single("pdf", url)
-        case .archive(let url): try single("archive", url)
         case .github(let item): try single("github", item)
         case .architecture(let scope): try single("architecture", scope)
-        case .terminal(let directory): try single("terminal", directory)
-        case .browser(let url): try single("browser", url)
-        case .data(let url): try single("data", url)
         case .tool(let id): _ = outer.nestedContainer(keyedBy: Key.self, forKey: Key(id.rawValue))
+        case .image, .pdf, .archive, .terminal, .browser, .data: break // written above, from `urlValue`
         }
     }
 }
@@ -170,7 +191,7 @@ actor WindowSessionStorage {
         }
         // URLs in this local archive must never turn into external open requests.
         guard loadedArchive.windows.allSatisfy({ state in
-            state.folder == nil || state.folder!.isFileURL
+            state.folder?.isFileURL ?? true
         }) else { return nil }
         var seen = Set<UUID>()
         return WindowSessionArchive(windows: loadedArchive.windows.filter { seen.insert($0.id).inserted })

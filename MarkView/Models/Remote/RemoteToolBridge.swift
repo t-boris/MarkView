@@ -101,9 +101,11 @@ enum RemoteUnixRPC {
     }
     static func write(_ fd: Int32, _ data: Data) -> Bool {
         data.withUnsafeBytes { raw in
+            // No base address means there are no bytes to write.
+            guard let base = raw.baseAddress else { return true }
             var offset = 0
             while offset < raw.count {
-                let count = Darwin.write(fd, raw.baseAddress! + offset, raw.count - offset)
+                let count = Darwin.write(fd, base + offset, raw.count - offset)
                 if count < 0 && errno == EINTR { continue }
                 guard count > 0 else { return false }
                 offset += count

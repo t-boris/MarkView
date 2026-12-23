@@ -22,7 +22,7 @@ func runQANativeBehaviorChecks(check: (String, Bool) -> Void) {
     func lines(_ snapshot: QANativeSnapshot) -> [String] { snapshot.text.components(separatedBy: "\n") }
 
     func render(_ elements: [QANativeElement], menus: [QANativeMenuEntry] = [], title: String = "Demo", omitted: Int = 0) -> QANativeSnapshot {
-        QANativeSnapshot.render(app: "Demo (com.example.demo)", windowTitle: title, elements: elements, menus: menus, omitted: omitted)
+        QANativeSnapshot.render(app: "Demo (com.example.demo)", windowTitle: title, elements: elements, menus: menus, coverage: QANativeCoverage(omitted: omitted))
     }
 
     /// The tree the fixture application shows through Accessibility (read from the real one), with the frames it has.
@@ -195,12 +195,12 @@ func runQANativeBehaviorChecks(check: (String, Bool) -> Void) {
             el("AXStaticText", value: "ACTIVITY", frame: CGRect(x: 10, y: 20, width: 80, height: 20)),
             el("AXCell", "", frame: CGRect(x: 100, y: 20, width: 60, height: 20), [el("AXStaticText", value: "4.70")]),
             el("AXTextField", sub: "AXSecureTextField", desc: "Password", value: "never-expose"),
-        ], menus: [], scoped: true)
+        ], menus: [], coverage: QANativeCoverage(scoped: true))
         check("dense: inspected text and prices have pointer refs from geometry", scoped.refs.values.contains { $0.summary == "text \"ACTIVITY\"" }
             && scoped.refs.values.contains { $0.summary == "cell \"4.70\"" })
         let tabGroup = el("AXGroup", "ACTIVITY", [el("AXStaticText", value: "ACTIVITY", frame: CGRect(x: 10, y: 20, width: 80, height: 20))])
         let tabOverview = render([tabGroup])
-        let tabScoped = QANativeSnapshot.render(app: "Demo", windowTitle: "Activity", elements: [tabGroup], menus: [], scoped: true)
+        let tabScoped = QANativeSnapshot.render(app: "Demo", windowTitle: "Activity", elements: [tabGroup], menus: [], coverage: QANativeCoverage(scoped: true))
         check("native group tab: the overview exposes an inspection route and its scoped label has a pointer ref",
               tabOverview.refs.values.contains { $0.summary == "group \"ACTIVITY\"" }
               && tabScoped.refs.values.contains { $0.summary == "text \"ACTIVITY\"" })

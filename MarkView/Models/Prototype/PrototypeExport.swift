@@ -76,7 +76,7 @@ enum PrototypeExport {
         try AtomicFile.write(readme(manifest: manifest), to: staging.appendingPathComponent("README.md"))
 
         try fm.createDirectory(at: archive.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? fm.removeItem(at: archive)
+        if fm.fileExists(atPath: archive.path) { try fm.removeItem(at: archive) }
         let zip = Subprocess.runBlocking(SubprocessSpec(
             executable: "/usr/bin/ditto",
             arguments: ["-c", "-k", "--norsrc", "--noextattr", "--noqtn", "--keepParent", staging.path, archive.path],

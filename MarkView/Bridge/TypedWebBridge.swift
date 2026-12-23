@@ -28,29 +28,38 @@ struct BridgeContract: Sendable {
         case string, int, number, boolean, object, array, any
     }
 
+    /// The rules a value of a declared kind has to keep.
+    struct Limits: Sendable {
+        var nonEmpty = false
+        var min: Double?
+        var max: Double?
+        var maxItems: Int?
+        var allowed: Set<String>?
+        var isUUID = false
+
+        /// The options of a spec written as an object (`nonEmpty`, `min`, `max`, `maxItems`, `enum`, `format`).
+        init(options: [String: Any] = [:]) {
+            nonEmpty = options["nonEmpty"] as? Bool ?? false
+            min = (options["min"] as? NSNumber)?.doubleValue
+            max = (options["max"] as? NSNumber)?.doubleValue
+            maxItems = (options["maxItems"] as? NSNumber)?.intValue
+            allowed = (options["enum"] as? [String]).map(Set.init)
+            isUUID = options["format"] as? String == "uuid"
+        }
+    }
+
     /// One payload, field or array element. A reference class: a spec for `object` and `array` holds further specs.
     final class Spec: Sendable {
         let kind: Kind
         let optional: Bool
-        let nonEmpty: Bool
-        let min: Double?
-        let max: Double?
-        let maxItems: Int?
-        let allowed: Set<String>?
-        let isUUID: Bool
+        let limits: Limits
         let fields: [String: Spec]
         let items: Spec?
 
-        init(kind: Kind, optional: Bool = false, nonEmpty: Bool = false, min: Double? = nil, max: Double? = nil, maxItems: Int? = nil,
-             allowed: Set<String>? = nil, isUUID: Bool = false, fields: [String: Spec] = [:], items: Spec? = nil) {
+        init(kind: Kind, optional: Bool = false, limits: Limits = Limits(), fields: [String: Spec] = [:], items: Spec? = nil) {
             self.kind = kind
             self.optional = optional
-            self.nonEmpty = nonEmpty
-            self.min = min
-            self.max = max
-            self.maxItems = maxItems
-            self.allowed = allowed
-            self.isUUID = isUUID
+            self.limits = limits
             self.fields = fields
             self.items = items
         }
@@ -135,49 +144,57 @@ struct BridgeContract: Sendable {
         return fields
     }
 
-    /// A spec is a type name (a primitive or a definition), optionally ending in `?`, or an object with `type` and its options.
-    private static func parseSpec(_ raw: Any, definitions: [String: Any], depth: Int, at: String) throws -> Spec {
-        guard depth < 8 else { throw LoadError.malformed("\(at): definitions nest too deep") }
+    /// A spec as it is written at one place: a type name, whether it may be missing, and its options.
+    private struct Written {
+        var typeName: String
         var optional = false
         var options: [String: Any] = [:]
-        var typeName: String
-        if let name = raw as? String {
-            typeName = name
-        } else if let object = raw as? [String: Any], let name = object["type"] as? String {
-            typeName = name
-            options = object
-            optional = object["optional"] as? Bool ?? false
-        } else {
-            throw LoadError.malformed("\(at): not a type")
+
+        /// A spec is a type name (a primitive or a definition), optionally ending in `?`, or an object with `type` and its options.
+        init(_ raw: Any, at: String) throws {
+            if let name = raw as? String {
+                typeName = name
+            } else if let object = raw as? [String: Any], let name = object["type"] as? String {
+                typeName = name
+                options = object
+                optional = object["optional"] as? Bool ?? false
+            } else {
+                throw LoadError.malformed("\(at): not a type")
+            }
+            if typeName.hasSuffix("?") {
+                optional = true
+                typeName.removeLast()
+            }
         }
-        if typeName.hasSuffix("?") {
-            optional = true
-            typeName.removeLast()
-        }
-        if Kind(rawValue: typeName) == nil {
+    }
+
+    private static func parseSpec(_ raw: Any, definitions: [String: Any], depth: Int, at: String) throws -> Spec {
+        guard depth < 8 else { throw LoadError.malformed("\(at): definitions nest too deep") }
+        let written = try Written(raw, at: at)
+        guard let kind = Kind(rawValue: written.typeName) else {
             // A definition: its own options apply, the use site can only make it optional.
-            guard let definition = definitions[typeName] else { throw LoadError.malformed("\(at): unknown type \(typeName)") }
+            guard let definition = definitions[written.typeName] else {
+                throw LoadError.malformed("\(at): unknown type \(written.typeName)")
+            }
             let resolved = try parseSpec(definition, definitions: definitions, depth: depth + 1, at: at)
-            return Spec(kind: resolved.kind, optional: optional || resolved.optional, nonEmpty: resolved.nonEmpty, min: resolved.min,
-                        max: resolved.max, maxItems: resolved.maxItems, allowed: resolved.allowed, isUUID: resolved.isUUID,
+            return Spec(kind: resolved.kind, optional: written.optional || resolved.optional, limits: resolved.limits,
                         fields: resolved.fields, items: resolved.items)
         }
-        let kind = Kind(rawValue: typeName)!
+        return try primitiveSpec(kind, written: written, definitions: definitions, depth: depth, at: at)
+    }
+
+    private static func primitiveSpec(_ kind: Kind, written: Written, definitions: [String: Any], depth: Int, at: String) throws -> Spec {
         var fields: [String: Spec] = [:]
-        if let rawFields = options["fields"] as? [String: Any] {
-            guard kind == .object else { throw LoadError.malformed("\(at): fields on a \(typeName)") }
+        if let rawFields = written.options["fields"] as? [String: Any] {
+            guard kind == .object else { throw LoadError.malformed("\(at): fields on a \(written.typeName)") }
             fields = try parseFields(rawFields, definitions: definitions, at: at)
         }
         var items: Spec?
-        if let rawItems = options["items"] {
-            guard kind == .array else { throw LoadError.malformed("\(at): items on a \(typeName)") }
+        if let rawItems = written.options["items"] {
+            guard kind == .array else { throw LoadError.malformed("\(at): items on a \(written.typeName)") }
             items = try parseSpec(rawItems, definitions: definitions, depth: depth + 1, at: at + "[]")
         }
-        return Spec(kind: kind, optional: optional, nonEmpty: options["nonEmpty"] as? Bool ?? false,
-                    min: (options["min"] as? NSNumber)?.doubleValue, max: (options["max"] as? NSNumber)?.doubleValue,
-                    maxItems: (options["maxItems"] as? NSNumber)?.intValue,
-                    allowed: (options["enum"] as? [String]).map(Set.init), isUUID: options["format"] as? String == "uuid",
-                    fields: fields, items: items)
+        return Spec(kind: kind, optional: written.optional, limits: Limits(options: written.options), fields: fields, items: items)
     }
 
     /// The message types of a channel.
@@ -194,48 +211,69 @@ struct BridgeContract: Sendable {
 
     /// What is wrong with `value` against `spec`, or nil. Names the field and the rule, never the value.
     func problem(with value: Any?, against spec: Spec, at path: String) -> String? {
-        if value == nil || value is NSNull {
+        guard let value, !(value is NSNull) else {
             return spec.optional ? nil : "\(path) is missing"
         }
-        let value = value!
         switch spec.kind {
-        case .any:
-            return nil
-        case .string:
-            guard let string = value as? String, !(value is NSNumber) else { return "\(path) is not a string" }
-            if spec.nonEmpty && string.isEmpty { return "\(path) is empty" }
-            if let allowed = spec.allowed, !allowed.contains(string) { return "\(path) is not a declared value" }
-            if spec.isUUID && UUID(uuidString: string) == nil { return "\(path) is not a UUID" }
-            return nil
-        case .int, .number:
-            guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else {
-                return "\(path) is not a \(spec.kind == .int ? "whole number" : "number")"
-            }
-            let double = number.doubleValue
-            guard double.isFinite else { return "\(path) is not finite" }
-            if spec.kind == .int && (double.rounded() != double || abs(double) > 9_007_199_254_740_992) { return "\(path) is not a whole number" }
-            if let min = spec.min, double < min { return "\(path) is below its minimum" }
-            if let max = spec.max, double > max { return "\(path) is above its maximum" }
-            return nil
-        case .boolean:
-            guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return "\(path) is not a boolean" }
-            return nil
-        case .object:
-            guard let object = value as? [String: Any] else { return "\(path) is not an object" }
-            for (name, field) in spec.fields.sorted(by: { $0.key < $1.key }) {
-                if let problem = problem(with: object[name], against: field, at: "\(path).\(name)") { return problem }
-            }
-            return nil
-        case .array:
-            guard let array = value as? [Any] else { return "\(path) is not an array" }
-            if let maxItems = spec.maxItems, array.count > maxItems { return "\(path) has too many items" }
-            if let items = spec.items {
-                for (index, element) in array.enumerated() {
-                    if let problem = problem(with: element, against: items, at: "\(path)[\(index)]") { return problem }
-                }
-            }
-            return nil
+        case .any: return nil
+        case .string: return stringProblem(value, spec.limits, at: path)
+        case .int, .number: return numberProblem(value, spec, at: path)
+        case .boolean: return booleanProblem(value, at: path)
+        case .object: return objectProblem(value, spec, at: path)
+        case .array: return arrayProblem(value, spec, at: path)
         }
+    }
+
+    private func stringProblem(_ value: Any, _ limits: Limits, at path: String) -> String? {
+        guard let string = value as? String, !(value is NSNumber) else { return "\(path) is not a string" }
+        if limits.nonEmpty && string.isEmpty { return "\(path) is empty" }
+        if let allowed = limits.allowed, !allowed.contains(string) { return "\(path) is not a declared value" }
+        if limits.isUUID && UUID(uuidString: string) == nil { return "\(path) is not a UUID" }
+        return nil
+    }
+
+    private func numberProblem(_ value: Any, _ spec: Spec, at path: String) -> String? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else {
+            return "\(path) is not a \(spec.kind == .int ? "whole number" : "number")"
+        }
+        let double = number.doubleValue
+        guard double.isFinite else { return "\(path) is not finite" }
+        if spec.kind == .int && !isWholeNumber(double) { return "\(path) is not a whole number" }
+        return rangeProblem(double, spec.limits, at: path)
+    }
+
+    /// A whole number that a double holds exactly (up to 2^53).
+    private func isWholeNumber(_ double: Double) -> Bool {
+        double.rounded() == double && abs(double) <= 9_007_199_254_740_992
+    }
+
+    private func rangeProblem(_ double: Double, _ limits: Limits, at path: String) -> String? {
+        if let min = limits.min, double < min { return "\(path) is below its minimum" }
+        if let max = limits.max, double > max { return "\(path) is above its maximum" }
+        return nil
+    }
+
+    private func booleanProblem(_ value: Any, at path: String) -> String? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return "\(path) is not a boolean" }
+        return nil
+    }
+
+    private func objectProblem(_ value: Any, _ spec: Spec, at path: String) -> String? {
+        guard let object = value as? [String: Any] else { return "\(path) is not an object" }
+        for (name, field) in spec.fields.sorted(by: { $0.key < $1.key }) {
+            if let problem = problem(with: object[name], against: field, at: "\(path).\(name)") { return problem }
+        }
+        return nil
+    }
+
+    private func arrayProblem(_ value: Any, _ spec: Spec, at path: String) -> String? {
+        guard let array = value as? [Any] else { return "\(path) is not an array" }
+        if let maxItems = spec.limits.maxItems, array.count > maxItems { return "\(path) has too many items" }
+        guard let items = spec.items else { return nil }
+        for (index, element) in array.enumerated() {
+            if let problem = problem(with: element, against: items, at: "\(path)[\(index)]") { return problem }
+        }
+        return nil
     }
 }
 

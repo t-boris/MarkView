@@ -23,13 +23,6 @@ enum CycleTimeBuilder {
     static func input(_ snapshot: CycleSnapshot, settings: CycleSettings) -> CycleInput {
         let records = snapshot.service.records()
         let workflow = snapshot.workflow
-        let roles = CycleRoles(
-            workflow: { kind, status in workflow.role(kind, status) },
-            known: { kind, status in
-                if let role = ProjectWorkflow.standard.role(kind, status) { return role }
-                for flow in WorkflowFlow.catalogue { if let role = flow.lifecycle(kind).role(of: status) { return role } }
-                return nil
-            })
         @Sendable func acceptance(_ kind: IssueKind) -> Bool {
             let own = workflow.lifecycle(kind).rules.contains { $0.kind == .acceptance }
             return own || workflow.variants(for: kind).contains { ($0.rules ?? []).contains { $0.kind == .acceptance } }
@@ -39,18 +32,32 @@ enum CycleTimeBuilder {
             let rules = workflow.lifecycle(kind).rules + workflow.variants(for: kind).flatMap { $0.rules ?? [] }
             return rules.contains { $0.kind == .acceptance && $0.from.contains(value) }
         }
-        // The model that took each feature: the one on its first hand-off, from the journal's own beginning.
+        return CycleInput(items: snapshot.items, records: records, roles: roles(workflow),
+                          statusOrder: { workflow.lifecycle($0).statusIDs }, acceptanceStep: acceptance, acceptsFrom: accepting,
+                          settings: settings, models: CycleModelNames.resolve(featureModels(records: records, evidence: snapshot.evidence)), now: snapshot.now)
+    }
+
+    /// The project's workflow first, then the standard one and the flows MarkView ships.
+    private static func roles(_ workflow: ProjectWorkflow) -> CycleRoles {
+        CycleRoles(
+            workflow: { kind, status in workflow.role(kind, status) },
+            known: { kind, status in
+                if let role = ProjectWorkflow.standard.role(kind, status) { return role }
+                return WorkflowFlow.catalogue.lazy.compactMap { $0.lifecycle(kind).role(of: status) }.first
+            })
+    }
+
+    /// The model that took each feature: the one on its first hand-off, from the journal's own beginning.
+    private static func featureModels(records: [TransitionRecord], evidence: [LifecycleEvent]) -> [String: String] {
         var begun: [String: Date] = [:]
         for record in records where record.kind == .feature { begun[record.issue] = min(begun[record.issue] ?? record.at, record.at) }
-        var raw: [String: String] = [:]
-        for event in snapshot.evidence.sorted(by: { $0.timestamp < $1.timestamp }) where event.stage == .workStarted {
-            guard let model = event.model, !model.isEmpty, raw["feature:" + event.feature] == nil else { continue }
+        var models: [String: String] = [:]
+        for event in evidence.sorted(by: { $0.timestamp < $1.timestamp }) where event.stage == .workStarted {
+            guard let model = event.model, !model.isEmpty, models["feature:" + event.feature] == nil else { continue }
             if let first = begun[event.feature], event.timestamp < first { continue }
-            raw["feature:" + event.feature] = model
+            models["feature:" + event.feature] = model
         }
-        return CycleInput(items: snapshot.items, records: records, roles: roles,
-                          statusOrder: { workflow.lifecycle($0).statusIDs }, acceptanceStep: acceptance, acceptsFrom: accepting,
-                          settings: settings, models: CycleModelNames.resolve(raw), now: snapshot.now)
+        return models
     }
 
     static func report(_ snapshot: CycleSnapshot, settings: CycleSettings) -> CycleReport {

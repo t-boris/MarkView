@@ -44,7 +44,7 @@ final class DeploymentsHost {
     /// Answers a question about an environment from what MarkView read of it (and the log being read), in the tab.
     func advise(_ question: String, env: DeploymentEnvironment, log: (title: String, text: String)? = nil) {
         let project = project
-        advisor.ask(question, env: env, store: store, root: store.root, log: log) { result in
+        advisor.ask(question, env: env, store: store, log: log) { result in
             result.record(in: project.database)
         }
     }

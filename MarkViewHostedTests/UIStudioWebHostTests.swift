@@ -1192,11 +1192,11 @@ private extension UIStudioWebHarness {
             let pageID = message.id
             let sink: StudioChannelHub.Sink = { [weak self] frames in self?.deliver(pageID, frames) }
             // A callback of the preload bridge waits for its channel, as in the session (REQ-016).
+            let transport: StudioChannelTransport = message.transport == .eventSource ? .eventSource : .webSocket
             let opening = message.transport == .ipc
-                ? hub.listen(id: id, url: url, transport: .ipc, source: "page", shown: url.absoluteString, sink: sink)
-                : hub.open(id: id, url: StudioChannelRoute.httpURL(url), protocols: message.protocols,
-                           transport: message.transport == .eventSource ? .eventSource : .webSocket, source: "page",
-                           shown: url.absoluteString, sink: sink)
+                ? hub.listen(id: id, peer: StudioChannelPeer(url: url, transport: .ipc, source: "page", shown: url.absoluteString), sink: sink)
+                : hub.open(id: id, peer: StudioChannelPeer(url: StudioChannelRoute.httpURL(url), transport: transport, source: "page",
+                                                           shown: url.absoluteString), protocols: message.protocols, sink: sink)
             switch opening {
             case .accepted(let chosen, let frames): reply(["ok": true, "protocol": chosen ?? "", "frames": frames.map(\.bridgeValue)], nil)
             case .unknown(let reason), .refused(let reason): reply(["ok": false, "code": 1006, "reason": reason], nil)

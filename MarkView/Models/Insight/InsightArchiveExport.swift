@@ -36,16 +36,21 @@ enum InsightArchiveExport {
         var map: [UUID: [String: [Int: UUID]]] = [:]
         for parent in nodes.values {
             guard let skeleton = parent.skeleton else { continue }
-            let childNodes = parent.children.compactMap { nodes[$0] }
-            for section in skeleton.sections {
-                guard let topics = section.deepDiveTopics else { continue }
-                for (index, topic) in topics.enumerated() {
-                    guard let child = childNodes.first(where: { $0.title == topic.label }) else { continue }
-                    map[parent.id, default: [:]][section.id, default: [:]][index] = child.id
-                }
-            }
+            let links = deepDiveLinks(skeleton.sections, children: parent.children.compactMap { nodes[$0] })
+            if !links.isEmpty { map[parent.id] = links }
         }
         return map
+    }
+
+    private static func deepDiveLinks(_ sections: [InsightSection], children: [InsightNode]) -> [String: [Int: UUID]] {
+        var links: [String: [Int: UUID]] = [:]
+        for section in sections {
+            for (index, topic) in (section.deepDiveTopics ?? []).enumerated() {
+                guard let child = children.first(where: { $0.title == topic.label }) else { continue }
+                links[section.id, default: [:]][index] = child.id
+            }
+        }
+        return links
     }
 
     /// Copies the CONTENTS of `cacheRoot` into a fresh folder under the temporary directory, so the staging root holds `nodes/`,

@@ -266,17 +266,19 @@ extension EditorHostTests {
 
         // State precedence (DEC-012)
         let today = UsageAmount(tokens: 1234, costUSD: nil)
-        expect(AgentUsageState.resolve(official: [session], limit: hourly, limitUsage: today, today: today, localError: nil, now: now),
+        let logged = AgentUsageState.LocalUsage(limitUsage: today, today: today)
+        expect(AgentUsageState.resolve(official: [session], limit: hourly, local: logged, now: now),
                .official([session]), "official first")
-        if case .userLimit(let w) = AgentUsageState.resolve(official: [], limit: hourly, limitUsage: UsageAmount(tokens: 500, costUSD: nil),
-                                                             today: today, localError: nil, now: now) {
+        if case .userLimit(let w) = AgentUsageState.resolve(
+            official: [], limit: hourly,
+            local: .init(limitUsage: UsageAmount(tokens: 500, costUSD: nil), today: today), now: now) {
             expect(w.percentUsed, 50, "user limit second")
         } else { expect("other", "userLimit", "user limit second") }
-        expect(AgentUsageState.resolve(official: nil, limit: nil, limitUsage: today, today: today, localError: nil, now: now),
+        expect(AgentUsageState.resolve(official: nil, limit: nil, local: logged, now: now),
                .noLimit(today: today), "no limit third")
-        expect(AgentUsageState.resolve(official: nil, limit: weeklyLimit, limitUsage: today, today: today, localError: nil, now: now),
+        expect(AgentUsageState.resolve(official: nil, limit: weeklyLimit, local: logged, now: now),
                .noLimit(today: today), "USD limit without logged cost: no limit state")
-        expect(AgentUsageState.resolve(official: nil, limit: hourly, limitUsage: nil, today: nil, localError: "broken", now: now),
+        expect(AgentUsageState.resolve(official: nil, limit: hourly, local: .init(error: "broken"), now: now),
                .unavailable(reason: "broken"), "unreadable logs: unavailable, never zero")
         expect(AgentUsageState.unavailable(reason: "x").headline, nil, "unavailable has no headline")
 
@@ -483,7 +485,7 @@ extension EditorHostTests {
         expect(CLITool.antigravity.dataDirectoryName, ".gemini/antigravity-cli", "antigravity data directory")
         expect(Setting.usageHidden(CLITool.antigravity.rawValue).name, "settings.usage.antigravity.hidden", "antigravity hide key")
         expect(CLITool.usageTracked.map { $0.signedOutInterval ?? -1 }, [-1, -1, -1, 1800], "only Antigravity waits longer (30 minutes) while signed out")
-        expect(AgentUsageState.resolve(official: antigravity, limit: nil, limitUsage: nil, today: nil, localError: nil, now: now).headline?.id,
+        expect(AgentUsageState.resolve(official: antigravity, limit: nil, local: .init(), now: now).headline?.id,
                "gemini-argon-wtu-weekly", "antigravity official state")
 
         // Formatting
@@ -1095,8 +1097,8 @@ extension EditorHostTests {
 
         // Capable provider proceeds immediately without prompting.
         let direct = AgentCapabilityResolver.resolve(
-            selected: claude, capability: .backgroundWebSearch, taskName: "research",
-            canProceedWithoutCapability: true, fallbackDescription: "stay repo-only",
+            .init(selected: claude, capability: .backgroundWebSearch, taskName: "research",
+                  canProceedWithoutCapability: true, fallbackDescription: "stay repo-only"),
             prompts: spy, isAvailable: { _ in true }
         )
         XCTAssertEqual(direct, .proceed(tool: claude, capabilityAvailable: true, limitationNote: nil))
@@ -1105,8 +1107,8 @@ extension EditorHostTests {
         // Incompatible provider + compatible installed alternative: button 1 explicitly confirms substitution.
         spy.nextChoice = 1
         let confirmed = AgentCapabilityResolver.resolve(
-            selected: copilot, capability: .backgroundWebSearch, taskName: "research",
-            canProceedWithoutCapability: true, fallbackDescription: "stay repo-only",
+            .init(selected: copilot, capability: .backgroundWebSearch, taskName: "research",
+                  canProceedWithoutCapability: true, fallbackDescription: "stay repo-only"),
             prompts: spy, isAvailable: { $0 == claude || $0 == copilot }
         )
         XCTAssertEqual(confirmed, .proceed(tool: claude, capabilityAvailable: true, limitationNote: nil))
@@ -1117,8 +1119,8 @@ extension EditorHostTests {
         // Button 0 (decline) or nil (non-interactive) NEVER substitutes; proceeds repo-only with limitation note.
         spy.nextChoice = 0
         let declined = AgentCapabilityResolver.resolve(
-            selected: copilot, capability: .backgroundWebSearch, taskName: "research",
-            canProceedWithoutCapability: true, fallbackDescription: "stay repo-only",
+            .init(selected: copilot, capability: .backgroundWebSearch, taskName: "research",
+                  canProceedWithoutCapability: true, fallbackDescription: "stay repo-only"),
             prompts: spy, isAvailable: { $0 == claude || $0 == copilot }
         )
         if case .proceed(let tool, let available, let note) = declined {
@@ -1128,8 +1130,8 @@ extension EditorHostTests {
         } else { XCTFail("Declining must fall back to original provider when feasible") }
 
         let headless = AgentCapabilityResolver.resolve(
-            selected: copilot, capability: .backgroundWebSearch, taskName: "research",
-            canProceedWithoutCapability: true, fallbackDescription: "stay repo-only",
+            .init(selected: copilot, capability: .backgroundWebSearch, taskName: "research",
+                  canProceedWithoutCapability: true, fallbackDescription: "stay repo-only"),
             prompts: NoPrompts(), isAvailable: { $0 == claude || $0 == copilot }
         )
         if case .proceed(let tool, let available, _) = headless {
@@ -1140,8 +1142,8 @@ extension EditorHostTests {
         // Button 2 cancels before sending context anywhere.
         spy.nextChoice = 2
         let cancelled = AgentCapabilityResolver.resolve(
-            selected: copilot, capability: .backgroundWebSearch, taskName: "research",
-            canProceedWithoutCapability: true, fallbackDescription: "stay repo-only",
+            .init(selected: copilot, capability: .backgroundWebSearch, taskName: "research",
+                  canProceedWithoutCapability: true, fallbackDescription: "stay repo-only"),
             prompts: spy, isAvailable: { $0 == claude || $0 == copilot }
         )
         XCTAssertEqual(cancelled, .cancelled)
@@ -1149,16 +1151,16 @@ extension EditorHostTests {
         // When task cannot proceed without capability and declined or no alternative exists -> blocked.
         spy.nextChoice = 0
         let blockedDeclined = AgentCapabilityResolver.resolve(
-            selected: copilot, capability: .backgroundWebSearch, taskName: "web lookup",
-            canProceedWithoutCapability: false, fallbackDescription: "",
+            .init(selected: copilot, capability: .backgroundWebSearch, taskName: "web lookup",
+                  canProceedWithoutCapability: false, fallbackDescription: ""),
             prompts: spy, isAvailable: { $0 == claude || $0 == copilot }
         )
         if case .blocked(let msg) = blockedDeclined { XCTAssertTrue(msg.contains("not confirmed")) }
         else { XCTFail("Expected blocker when substitution declined and fallback infeasible") }
 
         let blockedNone = AgentCapabilityResolver.resolve(
-            selected: copilot, capability: .backgroundWebSearch, taskName: "web lookup",
-            canProceedWithoutCapability: false, fallbackDescription: "",
+            .init(selected: copilot, capability: .backgroundWebSearch, taskName: "web lookup",
+                  canProceedWithoutCapability: false, fallbackDescription: ""),
             prompts: spy, isAvailable: { $0 == copilot }
         )
         if case .blocked(let msg) = blockedNone { XCTAssertTrue(msg.contains("No compatible assistant")) }

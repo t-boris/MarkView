@@ -115,10 +115,10 @@ enum StudioProblem {
     /// only then is a data error worth the assistant's time. Items of one kind keep their order.
     static func ordered(_ items: [Item]) -> [Item] {
         let rank: [Kind: Int] = [.signInRedirect: 0, .missingRule: 1, .dataError: 2]
-        return items.filter { rank[$0.kind] != nil }
-            .enumerated()
-            .sorted { (rank[$0.element.kind]!, $0.offset) < (rank[$1.element.kind]!, $1.offset) }
-            .map(\.element)
+        return items.enumerated()
+            .compactMap { offset, item in rank[item.kind].map { (rank: $0, offset: offset, item: item) } }
+            .sorted { ($0.rank, $0.offset) < ($1.rank, $1.offset) }
+            .map(\.item)
     }
 }
 

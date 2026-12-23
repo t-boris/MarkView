@@ -89,6 +89,25 @@ enum XRayDigest {
 
     static func plan(root: URL, modules: ArchView) -> Plan {
         let folders = modules.nodes.filter { ["dir", "package"].contains($0.kind) && $0.files > 0 && $0.path != nil }
+        let files = modules.nodes.filter { $0.kind == "file" && $0.path != nil }
+        let unitPaths = chooseUnitPaths(folders: folders, files: files)
+
+        var filesByUnit: [String: [ArchNode]] = [:]
+        for file in files { filesByUnit[unit(ofFile: file.path ?? "", in: unitPaths), default: []].append(file) }
+        let uses = dependencies(of: modules, units: unitPaths)
+
+        let folderPaths = Set(folders.map { $0.path ?? "" })
+        let units = unitPaths.sorted().compactMap { path -> Folder? in
+            let unitFiles = (filesByUnit[path] ?? []).sorted { ($0.loc, $1.path ?? "") > ($1.loc, $0.path ?? "") }
+            guard !unitFiles.isEmpty, path.isEmpty || folderPaths.contains(path) else { return nil }
+            return describe(path, root: root, files: unitFiles, uses: uses[path] ?? [:])
+        }
+
+        return Plan(units: units, overview: overview(root: root, modules: modules, units: units), children: tree(of: units))
+    }
+
+    /// The folders the AI describes: as deep as fits, plus the project root when files lie directly in it.
+    private static func chooseUnitPaths(folders: [ArchNode], files: [ArchNode]) -> Set<String> {
         func depth(_ path: String) -> Int { path.isEmpty ? 0 : path.split(separator: "/").count }
 
         // As deep as fits: drop the deepest levels until the unit count is manageable.
@@ -101,63 +120,73 @@ enum XRayDigest {
             chosen = Array(chosen.sorted { ($0.loc, $1.path ?? "") > ($1.loc, $0.path ?? "") }.prefix(maxUnits))
         }
         var unitPaths = Set(chosen.compactMap(\.path))
-
-        let files = modules.nodes.filter { $0.kind == "file" && $0.path != nil }
         // Files directly in the project root form their own unit.
         if files.contains(where: { !($0.path ?? "").contains("/") }) { unitPaths.insert("") }
+        return unitPaths
+    }
 
-        func unit(ofFolder folder: String) -> String {
-            var candidate = folder
-            while !candidate.isEmpty && !unitPaths.contains(candidate) {
-                candidate = (candidate as NSString).deletingLastPathComponent
-            }
-            return unitPaths.contains(candidate) ? candidate : ""
+    /// The nearest unit at or above `folder` ("" = the project root).
+    private static func unit(ofFolder folder: String, in units: Set<String>) -> String {
+        var candidate = folder
+        while !candidate.isEmpty && !units.contains(candidate) {
+            candidate = (candidate as NSString).deletingLastPathComponent
         }
-        func unit(ofFile path: String) -> String { unit(ofFolder: (path as NSString).deletingLastPathComponent) }
+        return units.contains(candidate) ? candidate : ""
+    }
 
-        var filesByUnit: [String: [ArchNode]] = [:]
-        for file in files { filesByUnit[unit(ofFile: file.path ?? ""), default: []].append(file) }
+    private static func unit(ofFile path: String, in units: Set<String>) -> String {
+        unit(ofFolder: (path as NSString).deletingLastPathComponent, in: units)
+    }
 
-        // Folder-to-folder dependencies from the scanner's file-level import edges.
+    /// Folder-to-folder dependencies from the scanner's file-level import edges.
+    private static func dependencies(of modules: ArchView, units: Set<String>) -> [String: [String: Int]] {
         var uses: [String: [String: Int]] = [:]
         for edge in modules.edges where edge.source.hasPrefix("m:") && edge.target.hasPrefix("m:") {
-            let from = unit(ofFile: String(edge.source.dropFirst(2)))
-            let to = unit(ofFile: String(edge.target.dropFirst(2)))
+            let from = unit(ofFile: String(edge.source.dropFirst(2)), in: units)
+            let to = unit(ofFile: String(edge.target.dropFirst(2)), in: units)
             if from != to { uses[from, default: [:]][to, default: 0] += edge.weight }
         }
+        return uses
+    }
 
-        let nodeByPath = Dictionary(folders.map { ($0.path ?? "", $0) }, uniquingKeysWith: { a, _ in a })
-        var units: [Folder] = []
-        for path in unitPaths.sorted() {
-            let unitFiles = (filesByUnit[path] ?? []).sorted { ($0.loc, $1.path ?? "") > ($1.loc, $0.path ?? "") }
-            guard !unitFiles.isEmpty, path.isEmpty || nodeByPath[path] != nil else { continue }
-            let folderURL = path.isEmpty ? root : root.appendingPathComponent(path)
-            var folder = Folder(path: path, nodeId: "m:" + path,
-                                files: unitFiles.count, loc: unitFiles.reduce(0) { $0 + $1.loc },
-                                package: manifestSummary(in: folderURL), readme: readmeLine(in: folderURL))
-            folder.fileNames = unitFiles.prefix(10).compactMap { ($0.path as NSString?)?.lastPathComponent }
-            var names: [String] = []
-            for file in unitFiles.prefix(6) {
-                for name in declarations(in: root.appendingPathComponent(file.path ?? ""), language: file.language)
-                where !names.contains(name) { names.append(name) }
-                if names.count >= 10 { break }
-            }
-            folder.declarations = Array(names.prefix(10))
-            // The language of its prose (notes and docs), sampled locally; code counts as English.
-            for file in unitFiles.prefix(8) where file.language == "markdown" {
-                guard let text = read(root.appendingPathComponent(file.path ?? ""), limit: 4096) else { continue }
-                for scalar in text.unicodeScalars {
-                    if (0x0400...0x04FF).contains(scalar.value) { folder.cyrillic += 1 }
-                    else if (65...90).contains(scalar.value) || (97...122).contains(scalar.value) { folder.latin += 1 }
-                }
-            }
-            folder.textLanguage = Self.language(cyrillic: folder.cyrillic, latin: folder.latin)
-            folder.dependsOn = (uses[path] ?? [:]).sorted { ($0.value, $1.key) > ($1.value, $0.key) }.prefix(5)
-                .map { $0.key.isEmpty ? "(root)" : $0.key }
-            units.append(folder)
+    /// The facts of one unit; `files` are its files, largest first.
+    private static func describe(_ path: String, root: URL, files: [ArchNode], uses: [String: Int]) -> Folder {
+        let folderURL = path.isEmpty ? root : root.appendingPathComponent(path)
+        var folder = Folder(path: path, nodeId: "m:" + path,
+                            files: files.count, loc: files.reduce(0) { $0 + $1.loc },
+                            package: manifestSummary(in: folderURL), readme: readmeLine(in: folderURL))
+        folder.fileNames = files.prefix(10).compactMap { ($0.path as NSString?)?.lastPathComponent }
+        folder.declarations = declaredNames(in: files, root: root)
+        countLetters(of: &folder, files: files, root: root)
+        folder.textLanguage = Self.language(cyrillic: folder.cyrillic, latin: folder.latin)
+        folder.dependsOn = uses.sorted { ($0.value, $1.key) > ($1.value, $0.key) }.prefix(5)
+            .map { $0.key.isEmpty ? "(root)" : $0.key }
+        return folder
+    }
+
+    private static func declaredNames(in files: [ArchNode], root: URL) -> [String] {
+        var names: [String] = []
+        for file in files.prefix(6) {
+            for name in declarations(in: root.appendingPathComponent(file.path ?? ""), language: file.language)
+            where !names.contains(name) { names.append(name) }
+            if names.count >= 10 { break }
         }
+        return Array(names.prefix(10))
+    }
 
-        // Unit tree: each unit's parent is its nearest unit ancestor (the root unit "" at the top).
+    /// The language of its prose (notes and docs), sampled locally; code counts as English.
+    private static func countLetters(of folder: inout Folder, files: [ArchNode], root: URL) {
+        for file in files.prefix(8) where file.language == "markdown" {
+            guard let text = read(root.appendingPathComponent(file.path ?? ""), limit: 4096) else { continue }
+            for scalar in text.unicodeScalars {
+                if (0x0400...0x04FF).contains(scalar.value) { folder.cyrillic += 1 }
+                else if (65...90).contains(scalar.value) || (97...122).contains(scalar.value) { folder.latin += 1 }
+            }
+        }
+    }
+
+    /// Unit tree: each unit's parent is its nearest unit ancestor (the root unit "" at the top).
+    private static func tree(of units: [Folder]) -> [String: [String]] {
         let kept = Set(units.map(\.path))
         var children: [String: [String]] = [:]
         for unit in units where !unit.path.isEmpty {
@@ -166,8 +195,7 @@ enum XRayDigest {
             children[parent, default: []].append(unit.path)
         }
         for key in children.keys { children[key]?.sort() }
-
-        return Plan(units: units, overview: overview(root: root, modules: modules, units: units), children: children)
+        return children
     }
 
     private static func overview(root: URL, modules: ArchView, units: [Folder]) -> String {
@@ -261,8 +289,8 @@ enum XRayDigest {
     }
 
     private static let declarationPatterns: [String: NSRegularExpression] = {
-        func re(_ pattern: String, _ options: NSRegularExpression.Options = [.anchorsMatchLines]) -> NSRegularExpression {
-            try! NSRegularExpression(pattern: pattern, options: options)
+        func re(_ source: String, _ options: NSRegularExpression.Options = [.anchorsMatchLines]) -> NSRegularExpression {
+            XRayContent.pattern(source, options: options)
         }
         let script = re(#"^export\s+(?:default\s+)?(?:async\s+)?(?:function\*?|class|const|let|interface|type|enum)\s+([A-Za-z_$][\w$]*)"#)
         return [

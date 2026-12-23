@@ -80,9 +80,11 @@ extension EditorHostTests {
 
         // MARK: Foundation (DEC-023)
 
-        let readme = ProjectFoundation.readme(title: "Family Recipe Planner", idea: "Plan meals.", problem: "Shopping is chaotic.", scope: "",
-                                              specificationPath: "docs/features/family-recipe-planner",
-                                              requirements: [(id: "REQ-001", title: "Weekly plan")], openQuestions: [(id: "Q-002", title: "Colour scheme?")])
+        let readme = ProjectFoundation.readme(
+            ProjectFoundation.Brief(title: "Family Recipe Planner", idea: "Plan meals.", problem: "Shopping is chaotic.", scope: ""),
+            specification: ProjectFoundation.Specification(path: "docs/features/family-recipe-planner",
+                                                           requirements: [(id: "REQ-001", title: "Weekly plan")],
+                                                           openQuestions: [(id: "Q-002", title: "Colour scheme?")]))
         check("readme title", readme.hasPrefix("# Family Recipe Planner\n\nPlan meals.\n"))
         check("readme links the specification", readme.contains("(docs/features/family-recipe-planner/overview.md)"))
         check("readme lists requirements", readme.contains("- REQ-001 Weekly plan"))
@@ -242,15 +244,15 @@ extension EditorHostTests {
             check(slug == "offline-mode-for-the-editor", "slug from the title: \(String(describing: slug))")
             check(store.create(title: "Offline mode for the editor") == "offline-mode-for-the-editor-2", "slugs stay unique")
 
-            let turn = store.addTurn(slug!, question: "Which data must work offline?", answer: "Documents and the index.",
-                                     followUps: ["How do conflicts resolve?"], decisions: ["Documents only", "documents only", "  "],
-                                     openQuestions: ["Sync back when online?"])
+            let turn = store.addTurn(slug!, question: "Which data must work offline?", reply: DiscussionPrompt.Answer(
+                answer: "Documents and the index.", decisions: ["Documents only", "documents only", "  "],
+                openQuestions: ["Sync back when online?"], followUps: ["How do conflicts resolve?"]))
             check(turn?.id == 1, "first turn is 1")
             let discussion = store.discussions.first { $0.slug == slug }!
             check(discussion.items(.decision).count == 1 && discussion.items(.question).count == 1, "decisions are deduplicated, blanks dropped")
             let note = try? String(contentsOf: store.noteURL(slug!, turn: 1)!, encoding: .utf8)
             check(note?.hasPrefix("# Which data must work offline?") == true && note?.contains("- How do conflicts resolve?") == true, "the answer is a note with the follow-ups")
-            check(store.addTurn(slug!, question: "Q2", answer: "A2", followUps: [], decisions: [], openQuestions: [])?.id == 2, "turns count up")
+            check(store.addTurn(slug!, question: "Q2", reply: DiscussionPrompt.Answer(answer: "A2", decisions: [], openQuestions: []))?.id == 2, "turns count up")
 
             let decisionID = store.discussions.first { $0.slug == slug }!.items(.question)[0].id
             store.move(slug!, item: decisionID, to: .decision)
@@ -450,7 +452,7 @@ extension EditorHostTests {
             check(store.lastError == nil, "none of these writes is an error")
 
             print("-- new files")
-            let created = store.create(.requirement, in: "legacy", title: "Brand new", body: "Text.\n", provenance: "test")
+            let created = store.create(.requirement, in: "legacy", FeatureObjectDraft(title: "Brand new", body: "Text.\n", provenance: "test"))
             check(created.map { read($0.url).contains("\nschema: 1\n") } == true, "a new object carries the schema")
             let slug = store.createFeature(title: "Fresh idea", idea: "An idea.")
             check(slug.map { read(features.appendingPathComponent($0 + "/overview.md")).contains("\nschema: 1\n") } == true, "a new feature carries the schema")
@@ -779,11 +781,13 @@ extension EditorHostTests {
         defer { store.reset() }
         let slug = try XCTUnwrap(store.createFeature(title: "Export", idea: "Export the report"))
         for title in ["Export as PDF", "Export as CSV"] {
-            store.create(.requirement, in: slug, title: title,
-                         body: "## Statement\n\nThe old text.\n\n## Acceptance Criteria\n\n- [ ] The old criterion.\n", provenance: "test")
+            store.create(.requirement, in: slug, FeatureObjectDraft(
+                title: title,
+                body: "## Statement\n\nThe old text.\n\n## Acceptance Criteria\n\n- [ ] The old criterion.\n", provenance: "test"))
         }
-        store.create(.decision, in: slug, title: "Exports run in the background", body: "## Decision\n\nExports run in the background.\n",
-                     provenance: "test")
+        store.create(.decision, in: slug, FeatureObjectDraft(
+            title: "Exports run in the background", body: "## Decision\n\nExports run in the background.\n",
+            provenance: "test"))
         store.reloadSync()
         let feature = try XCTUnwrap(store.feature(slug))
         XCTAssertEqual(feature.list(.requirement).map(\.id).sorted(), ["REQ-001", "REQ-002"])

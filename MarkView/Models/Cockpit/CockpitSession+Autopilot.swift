@@ -1,6 +1,20 @@
 import Foundation
 import MarkViewCore
 
+/// The stop of a run the supervisor is deciding.
+private struct AutopilotStop {
+    let key: String
+    let stepID: UUID
+    let mustPark: Bool
+}
+
+/// The supervisor's accepted answer about a stop.
+private struct AutopilotDecision {
+    let answer: CockpitConversation.Answer
+    let proposal: CockpitConversation.Proposal?
+    let outcome: CockpitAutopilot.Outcome
+}
+
 /// The supervisor decides a stop in the owner's place, and MarkView carries out its answer (cockpit-runs-to-the-end-the-supervisor-decides,
 /// `CockpitAutopilot`). The decision is a message of the run's conversation; the owner reads it afterwards, and is told only when the
 /// supervisor could not decide, or when its decision did not get the run past the stop.
@@ -31,33 +45,46 @@ extension CockpitSession {
         decidingRuns[run.id] = key
         if byOwner { error = nil }
         tasks.store(Task { [weak self] in
-            guard let self else { return }
-            guard var reason = await self.decide(run, key: key, stepID: stepID) else {
-                if self.decidingRuns[run.id] == key { self.decidingRuns[run.id] = nil }
-                return
-            }
-            guard !Task.isCancelled, self.decidingRuns[run.id] == key else { return }
-            if reason.isEmpty {
-                // Carried out. The run is past the stop once its record says so (`observe`, which also ends this wait); one still at
-                // the stop now did not go on: a start refused, a change not applied.
-                try? await Task.sleep(nanoseconds: UInt64(CockpitAutopilot.settling * 1_000_000_000))
-                guard !Task.isCancelled, self.decidingRuns[run.id] == key else { return }
-                guard let latest = await self.currentRecord(run), CockpitAutopilot.pauseKey(latest) == key else {
-                    self.decidingRuns[run.id] = nil
-                    return
-                }
-                reason = "Its decision was carried out, but the run did not go on" + ((self.startBlocker ?? self.error).map { ": \($0)" } ?? ".")
-            }
-            let why = reason
-            self.decidingRuns[run.id] = nil
-            AppLog.app.notice("Cockpit autopilot could not decide a stop: \(why, privacy: .public)")
-            guard let latest = await self.currentRecord(run), CockpitAutopilot.pauseKey(latest) == key else { return }
-            _ = await self.change(latest) { $0.undecided = CockpitConversation.Undecided(pause: key, reason: why) }
-            let handoff = latest.effectivePauseHandoff
-            let step = handoff.stepNumber.map { "Step \($0) — \(handoff.stepTitle)" } ?? handoff.stepTitle
-            self.tell(CockpitNotice(kind: .paused, title: "A Cockpit run waits for you", body: String("\(step): the supervisor could not decide. \(why)".prefix(200)),
-                                    key: key + "/undecided"), runID: run.id)
+            await self?.seeThrough(run, key: key, stepID: stepID)
         }, for: Self.decideTask(run.id))
+    }
+
+    /// Decides the stop `key` of `run` and waits for the run to go on; leaves it to the owner when that did not happen.
+    private func seeThrough(_ run: CockpitRun, key: String, stepID: UUID) async {
+        guard var reason = await decide(run, key: key, stepID: stepID) else {
+            if decidingRuns[run.id] == key { decidingRuns[run.id] = nil }
+            return
+        }
+        guard !Task.isCancelled, decidingRuns[run.id] == key else { return }
+        if reason.isEmpty {
+            guard let stayed = await reasonTheRunStayed(run, key: key) else { return }
+            reason = stayed
+        }
+        decidingRuns[run.id] = nil
+        await leaveToOwner(run, key: key, why: reason)
+    }
+
+    /// Carried out. The run is past the stop once its record says so (`observe`, which also ends this wait); one still at the stop
+    /// `CockpitAutopilot.settling` later did not go on (a start refused, a change not applied): why, or nil when it went on.
+    private func reasonTheRunStayed(_ run: CockpitRun, key: String) async -> String? {
+        try? await Task.sleep(nanoseconds: UInt64(CockpitAutopilot.settling * 1_000_000_000))
+        guard !Task.isCancelled, decidingRuns[run.id] == key else { return nil }
+        guard let latest = await currentRecord(run), CockpitAutopilot.pauseKey(latest) == key else {
+            decidingRuns[run.id] = nil
+            return nil
+        }
+        return "Its decision was carried out, but the run did not go on" + ((startBlocker ?? error).map { ": \($0)" } ?? ".")
+    }
+
+    /// Records why the stop could not be decided and tells the owner, when the run is still at it.
+    private func leaveToOwner(_ run: CockpitRun, key: String, why: String) async {
+        AppLog.app.notice("Cockpit autopilot could not decide a stop: \(why, privacy: .public)")
+        guard let latest = await currentRecord(run), CockpitAutopilot.pauseKey(latest) == key else { return }
+        _ = await change(latest) { $0.undecided = CockpitConversation.Undecided(pause: key, reason: why) }
+        let handoff = latest.effectivePauseHandoff
+        let step = handoff.stepNumber.map { "Step \($0) — \(handoff.stepTitle)" } ?? handoff.stepTitle
+        tell(CockpitNotice(kind: .paused, title: "A Cockpit run waits for you", body: String("\(step): the supervisor could not decide. \(why)".prefix(200)),
+                           key: key + "/undecided"), runID: run.id)
     }
 
     /// The run `id` is past the stop the supervisor decided: the decision, and its wait for the run to go on, end.
@@ -106,22 +133,29 @@ extension CockpitSession {
                 refusal = reason
                 continue
             }
-            let reply = CockpitConversation.Message(at: Date(), author: .supervisor, text: answer.text, proposal: proposal,
-                                                    decidedForOwner: true, stepID: stepID)
-            let waiting = CockpitAutopilot.parking(CockpitConversation.waiting(answer.waiting, run: current, earlier: current.conversation?.waiting ?? []),
-                                                   run: current, stepID: stepID, mustPark: mustPark)
-            let saved = await change(current) { conversation in
-                conversation.answer(nil, with: reply, decided: answer.decided, open: answer.open, waiting: waiting)
-                conversation.undecided = nil
-            }
-            // Only a decision that was kept, at a stop the owner did not take over meanwhile, is carried out.
-            guard !Task.isCancelled else { return nil }
-            guard let saved, saved.conversation?.messages.contains(where: { $0.id == reply.id }) == true else { return "Its decision could not be saved." }
-            guard CockpitAutopilot.pauseKey(saved) == key else { return nil }
-            answeringRuns.remove(run.id)
-            return carryOut(outcome, reply: reply.id, run: saved) ?? ""
+            let decision = AutopilotDecision(answer: answer, proposal: proposal, outcome: outcome)
+            return await keepAndCarryOut(decision, run: current, stop: AutopilotStop(key: key, stepID: stepID, mustPark: mustPark))
         }
         return refusal ?? "It gave no usable answer."
+    }
+
+    /// Keeps the supervisor's decision in the run's conversation and carries it out. The same answers as `decide`.
+    private func keepAndCarryOut(_ decision: AutopilotDecision, run: CockpitRun, stop: AutopilotStop) async -> String? {
+        let answer = decision.answer
+        let reply = CockpitConversation.Message(at: Date(), author: .supervisor, text: answer.text, proposal: decision.proposal,
+                                                decidedForOwner: true, stepID: stop.stepID)
+        let waiting = CockpitAutopilot.parking(CockpitConversation.waiting(answer.waiting, run: run, earlier: run.conversation?.waiting ?? []),
+                                               run: run, stepID: stop.stepID, mustPark: stop.mustPark)
+        let saved = await change(run) { conversation in
+            conversation.answer(nil, with: reply, decided: answer.decided, open: answer.open, waiting: waiting)
+            conversation.undecided = nil
+        }
+        // Only a decision that was kept, at a stop the owner did not take over meanwhile, is carried out.
+        guard !Task.isCancelled else { return nil }
+        guard let saved, saved.conversation?.messages.contains(where: { $0.id == reply.id }) == true else { return "Its decision could not be saved." }
+        guard CockpitAutopilot.pauseKey(saved) == stop.key else { return nil }
+        answeringRuns.remove(run.id)
+        return carryOut(decision.outcome, reply: reply.id, run: saved) ?? ""
     }
 
     /// Carries out the decision `reply` on `run`; returns why it could not be, nil when it is under way.

@@ -956,14 +956,14 @@ extension UIStudioLifetimeHostTests {
         let bundlesEntity = data.entity("bundles")!
         check("REQ-014 refilled records are checked: types, references, ids used twice and ids others point at",
               keep == ["c1"]
-              && !StudioEnvironmentMapper.refillProblems([.object(["id": .string("x"), "name": .string("New")])], entity: data.entity("categories")!,
-                                                         spec: data, seed: data.seed, keep: keep, limits: StudioMapLimits()).isEmpty
-              && StudioEnvironmentMapper.refillProblems([.object(["id": .string("c1"), "name": .string("Spa")])], entity: data.entity("categories")!,
-                                                        spec: data, seed: data.seed, keep: keep, limits: StudioMapLimits()).isEmpty
-              && !StudioEnvironmentMapper.refillProblems([.object(["id": .string("b1"), "cityId": .string("nowhere")])], entity: bundlesEntity,
-                                                         spec: data, seed: data.seed, keep: [], limits: StudioMapLimits()).isEmpty
-              && !StudioEnvironmentMapper.refillProblems([.object(["id": .string("b1")]), .object(["id": .string("b1")])], entity: bundlesEntity,
-                                                         spec: data, seed: data.seed, keep: [], limits: StudioMapLimits()).isEmpty)
+              && !StudioEnvironmentMapper.refillProblems([.object(["id": .string("x"), "name": .string("New")])], against: .init(entity: data.entity("categories")!,
+                                                         spec: data, seed: data.seed, keep: keep), limits: StudioMapLimits()).isEmpty
+              && StudioEnvironmentMapper.refillProblems([.object(["id": .string("c1"), "name": .string("Spa")])], against: .init(entity: data.entity("categories")!,
+                                                        spec: data, seed: data.seed, keep: keep), limits: StudioMapLimits()).isEmpty
+              && !StudioEnvironmentMapper.refillProblems([.object(["id": .string("b1"), "cityId": .string("nowhere")])], against: .init(entity: bundlesEntity,
+                                                         spec: data, seed: data.seed, keep: []), limits: StudioMapLimits()).isEmpty
+              && !StudioEnvironmentMapper.refillProblems([.object(["id": .string("b1")]), .object(["id": .string("b1")])], against: .init(entity: bundlesEntity,
+                                                         spec: data, seed: data.seed, keep: []), limits: StudioMapLimits()).isEmpty)
         let groupText = StudioMapPrompts.groupPrompt(groups[0], service: StudioMapService(name: "core", variable: "CORE_URL", address: "http://core.example.test/v1"),
                                                      context: StudioMapContext(appFolder: "web", appOrigin: nil, connections: connections), spec: data,
                                                      problems: ["bundles: id b1 is used twice"])
@@ -1030,8 +1030,8 @@ extension UIStudioLifetimeHostTests {
             },
             redact: { StudioRedactor().redact($0) }, log: { text, _ in logs.append(text) }))
         func open(_ id: String, _ url: String, protocols: [String] = [], transport: StudioChannelTransport = .webSocket) -> StudioChannelHub.Opening {
-            hub.open(id: id, url: URL(string: url)!, protocols: protocols, transport: transport, source: "page", shown: url,
-                     sink: { pushed[id, default: []] += $0 })
+            hub.open(id: id, peer: StudioChannelPeer(url: URL(string: url)!, transport: transport, source: "page", shown: url),
+                     protocols: protocols, sink: { pushed[id, default: []] += $0 })
         }
         func flushChanges() {
             hub.entitiesChanged(box.changes)
@@ -1368,7 +1368,8 @@ extension UIStudioLifetimeHostTests {
             spec: { box.sim.spec }, state: { box.sim.state }, appOrigin: { app },
             perform: { _, _, _, _ in .json(501, nil) }, graphQL: { _, _ in .null }, redact: { $0 }, log: { text, _ in logs.append(text) }))
         let address = URL(string: "http://electron.ipc/desk/settings/onDocumentApplied")!
-        let listening = hub.listen(id: "page-c1", url: address, transport: .ipc, source: "page", shown: address.absoluteString,
+        func ipcPeer(_ url: URL, shown: String) -> StudioChannelPeer { StudioChannelPeer(url: url, transport: .ipc, source: "page", shown: shown) }
+        let listening = hub.listen(id: "page-c1", peer: ipcPeer(address, shown: address.absoluteString),
                                    sink: { pushed["page-c1", default: []] += $0 })
         check("REQ-016 a callback no channel answers yet is accepted and waits, without a preparation",
               listening == .accepted(protocol: nil, frames: []) && hub.connections.isEmpty
@@ -1385,15 +1386,15 @@ extension UIStudioLifetimeHostTests {
                                                 old: json(#"{"id":"current","theme":"dark"}"#))])
         check("REQ-016 a write of the linked entity reaches the callback", texts(pushed["page-c1"] ?? []).last == #"{"id":"current","theme":"light"}"#,
               "\(texts(pushed["page-c1"] ?? []))")
-        _ = hub.listen(id: "page-c2", url: URL(string: "http://electron.ipc/desk/orders/onOrderUpdate")!, transport: .ipc, source: "page",
-                       shown: "onOrderUpdate", sink: { _ in })
+        _ = hub.listen(id: "page-c2", peer: ipcPeer(URL(string: "http://electron.ipc/desk/orders/onOrderUpdate")!, shown: "onOrderUpdate"),
+                       sink: { _ in })
         hub.close(id: "page-c2", code: nil)
         var more = box.sim.spec
         more.channels = (more.channels ?? []) + [StudioChannel(id: "orders", path: "http://electron.ipc/desk/orders/onOrderUpdate")]
         box.sim.replaceSpec(more)
         hub.openListeners()
         check("REQ-016 an unsubscribed callback does not open later", hub.connections["page-c2"] == nil)
-        _ = hub.listen(id: "page-c3", url: URL(string: "http://electron.ipc/desk/x/onLater")!, transport: .ipc, source: "page", shown: "onLater", sink: { _ in })
+        _ = hub.listen(id: "page-c3", peer: ipcPeer(URL(string: "http://electron.ipc/desk/x/onLater")!, shown: "onLater"), sink: { _ in })
         hub.closeAll(source: "page")
         more.channels = (more.channels ?? []) + [StudioChannel(id: "later", path: "http://electron.ipc/desk/x/onLater")]
         box.sim.replaceSpec(more)

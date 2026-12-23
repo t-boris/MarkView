@@ -229,71 +229,102 @@ private final class ClaudeStreamParser: CompletionStreamParser {
     private var streamedText = ""
 
     func handle(_ json: [String: Any], output: inout CompletionOutput, sink: CompletionSink) {
-        guard let type = json["type"] as? String else { return }
-        switch type {
+        switch json["type"] as? String {
         case "stream_event":
-            guard let event = json["event"] as? [String: Any] else { return }
-            if event["type"] as? String == "content_block_start" {
-                let block = event["content_block"] as? [String: Any]
-                blockTool = block?["type"] as? String == "tool_use" ? block?["name"] as? String : nil
-                if block?["type"] as? String == "thinking" { sink.onActivity?(.thinking) }
-                return
-            }
-            guard event["type"] as? String == "content_block_delta",
-                  let delta = event["delta"] as? [String: Any] else { return }
-            if delta["type"] as? String == "thinking_delta", let text = delta["thinking"] as? String {
-                // A long reasoning phase would look like a hang: report it every few thousand characters.
-                thinkingChars += text.count
-                if thinkingChars - thinkingTicked >= 1500 {
-                    thinkingTicked = thinkingChars
-                    sink.onActivity?(.thinking)
-                }
-            }
-            if delta["type"] as? String == "input_json_delta", let part = delta["partial_json"] as? String,
-               !(ClaudeProvider.readingTools + ["WebSearch", "WebFetch"]).contains(blockTool ?? "") {
-                // Structured output arrives as the input of a final tool call; a subagent's task is not part of the answer.
-                answerChars += part.count
-                sink.onActivity?(.writing(answerChars))
-                sink.onActivity?(.answerDelta(part))
-            }
-            guard delta["type"] as? String == "text_delta", let text = delta["text"] as? String else { return }
-            streamedText += text
-            answerChars += text.count
-            sink.onActivity?(.writing(answerChars))
-            sink.onActivity?(.answerDelta(text))
-            sink.onDelta?(text)
+            if let event = json["event"] as? [String: Any] { streamed(event, sink: sink) }
         case "assistant":
-            let content = (json["message"] as? [String: Any])?["content"] as? [[String: Any]] ?? []
-            for block in content where block["type"] as? String == "tool_use" {
-                let input = block["input"] as? [String: Any] ?? [:]
-                switch block["name"] as? String {
-                case "Read": if let path = input["file_path"] as? String { sink.onActivity?(.read(path)) }
-                case "Grep", "Glob": sink.onActivity?(.search(input["pattern"] as? String ?? ""))
-                case "WebSearch": if let query = input["query"] as? String { sink.onActivity?(.webSearch(query)) }
-                case "WebFetch": if let url = input["url"] as? String { sink.onActivity?(.webFetch(url)) }
-                default: break
-                }
-            }
+            reportToolUses(in: json, sink: sink)
         case "result":
-            output.text = json["result"] as? String ?? streamedText
-            output.structured = json["structured_output"]
-            for denial in json["permission_denials"] as? [[String: Any]] ?? [] {
-                let input = denial["tool_input"] as? [String: Any] ?? [:]
-                output.refused.append((denial["tool_name"] as? String ?? "tool",
-                                       input["query"] as? String ?? input["url"] as? String ?? input["file_path"] as? String ?? ""))
-            }
-            output.costUSD = json["total_cost_usd"] as? Double
-            if let usage = json["usage"] as? [String: Any] {
-                output.inputTokens = (usage["input_tokens"] as? Int ?? 0)
-                    + (usage["cache_read_input_tokens"] as? Int ?? 0)
-                    + (usage["cache_creation_input_tokens"] as? Int ?? 0)
-                output.outputTokens = usage["output_tokens"] as? Int ?? 0
-            }
-            if json["is_error"] as? Bool == true {
-                output.errorMessage = output.text.isEmpty ? "the run reported an error" : output.text
-            }
+            finished(json, output: &output)
         default:
             break
+        }
+    }
+
+    private func streamed(_ event: [String: Any], sink: CompletionSink) {
+        if event["type"] as? String == "content_block_start" {
+            blockStarted(event["content_block"] as? [String: Any], sink: sink)
+            return
+        }
+        guard event["type"] as? String == "content_block_delta",
+              let delta = event["delta"] as? [String: Any] else { return }
+        switch delta["type"] as? String {
+        case "thinking_delta":
+            if let text = delta["thinking"] as? String { thought(text, sink: sink) }
+        case "input_json_delta":
+            if let part = delta["partial_json"] as? String { toolInput(part, sink: sink) }
+        case "text_delta":
+            if let text = delta["text"] as? String { answered(text, sink: sink) }
+        default:
+            break
+        }
+    }
+
+    private func blockStarted(_ block: [String: Any]?, sink: CompletionSink) {
+        blockTool = block?["type"] as? String == "tool_use" ? block?["name"] as? String : nil
+        if block?["type"] as? String == "thinking" { sink.onActivity?(.thinking) }
+    }
+
+    private func thought(_ text: String, sink: CompletionSink) {
+        // A long reasoning phase would look like a hang: report it every few thousand characters.
+        thinkingChars += text.count
+        if thinkingChars - thinkingTicked >= 1500 {
+            thinkingTicked = thinkingChars
+            sink.onActivity?(.thinking)
+        }
+    }
+
+    private func toolInput(_ part: String, sink: CompletionSink) {
+        // Structured output arrives as the input of a final tool call; a subagent's task is not part of the answer.
+        guard !(ClaudeProvider.readingTools + ["WebSearch", "WebFetch"]).contains(blockTool ?? "") else { return }
+        answerChars += part.count
+        sink.onActivity?(.writing(answerChars))
+        sink.onActivity?(.answerDelta(part))
+    }
+
+    private func answered(_ text: String, sink: CompletionSink) {
+        streamedText += text
+        answerChars += text.count
+        sink.onActivity?(.writing(answerChars))
+        sink.onActivity?(.answerDelta(text))
+        sink.onDelta?(text)
+    }
+
+    private func reportToolUses(in json: [String: Any], sink: CompletionSink) {
+        let content = (json["message"] as? [String: Any])?["content"] as? [[String: Any]] ?? []
+        for block in content where block["type"] as? String == "tool_use" {
+            let input = block["input"] as? [String: Any] ?? [:]
+            if let activity = Self.activity(ofTool: block["name"] as? String, input: input) { sink.onActivity?(activity) }
+        }
+    }
+
+    private static func activity(ofTool name: String?, input: [String: Any]) -> CompletionActivity? {
+        switch name {
+        case "Read": return (input["file_path"] as? String).map { .read($0) }
+        case "Grep", "Glob": return .search(input["pattern"] as? String ?? "")
+        case "WebSearch": return (input["query"] as? String).map { .webSearch($0) }
+        case "WebFetch": return (input["url"] as? String).map { .webFetch($0) }
+        default: return nil
+        }
+    }
+
+    private func finished(_ json: [String: Any], output: inout CompletionOutput) {
+        output.text = json["result"] as? String ?? streamedText
+        output.structured = json["structured_output"]
+        for denial in json["permission_denials"] as? [[String: Any]] ?? [] {
+            let input = denial["tool_input"] as? [String: Any] ?? [:]
+            output.refused.append((denial["tool_name"] as? String ?? "tool",
+                                   input["query"] as? String ?? input["url"] as? String ?? input["file_path"] as? String ?? ""))
+        }
+        output.costUSD = json["total_cost_usd"] as? Double
+        if let usage = json["usage"] as? [String: Any] {
+            output.inputTokens = (usage["input_tokens"] as? Int ?? 0)
+                + (usage["cache_read_input_tokens"] as? Int ?? 0)
+                + (usage["cache_creation_input_tokens"] as? Int ?? 0)
+            output.outputTokens = usage["output_tokens"] as? Int ?? 0
+        }
+        if json["is_error"] as? Bool == true {
+            output.errorMessage = output.text.isEmpty ? "the run reported an error" : output.text
         }
     }
 }
@@ -311,146 +342,6 @@ extension ClaudeProvider: AssistantRemoteSupport {
                     "--allowedTools", plan.toolPrefix + "*", "--dangerously-skip-permissions"]
         if plan.resume { args.insert("--continue", at: 0) }
         return args
-    }
-}
-
-// MARK: - Usage
-
-/// Claude Code's quota and usage: the official OAuth usage endpoint with the CLI's own stored sign-in, and the CLI's
-/// local logs (`~/.claude/projects/**/*.jsonl`) as the fallback.
-struct ClaudeUsage: AssistantUsageSupport {
-    let shortName = "Claude"
-    let dataDirectoryName = ".claude"
-    var localLogs: (any UsageLogFormat)? { Log() }
-
-    func fetchOfficial(using transport: any UsageTransport) async -> UsageFetchResult {
-        let credential: String
-        switch await readCredential(transport) {
-        case .found(let token): credential = token
-        case .missing: return .signedOut
-        case .denied: return .keychainDenied
-        }
-        var request = URLRequest(url: URL(string: "https://api.anthropic.com/api/oauth/usage")!)
-        request.setValue("oauth-2025-04-20", forHTTPHeaderField: "anthropic-beta")
-        return await UsageHTTP.fetch(request, token: credential, transport: transport, parse: Self.parse)
-    }
-
-    private enum Credential {
-        case found(String)
-        case missing
-        case denied
-    }
-
-    private func readCredential(_ transport: any UsageTransport) async -> Credential {
-        // A credentials file (older installs), otherwise the Keychain item Claude Code writes
-        // with /usr/bin/security; reading it with the same tool needs no access prompt.
-        let file = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/.credentials.json")
-        if let data = try? Data(contentsOf: file) { return Self.credential(data) }
-        let result = await transport.run("/usr/bin/security",
-                                         ["find-generic-password", "-s", "Claude Code-credentials", "-w"], timeout: 15)
-        switch result.exitCode {
-        case 0: return Self.credential(Data(result.stdout.utf8))
-        case 44: return .missing  // errSecItemNotFound
-        default: return .denied
-        }
-    }
-
-    /// `claudeAiOauth.accessToken`; an expired token is not sent (the refresh token is never used).
-    private static func credential(_ data: Data) -> Credential {
-        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let oauth = root["claudeAiOauth"] as? [String: Any],
-              let token = oauth["accessToken"] as? String, !token.isEmpty else { return .missing }
-        if let expires = (oauth["expiresAt"] as? NSNumber)?.doubleValue,
-           Date(timeIntervalSince1970: expires / 1000) <= Date() {
-            return .missing
-        }
-        return .found(token)
-    }
-
-    /// `GET https://api.anthropic.com/api/oauth/usage`. Newer responses list `limits`
-    /// (session / weekly_all / weekly_scoped); older ones only `five_hour`, `seven_day`, ….
-    static func parse(_ data: Data) -> [QuotaWindow]? {
-        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-        if let limits = root["limits"] as? [[String: Any]], !limits.isEmpty {
-            let windows = limits.enumerated().compactMap { index, limit in claudeLimit(limit, index: index) }
-            if !windows.isEmpty { return windows }
-        }
-        let legacy: [(key: String, label: String, title: String, duration: TimeInterval, model: String?)] = [
-            ("five_hour", "5h", "5-hour session", OfficialUsageParser.fiveHours, nil),
-            ("seven_day", "week", "Weekly (all models)", OfficialUsageParser.week, nil),
-            ("seven_day_opus", "Opus wk", "Weekly (Opus)", OfficialUsageParser.week, "Opus"),
-            ("seven_day_sonnet", "Sonnet wk", "Weekly (Sonnet)", OfficialUsageParser.week, "Sonnet"),
-        ]
-        let windows: [QuotaWindow] = legacy.compactMap { entry in
-            guard let value = root[entry.key] as? [String: Any],
-                  let percent = OfficialUsageParser.number(value["utilization"]) else { return nil }
-            return QuotaWindow(id: entry.key, label: entry.label, title: entry.title, percentUsed: percent,
-                               resetsAt: OfficialUsageParser.isoDate(value["resets_at"]), duration: entry.duration, source: .official,
-                               modelScope: entry.model)
-        }
-        return windows.isEmpty ? nil : windows
-    }
-
-    private static func claudeLimit(_ limit: [String: Any], index: Int) -> QuotaWindow? {
-        guard let kind = limit["kind"] as? String, let percent = OfficialUsageParser.number(limit["percent"]) else { return nil }
-        let resetsAt = OfficialUsageParser.isoDate(limit["resets_at"])
-        let scope = limit["scope"] as? [String: Any]
-        let model = ((scope?["model"] as? [String: Any])?["display_name"] as? String)
-            .flatMap { $0.isEmpty ? nil : $0 }
-        switch kind {
-        case "session":
-            return QuotaWindow(id: "session", label: "5h", title: "5-hour session", percentUsed: percent,
-                               resetsAt: resetsAt, duration: OfficialUsageParser.fiveHours, source: .official)
-        case "weekly_all":
-            return QuotaWindow(id: "weekly_all", label: "week", title: "Weekly (all models)", percentUsed: percent,
-                               resetsAt: resetsAt, duration: OfficialUsageParser.week, source: .official)
-        case "weekly_scoped":
-            let name = model ?? "scoped"
-            return QuotaWindow(id: "weekly_scoped_\(name)_\(index)", label: "\(name) wk", title: "Weekly (\(name))",
-                               percentUsed: percent, resetsAt: resetsAt, duration: OfficialUsageParser.week, source: .official, modelScope: name)
-        default:
-            // Unknown kinds are shown as they come, with the group ("weekly", …) as label.
-            let group = limit["group"] as? String ?? kind
-            let duration: TimeInterval? = group == "weekly" ? OfficialUsageParser.week : group == "session" ? OfficialUsageParser.fiveHours : nil
-            return QuotaWindow(id: "\(kind)_\(index)", label: group, title: kind.replacingOccurrences(of: "_", with: " "),
-                               percentUsed: percent, resetsAt: resetsAt, duration: duration, source: .official)
-        }
-    }
-
-    /// Claude Code's `~/.claude/projects/**/*.jsonl`.
-    struct Log: UsageLogFormat {
-        func roots(in dataDirectory: URL) -> [URL] { [dataDirectory.appendingPathComponent("projects")] }
-        let marker = Data(#""usage""#.utf8)
-        private static let assistantMarker = Data(#""assistant""#.utf8)
-
-        func read(line: Data, dates: ISO8601DateFormatter, lastTotal: inout Int) -> UsageLineReading {
-            // Only assistant lines count as candidates for the format check.
-            guard line.range(of: Self.assistantMarker) != nil else { return .notUsage }
-            guard let (key, event) = Self.parse(line, dates: dates) else { return .unrecognised }
-            return .counted(key: key, event: event)
-        }
-
-        /// A Claude Code `assistant` line. The CLI writes one line per content block with the same
-        /// `message.id` and `requestId`, so `key` is used to count each call once. Cost only when
-        /// the line carries `costUSD` (older CLI versions); current ones record none per call.
-        static func parse(_ line: Data, dates: ISO8601DateFormatter) -> (key: String, event: UsageEvent)? {
-            guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
-                  object["type"] as? String == "assistant",
-                  let message = object["message"] as? [String: Any],
-                  let usage = message["usage"] as? [String: Any],
-                  let date = UsageLogLine.date(object["timestamp"], dates) else { return nil }
-            let input = (usage["input_tokens"] as? NSNumber)?.intValue ?? 0
-            let output = (usage["output_tokens"] as? NSNumber)?.intValue ?? 0
-            let cacheCreation = (usage["cache_creation_input_tokens"] as? NSNumber)?.intValue ?? 0
-            let cacheRead = (usage["cache_read_input_tokens"] as? NSNumber)?.intValue ?? 0
-            let cached = cacheCreation + cacheRead
-            let tokens = input + output + cached
-            let id = message["id"] as? String ?? object["uuid"] as? String ?? ""
-            let request = object["requestId"] as? String ?? ""
-            let cost = (object["costUSD"] as? NSNumber)?.doubleValue
-            return ("\(id):\(request)", UsageEvent(date: date, tokens: tokens, costUSD: cost,
-                                                   inputTokens: input, outputTokens: output, cachedTokens: cached))
-        }
     }
 }
 

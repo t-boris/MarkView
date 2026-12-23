@@ -140,7 +140,7 @@ extension EditorHostTests {
         var installedRule = standard.variants[1]
         installedRule.delivery = .humanConfirmed(name: "Installed on mac")
         func refusal(_ actor: LifecycleActor, _ process: RuleVariant?, role: LifecycleRole? = .active, note: String = "checked") -> String? {
-            DeliveryConfirmationPolicy.refusal(issue: "BUG-001", actor: actor, process: process, status: "in-progress", role: role, note: note)
+            DeliveryConfirmationPolicy.refusal(item: .init(issue: "BUG-001", status: "in-progress", role: role), actor: actor, process: process, note: note)
         }
         check("a person confirms under a process that wants a person", refusal(person, installedRule) == nil)
         check("an AI is refused under a process that wants a person, and is told what to ask for",
@@ -269,7 +269,7 @@ extension EditorHostTests {
               && !LifecycleVocabulary.isCompletedStatus(.bug, "fixed", in: custom))
 
         // The next steps open to an actor are the rules of the workflow.
-        let nextFromTodo = LifecyclePolicy.nextSteps(kind: .bug, status: "todo", actor: .ai, evidence: .none, workflow: custom, variantID: nil).map(\.to)
+        let nextFromTodo = LifecyclePolicy.nextSteps(.init(kind: .bug, status: "todo", actor: .ai, evidence: .none, workflow: custom, variantID: nil)).map(\.to)
         check("the next steps from the first renamed status are read from the workflow", nextFromTodo.contains("doing") && !nextFromTodo.contains("fixing"))
 
         // MARK: What a change does to work items
@@ -305,14 +305,13 @@ extension EditorHostTests {
         check("a status replacement the new workflow lacks is refused", unknownStatus.count == 1)
 
         // The plan a save writes before the file changes (DEC-021): one entry per affected item, in the name of the person who chose it.
-        let plan = WorkflowChange.plan(of: impact, old: manual, revision: 3, actor: "Boris", statusReplacements: [.feature: ["implemented": "implementing"]],
-                                       variantReplacements: ["by-hand": StandardWorkflow.featureVariantID])
+        let plan = WorkflowChange.plan(of: impact, old: manual, revision: 3, actor: "Boris", replacements: .init(statuses: [.feature: ["implemented": "implementing"]], variants: ["by-hand": StandardWorkflow.featureVariantID]))
         check("the plan has one entry for each item that needs a replacement",
               plan.statuses == [PendingReplacements.Entry(kind: .feature, issue: "a", from: "implemented", to: "implementing")]
               && plan.variants == [PendingReplacements.Entry(kind: .feature, issue: "b", from: "by-hand", to: StandardWorkflow.featureVariantID)])
         check("the plan names the revision the save produces and the person", plan.revision == 3 && plan.actor == "Boris" && !plan.isEmpty)
         check("a replacement nobody chose gives no entry",
-              WorkflowChange.plan(of: impact, old: manual, revision: 3, actor: "Boris", statusReplacements: [:], variantReplacements: [:]).isEmpty)
+              WorkflowChange.plan(of: impact, old: manual, revision: 3, actor: "Boris", replacements: .init(statuses: [:], variants: [:])).isEmpty)
         check("the plan survives being written and read", (try? JSONDecoder().decode(PendingReplacements.self, from: JSONEncoder().encode(plan))) == plan)
 
         // MARK: Adoption from the Definition of Done and the guide (DEC-022)
@@ -598,7 +597,7 @@ extension EditorHostTests {
 
         // What the item is offered next follows its process too.
         func steps(_ variant: String?, from status: String) -> [String] {
-            LifecyclePolicy.nextSteps(kind: .feature, status: status, actor: .human, evidence: .none, workflow: withQuick, variantID: variant).map(\.to)
+            LifecyclePolicy.nextSteps(.init(kind: .feature, status: status, actor: .human, evidence: .none, workflow: withQuick, variantID: variant)).map(\.to)
         }
         check("from draft the standard feature offers the specification stages and the Quick feature process only ready",
               steps(StandardWorkflow.featureVariantID, from: "draft").contains("review") && steps(ProcessTemplate.quickFeatureID, from: "draft") == ["ready", "implementing", "implemented", "archived"]

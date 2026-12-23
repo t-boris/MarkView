@@ -110,26 +110,11 @@ struct CockpitStepPolicy: Equatable {
     /// `environmentNames` gives the names an environment id goes by, so "Production" in the controls matches the id `prod`.
     func decision(tool: String, arguments: [String: Any], isFixingStatus: (String) -> Bool,
                   environmentNames: (String) -> [String]) -> Decision {
-        // The browser tools only act on the pages the step works with, except in read-only mode where write/navigation tools are refused.
-        if tool.hasPrefix("browser_") {
-            if readOnly {
-                return Self.readOnlyBrowserTools.contains(tool)
-                    ? .allow
-                    : .refuse("Final verification is read-only: \(tool) performs a write or navigation action and is not allowed.")
-            }
-            return .allow
-        }
+        if tool.hasPrefix("browser_") { return browserDecision(tool) }
         guard let kind = Self.classes[tool] else {
             return .refuse("\(tool) is not known to the Cockpit policy, so it is refused during a Cockpit step.")
         }
-        if readOnly {
-            switch kind {
-            case .report, .read:
-                return .allow
-            case .record, .fileBug, .bugStatus, .deploy, .deployPropose, .delivery, .otherAgent:
-                return .refuse("This verification step is read-only: \(tool) is not permitted. Only read operations and step progress/completion reports are allowed.")
-            }
-        }
+        if readOnly { return Self.readOnlyDecision(tool, kind: kind) }
         switch kind {
         case .report, .read, .record:
             return .allow
@@ -138,23 +123,46 @@ struct CockpitStepPolicy: Equatable {
         case .fileBug:
             return fileBugs ? .allow : .refuse("Filing bugs is turned off for this Cockpit run. Describe the problem in your step report instead.")
         case .bugStatus:
-            let status = (arguments["status"] as? String) ?? ""
-            if !fixBugs, isFixingStatus(status) {
-                return .refuse("Fixing bugs is turned off for this Cockpit run, so a bug cannot move to \"\(status)\". Report what you found instead.")
-            }
-            return .allow
+            return bugStatusDecision((arguments["status"] as? String) ?? "", isFixingStatus: isFixingStatus)
         case .deploy, .deployPropose, .delivery:
-            guard let target = deploymentTarget else {
-                return .refuse("Deployment is disabled for this Cockpit run. Do not try another way to deploy; report a blocker if it is needed.")
-            }
-            guard kind == .deploy else { return .allow }
-            let asked = ((arguments["environment"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            let names = ([asked] + environmentNames(asked)).map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-            guard !asked.isEmpty, names.contains(target) else {
-                return .refuse("This Cockpit run may deploy only to \"\(target)\", not to \"\(asked)\".")
-            }
-            return .allow
+            return deploymentDecision(kind, arguments: arguments, environmentNames: environmentNames)
         }
+    }
+
+    /// The browser tools only act on the pages the step works with, except in read-only mode where write/navigation tools are refused.
+    private func browserDecision(_ tool: String) -> Decision {
+        guard readOnly, !Self.readOnlyBrowserTools.contains(tool) else { return .allow }
+        return .refuse("Final verification is read-only: \(tool) performs a write or navigation action and is not allowed.")
+    }
+
+    private static func readOnlyDecision(_ tool: String, kind: ToolClass) -> Decision {
+        switch kind {
+        case .report, .read:
+            return .allow
+        case .record, .fileBug, .bugStatus, .deploy, .deployPropose, .delivery, .otherAgent:
+            return .refuse("This verification step is read-only: \(tool) is not permitted. Only read operations and step progress/completion reports are allowed.")
+        }
+    }
+
+    private func bugStatusDecision(_ status: String, isFixingStatus: (String) -> Bool) -> Decision {
+        if !fixBugs, isFixingStatus(status) {
+            return .refuse("Fixing bugs is turned off for this Cockpit run, so a bug cannot move to \"\(status)\". Report what you found instead.")
+        }
+        return .allow
+    }
+
+    /// A deployment tool needs a target; running on an environment is allowed only on that one.
+    private func deploymentDecision(_ kind: ToolClass, arguments: [String: Any], environmentNames: (String) -> [String]) -> Decision {
+        guard let target = deploymentTarget else {
+            return .refuse("Deployment is disabled for this Cockpit run. Do not try another way to deploy; report a blocker if it is needed.")
+        }
+        guard kind == .deploy else { return .allow }
+        let asked = ((arguments["environment"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let names = ([asked] + environmentNames(asked)).map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+        guard !asked.isEmpty, names.contains(target) else {
+            return .refuse("This Cockpit run may deploy only to \"\(target)\", not to \"\(asked)\".")
+        }
+        return .allow
     }
 
     /// True when the call moves a bug into a state of work on the fix: one fix cycle started. Counted by the gate, not by the agent.

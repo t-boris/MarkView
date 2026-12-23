@@ -134,8 +134,10 @@ final class PersistentRemoteHostTests: XCTestCase {
         homeA.start(code: try first.code); homeB.start(code: try second.code)
         defer { homeA.suspend(); homeB.suspend() }
         try await wait("Both home endpoints register") { readyA && readyB }
-        let workA = try await RemoteTerminalConnection(invitation: first, root: a, browserWindowID: windowA, provider: claude, model: nil, resume: true)
-        let workB = try await RemoteTerminalConnection(invitation: second, root: b, browserWindowID: windowB, provider: codex, model: nil, resume: true)
+        let workA = try await RemoteTerminalConnection(invitation: first, root: a, browserWindowID: windowA,
+            assistant: RemoteAssistantChoice(provider: claude, model: nil, resume: true))
+        let workB = try await RemoteTerminalConnection(invitation: second, root: b, browserWindowID: windowB,
+            assistant: RemoteAssistantChoice(provider: codex, model: nil, resume: true))
         let recorderA = PersistentRemoteRecorder(), recorderB = PersistentRemoteRecorder()
         workA.observer = recorderA; workB.observer = recorderB
         workA.start(); workB.start()
@@ -391,8 +393,8 @@ final class RemoteWorkspaceHostTests: XCTestCase {
         Self.check(context["file_tools"]["write_operations"].array == [.string("write_file"), .string("edit_file")],
               "The work endpoint must advertise its file-edit capabilities independently of the home sandbox.")
         for provider in RemoteProviderConfiguration.tools {
-            let command = try RemoteProviderConfiguration.command(tool: provider, executable: "/test/agent", app: "/test/MarkView's App",
-                socket: fixture.appendingPathComponent("bridge.sock").path, context: context, directory: fixture, model: "model; touch /unwanted", resume: false)
+            let command = try RemoteProviderConfiguration.command(RemoteLaunch(tool: provider, executable: "/test/agent", app: "/test/MarkView's App",
+                socket: fixture.appendingPathComponent("bridge.sock").path, context: context, directory: fixture, model: "model; touch /unwanted", resume: false))
             Self.check(command.contains("--remote-workspace-guard") || provider.rawValue == "claude", "Codex must configure the native-tool guard.")
             Self.check(!command.contains("--dangerously-bypass-approvals-and-sandbox"), "Codex native execution must retain its sandbox.")
             Self.check(command.contains("'model; touch /unwanted'"), "Model values must remain one quoted argument.")

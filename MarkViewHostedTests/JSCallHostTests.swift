@@ -242,7 +242,7 @@ for item in hostile {
     if !base.hasSuffix("/") { base += "/" }
     let skeleton = InsightSkeleton(title: text, suggestedTheme: nil, sections: [])
 
-    bridge.loadCodeContent(text, language: text, fileName: text, returnLabel: text, documentID: documentID, into: web)
+    bridge.loadCodeContent(.init(content: text, language: text, fileName: text, returnLabel: text), documentID: documentID, into: web)
     bridge.loadStructuredContent(text, fileType: text, documentID: documentID, into: web) {}
     bridge.setDocumentBase(url, in: web)
     bridge.scrollToHeading(text, in: web)

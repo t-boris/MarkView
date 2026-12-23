@@ -60,7 +60,12 @@ struct AuditRecorder {
             let url = folder.appendingPathComponent(name)
             guard let handle = try? FileHandle(forReadingFrom: url) else { continue }
             let head = String(decoding: (try? handle.read(upToCount: 16_384)) ?? Data(), as: UTF8.self)
-            try? handle.close()
+            do {
+                try handle.close()
+            } catch {
+                // The head is read already; the report is still looked at.
+                AppLog.store.notice("A bug report could not be closed after reading: \(error.localizedDescription)")
+            }
             guard head.contains(field) else { continue }
             let key = FrontMatter.split(head).0.string(field)
             if keys.contains(key), found[key] == nil { found[key] = url }

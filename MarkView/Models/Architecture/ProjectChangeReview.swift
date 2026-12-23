@@ -61,20 +61,21 @@ actor ProjectChangeScanner {
         baseline = current
     }
 
+    private static let resourceKeys: Set<URLResourceKey> = [
+        .isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey,
+        .contentModificationDateKey, .fileResourceIdentifierKey
+    ]
+
     private func scan(_ project: URL) throws -> [String: FileState] {
         let fm = FileManager.default
         let root = project.standardizedFileURL.path + "/"
-        guard let enumerator = fm.enumerator(at: project, includingPropertiesForKeys: [
-            .isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey,
-            .contentModificationDateKey, .fileResourceIdentifierKey
-        ]) else { return [:] }
+        guard let enumerator = fm.enumerator(at: project, includingPropertiesForKeys: Array(Self.resourceKeys)) else { return [:] }
         let skippedPaths = Set(Self.excludedPaths.map { project.standardizedFileURL.appendingPathComponent($0).path })
         var result: [String: FileState] = [:]
         while let url = enumerator.nextObject() as? URL {
             try Task<Never, Never>.checkCancellation()
-            guard let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey,
-                                                                   .isSymbolicLinkKey, .fileSizeKey,
-                                                                   .contentModificationDateKey, .fileResourceIdentifierKey]) else { continue }
+            // An entry whose attributes cannot be read (removed during the walk, or no access) is left out of the snapshot.
+            guard let values = Self.values(of: url) else { continue }
             if values.isDirectory == true {
                 if Self.excludedDirectories.contains(url.lastPathComponent.lowercased()) ||
                     skippedPaths.contains(url.standardizedFileURL.path) {
@@ -82,28 +83,45 @@ actor ProjectChangeScanner {
                 }
                 continue
             }
-            guard values.isRegularFile == true, values.isSymbolicLink != true,
-                  url.standardizedFileURL.path.hasPrefix(root) else { continue }
+            guard Self.isReviewed(url, values: values, rootPrefix: root) else { continue }
             let path = String(url.standardizedFileURL.path.dropFirst(root.count))
-            let name = url.lastPathComponent.lowercased()
-            if ProjectSearchIndex.excludedFileNames.contains(name) ||
-                ProjectSearchIndex.excludedExtensions.contains(url.pathExtension.lowercased()) { continue }
-            let fileSize = values.fileSize ?? 0
-            let identifier = values.fileResourceIdentifier.map { String(describing: $0) }
-            if let previous = current[path], previous.size == fileSize,
-               previous.modified == values.contentModificationDate,
-               previous.identifier == identifier {
-                result[path] = previous
-                continue
-            }
-            // The chunks a read returns are autoreleased: without a pool per file they lived until the whole walk ended,
-            // which held every byte of the project at once (BUG-083).
-            let state = try autoreleasepool {
-                try Self.state(of: url, name: name, size: fileSize, modified: values.contentModificationDate, identifier: identifier)
-            }
-            if let state { result[path] = state }
+            if let state = try fileState(of: url, values: values, previous: current[path]) { result[path] = state }
         }
         return result
+    }
+
+    private static func values(of url: URL) -> URLResourceValues? {
+        do {
+            return try url.resourceValues(forKeys: resourceKeys)
+        } catch {
+            // Entries vanish while a project is being worked on; logging each one would flood the log.
+            return nil
+        }
+    }
+
+    /// Whether a directory entry is a file of the project that the review follows.
+    private static func isReviewed(_ url: URL, values: URLResourceValues, rootPrefix: String) -> Bool {
+        guard values.isRegularFile == true, values.isSymbolicLink != true,
+              url.standardizedFileURL.path.hasPrefix(rootPrefix) else { return false }
+        return !ProjectSearchIndex.excludedFileNames.contains(url.lastPathComponent.lowercased())
+            && !ProjectSearchIndex.excludedExtensions.contains(url.pathExtension.lowercased())
+    }
+
+    /// The previous state while size, date and file identity are unchanged; otherwise the file is read again.
+    private func fileState(of url: URL, values: URLResourceValues, previous: FileState?) throws -> FileState? {
+        let fileSize = values.fileSize ?? 0
+        let identifier = values.fileResourceIdentifier.map { String(describing: $0) }
+        if let previous, previous.size == fileSize,
+           previous.modified == values.contentModificationDate,
+           previous.identifier == identifier {
+            return previous
+        }
+        // The chunks a read returns are autoreleased: without a pool per file they lived until the whole walk ended,
+        // which held every byte of the project at once (BUG-083).
+        return try autoreleasepool {
+            try Self.state(of: url, name: url.lastPathComponent.lowercased(), size: fileSize,
+                           modified: values.contentModificationDate, identifier: identifier)
+        }
     }
 
     /// The state of one file: a SHA-256 of its content, and its text when it is small and readable; for a binary or a

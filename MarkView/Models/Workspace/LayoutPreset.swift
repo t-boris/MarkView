@@ -94,63 +94,100 @@ struct LayoutPreset: Equatable, Identifiable, Sendable {
     }
 
     private static func read(_ data: Data, tools: ToolRegistry) throws -> LayoutPreset {
+        let file = try decode(data)
+        try checkIdentifier(file.id)
+        let name = try checkedName(file.name)
+        try checkSymbol(file.symbol)
+        let summary = try checkedSummary(file.summary)
+        let panels = try checkedPanels(file.panels)
+        let left: LeftPanel? = try choice(file.left, for: "left")
+        let right: RightPanel? = try choice(file.right, for: "right")
+        let tool = try checkedTool(file.tool, among: tools, panels: panels)
+
+        return LayoutPreset(id: file.id, name: name, symbol: file.symbol, summary: summary, panels: panels, left: left, right: right, tool: tool)
+    }
+
+    /// The fields of a preset file, once its size, its JSON, its schema and its keys are acceptable.
+    private static func decode(_ data: Data) throws -> File {
         guard data.count <= maxFileSize else { throw Problem(reason: "the file is larger than \(maxFileSize / 1024) KB") }
         guard let object = try? JSONSerialization.jsonObject(with: data) else { throw Problem(reason: "the file is not valid JSON") }
         guard let top = object as? [String: Any] else { throw Problem(reason: "the top level of the file must be an object") }
 
         // The schema comes first: a file written by a newer MarkView may have keys and values this one cannot judge.
-        guard let schema = top["schema"] as? Int, !isBoolean(top["schema"]) else { throw Problem(reason: "\"schema\" is missing or is not a number") }
+        try checkSchema(top["schema"])
+        try checkKeys(of: top)
+        do { return try JSONDecoder().decode(File.self, from: data) } catch let error as DecodingError { throw Problem(reason: describe(error)) }
+    }
+
+    private static func checkSchema(_ value: Any?) throws {
+        guard let schema = value as? Int, !isBoolean(value) else { throw Problem(reason: "\"schema\" is missing or is not a number") }
         guard schema == schemaVersion else {
             throw Problem(reason: schema > schemaVersion
                 ? "the file uses schema \(schema), which a newer MarkView wrote; this one reads schema \(schemaVersion)"
                 : "the file uses schema \(schema); this MarkView reads schema \(schemaVersion)")
         }
+    }
+
+    private static func checkKeys(of top: [String: Any]) throws {
         if let unknown = top.keys.filter({ !topKeys.contains($0) }).sorted().first { throw Problem(reason: "unknown key \(quoted(unknown))") }
         if let panels = top["panels"] as? [String: Any], let unknown = panels.keys.filter({ !panelKeys.contains($0) }).sorted().first {
             throw Problem(reason: "unknown key \(quoted("panels." + unknown))")
         }
+    }
 
-        let file: File
-        do { file = try JSONDecoder().decode(File.self, from: data) } catch let error as DecodingError { throw Problem(reason: describe(error)) }
-
-        guard file.id.range(of: "^[a-z0-9][a-z0-9-]*\\z", options: .regularExpression) != nil, file.id.count <= idLimit else {
-            throw Problem(reason: "\"id\" must be 1 to \(idLimit) characters: lowercase letters, digits and hyphens, not starting with a hyphen (found \(quoted(file.id)))")
+    private static func checkIdentifier(_ id: String) throws {
+        guard id.range(of: "^[a-z0-9][a-z0-9-]*\\z", options: .regularExpression) != nil, id.count <= idLimit else {
+            throw Problem(reason: "\"id\" must be 1 to \(idLimit) characters: lowercase letters, digits and hyphens, not starting with a hyphen (found \(quoted(id)))")
         }
-        let name = file.name.trimmingCharacters(in: .whitespaces)
+    }
+
+    private static func checkedName(_ raw: String) throws -> String {
+        let name = raw.trimmingCharacters(in: .whitespaces)
         guard !name.isEmpty, name.count <= nameLimit, !hasControlCharacter(name) else {
             throw Problem(reason: "\"name\" must be 1 to \(nameLimit) characters on one line")
         }
-        guard file.symbol.range(of: "^[a-z0-9]+(\\.[a-z0-9]+)*\\z", options: .regularExpression) != nil, file.symbol.count <= symbolLimit else {
-            throw Problem(reason: "\"symbol\" must be an SF Symbol name such as \"doc.text\" (found \(quoted(file.symbol)))")
+        return name
+    }
+
+    private static func checkSymbol(_ symbol: String) throws {
+        guard symbol.range(of: "^[a-z0-9]+(\\.[a-z0-9]+)*\\z", options: .regularExpression) != nil, symbol.count <= symbolLimit else {
+            throw Problem(reason: "\"symbol\" must be an SF Symbol name such as \"doc.text\" (found \(quoted(symbol)))")
         }
-        let summary = file.summary ?? ""
+    }
+
+    private static func checkedSummary(_ raw: String?) throws -> String {
+        let summary = raw ?? ""
         guard summary.count <= summaryLimit, !hasControlCharacter(summary) else {
             throw Problem(reason: "\"summary\" must be at most \(summaryLimit) characters on one line")
         }
+        return summary
+    }
 
-        let panels = Panels(files: file.panels.files, center: file.panels.center, right: file.panels.right, agents: file.panels.agents)
+    private static func checkedPanels(_ file: File.Panels) throws -> Panels {
+        let panels = Panels(files: file.files, center: file.center, right: file.right, agents: file.agents)
         // The window never hides its last panel (the toggles refuse to); a preset that would is not a layout.
         guard panels.files || panels.center || panels.right else { throw Problem(reason: "\"panels\" hides the files, center and right panels: one of them must stay") }
+        return panels
+    }
 
-        let left = try file.left.map { raw -> LeftPanel in
-            guard let value = LeftPanel(rawValue: raw) else { throw Problem(reason: "\"left\" must be \(choices(LeftPanel.allCases)) (found \(quoted(raw)))") }
-            return value
+    /// The value of the key that takes one of a fixed set of words; nil when the file does not give it.
+    private static func choice<Value: RawRepresentable & CaseIterable>(_ raw: String?, for key: String) throws -> Value? where Value.RawValue == String {
+        guard let raw else { return nil }
+        guard let value = Value(rawValue: raw) else {
+            throw Problem(reason: "\"\(key)\" must be \(choices(Array(Value.allCases))) (found \(quoted(raw)))")
         }
-        let right = try file.right.map { raw -> RightPanel in
-            guard let value = RightPanel(rawValue: raw) else { throw Problem(reason: "\"right\" must be \(choices(RightPanel.allCases)) (found \(quoted(raw)))") }
-            return value
-        }
-        let tool = try file.tool.map { raw -> ToolID in
-            let id = ToolID(rawValue: raw)
-            guard tools.descriptor(for: id) != nil else {
-                throw Problem(reason: "unknown tool \(quoted(raw)); the tools are \(tools.tools.map(\.id.rawValue).joined(separator: ", "))")
-            }
-            return id
+        return value
+    }
+
+    private static func checkedTool(_ raw: String?, among tools: ToolRegistry, panels: Panels) throws -> ToolID? {
+        guard let raw else { return nil }
+        let id = ToolID(rawValue: raw)
+        guard tools.descriptor(for: id) != nil else {
+            throw Problem(reason: "unknown tool \(quoted(raw)); the tools are \(tools.tools.map(\.id.rawValue).joined(separator: ", "))")
         }
         // Opening a tool shows the center panel, so a preset that hides it and names a tool says two things at once.
-        if tool != nil, !panels.center { throw Problem(reason: "\"tool\" opens a tab in the center panel, which \"panels\" hides") }
-
-        return LayoutPreset(id: file.id, name: name, symbol: file.symbol, summary: summary, panels: panels, left: left, right: right, tool: tool)
+        guard panels.center else { throw Problem(reason: "\"tool\" opens a tab in the center panel, which \"panels\" hides") }
+        return id
     }
 
     /// A number that JSONSerialization hands out for `true` or `false` also reads as an integer; a boolean is not a schema number.

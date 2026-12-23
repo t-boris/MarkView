@@ -16,7 +16,10 @@ enum BrowserAddress {
                 return URL(string: "https://" + text)
             }
         }
-        var search = URLComponents(string: "https://duckduckgo.com/")!
+        var search = URLComponents()
+        search.scheme = "https"
+        search.host = "duckduckgo.com"
+        search.path = "/"
         search.queryItems = [URLQueryItem(name: "q", value: text)]
         return search.url
     }

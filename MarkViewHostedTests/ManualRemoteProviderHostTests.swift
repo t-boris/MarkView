@@ -73,9 +73,9 @@ final class ManualRemoteProviderHostTests: XCTestCase {
             func batchCommand(_ prompt: String, resume: Bool) async throws -> String {
                 let threadID = provider.provider.remote?.refreshesThreadInstructions == true && resume
                     ? try await RemoteCodexContext.prepare(executable: executable, directory: homeRoot, context: context) : nil
-                var command = try RemoteProviderConfiguration.command(tool: provider, executable: executable, app: app,
+                var command = try RemoteProviderConfiguration.command(RemoteLaunch(tool: provider, executable: executable, app: app,
                     socket: bridge.path, context: context, directory: homeRoot, model: ProcessInfo.processInfo.environment["MARKVIEW_LIVE_MODEL"], resume: resume,
-                    resumeThreadID: threadID)
+                    resumeThreadID: threadID))
                 // Exercise the production MCP and hook settings with the providers' batch interfaces.
                 if provider.rawValue == "claude" {
                     command += " --print --output-format json --max-turns 16 " + RemoteProviderConfiguration.quote(prompt)

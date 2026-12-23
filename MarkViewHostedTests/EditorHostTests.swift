@@ -125,7 +125,7 @@ final class EditorHostTests: XCTestCase {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("markview-terminal-events-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        let terminal = TerminalSession(directory: root, operationCommand: "printf MV_EVENT_OUTPUT; exit 7")
+        let terminal = TerminalSession(directory: root, launch: TerminalLaunch(operationCommand: "printf MV_EVENT_OUTPUT; exit 7"))
         defer { terminal.terminate() }
         var first = Data(), second = Data()
         var code: Int32?
@@ -214,7 +214,7 @@ final class EditorHostTests: XCTestCase {
         // A raw terminal whose program never reads: the input stays queued, so the write source of every terminal is
         // waiting for its PTY (a terminal in line mode would drop the excess instead).
         let terminals = (0..<6).map { _ in
-            TerminalSession(directory: FileManager.default.temporaryDirectory, operationCommand: "stty raw -echo; sleep 30")
+            TerminalSession(directory: FileManager.default.temporaryDirectory, launch: TerminalLaunch(operationCommand: "stty raw -echo; sleep 30"))
         }
         terminals.forEach { $0.start() }
         let opened = masters().subtracting(before)
@@ -905,7 +905,7 @@ extension EditorHostTests {
         let root = URL(fileURLWithPath: "/tmp/project-a"), other = URL(fileURLWithPath: "/tmp/project-b")
         var replies: [CockpitHostReply] = []
         var progressReports: [CockpitProgress] = []
-        let ticket = CockpitAgentRegistry.register(root: root, progress: { progressReports.append($0) }) { replies.append($0) }
+        let ticket = CockpitAgentRegistry.register(root: root, handlers: .init(progress: { progressReports.append($0) })) { replies.append($0) }
         let progress = CockpitProgress(passNumber: 2, activity: "Testing", scenarioCoverage: ["checkout"], bugs: ["BUG-1"], fixes: [], latestChange: "Changed", blockers: [], buildLogPath: "build/log.txt")
         guard !(await CockpitAgentRegistry.report(root: other, token: ticket, progress: progress)),
               await CockpitAgentRegistry.report(root: root, token: ticket, progress: progress), progressReports == [progress] else { XCTFail("progress was not project-scoped"); return }
@@ -920,7 +920,7 @@ extension EditorHostTests {
         guard CockpitAgentRegistry.complete(root: root, token: ticket, result: result), replies.count == 1,
               !CockpitAgentRegistry.complete(root: root, token: ticket, result: result) else { XCTFail("ticket was not one-use"); return }
         guard !(await CockpitAgentRegistry.report(root: root, token: ticket, progress: progress)) else { XCTFail("expired ticket accepted progress"); return }
-        let unsaved = CockpitAgentRegistry.register(root: root, progress: { _ in throw NSError(domain: "test", code: 1) }) { replies.append($0) }
+        let unsaved = CockpitAgentRegistry.register(root: root, handlers: .init(progress: { _ in throw NSError(domain: "test", code: 1) })) { replies.append($0) }
         guard !(await CockpitAgentRegistry.report(root: root, token: unsaved, progress: progress)) else { XCTFail("failed persistence was acknowledged"); return }
         CockpitAgentRegistry.cancel(unsaved, reason: "Unavailable")
         let interrupted = CockpitAgentRegistry.register(root: root) { replies.append($0) }
@@ -932,7 +932,7 @@ extension EditorHostTests {
         CockpitAgentRegistry.cancelAll(reason: "Closing")
         guard replies.count == 5, replies.suffix(2).allSatisfy({ $0.error == "Closing" }) else { XCTFail("app close did not stop every cockpit assignment"); return }
         var waited = false
-        _ = CockpitAgentRegistry.register(root: root, waitForShutdown: { waited = true }) { replies.append($0) }
+        _ = CockpitAgentRegistry.register(root: root, handlers: .init(waitForShutdown: { waited = true })) { replies.append($0) }
         await CockpitAgentRegistry.cancelAllAndWait(reason: "Quitting")
         guard waited, replies.last?.error == "Quitting" else { XCTFail("quit did not wait for terminal shutdown"); return }
 
@@ -1439,10 +1439,10 @@ extension EditorHostTests {
         var run = CockpitRun(plan: plan)
         check(!run.start(approval: approved, at: 9), "an invalid selected step is refused")
         check(run.start(approval: approved, at: 0), "the approved plan starts")
-        check(run.completeCurrent(passed: false, detail: "Unavailable", build: "build-1") && run.status == .paused && run.currentIndex == 0, "a failed prerequisite pauses before the next step")
+        check(run.completeCurrent(.init(passed: false, detail: "Unavailable", build: "build-1")) && run.status == .paused && run.currentIndex == 0, "a failed prerequisite pauses before the next step")
         check(run.retryPrerequisite() && run.status == .running, "the prerequisite can be retried")
-        check(run.completeCurrent(passed: true, detail: "Available", build: "build-1") && run.currentIndex == 1, "passing advances to the next step")
-        check(run.completeCurrent(passed: true, detail: "Done", build: "build-2") && run.status == .finished, "the final result finishes the run")
+        check(run.completeCurrent(.init(passed: true, detail: "Available", build: "build-1")) && run.currentIndex == 1, "passing advances to the next step")
+        check(run.completeCurrent(.init(passed: true, detail: "Done", build: "build-2")) && run.status == .finished, "the final result finishes the run")
         check(run.results.count == 3 && run.results.first?.plan == plan && run.results.last?.build == "build-2", "results retain their plan and build")
         check(run.start(approval: approved, at: 1) && run.steps[0].status == .skipped, "a user can start at any selected step")
         run.pauseAtBoundary(reason: "Paused by user")
@@ -1479,7 +1479,7 @@ extension EditorHostTests {
         // A stop interrupts the step that was running, so the stopped run can go on from it (BUG-143); a run stopped by an earlier
         // version, saved with its step still running, loads with that step interrupted.
         var stopping = CockpitRun(plan: plan)
-        check(stopping.start(approval: approved, at: 0) && stopping.completeCurrent(passed: true, detail: "Available", build: "b")
+        check(stopping.start(approval: approved, at: 0) && stopping.completeCurrent(.init(passed: true, detail: "Available", build: "b"))
               && stopping.currentIndex == 1 && stopping.steps[1].status == .running, "a run reaches its second step")
         stopping.stop()
         check(stopping.status == .stopped && stopping.steps[1].status == .interrupted && stopping.steps[1].endedAt != nil
@@ -1549,7 +1549,7 @@ extension EditorHostTests {
         let revisedApproval = CockpitApproval(plan: revisedPlan, productionConfirmed: false)!
         check(revising.queueRevision(plan: revisedPlan, approval: revisedApproval, at: 1, fingerprint: "revision"), "a reviewed revision is persisted as pending")
         check(!revising.applyRevision(fingerprint: "wrong"), "an unexpected revision cannot be applied")
-        check(revising.completeCurrent(passed: true, detail: "Old plan", build: "b1") && revising.applyRevision(fingerprint: "revision"), "the revision applies after the previous step")
+        check(revising.completeCurrent(.init(passed: true, detail: "Old plan", build: "b1")) && revising.applyRevision(fingerprint: "revision"), "the revision applies after the previous step")
         check(revising.plan == revisedPlan && revising.currentIndex == 1 && revising.results.first?.plan == plan,
               "earlier results retain their original plan after revision")
 
@@ -1583,7 +1583,7 @@ extension EditorHostTests {
         check(timed.quietSeconds(now: at(32), activity: at(31.5)) == 30, "an unsaved tool call counts too")
         timed.addExchange(CockpitSupervisorExchange(stepID: first.id.uuidString, asked: at(33), question: "Which branch?", answer: "main", outOfScope: false, failed: false))
         check(timed.events?.last?.kind == .question && timed.events?.last?.text.contains("Which branch?") == true && timed.lastSignal == at(33), "a question the supervisor answered is an event and a sign of life")
-        check(timed.completeCurrent(passed: true, detail: "Available\nsecond line", build: "b", now: at(40)), "the step passes")
+        check(timed.completeCurrent(.init(passed: true, detail: "Available\nsecond line", build: "b"), now: at(40)), "the step passes")
         check(timed.steps[0].startedAt == at(0) && timed.steps[0].endedAt == at(40), "a step keeps when it began and ended")
         check(timed.events?.suffix(2).map(\.kind) == [.stepPassed, .stepStarted] && timed.events?.suffix(2).first?.text == "Available", "a passed step ends and the next one begins; the event keeps the first line only")
         check(timed.steps[1].startedAt == at(40) && timed.quietSeconds(now: at(45)) == 300, "silence restarts with each step")
@@ -1599,7 +1599,7 @@ extension EditorHostTests {
 
         // A failed step that pauses the run is not announced twice, and a retry is dated when it begins.
         var retrying = CockpitRun(plan: plan)
-        check(retrying.start(approval: approved, at: 0, now: at(0)) && retrying.completeCurrent(passed: false, detail: "Unavailable", build: "b", now: at(5)), "a prerequisite fails")
+        check(retrying.start(approval: approved, at: 0, now: at(0)) && retrying.completeCurrent(.init(passed: false, detail: "Unavailable", build: "b"), now: at(5)), "a prerequisite fails")
         let eventsAtFailure = retrying.events?.count
         retrying.notePauseState(paused: true, reason: "Unavailable", now: at(5))
         check(retrying.events?.count == eventsAtFailure, "the coordinator's pause after a failed step adds no second event")
@@ -1643,17 +1643,17 @@ extension EditorHostTests {
         var pausedRun = live; pausedRun.pauseAtBoundary(reason: "Paused by user", now: at(1))
         check(CockpitNotice.transition(from: live, to: pausedRun)?.kind == .paused, "a pause is announced")
         check(CockpitNotice.transition(from: live, to: pausedRun, limitReached: true)?.kind == .limit, "a pause caused by a limit is announced as a limit")
-        var failed = live; _ = failed.completeCurrent(passed: false, detail: "Unavailable\nmore", build: "b", now: at(2))
+        var failed = live; _ = failed.completeCurrent(.init(passed: false, detail: "Unavailable\nmore", build: "b"), now: at(2))
         check(CockpitNotice.transition(from: live, to: failed)?.kind == .stepFailed && CockpitNotice.transition(from: live, to: failed)?.body.contains("Unavailable") == true, "a failed step is announced with its reason")
-        var done = live; _ = done.completeCurrent(passed: true, detail: "ok", build: "b", now: at(3)); _ = done.completeCurrent(passed: true, detail: "ok", build: "b", now: at(4))
+        var done = live; _ = done.completeCurrent(.init(passed: true, detail: "ok", build: "b"), now: at(3)); _ = done.completeCurrent(.init(passed: true, detail: "ok", build: "b"), now: at(4))
         check(CockpitNotice.transition(from: live, to: done)?.kind == .finished, "a finished run is announced")
         check(CockpitNotice.transition(from: live, to: done)?.body == "Work", "an untitled run is named by its goal in a notice")
         var namedPlan = plan; namedPlan.title = "Weekly release checklist"
         var namedLive = CockpitRun(plan: namedPlan); _ = namedLive.start(approval: CockpitApproval(plan: namedPlan, productionConfirmed: false)!, at: 0, now: at(0))
-        var namedDone = namedLive; _ = namedDone.completeCurrent(passed: true, detail: "ok", build: "b", now: at(3)); _ = namedDone.completeCurrent(passed: true, detail: "ok", build: "b", now: at(4))
+        var namedDone = namedLive; _ = namedDone.completeCurrent(.init(passed: true, detail: "ok", build: "b"), now: at(3)); _ = namedDone.completeCurrent(.init(passed: true, detail: "ok", build: "b"), now: at(4))
         check(CockpitNotice.transition(from: namedLive, to: namedDone)?.body == "Weekly release checklist", "a titled run is named by its title in a notice")
         check(CockpitNotice.transition(from: done, to: done) == nil, "a finished run is announced once")
-        var passing = live; _ = passing.completeCurrent(passed: true, detail: "ok", build: "b", now: at(3))
+        var passing = live; _ = passing.completeCurrent(.init(passed: true, detail: "ok", build: "b"), now: at(3))
         check(CockpitNotice.transition(from: live, to: passing) == nil, "a step that passes does not interrupt the person")
         var stopped = live; stopped.stop(now: at(5))
         check(CockpitNotice.transition(from: live, to: stopped)?.kind == .stopped, "a stop is announced")
@@ -1700,7 +1700,7 @@ extension EditorHostTests {
         check(delivered.delivery(of: early).isQueued, "a note nobody has used yet is queued")
         delivered.addExchange(CockpitSupervisorExchange(stepID: first.id.uuidString, asked: Date(timeIntervalSince1970: 2_200), question: "q", answer: "a", outOfScope: false, failed: false))
         check(delivered.delivery(of: early) == CockpitRun.NoteDelivery(answersAfter: 1, briefedStep: nil), "a supervisor answer after the note means it was heard")
-        _ = delivered.completeCurrent(passed: true, detail: "ok", build: "", now: Date(timeIntervalSince1970: 2_300))
+        _ = delivered.completeCurrent(.init(passed: true, detail: "ok", build: ""), now: Date(timeIntervalSince1970: 2_300))
         check(delivered.delivery(of: early).briefedStep == 2 && !delivered.delivery(of: early).isQueued, "the step that begins after the note carries it in its briefing")
         check(delivered.delivery(of: CockpitCuratorNote(at: Date(timeIntervalSince1970: 3_000), text: "late")).isQueued, "a note sent after everything is queued")
 
@@ -1718,7 +1718,7 @@ extension EditorHostTests {
 
         var pausedPrereq = CockpitRun(plan: plan)
         check(pausedPrereq.start(approval: approved, at: 0, now: at(0)), "start prerequisite run")
-        check(pausedPrereq.completeCurrent(passed: false, detail: "Redirected to sign-in", build: "", neededInput: "Supply a prod account", now: at(1)),
+        check(pausedPrereq.completeCurrent(.init(passed: false, detail: "Redirected to sign-in", build: "", neededInput: "Supply a prod account"), now: at(1)),
               "failed prerequisite pauses")
         check(pausedPrereq.isPausedOnFailedPrerequisite && pausedPrereq.failedStepNeededInput == "Supply a prod account",
               "failed prerequisite exposes its needed input")
@@ -1736,7 +1736,7 @@ extension EditorHostTests {
 
         var relaxedRun = CockpitRun(plan: plan)
         _ = relaxedRun.start(approval: approved, at: 0, now: at(0))
-        _ = relaxedRun.completeCurrent(passed: false, detail: "Blocked", build: "", now: at(1))
+        _ = relaxedRun.completeCurrent(.init(passed: false, detail: "Blocked", build: ""), now: at(1))
         var relaxedPlan = plan; relaxedPlan.steps[0].isPrerequisite = false
         let relaxedApproval = CockpitApproval(plan: relaxedPlan, productionConfirmed: false)!
         check(relaxedRun.revisionPrerequisiteBlocker(plan: relaxedPlan, startingAt: 1) == nil
@@ -1751,13 +1751,13 @@ extension EditorHostTests {
         let recApproval = CockpitApproval(plan: recPlan, productionConfirmed: false)!
         var recRun = CockpitRun(plan: recPlan)
         check(recRun.start(approval: recApproval, at: 0, now: at(0)), "start recovery-enabled run")
-        check(recRun.completeCurrent(passed: false, detail: "Sign-in needed", build: "", neededInput: "Account", now: at(1))
+        check(recRun.completeCurrent(.init(passed: false, detail: "Sign-in needed", build: "", neededInput: "Account"), now: at(1))
               && recRun.status == .running && recRun.currentIndex == 0,
               "first prerequisite failure enters bounded recovery without advancing to step 2")
-        check(recRun.completeCurrent(passed: true, detail: "Account created", build: "", recoveryAttempt: 1, now: at(2))
+        check(recRun.completeCurrent(.init(passed: true, detail: "Account created", build: "", recoveryAttempt: 1), now: at(2))
               && recRun.status == .running && recRun.currentIndex == 0,
               "passing recovery stays on step 1 to re-check the prerequisite")
-        check(recRun.completeCurrent(passed: false, detail: "Still blocked by MFA", build: "", neededInput: "Provide MFA code", now: at(3))
+        check(recRun.completeCurrent(.init(passed: false, detail: "Still blocked by MFA", build: "", neededInput: "Provide MFA code"), now: at(3))
               && recRun.status == .paused && recRun.steps[0].status == .failed && recRun.failedStepNeededInput == "Provide MFA code",
               "exhausted recovery pauses and keeps dependent step 2 waiting")
         check(recRun.retryFailedStep() && recRun.status == .running && recRun.recoveryAttempts == nil,
@@ -2228,11 +2228,11 @@ extension EditorHostTests {
 
         // MARK: Next steps for the AI context (REQ-003 criterion 2)
 
-        let steps = LifecyclePolicy.nextSteps(kind: .feature, status: "implementing", actor: .ai, evidence: LifecycleEvidence(delivery: notDelivered))
+        let steps = LifecyclePolicy.nextSteps(.init(kind: .feature, status: "implementing", actor: .ai, evidence: LifecycleEvidence(delivery: notDelivered)))
         check("implementing offers completion and rollback", Set(steps.map(\.to)) == ["implemented", "ready", "archived"])
         check("the completion step lists what is missing", steps.first { $0.to == "implemented" }?.unmet == [.deliveryEvidence])
         check("a step the actor may not make has no needs", steps.first { $0.to == "ready" }?.needs == nil)
-        let bugSteps = LifecyclePolicy.nextSteps(kind: .bug, status: "fixing", actor: .ai, evidence: LifecycleEvidence(delivery: delivered))
+        let bugSteps = LifecyclePolicy.nextSteps(.init(kind: .bug, status: "fixing", actor: .ai, evidence: LifecycleEvidence(delivery: delivered)))
         check("a bug in fixing can be fixed when delivered", bugSteps.first { $0.to == "fixed" }?.unmet == [])
 
     }
@@ -2445,8 +2445,8 @@ extension EditorHostTests {
 
         func display(_ records: [TransitionRecord], status: String, kind: IssueKind = .feature, issue: String = "export-pdf",
                      completion: String = "not complete", notes: [String] = []) -> IssueLifecycleDisplay {
-            IssueLifecycleDisplay.make(kind: kind, issue: issue, status: status, history: IssueHistory(kind: kind, issue: issue, all: records),
-                                       completion: completion, discrepancies: notes)
+            IssueLifecycleDisplay.make(.init(kind: kind, issue: issue, status: status, history: IssueHistory(kind: kind, issue: issue, all: records),
+                                             completion: completion, discrepancies: notes))
         }
 
         // MARK: Applied transitions (REQ-004 criterion 1)
@@ -2584,8 +2584,8 @@ extension EditorHostTests {
             confirmed.delivery = .humanConfirmed(name: "installed")
             workflow.variants.append(confirmed)
             func make(_ status: String, variant: String?, _ records: [TransitionRecord] = []) -> IssueLifecycleDisplay {
-                IssueLifecycleDisplay.make(kind: .feature, issue: "export-pdf", status: status, history: IssueHistory(kind: .feature, issue: "export-pdf", all: records),
-                                           completion: "not complete", workflow: workflow, variantID: variant)
+                IssueLifecycleDisplay.make(.init(kind: .feature, issue: "export-pdf", status: status, history: IssueHistory(kind: .feature, issue: "export-pdf", all: records),
+                                           completion: "not complete", workflow: workflow, variantID: variant))
             }
             let standard = make("ready", variant: nil)
             check("the standard variant is shown by default", standard.variantID == StandardWorkflow.featureVariantID && standard.variantName == "Standard feature")
@@ -2616,8 +2616,8 @@ extension EditorHostTests {
                   && IssueLifecycleDisplay.acceptStatus(kind: .feature, status: "implemented", workflow: withProcess) == "verified")
             check("a process reopens a completed item through its own transitions",
                   IssueLifecycleDisplay.reopenStatus(kind: .feature, status: "implemented", workflow: withProcess, variantID: "quick-feature") == "implementing")
-            let noted = IssueLifecycleDisplay.make(kind: .feature, issue: "small", status: "ready", history: IssueHistory(kind: .feature, issue: "small", all: []),
-                                                   completion: "", workflow: withProcess, variantID: "quick-feature")
+            let noted = IssueLifecycleDisplay.make(.init(kind: .feature, issue: "small", status: "ready", history: IssueHistory(kind: .feature, issue: "small", all: []),
+                                                   completion: "", workflow: withProcess, variantID: "quick-feature"))
             check("the display of an item shows the process it follows and its note start", noted.variantID == "quick-feature" && noted.variantName == "Quick feature"
                   && noted.canStartWithNote)
         }
@@ -2653,7 +2653,7 @@ extension EditorHostTests {
         check(readings.altitude.done == 0 && readings.altitude.total == 4 && readings.altitude.fraction == 0, "a new run is on the ground")
         check(readings.distance.stepsLeft == 4 && readings.distance.estimatedSeconds == nil, "no estimate before a step has passed")
 
-        check(run.completeCurrent(passed: true, detail: "ok", build: "", now: at(10)), "step 1 passes after 10 minutes")
+        check(run.completeCurrent(.init(passed: true, detail: "ok", build: ""), now: at(10)), "step 1 passes after 10 minutes")
         readings = CockpitReadings(run: run, live: true, now: at(10))
         check(readings.altitude.done == 1 && readings.altitude.fraction == 0.25, "one of four steps is a quarter of the altitude")
         check(readings.distance.stepsLeft == 3 && readings.distance.estimatedSeconds == 3 * 600, "the estimate is the mean of the passed steps times the steps left")
@@ -2668,7 +2668,7 @@ extension EditorHostTests {
         readings = CockpitReadings(run: skipped, live: true, now: at(1))
         check(readings.altitude.done == 2 && readings.distance.stepsLeft == 2, "steps before the starting step count as done")
         check(readings.distance.estimatedSeconds == nil, "skipped steps give no duration to estimate from")
-        for _ in 0..<2 { _ = skipped.completeCurrent(passed: true, detail: "ok", build: "", now: at(2)) }
+        for _ in 0..<2 { _ = skipped.completeCurrent(.init(passed: true, detail: "ok", build: ""), now: at(2)) }
         readings = CockpitReadings(run: skipped, live: false, now: at(3))
         check(readings.distance.stepsLeft == 0 && readings.distance.estimatedSeconds == nil, "nothing is left at the destination")
 
@@ -2677,16 +2677,16 @@ extension EditorHostTests {
         limited.timeLimitMinutes = 100
         limited.fixCycleLimit = 4
         run = started(makePlan(steps: 2, controls: limited))
-        readings = CockpitReadings(run: run, live: true, now: at(1), usedSeconds: 60 * 60, usedFixCycles: 1)
+        readings = CockpitReadings(run: run, live: true, now: at(1), ahead: .init(usedSeconds: 60 * 60, usedFixCycles: 1))
         check(readings.fuel.band == .ok && readings.fuel.fraction == 0.6 && readings.turns.band == .ok && readings.turns.fraction == 0.25, "below 70% is ok")
-        readings = CockpitReadings(run: run, live: true, now: at(1), usedSeconds: 75 * 60, usedFixCycles: 3)
+        readings = CockpitReadings(run: run, live: true, now: at(1), ahead: .init(usedSeconds: 75 * 60, usedFixCycles: 3))
         check(readings.fuel.band == .caution && readings.turns.band == .caution, "from 70% of the limit is caution")
-        readings = CockpitReadings(run: run, live: true, now: at(1), usedSeconds: 100 * 60, usedFixCycles: 4)
+        readings = CockpitReadings(run: run, live: true, now: at(1), ahead: .init(usedSeconds: 100 * 60, usedFixCycles: 4))
         check(readings.fuel.band == .limit && readings.turns.band == .limit && readings.lamps.limitReached, "at the limit the lamp is lit")
-        readings = CockpitReadings(run: run, live: true, now: at(1), usedSeconds: 500 * 60)
+        readings = CockpitReadings(run: run, live: true, now: at(1), ahead: .init(usedSeconds: 500 * 60))
         check(readings.fuel.fraction == 1, "the needle stops at full")
         run = started(makePlan(steps: 2))
-        readings = CockpitReadings(run: run, live: true, now: at(1), usedSeconds: 9_999, usedFixCycles: 99)
+        readings = CockpitReadings(run: run, live: true, now: at(1), ahead: .init(usedSeconds: 9_999, usedFixCycles: 99))
         check(readings.fuel.limit == nil && readings.fuel.fraction == nil && readings.fuel.band == .ok && readings.turns.band == .ok && !readings.lamps.limitReached,
               "a quantity without a limit never warns")
         readings = CockpitReadings(run: run, live: true, now: at(1))
@@ -2700,7 +2700,7 @@ extension EditorHostTests {
         run.noteRefusal("markview_set_bug_status refused", now: at(3))
         readings = CockpitReadings(run: run, live: true, now: at(4))
         check(readings.wind.refusals == 2 && readings.wind.band == .breeze, "two refusals are a breeze")
-        readings = CockpitReadings(run: run, live: true, now: at(65), activity: at(64))
+        readings = CockpitReadings(run: run, live: true, now: at(65), ahead: .init(activity: at(64)))
         check(readings.wind.refusals == 0 && readings.wind.band == .calm, "refusals older than an hour no longer count")
         readings = CockpitReadings(run: run, live: true, now: at(65))
         check(readings.wind.refusals == 0 && readings.wind.silent && readings.wind.band == .breeze, "an hour of quiet is itself a little wind")
@@ -2710,7 +2710,7 @@ extension EditorHostTests {
         run.addExchange(CockpitSupervisorExchange(stepID: run.plan.steps[0].id.uuidString, asked: at(5), question: "q2", answer: "a", outOfScope: false, failed: false))
         readings = CockpitReadings(run: run, live: true, now: at(6))
         check(readings.wind.unanswered == 1 && readings.wind.score == 3 && readings.wind.band == .gusty, "an unanswered question adds wind; an answered one does not")
-        check(run.completeCurrent(passed: false, detail: "broken", build: "", now: at(7)), "a step fails")
+        check(run.completeCurrent(.init(passed: false, detail: "broken", build: ""), now: at(7)), "a step fails")
         readings = CockpitReadings(run: run, live: true, now: at(8))
         check(readings.wind.failedSteps == 1 && readings.lamps.stepFailed && readings.lamps.paused && readings.wind.score == 4, "a failed step is wind, and lights two lamps")
         check(CockpitReadings.windBand(0) == .calm && CockpitReadings.windBand(2) == .breeze && CockpitReadings.windBand(3) == .gusty
@@ -2724,7 +2724,7 @@ extension EditorHostTests {
         check(readings.pulse.band == .caution, "five minutes of quiet is caution")
         readings = CockpitReadings(run: run, live: true, now: at(21))
         check(readings.pulse.band == .silent && readings.lamps.silent && readings.wind.silent && readings.wind.score == 1, "20 minutes of quiet is silence, and a little wind")
-        readings = CockpitReadings(run: run, live: true, now: at(21), activity: at(20))
+        readings = CockpitReadings(run: run, live: true, now: at(21), ahead: .init(activity: at(20)))
         check(readings.pulse.band == .ok, "a call of the agent that is too small to save still counts as a sign of life")
         readings = CockpitReadings(run: run, live: false, now: at(21))
         check(readings.pulse.band == .idle && readings.pulse.quietSeconds == nil && !readings.lamps.silent, "a run that is not going has no pulse")
@@ -2738,7 +2738,7 @@ extension EditorHostTests {
         check(!CockpitReadings(run: run, live: true, now: at(1)).lamps.supervisorOff, "a supervisor that is on does not")
         var cut = CockpitLiveSwitches()
         cut.supervisorCut = true
-        check(CockpitReadings(run: run, live: true, now: at(1), cuts: cut).lamps.supervisorOff, "a lever that switches the supervisor off lights it")
+        check(CockpitReadings(run: run, live: true, now: at(1), ahead: .init(cuts: cut)).lamps.supervisorOff, "a lever that switches the supervisor off lights it")
         run.setSwitches(cut, now: at(2))
         check(CockpitReadings(run: run, live: false, now: at(3)).lamps.supervisorOff, "a saved run remembers the lever")
         run = started(makePlan(steps: 2))
@@ -3142,7 +3142,7 @@ extension EditorHostTests {
             var run = CockpitRun(plan: plan)
             XCTAssertTrue(run.start(approval: CockpitApproval(plan: plan, productionConfirmed: false)!, at: 0))
             if cut { var cuts = CockpitLiveSwitches(); cuts.fixBugsCut = true; run.setSwitches(cuts) }
-            XCTAssertTrue(run.completeCurrent(passed: false, detail: "build failed", build: "", neededInput: needed))
+            XCTAssertTrue(run.completeCurrent(.init(passed: false, detail: "build failed", build: "", neededInput: needed)))
             return run.failedStepNeededInput
         }
         let off = failed(plan(fixing: false))
@@ -3172,8 +3172,8 @@ extension EditorHostTests {
         let qa = regularStep("Discovery QA"), fix = regularStep("Fix what QA found"), gate = regularStep("CI is green", prerequisite: true)
         var run = startedRun([qa, fix, gate])
         let before = run
-        XCTAssertTrue(run.completeCurrent(passed: false, detail: "QA scenario, run r1: Main line: blocked\nThe agent's report", build: "",
-                                          neededInput: "QA did not pass.", continuedAfterFailure: true))
+        XCTAssertTrue(run.completeCurrent(.init(passed: false, detail: "QA scenario, run r1: Main line: blocked\nThe agent's report", build: "",
+                                          neededInput: "QA did not pass.", continuedAfterFailure: true)))
         XCTAssertEqual(run.status, .running, "a failed regular step does not pause the run")
         XCTAssertEqual(run.currentIndex, 1)
         XCTAssertEqual(run.steps[0].status, .failed)
@@ -3189,15 +3189,15 @@ extension EditorHostTests {
         XCTAssertTrue(notice?.body.contains("Discovery QA: QA scenario, run r1: Main line: blocked") == true && notice?.body.hasSuffix("The run goes on.") == true,
                       notice?.body ?? "nil")
 
-        XCTAssertTrue(run.completeCurrent(passed: true, detail: "Fixed", build: ""))
-        XCTAssertTrue(run.completeCurrent(passed: false, detail: "CI is red", build: "", continuedAfterFailure: true))
+        XCTAssertTrue(run.completeCurrent(.init(passed: true, detail: "Fixed", build: "")))
+        XCTAssertTrue(run.completeCurrent(.init(passed: false, detail: "CI is red", build: "", continuedAfterFailure: true)))
         XCTAssertEqual(run.status, .paused, "a prerequisite pauses whatever the answer says")
         XCTAssertTrue(run.isPausedOnFailedPrerequisite)
         XCTAssertNil(run.results.last?.continuedAfterFailure)
         XCTAssertEqual(CockpitRunPhase(run: run, coordinator: nil), .needsYou)
 
         var earlier = startedRun([qa, fix])
-        XCTAssertTrue(earlier.completeCurrent(passed: false, detail: "Blocked", build: "", neededInput: "Open application A"))
+        XCTAssertTrue(earlier.completeCurrent(.init(passed: false, detail: "Blocked", build: "", neededInput: "Open application A")))
         XCTAssertEqual(earlier.status, .paused, "a run whose workflow pauses on every failure (started before this change) pauses here too")
         XCTAssertEqual(earlier.failedStepNeededInput, "Open application A")
         XCTAssertEqual(CockpitRunPhase(run: earlier, coordinator: nil), .needsYou)
@@ -3206,9 +3206,9 @@ extension EditorHostTests {
     func testCockpitRunThatWentOnPastFailuresFinishesWithFailuresNotSuccess() {
         let qa = regularStep("Discovery QA"), fix = regularStep("Fix what QA found")
         var run = startedRun([qa, fix])
-        XCTAssertTrue(run.completeCurrent(passed: false, detail: "Blocked at n3", build: "", continuedAfterFailure: true))
+        XCTAssertTrue(run.completeCurrent(.init(passed: false, detail: "Blocked at n3", build: "", continuedAfterFailure: true)))
         let running = run
-        XCTAssertTrue(run.completeCurrent(passed: true, detail: "Fixed", build: ""))
+        XCTAssertTrue(run.completeCurrent(.init(passed: true, detail: "Fixed", build: "")))
         XCTAssertEqual(run.status, .finished)
         XCTAssertEqual(run.failedStepTitles, ["Step 1: Discovery QA"])
         XCTAssertEqual(run.events?.last?.text, "Finished; 1 step failed: Step 1: Discovery QA.")
@@ -3223,14 +3223,14 @@ extension EditorHostTests {
         XCTAssertTrue(finished?.body.hasSuffix("1 step failed") == true, finished?.body ?? "nil")
 
         var lastFails = startedRun([fix, qa])
-        XCTAssertTrue(lastFails.completeCurrent(passed: true, detail: "Fixed", build: ""))
+        XCTAssertTrue(lastFails.completeCurrent(.init(passed: true, detail: "Fixed", build: "")))
         let beforeLast = lastFails
-        XCTAssertTrue(lastFails.completeCurrent(passed: false, detail: "Blocked at n3", build: "", continuedAfterFailure: true))
+        XCTAssertTrue(lastFails.completeCurrent(.init(passed: false, detail: "Blocked at n3", build: "", continuedAfterFailure: true)))
         XCTAssertEqual(lastFails.status, .finished, "a failed last step that is not a prerequisite ends the run")
         XCTAssertEqual(CockpitNotice.transition(from: beforeLast, to: lastFails)?.body, "Discovery QA: Blocked at n3 The run finished.")
 
         var clean = startedRun([fix])
-        XCTAssertTrue(clean.completeCurrent(passed: true, detail: "Fixed", build: ""))
+        XCTAssertTrue(clean.completeCurrent(.init(passed: true, detail: "Fixed", build: "")))
         XCTAssertEqual(clean.events?.last?.text, "Every step passed.")
         XCTAssertEqual(CockpitRunPhase(run: clean, coordinator: nil), .finished)
     }

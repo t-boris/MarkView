@@ -88,8 +88,9 @@ final class InsightCoordinator {
             mdFiles: mdFiles,
             graphRAG: graphRAG,
             cache: cache,
-            project: aiProject,
-            title: title ?? (targetIsFile ? target.deletingPathExtension().lastPathComponent : nil)
+            naming: InsightSession.Naming(
+                project: aiProject,
+                title: title ?? (targetIsFile ? target.deletingPathExtension().lastPathComponent : nil))
         )
         // The placeholder only lets `OpenTab.url`, `displayName` and the other file-only readers work without a special case.
         host?.showInsightTab(session, placeholder: folderURL.appendingPathComponent(".insight-\(session.id.uuidString)"))

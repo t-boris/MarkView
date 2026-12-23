@@ -54,123 +54,174 @@ final class IssueSyncRun: ObservableObject {
         }
         let origin = client.repo.slug
         if started == generation { phase = "Reading documents…" }
-        let items = lifecycle.withRoles(await Task.detached(priority: .userInitiated) {
-            IssueSyncLoader.items(features: features, bugs: bugs)
-        }.value)
+        let items = lifecycle.withRoles(await Self.load(features: features, bugs: bugs))
 
         // GitHub is asked first: only the items linked to an issue that is open now can close anything, so only they are worth
         // the evidence of git and GitHub (a project can hold hundreds of old done items).
         let plan = IssueSyncPlan(items: items, origin: origin)
+        let answers = await ask(plan, client: client, started: started)
+        await verifyCompletions(plan, answers: answers, lifecycle: lifecycle, started: started)
+
+        // Completing or confirming changed statuses on disk: read the documents again for the plan.
+        let current = lifecycle.withRoles(await Self.load(features: features, bugs: bugs))
+        let context = SyncContext(client: client, lifecycle: lifecycle, plan: plan, features: features, bugs: bugs,
+                                  answers: answers, linked: Self.linked(current, lifecycle: lifecycle))
+
+        // One lookup and at most one change per issue (DEC-008); a failure does not stop the rest. A change is read back
+        // afterwards, so a lost answer is told apart from a failure (REQ-004 criterion 4).
+        var outcomes = plan.known
+        for action in IssueGitHubPlanner.plan(items: context.linked, origin: origin, remotes: answers.remotes, closedAt: answers.closedAt) {
+            await Self.apply(action, context: context, outcomes: &outcomes)
+        }
+        return IssueSyncReport(plan: plan, outcomes: outcomes)
+    }
+
+    /// What GitHub answered about the issues of one run.
+    private struct RemoteAnswers {
         var remotes: [IssueSyncTarget: IssueSyncRemote] = [:]
         var closedAt: [IssueSyncTarget: Date] = [:]
+    }
+
+    /// What every change to GitHub in one run is decided from.
+    private struct SyncContext {
+        let client: GitHubClient
+        let lifecycle: IssueLifecycleCoordinator
+        let plan: IssueSyncPlan
+        let features: [URL]
+        let bugs: [URL]
+        let answers: RemoteAnswers
+        let linked: [LinkedItem]
+    }
+
+    private static func load(features: [URL], bugs: [URL]) async -> [IssueSyncItem] {
+        await Task.detached(priority: .userInitiated) { IssueSyncLoader.items(features: features, bugs: bugs) }.value
+    }
+
+    private func ask(_ plan: IssueSyncPlan, client: GitHubClient, started: Int) async -> RemoteAnswers {
+        var answers = RemoteAnswers()
         for (index, target) in plan.lookups.enumerated() {
             if started == generation { phase = "Issue \(index + 1) of \(plan.lookups.count)" }
             let answer = await Self.lookup(target, client: client)
-            remotes[target] = answer.remote
-            if let date = answer.closedAt { closedAt[target] = date }
+            answers.remotes[target] = answer.remote
+            if let date = answer.closedAt { answers.closedAt[target] = date }
         }
+        return answers
+    }
 
-        // An issue closes only for verified completion (DEC-010). Work under way whose evidence is now complete is completed
-        // first, and a done item that is not yet verified is checked against the evidence, so a completion that the evidence
-        // backs is confirmed (DEC-015).
-        var seen = Set<String>()
-        var underWay: [(kind: IssueKind, issue: String)] = []
-        var unverified: [(kind: IssueKind, issue: String)] = []
-        for target in plan.lookups where remotes[target] == .issue(open: true) {
-            for item in plan.linkedItems(target) {
-                let kind: IssueKind = item.kind == .feature ? .feature : .bug
-                guard seen.insert("\(kind.rawValue):\(item.id)").inserted else { continue }
-                if IssueReconciler.completionTarget(kind: kind, status: item.status, workflow: lifecycle.workflow,
-                                                    variantID: lifecycle.assignedVariantID(kind, item.id)) != nil {
-                    underWay.append((kind: kind, issue: item.id))
-                } else if item.isDone {
-                    switch lifecycle.completion(kind, item.id, status: item.status) {
-                    case .overridden, .unverifiedEdit: unverified.append((kind: kind, issue: item.id))
-                    default: break
-                    }
-                }
-            }
-        }
+    /// An issue closes only for verified completion (DEC-010). Work under way whose evidence is now complete is completed
+    /// first, and a done item that is not yet verified is checked against the evidence, so a completion that the evidence
+    /// backs is confirmed (DEC-015).
+    private func verifyCompletions(_ plan: IssueSyncPlan, answers: RemoteAnswers, lifecycle: IssueLifecycleCoordinator,
+                                   started: Int) async {
+        let (underWay, unverified) = Self.unproven(plan, answers: answers, lifecycle: lifecycle)
         if !underWay.isEmpty || !unverified.isEmpty, started == generation {
             let count = underWay.count + unverified.count
             phase = "Checking the evidence of \(count) item\(count == 1 ? "" : "s")…"
         }
         if !underWay.isEmpty { await lifecycle.completeFinishedWork(only: underWay) }
         if !unverified.isEmpty { await lifecycle.reconcileEvidence(only: unverified) }
+    }
 
-        // Completing or confirming changed statuses on disk: read the documents again for the plan.
-        let current = lifecycle.withRoles(await Task.detached(priority: .userInitiated) { IssueSyncLoader.items(features: features, bugs: bugs) }.value)
-        let linked = Self.linked(current, lifecycle: lifecycle)
+    private typealias ItemKey = (kind: IssueKind, issue: String)
 
-        // One lookup and at most one change per issue (DEC-008); a failure does not stop the rest. A change is read back
-        // afterwards, so a lost answer is told apart from a failure (REQ-004 criterion 4).
-        var outcomes = plan.known
-        for action in IssueGitHubPlanner.plan(items: linked, origin: origin, remotes: remotes, closedAt: closedAt) {
-            switch action {
-            case .leave(let target, let outcome):
-                outcomes[target] = outcome
-            case .discrepancy(let target, let note):
-                let held = outcomes[target]
-                outcomes[target] = IssueSyncOutcome(kind: .skipped, detail: [held?.detail, note.message].compactMap { $0 }.joined(separator: " — "))
-            case .close(let target, _), .reopen(let target, _):
-                guard !action.needsConfirmation else {
-                    outcomes[target] = IssueSyncOutcome(kind: .skipped, detail: "this change to GitHub needs your confirmation; Sync does not make it on its own")
-                    continue
-                }
-                // Links, statuses and history are read once more just before the write (REQ-006 criterion 5): a change made
-                // while the evidence was read, or by another window, withdraws the write.
-                let fresh = lifecycle.withRoles(await Task.detached(priority: .userInitiated) { IssueSyncLoader.items(features: features, bugs: bugs) }.value)
-                let freshActions = IssueGitHubPlanner.plan(items: Self.linked(fresh, lifecycle: lifecycle), origin: origin, remotes: remotes, closedAt: closedAt)
-                guard freshActions.contains(action) else {
-                    outcomes[target] = IssueSyncOutcome(kind: .skipped, detail: "the linked items changed while Sync was running; run Sync again")
-                    continue
-                }
-                if case .close = action {
-                    outcomes[target] = await Self.write(.close, target, client: client, lifecycle: lifecycle, linked: linked, plan: plan)
-                } else if case .reopen(_, let because) = action {
-                    var outcome = await Self.write(.reopen, target, client: client, lifecycle: lifecycle, linked: linked, plan: plan)
-                    if outcome.kind == .updated { outcome = IssueSyncOutcome(kind: .updated, detail: "reopened: \(because)") }
-                    outcomes[target] = outcome
+    /// The items linked to open issues whose completion still has to be made, or to be backed by evidence.
+    private static func unproven(_ plan: IssueSyncPlan, answers: RemoteAnswers,
+                                 lifecycle: IssueLifecycleCoordinator) -> (underWay: [ItemKey], unverified: [ItemKey]) {
+        var seen = Set<String>()
+        var underWay: [ItemKey] = []
+        var unverified: [ItemKey] = []
+        for target in plan.lookups where answers.remotes[target] == .issue(open: true) {
+            for item in plan.linkedItems(target) {
+                let kind = issueKind(item)
+                guard seen.insert("\(kind.rawValue):\(item.id)").inserted else { continue }
+                if IssueReconciler.completionTarget(kind: kind, status: item.status, workflow: lifecycle.workflow,
+                                                    variantID: lifecycle.assignedVariantID(kind, item.id)) != nil {
+                    underWay.append((kind: kind, issue: item.id))
+                } else if item.isDone, isUnproven(kind, item, lifecycle: lifecycle) {
+                    unverified.append((kind: kind, issue: item.id))
                 }
             }
         }
-        return IssueSyncReport(plan: plan, outcomes: outcomes)
+        return (underWay, unverified)
+    }
+
+    private static func isUnproven(_ kind: IssueKind, _ item: IssueSyncItem, lifecycle: IssueLifecycleCoordinator) -> Bool {
+        switch lifecycle.completion(kind, item.id, status: item.status) {
+        case .overridden, .unverifiedEdit: return true
+        default: return false
+        }
+    }
+
+    private static func issueKind(_ item: IssueSyncItem) -> IssueKind { item.kind == .feature ? .feature : .bug }
+
+    /// Carries out one step of the GitHub plan and notes how the issue came out.
+    private static func apply(_ action: GitHubAction, context: SyncContext, outcomes: inout [IssueSyncTarget: IssueSyncOutcome]) async {
+        switch action {
+        case .leave(let target, let outcome):
+            outcomes[target] = outcome
+        case .discrepancy(let target, let note):
+            let held = outcomes[target]
+            outcomes[target] = IssueSyncOutcome(kind: .skipped, detail: [held?.detail, note.message].compactMap { $0 }.joined(separator: " — "))
+        case .close(let target, _), .reopen(let target, _):
+            outcomes[target] = await change(action, target, context: context)
+        }
+    }
+
+    private static func change(_ action: GitHubAction, _ target: IssueSyncTarget, context: SyncContext) async -> IssueSyncOutcome {
+        guard !action.needsConfirmation else {
+            return IssueSyncOutcome(kind: .skipped, detail: "this change to GitHub needs your confirmation; Sync does not make it on its own")
+        }
+        // Links, statuses and history are read once more just before the write (REQ-006 criterion 5): a change made
+        // while the evidence was read, or by another window, withdraws the write.
+        let fresh = context.lifecycle.withRoles(await load(features: context.features, bugs: context.bugs))
+        let freshActions = IssueGitHubPlanner.plan(items: linked(fresh, lifecycle: context.lifecycle), origin: context.client.repo.slug,
+                                                   remotes: context.answers.remotes, closedAt: context.answers.closedAt)
+        guard freshActions.contains(action) else {
+            return IssueSyncOutcome(kind: .skipped, detail: "the linked items changed while Sync was running; run Sync again")
+        }
+        guard case .reopen(_, let because) = action else { return await write(.close, target, context: context) }
+        let outcome = await write(.reopen, target, context: context)
+        return outcome.kind == .updated ? IssueSyncOutcome(kind: .updated, detail: "reopened: \(because)") : outcome
     }
 
     /// The items as the planner sees them: what is on disk, how far each completion is proven, each history.
     private static func linked(_ items: [IssueSyncItem], lifecycle: IssueLifecycleCoordinator) -> [LinkedItem] {
         items.map { item in
-            let kind: IssueKind = item.kind == .feature ? .feature : .bug
+            let kind = issueKind(item)
             return LinkedItem(item: item, completion: lifecycle.completion(kind, item.id, status: item.status), history: lifecycle.history(kind, item.id))
         }
     }
 
-    private enum Write { case close, reopen }
+    private enum Write {
+        case close, reopen
+        var verb: String { self == .close ? "close" : "reopen" }
+    }
 
     /// Closes or reopens one issue, reads it back, and records the outcome in the history of every linked item.
-    private static func write(_ change: Write, _ target: IssueSyncTarget, client: GitHubClient, lifecycle: IssueLifecycleCoordinator,
-                              linked: [LinkedItem], plan: IssueSyncPlan) async -> IssueSyncOutcome {
-        let verb = change == .close ? "close" : "reopen"
-        var arguments = ["issue", verb, String(target.number), "-R", client.repo.slug]
+    private static func write(_ change: Write, _ target: IssueSyncTarget, context: SyncContext) async -> IssueSyncOutcome {
+        let client = context.client
+        var arguments = ["issue", change.verb, String(target.number), "-R", client.repo.slug]
         if change == .close { arguments += ["--reason", "completed"] }
         let result = await GitHubClient.execute(arguments, in: client.root, timeout: 30)
         let after = await lookup(target, client: client).remote
         let outcome = GitHubWriteClassifier.classify(writeSucceeded: result.status == 0, remoteAfter: after, expectedOpen: change == .reopen)
-        let items = plan.linkedItems(target)
-        let detail: String
-        switch outcome {
-        case .confirmed: detail = "\(verb == "close" ? "closed" : "reopened") on GitHub and confirmed"
-        case .failed: detail = "GitHub refused to \(verb) \(target.number): " + String(result.stderr.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200))
-        case .unconfirmed: detail = "the \(verb) of \(target.number) did not answer and its state could not be read afterwards; run Sync again"
-        }
-        for item in items {
-            let kind: IssueKind = item.kind == .feature ? .feature : .bug
-            lifecycle.service?.recordGitHub(kind, item.id, target: "#\(target.number)", outcome: outcome, message: detail)
+        let detail = detail(of: outcome, change, target, stderr: result.stderr)
+        let report = GitHubWriteReport(target: "#\(target.number)", outcome: outcome, message: detail)
+        for item in context.plan.linkedItems(target) {
+            context.lifecycle.service?.recordGitHub(issueKind(item), item.id, write: report)
         }
         switch outcome {
         case .confirmed: return change == .close ? .closed : IssueSyncOutcome(kind: .updated, detail: detail)
-        case .failed: return IssueSyncOutcome(kind: .failed, detail: detail)
-        case .unconfirmed: return IssueSyncOutcome(kind: .failed, detail: detail)
+        case .failed, .unconfirmed: return IssueSyncOutcome(kind: .failed, detail: detail)
+        }
+    }
+
+    private static func detail(of outcome: GitHubWriteOutcome, _ change: Write, _ target: IssueSyncTarget, stderr: String) -> String {
+        let verb = change.verb
+        switch outcome {
+        case .confirmed: return "\(change == .close ? "closed" : "reopened") on GitHub and confirmed"
+        case .failed: return "GitHub refused to \(verb) \(target.number): " + String(stderr.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200))
+        case .unconfirmed: return "the \(verb) of \(target.number) did not answer and its state could not be read afterwards; run Sync again"
         }
     }
 

@@ -468,12 +468,6 @@ struct WorkspaceWindow: View {
             drainPendingOpens(trigger: "didBecomeKey")
         }
         .onAppear {
-            // Pending folder from the explicit Open Folder → new window flow
-            if let url = MarkViewApp.pendingFolderURL {
-                MarkViewApp.pendingFolderURL = nil
-                WorkspaceManager.debugLog("onAppear: opening \(url.path)")
-                workspaceManager.openFolder(url)
-            }
             // File › New Project… from a window with a folder: this new window takes it.
             if MarkViewApp.pendingNewProject {
                 MarkViewApp.pendingNewProject = false

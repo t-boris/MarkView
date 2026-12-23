@@ -766,8 +766,8 @@ struct CockpitPlanScreen: View {
         let feasibilityBlocked = feasibility?.isBlocked(startingAt: 0, blockersConfirmed: false) ?? false
         let canApprove = state.prepared.flatMap {
             CockpitApproval(plan: $0, productionConfirmed: productionConfirmed,
-                            delegatedSubstitutions: delegatedSubstitutions,
-                            feasibility: feasibility, startingStep: 0, blockersConfirmed: false)
+                            delegation: CockpitSubstitutionDelegation(allowed: delegatedSubstitutions),
+                            review: CockpitLaunchReview(feasibility: feasibility))
         } != nil
             && !feasibilityBlocked
             && !session.busy && !session.planNeedsRecheck && !approved
@@ -840,8 +840,9 @@ struct CockpitPlanScreen: View {
         let feasibilityBlocked = feasibility?.isBlocked(startingAt: effectiveStart, blockersConfirmed: blockersConfirmed) ?? false
         let canApprove = state.prepared.flatMap {
             CockpitApproval(plan: $0, productionConfirmed: productionConfirmed,
-                            delegatedSubstitutions: delegatedSubstitutions,
-                            feasibility: feasibility, startingStep: effectiveStart, blockersConfirmed: blockersConfirmed)
+                            delegation: CockpitSubstitutionDelegation(allowed: delegatedSubstitutions),
+                            review: CockpitLaunchReview(startingStep: effectiveStart, blockersConfirmed: blockersConfirmed,
+                                                        feasibility: feasibility))
         } != nil
             && !feasibilityBlocked
             && !session.busy && !session.startingExecution && !session.revisingExecution && (!active || mayRevise || canContinueInterrupted)

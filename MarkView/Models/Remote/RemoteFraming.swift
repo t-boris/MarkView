@@ -21,6 +21,25 @@ enum RemoteFraming {
 }
 
 struct RemoteReassembler {
+    /// One validated part of a fragmented message.
+    private struct Fragment {
+        let id: UUID
+        let index: Int
+        let count: Int
+        let data: Data
+
+        init(_ frame: RemoteMessage) throws {
+            let invalid = RemoteFailure.invalid("Invalid remote message fragment.")
+            guard let rawID = frame.payload["message"].string, let id = UUID(uuidString: rawID),
+                  let index = frame.payload["index"].integer, let count = frame.payload["count"].integer,
+                  (2...4).contains(count), index >= 0, index < count else { throw invalid }
+            guard let encoded = frame.payload["data"].string, encoded.utf8.count <= 1_500_000,
+                  let data = Data(base64Encoded: encoded), !data.isEmpty, data.count <= RemoteFraming.partBytes,
+                  index == count - 1 || data.count == RemoteFraming.partBytes else { throw invalid }
+            self.id = id; self.index = index; self.count = count; self.data = data
+        }
+    }
+
     private struct Assembly {
         var parts: [Data?]
         var bytes = 0
@@ -33,39 +52,47 @@ struct RemoteReassembler {
     mutating func accept(_ frame: RemoteMessage) throws -> RemoteMessage? {
         guard acknowledged.count < 100000 else { throw RemoteFailure.invalid("Reconnect to continue this remote session.") }
         guard frame.kind == "fragment" else { return acknowledged.contains(frame.id) ? nil : frame }
-        guard let rawID = frame.payload["message"].string, let id = UUID(uuidString: rawID),
-              let index = frame.payload["index"].integer, let count = frame.payload["count"].integer,
-              (2...4).contains(count), index >= 0, index < count,
-              let encoded = frame.payload["data"].string, encoded.utf8.count <= 1_500_000,
-              let data = Data(base64Encoded: encoded), !data.isEmpty, data.count <= RemoteFraming.partBytes,
-              index == count - 1 || data.count == RemoteFraming.partBytes else {
-            throw RemoteFailure.invalid("Invalid remote message fragment.")
-        }
-        if acknowledged.contains(id) { return nil }
-        if assemblies[id] == nil {
-            guard index == 0, assemblies.count < 4 else { throw RemoteFailure.invalid("Incomplete remote message.") }
-            assemblies[id] = Assembly(parts: Array(repeating: nil, count: count))
-        }
-        var assembly = assemblies[id]!
-        var addedBytes = 0
-        guard assembly.parts.count == count else { throw RemoteFailure.invalid("Fragment count changed.") }
-        if let previous = assembly.parts[index] {
-            guard previous == data else { throw RemoteFailure.invalid("Fragment contents changed.") }
-        } else {
-            guard totalBytes + data.count <= RemoteMessage.maxBytes * 4,
-                  assembly.bytes + data.count <= RemoteMessage.maxBytes else { throw RemoteFailure.invalid("Remote assembly exceeds its size limit.") }
-            assembly.parts[index] = data; assembly.bytes += data.count; addedBytes = data.count
-        }
-        if assembly.completed == nil, assembly.parts.allSatisfy({ $0 != nil }) {
-            var joined = Data()
-            for part in assembly.parts { joined.append(part!) }
-            let message = try JSONDecoder().decode(RemoteMessage.self, from: joined)
-            guard message.id == id, message.kind != "fragment" else { throw RemoteFailure.invalid("Invalid assembled message.") }
-            assembly.completed = message
-        }
-        assemblies[id] = assembly
+        let fragment = try Fragment(frame)
+        if acknowledged.contains(fragment.id) { return nil }
+        var assembly = try openAssembly(for: fragment)
+        let addedBytes = try store(fragment, in: &assembly)
+        try completeIfWhole(&assembly, id: fragment.id)
+        assemblies[fragment.id] = assembly
         totalBytes += addedBytes
         return assembly.completed
+    }
+
+    /// The assembly of the fragment's message; the first fragment opens it.
+    private mutating func openAssembly(for fragment: Fragment) throws -> Assembly {
+        if let assembly = assemblies[fragment.id] { return assembly }
+        guard fragment.index == 0, assemblies.count < 4 else { throw RemoteFailure.invalid("Incomplete remote message.") }
+        let opened = Assembly(parts: Array(repeating: nil, count: fragment.count))
+        assemblies[fragment.id] = opened
+        return opened
+    }
+
+    /// Puts the fragment's part in place; returns the bytes it added (0 for a repeated part).
+    private func store(_ fragment: Fragment, in assembly: inout Assembly) throws -> Int {
+        let data = fragment.data
+        guard assembly.parts.count == fragment.count else { throw RemoteFailure.invalid("Fragment count changed.") }
+        if let previous = assembly.parts[fragment.index] {
+            guard previous == data else { throw RemoteFailure.invalid("Fragment contents changed.") }
+            return 0
+        }
+        guard totalBytes + data.count <= RemoteMessage.maxBytes * 4,
+              assembly.bytes + data.count <= RemoteMessage.maxBytes else { throw RemoteFailure.invalid("Remote assembly exceeds its size limit.") }
+        assembly.parts[fragment.index] = data; assembly.bytes += data.count
+        return data.count
+    }
+
+    private func completeIfWhole(_ assembly: inout Assembly, id: UUID) throws {
+        let parts = assembly.parts.compactMap { $0 }
+        guard assembly.completed == nil, parts.count == assembly.parts.count else { return }
+        var joined = Data()
+        for part in parts { joined.append(part) }
+        let message = try JSONDecoder().decode(RemoteMessage.self, from: joined)
+        guard message.id == id, message.kind != "fragment" else { throw RemoteFailure.invalid("Invalid assembled message.") }
+        assembly.completed = message
     }
 
     /// Keep the completed value until the application handler succeeds. Retrying the final frame

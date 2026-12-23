@@ -256,19 +256,24 @@ enum AgentUsageState: Equatable, Sendable {
 
     var headline: QuotaWindow? { QuotaWindow.headline(of: windows) }
 
-    /// - Parameters:
-    ///   - official: the official windows (nil or empty: not available).
-    ///   - limitUsage: local usage inside the user's current window; nil when unreadable.
-    ///   - today: local usage since midnight; nil when unreadable.
-    static func resolve(official: [QuotaWindow]?, limit: FallbackLimit?, limitUsage: UsageAmount?,
-                        today: UsageAmount?, localError: String?, now: Date,
+    /// What the local logs gave.
+    struct LocalUsage {
+        /// Usage inside the user's current window; nil when unreadable.
+        var limitUsage: UsageAmount? = nil
+        /// Usage since midnight; nil when unreadable.
+        var today: UsageAmount? = nil
+        var error: String? = nil
+    }
+
+    /// - Parameter official: the official windows (nil or empty: not available).
+    static func resolve(official: [QuotaWindow]?, limit: FallbackLimit?, local: LocalUsage, now: Date,
                         calendar: Calendar = .current) -> AgentUsageState {
         if let official, !official.isEmpty { return .official(official) }
-        if let limit, limit.isValid, let consumed = limitUsage?.value(in: limit.unit) {
+        if let limit, limit.isValid, let consumed = local.limitUsage?.value(in: limit.unit) {
             return .userLimit(limit.quotaWindow(consumed: consumed, now: now, calendar: calendar))
         }
-        if let today { return .noLimit(today: today) }
-        return .unavailable(reason: localError ?? "No usage data found")
+        if let today = local.today { return .noLimit(today: today) }
+        return .unavailable(reason: local.error ?? "No usage data found")
     }
 }
 

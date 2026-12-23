@@ -159,15 +159,15 @@ extension EditorHostTests {
         window.project.fileTree.rootNode = FileNode(url: root, isDirectory: true)
         window.composition.gitClient.workingDirectory = root
         let assistant = FeatureFlowAssistantSpy(root: root)
-        let flow = FeatureFlowCoordinator(project: window.project, assistants: assistant, tabs: window, requests: window.requests,
-                                          layout: window.layout, chrome: window.chrome, gitClient: window.composition.gitClient,
-                                          research: window.composition.research)
+        let flow = FeatureFlowCoordinator(project: window.project, assistants: assistant, tabs: window, panels: WindowPanels(layout: window.layout, chrome: window.chrome, requests: window.requests),
+                                          sources: FeatureFlowSources(gitClient: window.composition.gitClient,
+                                                                      research: window.composition.research))
         defer { flow.close() }
         let evidence = LifecycleLog(testURL: root.appendingPathComponent("test-lifecycle-events.jsonl"))
         flow.features.testLifecycleLog = evidence
-        let fallback = FeatureFlowCoordinator(project: window.project, assistants: assistant, tabs: window, requests: window.requests,
-                                              layout: window.layout, chrome: window.chrome, gitClient: window.composition.gitClient,
-                                              research: window.composition.research)
+        let fallback = FeatureFlowCoordinator(project: window.project, assistants: assistant, tabs: window, panels: WindowPanels(layout: window.layout, chrome: window.chrome, requests: window.requests),
+                                              sources: FeatureFlowSources(gitClient: window.composition.gitClient,
+                                                                          research: window.composition.research))
         defer { fallback.close() }
         fallback.openGitHubIssue(13)
         fallback.reset()
@@ -204,7 +204,7 @@ extension EditorHostTests {
         defer { AIAssistantRunner.setTestRunner(nil) }
         var intakeResults: [String?] = []
         window.requests.intake = IntakeRequest(kind: .bug)
-        flow.submitIntake(.bug, from: "A synthetic failure", attachments: [], linkedIssue: 42, commentOnIssue: true) { intakeResults.append($0) }
+        flow.submitIntake(.bug, IntakeMaterial(input: "A synthetic failure", attachments: [], linkedIssue: 42, commentOnIssue: true)) { intakeResults.append($0) }
         for _ in 0..<500 where intakeResults.isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
         XCTAssertEqual(intakeResults.count, 1)
         XCTAssertNil(intakeResults.first ?? "missing")
@@ -377,9 +377,9 @@ extension EditorHostTests {
         window.project.fileTree.rootNode = FileNode(url: root, isDirectory: true)
         let tabs = FeatureFlowTabsSpy()
         let assistant = FeatureFlowAssistantSpy(root: root)
-        let flow = FeatureFlowCoordinator(project: window.project, assistants: assistant, tabs: tabs, requests: window.requests,
-                                          layout: window.layout, chrome: window.chrome, gitClient: window.composition.gitClient,
-                                          research: window.composition.research)
+        let flow = FeatureFlowCoordinator(project: window.project, assistants: assistant, tabs: tabs, panels: WindowPanels(layout: window.layout, chrome: window.chrome, requests: window.requests),
+                                          sources: FeatureFlowSources(gitClient: window.composition.gitClient,
+                                                                      research: window.composition.research))
         defer { flow.close() }
         flow.features.setup(root: root)
         let slug = try XCTUnwrap(flow.features.createFeature(title: "Test feature", idea: "An idea"))
@@ -427,9 +427,8 @@ extension EditorHostTests {
         window.project.fileTree.rootNode = FileNode(url: root, isDirectory: true)
         let assistant = FeatureFlowAssistantSpy(root: root)
         let git = window.composition.gitClient
-        let flow = FeatureFlowCoordinator(project: window.project, assistants: assistant, tabs: window, requests: window.requests,
-                                          layout: window.layout, chrome: window.chrome, gitClient: git,
-                                          research: window.composition.research)
+        let flow = FeatureFlowCoordinator(project: window.project, assistants: assistant, tabs: window, panels: WindowPanels(layout: window.layout, chrome: window.chrome, requests: window.requests),
+                                          sources: FeatureFlowSources(gitClient: git, research: window.composition.research))
         defer { flow.close() }
         flow.resolveConflictsWithAI()
         XCTAssertTrue(assistant.sent.isEmpty)
@@ -515,9 +514,9 @@ extension EditorHostTests {
         window.project.fileTree.rootNode = FileNode(url: root, isDirectory: true)
         _ = try ProjectWorkflowStore(projectRoot: root).save(.standard, expectedRevision: 0)
         let tabs = FeatureFlowTabsSpy()
-        let flow = FeatureFlowCoordinator(project: window.project, assistants: window.terminals, tabs: tabs, requests: window.requests,
-                                          layout: window.layout, chrome: window.chrome, gitClient: window.composition.gitClient,
-                                          research: window.composition.research)
+        let flow = FeatureFlowCoordinator(project: window.project, assistants: window.terminals, tabs: tabs, panels: WindowPanels(layout: window.layout, chrome: window.chrome, requests: window.requests),
+                                          sources: FeatureFlowSources(gitClient: window.composition.gitClient,
+                                                                      research: window.composition.research))
         defer { flow.close() }
         flow.features.setup(root: root)
         func wait(_ condition: () -> Bool) async throws -> Bool {
@@ -531,7 +530,7 @@ extension EditorHostTests {
         let attachment = root.appendingPathComponent("attachment.md")
         try "attachment fixture".write(to: attachment, atomically: true, encoding: .utf8)
         window.requests.intake = IntakeRequest(kind: .quickFeature)
-        flow.submitIntake(.quickFeature, from: "make it", attachments: [attachment], linkedIssue: 5, commentOnIssue: false) { results.append($0) }
+        flow.submitIntake(.quickFeature, IntakeMaterial(input: "make it", attachments: [attachment], linkedIssue: 5, commentOnIssue: false)) { results.append($0) }
         let success = try await wait { !results.isEmpty }
         XCTAssertTrue(success)
         XCTAssertEqual(results.count, 1)
@@ -554,7 +553,7 @@ extension EditorHostTests {
         results = []
         window.requests.intake = IntakeRequest(kind: .bug)
         let openBeforeFailure = tabs.opened
-        flow.submitIntake(.bug, from: "it breaks", attachments: [], linkedIssue: nil, commentOnIssue: false) { results.append($0) }
+        flow.submitIntake(.bug, IntakeMaterial(input: "it breaks", attachments: [], linkedIssue: nil, commentOnIssue: false)) { results.append($0) }
         let failed = try await wait { !results.isEmpty }
         XCTAssertTrue(failed)
         XCTAssertEqual(results.first ?? nil, "fixture failure")
@@ -564,8 +563,8 @@ extension EditorHostTests {
         await fixture.setMode(.delayedAnswer)
         results = []
         let existingFeatures = flow.features.features.count
-        flow.submitIntake(.quickFeature, from: "first", attachments: [], linkedIssue: 5, commentOnIssue: false) { results.append($0) }
-        flow.submitIntake(.quickFeature, from: "second", attachments: [], linkedIssue: 5, commentOnIssue: false) { results.append($0) }
+        flow.submitIntake(.quickFeature, IntakeMaterial(input: "first", attachments: [], linkedIssue: 5, commentOnIssue: false)) { results.append($0) }
+        flow.submitIntake(.quickFeature, IntakeMaterial(input: "second", attachments: [], linkedIssue: 5, commentOnIssue: false)) { results.append($0) }
         XCTAssertEqual(results.count, 1)
         XCTAssertTrue(results.first.flatMap { $0 }?.contains("already being made") == true)
         let delayedFinished = try await wait { results.count == 2 }
@@ -577,8 +576,8 @@ extension EditorHostTests {
         results = []
         window.requests.intake = IntakeRequest(kind: .quickFeature)
         let previous = await fixture.count()
-        flow.submitIntake(.quickFeature, from: "one", attachments: [], linkedIssue: nil, commentOnIssue: false) { results.append($0) }
-        flow.submitIntake(.quickFeature, from: "two", attachments: [], linkedIssue: nil, commentOnIssue: false) { results.append($0) }
+        flow.submitIntake(.quickFeature, IntakeMaterial(input: "one", attachments: [], linkedIssue: nil, commentOnIssue: false)) { results.append($0) }
+        flow.submitIntake(.quickFeature, IntakeMaterial(input: "two", attachments: [], linkedIssue: nil, commentOnIssue: false)) { results.append($0) }
         XCTAssertEqual(results.count, 1)
         XCTAssertTrue(results.first.flatMap { $0 }?.contains("already being made") == true)
         for _ in 0..<200 {
@@ -622,9 +621,9 @@ extension EditorHostTests {
         window.project.fileTree.rootNode = FileNode(url: root, isDirectory: true)
         window.composition.gitClient.workingDirectory = root
         let assistant = FeatureFlowAssistantSpy(root: root)
-        let flow = FeatureFlowCoordinator(project: window.project, assistants: assistant, tabs: window, requests: window.requests,
-                                          layout: window.layout, chrome: window.chrome, gitClient: window.composition.gitClient,
-                                          research: window.composition.research)
+        let flow = FeatureFlowCoordinator(project: window.project, assistants: assistant, tabs: window, panels: WindowPanels(layout: window.layout, chrome: window.chrome, requests: window.requests),
+                                          sources: FeatureFlowSources(gitClient: window.composition.gitClient,
+                                                                      research: window.composition.research))
         defer { flow.close() }
         let comments = (0..<12).map { #"{"author":{"login":"user\#($0)"},"body":"comment \#($0)"}"# }.joined(separator: ",")
         let json = #"{"number":12,"title":"Fix the Crash on Save!","state":"OPEN","url":"https://example.invalid/12","body":"It crashes.","comments":[\#(comments)]}"#
@@ -661,9 +660,8 @@ extension EditorHostTests {
         let otherProject = ProjectContext(prompts: QAPlayerPrompts(), recentFilesURL: root.appendingPathComponent("nonrepo-recent.json"))
         otherProject.fileTree.rootNode = FileNode(url: nonRepo, isDirectory: true)
         let otherAssistant = FeatureFlowAssistantSpy(root: nonRepo)
-        let otherFlow = FeatureFlowCoordinator(project: otherProject, assistants: otherAssistant, tabs: window, requests: window.requests,
-                                               layout: window.layout, chrome: window.chrome, gitClient: GitClient(),
-                                               research: window.composition.research)
+        let otherFlow = FeatureFlowCoordinator(project: otherProject, assistants: otherAssistant, tabs: window, panels: WindowPanels(layout: window.layout, chrome: window.chrome, requests: window.requests),
+                                               sources: FeatureFlowSources(gitClient: GitClient(), research: window.composition.research))
         defer { otherFlow.close(); otherProject.close() }
         let noRepository = await otherFlow.startIssueWithAI(issue)
         XCTAssertTrue(noRepository?.hasPrefix("Could not switch to issue-12-fix-the-crash-on-save:") == true)
@@ -688,9 +686,9 @@ extension EditorHostTests {
         let window = WorkspaceManager(prompts: QAPlayerPrompts(), recentFilesURL: root.appendingPathComponent("window-recent.json"))
         defer { window.composition.close() }
         let assistant = FeatureFlowAssistantSpy(root: root)
-        let flow = FeatureFlowCoordinator(project: project, assistants: assistant, tabs: window, requests: window.requests,
-                                          layout: window.layout, chrome: window.chrome, gitClient: window.composition.gitClient,
-                                          research: window.composition.research)
+        let flow = FeatureFlowCoordinator(project: project, assistants: assistant, tabs: window, panels: WindowPanels(layout: window.layout, chrome: window.chrome, requests: window.requests),
+                                          sources: FeatureFlowSources(gitClient: window.composition.gitClient,
+                                                                      research: window.composition.research))
         defer { flow.close(); project.close() }
         _ = try ProjectWorkflowStore(projectRoot: root).save(.standard, expectedRevision: 0)
         flow.features.setup(root: root)
@@ -751,8 +749,10 @@ extension EditorHostTests {
         let singleFileAssistant = FeatureFlowAssistantSpy(root: root)
         let singleFileRequests = WindowRequests()
         let singleFileFlow = FeatureFlowCoordinator(project: singleFileProject, assistants: singleFileAssistant, tabs: window,
-                                                    requests: singleFileRequests, layout: window.layout, chrome: window.chrome,
-                                                    gitClient: window.composition.gitClient, research: window.composition.research)
+                                                    panels: WindowPanels(layout: window.layout, chrome: window.chrome,
+                                                                         requests: singleFileRequests),
+                                                    sources: FeatureFlowSources(gitClient: window.composition.gitClient,
+                                                                                research: window.composition.research))
         defer { singleFileFlow.close(); singleFileProject.close() }
         singleFileFlow.implementWithAI(folder)
         XCTAssertNil(singleFileRequests.doneRequest)
@@ -1090,9 +1090,9 @@ extension EditorHostTests {
         let codexTerminal = TerminalSession(directory: root, profile: .assistant(codex))
         let copilotTerminal = TerminalSession(directory: root, profile: .assistant(copilot))
         let spy = RoutingAssistantSpy(target: codexTerminal)
-        let flow = FeatureFlowCoordinator(project: window.project, assistants: spy, tabs: window, requests: window.requests,
-                                          layout: window.layout, chrome: window.chrome, gitClient: window.composition.gitClient,
-                                          research: window.composition.research)
+        let flow = FeatureFlowCoordinator(project: window.project, assistants: spy, tabs: window, panels: WindowPanels(layout: window.layout, chrome: window.chrome, requests: window.requests),
+                                          sources: FeatureFlowSources(gitClient: window.composition.gitClient,
+                                                                      research: window.composition.research))
         defer { flow.close() }
         flow.features.setup(root: root)
 

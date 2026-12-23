@@ -4,7 +4,7 @@
 #
 # Runs cleanly on BOTH macOS and Ubuntu Linux CI (`pure-tests` shards):
 # - Part 1 (macOS + Linux, Node 22): extracts regression-runtime.mjs, playwright.config.mjs,
-#   and run-local.mjs verbatim from MarkView/Models/QA/QARegressionExporter.swift and exercises
+#   and run-local.mjs verbatim from MarkView/Models/QA/QARegressionExporter+Runner.swift and QARegressionRuntime*.swift and exercises
 #   normalizeTarget, computeChangesHash, local & CI production approval (including HMAC-SHA256),
 #   runRequiredSetup, decodePNG, comparePNGs, requiredEnv, run-local.mjs non-TTY rejection, and
 #   the committed visual fixture Tests/Fixtures/qa-regression/expected-heading.png.
@@ -21,7 +21,7 @@ TMP_DIR=$(mktemp -d "${BASE_TMP}/mv-qa-pw-export-tests.XXXXXX")
 trap 'rm -rf "$TMP_DIR"' EXIT
 
 # --- Extract JS runtime, Playwright config, and local runner directly from QARegressionExporter.swift
-python3 - "$REPO_ROOT/MarkView/Models/QA/QARegressionExporter.swift" "$TMP_DIR" <<'PY'
+python3 - "$REPO_ROOT/MarkView/Models/QA/QARegressionExporter+Runner.swift" "$TMP_DIR" <<'PY'
 import re
 import sys
 from pathlib import Path
@@ -29,21 +29,26 @@ from pathlib import Path
 swift_path = Path(sys.argv[1])
 out_dir = Path(sys.argv[2])
 text = swift_path.read_text(encoding="utf-8")
+runtime_paths = [swift_path.parent / name for name in ("QARegressionRuntime.swift", "QARegressionRuntime+PNG.swift")]
 
-def extract_raw_multiline(func_name: str) -> str:
-    anchor = f"private static func {func_name}("
-    start = text.find(anchor)
-    assert start != -1, f"Could not find {func_name} in {swift_path}"
-    open_marker = '#"""\n'
-    open_idx = text.find(open_marker, start)
-    assert open_idx != -1, f"Could not find raw multiline opening in {func_name}"
-    body_start = open_idx + len(open_marker)
-    close_idx = text.find('\n"""#', body_start)
-    assert close_idx != -1, f"Could not find raw multiline closing in {func_name}"
-    return text[body_start:close_idx]
+def extract_raw_multiline(constant: str) -> str:
+    anchor = f"static let {constant} = "
+    for source in runtime_paths:
+        runtime_text = source.read_text(encoding="utf-8")
+        start = runtime_text.find(anchor)
+        if start == -1:
+            continue
+        open_marker = '#"""\n'
+        open_idx = runtime_text.find(open_marker, start)
+        assert open_idx != -1, f"Could not find raw multiline opening of {constant}"
+        body_start = open_idx + len(open_marker)
+        close_idx = runtime_text.find('\n"""#', body_start)
+        assert close_idx != -1, f"Could not find raw multiline closing of {constant}"
+        return runtime_text[body_start:close_idx]
+    raise AssertionError(f"Could not find {constant} in the runtime sources")
 
-def extract_indented_multiline(func_name: str) -> str:
-    anchor = f"private static func {func_name}("
+def extract_indented_multiline(func_name: str, declaration: str = "static func {}(") -> str:
+    anchor = declaration.format(func_name)
     start = text.find(anchor)
     assert start != -1, f"Could not find {func_name} in {swift_path}"
     open_marker = '"""\n'
@@ -64,9 +69,13 @@ def extract_indented_multiline(func_name: str) -> str:
             lines.append(line)
     return "\n".join(lines)
 
-runtime_js = extract_raw_multiline("renderRuntime")
+runtime_js = "\n\n".join(extract_raw_multiline(name) for name in (
+    "approvalSource", "setupSource", "pngDecodingSource", "visualComparisonSource"
+))
 config_js = extract_indented_multiline("renderConfig").replace("\\\\", "\\")
-runner_template = extract_indented_multiline("renderLocalRunner")
+runner_template = "\n\n".join([extract_indented_multiline("renderLocalRunner")] + [
+    extract_indented_multiline(name, "static let {} = ") for name in ("localRunnerProcess", "localRunnerMain")
+])
 
 runner_js = (
     runner_template
@@ -1086,26 +1095,26 @@ do {
 do {
     let target = "https://Prod.Example.com/api/orders/"
     let changes = ["setup:Seed production fixture", "browserStep:Step 2: Click submit"]
-    let localApp = QARegressionApproval.make(mode: .local, runID: "run-1", target: target, intendedChanges: changes, at: now)
-    check(QARegressionApproval.validate(localApp, expectedMode: .local, expectedRunID: "run-1", expectedTarget: "https://prod.example.com/api/orders", expectedChanges: changes).isApproved, "Swift local approval passes on matching run/target/changes")
-    check(!QARegressionApproval.validate(nil, expectedMode: .local, expectedRunID: "run-1", expectedTarget: target, expectedChanges: changes).isApproved, "Swift blocks nil approval")
-    check(!QARegressionApproval.validate(localApp, expectedMode: .local, expectedRunID: "run-2", expectedTarget: target, expectedChanges: changes).isApproved, "Swift blocks wrong runID")
-    check(!QARegressionApproval.validate(localApp, expectedMode: .local, expectedRunID: "run-1", expectedTarget: "https://other.example.com", expectedChanges: changes).isApproved, "Swift blocks wrong target")
-    check(!QARegressionApproval.validate(localApp, expectedMode: .local, expectedRunID: "run-1", expectedTarget: target, expectedChanges: ["setup:Other"]).isApproved, "Swift blocks wrong intendedChanges")
+    let localApp = QARegressionApproval.make(for: QARegressionApprovalScope(mode: .local, runID: "run-1", target: target, intendedChanges: changes), at: now)
+    check(QARegressionApproval.validate(localApp, for: QARegressionApprovalScope(mode: .local, runID: "run-1", target: "https://prod.example.com/api/orders", intendedChanges: changes)).isApproved, "Swift local approval passes on matching run/target/changes")
+    check(!QARegressionApproval.validate(nil, for: QARegressionApprovalScope(mode: .local, runID: "run-1", target: target, intendedChanges: changes)).isApproved, "Swift blocks nil approval")
+    check(!QARegressionApproval.validate(localApp, for: QARegressionApprovalScope(mode: .local, runID: "run-2", target: target, intendedChanges: changes)).isApproved, "Swift blocks wrong runID")
+    check(!QARegressionApproval.validate(localApp, for: QARegressionApprovalScope(mode: .local, runID: "run-1", target: "https://other.example.com", intendedChanges: changes)).isApproved, "Swift blocks wrong target")
+    check(!QARegressionApproval.validate(localApp, for: QARegressionApprovalScope(mode: .local, runID: "run-1", target: target, intendedChanges: ["setup:Other"])).isApproved, "Swift blocks wrong intendedChanges")
 
     var unconfirmed = localApp
     unconfirmed.confirmed = false
-    check(!QARegressionApproval.validate(unconfirmed, expectedMode: .local, expectedRunID: "run-1", expectedTarget: target, expectedChanges: changes).isApproved, "Swift blocks confirmed == false")
+    check(!QARegressionApproval.validate(unconfirmed, for: QARegressionApprovalScope(mode: .local, runID: "run-1", target: target, intendedChanges: changes)).isApproved, "Swift blocks confirmed == false")
 
     var tampered = localApp
     tampered.changesHash = String(repeating: "0", count: 64)
-    check(!QARegressionApproval.validate(tampered, expectedMode: .local, expectedRunID: "run-1", expectedTarget: target, expectedChanges: changes).isApproved, "Swift blocks tampered changesHash")
+    check(!QARegressionApproval.validate(tampered, for: QARegressionApprovalScope(mode: .local, runID: "run-1", target: target, intendedChanges: changes)).isApproved, "Swift blocks tampered changesHash")
 
-    let ciApp = QARegressionApproval.make(mode: .ci, runID: "ci-77", target: target, intendedChanges: changes, approver: "Alice", at: now)
-    check(QARegressionApproval.validate(ciApp, expectedMode: .ci, expectedRunID: "ci-77", expectedTarget: target, expectedChanges: changes, authorizedCIApprovers: ["alice", "bob"]).isApproved, "Swift CI approval passes with authorized approver (case-insensitive)")
-    check(!QARegressionApproval.validate(ciApp, expectedMode: .ci, expectedRunID: "ci-77", expectedTarget: target, expectedChanges: changes, authorizedCIApprovers: ["bob"]).isApproved, "Swift CI approval blocks unauthorized approver")
-    check(!QARegressionApproval.validate(ciApp, expectedMode: .ci, expectedRunID: "ci-77", expectedTarget: target, expectedChanges: changes, authorizedCIApprovers: []).isApproved, "Swift CI approval blocks empty authorized set")
-    check(!QARegressionApproval.validate(localApp, expectedMode: .ci, expectedRunID: "run-1", expectedTarget: target, expectedChanges: changes, authorizedCIApprovers: ["alice"]).isApproved, "Swift CI rejects local-mode approval")
+    let ciApp = QARegressionApproval.make(for: QARegressionApprovalScope(mode: .ci, runID: "ci-77", target: target, intendedChanges: changes), approver: "Alice", at: now)
+    check(QARegressionApproval.validate(ciApp, for: QARegressionApprovalScope(mode: .ci, runID: "ci-77", target: target, intendedChanges: changes), authorizedCIApprovers: ["alice", "bob"]).isApproved, "Swift CI approval passes with authorized approver (case-insensitive)")
+    check(!QARegressionApproval.validate(ciApp, for: QARegressionApprovalScope(mode: .ci, runID: "ci-77", target: target, intendedChanges: changes), authorizedCIApprovers: ["bob"]).isApproved, "Swift CI approval blocks unauthorized approver")
+    check(!QARegressionApproval.validate(ciApp, for: QARegressionApprovalScope(mode: .ci, runID: "ci-77", target: target, intendedChanges: changes), authorizedCIApprovers: []).isApproved, "Swift CI approval blocks empty authorized set")
+    check(!QARegressionApproval.validate(localApp, for: QARegressionApprovalScope(mode: .ci, runID: "run-1", target: target, intendedChanges: changes), authorizedCIApprovers: ["alice"]).isApproved, "Swift CI rejects local-mode approval")
 }
 
 // 6. Full QARegressionExporter.generate + write + QAVisualDiff + bundle checks
@@ -1275,12 +1284,26 @@ EOF
 
 swiftc -o "$TMP_DIR/swift-domain-tests" \
   MarkView/Models/QA/QARecordedAction.swift \
+  MarkView/Models/QA/QASecretGuard.swift \
   MarkView/Models/QA/QARegressionTest.swift \
   MarkView/Models/QA/QAVisualDiff.swift \
   MarkView/Models/QA/QARegressionExporter.swift \
+  MarkView/Models/QA/QARegressionAssertion.swift \
+  MarkView/Models/QA/QARegressionApproval.swift \
+  MarkView/Models/QA/QARegressionDraft+Make.swift \
+  MarkView/Models/QA/QARegressionDraft+Steps.swift \
+  MarkView/Models/QA/QARegressionExporter+Readme.swift \
+  MarkView/Models/QA/QARegressionExporter+Runner.swift \
+  MarkView/Models/QA/QARegressionExporter+Spec.swift \
+  MarkView/Models/QA/QARegressionExporter+Steps.swift \
+  MarkView/Models/QA/QARegressionExporter+Text.swift \
+  MarkView/Models/QA/QARegressionExporter+Write.swift \
+  MarkView/Models/QA/QARegressionRuntime.swift \
+  MarkView/Models/QA/QARegressionRuntime+PNG.swift \
   MarkView/Models/QA/QAEffort.swift \
   MarkView/Models/QA/QARun.swift \
   MarkView/Models/QA/QAScenario.swift \
+  MarkView/Models/QA/QAScenario+Problems.swift \
   MarkView/Models/QA/QAStore.swift \
   MarkView/Models/QA/QATestImage.swift \
   MarkView/Models/QA/QACredentials.swift \

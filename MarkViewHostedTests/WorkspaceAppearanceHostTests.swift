@@ -112,7 +112,8 @@ extension EditorHostTests {
             } else { check(false, "a tool with control characters is refused") }
 
             // A registry other than the app's decides which tools a preset may open: the same file is a preset in one and refused in the other.
-            let fake = ToolDescriptor(id: ToolID(rawValue: "fakeTool"), title: "Fake", icon: "star", sentinelPath: ".dde/.markview-fake", restorable: false)
+            let fake = ToolDescriptor(id: ToolID(rawValue: "fakeTool"), title: "Fake", icon: "star",
+                                      tab: ToolTabFile(sentinelPath: ".dde/.markview-fake", restorable: false))
             let extended = ToolRegistry(tools: ToolRegistry.shared.tools + [fake])
             let fakeFile = presetJSON { $0["tool"] = "fakeTool" }
             check({ if case .success(let preset) = parse(fakeFile, tools: extended) { return preset.tool == fake.id } else { return false } }()
@@ -1307,10 +1308,12 @@ extension EditorHostTests {
               "AR-31: the saved keys of the tools are unchanged")
 
         // One new descriptor is every surface at once: a registry with a fake tool generates its button, menu item, tab icon and title, and restore.
-        let fake = ToolDescriptor(id: ToolID(rawValue: "fakeTool"), title: "Fake Tool", icon: "star", sentinelPath: ".dde/.markview-fake",
-                                  shortcut: ToolShortcut(key: "9", modifiers: [.command, .option]), toolbar: .primary,
-                                  menu: ToolMenuEntry(slot: .afterAgents, order: 9, requiresFolder: true),
-                                  welcome: ToolWelcomeTile(section: .explore, order: 99, hint: "A tool nobody wrote"), restorable: true)
+        let fake = ToolDescriptor(id: ToolID(rawValue: "fakeTool"), title: "Fake Tool", icon: "star",
+                                  tab: ToolTabFile(sentinelPath: ".dde/.markview-fake", restorable: true),
+                                  entryPoints: ToolEntryPoints(
+                                      shortcut: ToolShortcut(key: "9", modifiers: [.command, .option]), toolbar: .primary,
+                                      menu: ToolMenuEntry(slot: .afterAgents, order: 9, requiresFolder: true),
+                                      welcome: ToolWelcomeTile(section: .explore, order: 99, hint: "A tool nobody wrote")))
         let extended = ToolRegistry(tools: registry.tools + [fake])
         check(extended.toolbarTools(.primary).last?.id == fake.id, "AR-31: a new descriptor appears in the toolbar")
         check(extended.menuTools(.afterAgents).last?.id == fake.id && fake.shortcut?.hint == "⌥⌘9", "AR-31: a new descriptor appears in the View menu, with its shortcut")

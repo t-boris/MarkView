@@ -121,14 +121,7 @@ enum CockpitDeliveryProbe {
         return evidence
     }
 
-    static func probe(
-        root: URL,
-        branch: String,
-        worktreePath: String? = nil,
-        targetEnvironment: String? = nil,
-        observations: [EnvironmentVerificationObservation]? = nil,
-        currentExpectedRevisions: [String: String?]? = nil
-    ) async -> CockpitDeliveryEvidence {
+    static func probe(root: URL, branch: String, worktreePath: String? = nil, targetEnvironment: String? = nil) async -> CockpitDeliveryEvidence {
         let checkout = await resolveCheckout(root: root, branch: branch, approvedWorktreePath: worktreePath)
         var evidence = CockpitDeliveryEvidence()
         evidence.checkoutPath = checkout.path
@@ -137,42 +130,37 @@ enum CockpitDeliveryProbe {
         if current.status == 0 { evidence.currentBranch = current.stdout.trimmingCharacters(in: .whitespacesAndNewlines) }
         let exists = await GitHubClient.execute(["rev-parse", "--verify", "--quiet", "refs/heads/" + branch], in: checkout, git: true, timeout: 15)
         evidence.branchExists = exists.status == 0
-        let listed = await GitHubClient.execute(["pr", "list", "--head", branch, "--state", "all", "--limit", "5",
-                                                 "--json", "number,url,state,headRefOid,mergeCommit,statusCheckRollup"], in: checkout, timeout: 30)
-        if listed.status == 0 {
-            evidence.github = true
-            if let pr = pullRequest(fromJSON: listed.stdout) {
-                evidence.pullRequest = pr.pullRequest
-                evidence.checks = pr.checks
-                if let merge = pr.pullRequest.mergeCommit, pr.pullRequest.state == "MERGED" {
-                    evidence.release = await release(containing: merge, root: checkout)
-                }
-            }
-        }
+        await readPullRequest(of: branch, in: checkout, into: &evidence)
         if let target = targetEnvironment, !CockpitStepPolicy.isDeploymentDisabled(target) {
-            let allObservations = observations ?? Array(DeploymentVerificationStore.load(root: root).values)
-            let matching = CockpitEnvironmentVerificationEvidence.latestObservationsPerEnvironment(from: allObservations, matching: target)
-            if !matching.isEmpty {
-                let expectedOverrides: [String: String?]
-                if let supplied = currentExpectedRevisions {
-                    expectedOverrides = supplied
-                } else {
-                    expectedOverrides = await fetchCurrentExpectedRevisions(
-                        for: matching,
-                        in: checkout,
-                        targetEnvironment: target,
-                        deliveryRevision: evidence.deliveryRevision
-                    )
-                }
-                evidence.environmentVerification = resolveEnvironmentVerification(
-                    observations: allObservations,
-                    currentExpectedRevisions: expectedOverrides,
-                    targetEnvironment: target,
-                    deliveryRevision: evidence.deliveryRevision
-                )
-            }
+            evidence.environmentVerification = await environmentVerification(root: root, checkout: checkout, target: target,
+                                                                             deliveryRevision: evidence.deliveryRevision)
         }
         return evidence
+    }
+
+    /// The branch's pull request, its checks and, once merged, the release that contains it.
+    private static func readPullRequest(of branch: String, in checkout: URL, into evidence: inout CockpitDeliveryEvidence) async {
+        let listed = await GitHubClient.execute(["pr", "list", "--head", branch, "--state", "all", "--limit", "5",
+                                                 "--json", "number,url,state,headRefOid,mergeCommit,statusCheckRollup"], in: checkout, timeout: 30)
+        guard listed.status == 0 else { return }
+        evidence.github = true
+        guard let pr = pullRequest(fromJSON: listed.stdout) else { return }
+        evidence.pullRequest = pr.pullRequest
+        evidence.checks = pr.checks
+        if let merge = pr.pullRequest.mergeCommit, pr.pullRequest.state == "MERGED" {
+            evidence.release = await release(containing: merge, root: checkout)
+        }
+    }
+
+    private static func environmentVerification(root: URL, checkout: URL, target: String,
+                                                deliveryRevision: String?) async -> CockpitEnvironmentVerificationEvidence? {
+        let observations = Array(DeploymentVerificationStore.load(root: root).values)
+        let matching = CockpitEnvironmentVerificationEvidence.latestObservationsPerEnvironment(from: observations, matching: target)
+        guard !matching.isEmpty else { return nil }
+        let expected = await fetchCurrentExpectedRevisions(for: matching, in: checkout, targetEnvironment: target,
+                                                           deliveryRevision: deliveryRevision)
+        return resolveEnvironmentVerification(observations: observations, currentExpectedRevisions: expected,
+                                              targetEnvironment: target, deliveryRevision: deliveryRevision)
     }
 
     /// Pure selector for qualifying environment verification evidence, exposed for deterministic unit testing.

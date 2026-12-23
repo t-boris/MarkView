@@ -45,12 +45,10 @@ final class FileOperationsController {
     /// folder stays; only a cancel before it starts prevents it.
     func startExtract(_ archive: URL, into parent: URL?, finished: @escaping (Result<URL, Error>) -> Void) {
         tasks.store(Task { [weak self] in
-            var result: Result<URL, Error> = .failure(CancellationError())
-            if !Task.isCancelled {
-                result = await Task.detached(priority: .userInitiated) { () -> Result<URL, Error> in
-                    let folder = Archive.uniqueFolder(for: archive, in: parent)
-                    return Result { try Archive.extractAll(archive, to: folder); return folder }
-                }.value
+            let result = await Self.archiveWork { () throws -> URL in
+                let folder = Archive.uniqueFolder(for: archive, in: parent)
+                try Archive.extractAll(archive, to: folder)
+                return folder
             }
             self?.archiveWorkDone(result, finished: finished)
         }, for: "extract:" + archive.path)
@@ -60,12 +58,15 @@ final class FileOperationsController {
     /// the reason; a second zip, or closing the window, cancels this one (see `startExtract`).
     func startCompress(_ items: [URL], finished: @escaping (Result<URL, Error>) -> Void) {
         tasks.store(Task { [weak self] in
-            var result: Result<URL, Error> = .failure(CancellationError())
-            if !Task.isCancelled {
-                result = await Task.detached(priority: .userInitiated) { Result { try Archive.compress(items) } }.value
-            }
+            let result = await Self.archiveWork { try Archive.compress(items) }
             self?.archiveWorkDone(result, finished: finished)
         }, for: "compress")
+    }
+
+    /// Runs `work` off the main thread, unless the task was cancelled before it could start.
+    private static func archiveWork(_ work: @escaping @Sendable () throws -> URL) async -> Result<URL, Error> {
+        if Task.isCancelled { return .failure(CancellationError()) }
+        return await Task.detached(priority: .userInitiated) { Result { try work() } }.value
     }
 
     private func archiveWorkDone(_ result: Result<URL, Error>, finished: (Result<URL, Error>) -> Void) {

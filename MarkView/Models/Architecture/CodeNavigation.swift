@@ -1,5 +1,4 @@
 import Foundation
-import os
 import MarkViewCore
 
 /// Code navigation across the project without a language server: where a symbol is
@@ -44,48 +43,77 @@ enum CodeNavigator {
         return name.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.contains($0) || $0 == "_" || $0 == "$" }
     }
 
+    /// A line of the project that holds the searched word.
+    fileprivate typealias Hit = (path: String, line: Int, text: String)
+
     /// Every line of the project that contains `name` as a word, split into definitions
     /// and usages. Runs git or reads files: call it off the main thread.
     static func find(_ name: String, root: URL) -> Found {
         guard isNavigable(name) else { return Found(definitions: [], usages: [], truncated: false) }
-        var hits: [(path: String, line: Int, text: String)] = []
-        var truncated = false
-        if let output = gitGrep(name, root: root) {
-            for row in output.split(separator: "\n", omittingEmptySubsequences: true) {
-                // path\0line\0text  (-z separates the fields with NUL)
-                let fields = row.split(separator: "\0", maxSplits: 2, omittingEmptySubsequences: false)
-                guard fields.count == 3, let line = Int(fields[1]) else { continue }
-                if hits.count >= maxMatches { truncated = true; break }
-                hits.append((String(fields[0]), line, String(fields[2])))
-            }
-        } else {
-            (hits, truncated) = walk(name, root: root)
-        }
-        let common = definitionPattern(name, family: .common)
-        let cStyle = definitionPattern(name, family: .cStyle)
-        let cFunctions = definitionPattern(name, family: .c)
-        let extensionPattern = extensionPattern(name)
-        let word = wordPattern(name)
+        let (hits, truncated) = matchingLines(name, root: root)
+        let patterns = SymbolPatterns(name)
         var definitions: [Location] = []
         var usages: [Location] = []
         for hit in hits where hit.text.count <= 1000 {   // longer lines are minified code
+            let location = patterns.location(of: hit)
+            if location.kind == "usage" {
+                usages.append(location)
+            } else {
+                definitions.append(location)
+            }
+        }
+        return Found(definitions: definitions, usages: usages, truncated: truncated)
+    }
+
+    /// The lines holding `name`, and whether there were more than were read.
+    private static func matchingLines(_ name: String, root: URL) -> ([Hit], Bool) {
+        guard let output = gitGrep(name, root: root) else { return walk(name, root: root) }
+        var hits: [Hit] = []
+        for row in output.split(separator: "\n", omittingEmptySubsequences: true) {
+            // path\0line\0text  (-z separates the fields with NUL)
+            let fields = row.split(separator: "\0", maxSplits: 2, omittingEmptySubsequences: false)
+            guard fields.count == 3, let line = Int(fields[1]) else { continue }
+            if hits.count >= maxMatches { return (hits, true) }
+            hits.append((String(fields[0]), line, String(fields[2])))
+        }
+        return (hits, false)
+    }
+
+    /// The patterns that tell what a line holding one symbol does with it.
+    private struct SymbolPatterns {
+        let common: NSRegularExpression
+        let cStyle: NSRegularExpression
+        let cFunctions: NSRegularExpression
+        let typeExtension: NSRegularExpression
+        let word: NSRegularExpression
+
+        init(_ name: String) {
+            common = CodeNavigator.definitionPattern(name, family: .common)
+            cStyle = CodeNavigator.definitionPattern(name, family: .cStyle)
+            cFunctions = CodeNavigator.definitionPattern(name, family: .c)
+            typeExtension = CodeNavigator.extensionPattern(name)
+            word = CodeNavigator.wordPattern(name)
+        }
+
+        func location(of hit: Hit) -> Location {
             let text = hit.text
             let range = NSRange(text.startIndex..., in: text)
             let column = word.firstMatch(in: text, range: range).map { $0.range.location + 1 } ?? 1
             let clipped = String(text.trimmingCharacters(in: .whitespaces).prefix(200))
-            let ext = (hit.path as NSString).pathExtension.lowercased()
-            let isDefinition = common.firstMatch(in: text, range: range) != nil
-                || (Self.cStyleExtensions.contains(ext) && cStyle.firstMatch(in: text, range: range) != nil)
-                || (Self.cExtensions.contains(ext) && cFunctions.firstMatch(in: text, range: range) != nil)
-            if isDefinition {
-                definitions.append(Location(path: hit.path, line: hit.line, column: column, text: clipped, kind: "definition"))
-            } else if extensionPattern.firstMatch(in: text, range: range) != nil {
-                definitions.append(Location(path: hit.path, line: hit.line, column: column, text: clipped, kind: "extension"))
-            } else {
-                usages.append(Location(path: hit.path, line: hit.line, column: column, text: clipped, kind: "usage"))
-            }
+            return Location(path: hit.path, line: hit.line, column: column, text: clipped, kind: kind(of: hit, range: range))
         }
-        return Found(definitions: definitions, usages: usages, truncated: truncated)
+
+        private func kind(of hit: Hit, range: NSRange) -> String {
+            if isDefinition(hit, range: range) { return "definition" }
+            return typeExtension.firstMatch(in: hit.text, range: range) != nil ? "extension" : "usage"
+        }
+
+        private func isDefinition(_ hit: Hit, range: NSRange) -> Bool {
+            let ext = (hit.path as NSString).pathExtension.lowercased()
+            return common.firstMatch(in: hit.text, range: range) != nil
+                || (CodeNavigator.cStyleExtensions.contains(ext) && cStyle.firstMatch(in: hit.text, range: range) != nil)
+                || (CodeNavigator.cExtensions.contains(ext) && cFunctions.firstMatch(in: hit.text, range: range) != nil)
+        }
     }
 
     /// Definitions first by kind (a declaration before an extension), then the file
@@ -139,8 +167,17 @@ enum CodeNavigator {
 
     private static func escaped(_ name: String) -> String { NSRegularExpression.escapedPattern(for: name) }
 
+    /// Every pattern here is fixed text around an escaped name, so one that does not compile is an error in this file.
+    private static func regex(_ pattern: String) -> NSRegularExpression {
+        do {
+            return try NSRegularExpression(pattern: pattern)
+        } catch {
+            preconditionFailure("A symbol pattern built from fixed text and an escaped name must compile: \(error)")
+        }
+    }
+
     private static func wordPattern(_ name: String) -> NSRegularExpression {
-        try! NSRegularExpression(pattern: #"(?<![\w$])"# + escaped(name) + #"(?![\w$])"#)
+        regex(#"(?<![\w$])"# + escaped(name) + #"(?![\w$])"#)
     }
 
     /// Languages whose methods are declared as `name(args) {` (no keyword).
@@ -163,10 +200,10 @@ enum CodeNavigator {
         switch family {
         case .cStyle:
             // Methods: name(args) {  with optional modifiers and return type
-            return try! NSRegularExpression(pattern: #"^"# + notStatement + #"\s*(?:(?:public|private|protected|internal|static|async|override|readonly|abstract|final|virtual|get|set|export|default|suspend|open)\s+)*(?:[\w<>\[\],.?]+\s+)?"# + n + #"\s*(?:<[^>]*>)?\s*\([^;]*\)\s*(?::\s*[^={;]+)?\s*(?:throws\s+[\w.,\s]+)?\{"#)
+            return regex(#"^"# + notStatement + #"\s*(?:(?:public|private|protected|internal|static|async|override|readonly|abstract|final|virtual|get|set|export|default|suspend|open)\s+)*(?:[\w<>\[\],.?]+\s+)?"# + n + #"\s*(?:<[^>]*>)?\s*\([^;]*\)\s*(?::\s*[^={;]+)?\s*(?:throws\s+[\w.,\s]+)?\{"#)
         case .c:
             // Functions: type name(args) {  (at least one type word before the name)
-            return try! NSRegularExpression(pattern: #"^"# + notStatement + #"\s*[A-Za-z_][\w:<>,]*(?:[\s\*&]+[A-Za-z_][\w:<>,]*)*[\s\*&]+"# + n + #"\s*\([^;]*\)\s*(?:const\s*)?\{?\s*$"#)
+            return regex(#"^"# + notStatement + #"\s*[A-Za-z_][\w:<>,]*(?:[\s\*&]+[A-Za-z_][\w:<>,]*)*[\s\*&]+"# + n + #"\s*\([^;]*\)\s*(?:const\s*)?\{?\s*$"#)
         case .common:
             break
         }
@@ -186,13 +223,13 @@ enum CodeNavigator {
             // PHP/Ruby methods
             #"^\s*(?:(?:public|private|protected|static|abstract|final)\s+)*function\s+&?"# + n + end,
         ]
-        return try! NSRegularExpression(pattern: patterns.map { "(?:" + $0 + ")" }.joined(separator: "|"))
+        return regex(patterns.map { "(?:" + $0 + ")" }.joined(separator: "|"))
     }
 
     /// Extends a type declared elsewhere: `extension Name`, `impl Name`, `impl Trait for Name`.
     private static func extensionPattern(_ name: String) -> NSRegularExpression {
         let n = escaped(name)
-        return try! NSRegularExpression(pattern: #"(?:^|[^\w.])(?:extension|impl(?:<[^>]*>)?(?:\s+[\w:<>]+\s+for)?)\s+"# + n + #"(?![\w$])"#)
+        return regex(#"(?:^|[^\w.])(?:extension|impl(?:<[^>]*>)?(?:\s+[\w:<>]+\s+for)?)\s+"# + n + #"(?![\w$])"#)
     }
 
     // MARK: - Search
@@ -212,9 +249,9 @@ enum CodeNavigator {
         return ArchitectureScanner.runTool("/usr/bin/env", arguments) ?? ""
     }
 
-    private static func walk(_ name: String, root: URL) -> ([(path: String, line: Int, text: String)], Bool) {
+    private static func walk(_ name: String, root: URL) -> ([Hit], Bool) {
         let word = wordPattern(name)
-        var hits: [(path: String, line: Int, text: String)] = []
+        var hits: [Hit] = []
         for path in ArchitectureScanner.listFiles(root: root) {
             let url = root.appendingPathComponent(path)
             // Dot files (.env, .npmrc…) may hold secrets: never searched or handed to the AI.
@@ -231,200 +268,4 @@ enum CodeNavigator {
         }
         return (hits, false)
     }
-}
-
-/// Navigation state of the code viewer: back/forward history of jumps and the AI
-/// answers about selected code. Results reach the viewer through `.codeNavEvent`.
-@MainActor
-final class CodeNavigationStore {
-    struct Place: Equatable { var url: URL; var line: Int }
-
-    private(set) var back: [Place] = []
-    private(set) var forward: [Place] = []
-    /// The work this store starts (`AR-19`): "lookup" (the symbol search behind go to definition and find usages: the latest wins) and
-    /// "answer:<id>" (the AI's answer about a selection). `reset` (a project switch, the window's close) ends them all.
-    private let tasks = TaskBag()
-
-    // MARK: - Symbols
-
-    /// ⌘-click / F12: the definition of `name`; several → a list to choose from. On a
-    /// declaration itself, its usages (as in other editors).
-    func goToDefinition(name: String, line: Int, url: URL, path: String, root: URL, open: @escaping (URL, Int) -> Void) {
-        tasks.store(Task {
-            let found = await Task.detached(priority: .userInitiated) { CodeNavigator.find(name, root: root) }.value
-            guard !Task.isCancelled else { return }
-            let ranked = CodeNavigator.rank(found.definitions, from: path)
-            let onDeclaration = ranked.contains { $0.path == path && $0.line == line && $0.kind == "definition" }
-            if onDeclaration || ranked.isEmpty {
-                let usages = CodeNavigator.sortUsages(found.usages, from: path)
-                send(url: url, [
-                    "type": "usages", "name": name, "results": encode(usages), "truncated": found.truncated,
-                    "note": ranked.isEmpty ? "No definition found in the project — usages:" : "",
-                ])
-                return
-            }
-            // One real declaration (test doubles aside): go straight there.
-            let declarations = ranked.filter { $0.kind == "definition" }
-            let real = declarations.filter { !CodeNavigator.isTestPath($0.path) || CodeNavigator.isTestPath(path) }
-            if let only = declarations.count == 1 ? declarations.first : real.count == 1 ? real.first : nil {
-                jump(from: Place(url: url, line: line), to: root.appendingPathComponent(only.path), line: only.line, open: open)
-                return
-            }
-            send(url: url, ["type": "definitions", "name": name, "results": encode(ranked), "truncated": found.truncated])
-        }, for: "lookup")
-    }
-
-    /// ⌥⌘-click / ⇧F12: every usage of `name`, definitions listed first.
-    func findUsages(name: String, url: URL, path: String, root: URL) {
-        tasks.store(Task {
-            let found = await Task.detached(priority: .userInitiated) { CodeNavigator.find(name, root: root) }.value
-            guard !Task.isCancelled else { return }
-            let results = CodeNavigator.rank(found.definitions, from: path) + CodeNavigator.sortUsages(found.usages, from: path)
-            send(url: url, ["type": "usages", "name": name, "results": encode(results), "truncated": found.truncated, "note": ""])
-        }, for: "lookup")
-    }
-
-    /// Open a result from the viewer's list, remembering where the user was.
-    func jump(from: Place, to target: URL, line: Int, open: (URL, Int) -> Void) {
-        back.append(from)
-        if back.count > 100 { back.removeFirst(back.count - 100) }
-        forward.removeAll()
-        open(target, line)
-        sendState(url: target)
-    }
-
-    func goBack(current: Place, open: (URL, Int) -> Void) {
-        guard let place = back.popLast() else { return }
-        forward.append(current)
-        open(place.url, place.line)
-        sendState(url: place.url)
-    }
-
-    func goForward(current: Place, open: (URL, Int) -> Void) {
-        guard let place = forward.popLast() else { return }
-        back.append(current)
-        open(place.url, place.line)
-        sendState(url: place.url)
-    }
-
-    /// Whether the viewer's ◀ ▶ buttons are enabled (sent whenever a file opens).
-    func sendState(url: URL) {
-        send(url: url, ["type": "state", "back": !back.isEmpty, "forward": !forward.isEmpty])
-    }
-
-    func reset() {
-        back.removeAll()
-        forward.removeAll()
-        tasks.cancelAll()
-    }
-
-    // MARK: - AI on a selection
-
-    /// Ask the AI about lines `start`…`end` of `path`. `history` holds the earlier
-    /// questions and answers of the same conversation. The answer streams to the viewer.
-    func ask(id: String, question: String, snippet: String, start: Int, end: Int, path: String, language: String?,
-             history: [[String: String]], url: URL, root: URL, db: SemanticDatabase?) {
-        let conversation = history.suffix(6).map { turn in
-            "Q: \(turn["q"] ?? "")\nA: \(turn["a"] ?? "")"
-        }.joined(separator: "\n\n")
-        var request = CLICompletion.Request(
-            project: root,
-            prompt: """
-            File: \(path), lines \(start)-\(end)\(language.map { " (\($0))" } ?? "")
-            ```
-            \(String(snippet.prefix(40_000)))
-            ```
-            \(conversation.isEmpty ? "" : "\nEarlier in this conversation:\n\(conversation)\n")
-            Question: \(question)
-            """,
-            systemPrompt: """
-            You help an engineer understand a piece of code they selected in their project. The project \
-            is the working directory: read other files (Read, Grep, Glob) when the answer depends on how \
-            the selected code is called or what it calls, but never modify anything. Answer the question \
-            directly and concretely, referring to names and lines of the selection (`path:line` for other \
-            files). Use short Markdown: a few paragraphs or bullets and small code blocks only when they help. \
-            If you point out a bug or a risk, say how it would show up and how to fix it.
-            """ + "\n\n" + ActionOutputLanguage.explanationLine(),
-            readableFolder: root)
-        request.timeout = 600
-        send(url: url, ["type": "answer", "id": id, "text": "", "done": false, "activity": "Thinking…"])
-        tasks.store(Task { [weak self] in
-            let buffer = AnswerBuffer()
-            do {
-                let (answer, result) = try await AIOperation<CLICompletion.Request, String>.text(name: "code-question").execute(request, onDelta: { delta in
-                    Task { @MainActor in
-                        guard let self, !Task.isCancelled else { return }
-                        if buffer.append(delta) { self.send(url: url, ["type": "answer", "id": id, "text": buffer.text, "done": false]) }
-                    }
-                }, onActivity: { activity in
-                    let label: String?
-                    switch activity {
-                    case .read(let file): label = "Reading " + (file.hasPrefix(root.path + "/") ? String(file.dropFirst(root.path.count + 1)) : file)
-                    case .search(let pattern): label = "Searching “\(pattern.prefix(50))”"
-                    case .run(let command): label = "Running " + String(command.prefix(50))
-                    default: label = nil
-                    }
-                    guard let label else { return }
-                    Task { @MainActor in
-                        self?.send(url: url, ["type": "answer", "id": id, "text": buffer.text, "done": false, "activity": label])
-                    }
-                })
-                result.record(in: db)
-                guard !Task.isCancelled else { return }
-                let text = answer.trimmingCharacters(in: .whitespacesAndNewlines)
-                self?.send(url: url, ["type": "answer", "id": id, "text": text.isEmpty ? buffer.text : text, "done": true])
-            } catch is CancellationError {
-                self?.send(url: url, ["type": "answer", "id": id, "text": buffer.text, "done": true, "stopped": true])
-            } catch {
-                self?.send(url: url, ["type": "answer", "id": id, "text": buffer.text, "done": true,
-                                      "error": error.localizedDescription])
-            }
-        }, for: "answer:" + id)
-    }
-
-    func stopAnswer(id: String) {
-        tasks.cancel(key: "answer:" + id)
-    }
-
-    // MARK: - To the viewer
-
-    private func encode(_ locations: [CodeNavigator.Location]) -> [[String: Any]] {
-        locations.prefix(600).map {
-            ["path": $0.path, "line": $0.line, "column": $0.column, "text": $0.text, "kind": $0.kind]
-        }
-    }
-
-    private func send(url: URL, _ event: [String: Any]) {
-        guard let data = try? JSONSerialization.data(withJSONObject: event),
-              let json = String(data: data, encoding: .utf8) else { return }
-        // The object is this window's navigator: the viewers of other windows ignore the event.
-        NotificationCenter.default.post(name: .codeNavEvent, object: self,
-                                        userInfo: ["url": url.standardizedFileURL, "json": json])
-    }
-}
-
-/// Streamed answer text, forwarded at most every 150 ms.
-private final class AnswerBuffer: Sendable {
-    private struct State: Sendable {
-        var value = ""
-        var lastSent = Date.distantPast
-    }
-    private let state = OSAllocatedUnfairLock(initialState: State())
-
-    var text: String { state.withLock { $0.value } }
-
-    /// Append `delta`; true when enough time passed to send the text again.
-    func append(_ delta: String) -> Bool {
-        state.withLock { state in
-            state.value += delta
-            guard Date().timeIntervalSince(state.lastSent) > 0.15 else { return false }
-            state.lastSent = Date()
-            return true
-        }
-    }
-}
-
-extension Notification.Name {
-    /// A code navigation result or AI answer for the code viewer (userInfo: url, json).
-    static let codeNavEvent = Notification.Name("MarkView.codeNavEvent")
 }

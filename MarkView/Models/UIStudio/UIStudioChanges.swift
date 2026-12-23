@@ -73,12 +73,13 @@ enum StudioRevisionProbe {
         var gitRoot: URL?
         if top.status == 0 {
             let gitPath = top.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-            gitRoot = URL(fileURLWithPath: gitPath).standardizedFileURL
+            let repository = URL(fileURLWithPath: gitPath).standardizedFileURL
+            gitRoot = repository
             let rev = await StudioProcess.git(["rev-parse", "HEAD"], in: root)
             head = rev.status == 0 ? rev.stdout.trimmingCharacters(in: .whitespacesAndNewlines) : nil
             let status = await StudioProcess.git(["status", "--porcelain=v1", "-z", "--untracked-files=all", "--", "."], in: root)
             for path in porcelainPaths(status.stdout) {
-                let absolute = gitRoot!.appendingPathComponent(path).standardizedFileURL.path
+                let absolute = repository.appendingPathComponent(path).standardizedFileURL.path
                 guard absolute.hasPrefix(root.path + "/") else { continue }
                 let relative = String(absolute.dropFirst(root.path.count + 1))
                 if relative.split(separator: "/").contains(where: { ignoredFolders.contains(String($0)) }) { continue }
@@ -197,49 +198,60 @@ enum StudioChanges {
     /// written; a conflict, a missing or ambiguous search text or a bad path fails the whole change.
     /// `unsavedNow` lists files with unsaved editor changes at the moment of applying (paths relative to the root).
     static func plan(_ edits: [StudioEdit], snapshot: StudioWorkingSnapshot, unsavedNow: Set<String> = []) async throws -> [StudioFileChange] {
-        var texts: [String: String?] = [:]
-        var originals: [String: String?] = [:]
+        var files: [String: PlannedFile] = [:]
         var order: [String] = []
         var conflicts: [String] = []
         for edit in edits {
             let path = edit.path.trimmingCharacters(in: .whitespacesAndNewlines)
             guard let url = validatedURL(path, root: snapshot.root) else { throw StudioChangeError.invalidPath(path) }
-            if texts[path] == nil {
-                let current: String?
-                if FileManager.default.fileExists(atPath: url.path) {
-                    let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
-                    guard size <= maxFileSize else { throw StudioChangeError.tooLarge(path) }
-                    guard let text = try? String(contentsOf: url, encoding: .utf8) else { throw StudioChangeError.invalidPath(path) }
-                    current = text
-                } else {
-                    current = nil
-                }
+            var file: PlannedFile
+            if let planned = files[path] {
+                file = planned
+            } else {
+                let current = try currentText(of: url, path: path)
                 let started = await snapshot.startHash(of: path)
                 if started != current.map(StudioHash.sha256) || snapshot.editorBuffers[path] != nil || unsavedNow.contains(path) {
                     conflicts.append(path)
                 }
-                texts[path] = .some(current)
-                originals[path] = .some(current)
+                file = PlannedFile(before: current, after: current)
                 order.append(path)
             }
-            var text = texts[path]!
-            if edit.search.isEmpty {
-                guard text == nil else { throw StudioChangeError.ambiguous(path, 0) }
-                text = edit.replace
-            } else {
-                guard let existing = text else { throw StudioChangeError.notFound(path) }
-                let count = existing.components(separatedBy: edit.search).count - 1
-                if count == 0 { throw StudioChangeError.notFound(path) }
-                if count > 1 { throw StudioChangeError.ambiguous(path, count) }
-                text = existing.replacingOccurrences(of: edit.search, with: edit.replace)
-            }
-            texts[path] = .some(text)
+            file.after = try applying(edit, to: file.after, path: path)
+            files[path] = file
         }
         if !conflicts.isEmpty { throw StudioChangeError.conflict(conflicts) }
         return order.compactMap { path in
-            let before = originals[path]!, after = texts[path]!
-            return before == after ? nil : StudioFileChange(path: path, before: before, after: after)
+            guard let file = files[path], file.before != file.after else { return nil }
+            return StudioFileChange(path: path, before: file.before, after: file.after)
         }
+    }
+
+    /// A file as it is and as the edits so far leave it; nil = it does not exist.
+    private struct PlannedFile {
+        var before: String?
+        var after: String?
+    }
+
+    /// The text of the file now; nil when there is none.
+    private static func currentText(of url: URL, path: String) throws -> String? {
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+        guard size <= maxFileSize else { throw StudioChangeError.tooLarge(path) }
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else { throw StudioChangeError.invalidPath(path) }
+        return text
+    }
+
+    /// `text` with one search-and-replace applied.
+    private static func applying(_ edit: StudioEdit, to text: String?, path: String) throws -> String {
+        if edit.search.isEmpty {
+            guard text == nil else { throw StudioChangeError.ambiguous(path, 0) }
+            return edit.replace
+        }
+        guard let existing = text else { throw StudioChangeError.notFound(path) }
+        let count = existing.components(separatedBy: edit.search).count - 1
+        if count == 0 { throw StudioChangeError.notFound(path) }
+        if count > 1 { throw StudioChangeError.ambiguous(path, count) }
+        return existing.replacingOccurrences(of: edit.search, with: edit.replace)
     }
 
     /// Writes the files of `changes` (each atomically); when one write fails, the ones already written are put back.
@@ -317,13 +329,18 @@ enum StudioChanges {
     /// A unified diff of the operation's files (the patch of a feature package).
     static func unifiedDiff(_ changes: [StudioFileChange]) async -> String {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("markview-studio-diff-\(UUID().uuidString)")
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        } catch {
+            // The patch then has its file headers only.
+            AppLog.workspace.error("The folder for a patch could not be made: \(error.localizedDescription)")
+        }
         defer { try? FileManager.default.removeItem(at: folder) }
         var patch = ""
         for (index, change) in changes.enumerated() {
             let old = folder.appendingPathComponent("\(index)-a"), new = folder.appendingPathComponent("\(index)-b")
-            try? AtomicFile.write(change.before ?? "", to: old)
-            try? AtomicFile.write(change.after ?? "", to: new)
+            writePatchSide(change.before, to: old)
+            writePatchSide(change.after, to: new)
             let output = await StudioProcess.run("/usr/bin/diff", ["-u", "--label", change.before == nil ? "/dev/null" : "a/\(change.path)",
                                                                  "--label", change.after == nil ? "/dev/null" : "b/\(change.path)",
                                                                  old.path, new.path])
@@ -331,5 +348,14 @@ enum StudioChanges {
             if !output.stdout.hasSuffix("\n") && !output.stdout.isEmpty { patch += "\n" }
         }
         return patch
+    }
+
+    private static func writePatchSide(_ text: String?, to url: URL) {
+        do {
+            try AtomicFile.write(text ?? "", to: url)
+        } catch {
+            // `diff` then leaves this file's hunks out of the patch; the change itself is not affected.
+            AppLog.workspace.error("A file of a patch could not be written: \(error.localizedDescription)")
+        }
     }
 }

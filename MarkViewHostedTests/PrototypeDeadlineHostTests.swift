@@ -3,6 +3,11 @@ import Foundation
 import XCTest
 @testable import MarkView
 
+/// A run context with no language note and no usage counting.
+private func runContext(_ root: URL, stage: @escaping PrototypeAI.Stage = { _ in }) -> PrototypeAI.RunContext {
+    PrototypeAI.RunContext(root: root, language: "", record: { _ in }, stage: stage)
+}
+
 enum PrototypeDeadlineChecks {
     static func main() async throws {
         try await requirementsMode()
@@ -37,8 +42,7 @@ enum PrototypeDeadlineChecks {
         manifest.version = 3
         let scope = PrototypeAI.CodeScope()
         func sync() async throws -> PrototypeAI.Built {
-            try await PrototypeAI.sync(root: root, folder: folder, manifest: manifest, codeScope: scope,
-                                       language: "", record: { _ in }, stage: { _ in })
+            try await PrototypeAI.sync(folder: folder, manifest: manifest, codeScope: scope, in: runContext(root))
         }
         await PrototypeAssistantFixture.audit.reset()
         await PrototypeAssistantFixture.audit.set(variant: "fragments")
@@ -83,8 +87,7 @@ enum PrototypeDeadlineChecks {
             let root = fm.temporaryDirectory.appendingPathComponent("mv-prototype-stub-" + UUID().uuidString)
             let folder = PrototypeFiles.folder(root: root, slug: "fixture")
             try fm.createDirectory(at: PrototypeFiles.site(of: folder), withIntermediateDirectories: true)
-            let built = try await PrototypeAI.build(root: root, folder: folder, brief: "One screen", sources: [], language: "",
-                                                    record: { _ in }, stage: { _ in })
+            let built = try await PrototypeAI.build(.init(folder: folder, brief: "One screen", sources: []), in: runContext(root))
             return (built, PrototypeFiles.site(of: folder).appendingPathComponent("screens/home.js"))
         }
         let once = try await build("stub-once")
@@ -150,9 +153,8 @@ enum PrototypeDeadlineChecks {
         let stages = Phases()
         let events: PrototypeAI.Stage = { event in if case .log(let text) = event { stages.add(text) } else if case .step(let text) = event { stages.add(text) } }
         func revise(sweep: Bool = true, concurrency: Int = 2) async throws -> PrototypeAI.Outcome {
-            try await PrototypeAI.revise(root: root, folder: folder, instruction: "Convert all preview to English", pick: nil,
-                                         runtimeErrors: [], language: "", sweep: sweep, concurrency: concurrency,
-                                         record: { _ in }, stage: events)
+            try await PrototypeAI.revise(.init(folder: folder, instruction: "Convert all preview to English", sweep: sweep,
+                                               concurrency: concurrency), in: runContext(root, stage: events))
         }
 
         // 1. Five listed files: three revised (one after a retry), one needs nothing, one fails; the rest of the site is as it was.
@@ -246,9 +248,9 @@ enum PrototypeDeadlineChecks {
         let named = PrototypeAudit.fixFiles(problems: reported, existing: Set(files().keys))
         XCTAssertTrue(named == ["screens/home.js", "app.js", "data.js", "styles.css"] && named.count > PrototypeAudit.directFixLimit,
                      "the problems name four files: \(named)")
-        let split = try await PrototypeAI.revise(root: root, folder: folder, instruction: "Fix the errors reported by the preview. Change nothing else.",
-                                                 pick: nil, runtimeErrors: reported, language: "", sweep: true, concurrency: 2,
-                                                 sweepFiles: named, sweepEffort: "medium", record: { _ in }, stage: events)
+        let split = try await PrototypeAI.revise(.init(folder: folder, instruction: "Fix the errors reported by the preview. Change nothing else.",
+                                                       runtimeErrors: reported, sweep: true, concurrency: 2,
+                                                       sweepFiles: named, sweepEffort: "medium"), in: runContext(root, stage: events))
         let splitLabels = await PrototypeAssistantFixture.audit.labels
         XCTAssertTrue(splitLabels == Set(named.map { "prototype:revise:" + $0 }), "one run per named file and no first run: \(splitLabels.sorted())")
         XCTAssertTrue(split.written == ["data.js", "styles.css"], "written: \(split.written)")
@@ -263,9 +265,9 @@ enum PrototypeDeadlineChecks {
         XCTAssertTrue(after7["styles.css"] == "body { color: navy; }" && after7["screens/home.js"] == original["screens/home.js"] && after7["app.js"] == original["app.js"])
         // The same request without a list of files still declines into `remaining` and fans out from there.
         await PrototypeAssistantFixture.audit.reset(); try reset()
-        let declined = try await PrototypeAI.revise(root: root, folder: folder, instruction: "Fix the errors reported by the preview. Change nothing else.",
-                                                    pick: nil, runtimeErrors: reported, language: "", sweep: true, concurrency: 2,
-                                                    sweepEffort: "medium", record: { _ in }, stage: events)
+        let declined = try await PrototypeAI.revise(.init(folder: folder, instruction: "Fix the errors reported by the preview. Change nothing else.",
+                                                          runtimeErrors: reported, sweep: true, concurrency: 2,
+                                                          sweepEffort: "medium"), in: runContext(root, stage: events))
         let declinedLabels = await PrototypeAssistantFixture.audit.labels
         XCTAssertTrue(declinedLabels.contains("prototype:revise") && declinedLabels.contains("prototype:revise:index.html"), "a decline fans out: \(declinedLabels.sorted())")
         XCTAssertTrue(declined.written.contains("styles.css"), "the fan-out of a fix round writes: \(declined.written)")
@@ -284,8 +286,7 @@ enum PrototypeDeadlineChecks {
         let folder = PrototypeFiles.folder(root: root, slug: "fixture")
         let site = PrototypeFiles.site(of: folder)
         try FileManager.default.createDirectory(at: site, withIntermediateDirectories: true)
-        let built = try await PrototypeAI.build(root: root, folder: folder, brief: "One screen", sources: [], language: "",
-            record: { _ in }, stage: { _ in })
+        let built = try await PrototypeAI.build(.init(folder: folder, brief: "One screen", sources: []), in: runContext(root))
         XCTAssertTrue(built.screens == ["Home"] && built.failed.isEmpty && built.gaps.isEmpty && built.components.isEmpty,
                      "requirements mode has no gaps or components, whatever the planner filled in: \(built.gaps)")
         func read(_ path: String) -> String { (try? String(contentsOf: site.appendingPathComponent(path), encoding: .utf8)) ?? "" }
@@ -300,13 +301,11 @@ enum PrototypeDeadlineChecks {
         let screenPrompt = await PrototypeAssistantFixture.audit.prompts["prototype:screen:home"] ?? ""
         XCTAssertTrue(screenPrompt.contains("App.register({id, route, title, render(ctx)})") && screenPrompt.contains("DB.list(entity")
                      && !screenPrompt.contains("function append(element, child)"), "the screen sees the API, not the runtime code")
-        _ = try await PrototypeAI.revise(root: root, folder: folder, instruction: "Revise title", pick: nil,
-            runtimeErrors: [], language: "", record: { _ in }, stage: { _ in })
+        _ = try await PrototypeAI.revise(.init(folder: folder, instruction: "Revise title"), in: runContext(root))
         let contents = read("index.html")
         XCTAssertTrue(contents.contains("Revised fixture") && contents.contains("screens/home.js"))
         let manifest = PrototypeFiles.Manifest(title: "Fixture", slug: "fixture", brief: "", sources: [])
-        let spec = try await PrototypeAI.specification(root: root, folder: folder, manifest: manifest,
-            language: "", record: { _ in }, stage: { _ in })
+        let spec = try await PrototypeAI.specification(folder: folder, manifest: manifest, in: runContext(root))
         XCTAssertTrue(spec.contains("Fixture specification"))
         let labels = await PrototypeAssistantFixture.audit.labels
         XCTAssertTrue(labels == ["prototype:plan", "prototype:foundation:styles", "prototype:foundation:seed",
@@ -319,8 +318,7 @@ enum PrototypeDeadlineChecks {
         await PrototypeAssistantFixture.audit.set(variant: "broken-seed")
         let broken = PrototypeFiles.folder(root: root, slug: "broken")
         try FileManager.default.createDirectory(at: PrototypeFiles.site(of: broken), withIntermediateDirectories: true)
-        let rebuilt = try await PrototypeAI.build(root: root, folder: broken, brief: "One screen", sources: [], language: "",
-            record: { _ in }, stage: { _ in })
+        let rebuilt = try await PrototypeAI.build(.init(folder: broken, brief: "One screen", sources: []), in: runContext(root))
         let seedCalls = await PrototypeAssistantFixture.audit.calls["prototype:foundation:seed"]
         XCTAssertTrue(rebuilt.screens == ["Home"] && seedCalls == 2 && rebuilt.gaps.count == 1 && rebuilt.gaps[0].contains("seed.js does not run"),
                      "a broken seed becomes a gap: \(rebuilt.gaps), \(String(describing: seedCalls))")
@@ -359,10 +357,10 @@ enum PrototypeDeadlineChecks {
         try fm.createDirectory(at: PrototypeFiles.site(of: folder), withIntermediateDirectories: true)
         let scope = PrototypeAI.CodeScope(apps: [.init(path: "", label: "fixture", isElectron: true)])
         let phases = Phases()
-        let built = try await PrototypeAI.build(root: root, folder: folder, brief: "", sources: ["src"], language: "",
-            mode: .code, codeScope: scope, record: { _ in }, stage: { event in
-                if case .phase(let text) = event { phases.add(text) }
-            })
+        let order = PrototypeAI.BuildOrder(folder: folder, brief: "", sources: ["src"], mode: .code, codeScope: scope)
+        let built = try await PrototypeAI.build(order, in: runContext(root, stage: { event in
+            if case .phase(let text) = event { phases.add(text) }
+        }))
         XCTAssertTrue(built.title == "Fixture Orders" && built.screens == ["Orders"] && built.failed.isEmpty)
         XCTAssertTrue(built.gaps == PrototypeAssistantFixture.codeGaps + [
             "Component src/ghost.vue named by the plan was not found in the sources",
@@ -437,14 +435,14 @@ enum PrototypeDeadlineChecks {
         }
 
         // Revision and specification in code mode name the sources and the gaps.
-        _ = try await PrototypeAI.revise(root: root, folder: folder, instruction: "Revise title", pick: nil,
-            runtimeErrors: [], language: "", mode: .code, sources: ["src"], record: { _ in }, stage: { _ in })
+        _ = try await PrototypeAI.revise(.init(folder: folder, instruction: "Revise title", mode: .code, sources: ["src"]),
+                                         in: runContext(root))
         let revise = await PrototypeAssistantFixture.audit.prompts["prototype:revise"] ?? ""
         XCTAssertTrue(revise.contains("reconstruction of the existing interface implemented in the project's source code in `src`"))
         XCTAssertTrue(!revise.contains("requirements come from the project's documents"))
         var manifest = PrototypeFiles.Manifest(title: built.title, slug: "orders", brief: "", sources: ["src"], mode: .code, gaps: built.gaps)
         manifest.version = 1
-        _ = try await PrototypeAI.specification(root: root, folder: folder, manifest: manifest, language: "", record: { _ in }, stage: { _ in })
+        _ = try await PrototypeAI.specification(folder: folder, manifest: manifest, in: runContext(root))
         let spec = await PrototypeAssistantFixture.audit.prompts["prototype:spec"] ?? ""
         XCTAssertTrue(spec.contains("Reconstruction: sources, evidence, known gaps") && spec.contains(PrototypeAssistantFixture.codeGaps[1]))
         let specSystem = await PrototypeAssistantFixture.audit.systems["prototype:spec"] ?? ""
@@ -470,17 +468,18 @@ enum PrototypeDeadlineChecks {
         try fm.createDirectory(at: site, withIntermediateDirectories: true)
         await PrototypeAssistantFixture.audit.reset()
         await PrototypeAssistantFixture.audit.set(variant: "")
-        let built = try await PrototypeAI.build(root: root, folder: folder, brief: "", sources: ["src"], language: "", mode: .code,
-                                                codeScope: scope, record: { _ in }, stage: { _ in })
+        let order = PrototypeAI.BuildOrder(folder: folder, brief: "", sources: ["src"], mode: .code, codeScope: scope)
+        let built = try await PrototypeAI.build(order, in: runContext(root))
         try PrototypeFiles.snapshot(folder: folder, version: 1)
         var manifest = PrototypeFiles.Manifest(title: built.title, slug: "orders-inc", brief: "", sources: ["src"], mode: .code, gaps: built.gaps)
         manifest.version = 1
         manifest.components = built.components
         guard let input = built.baseline else { XCTFail("a code build carries the baseline input"); return }
         let named = input.scope + input.styles + input.screens.flatMap(\.sources) + built.components.map(\.path)
-        let record = PrototypeBaseline.make(version: 1, plan: input.plan, styles: input.styles, screens: input.screens, components: built.components,
-                                            scope: PrototypeBaseline.fingerprints(root: root, paths: named),
-                                            site: PrototypeBaseline.siteFingerprints(site: site),
+        let record = PrototypeBaseline.make(version: 1, build: .init(plan: input.plan, styles: input.styles, screens: input.screens),
+                                            components: built.components,
+                                            now: .init(scope: PrototypeBaseline.fingerprints(root: root, paths: named),
+                                                       site: PrototypeBaseline.siteFingerprints(site: site)),
                                             sourceExists: { PrototypeFiles.isSourceFile(root: root, path: $0) })
         func status(_ record: PrototypeBaseline.Record) -> PrototypeBaseline.Status {
             let inventory = PrototypeFiles.inventory(root: root, sources: ["src"])
@@ -507,8 +506,8 @@ enum PrototypeDeadlineChecks {
             .filter { ["index.html", "app.js", "data.js", "styles.css"].contains($0.path) }.map { ($0.path, $0.content) })
         await PrototypeAssistantFixture.audit.reset()
         await PrototypeAssistantFixture.audit.set(variant: "synced")
-        let synced = try await PrototypeAI.syncChanged(root: root, folder: folder, manifest: manifest, baseline: record, units: plan.units,
-                                                       language: "", record: { _ in }, stage: { _ in })
+        let synced = try await PrototypeAI.syncChanged(folder: folder, manifest: manifest,
+                                                       outdated: .init(baseline: record, units: plan.units), in: runContext(root))
         XCTAssertTrue(synced.screens == ["Orders"] && synced.rewritten == ["orders"] && synced.restyled, "\(synced.screens) \(synced.rewritten)")
         XCTAssertTrue(synced.failed.count == 1 && synced.failed[0].reason.contains("the toolbar has no source file to read"),
                      "the component that cannot be isolated is reported and does not stop the sync: \(synced.failed)")
@@ -531,8 +530,8 @@ enum PrototypeDeadlineChecks {
         // The baseline after the sync: the rebuilt screen is current, the component that failed still shows as changed.
         let inventory = PrototypeFiles.inventory(root: root, sources: ["src"])
         let next = PrototypeBaseline.advanced(record, version: 2, rewritten: Set(synced.rewritten), refreshed: Set(synced.rewritten).union(["shell"]),
-                                              scope: PrototypeBaseline.fingerprints(root: root, paths: Array(Set(record.scope.keys).union(inventory.entries.map(\.path)))),
-                                              site: PrototypeBaseline.siteFingerprints(site: site))
+                                              now: .init(scope: PrototypeBaseline.fingerprints(root: root, paths: Array(Set(record.scope.keys).union(inventory.entries.map(\.path)))),
+                                                         site: PrototypeBaseline.siteFingerprints(site: site)))
         let after = status(next)
         XCTAssertTrue(state("orders", after) == .inSync && state("src/toolbar.html", after) == .codeChanged,
                      "orders: \(String(describing: state("orders", after))), toolbar: \(String(describing: state("src/toolbar.html", after)))")
@@ -546,8 +545,8 @@ enum PrototypeDeadlineChecks {
         await PrototypeAssistantFixture.audit.set(variant: "orders-stub")
         var message = ""
         do {
-            _ = try await PrototypeAI.syncChanged(root: root, folder: folder, manifest: manifest, baseline: next,
-                                                  units: again.units.filter { $0.unit.id == "orders" }, language: "", record: { _ in }, stage: { _ in })
+            let outdated = PrototypeAI.Outdated(baseline: next, units: again.units.filter { $0.unit.id == "orders" })
+            _ = try await PrototypeAI.syncChanged(folder: folder, manifest: manifest, outdated: outdated, in: runContext(root))
         } catch {
             message = error.localizedDescription
         }
@@ -559,7 +558,7 @@ enum PrototypeDeadlineChecks {
         var broken = next
         broken.plan = "not json"
         var refused = ""
-        do { _ = try await PrototypeAI.syncChanged(root: root, folder: folder, manifest: manifest, baseline: broken, units: [], language: "", record: { _ in }, stage: { _ in }) }
+        do { _ = try await PrototypeAI.syncChanged(folder: folder, manifest: manifest, outdated: .init(baseline: broken, units: []), in: runContext(root)) }
         catch { refused = error.localizedDescription }
         XCTAssertTrue(refused.contains("Rebuild everything"), "an unreadable stored plan points at Rebuild everything: \(refused)")
         await PrototypeAssistantFixture.audit.set(variant: "")
@@ -592,9 +591,11 @@ enum PrototypeDeadlineChecks {
         let folder = PrototypeFiles.folder(root: root, slug: "desk")
         try fm.createDirectory(at: PrototypeFiles.site(of: folder), withIntermediateDirectories: true)
         let milestones = Phases()
-        let built = try await PrototypeAI.build(root: root, folder: folder, brief: "", sources: ["src"], language: "", mode: .code,
-            codeScope: PrototypeAI.CodeScope(apps: [.init(path: "", label: "desk", isElectron: false)]), record: { _ in },
-            stage: { event in if case .milestone(let text) = event { milestones.add(text) } })
+        let order = PrototypeAI.BuildOrder(folder: folder, brief: "", sources: ["src"], mode: .code,
+                                           codeScope: PrototypeAI.CodeScope(apps: [.init(path: "", label: "desk", isElectron: false)]))
+        let built = try await PrototypeAI.build(order, in: runContext(root, stage: { event in
+            if case .milestone(let text) = event { milestones.add(text) }
+        }))
         XCTAssertTrue(built.screens == ["Workspace", "Order list", "Settings"] && built.failed.isEmpty, "the host, the widget and the modal are built: \(built.screens)")
         let site = PrototypeFiles.site(of: folder)
 
@@ -652,7 +653,7 @@ enum PrototypeDeadlineChecks {
         do {
             var plain = manifest
             plain.mode = .requirements
-            _ = try await PrototypeAI.sync(root: root, folder: folder, manifest: plain, codeScope: scope, language: "", record: { _ in }, stage: { _ in })
+            _ = try await PrototypeAI.sync(folder: folder, manifest: plain, codeScope: scope, in: runContext(root))
         } catch { refused = true }
         XCTAssertTrue(refused, "sync refuses a requirements-mode prototype")
         let untouched = try String(contentsOf: site.appendingPathComponent("screens/orders.js"), encoding: .utf8)
@@ -662,11 +663,10 @@ enum PrototypeDeadlineChecks {
         await PrototypeAssistantFixture.audit.reset()
         await PrototypeAssistantFixture.audit.set(variant: "synced")
         let steps = Phases()
-        let synced = try await PrototypeAI.sync(root: root, folder: folder, manifest: manifest, codeScope: scope, language: "",
-            record: { _ in }, stage: { event in
-                if case .step(let text) = event { steps.add(text) }
-                if case .phase(let text) = event { steps.add(text) }
-            })
+        let synced = try await PrototypeAI.sync(folder: folder, manifest: manifest, codeScope: scope, in: runContext(root, stage: { event in
+            if case .step(let text) = event { steps.add(text) }
+            if case .phase(let text) = event { steps.add(text) }
+        }))
         XCTAssertTrue(synced.title == "Fixture Orders (synced)" && synced.screens == ["Orders"], "\(synced.title) \(synced.screens)")
         XCTAssertTrue(synced.components.map(\.path) == ["src/index.html", "src/toolbar.html"] && synced.components[0].page != nil, "the sync records the components again")
         XCTAssertTrue(steps.first == "Clearing the previous files (kept as v1)", "\(steps.first ?? "")")
@@ -688,7 +688,7 @@ enum PrototypeDeadlineChecks {
         await PrototypeAssistantFixture.audit.set(variant: "failing")
         var failed = false
         do {
-            _ = try await PrototypeAI.sync(root: root, folder: folder, manifest: manifest, codeScope: scope, language: "", record: { _ in }, stage: { _ in })
+            _ = try await PrototypeAI.sync(folder: folder, manifest: manifest, codeScope: scope, in: runContext(root))
         } catch {
             failed = error.localizedDescription.contains("the planner could not read the code")
         }
@@ -746,8 +746,8 @@ final class PrototypeDeadlineHostTests: XCTestCase {
                                          inputTokens: 0, outputTokens: 0, costUSD: nil)
             }
             return try await PrototypeAI.$assistantRunner.withValue(runner) {
-                try await PrototypeAI.call(root: FileManager.default.temporaryDirectory, system: "", prompt: "",
-                                           schema: nil, label: name, record: { _ in }, stage: { _ in }).text
+                try await PrototypeAI.call(.init(system: "", prompt: "", schema: nil, label: name),
+                                           in: runContext(FileManager.default.temporaryDirectory)).text
             }
         }
         async let first = run("first")

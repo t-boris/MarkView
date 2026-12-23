@@ -280,28 +280,31 @@ enum FileBrowser {
                     result.truncated = true
                     return result
                 }
-                let item = entry(for: url, source: source)
-                guard passesVisibility(item, source) else { continue }
-                if passesCategory(item, source.filter.category), matches(name: item.name, query: source.filter.query) {
-                    result.matches.append(item)
-                }
-                if item.isDirectory && !item.isSymbolicLink { pending.append(url) }
+                take(url, source: source, matches: &result.matches, pending: &pending)
             }
         }
         return result
     }
 
-    /// The tree of a search: each match under the folders that lead to it, all of them open. A place without a
-    /// match is left out.
-    static func searchRows(_ result: FileBrowserSearchResult, source: FileBrowserSource) -> [FileBrowserRow] {
+    /// One item the search walk reached: recorded when it matches, and walked into later when it is a folder.
+    private static func take(_ url: URL, source: FileBrowserSource, matches found: inout [FileBrowserEntry], pending: inout [URL]) {
+        let item = entry(for: url, source: source)
+        guard passesVisibility(item, source) else { return }
+        if passesCategory(item, source.filter.category), matches(name: item.name, query: source.filter.query) {
+            found.append(item)
+        }
+        if item.isDirectory && !item.isSymbolicLink { pending.append(url) }
+    }
+
+    /// The children of every folder on the way from a place to a match, keyed by the folder; nil when the task was cancelled.
+    private static func foldersLeading(to found: [FileBrowserEntry], source: FileBrowserSource) -> [String: [FileBrowserEntry]]? {
         let rootKeys = Set(source.roots.map(\.key))
-        let matchKeys = Set(result.matches.map(\.key))
         var known: [String: FileBrowserEntry] = [:]
-        for match in result.matches { known[match.key] = match }
+        for match in found { known[match.key] = match }
         var childrenOf: [String: [FileBrowserEntry]] = [:]
         var placed = Set<String>()
-        for match in result.matches {
-            guard !Task<Never, Never>.isCancelled else { return [] }
+        for match in found {
+            guard !Task<Never, Never>.isCancelled else { return nil }
             var current = match
             while !rootKeys.contains(current.key) {
                 guard placed.insert(current.key).inserted else { break }
@@ -315,6 +318,14 @@ enum FileBrowser {
                 current = ancestor
             }
         }
+        return childrenOf
+    }
+
+    /// The tree of a search: each match under the folders that lead to it, all of them open. A place without a
+    /// match is left out.
+    static func searchRows(_ result: FileBrowserSearchResult, source: FileBrowserSource) -> [FileBrowserRow] {
+        let matchKeys = Set(result.matches.map(\.key))
+        guard let childrenOf = foldersLeading(to: result.matches, source: source) else { return [] }
         var rows: [FileBrowserRow] = []
         func add(_ entry: FileBrowserEntry, depth: Int) {
             let children = sorted(childrenOf[entry.key] ?? [], by: source.sort)

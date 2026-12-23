@@ -22,10 +22,7 @@ enum FilterSearch {
         let key = SHA256.hash(data: Data(("terms\u{1}" + filter.criterion.lowercased()).utf8))
             .map { String(format: "%02x", $0) }.joined().prefix(24)
         let file = cache?.appendingPathComponent("terms-\(key).json")
-        if let file, let data = try? Data(contentsOf: file),
-           let cached = StoredJSON.decode([String].self, from: data, owner: "filter terms cache") {
-            return cached
-        }
+        if let file, let cached = cachedTerms(at: file) { return cached }
         var request = CLICompletion.Request(
             project: project,
             prompt: "Criterion: \(filter.criterion)",
@@ -53,11 +50,30 @@ enum FilterSearch {
         terms.append(contentsOf: ownWords)
         var seen = Set<String>()
         terms = terms.filter { seen.insert($0).inserted }
-        if let file, let data = try? JSONEncoder().encode(terms) {
-            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? AtomicFile.write(data, to: file)
-        }
+        if let file { Self.cache(terms, at: file) }
         return terms
+    }
+
+    /// Nil when the criterion was never searched, or its cache cannot be used: the terms are asked for again.
+    private static func cachedTerms(at file: URL) -> [String]? {
+        guard FileManager.default.fileExists(atPath: file.path) else { return nil }
+        do {
+            return StoredJSON.decode([String].self, from: try Data(contentsOf: file), owner: "filter terms cache")
+        } catch {
+            AppLog.store.error("FilterSearch could not read the terms cache: \(error.localizedDescription)")
+            return nil
+        }
+    }
+
+    /// The cache only saves a repeat call: the terms are used whether or not they were written.
+    private static func cache(_ terms: [String], at file: URL) {
+        do {
+            let data = try JSONEncoder().encode(terms)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try AtomicFile.write(data, to: file)
+        } catch {
+            AppLog.store.error("FilterSearch could not write the terms cache: \(error.localizedDescription)")
+        }
     }
 
     // MARK: - Scoring

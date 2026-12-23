@@ -107,15 +107,15 @@ end
 func fenced(_ source: String) -> String { "```mermaid\n" + source + "\n```" }
 
 var hand = M.new(id: "2026-11-05-auth", question: "How should login work?\nAnd what about sessions?", created: "2026-11-05", targets: ["docs/auth.md"], attachments: [])
-try! hand.update(id: "n1", description: "Overview of the login design. See [the spec](https://example.com/spec) and `Session.start()`.")
+try! hand.update(id: "n1", .init(description: "Overview of the login design. See [the spec](https://example.com/spec) and `Session.start()`."))
 let nFlow = try! hand.addNode(parent: "n1", draft: M.Draft(title: "Architecture", description: fenced(flowSource) + "\n\nThe gateway checks tokens.", tags: ["design", "Security"],
     evidence: [M.Evidence(label: .projectFact, text: "The gateway verifies the token before routing", source: "Sources/Gateway.swift:42"),
                M.Evidence(label: .externalFact, text: "OAuth 2.0 defines the token exchange", source: "https://www.rfc-editor.org/rfc/rfc6749")]))
 let nSeq = try! hand.addNode(parent: "n1", draft: M.Draft(title: "Login flow", description: fenced(sequenceSource) + "\n\nTwo steps.\n\nSecond diagram:\n\n" + fenced(flowSource)))
 let nImg = try! hand.addNode(parent: "n1", draft: M.Draft(title: "Screenshot", description: "The login screen.\n\n![Login screen](images/login.png)\n\n```swift\nlet token = try await login()\n```\n\nCall `login()` first.", tags: ["ui"]))
 let nEmpty = try! hand.addNode(parent: "n1", draft: M.Draft(title: "Empty node"))
-try! hand.update(id: nFlow, color: "#ff8800", icon: "shield", number: .some(2), shape: "diamond", width: .some(200), height: .some(80), visual: "diagram")
-try! hand.update(id: nImg, visual: "image")
+try! hand.update(id: nFlow, .init(color: "#ff8800", icon: "shield", number: .some(2), shape: "diamond", width: .some(200), height: .some(80), visual: "diagram"))
+try! hand.update(id: nImg, .init(visual: "image"))
 hand.nodes[hand.index(of: nSeq)!].x = 120
 hand.nodes[hand.index(of: nSeq)!].y = -40
 hand.nodes[hand.index(of: nSeq)!].layout = "right"
@@ -323,7 +323,7 @@ do {
     a.nodes[a.nodes.firstIndex { $0.id == nFlow }!].evidence[0] = hand.node(nFlow)!.evidence[0].text
     check("an untranslated long evidence text is only a warning", T.check(answer: a, map: hand, ids: allIDs).contains { $0.node == nFlow && $0.code == "untranslated" && $0.severity == .warning })
     check("a node that is only a diagram is not reported as untranslated", !T.check(answer: T.Answer(title: nil, question: nil, nodes: [T.Answer.Node(id: "n1", title: "A", tags: [], description: fenced(flowSource), evidence: [])]),
-          map: { var m = M.new(id: "q", question: "Q", created: "d", targets: [], attachments: []); try! m.update(id: "n1", title: "A", description: fenced(flowSource)); return m }(), ids: ["n1"]).contains { $0.code == "untranslated" })
+          map: { var m = M.new(id: "q", question: "Q", created: "d", targets: [], attachments: []); try! m.update(id: "n1", .init(title: "A", description: fenced(flowSource))); return m }(), ids: ["n1"]).contains { $0.code == "untranslated" })
 }
 
 // MARK: The title of the map
@@ -918,9 +918,9 @@ extension ResearchMapTranslationHostTests {
         var sm = map()
         let sNode = try! sm.addChild(parent: "n1", title: "Caching")
         let sKid = try! sm.addChild(parent: sNode, title: "Disk cache")
-        try! sm.update(id: sNode, tags: ["perf"], color: "#aa0000", description: "Old text.")
+        try! sm.update(id: sNode, .init(tags: ["perf"], color: "#aa0000", description: "Old text."))
         try! sm.moveVisual(id: sNode, x: 5, y: 6)
-        try! sm.update(id: sNode, shape: "diamond", width: .some(240), height: .some(120))
+        try! sm.update(id: sNode, .init(shape: "diamond", width: .some(240), height: .some(120)))
         sm.nodes[sm.index(of: sNode)!].evidence = [M.Evidence(label: .projectFact, text: "Old finding", source: "src/tree.swift:1")]
 
         check("single-node modes have no node budget", Run.limits(for: .describe(node: sNode)) == Run.Limits(nodes: 0, depth: 0, children: 0))
@@ -1037,9 +1037,7 @@ extension ResearchMapTranslationHostTests {
             findings: findings,
             root: sandbox,
             pathExists: exists,
-            webAllowed: false,
-            urlsFetched: [],
-            preservedExternalClaims: preserved
+            web: .init(allowed: false, urlsFetched: [], preservedExternalClaims: preserved)
         )
         let byID = Dictionary(uniqueKeysWithValues: checks.map { ($0.id, $0) })
         check(byID["f0"]?.deterministicFailure == nil && (byID["f0"]?.excerpts.contains("handleLaunch") == true),
@@ -1115,9 +1113,9 @@ extension ResearchMapTranslationHostTests {
             title: "Launch",
             description: "Desc",
             evidence: [
-                ResearchMap.verifiedContent(label: .projectFact, text: "`handleLaunch` returns flags", source: "src/launch.swift:4", root: sandbox, pathExists: exists, webAllowed: false),
-                ResearchMap.verifiedContent(label: .projectFact, text: "Wrong line", source: "src/launch.swift:888", root: sandbox, pathExists: exists, webAllowed: false),
-                ResearchMap.verifiedContent(label: .externalFact, text: "Web claim", source: "https://example.com", root: sandbox, pathExists: exists, webAllowed: false),
+                ResearchMap.verifiedContent(.init(label: .projectFact, text: "`handleLaunch` returns flags", source: "src/launch.swift:4"), root: sandbox, pathExists: exists, webAllowed: false),
+                ResearchMap.verifiedContent(.init(label: .projectFact, text: "Wrong line", source: "src/launch.swift:888"), root: sandbox, pathExists: exists, webAllowed: false),
+                ResearchMap.verifiedContent(.init(label: .externalFact, text: "Web claim", source: "https://example.com"), root: sandbox, pathExists: exists, webAllowed: false),
                 ResearchMap.Evidence(label: .openAssumption, text: "Unverified latency", source: "")
             ]
         ))
@@ -1424,16 +1422,16 @@ extension ResearchMapTranslationHostTests {
 
         // MARK: Operations: properties
 
-        try! map.update(id: nav, title: "Project navigation", tags: ["ux", "UX", " docs ", ""], color: "#AABBCC", description: "Find things fast.\n")
+        try! map.update(id: nav, .init(title: "Project navigation", tags: ["ux", "UX", " docs ", ""], color: "#AABBCC", description: "Find things fast.\n"))
         check("update title", map.node(nav)!.title == "Project navigation")
         check("tags are trimmed and deduplicated", map.node(nav)!.tags == ["ux", "docs"])
         check("colour lower-cased", map.node(nav)!.color == "#aabbcc")
         check("description trimmed", map.node(nav)!.description == "Find things fast.")
-        check("bad colour refused", rejected { try map.update(id: nav, color: "red") } != nil)
-        check("empty colour clears", { var m = map; try! m.update(id: nav, color: ""); return m.node(nav)!.color.isEmpty }())
-        check("empty title refused on update", rejected { try map.update(id: nav, title: " ") } != nil)
-        check("root rename renames the map", { var m = map; try! m.update(id: "n1", title: "Docs"); return m.title == "Docs" }())
-        check("oversized description refused", rejected { try map.update(id: nav, description: String(repeating: "x", count: M.descriptionLimit + 1)) } != nil)
+        check("bad colour refused", rejected { try map.update(id: nav, .init(color: "red")) } != nil)
+        check("empty colour clears", { var m = map; try! m.update(id: nav, .init(color: "")); return m.node(nav)!.color.isEmpty }())
+        check("empty title refused on update", rejected { try map.update(id: nav, .init(title: " ")) } != nil)
+        check("root rename renames the map", { var m = map; try! m.update(id: "n1", .init(title: "Docs")); return m.title == "Docs" }())
+        check("oversized description refused", rejected { try map.update(id: nav, .init(description: String(repeating: "x", count: M.descriptionLimit + 1))) } != nil)
 
         // MARK: Operations: moving (a node moves visually only; there is no move to another branch, DEC-010)
 
@@ -1469,7 +1467,7 @@ extension ResearchMapTranslationHostTests {
         try! reparent.moveVisual(id: nav, x: 10, y: 20)
         try! reparent.moveVisual(id: large, x: 30, y: 40)
         try! reparent.moveVisual(id: search, x: 50, y: 60)
-        try! reparent.update(id: nav, color: "#112233")
+        try! reparent.update(id: nav, .init(color: "#112233"))
         reparent.nodes[reparent.index(of: nav)!].evidence = [M.Evidence(label: .projectFact, text: "A fact.", source: "docs/a.md:3")]
         let before = reparent
         try! reparent.link(grandchild, sibling2)
@@ -1497,19 +1495,19 @@ extension ResearchMapTranslationHostTests {
         // MARK: A picture beside the icon (REQ-017, DEC-018)
 
         var pictured = map
-        try! pictured.update(id: nav, icon: "🧭", image: "images/nav.png")
+        try! pictured.update(id: nav, .init(icon: "🧭", image: "images/nav.png"))
         check("a node keeps both its icon and its picture", pictured.node(nav)!.icon == "🧭" && pictured.node(nav)!.image == "images/nav.png")
         check("the picture is one property line", pictured.markdown().contains("- image: images/nav.png"))
         check("a map without pictures writes no image line", !map.markdown().contains("- image:"))
         check("the picture survives a file round trip with the icon", { if case .success(let again) = M.parse(pictured.markdown()) { return again.node(nav)!.image == "images/nav.png" && again.node(nav)!.icon == "🧭" && again == pictured } else { return false } }())
         check("the picture is in the snapshot for the page", ((pictured.snapshot()["nodes"] as? [[String: Any]])?.first { ($0["id"] as? String) == nav }?["image"] as? String) == "images/nav.png")
-        check("an https address is accepted", { var m = pictured; try! m.update(id: nav, image: "https://example.com/a.png"); return m.node(nav)!.image == "https://example.com/a.png" }())
-        check("an empty value clears the picture and keeps the icon", { var m = pictured; try! m.update(id: nav, image: ""); return m.node(nav)!.image.isEmpty && m.node(nav)!.icon == "🧭" }())
-        check("an absent value leaves the picture alone", { var m = pictured; try! m.update(id: nav, title: "Renamed"); return m.node(nav)!.image == "images/nav.png" }())
+        check("an https address is accepted", { var m = pictured; try! m.update(id: nav, .init(image: "https://example.com/a.png")); return m.node(nav)!.image == "https://example.com/a.png" }())
+        check("an empty value clears the picture and keeps the icon", { var m = pictured; try! m.update(id: nav, .init(image: "")); return m.node(nav)!.image.isEmpty && m.node(nav)!.icon == "🧭" }())
+        check("an absent value leaves the picture alone", { var m = pictured; try! m.update(id: nav, .init(title: "Renamed")); return m.node(nav)!.image == "images/nav.png" }())
         for bad in ["../secret.png", "images/../../secret.png", "/etc/passwd", "~/a.png", "file:///etc/passwd", "http://example.com/a.png", "javascript:alert(1)", "data:image/png;base64,AAAA", "images\\a.png", "images//a.png", "images/a.png?x=1", "https://", String(repeating: "a", count: 400)] {
-            check("a picture address is refused: \(bad.prefix(30))", rejected { var m = pictured; try m.update(id: nav, image: bad) } == "A picture is a file inside the project or an https address.")
+            check("a picture address is refused: \(bad.prefix(30))", rejected { var m = pictured; try m.update(id: nav, .init(image: bad)) } == "A picture is a file inside the project or an https address.")
         }
-        check("a refused picture changes nothing", { var m = pictured; _ = rejected { try m.update(id: nav, title: "Changed", image: "../x.png") }; return m == pictured }())
+        check("a refused picture changes nothing", { var m = pictured; _ = rejected { try m.update(id: nav, .init(title: "Changed", image: "../x.png")) }; return m == pictured }())
         check("a hand-written bad address is dropped when the file is read", { let text = pictured.markdown().replacingOccurrences(of: "- image: images/nav.png", with: "- image: ../secret.png"); if case .success(let again) = M.parse(text) { return again.node(nav)!.image.isEmpty } else { return false } }())
         check("a path with a space is allowed", M.isImageAddress("images/my picture.png"))
 
@@ -1532,7 +1530,7 @@ extension ResearchMapTranslationHostTests {
         // MARK: Round trip (REQ-001, REQ-003, REQ-004)
 
         var rich = map
-        try! rich.update(id: nav, description: "Intro paragraph.\n\n## A heading in the description\n### Another {#n2}\n#### Evidence\n\n```sh\n## not structure inside a fence\n```\n\nEnd.")
+        try! rich.update(id: nav, .init(description: "Intro paragraph.\n\n## A heading in the description\n### Another {#n2}\n#### Evidence\n\n```sh\n## not structure inside a fence\n```\n\nEnd."))
         rich.nodes[rich.index(of: nav)!].evidence = [
             M.Evidence(label: .projectFact, text: "The tree is built here.", source: "src/tree.swift:42"),
             M.Evidence(label: .externalFact, text: "Mind maps have a centre.", source: "https://example.com/mind-maps"),
@@ -1540,7 +1538,7 @@ extension ResearchMapTranslationHostTests {
             M.Evidence(label: .openAssumption, text: "Users have large repos.", source: ""),
         ]
         try! rich.applyLayout(id: search, layout: "outline")
-        try! rich.update(id: search, title: "Search [and] filters")
+        try! rich.update(id: search, .init(title: "Search [and] filters"))
         try! rich.moveVisual(id: large, x: -30, y: 70)
         rich.addWebQueries(["mind map research", "mind map research", "docs navigation"])
         rich.markIncomplete("timed out after 20 min")
@@ -1706,32 +1704,32 @@ extension ResearchMapTranslationHostTests {
         let stepC = try! badges.addChild(parent: "n1", title: "Ship")
         let deep = try! badges.addChild(parent: stepB, title: "Compile")
         check("a new node has no icon and no number", badges.node(stepA)!.icon.isEmpty && badges.node(stepA)!.number == nil)
-        try! badges.update(id: stepA, icon: "bug", number: .some(1))
+        try! badges.update(id: stepA, .init(icon: "bug", number: .some(1)))
         check("a built-in icon and a number are set", badges.node(stepA)!.icon == "bug" && badges.node(stepA)!.number == 1)
-        try! badges.update(id: stepB, icon: "🔥")
+        try! badges.update(id: stepB, .init(icon: "🔥"))
         check("one emoji is an icon", badges.node(stepB)!.icon == "🔥")
         for emoji in ["❤️", "👩‍💻", "🇩🇪", "1️⃣"] { check("\(emoji) is accepted as one emoji", M.isIcon(emoji)) }
         for bad in ["", "a", "1", "ab", "🔥🔥", "nonsense", "<b>", "🔥 x", "bug icon"] { check("'\(bad)' is not an icon", !M.isIcon(bad)) }
-        check("an unknown icon is refused with a message", rejected { try badges.update(id: stepC, icon: "nonsense") } != nil && badges.node(stepC)!.icon.isEmpty)
-        check("an icon is trimmed", { var m = badges; try! m.update(id: stepC, icon: "  star \n"); return m.node(stepC)!.icon == "star" }())
-        try! badges.update(id: stepA, icon: "")
+        check("an unknown icon is refused with a message", rejected { try badges.update(id: stepC, .init(icon: "nonsense")) } != nil && badges.node(stepC)!.icon.isEmpty)
+        check("an icon is trimmed", { var m = badges; try! m.update(id: stepC, .init(icon: "  star \n")); return m.node(stepC)!.icon == "star" }())
+        try! badges.update(id: stepA, .init(icon: ""))
         check("an empty icon clears it", badges.node(stepA)!.icon.isEmpty && badges.node(stepA)!.number == 1)
-        check("a number outside 1…999 is refused", rejected { try badges.update(id: stepA, number: .some(0)) } != nil && rejected { try badges.update(id: stepA, number: .some(1000)) } != nil && rejected { try badges.update(id: stepA, number: .some(-3)) } != nil && badges.node(stepA)!.number == 1)
-        try! badges.update(id: stepA, number: .some(nil))
+        check("a number outside 1…999 is refused", rejected { try badges.update(id: stepA, .init(number: .some(0))) } != nil && rejected { try badges.update(id: stepA, .init(number: .some(1000))) } != nil && rejected { try badges.update(id: stepA, .init(number: .some(-3))) } != nil && badges.node(stepA)!.number == 1)
+        try! badges.update(id: stepA, .init(number: .some(nil)))
         check("a nil number clears it", badges.node(stepA)!.number == nil)
-        try! badges.update(id: stepA, title: "Plan it")
-        check("leaving icon and number out changes neither", badges.node(stepB)!.icon == "🔥" && { var m = badges; try! m.update(id: stepB, number: .some(7)); try! m.update(id: stepB, title: "Build it"); return m.node(stepB)!.number == 7 }())
+        try! badges.update(id: stepA, .init(title: "Plan it"))
+        check("leaving icon and number out changes neither", badges.node(stepB)!.icon == "🔥" && { var m = badges; try! m.update(id: stepB, .init(number: .some(7))); try! m.update(id: stepB, .init(title: "Build it")); return m.node(stepB)!.number == 7 }())
 
         let changed = try! badges.numberChildren(of: "n1")
         check("Number children numbers the children 1, 2, 3 in map order and nothing deeper", changed == 3 && [stepA, stepB, stepC].map { badges.node($0)!.number } == [1, 2, 3] && badges.node(deep)!.number == nil && badges.node("n1")!.number == nil)
         check("numbering again changes nothing", try! badges.numberChildren(of: "n1") == 0)
-        try! badges.update(id: stepC, number: .some(9))
+        try! badges.update(id: stepC, .init(number: .some(9)))
         check("a hand-set number is renumbered by the action", try! badges.numberChildren(of: "n1") == 1 && badges.node(stepC)!.number == 3)
         check("Remove numbers clears only the children", try! badges.numberChildren(of: "n1", clear: true) == 3 && [stepA, stepB, stepC].allSatisfy { badges.node($0)!.number == nil })
         check("numbering a node that is gone is refused", rejected { _ = try badges.numberChildren(of: "zz") } != nil)
 
-        try! badges.update(id: stepA, icon: "rocket", number: .some(1))
-        try! badges.update(id: stepB, icon: "🔥", number: .some(2))
+        try! badges.update(id: stepA, .init(icon: "rocket", number: .some(1)))
+        try! badges.update(id: stepB, .init(icon: "🔥", number: .some(2)))
         let stored = badges.markdown()
         check("the file stores the icon and the number as properties", stored.contains("- icon: rocket") && stored.contains("- number: 1") && stored.contains("- icon: 🔥") && stored.contains("- number: 2"))
         let badgeBack = parsed(stored)
@@ -1755,25 +1753,25 @@ extension ResearchMapTranslationHostTests {
         let boxB = try! boxes.addChild(parent: "n1", title: "Build")
         check("a new node has the default shape and an automatic size", boxes.node(boxA)!.shape.isEmpty && boxes.node(boxA)!.width == nil && boxes.node(boxA)!.height == nil)
         check("the shape list starts with the default and has five shapes with distinct ids", M.shapes.first?.id == M.defaultShape && M.shapes.count == 5 && Set(M.shapes.map { $0.id }).count == 5)
-        try! boxes.update(id: boxA, shape: "diamond", width: .some(240), height: .some(120))
+        try! boxes.update(id: boxA, .init(shape: "diamond", width: .some(240), height: .some(120)))
         check("a shape, a width and a height are set", boxes.node(boxA)!.shape == "diamond" && boxes.node(boxA)!.width == 240 && boxes.node(boxA)!.height == 120)
         for id in M.shapes.map({ $0.id }) where id != M.defaultShape {
-            check("\(id) is stored as it is", { var m = boxes; try! m.update(id: boxB, shape: id); return m.node(boxB)!.shape == id }())
+            check("\(id) is stored as it is", { var m = boxes; try! m.update(id: boxB, .init(shape: id)); return m.node(boxB)!.shape == id }())
         }
-        check("the default shape is stored as empty", { var m = boxes; try! m.update(id: boxA, shape: "rounded"); return m.node(boxA)!.shape.isEmpty }())
-        check("an empty shape restores the default", { var m = boxes; try! m.update(id: boxA, shape: ""); return m.node(boxA)!.shape.isEmpty }())
-        check("a shape is trimmed and case-insensitive", { var m = boxes; try! m.update(id: boxB, shape: "  Ellipse \n"); return m.node(boxB)!.shape == "ellipse" }())
-        check("an unknown shape is refused with a message", rejected { try boxes.update(id: boxA, shape: "star") } != nil && boxes.node(boxA)!.shape == "diamond")
-        check("a width outside \(M.widthRange) is refused", rejected { try boxes.update(id: boxA, width: .some(59)) } != nil && rejected { try boxes.update(id: boxA, width: .some(801)) } != nil && rejected { try boxes.update(id: boxA, width: .some(0)) } != nil && boxes.node(boxA)!.width == 240)
-        check("a height outside \(M.heightRange) is refused", rejected { try boxes.update(id: boxA, height: .some(27)) } != nil && rejected { try boxes.update(id: boxA, height: .some(601)) } != nil && boxes.node(boxA)!.height == 120)
-        check("the limits themselves are accepted", { var m = boxes; try! m.update(id: boxB, width: .some(60), height: .some(28)); try! m.update(id: boxB, width: .some(800), height: .some(600)); return m.node(boxB)!.width == 800 && m.node(boxB)!.height == 600 }())
-        check("a refused value changes none of shape, width and height", { var m = boxes; _ = rejected { try m.update(id: boxA, shape: "ellipse", width: .some(300), height: .some(5)) }; return m.node(boxA) == boxes.node(boxA) }())
-        try! boxes.update(id: boxA, width: .some(nil))
+        check("the default shape is stored as empty", { var m = boxes; try! m.update(id: boxA, .init(shape: "rounded")); return m.node(boxA)!.shape.isEmpty }())
+        check("an empty shape restores the default", { var m = boxes; try! m.update(id: boxA, .init(shape: "")); return m.node(boxA)!.shape.isEmpty }())
+        check("a shape is trimmed and case-insensitive", { var m = boxes; try! m.update(id: boxB, .init(shape: "  Ellipse \n")); return m.node(boxB)!.shape == "ellipse" }())
+        check("an unknown shape is refused with a message", rejected { try boxes.update(id: boxA, .init(shape: "star")) } != nil && boxes.node(boxA)!.shape == "diamond")
+        check("a width outside \(M.widthRange) is refused", rejected { try boxes.update(id: boxA, .init(width: .some(59))) } != nil && rejected { try boxes.update(id: boxA, .init(width: .some(801))) } != nil && rejected { try boxes.update(id: boxA, .init(width: .some(0))) } != nil && boxes.node(boxA)!.width == 240)
+        check("a height outside \(M.heightRange) is refused", rejected { try boxes.update(id: boxA, .init(height: .some(27))) } != nil && rejected { try boxes.update(id: boxA, .init(height: .some(601))) } != nil && boxes.node(boxA)!.height == 120)
+        check("the limits themselves are accepted", { var m = boxes; try! m.update(id: boxB, .init(width: .some(60), height: .some(28))); try! m.update(id: boxB, .init(width: .some(800), height: .some(600))); return m.node(boxB)!.width == 800 && m.node(boxB)!.height == 600 }())
+        check("a refused value changes none of shape, width and height", { var m = boxes; _ = rejected { try m.update(id: boxA, .init(shape: "ellipse", width: .some(300), height: .some(5))) }; return m.node(boxA) == boxes.node(boxA) }())
+        try! boxes.update(id: boxA, .init(width: .some(nil)))
         check("a nil width clears only the width", boxes.node(boxA)!.width == nil && boxes.node(boxA)!.height == 120 && boxes.node(boxA)!.shape == "diamond")
-        try! boxes.update(id: boxA, title: "Decide now")
+        try! boxes.update(id: boxA, .init(title: "Decide now"))
         check("leaving shape and size out changes neither", boxes.node(boxA)!.shape == "diamond" && boxes.node(boxA)!.height == 120)
-        try! boxes.update(id: boxA, width: .some(240))
-        try! boxes.update(id: boxB, shape: "pill", height: .some(90))
+        try! boxes.update(id: boxA, .init(width: .some(240)))
+        try! boxes.update(id: boxB, .init(shape: "pill", height: .some(90)))
 
         let boxText = boxes.markdown()
         check("the file stores the shape, the width and the height as properties", boxText.contains("- shape: diamond") && boxText.contains("- width: 240") && boxText.contains("- height: 120") && boxText.contains("- shape: pill") && boxText.contains("- height: 90"))
@@ -1790,7 +1788,7 @@ extension ResearchMapTranslationHostTests {
         check("the snapshot carries shape, width and height (null when automatic)", boxNodeA?["shape"] as? String == "diamond" && boxNodeA?["width"] as? Int == 240 && boxNodeA?["height"] as? Int == 120 && boxNodes.first { ($0["id"] as? String) == "n1" }?["width"] is NSNull && boxNodes.first { ($0["id"] as? String) == boxB }?["width"] is NSNull)
         check("the snapshot lists the shapes and the size limits", (boxSnap["shapes"] as? [[String: String]])?.map { $0["id"] ?? "" } == M.shapes.map { $0.id } && ((boxSnap["sizeLimits"] as? [String: Any])?["width"] as? [Int]) == [60, 800] && ((boxSnap["sizeLimits"] as? [String: Any])?["height"] as? [Int]) == [28, 600])
         check("a node the AI adds has the default look", { var m = boxes; let a = try! m.addNode(parent: "n1", draft: M.Draft(title: "AI")); return m.node(a)!.shape.isEmpty && m.node(a)!.width == nil && m.node(a)!.height == nil }())
-        check("an update that names no shape or size leaves a node's look alone", { var m = boxes; try! m.update(id: boxA, title: "Renamed", tags: ["x"], description: "d"); return m.node(boxA)!.shape == "diamond" && m.node(boxA)!.width == 240 && m.node(boxA)!.height == 120 }())
+        check("an update that names no shape or size leaves a node's look alone", { var m = boxes; try! m.update(id: boxA, .init(title: "Renamed", tags: ["x"], description: "d")); return m.node(boxA)!.shape == "diamond" && m.node(boxA)!.width == 240 && m.node(boxA)!.height == 120 }())
         check("deleting a node takes its shape and size with it", { var m = boxes; _ = try! m.delete(id: boxA); return m.node(boxA) == nil }())
 
         // ---- diagram and image nodes (REQ-012, DEC-013) -------------------------------------------------------------------------------------
@@ -1799,12 +1797,12 @@ extension ResearchMapTranslationHostTests {
         let visB = try! vis.addChild(parent: "n1", title: "Screenshot")
         let flowText = "```mermaid\nsequenceDiagram\n  participant U as User\n  participant S as Server\n  U->>S: sign in\n  S-->>U: token\n```\n\nThe flow in short."
         check("a new node is a text node", vis.node(visA)!.visual.isEmpty)
-        try! vis.update(id: visA, description: flowText, visual: "diagram")
-        try! vis.update(id: visB, description: "![Login screen](images/login.png)", visual: " Image ")
+        try! vis.update(id: visA, .init(description: flowText, visual: "diagram"))
+        try! vis.update(id: visB, .init(description: "![Login screen](images/login.png)", visual: " Image "))
         check("a diagram and an image node are set (trimmed, case-insensitive)", vis.node(visA)!.visual == "diagram" && vis.node(visB)!.visual == "image")
-        check("an unknown visual is refused with a message and changes nothing", rejected { try vis.update(id: visA, visual: "video") } != nil && vis.node(visA)!.visual == "diagram")
-        check("an empty visual turns the node back into a text node and keeps its description", { var m = vis; try! m.update(id: visA, visual: ""); return m.node(visA)!.visual.isEmpty && m.node(visA)!.description == vis.node(visA)!.description }())
-        check("leaving visual out changes nothing", { var m = vis; try! m.update(id: visA, title: "Renamed"); return m.node(visA)!.visual == "diagram" }())
+        check("an unknown visual is refused with a message and changes nothing", rejected { try vis.update(id: visA, .init(visual: "video")) } != nil && vis.node(visA)!.visual == "diagram")
+        check("an empty visual turns the node back into a text node and keeps its description", { var m = vis; try! m.update(id: visA, .init(visual: "")); return m.node(visA)!.visual.isEmpty && m.node(visA)!.description == vis.node(visA)!.description }())
+        check("leaving visual out changes nothing", { var m = vis; try! m.update(id: visA, .init(title: "Renamed")); return m.node(visA)!.visual == "diagram" }())
         let visText = vis.markdown()
         check("the file stores the property", visText.contains("- visual: diagram") && visText.contains("- visual: image"))
         let visBack = parsed(visText)
@@ -1817,7 +1815,7 @@ extension ResearchMapTranslationHostTests {
         check("text without an image has no image source", M.imageSource(in: "no picture [link](x.png)") == nil && M.imageSource(in: "![](  )") == nil)
         let visNodes = vis.snapshot()["nodes"] as? [[String: Any]] ?? []
         check("the snapshot carries the visual", visNodes.first { ($0["id"] as? String) == visA }?["visual"] as? String == "diagram" && visNodes.first { ($0["id"] as? String) == "n1" }?["visual"] as? String == "")
-        check("the AI describing a text node's description keeps a visual node's kind", { var m = vis; try! m.update(id: visA, description: "A new description."); return m.node(visA)!.visual == "diagram" }())
+        check("the AI describing a text node's description keeps a visual node's kind", { var m = vis; try! m.update(id: visA, .init(description: "A new description.")); return m.node(visA)!.visual == "diagram" }())
         check("a node the AI adds is a text node", { var m = vis; let a = try! m.addNode(parent: "n1", draft: M.Draft(title: "AI")); return m.node(a)!.visual.isEmpty }())
     }
 }
@@ -2177,11 +2175,11 @@ extension ResearchMapTranslationHostTests {
         typealias M = ResearchMap
 
         var map = M.new(id: "x", question: "How should we cache?\nSecond line.", created: "2026-11-04", targets: [], attachments: [])
-        try! map.update(id: "n1", title: "Caching strategy", description: "The short answer.\n\n# Heading inside\nBody.")
+        try! map.update(id: "n1", .init(title: "Caching strategy", description: "The short answer.\n\n# Heading inside\nBody."))
         let a = try! map.addChild(parent: "n1", title: "Memory cache")
         let aa = try! map.addChild(parent: a, title: "Eviction")
         let b = try! map.addChild(parent: "n1", title: "Disk cache")
-        try! map.update(id: a, tags: ["perf", "ram"], description: "Fast but small.")
+        try! map.update(id: a, .init(tags: ["perf", "ram"], description: "Fast but small."))
         map.nodes[map.index(of: a)!].evidence = [
             M.Evidence(label: .projectFact, text: "The cache is a dictionary.", source: "src/cache.swift:12"),
             M.Evidence(label: .externalFact, text: "LRU is common.", source: "https://example.com/lru(1)"),
@@ -2222,7 +2220,7 @@ extension ResearchMapTranslationHostTests {
         check("folding is not a concept of the report: every node is there", map.nodes.allSatisfy { report.contains($0.title) })
         check("a fenced block inside a description keeps its hash lines", {
             var m = M.new(id: "f", question: "Q", created: "2026-11-04", targets: [], attachments: [])
-            try! m.update(id: "n1", description: "```\n# comment\n```")
+            try! m.update(id: "n1", .init(description: "```\n# comment\n```"))
             return m.report(mapName: "f.md").contains("\n# comment\n")
         }())
         check("the report file sits next to the map", M.reportURL(forMap: URL(fileURLWithPath: "/p/docs/research/2026-11-05-why.md")).path == "/p/docs/research/2026-11-05-why-report.md")
@@ -2233,9 +2231,9 @@ extension ResearchMapTranslationHostTests {
         var badged = M.new(id: "i", question: "Q", created: "2026-11-04", targets: [], attachments: [])
         let plan = try! badged.addChild(parent: "n1", title: "Plan")
         let fire = try! badged.addChild(parent: "n1", title: "Fix")
-        try! badged.update(id: "n1", icon: "target")
-        try! badged.update(id: plan, tags: ["x"], icon: "bug", number: .some(1))
-        try! badged.update(id: fire, icon: "🔥", number: .some(2))
+        try! badged.update(id: "n1", .init(icon: "target"))
+        try! badged.update(id: plan, .init(tags: ["x"], icon: "bug", number: .some(1)))
+        try! badged.update(id: fire, .init(icon: "🔥", number: .some(2)))
         let badgedLines = badged.report(mapName: "i.md").components(separatedBy: "\n")
         check("a built-in icon is written as its name in brackets before the title", badgedLines.contains("## 1 [bug] Plan") && badgedLines[0] == "# [target] Q" || badgedLines[0].hasPrefix("# [target] "))
         check("an emoji icon is written as it is", badgedLines.contains("## 2 🔥 Fix"))

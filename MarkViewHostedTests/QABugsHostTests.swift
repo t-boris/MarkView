@@ -88,7 +88,7 @@ extension EditorHostTests {
             let video = selectedVideo == "__default_fixture_video__" ? videoPath : selectedVideo
             let folder = selectedFolder?.path == "/__default_fixture_folder__" ? runFolder : selectedFolder
             let videos = video.map { path in Dictionary(record.selected.map { ($0, QABugVideo(path: path)) }, uniquingKeysWith: { first, _ in first }) } ?? [:]
-            return QABugDrafts.drafts(run: record, scenario: shop(), findings: findings, videos: videos, runFolder: folder, now: now)
+            return QABugDrafts.drafts(run: record, scenario: shop(), findings: findings, media: QABugMedia(videos: videos, runFolder: folder), now: now)
         }
 
         func candidate(_ list: [QABugCandidate], branch: String) -> QABugCandidate? { list.first { $0.branch == branch } }
@@ -521,7 +521,7 @@ extension EditorHostTests {
             check("no pictures and no notes make no section", QABugFiler.picturesSection(links: [], notes: []).isEmpty)
 
             // Same pictures from a real run folder through the mapping
-            let mapped = QABugDrafts.drafts(run: mixed, scenario: shop(), findings: allFindings, videos: [:], runFolder: runDir, now: now)
+            let mapped = QABugDrafts.drafts(run: mixed, scenario: shop(), findings: allFindings, media: QABugMedia(runFolder: runDir), now: now)
             let mappedSink = FakeSink(folder: bugs)
             let mappedResult = await QABugFiler(sink: mappedSink).file(mapped)
             check("the frames of a run are copied beside the bugs that name them", mappedResult.allSatisfy(isCreated) && mappedResult.allSatisfy { $0.notes.isEmpty })
@@ -664,7 +664,7 @@ extension EditorHostTests {
             let videos = [mainBranch: QABugVideo(path: ".dde/qa/runs/r/branch-1.mp4", startsAt: 0),
                           declinedBranch: QABugVideo(path: ".dde/qa/runs/r/branch-2.mp4", startsAt: 40)]
             let late = finding("f9", node: "c1", kind: .defect, .medium, "Decline message is cut off", defect: true, time: 52.5)
-            let list = QABugDrafts.drafts(run: mixed, scenario: shop(), findings: [confirmDefect, late], videos: videos, runFolder: nil, now: now)
+            let list = QABugDrafts.drafts(run: mixed, scenario: shop(), findings: [confirmDefect, late], media: QABugMedia(videos: videos), now: now)
             let main = list.first { $0.title.contains("Add a product") || $0.origin == .check(branch: mainBranch, outcome: .failed) }
             let declined = list.first { $0.origin == .check(branch: declinedBranch, outcome: .blocked) }
             let slow = list.first { $0.origin == .check(branch: slowBranch, outcome: .interrupted) }
@@ -679,7 +679,7 @@ extension EditorHostTests {
                   second?.body.contains("branch-2.mp4") == true && second?.body.contains("- At 12.5 s of the video") == true)
             let early = finding("f8", node: "c1", kind: .defect, .low, "Early", defect: true, time: 10)
             check("videos: a time before the recording began is not negative",
-                  QABugDrafts.drafts(run: mixed, scenario: shop(), findings: [early], videos: videos, runFolder: nil, now: now).first { $0.origin == .finding(id: "f8") }?.body.contains("- At 0.0 s of the video") == true)
+                  QABugDrafts.drafts(run: mixed, scenario: shop(), findings: [early], media: QABugMedia(videos: videos), now: now).first { $0.origin == .finding(id: "f8") }?.body.contains("- At 0.0 s of the video") == true)
         }
 
     }
@@ -730,8 +730,8 @@ private enum QAAPIHostChecks {
         check("scenario valid: \(s.title)", plan.canBeApproved)
         gate.approve(acknowledgedProduction: true)
         let assistant = NoAssistant(), observer = QAEventRecorder()
-        let runner = QARunner(scenario: s, plan: plan, gate: gate, factory: FixtureFactory(), assistant: assistant, runID: QAStore.newRunID(at: Date()),
-                              confirm: { _ in confirm }, observer: observer)
+        let runner = QARunner(job: QARunJob(id: QAStore.newRunID(at: Date()), scenario: s, plan: plan, gate: gate),
+                              services: QARunServices(factory: FixtureFactory(), assistant: assistant, confirm: { _ in confirm }, observer: observer))
         let result = await runner.run()
         check("saved requests execute without assistant calls", assistant.calls == 0)
         check("runner emits live events", !observer.events.isEmpty)
@@ -868,8 +868,8 @@ private enum QAAPIHostChecks {
         ], edges: [.init(from: "fork", to: "slowa"), .init(from: "fork", to: "slowb"), .init(from: "fork", to: "slowc"), .init(from: "fork", to: "later")])
         let stopPlan = QAPlanner.make(interruptible, targetID: "local", savedLogins: [])
         var stopGate = QAGate(plan: stopPlan); stopGate.approve(acknowledgedProduction: false)
-        let stopRunner = QARunner(scenario: interruptible, plan: stopPlan, gate: stopGate, factory: FixtureFactory(), assistant: NoAssistant(),
-                                  runID: QAStore.newRunID(at: Date()), confirm: { _ in true })
+        let stopRunner = QARunner(job: QARunJob(id: QAStore.newRunID(at: Date()), scenario: interruptible, plan: stopPlan, gate: stopGate),
+                                  services: QARunServices(factory: FixtureFactory(), assistant: NoAssistant(), confirm: { _ in true }))
         let running = Task { await stopRunner.run() }
         try await Task.sleep(nanoseconds: 100_000_000)
         running.cancel()

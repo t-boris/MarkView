@@ -99,24 +99,24 @@ enum InsightContentType: String, Codable, CaseIterable {
     case psychology       // therapy notes, behavior analysis, case studies, well-being
     case general          // any mixed / unclear / catch-all source corpus
 
+    private static let displayLabels: [InsightContentType: String] = [
+        .software: "Software / Technical",
+        .educational: "Educational / Course",
+        .philosophy: "Philosophy",
+        .business: "Business / Strategy",
+        .history: "History",
+        .scientific: "Scientific / Research",
+        .fiction: "Fiction / Narrative",
+        .journal: "Journal / Personal",
+        .news: "News / Current Events",
+        .legal: "Legal",
+        .recipe: "Recipe / Procedure",
+        .psychology: "Psychology",
+        .general: "General",
+    ]
+
     /// Human-friendly label used in UI badges and snapshot display.
-    var displayLabel: String {
-        switch self {
-        case .software:    return "Software / Technical"
-        case .educational: return "Educational / Course"
-        case .philosophy:  return "Philosophy"
-        case .business:    return "Business / Strategy"
-        case .history:     return "History"
-        case .scientific:  return "Scientific / Research"
-        case .fiction:     return "Fiction / Narrative"
-        case .journal:     return "Journal / Personal"
-        case .news:        return "News / Current Events"
-        case .legal:       return "Legal"
-        case .recipe:      return "Recipe / Procedure"
-        case .psychology:  return "Psychology"
-        case .general:     return "General"
-        }
-    }
+    var displayLabel: String { Self.displayLabels[self] ?? rawValue.capitalized }
 }
 
 /// Mutable streaming state for one section within the active insight node. Kept separate
@@ -263,8 +263,7 @@ final class InsightNode: Identifiable, Codable {
         parentId: UUID?,
         level: Int,
         title: String,
-        scope: NodeScope,
-        model: String = "claude-sonnet-4-6"
+        scope: NodeScope
     ) {
         self.id = id
         self.parentId = parentId
@@ -276,7 +275,7 @@ final class InsightNode: Identifiable, Codable {
         self.children = []
         self.status = .pending
         self.generatedAt = nil
-        self.model = model
+        self.model = "claude-sonnet-4-6"
     }
 
     /// Live byte total across all section buffers. Used by per-node + per-session caps

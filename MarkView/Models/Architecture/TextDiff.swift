@@ -87,19 +87,8 @@ enum TextDiff {
 
     private static func merge(_ a: [String], _ b: [String]) -> [Entry] {
         // The unchanged beginning and end are matched at once: most edits are small and the search runs on what is left.
-        var head = 0
-        while head < a.count && head < b.count && a[head] == b[head] { head += 1 }
-        var tail = 0
-        while tail < a.count - head && tail < b.count - head && a[a.count - 1 - tail] == b[b.count - 1 - tail] { tail += 1 }
-        let midA = Array(a[head..<(a.count - tail)]), midB = Array(b[head..<(b.count - tail)])
-
-        var ids: [String: Int] = [:]
-        func id(_ line: String) -> Int {
-            if let known = ids[line] { return known }
-            ids[line] = ids.count
-            return ids.count - 1
-        }
-        let ops = edits(midA.map(id), midB.map(id)) ?? (Array(repeating: .delete, count: midA.count) + Array(repeating: .insert, count: midB.count))
+        let (head, tail) = commonEnds(a, b)
+        let ops = middleScript(Array(a[head..<(a.count - tail)]), Array(b[head..<(b.count - tail)]))
 
         var entries: [Entry] = []
         entries.reserveCapacity(a.count + b.count)
@@ -117,36 +106,78 @@ enum TextDiff {
         return entries
     }
 
+    /// How many lines `a` and `b` share at the start and, apart from those, at the end.
+    private static func commonEnds(_ a: [String], _ b: [String]) -> (head: Int, tail: Int) {
+        var head = 0
+        while head < a.count && head < b.count && a[head] == b[head] { head += 1 }
+        var tail = 0
+        while tail < a.count - head && tail < b.count - head && a[a.count - 1 - tail] == b[b.count - 1 - tail] { tail += 1 }
+        return (head, tail)
+    }
+
+    /// The edit script between the differing middles; all removed, then all added, when the search gives up.
+    private static func middleScript(_ a: [String], _ b: [String]) -> [Op] {
+        var ids: [String: Int] = [:]
+        func id(_ line: String) -> Int {
+            if let known = ids[line] { return known }
+            ids[line] = ids.count
+            return ids.count - 1
+        }
+        return edits(a.map(id), b.map(id)) ?? (Array(repeating: .delete, count: a.count) + Array(repeating: .insert, count: b.count))
+    }
+
     /// The shortest edit script from `a` to `b` (Myers 1986), or nil when it needs more than `maximumEdits` edits.
     private static func edits(_ a: [Int], _ b: [Int]) -> [Op]? {
         let n = a.count, m = b.count
         if n == 0 { return Array(repeating: .insert, count: m) }
         if m == 0 { return Array(repeating: .delete, count: n) }
-        let limit = min(n + m, maximumEdits)
-        let offset = limit + 1
-        var v = [Int](repeating: 0, count: 2 * limit + 3)
-        // trace[d] is v as it was before round d, restricted to the diagonals round d reads: -d-1 ... d+1.
-        var trace: [[Int]] = []
-        var found = -1
-        search: for d in 0...limit {
-            trace.append(Array(v[(offset - d - 1)...(offset + d + 1)]))
-            for k in stride(from: -d, through: d, by: 2) {
-                var x = (k == -d || (k != d && v[offset + k - 1] < v[offset + k + 1])) ? v[offset + k + 1] : v[offset + k - 1] + 1
-                var y = x - k
-                while x < n && y < m && a[x] == b[y] { x += 1; y += 1 }
-                v[offset + k] = x
-                if x >= n && y >= m { found = d; break search }
-            }
-        }
-        guard found >= 0 else { return nil }
+        guard let trace = searchTrace(a, b) else { return nil }
+        return script(from: trace, oldCount: n, newCount: m)
+    }
 
+    /// The search rounds up to the one that reaches the end of both sides, or nil past `maximumEdits`. Element `d` is the
+    /// furthest points as they were before round d, restricted to the diagonals round d reads: -d-1 ... d+1.
+    private static func searchTrace(_ a: [Int], _ b: [Int]) -> [[Int]]? {
+        let limit = min(a.count + b.count, maximumEdits)
+        let offset = limit + 1
+        var furthest = [Int](repeating: 0, count: 2 * limit + 3)
+        var trace: [[Int]] = []
+        for d in 0...limit {
+            trace.append(Array(furthest[(offset - d - 1)...(offset + d + 1)]))
+            if advance(&furthest, round: d, a, b) { return trace }
+        }
+        return nil
+    }
+
+    /// Extends every diagonal of round `d` by one edit and the equal lines after it; true when one reaches the end.
+    private static func advance(_ v: inout [Int], round d: Int, _ a: [Int], _ b: [Int]) -> Bool {
+        let n = a.count, m = b.count
+        let offset = (v.count - 1) / 2
+        for k in stride(from: -d, through: d, by: 2) {
+            let down = isInsertion(diagonal: k, round: d, furthest: { v[offset + $0] })
+            var x = down ? v[offset + k + 1] : v[offset + k - 1] + 1
+            var y = x - k
+            while x < n && y < m && a[x] == b[y] { x += 1; y += 1 }
+            v[offset + k] = x
+            if x >= n && y >= m { return true }
+        }
+        return false
+    }
+
+    /// Whether the furthest path on diagonal `k` in round `d` arrives by an insertion (from diagonal k + 1).
+    private static func isInsertion(diagonal k: Int, round d: Int, furthest: (Int) -> Int) -> Bool {
+        k == -d || (k != d && furthest(k - 1) < furthest(k + 1))
+    }
+
+    /// Walks the search back from the end of both sides to their start.
+    private static func script(from trace: [[Int]], oldCount: Int, newCount: Int) -> [Op] {
         var ops: [Op] = []
-        var x = n, y = m
-        for d in stride(from: found, to: 0, by: -1) {
+        var x = oldCount, y = newCount
+        for d in stride(from: trace.count - 1, to: 0, by: -1) {
             let before = trace[d]
             func previous(_ k: Int) -> Int { before[k + d + 1] }
             let k = x - y
-            let insertion = k == -d || (k != d && previous(k - 1) < previous(k + 1))
+            let insertion = isInsertion(diagonal: k, round: d, furthest: previous)
             let prevK = insertion ? k + 1 : k - 1
             let prevX = previous(prevK), prevY = prevX - prevK
             // The edit lands on (prevX, prevY + 1) for an insertion and on (prevX + 1, prevY) for a deletion; what follows is a run of equal lines.

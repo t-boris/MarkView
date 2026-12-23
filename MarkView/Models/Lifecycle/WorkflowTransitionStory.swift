@@ -76,19 +76,20 @@ struct TransitionStory: Equatable, Sendable {
 
     // MARK: Words
 
-    static func triggerWords(for kind: TransitionKind) -> String {
-        switch kind {
-        case .spec: return "The item moves between specification stages"
-        case .start: return "Work on the item starts"
-        case .completion: return "The work is delivered"
-        case .acceptance: return "The result is accepted"
-        case .reopen: return "Finished work is reopened"
-        case .rollback: return "Work goes back to an earlier stage"
-        case .cancellation: return "The item is dropped before it is finished"
-        case .archive: return "The finished item is archived"
-        case .unlisted, .replacement: return "A person overrides the workflow"
-        }
-    }
+    private static let triggers: [TransitionKind: String] = [
+        .spec: "The item moves between specification stages",
+        .start: "Work on the item starts",
+        .completion: "The work is delivered",
+        .acceptance: "The result is accepted",
+        .reopen: "Finished work is reopened",
+        .rollback: "Work goes back to an earlier stage",
+        .cancellation: "The item is dropped before it is finished",
+        .archive: "The finished item is archived",
+        .unlisted: "A person overrides the workflow",
+        .replacement: "A person overrides the workflow",
+    ]
+
+    static func triggerWords(for kind: TransitionKind) -> String { triggers[kind] ?? kind.rawValue }
 
     /// The step and who moves it: "Completion · automatic", "Acceptance · person or AI", "Reopening · person".
     static func labelWords(for rule: LifecycleRule, automatic: Bool) -> String {
@@ -131,64 +132,77 @@ struct TransitionStory: Equatable, Sendable {
     }
 
     static func line(_ actor: LifecycleActorKind, _ rule: LifecycleRule) -> ActorLine {
-        let name: String
-        switch actor {
-        case .human: name = "A person"
-        case .ai: name = "An AI"
-        case .system: name = "MarkView"
-        }
+        let name = actorName(actor)
         guard let needs = rule.needs[actor] else {
-            let text: String
-            switch actor {
-            case .human: text = "The rules do not offer this step; a person can still force it, with a reason."
-            case .ai: text = "May not make this step."
-            case .system: text = "Does not make this step by itself."
-            }
-            return ActorLine(actor: actor, name: name, allowed: false, text: text)
+            return ActorLine(actor: actor, name: name, allowed: false, text: refusedText(actor))
         }
+        return ActorLine(actor: actor, name: name, allowed: true, text: allowedText(actor, needs: needs, rule: rule))
+    }
+
+    private static func actorName(_ actor: LifecycleActorKind) -> String {
+        switch actor {
+        case .human: return "A person"
+        case .ai: return "An AI"
+        case .system: return "MarkView"
+        }
+    }
+
+    private static func refusedText(_ actor: LifecycleActorKind) -> String {
+        switch actor {
+        case .human: return "The rules do not offer this step; a person can still force it, with a reason."
+        case .ai: return "May not make this step."
+        case .system: return "Does not make this step by itself."
+        }
+    }
+
+    private static func allowedText(_ actor: LifecycleActorKind, needs: [LifecycleCondition], rule: LifecycleRule) -> String {
         let needed = list(needs.map(\.words))
-        let text: String
+        let may = needs.isEmpty ? "May make this step." : "May make this step, with \(needed)."
         switch actor {
         case .human:
-            text = needs.isEmpty ? "May make this step." : "May make this step, with \(needed)."
+            return may
         case .ai:
             let base = "May make this step through MarkView's project tools"
-            text = needs.isEmpty ? base + "." : base + ", with \(needed)."
+            return needs.isEmpty ? base + "." : base + ", with \(needed)."
         case .system:
-            if isAutomatic(rule) {
-                var moments = rule.event.map { ["\($0.title)"] } ?? []
-                moments += needs.compactMap(event)
-                text = "Makes this step by itself as soon as " + list(moments) + "."
-            } else {
-                text = needs.isEmpty ? "May make this step." : "May make this step, with \(needed)."
-            }
+            guard isAutomatic(rule) else { return may }
+            var moments = rule.event.map { ["\($0.title)"] } ?? []
+            moments += needs.compactMap(event)
+            return "Makes this step by itself as soon as " + list(moments) + "."
         }
-        return ActorLine(actor: actor, name: name, allowed: true, text: text)
     }
 
     /// What one process requires for the step, limited to the settings the rule reads.
     static func processLines(_ variant: RuleVariant, parts: ProcessParts) -> [String] {
         var lines: [String] = []
-        if parts.contains(.start) {
-            lines.append(variant.start == .agentSession ? "Work starts with an agent session"
-                                                        : "Work starts with an agent session or a person's note")
-        }
-        if parts.contains(.delivery) {
-            lines.append(variant.integration == .pullRequest ? "Every unit of work is a pull request that GitHub confirms merged"
-                                                             : "The work is on the default branch (a direct commit or a merged pull request)")
-            lines.append(variant.checks ? "The required checks passed" : "No checks are required")
-            switch variant.delivery {
-            case .none: lines.append("No delivery event")
-            case .githubRelease: lines.append("A GitHub release that contains the work is published")
-            case .humanConfirmed(let name):
-                let who = variant.confirmer == .personOrAI ? "A person, or an AI with its evidence, confirms" : "A person confirms"
-                lines.append(name.trimmingCharacters(in: .whitespaces).isEmpty ? "\(who) the delivery event" : "\(who): \(name)")
-            }
-        }
-        if parts.contains(.acceptance) {
-            lines.append(variant.acceptance == .humanOnly ? "Only a person accepts"
-                                                          : "A person accepts, or an AI with its evidence and every criterion ticked")
-        }
+        if parts.contains(.start) { lines.append(startLine(variant)) }
+        if parts.contains(.delivery) { lines += deliveryLines(variant) }
+        if parts.contains(.acceptance) { lines.append(acceptanceLine(variant)) }
         return lines
+    }
+
+    private static func startLine(_ variant: RuleVariant) -> String {
+        variant.start == .agentSession ? "Work starts with an agent session" : "Work starts with an agent session or a person's note"
+    }
+
+    private static func deliveryLines(_ variant: RuleVariant) -> [String] {
+        [variant.integration == .pullRequest ? "Every unit of work is a pull request that GitHub confirms merged"
+                                             : "The work is on the default branch (a direct commit or a merged pull request)",
+         variant.checks ? "The required checks passed" : "No checks are required",
+         deliveryEventLine(variant)]
+    }
+
+    private static func deliveryEventLine(_ variant: RuleVariant) -> String {
+        switch variant.delivery {
+        case .none: return "No delivery event"
+        case .githubRelease: return "A GitHub release that contains the work is published"
+        case .humanConfirmed(let name):
+            let who = variant.confirmer == .personOrAI ? "A person, or an AI with its evidence, confirms" : "A person confirms"
+            return name.trimmingCharacters(in: .whitespaces).isEmpty ? "\(who) the delivery event" : "\(who): \(name)"
+        }
+    }
+
+    private static func acceptanceLine(_ variant: RuleVariant) -> String {
+        variant.acceptance == .humanOnly ? "Only a person accepts" : "A person accepts, or an AI with its evidence and every criterion ticked"
     }
 }

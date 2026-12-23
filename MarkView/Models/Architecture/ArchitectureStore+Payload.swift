@@ -1,0 +1,130 @@
+import Foundation
+#if canImport(MarkViewCore)
+import MarkViewCore
+#endif
+
+// MARK: - Web view payload
+
+extension ArchitectureStore {
+    /// `AutomaticState` as the page reads it: a `kind` plus the case's detail.
+    struct AutomaticStatePayload: Encodable {
+        /// idle | scanning | analyzing | done | unavailable | off | tooLarge | skipped
+        let kind: String
+        let step: String?
+        let reason: String?
+        let date: Date?
+        let files: Int?
+
+        init(_ state: AutomaticState) {
+            switch state {
+            case .idle: self.init(kind: "idle")
+            case .scanning: self.init(kind: "scanning")
+            case .analyzing(let step): self.init(kind: "analyzing", step: step)
+            case .done(let date): self.init(kind: "done", date: date)
+            case .unavailable(let reason): self.init(kind: "unavailable", reason: reason)
+            case .off: self.init(kind: "off")
+            case .tooLarge(let files): self.init(kind: "tooLarge", files: files)
+            case .skipped(let reason): self.init(kind: "skipped", reason: reason)
+            }
+        }
+
+        private init(kind: String, step: String? = nil, reason: String? = nil, date: Date? = nil, files: Int? = nil) {
+            self.kind = kind; self.step = step; self.reason = reason; self.date = date; self.files = files
+        }
+    }
+
+    /// A scenario of the Code view's list: automatic or manual, and stale when a cited
+    /// file changed since the trace.
+    struct CodeSequenceInfo: Encodable {
+        let title: String
+        let scope: String
+        let auto: Bool
+        let stale: Bool
+        let createdAt: Date
+    }
+
+    /// Everything the Architecture tab renders, as a JSON object literal.
+    func payloadJSON(mode: String? = nil) async -> String {
+        let current = payload(mode: mode)
+        let outlines = self.outlines, qaRoot = project ?? rootPath.map { URL(fileURLWithPath: $0, isDirectory: true) }
+        return (try? await ProcessGraphSource.offMain {
+            var prepared = current
+            prepared.prepare(qaRoot: qaRoot, outlines: outlines)
+            try Task.checkCancellation()
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            return String(decoding: try encoder.encode(prepared), as: UTF8.self)
+        }) ?? "{}"
+    }
+
+    /// What the store holds now; `ArchitecturePayload.prepare` adds the derived parts off the main thread.
+    private func payload(mode: String?) -> ArchitecturePayload {
+        ArchitecturePayload(mode: mode, snapshot: snapshot.map(filters.withUnderstandingEvidence), status: status, error: error,
+                            prSources: review.prSources, pr: review.prOverlay.map(review.withChangeNotes), history: review.historyPicker, busy: busy, describing: Array(describing),
+                            filters: Array(filters.allFilters.dropFirst()),
+                            root: rootPath, outlining: Array(outlining), activateFilter: filters.activateFilter,
+                            searchSummaries: filters.searchSummaries, searchAnswers: filters.searchAnswers,
+                            understandingAnswers: filters.understandingAnswers, edgeNotes: edgeNotes,
+                            automaticState: AutomaticStatePayload(automaticState),
+                            automaticAnalysis: projectRoot == nil,
+                            processLanguages: Dictionary(uniqueKeysWithValues: ActionOutputLanguage.options))
+    }
+}
+
+private struct ArchitecturePayload: Encodable {
+    let mode: String?
+    var snapshot: ArchitectureSnapshot?
+    let status: String?
+    let error: String?
+    let prSources: [PRSource]
+    var pr: PROverlay?
+    /// The commits of the day chosen in the PR X-Ray's date picker.
+    let history: HistoryPicker?
+    let busy: Bool
+    let describing: [String]
+    let filters: [ImportanceRater.Filter]
+    let root: String?
+    let outlining: [String]
+    /// "filterId|token": switch the overlay to this filter once per token.
+    let activateFilter: String?
+    /// The AI's summary of each ⚡ search, by filter id.
+    let searchSummaries: [String: String]
+    /// The ⚡ search's full answer and its steps, by filter id.
+    let searchAnswers: [String: XRayFilterStore.SearchAnswer]
+    let understandingAnswers: [String: XRayFilterStore.UnderstandingState]
+    /// The AI's explanations of links (arrows), by "view|source|target".
+    let edgeNotes: [String: ArchitectureStore.EdgeNote]
+    var codeSequenceDiagrams: [String] = []
+    /// The automatic code analysis, for the Code view's status line.
+    let automaticState: ArchitectureStore.AutomaticStatePayload
+    /// The automatic pipeline applies to this X-Ray (the project's, not a folder's):
+    /// Refresh runs it, with the automatic scenarios.
+    let automaticAnalysis: Bool
+    /// One entry per `snapshot.codeSequences`, in the same order: what the scenario
+    /// list shows (the snapshot's own sequences carry the diagram and citations).
+    var codeSequenceInfo: [ArchitectureStore.CodeSequenceInfo] = []
+    let processLanguages: [String: String]
+    var qaLinks: [WorkflowQALink] = [], qaScenarios: [QAScenarioSummary] = []
+
+    /// QA links, the scenario list and the Code view, built from the snapshot.
+    mutating func prepare(qaRoot: URL?, outlines: [String: XRayContent.Outline]) {
+        if let qaRoot { (qaLinks, qaScenarios) = PRWorkflowImpactRunner.applyQALinks(root: qaRoot, to: &pr) }
+        if let sequences = snapshot?.codeSequences, !sequences.isEmpty {
+            let modules = snapshot?.view("modules")
+            codeSequenceDiagrams = sequences.map { DiagramAI.sequenceMermaid($0.diagram) }
+            codeSequenceInfo = sequences.map { sequence in
+                ArchitectureStore.CodeSequenceInfo(title: sequence.diagram.title, scope: sequence.scope, auto: sequence.auto,
+                                                   stale: modules.map { sequence.isStale(modules: $0) } ?? false,
+                                                   createdAt: sequence.createdAt)
+            }
+        }
+        snapshot = snapshot.map { Self.withCodeArchitecture(XRayContent.addingOutlines(to: $0, outlines: outlines)) }
+    }
+
+    private static func withCodeArchitecture(_ snapshot: ArchitectureSnapshot) -> ArchitectureSnapshot {
+        var next = snapshot
+        next.views.removeAll { $0.id == "code" }
+        next.views.append(CodeArchitecture.view(snapshot))
+        return next
+    }
+}

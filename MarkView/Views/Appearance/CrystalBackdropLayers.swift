@@ -2,8 +2,8 @@ import AppKit
 import QuartzCore
 
 final class CrystalGrowthBackdrop: BackdropDrawing {
-    static let descriptor = BackdropDescriptor.scene("crystal-growth", title: "Crystal Growth", symbol: "cube", order: 150,
-        ambientDescription: "Ions attach and detach at exposed crystal edges. Purple sodium and larger green chloride ions occupy alternating sites in a salt lattice.")
+    static let descriptor = BackdropDescriptor.scene("crystal-growth", title: "Crystal Growth", symbol: "cube", order: 150)
+        .explained("Ions attach and detach at exposed crystal edges. Purple sodium and larger green chloride ions occupy alternating sites in a salt lattice.")
 
     static func layers(_ builder: BackdropBuilder) -> [CALayer] {
         [builder.crystalGrowth()]

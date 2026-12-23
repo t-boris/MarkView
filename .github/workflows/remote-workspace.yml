@@ -4,9 +4,11 @@ on:
   pull_request:
     paths:
       - 'MarkView/Models/Remote/**'
-      - 'MarkView/Models/Terminal/TerminalSession.swift'
+      - 'MarkView/Models/Terminal/TerminalSession*.swift'
       - 'MarkView/Models/Terminal/TerminalChildProcess.swift'
-      - 'MarkView/Models/Git/GitHubClient.swift'
+      - 'MarkView/Models/Git/GitHubClient*.swift'
+      - 'MarkView/Models/Git/GitHubProfile.swift'
+      - 'MarkView/Models/Git/SSHHostAliases.swift'
       - 'MarkView/Models/AgentTools/BrowserAgentTools.swift'
       - 'MarkView/Models/Browser/BrowserControlServer.swift'
       - 'tools/remote-relay/**'

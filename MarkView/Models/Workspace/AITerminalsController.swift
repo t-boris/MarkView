@@ -212,11 +212,12 @@ final class AITerminalsController: ObservableObject, AssistantProviding, RemoteA
     func openAITerminal(_ profile: TerminalProfile, resuming: Bool = false, model: String? = nil) -> TerminalSession? {
         guard let host, let directory = root else { return nil }
         let model = model ?? chosenModel(for: profile)
+        let launch = TerminalLaunch(startupCommand: startupCommand(for: profile, model: model),
+                                    resumeCommand: resuming ? resumeCommand(for: profile, in: directory) : nil,
+                                    model: model)
         let session = TerminalSession(directory: directory, profile: profile,
-                                      startupCommand: startupCommand(for: profile, model: model),
-                                      resumeCommand: resuming ? resumeCommand(for: profile, in: directory) : nil,
                                       title: terminalTitle(for: profile, model: model),
-                                      model: model, links: host)
+                                      launch: launch, opening: TerminalOpening(links: host))
         session.browserWindowID = host.browserControlID
         host.registerBrowserControl()
         if let tool = profile.tool, tool.provider.reportsMCPPolicyBlock { watchForMCPPolicyBlock(session, tool: tool) }
@@ -233,9 +234,11 @@ final class AITerminalsController: ObservableObject, AssistantProviding, RemoteA
         let invitation = try RemoteInvitation(code: code)
         host.registerBrowserControl()
         let session = TerminalSession(directory: root, profile: TerminalProfile(provider),
-                                      title: "Home · " + provider.displayName, links: host)
+                                      title: "Home · " + provider.displayName,
+                                      opening: TerminalOpening(links: host))
+        let assistant = RemoteAssistantChoice(provider: provider, model: model, resume: resume, savedConnectionID: savedConnectionID)
         let connection = try await RemoteTerminalConnection(invitation: invitation, root: root, browserWindowID: host.browserControlID,
-                                                            provider: provider, model: model, resume: resume, savedConnectionID: savedConnectionID) { [weak session] source, phase, text in
+                                                            assistant: assistant) { [weak session] source, phase, text in
             if let session, session.connection !== source { return }
             if let savedConnectionID { RemoteConnectionsStore.shared.update(savedConnectionID, phase, text) }
         }
@@ -417,7 +420,8 @@ final class AITerminalsController: ObservableObject, AssistantProviding, RemoteA
 
     /// A terminal in `folder` for an editor tab; `startupCommand` is typed once the shell is up. The window builds the tab.
     func makeTabTerminal(in folder: URL, startupCommand: String?, title: String?) -> TerminalSession {
-        let session = TerminalSession(directory: folder.standardizedFileURL, startupCommand: startupCommand, title: title, links: host)
+        let session = TerminalSession(directory: folder.standardizedFileURL, title: title,
+                                      launch: TerminalLaunch(startupCommand: startupCommand), opening: TerminalOpening(links: host))
         session.browserWindowID = host?.browserControlID
         host?.registerBrowserControl()
         tabTerminals[session.id] = session

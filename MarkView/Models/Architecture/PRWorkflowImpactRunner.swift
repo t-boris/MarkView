@@ -8,104 +8,112 @@ enum PRWorkflowImpactRunner {
     static let maxFileBytes = ArchitectureScanner.maxParseBytes
     static let maxOriginCommitsPerFile = 40
 
-    private static let batchChunkSize = 30
-    private static let batchMaxOutputBytes = 16 * 1024 * 1024
+    static let batchChunkSize = 30
 
-    private struct GitObjectSpec {
-        let key: String
-        let path: String
-        let commit: String
-
-        var spec: String { "\(commit):\(path)" }
+    /// What one impact calculation is made from.
+    struct Request: Sendable {
+        let diffText: String
+        let scenarios: [ProcessScenario]
+        let baseCommit: String?
+        /// nil when the working copy is the head side.
+        let headCommit: String?
+        let modulesFiles: [String]
+        let currentSignatures: [String: String]
+        let root: URL
+        let projectRoot: URL
     }
 
-    static func run(
-        diffText: String,
-        scenarios: [ProcessScenario],
-        baseCommit: String?,
-        headCommit: String?,
-        modulesFiles: [String],
-        currentSignatures: [String: String],
-        root: URL,
-        projectRoot: URL
-    ) -> PRWorkflowImpactReport {
+    private struct RevisionContents {
+        var base: [String: RevisionFileContent] = [:]
+        var head: [String: RevisionFileContent] = [:]
+    }
+
+    static func run(_ request: Request) -> PRWorkflowImpactReport {
         let qa = WorkflowQAContext(
-            links: WorkflowQALinkStore.links(root: projectRoot),
-            scenarios: WorkflowQALinkStore.loadScenarios(root: projectRoot)
+            links: WorkflowQALinkStore.links(root: request.projectRoot),
+            scenarios: WorkflowQALinkStore.loadScenarios(root: request.projectRoot)
         )
-        if scenarios.isEmpty {
+        if request.scenarios.isEmpty {
             return PRWorkflowImpactReport(coverage: .init(isComplete: true, evaluatedWorkflowCount: 0))
         }
+        return PRWorkflowImpactAnalyzer.analyze(PRWorkflowImpactAnalyzer.Input(
+            diffText: request.diffText,
+            scenarios: request.scenarios,
+            revisions: revisionFiles(for: request),
+            currentSignatures: request.currentSignatures,
+            qa: qa
+        ))
+    }
 
-        func report(_ revisions: PRRevisionFiles) -> PRWorkflowImpactReport {
-            PRWorkflowImpactAnalyzer.analyze(PRWorkflowImpactAnalyzer.Input(
-                diffText: diffText,
-                scenarios: scenarios,
-                revisions: revisions,
-                currentSignatures: currentSignatures,
-                qa: qa
-            ))
-        }
-
-        let parsedDiff = UnifiedDiffParser.parse(diffText)
-        let revisionsAvailable = baseCommit.map(isSafeGitRev) ?? false
-        guard revisionsAvailable, let baseCommit else {
-            return report(PRRevisionFiles(available: false))
+    /// The contents of the candidate files on both sides of the diff, and the revisions the workflows were saved from.
+    private static func revisionFiles(for request: Request) -> PRRevisionFiles {
+        let parsedDiff = UnifiedDiffParser.parse(request.diffText)
+        guard let baseCommit = request.baseCommit, isSafeGitRev(baseCommit) else {
+            return PRRevisionFiles(available: false)
         }
 
         let allOldPaths = Set(parsedDiff.compactMap(\.oldPath).filter(isSafeRelativePath))
         let allNewPaths = Set(parsedDiff.compactMap(\.newPath).filter(isSafeRelativePath))
-        let changedPaths = allOldPaths.union(allNewPaths)
-        let removedFromHead = allOldPaths.subtracting(allNewPaths)
-
         let candidatePaths = collectCandidatePaths(
-            scenarios: scenarios,
-            changedPaths: changedPaths,
-            modulesFiles: modulesFiles
+            scenarios: request.scenarios,
+            changedPaths: allOldPaths.union(allNewPaths),
+            modulesFiles: request.modulesFiles
         )
 
-        var baseFiles: [String: RevisionFileContent] = [:]
-        var headFiles: [String: RevisionFileContent] = [:]
-
-        if let headCommit {
-            guard isSafeGitRev(headCommit) else {
-                return report(PRRevisionFiles(available: false))
-            }
-            baseFiles = readGitFiles(paths: candidatePaths, commit: baseCommit, root: root)
-            headFiles = readGitFiles(paths: candidatePaths, commit: headCommit, root: root)
+        let contents: RevisionContents
+        if let headCommit = request.headCommit {
+            guard isSafeGitRev(headCommit) else { return PRRevisionFiles(available: false) }
+            contents = RevisionContents(
+                base: readGitFiles(paths: candidatePaths, commit: baseCommit, root: request.root),
+                head: readGitFiles(paths: candidatePaths, commit: headCommit, root: request.root)
+            )
         } else {
-            // Working copy IS head (`local`, `cmp:`, `at:`): read unchanged files once from disk.
-            var basePathsToRead: [String] = []
-            for path in candidatePaths {
-                if Task.isCancelled { break }
-                if !changedPaths.contains(path) {
-                    if let file = readDiskFile(path: path, root: root) {
-                        baseFiles[path] = file
-                        headFiles[path] = file
-                    }
-                } else {
-                    basePathsToRead.append(path)
-                    if !removedFromHead.contains(path), let file = readDiskFile(path: path, root: root) {
-                        headFiles[path] = file
-                    }
-                }
-            }
-            if !basePathsToRead.isEmpty, !Task.isCancelled {
-                let readBase = readGitFiles(paths: basePathsToRead, commit: baseCommit, root: root)
-                for (path, content) in readBase {
-                    baseFiles[path] = content
-                }
-            }
+            contents = workingCopyContents(
+                paths: candidatePaths,
+                changedPaths: allOldPaths.union(allNewPaths),
+                removedFromHead: allOldPaths.subtracting(allNewPaths),
+                baseCommit: baseCommit,
+                root: request.root
+            )
         }
 
-        let originFilesByPathAndHash = discoverOriginFiles(
-            scenarios: scenarios,
-            baseFiles: baseFiles,
-            headFiles: headFiles,
-            root: root
+        let origin = discoverOriginFiles(
+            scenarios: request.scenarios,
+            baseFiles: contents.base,
+            headFiles: contents.head,
+            root: request.root
         )
+        return PRRevisionFiles(base: contents.base, head: contents.head, originByPathAndHash: origin)
+    }
 
-        return report(PRRevisionFiles(base: baseFiles, head: headFiles, originByPathAndHash: originFilesByPathAndHash))
+    /// Working copy IS head (`local`, `cmp:`, `at:`): read unchanged files once from disk.
+    private static func workingCopyContents(
+        paths: [String],
+        changedPaths: Set<String>,
+        removedFromHead: Set<String>,
+        baseCommit: String,
+        root: URL
+    ) -> RevisionContents {
+        var contents = RevisionContents()
+        var basePathsToRead: [String] = []
+        for path in paths {
+            if Task.isCancelled { break }
+            if changedPaths.contains(path) {
+                basePathsToRead.append(path)
+                if !removedFromHead.contains(path), let file = readDiskFile(path: path, root: root) {
+                    contents.head[path] = file
+                }
+            } else if let file = readDiskFile(path: path, root: root) {
+                contents.base[path] = file
+                contents.head[path] = file
+            }
+        }
+        if !basePathsToRead.isEmpty, !Task.isCancelled {
+            for (path, content) in readGitFiles(paths: basePathsToRead, commit: baseCommit, root: root) {
+                contents.base[path] = content
+            }
+        }
+        return contents
     }
 
     /// Loads current QA links/scenarios for the web payload and refreshes `pr.workflowImpact` in place.
@@ -120,47 +128,6 @@ enum PRWorkflowImpactRunner {
         }
         return (links, scenarios)
     }
-
-    static func readDiskFile(path: String, root: URL) -> RevisionFileContent? {
-        guard isSafeRelativePath(path) else { return nil }
-        let base = root.resolvingSymlinksInPath().standardizedFileURL
-        let url = base.appendingPathComponent(path).resolvingSymlinksInPath().standardizedFileURL
-        guard ProjectPaths.containsStrictly(url, root: base),
-              let info = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
-              info.isRegularFile == true,
-              let size = info.fileSize, size <= maxFileBytes,
-              let data = try? Data(contentsOf: url),
-              data.count <= maxFileBytes,
-              !data.contains(0) else {
-            return nil
-        }
-        return RevisionFileContent(path: path, data: data)
-    }
-
-    static func readGitFile(path: String, commit: String, root: URL) -> RevisionFileContent? {
-        guard isSafeRelativePath(path), isSafeGitRev(commit) else { return nil }
-        let result = Subprocess.runBlocking(SubprocessSpec(
-            executable: "/usr/bin/env",
-            arguments: ["git", "-C", root.path, "show", "\(commit):\(path)"],
-            timeout: 10,
-            maxOutputBytes: maxFileBytes
-        ).with {
-            $0.stderrRouting = .discard
-            $0.terminateOnOverflow = true
-        })
-        guard result.succeeded, !result.truncated, !result.stdout.utf8.contains(0) else { return nil }
-        return RevisionFileContent(path: path, text: result.stdout)
-    }
-
-    static func readGitFiles(paths: [String], commit: String, root: URL) -> [String: RevisionFileContent] {
-        guard isSafeGitRev(commit), !paths.isEmpty else { return [:] }
-        let specs = paths
-            .filter(isSafeRelativePath)
-            .map { GitObjectSpec(key: $0, path: $0, commit: commit) }
-        return readGitSpecs(specs, root: root)
-    }
-
-    // MARK: - Private Helpers
 
     private static func collectCandidatePaths(
         scenarios: [ProcessScenario],
@@ -211,197 +178,15 @@ enum PRWorkflowImpactRunner {
         return ordered
     }
 
+    private static let vendoredFolders = ["vendor", "node_modules"]
+    private static let nonSourceSuffixes = [".md", ".markdown", ".mdx", ".min.js", ".min.mjs", ".min.cjs", "/editor.bundle.js"]
+
     private static func isIndexableCodeFile(_ path: String) -> Bool {
         let lower = path.lowercased()
-        if lower.hasSuffix(".md") || lower.hasSuffix(".markdown") || lower.hasSuffix(".mdx") {
-            return false
-        }
-        if lower.contains("/vendor/") || lower.hasPrefix("vendor/")
-            || lower.contains("/node_modules/") || lower.hasPrefix("node_modules/")
-            || lower.hasSuffix(".min.js") || lower.hasSuffix(".min.mjs") || lower.hasSuffix(".min.cjs")
-            || lower.hasSuffix("/editor.bundle.js") || lower == "editor.bundle.js" {
+        let vendored = vendoredFolders.contains { lower.contains("/\($0)/") || lower.hasPrefix("\($0)/") }
+        if vendored || nonSourceSuffixes.contains(where: { lower.hasSuffix($0) }) || lower == "editor.bundle.js" {
             return false
         }
         return StaticCodeLanguage.detect(path: path) != .other
-    }
-
-    private static func isSafeRelativePath(_ path: String) -> Bool {
-        guard !path.isEmpty, path.count <= 1000, !path.hasPrefix("/"),
-              !path.contains("\\"), !path.contains("\0"), !path.contains("\n"), !path.contains("\r") else {
-            return false
-        }
-        let parts = path.split(separator: "/", omittingEmptySubsequences: false)
-        return !parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." })
-    }
-
-    private static func isSafeGitRev(_ rev: String) -> Bool {
-        !rev.isEmpty && rev.count <= 256 && !rev.hasPrefix("-")
-            && !rev.contains(where: { $0.isWhitespace || $0.isNewline || $0 == "\0" })
-    }
-
-    private static func readGitSpecs(_ specs: [GitObjectSpec], root: URL) -> [String: RevisionFileContent] {
-        var results: [String: RevisionFileContent] = [:]
-        var index = 0
-        while index < specs.count {
-            if Task.isCancelled { break }
-            let end = min(index + batchChunkSize, specs.count)
-            let chunk = Array(specs[index..<end])
-            index = end
-            if let parsed = readGitChunk(chunk, root: root) {
-                for (key, content) in parsed {
-                    results[key] = content
-                }
-            } else {
-                for item in chunk {
-                    if Task.isCancelled { break }
-                    if let content = readGitFile(path: item.path, commit: item.commit, root: root) {
-                        results[item.key] = content
-                    }
-                }
-            }
-        }
-        return results
-    }
-
-    private static func readGitChunk(_ chunk: [GitObjectSpec], root: URL) -> [String: RevisionFileContent]? {
-        let stdinText = chunk.map { "\($0.spec)\n" }.joined()
-        let result = Subprocess.runBlocking(SubprocessSpec(
-            executable: "/usr/bin/env",
-            arguments: ["git", "-C", root.path, "cat-file", "--batch"],
-            timeout: 15,
-            maxOutputBytes: batchMaxOutputBytes
-        ).with {
-            $0.stdin = Data(stdinText.utf8)
-            $0.stderrRouting = .discard
-        })
-        guard result.succeeded, !result.truncated else { return nil }
-        return parseCatFileBatch(stdout: result.stdout, chunk: chunk)
-    }
-
-    private static func parseCatFileBatch(
-        stdout: String,
-        chunk: [GitObjectSpec]
-    ) -> [String: RevisionFileContent]? {
-        let bytes = Array(stdout.utf8)
-        let lf: UInt8 = 0x0A
-        var cursor = 0
-        var results: [String: RevisionFileContent] = [:]
-        let nonObjectStatuses: Set<Substring> = ["missing", "ambiguous", "dangling", "notdir", "symlink", "loop"]
-
-        for item in chunk {
-            guard cursor < bytes.count,
-                  let nlIndex = bytes[cursor...].firstIndex(of: lf) else {
-                return nil
-            }
-            let headerLine = String(decoding: bytes[cursor..<nlIndex], as: UTF8.self)
-            cursor = nlIndex + 1
-
-            let specPrefix = item.spec + " "
-            if headerLine.hasPrefix(specPrefix) {
-                let status = headerLine.dropFirst(specPrefix.count)
-                if nonObjectStatuses.contains(status) {
-                    continue
-                }
-            }
-
-            let parts = headerLine.split(separator: " ", omittingEmptySubsequences: false)
-            guard parts.count == 3,
-                  parts[0].count >= 40,
-                  parts[0].allSatisfy(\.isHexDigit),
-                  let size = Int(parts[2]),
-                  size >= 0 else {
-                return nil
-            }
-            let kind = parts[1]
-            guard kind == "blob" || kind == "tree" || kind == "commit" || kind == "tag" else {
-                return nil
-            }
-            guard cursor + size < bytes.count, bytes[cursor + size] == lf else {
-                return nil
-            }
-            if kind == "blob", size <= maxFileBytes {
-                let payload = bytes[cursor..<(cursor + size)]
-                if !payload.contains(0), let content = RevisionFileContent(path: item.path, data: Data(payload)) {
-                    results[item.key] = content
-                }
-            }
-            cursor += size + 1
-        }
-
-        guard cursor == bytes.count else { return nil }
-        return results
-    }
-
-    private static func discoverOriginFiles(
-        scenarios: [ProcessScenario],
-        baseFiles: [String: RevisionFileContent],
-        headFiles: [String: RevisionFileContent],
-        root: URL
-    ) -> [String: [String: RevisionFileContent]] {
-        var neededByPath: [String: Set<String>] = [:]
-        for scenario in scenarios {
-            for (path, savedHash) in scenario.sourceHashes {
-                guard isSafeRelativePath(path), !savedHash.isEmpty else { continue }
-                if baseFiles[path]?.sha256 == savedHash || headFiles[path]?.sha256 == savedHash {
-                    continue
-                }
-                neededByPath[path, default: []].insert(savedHash)
-            }
-        }
-        guard !neededByPath.isEmpty else { return [:] }
-
-        var originFiles: [String: [String: RevisionFileContent]] = [:]
-        for path in neededByPath.keys.sorted() {
-            if Task.isCancelled { break }
-            var remaining = neededByPath[path] ?? []
-            if remaining.isEmpty { continue }
-
-            // Check the local working copy first before scanning git history.
-            if let disk = readDiskFile(path: path, root: root), remaining.contains(disk.sha256) {
-                originFiles[path, default: [:]][disk.sha256] = disk
-                remaining.remove(disk.sha256)
-            }
-            if remaining.isEmpty { continue }
-
-            let commits = recentCommits(for: path, root: root)
-            guard !commits.isEmpty else { continue }
-
-            var idx = 0
-            while idx < commits.count, !remaining.isEmpty {
-                if Task.isCancelled { break }
-                let end = min(idx + batchChunkSize, commits.count)
-                let chunkCommits = Array(commits[idx..<end])
-                idx = end
-                let specs = chunkCommits.map { GitObjectSpec(key: $0, path: path, commit: $0) }
-                let blobs = readGitSpecs(specs, root: root)
-                for commit in chunkCommits {
-                    guard let content = blobs[commit], remaining.contains(content.sha256) else { continue }
-                    originFiles[path, default: [:]][content.sha256] = content
-                    remaining.remove(content.sha256)
-                    if remaining.isEmpty { break }
-                }
-            }
-        }
-        return originFiles
-    }
-
-    private static func recentCommits(for path: String, root: URL) -> [String] {
-        guard isSafeRelativePath(path) else { return [] }
-        let result = Subprocess.runBlocking(SubprocessSpec(
-            executable: "/usr/bin/env",
-            arguments: ["git", "-C", root.path, "log", "-n", "\(maxOriginCommitsPerFile)", "--format=%H", "--", path],
-            timeout: 10,
-            maxOutputBytes: 64 * 1024
-        ).with { $0.stderrRouting = .discard })
-        guard result.succeeded else { return [] }
-        var seen = Set<String>()
-        var commits: [String] = []
-        for raw in result.stdout.split(whereSeparator: \.isNewline) {
-            let sha = String(raw).trimmingCharacters(in: .whitespacesAndNewlines)
-            if isSafeGitRev(sha), seen.insert(sha).inserted {
-                commits.append(sha)
-            }
-        }
-        return commits
     }
 }

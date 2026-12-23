@@ -1,4 +1,8 @@
 import Foundation
+import os
+#if canImport(MarkViewCore)
+import MarkViewCore
+#endif
 
 /// Reading an assistant's own session logs (JSON lines under its data directory), shared by the providers that have
 /// such logs.
@@ -21,9 +25,17 @@ enum AssistantSessionLog {
 
     /// The JSON objects of a log file, in file order.
     static func lines(of url: URL) -> [[String: Any]] {
-        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
-        return text.split(separator: "\n").compactMap {
-            try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any]
+        let text: String
+        do {
+            text = try String(contentsOf: url, encoding: .utf8)
+        } catch {
+            // The log counts as empty.
+            AppLog.app.error("[AssistantSessionLog] cannot read a session log: \(error.localizedDescription, privacy: .private)")
+            return []
+        }
+        // A line that is not a JSON object (one still being written) is left out.
+        return text.split(separator: "\n").compactMap { line -> [String: Any]? in
+            (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any]
         }
     }
 

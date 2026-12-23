@@ -14,6 +14,12 @@ enum QAGenerator {
         var costUSD: Double?
     }
 
+    /// Who is told how the generation goes.
+    struct Progress: Sendable {
+        var onAttempt: (@Sendable (Int) -> Void)? = nil
+        var onActivity: (@Sendable (CLICompletion.Activity) -> Void)? = nil
+    }
+
     /// A try that came back with problems: the next prompt carries them.
     private struct Unsound: Error {
         let result: QAGenerationResult
@@ -22,9 +28,9 @@ enum QAGenerator {
     /// Asks up to `maxAttempts` times. A try that comes back with problems is repeated with the earlier answer and the problems in the
     /// prompt; the last scenario is returned either way, so the person can fix what is left in the editor. `prepare` makes the request
     /// of a prompt (the assistant, folder, images and schema belong to the caller).
-    static func generate(_ request: QAGenerationRequest, maxAttempts: Int = 3, onAttempt: (@Sendable (Int) -> Void)? = nil,
+    static func generate(_ request: QAGenerationRequest, maxAttempts: Int = 3,
                          prepare: @escaping @Sendable (_ prompt: String) -> CLICompletion.Request,
-                         onActivity: (@Sendable (CLICompletion.Activity) -> Void)? = nil,
+                         progress: Progress = Progress(),
                          runner: @escaping AIOperation<String, QAGenerationResult>.Runner = AIAssistantRunner.run) async throws -> Outcome {
         let base = QAGeneration.prompt(request)
         let tries = max(1, maxAttempts)
@@ -33,25 +39,25 @@ enum QAGenerator {
             name: "qa-generate",
             maxRepairAttempts: tries - 1,
             buildRequest: { prompt in
-                onAttempt?(1)
+                progress.onAttempt?(1)
                 return prepare(prompt)
             },
             parse: { _, answer, attempt in (QAGeneration.parse(answer.structured, request: request), attempt.number) },
-            validate: { _, read, attempt in
+            onResult: { answer in
+                if let spent = answer.costUSD { cost = (cost ?? 0) + spent }
+            })
+            .validating { _, read, attempt in
                 if !read.result.isClean, !attempt.isLast { throw Unsound(result: read.result) }
-            },
-            repair: { context in
-                onAttempt?(context.attempt.number + 1)
+            }
+            .repairing { context in
+                progress.onAttempt?(context.attempt.number + 1)
                 let previous = context.result.structured.flatMap { try? JSONSerialization.data(withJSONObject: $0, options: [.sortedKeys]) }
                     .map { String(decoding: $0, as: UTF8.self) } ?? ""
                 guard let unsound = context.error as? Unsound else { return prepare(base) }
                 return prepare(QAGeneration.retryPrompt(base: base, previous: previous, result: unsound.result))
-            },
-            onResult: { answer in
-                if let spent = answer.costUSD { cost = (cost ?? 0) + spent }
-            },
-            runner: runner)
-        let (read, _) = try await asking.execute(base, onActivity: onActivity)
+            }
+            .running(on: runner)
+        let (read, _) = try await asking.execute(base, onActivity: progress.onActivity)
         return Outcome(scenario: read.result.scenario, remaining: read.result.isClean ? [] : read.result.messages,
                        attempts: read.attempt, costUSD: cost)
     }

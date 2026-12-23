@@ -29,8 +29,8 @@ final class StudioKeptData: ObservableObject {
                 return
             }
             let storage = StudioKeptBrowserData.storageEntries(page["entries"])
-            let outcome = StudioKeptBrowserData.collect(cookies: cookies.map(StudioKeptCookie.init), storage: storage, appHost: host,
-                                                        origin: session.appOrigin?.text, redactor: session.redactor)
+            let outcome = StudioKeptBrowserData.collect(cookies: cookies.map(StudioKeptCookie.init), storage: storage,
+                                                        from: .init(host: host, origin: session.appOrigin?.text), redactor: session.redactor)
             self.keptSkipped = outcome.skipped
             self.replaceKept(outcome.kept.isEmpty ? nil : outcome.kept)
             let kept = outcome.kept

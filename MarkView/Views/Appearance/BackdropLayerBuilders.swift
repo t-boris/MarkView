@@ -369,7 +369,7 @@ final class AuroraBackdrop: BackdropDrawing {
 
 /// Bug Swarm: By Project draws it first, for a project with many open or critical bugs.
 final class BugSwarmBackdrop: BackdropDrawing {
-    static let descriptor = BackdropDescriptor.scene("bugs", title: "Bug Swarm", symbol: "ladybug", order: 30, project: .init(
+    static let descriptor = BackdropDescriptor.scene("bugs", title: "Bug Swarm", symbol: "ladybug", order: 30).suggested(for: .init(
         priority: 10,
         matches: { $0.issuesKnown && ($0.openBugs >= 8 || $0.criticalBugs >= 2) },
         reason: { "Bug Swarm: \($0.openBugs) open bugs\($0.criticalBugs > 0 ? ", \($0.criticalBugs) critical" : "")" }))
@@ -395,20 +395,20 @@ final class FakeSceneBackdrop: BackdropDrawing {
 
 /// A scene that is listed but is not animated, so Shuffle must not pick it.
 final class FakeStillBackdrop: BackdropDrawing {
-    static let descriptor = BackdropDescriptor.scene("fake-still", title: "Fake Still", symbol: "photo", order: 910, animated: false)
+    static let descriptor = BackdropDescriptor.scene("fake-still", title: "Fake Still", symbol: "photo", order: 910).still()
     static func layers(_ builder: BackdropBuilder) -> [CALayer] { [CALayer()] }
 }
 
 /// A scene that By Project draws for one project identity, before every rule of the app.
 final class FakeProjectBackdrop: BackdropDrawing {
-    static let descriptor = BackdropDescriptor.scene("fake-project", title: "Fake Project", symbol: "folder", order: 920, animated: false,
-        project: .init(priority: 1, matches: { $0.identity == "fake-project" }, reason: { "Fake Project: \($0.features) features" }))
+    static let descriptor = BackdropDescriptor.scene("fake-project", title: "Fake Project", symbol: "folder", order: 920).still()
+        .suggested(for: .init(priority: 1, matches: { $0.identity == "fake-project" }, reason: { "Fake Project: \($0.features) features" }))
     static func layers(_ builder: BackdropBuilder) -> [CALayer] { [CALayer()] }
 }
 
 /// A registration that does not draw: it is listed, and the builder draws nothing for it.
 final class FakeUndrawnBackdrop: BackdropRegistration {
-    static let descriptor = BackdropDescriptor.scene("fake-undrawn", title: "Fake Undrawn", symbol: "questionmark", order: 930, animated: false)
+    static let descriptor = BackdropDescriptor.scene("fake-undrawn", title: "Fake Undrawn", symbol: "questionmark", order: 930).still()
 }
 
 #endif

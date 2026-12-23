@@ -53,39 +53,46 @@ enum AgentBrowserRegistration {
         AgentMCPServices.migrateAllIfNeeded(env: env)
         var outcomes: [Outcome] = []
         for server in servers {
-            let suffix = " (\(server.label) tools)"
             for tool in CLITool.allCases {
-                guard let registration = tool.provider.mcp else { continue }
-                // An agent that is not found is reported, not skipped silently (BUG-026).
-                guard let path = env.resolveExecutable(tool) else {
-                    if server.flag == "--mcp-browser" {
-                        outcomes.append(Outcome(agent: tool.displayName, status: .failed,
-                                                detail: "not found — set its path in Settings (⌘⇧,) and connect again"))
-                    }
-                    continue
-                }
-                guard AgentMCPServices.isEnabled(server.name, for: tool, env: env) else {
-                    outcomes.append(Outcome(
-                        agent: tool.displayName + suffix,
-                        status: .skipped,
-                        detail: "skipped — \"\(server.name)\" is disabled for \(tool.displayName)"
-                    ))
-                    continue
-                }
-                switch registration {
-                case .commands(let commands):
-                    _ = await runCommand(path, commands.remove(server))
-                    let result = await runCommand(path, commands.add(server, executable))
-                    let failure = commands.reportsStdoutOnFailure ? result.stderr + result.stdout : result.stderr
-                    outcomes.append(Outcome(agent: tool.displayName + suffix, ok: result.exitCode == 0,
-                                            detail: result.exitCode == 0 ? commands.location : failure.trimmingCharacters(in: .whitespacesAndNewlines)))
-                case .jsonFile(let file):
-                    let targetFile = file.file(in: env.homeDirectory)
-                    outcomes.append(addServer(file.entry(executable, server), to: targetFile, agent: tool.displayName + suffix, name: server.name))
+                if let outcome = await register(server, for: tool, executable: executable, env: env, runCommand: runCommand) {
+                    outcomes.append(outcome)
                 }
             }
         }
         return outcomes
+    }
+
+    /// One server for one agent; nil when there is nothing to report about the pair.
+    private static func register(_ server: AgentMCPServer, for tool: CLITool, executable: String, env: AgentMCPEnvironment,
+                                 runCommand: CommandRunner) async -> Outcome? {
+        guard let registration = tool.provider.mcp else { return nil }
+        // An agent that is not found is reported, not skipped silently (BUG-026).
+        guard let path = env.resolveExecutable(tool) else {
+            guard server.flag == "--mcp-browser" else { return nil }
+            return Outcome(agent: tool.displayName, status: .failed,
+                           detail: "not found — set its path in Settings (⌘⇧,) and connect again")
+        }
+        let agent = tool.displayName + " (\(server.label) tools)"
+        guard AgentMCPServices.isEnabled(server.name, for: tool, env: env) else {
+            return Outcome(agent: agent, status: .skipped, detail: "skipped — \"\(server.name)\" is disabled for \(tool.displayName)")
+        }
+        switch registration {
+        case .commands(let commands):
+            _ = await runCommand(path, commands.remove(server))
+            let result = await runCommand(path, commands.add(server, executable))
+            return outcome(of: result, from: commands, agent: agent)
+        case .jsonFile(let file):
+            let targetFile = file.file(in: env.homeDirectory)
+            return addServer(file.entry(executable, server), to: targetFile, agent: agent, name: server.name)
+        }
+    }
+
+    /// What the assistant's own `mcp add` came to.
+    private static func outcome(of result: CLIToolLocator.RunResult, from commands: AssistantMCPRegistration.CommandRegistration,
+                                agent: String) -> Outcome {
+        guard result.exitCode != 0 else { return Outcome(agent: agent, status: .registered, detail: commands.location) }
+        let failure = commands.reportsStdoutOnFailure ? result.stderr + result.stdout : result.stderr
+        return Outcome(agent: agent, status: .failed, detail: failure.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     /// An assistant with no per-session MCP option (Cline, Antigravity): make sure its own settings list only the
@@ -101,33 +108,50 @@ enum AgentBrowserRegistration {
         guard !targetServers.isEmpty else { return }
         switch tool.provider.mcp {
         case .commands(let commands)?:
-            guard let list = commands.list, let path = env.resolveExecutable(tool) else { return }
-            // task: one registration with an agent's CLI at launch; it holds nothing of a window
-            Task.detached(priority: .userInitiated) {
-                let listed = await CLIToolLocator.run(path, list, timeout: 30)
-                let text = listed.stdout + listed.stderr
-                for server in targetServers where !(text.contains(server.name) && text.contains(executable)) {
-                    guard AgentMCPServices.isEnabled(server.name, for: tool, env: env) else { continue }
-                    _ = await CLIToolLocator.run(path, commands.remove(server), timeout: 30)
-                    let result = await CLIToolLocator.run(path, commands.add(server, executable), timeout: 30)
-                    AppLog.browser.notice("\(tool.displayName) \(server.label) tools: \(result.exitCode == 0 ? "registered" : "not registered")")
-                }
-            }
+            registerThroughCLI(commands, for: tool, servers: targetServers, executable: executable, env: env)
         case .jsonFile(let file)? where file.checkedAtStart:
-            let targetFile = file.file(in: env.homeDirectory)
             DispatchQueue.global(qos: .userInitiated).async {
-                let settings = (try? Data(contentsOf: targetFile)).flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
-                for server in targetServers {
-                    guard AgentMCPServices.isEnabled(server.name, for: tool, env: env) else { continue }
-                    if let entry = (settings?["mcpServers"] as? [String: Any])?[server.name] as? [String: Any], file.isCurrent(entry, executable) {
-                        continue
-                    }
-                    let outcome = addServer(file.entry(executable, server), to: targetFile, agent: tool.displayName, name: server.name)
-                    AppLog.browser.notice("\(tool.displayName) \(server.label) tools: \(outcome.ok ? "registered" : "not registered: " + outcome.detail)")
-                }
+                updateSettings(file, for: tool, servers: targetServers, executable: executable, env: env)
             }
         default:
             return
+        }
+    }
+
+    /// Registers, through the assistant's own commands, the enabled servers its list lacks.
+    private static func registerThroughCLI(_ commands: AssistantMCPRegistration.CommandRegistration, for tool: CLITool,
+                                           servers targetServers: [AgentMCPServer], executable: String, env: AgentMCPEnvironment) {
+        guard let list = commands.list, let path = env.resolveExecutable(tool) else { return }
+        // task: one registration with an agent's CLI at launch; it holds nothing of a window
+        Task.detached(priority: .userInitiated) {
+            let listed = await CLIToolLocator.run(path, list, timeout: 30)
+            let text = listed.stdout + listed.stderr
+            for server in targetServers where !(text.contains(server.name) && text.contains(executable)) {
+                guard AgentMCPServices.isEnabled(server.name, for: tool, env: env) else { continue }
+                await reregister(server, for: tool, at: path, with: commands, executable: executable)
+            }
+        }
+    }
+
+    private static func reregister(_ server: AgentMCPServer, for tool: CLITool, at path: String,
+                                   with commands: AssistantMCPRegistration.CommandRegistration, executable: String) async {
+        _ = await CLIToolLocator.run(path, commands.remove(server), timeout: 30)
+        let result = await CLIToolLocator.run(path, commands.add(server, executable), timeout: 30)
+        AppLog.browser.notice("\(tool.displayName) \(server.label) tools: \(result.exitCode == 0 ? "registered" : "not registered")")
+    }
+
+    /// Writes the enabled servers that the agent's settings file does not list with this copy of MarkView.
+    private static func updateSettings(_ file: AssistantMCPRegistration.JSONFileRegistration, for tool: CLITool,
+                                       servers targetServers: [AgentMCPServer], executable: String, env: AgentMCPEnvironment) {
+        let targetFile = file.file(in: env.homeDirectory)
+        let settings = (try? Data(contentsOf: targetFile)).flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
+        for server in targetServers {
+            guard AgentMCPServices.isEnabled(server.name, for: tool, env: env) else { continue }
+            if let entry = (settings?["mcpServers"] as? [String: Any])?[server.name] as? [String: Any], file.isCurrent(entry, executable) {
+                continue
+            }
+            let outcome = addServer(file.entry(executable, server), to: targetFile, agent: tool.displayName, name: server.name)
+            AppLog.browser.notice("\(tool.displayName) \(server.label) tools: \(outcome.ok ? "registered" : "not registered: " + outcome.detail)")
         }
     }
 

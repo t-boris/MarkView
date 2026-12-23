@@ -16,24 +16,38 @@ enum CodePathTags {
     /// Kind tags of a folder or file from its path alone — deterministic, so hiding works
     /// the same with or without an AI analysis. A test file next to code counts as a test.
     static func tags(_ path: String, isFile: Bool, language: String?) -> [String] {
-        let lower = path.lowercased()
-        let parts = lower.split(separator: "/").map(String.init)
+        let parts = path.lowercased().split(separator: "/").map(String.init)
         let folders = Set(isFile ? Array(parts.dropLast()) : parts)
-        let name = isFile ? (parts.last ?? "") : ""
         var tags: [String] = []
         for (tag, names) in tagFolders.sorted(by: { $0.key < $1.key }) where !folders.isDisjoint(with: names) { tags.append(tag) }
-        if isFile {
-            if Self.isTestPath(path), !tags.contains("tests") { tags.append("tests") }
-            if language == "markdown", !tags.contains("docs") { tags.append("docs") }
-            if name.contains(".generated.") || name.hasSuffix(".g.dart") || name.hasSuffix(".pb.go") || name.hasSuffix(".min.js"),
-               !tags.contains("generated") { tags.append("generated") }
-            let isConfig = name.hasPrefix(".") || name.contains(".config.") || name.hasSuffix("config.json") || name.hasSuffix("rc")
-                || ["package.json", "tsconfig.json", "project.yml", "podfile", "gemfile", "cargo.toml", "go.mod", "pyproject.toml"].contains(name)
-            if isConfig, !tags.contains("config") { tags.append("config") }
-            if ["dockerfile", "makefile", "procfile", "jenkinsfile"].contains(name) || name.hasSuffix(".gradle"),
-               !tags.contains("build") { tags.append("build") }
-        }
+        guard isFile else { return tags }
+        for tag in fileTags(path, name: parts.last ?? "", language: language) where !tags.contains(tag) { tags.append(tag) }
         return tags
+    }
+
+    /// The tags a file's own name and language give it; `name` is lowercased.
+    private static func fileTags(_ path: String, name: String, language: String?) -> [String] {
+        let facts: [(tag: String, holds: Bool)] = [
+            ("tests", isTestPath(path)),
+            ("docs", language == "markdown"),
+            ("generated", isGeneratedName(name)),
+            ("config", isConfigName(name)),
+            ("build", isBuildName(name)),
+        ]
+        return facts.filter(\.holds).map(\.tag)
+    }
+
+    private static func isGeneratedName(_ name: String) -> Bool {
+        name.contains(".generated.") || name.hasSuffix(".g.dart") || name.hasSuffix(".pb.go") || name.hasSuffix(".min.js")
+    }
+
+    private static func isConfigName(_ name: String) -> Bool {
+        name.hasPrefix(".") || name.contains(".config.") || name.hasSuffix("config.json") || name.hasSuffix("rc")
+            || ["package.json", "tsconfig.json", "project.yml", "podfile", "gemfile", "cargo.toml", "go.mod", "pyproject.toml"].contains(name)
+    }
+
+    private static func isBuildName(_ name: String) -> Bool {
+        ["dockerfile", "makefile", "procfile", "jenkinsfile"].contains(name) || name.hasSuffix(".gradle")
     }
 
     static func isTestPath(_ path: String) -> Bool {

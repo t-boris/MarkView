@@ -45,7 +45,12 @@ final class StudioElementPicker: ObservableObject {
             session.runWork("Restoring the scenario before recording") { session in
                 _ = await session.restore()
                 self.mode = .record
-                _ = try? await session.call("return window.__markviewStudio.setRecording(true);")
+                do {
+                    _ = try await session.call("return window.__markviewStudio.setRecording(true);")
+                } catch {
+                    // The mode stays; a page loaded later is told to record when the runtime is installed again.
+                    AppLog.browser.error("UI Studio: the page did not start recording: \(error.localizedDescription, privacy: .private)")
+                }
             }
         }
     }
@@ -53,26 +58,34 @@ final class StudioElementPicker: ObservableObject {
     func startPicking() {
         pickTask?.cancel()
         // The loop ends with the mode (Escape in the page, or another mode) or when the session closes (close() cancels it).
-        pickTask = session.startPartTask { session in
-            while self.mode == .select, !Task.isCancelled {
-                do {
-                    let result = try await session.call("return window.__markviewStudio ? await window.__markviewStudio.pick() : undefined;")
-                    guard self.mode == .select, !Task.isCancelled else { return }
-                    if let object = result as? [String: Any] {
-                        await self.adopt(object)
-                    } else if result is NSNull {
-                        // Escape in the page.
-                        self.mode = .interact
-                        return
-                    } else {
-                        try await Task.sleep(nanoseconds: 300_000_000)
-                    }
-                } catch {
-                    // The page reloaded while selecting: pick again in the new page.
-                    try? await Task.sleep(nanoseconds: 400_000_000)
-                }
+        pickTask = session.startPartTask { session in await self.pickWhileSelecting(in: session) }
+    }
+
+    private func pickWhileSelecting(in session: StudioSession) async {
+        while mode == .select, !Task.isCancelled {
+            do {
+                guard try await awaitPick(in: session) else { return }
+            } catch {
+                // The page reloaded while selecting: pick again in the new page.
+                try? await Task.sleep(nanoseconds: 400_000_000)
             }
         }
+    }
+
+    /// Waits for the page's next pick and takes it over; false when selecting ended.
+    private func awaitPick(in session: StudioSession) async throws -> Bool {
+        let result = try await session.call("return window.__markviewStudio ? await window.__markviewStudio.pick() : undefined;")
+        guard mode == .select, !Task.isCancelled else { return false }
+        if let object = result as? [String: Any] {
+            await adopt(object)
+        } else if result is NSNull {
+            // Escape in the page.
+            mode = .interact
+            return false
+        } else {
+            try await Task.sleep(nanoseconds: 300_000_000)
+        }
+        return true
     }
 
     func selectParent() {
@@ -122,7 +135,12 @@ final class StudioElementPicker: ObservableObject {
     }
 
     private func selectionPicture(_ context: StudioSelectionContext) async -> String? {
-        _ = try? await session.call("return window.__markviewStudio.prepareCapture();")
+        do {
+            _ = try await session.call("return window.__markviewStudio.prepareCapture();")
+        } catch {
+            // The picture is still taken; it may show the selection overlay.
+            AppLog.browser.error("UI Studio: the page was not prepared for a capture: \(error.localizedDescription, privacy: .private)")
+        }
         let rect = CGRect(x: context.rect.x, y: context.rect.y, width: context.rect.width, height: context.rect.height)
             .intersection(session.webView.bounds)
         defer { session.startPartTask { session in _ = try? await session.call("return window.__markviewStudio.finishCapture();") } }

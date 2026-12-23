@@ -1,7 +1,7 @@
 import Foundation
 
 // Cycle time of a feature or a bug as a read-only view over the workflow journal (feature cycle-time-as-a-view-over-the-workflow,
-// REQ-001, DEC-015). The journal (`.dde/lifecycle/transitions.jsonl`) is the one record of state changes; this file folds the
+// REQ-001, DEC-015). The journal (`.dde/lifecycle/transitions.jsonl`) is the one record of state changes; `CycleFolder.swift` folds the
 // records of one item into the stays it made in the statuses of the project's own workflow, cuts them into rounds, and reads
 // the durations from the roles of the statuses, never from their names. Nothing is stored here, so a rule fixed later repairs
 // the numbers of everything that happened before.
@@ -141,6 +141,56 @@ struct CycleRound: Equatable, Sendable {
     var stays: ClosedRange<Int>
 }
 
+/// The measures of one round, each with the reason when it has none.
+private extension CycleRound {
+    func between(_ start: Date, _ end: Date) -> CycleValue {
+        let seconds = end.timeIntervalSince(start)
+        return seconds < 0 ? .missing(.inconsistent) : .value(seconds, at: end, round: index)
+    }
+
+    /// A round that was dropped says so; otherwise `reason`.
+    func unreached(_ reason: CycleMissing) -> CycleValue { .missing(cancelled != nil ? .cancelled : reason) }
+
+    var waiting: CycleValue {
+        guard let start else { return .missing(.createdBeforeSight) }
+        if startedBeforeSight { return .missing(.startedBeforeSight) }
+        guard let firstActive else {
+            if completed != nil { return .missing(.skippedActive) }
+            if finishedBeforeSight { return .missing(.finishedBeforeSight) }
+            return unreached(.neverActive)
+        }
+        return between(start, firstActive)
+    }
+
+    var cycleTime: CycleValue {
+        if startedBeforeSight { return .missing(.startedBeforeSight) }
+        if finishedBeforeSight { return .missing(.finishedBeforeSight) }
+        guard let firstActive else {
+            if completed != nil { return .missing(.skippedActive) }
+            return unreached(.neverActive)
+        }
+        guard let completed else { return unreached(.notFinished) }
+        return between(firstActive, completed)
+    }
+
+    var leadTime: CycleValue {
+        guard let start else { return .missing(.createdBeforeSight) }
+        guard let completed else {
+            if finishedBeforeSight { return .missing(.finishedBeforeSight) }
+            return unreached(.notFinished)
+        }
+        return between(start, completed)
+    }
+
+    var acceptanceWait: CycleValue {
+        guard let completed else {
+            return finishedBeforeSight ? .missing(.finishedBeforeSight) : unreached(.notFinished)
+        }
+        guard let accepted else { return .missing(.notAccepted) }
+        return between(completed, accepted)
+    }
+}
+
 enum CycleState: Equatable, Sendable {
     case noHistory
     case open
@@ -224,22 +274,22 @@ enum CycleMissing: String, Sendable {
     case outsideWindow = "outside-window"
     case noHistory = "no-history"
 
-    var title: String {
-        switch self {
-        case .noHistory: return "no history recorded yet"
-        case .notFinished: return "not finished yet"
-        case .neverActive: return "work has not started"
-        case .skippedActive: return "went straight to completed, without a status where work is under way"
-        case .startedBeforeSight: return "already under way when MarkView first saw it"
-        case .createdBeforeSight: return "created before MarkView watched it"
-        case .finishedBeforeSight: return "already completed when MarkView first saw it"
-        case .notAccepted: return "not accepted yet"
-        case .cancelled: return "dropped"
-        case .inconsistent: return "inconsistent (the end is before the start)"
-        case .excluded: return "excluded by you"
-        case .outsideWindow: return "before the Measure since date"
-        }
-    }
+    private static let titles: [CycleMissing: String] = [
+        .noHistory: "no history recorded yet",
+        .notFinished: "not finished yet",
+        .neverActive: "work has not started",
+        .skippedActive: "went straight to completed, without a status where work is under way",
+        .startedBeforeSight: "already under way when MarkView first saw it",
+        .createdBeforeSight: "created before MarkView watched it",
+        .finishedBeforeSight: "already completed when MarkView first saw it",
+        .notAccepted: "not accepted yet",
+        .cancelled: "dropped",
+        .inconsistent: "inconsistent (the end is before the start)",
+        .excluded: "excluded by you",
+        .outsideWindow: "before the Measure since date",
+    ]
+
+    var title: String { Self.titles[self] ?? rawValue }
 }
 
 enum CycleValue: Equatable, Sendable {
@@ -266,42 +316,11 @@ extension CycleItem {
     }
 
     func value(_ metric: CycleMetric, in round: CycleRound) -> CycleValue {
-        func between(_ start: Date, _ end: Date) -> CycleValue {
-            let seconds = end.timeIntervalSince(start)
-            return seconds < 0 ? .missing(.inconsistent) : .value(seconds, at: end, round: round.index)
-        }
         switch metric {
-        case .waiting:
-            guard let start = round.start else { return .missing(.createdBeforeSight) }
-            if round.startedBeforeSight { return .missing(.startedBeforeSight) }
-            guard let active = round.firstActive else {
-                if round.completed != nil { return .missing(.skippedActive) }
-                if round.finishedBeforeSight { return .missing(.finishedBeforeSight) }
-                return .missing(round.cancelled != nil ? .cancelled : .neverActive)
-            }
-            return between(start, active)
-        case .cycle:
-            if round.startedBeforeSight { return .missing(.startedBeforeSight) }
-            if round.finishedBeforeSight { return .missing(.finishedBeforeSight) }
-            guard let active = round.firstActive else {
-                if round.completed != nil { return .missing(.skippedActive) }
-                return .missing(round.cancelled != nil ? .cancelled : .neverActive)
-            }
-            guard let completed = round.completed else { return .missing(round.cancelled != nil ? .cancelled : .notFinished) }
-            return between(active, completed)
-        case .lead:
-            guard let start = round.start else { return .missing(.createdBeforeSight) }
-            guard let completed = round.completed else {
-                if round.finishedBeforeSight { return .missing(.finishedBeforeSight) }
-                return .missing(round.cancelled != nil ? .cancelled : .notFinished)
-            }
-            return between(start, completed)
-        case .acceptance:
-            guard let completed = round.completed else {
-                return .missing(round.finishedBeforeSight ? .finishedBeforeSight : (round.cancelled != nil ? .cancelled : .notFinished))
-            }
-            guard let accepted = round.accepted else { return .missing(.notAccepted) }
-            return between(completed, accepted)
+        case .waiting: return round.waiting
+        case .cycle: return round.cycleTime
+        case .lead: return round.leadTime
+        case .acceptance: return round.acceptanceWait
         }
     }
 
@@ -360,145 +379,5 @@ extension CycleItem {
         if !marks.isEmpty { lines.append("Data quality: " + marks.map(\.title).sorted().joined(separator: "; ")) }
         if let blocked, let message = blocked.message { lines.append("Last request refused: \(message.split(separator: "\n").first.map(String.init) ?? message)") }
         return lines.joined(separator: "\n")
-    }
-}
-
-// MARK: - Folding the journal
-
-/// What the app knows about an item besides its journal.
-struct CycleItemInfo: Equatable, Sendable {
-    let kind: IssueKind
-    let issue: String
-    let title: String
-    /// The status stored in the item's file now.
-    let status: String
-    /// The `created` date of the item's front matter: the start of that day in UTC, the way MarkView writes it (FeatureStore.today);
-    /// nil when it has none.
-    let created: Date?
-}
-
-enum CycleFolder {
-    /// `created` is a UTC date (FeatureStore.today), so the day of the first look is read the same way.
-    private static let utc: Calendar = {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "UTC") ?? .current
-        return calendar
-    }()
-
-    /// The journal records of one item, folded into stays and rounds. `role` answers for any status string; the caller gives the
-    /// project's workflow first and the flows MarkView knows after it, so that a status the workflow has dropped keeps its role.
-    static func fold(_ info: CycleItemInfo, records: [TransitionRecord], role: (String) -> LifecycleRole?, now: Date) -> CycleItem {
-        let history = IssueHistory(kind: info.kind, issue: info.issue, all: records)
-        var marks: Set<CycleQuality> = []
-
-        // Stays
-        var stays: [CycleStay] = []
-        for record in history.changes {
-            let status = LifecycleVocabulary.normalize(record.to)
-            if stays.last?.status == status { continue }
-            let cause: CycleCause
-            switch record.phase {
-            case .baseline: cause = .firstSight
-            case .external: cause = .outsideEdit
-            default: cause = record.transitionKind == .replacement ? .replacement : .transition(record.transitionKind)
-            }
-            var at = record.at
-            if let previous = stays.last, at < previous.entered { at = previous.entered; marks.insert(.clockSkew) }
-            if !stays.isEmpty {
-                stays[stays.count - 1].left = at
-                stays[stays.count - 1].leftBy = cause
-            }
-            let resolved = role(status)
-            if resolved == nil { marks.insert(.unknownStatus) }
-            switch cause {
-            case .outsideEdit: marks.insert(.outsideEdit)
-            case .replacement: marks.insert(.replaced)
-            default: break
-            }
-            if record.override { marks.insert(.forced) }
-            stays.append(CycleStay(status: status, role: resolved, entered: at, left: nil, cause: cause, leftBy: nil, actor: record.actor,
-                                   forced: record.override, reason: record.reason))
-        }
-        guard let first = stays.first else {
-            return CycleItem(kind: info.kind, issue: info.issue, title: info.title, status: info.status, stays: [], rounds: [],
-                             marks: [.noHistory])
-        }
-
-        // Rounds
-        // The item was created at its first sight only when its `created` date is that very day (the date has no time of day);
-        // an earlier date means the item waited unseen, and no date means nothing is known.
-        var roundStart: Date? = nil
-        if let created = info.created, utc.isDate(created, inSameDayAs: first.entered) { roundStart = first.entered }
-        if roundStart == nil { marks.insert(.createdBeforeSight) }
-
-        var rounds: [CycleRound] = []
-        var current = CycleRound(index: 0, start: roundStart, observedFrom: first.entered, stays: 0...0)
-        var reopens = 0, rollbacks = 0
-        var previous: CycleStay?
-        for (index, stay) in stays.enumerated() {
-            let role = stay.effectiveRole
-            let before = previous?.effectiveRole
-            if let previous, stay.cause.isEvent, previous.effectiveRole == .completed || previous.effectiveRole == .cancelled,
-               role == .notStarted || role == .active {
-                current.stays = current.stays.lowerBound...(index - 1)
-                rounds.append(current)
-                reopens += 1
-                current = CycleRound(index: rounds.count, start: stay.entered, observedFrom: stay.entered, stays: index...index)
-            }
-            current.stays = current.stays.lowerBound...index
-            if role == .active, before != .active, current.firstActive == nil, !current.startedBeforeSight {
-                if stay.cause.isEvent { current.firstActive = stay.entered } else { current.startedBeforeSight = true }
-            }
-            if role == .completed {
-                if before != .completed {
-                    if current.completed == nil, !current.finishedBeforeSight {
-                        if stay.cause.isEvent { current.completed = stay.entered; current.completedStatus = stay.status } else { current.finishedBeforeSight = true }
-                    }
-                } else if stay.cause.isEvent, current.completed != nil, current.accepted == nil {
-                    current.accepted = stay.entered
-                }
-            }
-            if role == .cancelled, before != .cancelled, stay.cause.isEvent, current.cancelled == nil { current.cancelled = stay.entered }
-            if stay.cause.isEvent, before == .active, role == .notStarted { rollbacks += 1 }
-            previous = stay
-        }
-        rounds.append(current)
-
-        // A request the rules refused after the last change.
-        var blocked: TransitionRecord?
-        if let rejection = history.rejections.last, let change = history.lastChange, rejection.at > change.at { blocked = rejection }
-
-        return CycleItem(kind: info.kind, issue: info.issue, title: info.title, status: info.status, stays: stays, rounds: rounds,
-                         reopens: reopens, rollbacks: rollbacks, marks: marks, blocked: blocked)
-    }
-}
-
-// MARK: - Roles of statuses
-
-/// Where a status gets its role from: the project's workflow first, then the flows MarkView knows (so a status the workflow dropped
-/// keeps the meaning it had), then the words of the status itself. Nil only for a name nothing recognises.
-struct CycleRoles: Sendable {
-    /// The project workflow's answer for (kind, status).
-    let workflow: @Sendable (IssueKind, String) -> LifecycleRole?
-    /// The flows MarkView ships (`WorkflowFlow.catalogue` and the standard workflow), in the order to try them.
-    let known: @Sendable (IssueKind, String) -> LifecycleRole?
-
-    func role(_ kind: IssueKind, _ status: String) -> LifecycleRole? {
-        let value = LifecycleVocabulary.normalize(status)
-        return workflow(kind, value) ?? known(kind, value) ?? Self.byName(kind, value)
-    }
-
-    /// The words of a status written by hand (`done`, `rejected`): the same sets the filters use.
-    static func byName(_ kind: IssueKind, _ status: String) -> LifecycleRole? {
-        let value = LifecycleVocabulary.normalize(status)
-        if IssueStatus.inProgress.contains(value) { return .active }
-        switch kind {
-        case .feature:
-            if IssueStatus.implementedFeature.contains(value) { return .completed }
-            if IssueStatus.closedFeature.contains(value) { return .cancelled }
-        case .bug:
-            if IssueStatus.closedBug.contains(value) { return .completed }
-        }
-        return nil
     }
 }

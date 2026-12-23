@@ -431,8 +431,8 @@ extension UIStudioLifetimeHostTests {
         ]
         let secretError = "Uncaught TypeError: bad\n    at f (a.js:1:1)\nAuthorization: Bearer abcdefghijklmnop1234567890"
         let page = pageError(secretError)
-        var request = StudioDataFix.prompt(error: page, route: "/bundles/1", served: served, spec: env, records: env.seed, scenario: scenario,
-                                           redactor: redactor, hashes: [:])
+        var request = StudioDataFix.prompt(.init(error: page, route: "/bundles/1", served: served, spec: env, records: env.seed, scenario: scenario,
+                                           redactor: redactor, hashes: [:]))
         check("REQ-017 the prompt has the error with its stack and the route", request.contains("TypeError: bad") && request.contains("at f (a.js:1:1)") && request.contains("Route: /bundles/1"))
         check("REQ-017 the prompt has what the page was answered with", request.contains("GET /api/bundles (rule list-bundles, list) → 200") && request.contains(#"{"items":[{"id":1,"status":"draft"}]}"#))
         check("REQ-017 the prompt has the entities and their records", request.contains("- bundles (id field id, 6 records): name:string!, status:string")
@@ -442,20 +442,20 @@ extension UIStudioLifetimeHostTests {
         check("REQ-017 a bearer credential in the error never reaches the model", !request.contains("abcdefghijklmnop1234567890"))
         check("REQ-017 the prompt names where the data lives", request.contains(".markview/studio/environment.json") && request.contains("The scenario shows the seed."))
         scenario.data = own
-        request = StudioDataFix.prompt(error: page, route: "/", served: served, spec: env, records: own, scenario: scenario, redactor: redactor, hashes: [:])
+        request = StudioDataFix.prompt(.init(error: page, route: "/", served: served, spec: env, records: own, scenario: scenario, redactor: redactor, hashes: [:]))
         check("REQ-017 a scenario with its own records is named with its file", request.contains(".markview/studio/scenarios/custom-many.json") && request.contains("applied to both"))
-        request = StudioDataFix.prompt(error: pageError("Uncaught Error: x"), route: "/", served: [], spec: env,
+        request = StudioDataFix.prompt(.init(error: pageError("Uncaught Error: x"), route: "/", served: [], spec: env,
                                        records: env.seed.merging(["users": [js(#"{"id":"u1","name":"Ann","token":"secret-token-value"}"#)]]) { $1 },
-                                       scenario: StudioScenario(id: "builtin-populated", name: "Populated", kind: .populated), redactor: redactor, hashes: [:])
+                                       scenario: StudioScenario(id: "builtin-populated", name: "Populated", kind: .populated), redactor: redactor, hashes: [:]))
         check("REQ-017 without a served answer the environment's entities are shown, and a confidential field is redacted",
               request.contains("No request of the page was answered by a rule yet.") && request.contains("- users (") && !request.contains("secret-token-value")
               && request.contains(StudioRedactor.placeholder))
-        let retry = StudioDataFix.prompt(error: page, route: "/", served: served, spec: env, records: env.seed, scenario: scenario, redactor: redactor,
-                                         hashes: [:], retryProblems: ["Correction 1: no bundles record with the id 404"])
+        let retry = StudioDataFix.prompt(.init(error: page, route: "/", served: served, spec: env, records: env.seed, scenario: scenario, redactor: redactor,
+                                         hashes: [:]), retryProblems: ["Correction 1: no bundles record with the id 404"])
         check("REQ-017 a refused answer is sent back with its reasons", retry.contains("Your previous corrections were refused") && retry.contains("id 404"))
         var big = env
         big.seed["bundles"] = (1...2_000).map { js(#"{"id":\#($0),"name":"A fairly long bundle name number \#($0)","status":"draft"}"#) }
-        let sized = StudioDataFix.prompt(error: page, route: "/", served: served, spec: big, records: big.seed, scenario: scenario, redactor: redactor, hashes: [:])
+        let sized = StudioDataFix.prompt(.init(error: page, route: "/", served: served, spec: big, records: big.seed, scenario: scenario, redactor: redactor, hashes: [:]))
         check("REQ-017 a long table is cut at the budget and the prompt says where to read the rest",
               sized.count < StudioDataFix.recordsBudget + 12_000 && sized.contains("more records; read them in the file named below"))
         let system = StudioDataFix.system.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
@@ -724,7 +724,7 @@ extension UIStudioLifetimeHostTests {
         // The new scenario derived from the current one.
         let taken = [base, StudioScenario(id: "many-projects", name: "Many projects")]
         let request = "Show many projects, with a slow list"
-        let next = StudioContextValidator.scenario(plan, from: base, spec: spec, request: request, taken: taken, now: Date(timeIntervalSince1970: 1_800_000_000))
+        let next = StudioContextValidator.scenario(plan, from: base, spec: spec, request: request, taken: taken)
         check("REQ-013 the new scenario has a name and id of its own, the request as description, and kind custom",
               next.name == "Many projects 2" && next.id == StudioStore.safeID("Many projects 2") && next.id != base.id && next.kind == .custom
               && next.description == request && next.revision == 1, "\(next.name) \(next.id)")
@@ -888,9 +888,10 @@ extension UIStudioLifetimeHostTests {
         shown.role.user = .object(["name": .string("Test User"), "email": .string("test@example.com"), "apiKey": .string("sk-ant-abcdefghijklmnopqrstuvwxyz")])
         var secretSpec = spec
         secretSpec.seed["projects"]?[0] = .object(["id": .number(1), "name": .string("Apollo"), "status": .string("active"), "password": .string("hunter2secret")])
-        let page = StudioPrompts.editPrompt("Fill it with random numbers", selection: nil, scenario: shown, revision: nil, history: [],
-                                            redactor: redactor, clarification: nil, retryProblem: nil, route: "/projects",
-                                            pageImage: "/tmp/page.png", spec: secretSpec, refusedContext: ["projects 5: status must be one of active, archived"])
+        let page = StudioPrompts.editPrompt(StudioEditRequest(text: "Fill it with random numbers", scenario: shown, route: "/projects",
+                                                              pageImage: "/tmp/page.png", spec: secretSpec,
+                                                              refusedContext: ["projects 5: status must be one of active, archived"]),
+                                            redactor: redactor)
         check("DEC-010 a request without a selection is about the page", page.hasPrefix("No element is selected") && page.contains("Page route: /projects")
               && page.contains("A picture of the page: /tmp/page.png") && !page.contains("Selected element"), String(page.prefix(300)))
         check("REQ-013 the prompt lists entities with fields, ids and rules", page.contains("- projects (id field id, 3 records): name:string!, status:string!(active|archived)")
@@ -903,12 +904,12 @@ extension UIStudioLifetimeHostTests {
               && !page.contains("sk-ant-") && page.contains("test@example.com"), page)
         check("REQ-013 a refused change comes back with its problems", page.contains("Your previous context change was not saved")
               && page.contains("- projects 5: status must be one of active, archived") && page.hasSuffix("return the whole corrected change."))
-        let realAuthPrompt = StudioPrompts.editPrompt("Sign in", selection: nil, scenario: shown, revision: nil, history: [],
-                                                     redactor: redactor, clarification: nil, retryProblem: nil, supabaseAuthReal: true)
+        let realAuthPrompt = StudioPrompts.editPrompt(StudioEditRequest(text: "Sign in", scenario: shown, supabaseAuthReal: true),
+                                                     redactor: redactor)
         check("a real Supabase connection is not described as a mock", realAuthPrompt.contains("Supabase connection is set to Real")
               && !realAuthPrompt.contains("Built-in Supabase Auth is active"))
-        let elementPrompt = StudioPrompts.editPrompt("Why?", selection: StudioSelectionContext(["rect": ["x": 0, "y": 0, "width": 1, "height": 1], "tag": "h1", "selector": "h1"])!,
-                                                     scenario: nil, revision: nil, history: [], redactor: redactor, clarification: nil, retryProblem: nil)
+        let heading = StudioSelectionContext(["rect": ["x": 0, "y": 0, "width": 1, "height": 1], "tag": "h1", "selector": "h1"])!
+        let elementPrompt = StudioPrompts.editPrompt(StudioEditRequest(text: "Why?", selection: heading), redactor: redactor)
         check("DEC-010 a request with a selection is about the element, without an environment block when none is known",
               elementPrompt.hasPrefix("Selected element: h1") && !elementPrompt.contains("No element is selected") && !elementPrompt.contains("Simulated environment"))
 

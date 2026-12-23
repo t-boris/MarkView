@@ -115,7 +115,7 @@ final class BugBatch: ObservableObject {
             SimilarBugs.prompt(basket: inBasket.map { Self.candidate($0, root: root, length: 1_500) },
                                candidates: candidates.prefix(150).map { Self.candidate($0, root: root, length: 500) })
         }.value
-        let answer = await assistant.structured(Self.suggestKey, prompt: prompt, schema: SimilarBugs.schema, timeout: 180)
+        let answer = await assistant.structured(Self.suggestKey, prompt: prompt, schema: SimilarBugs.schema, options: .init(timeout: 180))
         // The basket may have changed while the AI was reading.
         guard let answer, store.root == root else {
             if store.root == root { suggestionError = assistant.error ?? "The AI did not answer." }

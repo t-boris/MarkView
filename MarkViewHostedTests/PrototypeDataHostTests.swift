@@ -509,12 +509,13 @@ extension EditorHostTests {
             let scope0 = ["src/theme.css": "t0", "src/Orders.tsx": "o0", "src/OrdersList.tsx": "l0", "src/Trade.tsx": "r0", "src/util.ts": "u0"]
             let exists: (String) -> Bool = { $0 != "src/Ghost.tsx" }
             let record = PrototypeBaseline.make(
-                version: 3, plan: "{}", styles: ["src/theme.css"],
-                screens: [(id: "orders", name: "Orders", sources: ["src/Orders.tsx", "src/OrdersList.tsx"]),
-                          (id: "trade", name: "Trade", sources: ["src/Trade.tsx", "src/Ghost.tsx"]),
-                          (id: "settings", name: "Settings", sources: [])],
+                version: 3,
+                build: .init(plan: "{}", styles: ["src/theme.css"],
+                             screens: [(id: "orders", name: "Orders", sources: ["src/Orders.tsx", "src/OrdersList.tsx"]),
+                                       (id: "trade", name: "Trade", sources: ["src/Trade.tsx", "src/Ghost.tsx"]),
+                                       (id: "settings", name: "Settings", sources: [])]),
                 components: [PrototypeFiles.Component(path: "src/OrdersList.tsx", label: "OrdersList", screens: ["Orders"], page: "components/orders-list.html")],
-                scope: scope0, site: site0, sourceExists: exists)
+                now: .init(scope: scope0, site: site0), sourceExists: exists)
             let byID = Dictionary(uniqueKeysWithValues: record.units.map { ($0.id, $0) })
             check(record.units.map(\.kind) == [.foundation, .screen, .screen, .screen, .component], "units: shell, screens, components in order")
             check(byID["trade"]?.sources == ["src/Trade.tsx"] && byID["trade"]?.incomplete == true, "a source that does not exist is dropped and the unit is incomplete")
@@ -587,29 +588,29 @@ extension EditorHostTests {
 
             // The baseline after an incremental sync: only what was rewritten and refreshed moves; the rest stays honest.
             var siteAfter = site0; siteAfter["screens/orders.js"] = "o2"; siteAfter["screens/trade.js"] = "edited"
-            let advanced = PrototypeBaseline.advanced(record, version: 5, rewritten: ["orders"], refreshed: ["orders"], scope: scope1, site: siteAfter)
+            let advanced = PrototypeBaseline.advanced(record, version: 5, rewritten: ["orders"], refreshed: ["orders"], now: .init(scope: scope1, site: siteAfter))
             let afterStatus = PrototypeBaseline.status(record: advanced, scope: scope1, site: siteAfter)
             check(advanced.syncedVersion == 5 && state("orders", afterStatus) == .inSync, "the rebuilt unit is in sync again")
             check(state("trade", afterStatus) == .prototypeEdited, "a Studio edit that was not overwritten still shows")
             check(afterStatus.unclaimed == ["src/util.ts"] && afterStatus.added == ["src/new.tsx"], "a changed file no unit lists and a new file are still reported: \(afterStatus.unclaimed) \(afterStatus.added)")
             check(state("src/OrdersList.tsx", afterStatus) == .inSync, "a component that shares no changed source stays in sync")
             // A unit that failed to rebuild keeps its old fingerprints, so it still shows as changed.
-            let failedRun = PrototypeBaseline.advanced(record, version: 5, rewritten: [], refreshed: [], scope: scope1, site: site0)
+            let failedRun = PrototypeBaseline.advanced(record, version: 5, rewritten: [], refreshed: [], now: .init(scope: scope1, site: site0))
             check(state("orders", PrototypeBaseline.status(record: failedRun, scope: scope1, site: site0)) == .codeChanged, "a unit that was not refreshed still shows code changed")
             // A source listed by a refreshed and a not refreshed unit is not advanced.
             var partial = record
             partial.units[1].sources = ["src/Orders.tsx", "src/Trade.tsx"]
             var scopeP = scope0; scopeP["src/Trade.tsx"] = "r1"
-            let half = PrototypeBaseline.advanced(partial, version: 6, rewritten: ["trade"], refreshed: ["trade"], scope: scopeP, site: site0)
+            let half = PrototypeBaseline.advanced(partial, version: 6, rewritten: ["trade"], refreshed: ["trade"], now: .init(scope: scopeP, site: site0))
             check(half.scope["src/Trade.tsx"] == "r0", "a source shared with a unit that was not refreshed stays at its old fingerprint")
             // A removed source of a refreshed unit is recorded as unreadable, not as a change.
             var scopeR = scope0; scopeR["src/Trade.tsx"] = nil
-            let removedRun = PrototypeBaseline.advanced(record, version: 6, rewritten: ["trade"], refreshed: ["trade"], scope: scopeR, site: site0)
+            let removedRun = PrototypeBaseline.advanced(record, version: 6, rewritten: ["trade"], refreshed: ["trade"], now: .init(scope: scopeR, site: site0))
             check(removedRun.scope["src/Trade.tsx"] == "" && PrototypeBaseline.status(record: removedRun, scope: scopeR, site: site0).unclaimed.isEmpty, "a removed source of a refreshed unit is no longer a difference")
             // The shell moves with its stylesheets without absorbing Studio edits of its files.
             var siteShell = site0; siteShell["app.js"] = "a-edited"
             var scopeS = scope0; scopeS["src/theme.css"] = "t9"
-            let shellRun = PrototypeBaseline.advanced(record, version: 7, rewritten: [], refreshed: ["shell"], scope: scopeS, site: siteShell)
+            let shellRun = PrototypeBaseline.advanced(record, version: 7, rewritten: [], refreshed: ["shell"], now: .init(scope: scopeS, site: siteShell))
             let shellStatus = PrototypeBaseline.status(record: shellRun, scope: scopeS, site: siteShell)
             check(state("shell", shellStatus) == .prototypeEdited && shellStatus.units.first { $0.unit.id == "shell" }?.changedSources == [],
                   "copying the stylesheets again clears the code difference of the shell and keeps its Studio edit")
@@ -627,7 +628,7 @@ extension EditorHostTests {
                   "each item names the components its files mark and the sources that also changed in the code")
             check(moved.history.map(\.version) == [5], "only the requests after the baseline count, not builds, restores or syncs: \(moved.history.map(\.version))")
             check(moved.codeChanged == ["src/Orders.tsx", "src/util.ts"], "the code files that changed since the baseline: \(moved.codeChanged)")
-            let brief = PrototypeHandoff.brief(title: "Shop", reference: "mv://prototype/shop", version: 7, siteRelative: "docs/prototypes/shop/site", changes: moved)
+            let brief = PrototypeHandoff.brief(for: .init(title: "Shop", reference: "mv://prototype/shop", version: 7, siteRelative: "docs/prototypes/shop/site"), changes: moved)
             check(brief.contains("RECONSTRUCTION") && brief.contains("Do not copy its markup") && brief.contains("`docs/prototypes/shop/site/`")
                   && brief.contains("last synced with the code at v3"), "the brief says what the prototype is and how not to use it")
             check(brief.contains("**Trade** (screen): prototype files `screens/trade.js`; reproduces the source components `src/Trade.tsx`, `src/Badge.tsx`")
@@ -805,12 +806,12 @@ extension EditorHostTests {
         let thinScreen = "App.register({ id: 'desk', render(ctx) { return ['Underlying', 'Refresh', 'Delta', 'Bid', 'Ask', 'Strike', 'Volume'].join(' '); } });"
 
         do {
-            let faithful = PrototypeFidelity.report(id: "desk", name: "Desk", evidence: [root + "/Desk.tsx"], otherEvidence: [], screen: faithfulScreen, read: read)
+            let faithful = PrototypeFidelity.report(of: .init(id: "desk", name: "Desk", evidence: [root + "/Desk.tsx"], script: faithfulScreen), otherEvidence: [], read: read)
             check(faithful != nil && faithful!.total >= 20, "the report counts the labels of the whole set (\(faithful?.total ?? -1))")
             check(faithful?.present == faithful?.total && faithful?.missing.isEmpty == true && faithful?.isThin == false,
                   "a screen that shows every label is complete (\(faithful?.present ?? -1) of \(faithful?.total ?? -1))")
 
-            let thin = PrototypeFidelity.report(id: "desk", name: "Desk", evidence: [root + "/Desk.tsx"], otherEvidence: [], screen: thinScreen, read: read)
+            let thin = PrototypeFidelity.report(of: .init(id: "desk", name: "Desk", evidence: [root + "/Desk.tsx"], script: thinScreen), otherEvidence: [], read: read)
             check(thin?.isThin == true, "a screen that shows a few labels is thin (\(thin?.percent ?? -1)%)")
             check(thin?.missing.contains(PrototypeFidelity.Missing(label: "Bid (Sell)", file: root + "/components/ChainTable.tsx")) == true,
                   "a missing label names the file that defines it")
@@ -818,16 +819,17 @@ extension EditorHostTests {
             check(thin?.files == [root + "/Desk.tsx", root + "/components/ChainTable.tsx"], "the report lists the files it read")
 
             // The shared sample data holds the labels of every screen: a screen is not complete because data.js has its words.
-            let alsoInData = PrototypeFidelity.report(id: "desk", name: "Desk", evidence: [root + "/Desk.tsx"], otherEvidence: [],
-                                                      screen: thinScreen + "\n/* data.js */ const DB = { cols: ['Open interest', 'Gamma', 'Theta', 'Calls', 'Puts'] };", read: read)
+            let alsoInData = PrototypeFidelity.report(of: .init(id: "desk", name: "Desk", evidence: [root + "/Desk.tsx"],
+                                                                script: thinScreen + "\n/* data.js */ const DB = { cols: ['Open interest', 'Gamma', 'Theta', 'Calls', 'Puts'] };"),
+                                                      otherEvidence: [], read: read)
             check(alsoInData?.missing.contains { $0.label == "Gamma" } == false, "a label written in the screen's own script counts, in any case")
-            check(PrototypeFidelity.report(id: "desk", name: "Desk", evidence: [root + "/Desk.tsx"], otherEvidence: [], screen: thinScreen.lowercased(), read: read)?.present ?? 0 > 0,
+            check(PrototypeFidelity.report(of: .init(id: "desk", name: "Desk", evidence: [root + "/Desk.tsx"], script: thinScreen.lowercased()), otherEvidence: [], read: read)?.present ?? 0 > 0,
                   "the same label in another case is the same label")
 
-            let small = PrototypeFidelity.report(id: "tiny", name: "Tiny", evidence: [root + "/components/ConfirmDialog.tsx"], otherEvidence: [], screen: "", read: read)
+            let small = PrototypeFidelity.report(of: .init(id: "tiny", name: "Tiny", evidence: [root + "/components/ConfirmDialog.tsx"], script: ""), otherEvidence: [], read: read)
             check(small != nil && small!.total < PrototypeFidelity.minLabels && small!.present == 0 && small!.isThin == false,
                   "a source with few labels is never thin, even when none is shown")
-            check(PrototypeFidelity.report(id: "x", name: "X", evidence: [root + "/Nope.tsx"], otherEvidence: [], screen: "", read: read) == nil,
+            check(PrototypeFidelity.report(of: .init(id: "x", name: "X", evidence: [root + "/Nope.tsx"], script: ""), otherEvidence: [], read: read) == nil,
                   "no readable source gives no report")
             check(PrototypeFidelity.summary(thin!).hasPrefix("\"Desk\" shows ") && PrototypeFidelity.summary(thin!).contains("labels of its source files ("),
                   "the summary names the screen and the share")
@@ -836,7 +838,7 @@ extension EditorHostTests {
         // MARK: - The repair request
 
         do {
-            let thin = PrototypeFidelity.report(id: "desk", name: "Desk", evidence: [root + "/Desk.tsx"], otherEvidence: [], screen: thinScreen, read: read)!
+            let thin = PrototypeFidelity.report(of: .init(id: "desk", name: "Desk", evidence: [root + "/Desk.tsx"], script: thinScreen), otherEvidence: [], read: read)!
             let text = PrototypeFidelity.repairInstruction(thin)
             check(text.contains("`screens/desk.js`") && text.contains("`\(root)/components/ChainTable.tsx`: "), "the request names the screen file and the source file")
             check(text.contains("\"Bid (Sell)\"") && text.contains("\"Calls\"") && !text.contains("\"Underlying\""), "it lists the missing labels, not the present ones")

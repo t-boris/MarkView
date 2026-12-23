@@ -2,6 +2,9 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
+#if canImport(MarkViewCore)
+import MarkViewCore
+#endif
 
 /// Before/after comparison (CAP-01, CAP-04): whether two captures are comparable, and their pixel difference. A pixel
 /// difference is an aid for review, never a proof that a feature is correct.
@@ -22,10 +25,22 @@ enum StudioImageDiff {
         if before.scenarioRevision != after.scenarioRevision { reasons.append("different scenario revisions") }
         if before.contractFingerprint != after.contractFingerprint { reasons.append("different simulated contracts") }
         let a = before.rendering, b = after.rendering
+        return reasons + screenDifferences(a, b) + presentationDifferences(a, b)
+    }
+
+    /// What differs in where the two were rendered.
+    private static func screenDifferences(_ a: StudioRendering, _ b: StudioRendering) -> [String] {
+        var reasons: [String] = []
         if a.viewport != b.viewport { reasons.append("viewport \(a.viewport.width)×\(a.viewport.height) vs \(b.viewport.width)×\(b.viewport.height)") }
         if a.devicePixelRatio != b.devicePixelRatio { reasons.append("pixel ratio \(a.devicePixelRatio) vs \(b.devicePixelRatio)") }
         if a.engine != b.engine { reasons.append("browser engine \(a.engine) vs \(b.engine)") }
         if a.os != b.os { reasons.append("system \(a.os) vs \(b.os)") }
+        return reasons
+    }
+
+    /// What differs in how the page was presented.
+    private static func presentationDifferences(_ a: StudioRendering, _ b: StudioRendering) -> [String] {
+        var reasons: [String] = []
         if a.locale != b.locale || a.timeZone != b.timeZone { reasons.append("locale or time zone") }
         if a.colorScheme != b.colorScheme { reasons.append("theme \(a.colorScheme) vs \(b.colorScheme)") }
         if Set(a.fonts) != Set(b.fonts) { reasons.append("loaded fonts") }
@@ -68,9 +83,10 @@ enum StudioImageDiff {
     static func rgba(_ image: CGImage) -> [UInt8]? {
         let width = image.width, height = image.height
         var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        guard let sRGB = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
         let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
             guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
-                                          bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                          bytesPerRow: width * 4, space: sRGB,
                                           bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
             context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
             return true
@@ -80,9 +96,9 @@ enum StudioImageDiff {
 
     static func makeImage(_ pixels: [UInt8], width: Int, height: Int) -> CGImage? {
         let data = Data(pixels) as CFData
-        guard let provider = CGDataProvider(data: data) else { return nil }
+        guard let provider = CGDataProvider(data: data), let sRGB = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
         return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
-                       space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                       space: sRGB, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
                        provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
     }
 
@@ -93,7 +109,12 @@ enum StudioImageDiff {
 
     @discardableResult
     static func writePNG(_ image: CGImage, to url: URL) -> Bool {
-        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        } catch {
+            // Writing the picture then fails too and is reported to the caller by the result.
+            AppLog.store.error("UI Studio: the folder of a picture could not be made: \(error.localizedDescription, privacy: .private)")
+        }
         guard let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else { return false }
         CGImageDestinationAddImage(destination, image, nil)
         return CGImageDestinationFinalize(destination)

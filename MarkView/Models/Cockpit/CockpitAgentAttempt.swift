@@ -4,82 +4,6 @@ import Darwin
 import MarkViewCore
 
 /// One step gets a fresh existing agent terminal and a one-use reporting ticket.
-/// The signs of life of one step attempt: the agent's calls to MarkView and, until the first of them, what its terminal
-/// prints. An agent that never took its assignment is restarted; one that took it and stopped reporting is asked first.
-struct CockpitStepPulse: Equatable {
-    let started: Date
-    private(set) var lastCall: Date?
-    /// How many checks in a row found the terminal back at its shell.
-    private(set) var shellChecks = 0
-    /// When Cockpit asked the agent in its terminal for a report, nil once the agent has called MarkView again (DEC-041).
-    private(set) var remindedAt: Date?
-
-    init(started: Date) { self.started = started }
-
-    mutating func noteCall(at date: Date) { lastCall = date; remindedAt = nil }
-
-    /// What Cockpit types into the terminal of an agent that took its step and then stopped reporting.
-    static let reminder = "Cockpit: no report from this step for a while. Call markview_cockpit_report_progress with what you are doing now, "
-        + "or markview_cockpit_complete_step if the step is done or cannot be done."
-
-    /// Whether the agent is asked for a report now: it took its step (it called MarkView at least once) and has made no call for
-    /// `threshold` since. What its terminal prints is not counted, since an idle agent's screen can repaint for ever (BUG-150);
-    /// an agent at work reads the line at its next pause and reports, an idle one wakes up on it. Asked once per silence.
-    func reminderDue(now: Date, threshold: TimeInterval = CockpitRun.silenceThreshold) -> Bool {
-        guard let lastCall, remindedAt == nil, !agentEnded else { return false }
-        return now.timeIntervalSince(lastCall) >= threshold
-    }
-
-    mutating func noteReminder(at date: Date) { remindedAt = date }
-
-    /// One check of the terminal's foreground: true when no program of the shell runs in it, nil when that is not known
-    /// (the start command or the assignment is still on its way, or the terminal has no local PTY).
-    mutating func noteShell(inForeground: Bool?) { shellChecks = inForeground == true ? shellChecks + 1 : 0 }
-
-    /// The agent's command is gone: two checks in a row, so the moment between the typed command and its start does not count.
-    var agentEnded: Bool { shellChecks >= 2 }
-
-    /// How long the attempt has shown no sign of life.
-    func quiet(now: Date, lastOutput: Date?) -> TimeInterval {
-        let latest = [started, lastCall, lastOutput].compactMap { $0 }.max() ?? started
-        return max(0, now.timeIntervalSince(latest))
-    }
-
-    /// The reason an attempt is interrupted with, nil while it shows signs of life: its command ended, it never took its
-    /// step (`startThreshold` with a silent terminal, `threshold` with a printing one), or it took it, stopped calling
-    /// MarkView and did not answer Cockpit's question within `answerThreshold`.
-    func interruption(now: Date, lastOutput: Date?, threshold: TimeInterval = CockpitRun.silenceThreshold,
-                      startThreshold: TimeInterval = CockpitRun.startSilenceThreshold,
-                      answerThreshold: TimeInterval = CockpitRun.reminderAnswerThreshold) -> String? {
-        if agentEnded { return "The agent's command ended and left its terminal at the shell prompt without reporting a result." }
-        let seconds = quiet(now: now, lastOutput: lastOutput)
-        if lastCall == nil {
-            // The assignment was never taken (BUG-150): an agent at work reports within seconds, and its screen is not
-            // evidence of work, since an idle one can repaint for ever.
-            if seconds >= startThreshold {
-                return "The agent did not start on its assignment: \(Int(seconds / 60)) minutes after it was given the step it had made no call to MarkView and nothing was printed in its terminal."
-            }
-            let given = now.timeIntervalSince(started)
-            if given >= threshold {
-                return "The agent did not start on its assignment: it made no call to MarkView in the \(Int(given / 60)) minutes since it was given the step."
-            }
-            return nil
-        }
-        // After its first call the agent is asked before it is ended, silent terminal or not (DEC-041).
-        guard let remindedAt, let lastCall, now.timeIntervalSince(remindedAt) >= answerThreshold else { return nil }
-        return "The agent stopped reporting: it made no call to MarkView for \(Int(now.timeIntervalSince(lastCall) / 60)) minutes, "
-            + "\(Int(now.timeIntervalSince(remindedAt) / 60)) of them after Cockpit asked for a report in its terminal."
-    }
-
-    /// The reason with what the terminal showed last, so that a question the agent's program asked at its start
-    /// ("Trust this folder?") or the error it ended with is in the pause itself (BUG-149).
-    static func reason(_ reason: String, screen: String?) -> String {
-        let lines = (screen ?? "").split(whereSeparator: \.isNewline)
-            .map { String($0.trimmingCharacters(in: .whitespaces).prefix(160)) }.filter { !$0.isEmpty }.suffix(8)
-        return lines.isEmpty ? reason : reason + " The terminal's last lines:\n" + lines.joined(separator: "\n")
-    }
-}
-
 @MainActor
 final class CockpitAgentAttempt: TerminalCloseObserver {
     /// How a step's commits name their work, so that MarkView ties the run's merged work to its features and bugs and their statuses can
@@ -103,23 +27,10 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
     private var watchdogExited: CockpitExitSignal?
     private var terminationTask: Task<Void, Never>?
     private var terminalExitObservation: AnyCancellable?
-    private let onProgress: (CockpitProgress) async throws -> Void
-    /// Told how many times the step's agent has moved a bug into fixing.
-    private let onFixCycle: (Int) -> Void
-    /// Told of every MarkView tool call of the step's agent (the tool, and the reason when it was refused), for the run's timeline.
-    private let onGate: (String, String?) -> Void
-    /// Told that the step's agent was asked in its terminal for a report, with how long it had made no call (DEC-041).
-    private let onReminder: (TimeInterval) -> Void
-    /// The supervisor takes the prompt and the current step's model, and returns its answer or throws.
-    private let askSupervisor: ((String, CLITool?, String?) async throws -> CockpitSupervisor.Answer)?
-    /// Told of every question the step asked and what came back, for the run's log.
-    private let onExchange: (CockpitSupervisorExchange) -> Void
-    /// What the person has switched off, and what the person told the supervisor, as of now. Asked on every gate
-    /// call and every question, so a lever or a note counts from the agent's next move.
-    private let liveCuts: () -> CockpitLiveSwitches
-    private let liveNotes: () -> [CockpitCuratorNote]
-    /// The review findings of the step's run as of the moment the agent asks for them (`markview_cockpit_findings`).
-    private let findings: () -> String
+    /// What the step reads of the run while it works.
+    let inputs: CockpitAttemptInputs
+    /// Where the step reports what happens to it.
+    private let events: CockpitAttemptEvents
     /// One line per step of the plan, for the supervisor's context.
     var planOutline: [String] = []
     /// The model of the step about to run, from the approved plan: the runtime does not carry it, so the session sets it before each step.
@@ -147,41 +58,30 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
     var runStartedAt: Date? = nil
     /// Steps explicitly skipped by the owner before continuing, so the final verifier treats their criteria as owner-waived.
     var ownerSkippedSteps: [String] = []
-    /// Called once the pre-step workspace snapshot is captured before the agent starts (for interruption reconciliation).
-    private let onBeforeSnapshot: (@MainActor (CockpitStepAudit.Snapshot) -> Void)?
-    /// Called after the step's terminal finishes stopping, with the post-step snapshot (if captured) and whether side-effecting MarkView tools ran.
-    private let onStepEnded: (@MainActor (_ afterSnapshot: CockpitStepAudit.Snapshot?, _ hadSideEffects: Bool) -> Void)?
     private var snapshotRoot: URL { (checkoutRoot ?? root).standardizedFileURL }
-    /// Told, when a step has ended and its terminal's group was stopped, which of the processes it started are still alive.
-    private let onSurvivors: ([CockpitProcessRecord]) -> Void
     private let delegates = CockpitDelegateWatch()
     private var ledger = CockpitSupervisor.Ledger()
 
-    init(assistants: any AssistantProviding, root: URL, onFixCycle: @escaping (Int) -> Void = { _ in },
-         onGate: @escaping (String, String?) -> Void = { _, _ in },
-         onReminder: @escaping (TimeInterval) -> Void = { _ in },
-         askSupervisor: ((String, CLITool?, String?) async throws -> CockpitSupervisor.Answer)? = nil,
-         onExchange: @escaping (CockpitSupervisorExchange) -> Void = { _ in },
-         liveCuts: @escaping () -> CockpitLiveSwitches = { CockpitLiveSwitches() },
-         liveNotes: @escaping () -> [CockpitCuratorNote] = { [] },
-         findings: @escaping () -> String = { CockpitManagedState().findingsList() },
-         onProgress: @escaping (CockpitProgress) async throws -> Void = { _ in },
-         onSurvivors: @escaping ([CockpitProcessRecord]) -> Void = { _ in },
-         onBeforeSnapshot: (@MainActor (CockpitStepAudit.Snapshot) -> Void)? = nil,
-         onStepEnded: (@MainActor (_ afterSnapshot: CockpitStepAudit.Snapshot?, _ hadSideEffects: Bool) -> Void)? = nil) {
-        self.assistants = assistants; self.root = root.standardizedFileURL; self.onProgress = onProgress; self.onSurvivors = onSurvivors
-        self.onFixCycle = onFixCycle; self.onGate = onGate; self.onReminder = onReminder; self.askSupervisor = askSupervisor
-        self.onExchange = onExchange; self.liveCuts = liveCuts; self.liveNotes = liveNotes; self.findings = findings
-        self.onBeforeSnapshot = onBeforeSnapshot; self.onStepEnded = onStepEnded
+    init(assistants: any AssistantProviding, root: URL, inputs: CockpitAttemptInputs = CockpitAttemptInputs(),
+         events: CockpitAttemptEvents = CockpitAttemptEvents()) {
+        self.assistants = assistants; self.root = root.standardizedFileURL
+        self.inputs = inputs; self.events = events
+    }
+
+    /// A step about to start in its terminal.
+    private struct StepStart {
+        let task: CockpitHostTask
+        let terminal: TerminalSession
+        let pty: (descriptor: Int32, shell: pid_t)
+        let exited: CockpitExitSignal
+        let readOnly: Bool
     }
 
     func run(_ task: CockpitHostTask) async -> CockpitHostReply {
-        guard !Task.isCancelled, let assistants,
-              let tool = CLITool.allCases.first(where: { $0.displayName == task.step.agent }),
-              tool.isMCPServiceEnabled(AgentMCPServer.markviewName),
-              let terminal = assistants.openAITerminal(TerminalProfile(tool), resuming: false, model: stepModel) else {
+        guard let opened = openTerminal(agent: task.step.agent) else {
             return Self.failure("The assigned agent or its MarkView project tools are unavailable.")
         }
+        let (assistants, terminal) = (opened.assistants, opened.terminal)
         let auditRoot = snapshotRoot
         let terminalDir = terminal.directory.standardizedFileURL
         guard terminalDir == root || terminalDir == auditRoot else {
@@ -195,15 +95,8 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
             terminal.terminateCockpitStep()
             return Self.failure("The step was interrupted.")
         }
-        onBeforeSnapshot?(before)
-        // The file audit holds the step to the controls with the cuts in force when it begins; a cut made during the step is the gate's.
-        let enforceReadOnly = readOnly || (task.isFinalStep == true && task.recoveryAttempt == nil) || task.recoveryReadOnly == true
-        let effectiveChanges: CockpitStepAudit.ChangeRule = enforceReadOnly ? .forbidden : changes
-        audited = (before, CockpitControls(storedJSON: task.controls).narrowed(by: liveCuts()), effectiveChanges)
-        session = terminal
-        progress = nil
-        // One attempt object serves every step of the run: what a step asked the supervisor is not carried into the next.
-        ledger = CockpitSupervisor.Ledger()
+        events.onBeforeSnapshot?(before)
+        let enforceReadOnly = prepare(terminal, for: task, before: before)
         assistants.showAIConsole()
         terminal.start()
         guard let pty = terminal.duplicateCockpitPTY() else {
@@ -213,96 +106,10 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
         }
         let exited = CockpitExitSignal()
         watchdogExited = exited
+        let start = StepStart(task: task, terminal: terminal, pty: (pty.descriptor, pty.shell), exited: exited, readOnly: enforceReadOnly)
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
-                guard !Task.isCancelled else {
-                    close(pty.descriptor)
-                    terminal.terminateCockpitStep()
-                    watchdogExited = nil
-                    continuation.resume(returning: Self.failure("The step was interrupted.")); return
-                }
-                self.continuation = continuation
-                delegates.start(shell: pty.shell)
-                let ticket = CockpitAgentRegistry.register(root: root, progress: { [weak self] value in
-                    guard let self else { throw CancellationError() }
-                    self.progress = value
-                    try await self.onProgress(value)
-                }, ask: { [weak self] question in
-                    await self?.supervise(question, task: task) ?? CockpitSupervisor.failureReply("the step has ended")
-                }, findings: { [weak self] in self?.findings() ?? CockpitManagedState().findingsList() },
-                   waitForShutdown: { [weak self] in await self?.terminationTask?.value }) { [weak self] reply in self?.finish(reply) }
-                self.ticket = ticket
-                CockpitAgentRegistry.restrict(ticket, policy: CockpitStepPolicy(controls: CockpitControls(storedJSON: task.controls), readOnly: enforceReadOnly),
-                                              cuts: { [weak self] in self?.liveCuts() ?? CockpitLiveSwitches() }, shell: pty.shell,
-                                              onFixCycle: { [weak self] count in self?.onFixCycle(count) },
-                                              onActivity: { [weak self] tool, refusal in
-                                                  self?.pulse?.noteCall(at: Date())
-                                                  self?.onGate(tool, refusal)
-                                              })
-                watchPulse()
-                terminalExitObservation = terminal.exitEvents.sink { [weak self] _ in
-                    self?.cancel(reason: "The agent terminal exited before reporting a result.")
-                }
-                terminal.closeObserver = self
-                do {
-                    let data = try JSONEncoder().encode(task)
-                    let assignment = String(decoding: data, as: UTF8.self)
-                    let recoveryNote = task.recoveryAttempt.map { attempt in
-                        if task.recoveryReadOnly == true {
-                            return "This is authorized read-only evidence recovery attempt \(attempt) after final verification. Perform ONLY read operations (do not edit source files, commit, create scenarios, file or update bugs, or deploy). Gather fresh evidence for the missing criteria from the workspace, priorResults, git, tests, or CI logs, then call markview_cockpit_complete_step with passed true and the evidence in detail so final verification can recheck.\n"
-                        }
-                        return "This is authorized bounded recovery attempt \(attempt) for a failed prerequisite or verification gap. Inspect the prior failure in priorResults, resolve the blocker within the approved controls so verification can re-check, and call markview_cockpit_complete_step with passed true when ready (or passed false with failureCause and neededInput stating the exact input or decision needed from the person if the blocker persists).\n"
-                    } ?? ""
-                    let isFinalVerification = task.isFinalStep == true && task.recoveryAttempt == nil
-                    let readOnlyStepNote = (enforceReadOnly && task.recoveryAttempt == nil && !isFinalVerification)
-                        ? "This step is strictly read-only: perform ONLY read operations (do not edit source files, commit, create scenarios, modify bugs/issues, or deploy). MarkView enforces a read-only tool policy and audits the checkout before and after this step.\n"
-                        : ""
-                    let runContextBlock = Self.runContextNote(startedAt: self.runStartedAt, skippedSteps: self.ownerSkippedSteps, isFinalStep: isFinalVerification)
-                    let prompt = """
-                    \(recoveryNote)This is one step of a user-approved Copilot Cockpit plan. Work only on the assignment below.
-                    The controls in the assignment bind you. MarkView refuses the MarkView tools they forbid and compares the project before and after your step:
-                    when fixes are disabled, report findings without changing source files; when deployment is disabled, do not deploy by any route;
-                    when filing bugs is disabled, describe problems in your report instead. A refused call is not a puzzle to get around: report it as a blocker.
-                    You cannot start or drive other agents through MarkView during a step.
-                    \(self.delegation.map { "You may hand independent parts of this assignment to \($0). They stay within this assignment, its controls and your permissions. Wait for each to finish, or stop it, before you report, and list every delegated piece in delegates with its outcome: delegated work left outstanding fails the step, and MarkView checks which processes of this terminal are still running when the step ends." } ?? "Do not delegate any of this assignment: do not start subagents, agent teams, fleets, workflows or other agents. MarkView checks which processes of this terminal are still running when the step ends.")
-                    \(self.managedBrief ?? "")
-                    \(self.group == nil ? "" : "This step runs at the same time as other steps of the plan, in the same checkout. Do not change source files, do not commit and do not create scenarios: MarkView compares the project before the group and after its last step and fails every step of the group if anything changed. Report what needs changing instead.")
-                    \(CockpitControls(storedJSON: task.controls).narrowed(by: liveCuts()).supervisor
-                        ? "When you need a decision you cannot make from the assignment and the controls, call markview_cockpit_ask with ticket \(ticket.uuidString) and your question: the supervisor answers at once. Nobody else will be asked and nothing waits for a person, so do not print a question into the terminal and wait for it. If the answer says the matter is outside the plan, do not act on it: record it as a blocker."
-                        : "There is no supervisor in this run and nobody to ask: decide conservatively inside the controls, say what you decided in your step report, or record a blocker.")
-                    \(CockpitAgentAttempt.commitRule)
-                    When building is disabled, do not claim checks against a newly built version were performed. Build and checks are instructions only: MarkView cannot check them.
-                    If this assignment names qaScenarioID, MarkView will run that exact reviewed QA scenario after your report; do not run it separately.
-                    A prior result with continuedAfterFailure true is a step that failed and that the run went on past: take its blockers and the bugs it filed (progress.bugs) into account, and record a blocker when your assignment needs what it did not achieve.
-                    If isFinalStep is true, explicitly evaluate each success criterion against evidence, report unmet criteria as blockers, and report passed only if the criteria are met.
-                    \(readOnlyStepNote)\(runContextBlock)
-                    Use the available MarkView project and browser tools as appropriate. Once you have finished this step, call markview_cockpit_complete_step
-                    with ticket \(ticket.uuidString), passed, detail (evidence and blockers), build (the build identifier or an empty string), neededInput (when passed is false and you need specific input, credentials, or a decision from the person before retrying), and failureCause (when passed is false, choose the typed cause such as lint_failure, test_failure, build_failure, ci_failure, transient_failure, missing_evidence, authentication_required, approval_required, control_blocked, unknown_side_effects, needs_input, or other; use authentication_required ONLY for an actual login/MFA/credential/external authorization challenge).
-                    While working, call markview_cockpit_report_progress with the same ticket to report the pass number, activity, scenario coverage, bugs, confirmed fixes, latest change, blockers, and build log path where known. On the final step include criteriaResults for every stated success criterion, with exact criterion text, met or unmet, and supporting evidence, and list any earlier recorded failures or bugs verified resolved in resolvedFailures.
-                    Report whether the completion condition was actually met. Your terminal session ends after your report; do not start subsequent steps.
-                    \(CockpitCuratorNote.block(liveNotes()).map { "\n" + $0 + "\n" } ?? "")
-                    Assignment and prior results (JSON):
-                    \(assignment)
-                    """
-                    let root = self.root
-                    watchdogTask = Task { [weak self, weak terminal] in
-                        do {
-                            let watcher = try await CockpitService.forProject(root).watchdog(ptyDescriptor: pty.descriptor, shell: pty.shell,
-                                                                                          // task: a non-async callback tells the exit signal once; the actor call ends at once and touches nothing of this step
-                                                                                          onExit: { Task { await exited.finish() } })
-                            guard let self, let terminal, self.ticket == ticket, terminal.shellPID == pty.shell, !Task.isCancelled else {
-                                watcher.stop(); return
-                            }
-                            self.watchdog = watcher
-                            terminal.pasteWhenReady(prompt, submit: true)
-                        } catch { self?.cancel(reason: "The terminal watchdog could not start.") }
-                    }
-                } catch {
-                    close(pty.descriptor)
-                    // task: tells the exit signal once, so that nothing waits for a watchdog that never started; the actor call ends at once
-                    Task { await exited.finish() }
-                    cancel(reason: "The step assignment could not be prepared.")
-                }
+                self.begin(start, continuation: continuation)
             }
         } onCancel: {
             Task { @MainActor [weak self] in
@@ -311,6 +118,104 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
                 self?.group?.abandon()
             }
         }
+    }
+
+    /// A fresh terminal of the step's agent; nil when the agent or its MarkView tools are unavailable, or the step is already cancelled.
+    private func openTerminal(agent: String) -> (assistants: any AssistantProviding, terminal: TerminalSession)? {
+        guard !Task.isCancelled, let assistants,
+              let tool = CLITool.allCases.first(where: { $0.displayName == agent }),
+              tool.isMCPServiceEnabled(AgentMCPServer.markviewName),
+              let terminal = assistants.openAITerminal(TerminalProfile(tool), resuming: false, model: stepModel) else { return nil }
+        return (assistants, terminal)
+    }
+
+    /// Takes the step's audit and terminal and forgets what the step before asked; returns whether the step is strictly read-only.
+    private func prepare(_ terminal: TerminalSession, for task: CockpitHostTask, before: CockpitStepAudit.Snapshot) -> Bool {
+        // The file audit holds the step to the controls with the cuts in force when it begins; a cut made during the step is the gate's.
+        let enforceReadOnly = readOnly || (task.isFinalStep == true && task.recoveryAttempt == nil) || task.recoveryReadOnly == true
+        let effectiveChanges: CockpitStepAudit.ChangeRule = enforceReadOnly ? .forbidden : changes
+        audited = (before, CockpitControls(storedJSON: task.controls).narrowed(by: inputs.liveCuts()), effectiveChanges)
+        session = terminal
+        progress = nil
+        // One attempt object serves every step of the run: what a step asked the supervisor is not carried into the next.
+        ledger = CockpitSupervisor.Ledger()
+        return enforceReadOnly
+    }
+
+    /// Registers the step's ticket, watches it and hands the agent its assignment; `finish` resumes `continuation`.
+    private func begin(_ start: StepStart, continuation: CheckedContinuation<CockpitHostReply, Never>) {
+        let terminal = start.terminal
+        guard !Task.isCancelled else {
+            close(start.pty.descriptor)
+            terminal.terminateCockpitStep()
+            watchdogExited = nil
+            continuation.resume(returning: Self.failure("The step was interrupted.")); return
+        }
+        self.continuation = continuation
+        delegates.start(shell: start.pty.shell)
+        let ticket = registerTicket(for: start)
+        self.ticket = ticket
+        watchPulse()
+        terminalExitObservation = terminal.exitEvents.sink { [weak self] _ in
+            self?.cancel(reason: "The agent terminal exited before reporting a result.")
+        }
+        terminal.closeObserver = self
+        do {
+            let prompt = try assignmentPrompt(for: start.task, ticket: ticket, readOnly: start.readOnly)
+            deliver(prompt, to: start, ticket: ticket)
+        } catch {
+            close(start.pty.descriptor)
+            let exited = start.exited
+            // task: tells the exit signal once, so that nothing waits for a watchdog that never started; the actor call ends at once
+            Task { await exited.finish() }
+            cancel(reason: "The step assignment could not be prepared.")
+        }
+    }
+
+    private func registerTicket(for start: StepStart) -> UUID {
+        let task = start.task
+        let handlers = CockpitTicketHandlers(progress: { [weak self] value in
+            guard let self else { throw CancellationError() }
+            self.progress = value
+            try await self.events.onProgress(value)
+        }, ask: { [weak self] question in
+            await self?.supervise(question, task: task) ?? CockpitSupervisor.failureReply("the step has ended")
+        }, findings: { [weak self] in self?.inputs.findings() ?? CockpitManagedState().findingsList() },
+           waitForShutdown: { [weak self] in await self?.terminationTask?.value })
+        let ticket = CockpitAgentRegistry.register(root: root, handlers: handlers) { [weak self] reply in self?.finish(reply) }
+        let restriction = CockpitStepRestriction(
+            policy: CockpitStepPolicy(controls: CockpitControls(storedJSON: task.controls), readOnly: start.readOnly),
+            shell: start.pty.shell, cuts: { [weak self] in self?.inputs.liveCuts() ?? CockpitLiveSwitches() })
+        CockpitAgentRegistry.restrict(ticket, to: restriction,
+                                      onFixCycle: { [weak self] count in self?.events.onFixCycle(count) },
+                                      onActivity: { [weak self] tool, refusal in
+                                          self?.pulse?.noteCall(at: Date())
+                                          self?.events.onGate(tool, refusal)
+                                      })
+        return ticket
+    }
+
+    /// Starts the terminal's watchdog and, once it watches, types the assignment into the terminal.
+    private func deliver(_ prompt: String, to start: StepStart, ticket: UUID) {
+        let root = self.root, pty = start.pty, exited = start.exited, terminal = start.terminal
+        // task: a non-async callback tells the exit signal once; the actor call ends at once and touches nothing of this step
+        let onExit: @Sendable () -> Void = { Task { await exited.finish() } }
+        watchdogTask = Task { [weak self, weak terminal] in
+            do {
+                let watcher = try await CockpitService.forProject(root).watchdog(ptyDescriptor: pty.descriptor, shell: pty.shell, onExit: onExit)
+                guard let self else { watcher.stop(); return }
+                self.typeAssignment(prompt, into: terminal, watchedBy: watcher, ticket: ticket, shell: pty.shell)
+            } catch { self?.cancel(reason: "The terminal watchdog could not start.") }
+        }
+    }
+
+    /// Types the assignment into the watched terminal, unless the step ended while its watchdog was starting.
+    private func typeAssignment(_ prompt: String, into terminal: TerminalSession?, watchedBy watcher: CockpitChild, ticket: UUID, shell: pid_t) {
+        guard let terminal, self.ticket == ticket, terminal.shellPID == shell, !Task.isCancelled else {
+            watcher.stop(); return
+        }
+        watchdog = watcher
+        terminal.pasteWhenReady(prompt, submit: true)
     }
 
     func terminalWillClose() { cancel(reason: "The agent terminal was closed before reporting a result.") }
@@ -336,7 +241,7 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
                     session.pasteInBackground(CockpitStepPulse.reminder, submit: true)
                     pulse.noteReminder(at: now)
                     self.pulse = pulse
-                    self.onReminder(pulse.lastCall.map(now.timeIntervalSince) ?? 0)
+                    self.events.onReminder(pulse.lastCall.map(now.timeIntervalSince) ?? 0)
                 }
                 return
             }
@@ -359,6 +264,20 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
         let refusals = ticket.map(CockpitAgentRegistry.refusals) ?? []
         let hadSideEffects = ticket.map(CockpitAgentRegistry.hadSideEffectToolCalls(for:)) ?? false
         ticket = nil
+        let (reaping, exited) = stopTerminal()
+        let reported = withReport(reply, refusals: refusals)
+        let audit = reply.error.isEmpty ? audited : nil
+        audited = nil
+        let ended = CockpitEndedStep(reaping: reaping, exited: exited, seen: delegates.stop(), allowDelegation: delegation != nil,
+                                     group: group, audit: audit, auditRoot: snapshotRoot, hadSideEffects: hadSideEffects, events: events)
+        // The next Temporal step must not start while this terminal's process group is still stopping.
+        terminationTask = Task {
+            continuation.resume(returning: await ended.settle(reported))
+        }
+    }
+
+    /// Stops watching the step and ends its terminal; returns what to wait for until its processes are gone.
+    private func stopTerminal() -> (reaping: Task<Void, Never>?, exited: CockpitExitSignal?) {
         pulse = nil
         PollingScheduler.app.stop(key: pulseKey)
         watchdogTask?.cancel(); watchdogTask = nil
@@ -369,72 +288,37 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
         session?.closeObserver = nil
         let reaping = session?.terminateCockpitStep(beforeReap: { await exited?.wait() })
         session = nil
+        return (reaping, exited)
+    }
+
+    /// The reply with the step's last progress and what the gate refused.
+    private func withReport(_ reply: CockpitHostReply, refusals: [String]) -> CockpitHostReply {
         var reported = reply
         reported.result.progress = progress
         if !refusals.isEmpty {
-            reported.result.detail += (reported.result.detail.isEmpty ? "" : "\n\n")
-                + "MarkView refused \(refusals.count) tool call(s) during this step under the Cockpit controls:\n"
-                + refusals.map { "- " + $0 }.joined(separator: "\n")
+            reported.result.appendDetail("MarkView refused \(refusals.count) tool call(s) during this step under the Cockpit controls:\n"
+                + refusals.map { "- " + $0 }.joined(separator: "\n"))
         }
-        let audit = reply.error.isEmpty ? audited : nil
-        audited = nil
-        let auditRoot = snapshotRoot
-        let base = reported
-        let seen = delegates.stop()
-        let allowDelegation = self.delegation != nil
-        let survivorsSeen = onSurvivors
-        let stepEnded = onStepEnded
-        let group = self.group
-        // The next Temporal step must not start while this terminal's process group is still stopping. The "after" picture is
-        // taken only then, so the agent cannot still be changing files; a group's only when every member has ended.
-        terminationTask = Task {
-            await reaping?.value
-            await exited?.wait()
-            // When delegation is off, cleanly reap any lingering shell/polling children (e.g. `sleep` or `gh pr checks`)
-            // left behind after complete_step before auditing survivors, so harmless poll shells never fail a passing step.
-            var survivors = await Task.detached { CockpitDelegateWatch.alive(seen) }.value
-            if !survivors.isEmpty && !allowDelegation {
-                survivors = await CockpitDelegateWatch.stop(survivors, grace: 1)
-            }
-            var finalized = base
-            var after: CockpitStepAudit.Snapshot?
-            if audit == nil { group?.abandon() } else if let group { after = await group.after() } else { after = await Self.snapshot(of: auditRoot) }
-            if let audit, let after {
-                let found = CockpitStepAudit.violations(before: audit.before, after: after, controls: audit.controls, changes: audit.changes)
-                let notes = CockpitStepAudit.limits(of: after, controls: audit.controls, changes: audit.changes)
-                if !found.isEmpty {
-                    finalized.result.passed = false
-                    let separator = finalized.result.detail.isEmpty ? "" : "\n\n"
-                    let compared = group == nil ? "the step" : "the steps that ran at the same time"
-                    let list = found.map { "- \($0)" }.joined(separator: "\n")
-                    finalized.result.detail += "\(separator)Cockpit control violation, found by comparing the project before and after \(compared):\n\(list)"
-                }
-                if !notes.isEmpty {
-                    finalized.result.detail += (finalized.result.detail.isEmpty ? "" : "\n\n") + notes.joined(separator: "\n")
-                }
-            }
-            stepEnded?(after, hadSideEffects)
-            // What the step started and the end of its group did not stop: a delegate that may still write to the checkout (REQ-003).
-            survivorsSeen(survivors)
-            if !survivors.isEmpty, finalized.error.isEmpty {
-                finalized.result.passed = false
-                finalized.result.detail += (finalized.result.detail.isEmpty ? "" : "\n\n")
-                    + "Processes this step started are still running after it ended, so its work is not accounted for:\n"
-                    + survivors.map { "- \($0.command) (process \($0.pid))" }.joined(separator: "\n")
-            }
-            continuation.resume(returning: finalized)
-        }
+        return reported
     }
 
+    private static func failure(_ message: String) -> CockpitHostReply {
+        CockpitHostReply(result: CockpitHostResult(passed: false, detail: "", build: ""), error: message)
+    }
+}
+
+// MARK: - The supervisor
+
+extension CockpitAgentAttempt {
     /// The agent's question to the supervisor: asked once per distinct question, at most `questionsPerStep` of them, and never waited on.
     func supervise(_ question: CockpitSupervisor.Question, task: CockpitHostTask) async -> String {
-        guard CockpitControls(storedJSON: task.controls).narrowed(by: liveCuts()).supervisor, let askSupervisor else { return CockpitSupervisor.disabledReply }
+        guard CockpitControls(storedJSON: task.controls).narrowed(by: inputs.liveCuts()).supervisor, let askSupervisor = inputs.askSupervisor else { return CockpitSupervisor.disabledReply }
         switch ledger.admit(question.text) {
         case .repeated(let reply): return reply
         case .exhausted: return CockpitSupervisor.exhaustedReply
         case .ask: break
         }
-        let prompt = CockpitSupervisor.prompt(task: task, outline: planOutline, question: question, progress: progress, notes: liveNotes())
+        let prompt = CockpitSupervisor.prompt(task: task, outline: planOutline, question: question, progress: progress, notes: inputs.liveNotes())
         var exchange = CockpitSupervisorExchange(stepID: task.step.id, asked: Date(), question: CockpitSupervisor.clip(question.text, to: CockpitSupervisor.textLimit),
                                                  answer: "", outOfScope: false, failed: false)
         let reply: String
@@ -447,10 +331,14 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
             reply = CockpitSupervisor.failureReply(CockpitSupervisor.clip((error as? LocalizedError)?.errorDescription ?? "no usable answer", to: 200))
             exchange.answer = reply; exchange.failed = true
         }
-        onExchange(exchange)
+        events.onExchange(exchange)
         return reply
     }
+}
 
+// MARK: - What a step is told and pictured
+
+extension CockpitAgentAttempt {
     /// The git-changed files with their content hashes (UI Studio's revision probe), and the QA scenarios that exist.
     static func snapshot(of root: URL) async -> CockpitStepAudit.Snapshot {
         let (_, working) = await StudioRevisionProbe.compute(root: root)
@@ -475,86 +363,5 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
             lines.append("Final verification is strictly read-only: perform ONLY read operations (do not edit source files, commit, create scenarios, modify bugs/issues, or deploy). MarkView enforces a read-only tool policy and audits the checkout before and after this step.")
         }
         return lines.joined(separator: "\n")
-    }
-
-    private static func failure(_ message: String) -> CockpitHostReply {
-        CockpitHostReply(result: CockpitHostResult(passed: false, detail: "", build: ""), error: message)
-    }
-}
-
-/// The project as it was before a group of steps that run at the same time and as it is after the last of them ended (REQ-005). A
-/// member that writes cannot be told from the others while they overlap, so every member is compared over the whole group. Each member
-/// reaches `after()` once or gives up with `abandon()` (it ended without a result to audit, or it was cancelled), so no member waits for
-/// one that will not come.
-@MainActor
-final class CockpitGroupAudit {
-    private struct Pass {
-        var before: Task<CockpitStepAudit.Snapshot, Never>?
-        var remaining: Set<String>
-        var waiting: [String: CheckedContinuation<CockpitStepAudit.Snapshot?, Never>] = [:]
-    }
-
-    private let root: URL
-    private var passes: [String: Pass] = [:]
-
-    init(root: URL) { self.root = root.standardizedFileURL }
-
-    /// One member's view of its group's pass: the members the workflow started together under one plan.
-    @MainActor
-    struct Member {
-        fileprivate let audit: CockpitGroupAudit
-        fileprivate let key: String
-        fileprivate let id: String
-        func before() async -> CockpitStepAudit.Snapshot { await audit.before(key) }
-        func after() async -> CockpitStepAudit.Snapshot? { await audit.after(key, member: id) }
-        func abandon() { audit.abandon(key, member: id) }
-    }
-
-    /// The member `task` is in its group's pass, or nil when the step runs on its own.
-    func member(for task: CockpitHostTask) -> Member? {
-        guard let members = task.groupMembers, members.contains(task.step.id) else { return nil }
-        let key = task.planFingerprint + "/" + members.joined(separator: ",")
-        if passes[key] == nil { passes[key] = Pass(remaining: Set(members)) }
-        return Member(audit: self, key: key, id: task.step.id)
-    }
-
-    private func before(_ key: String) async -> CockpitStepAudit.Snapshot {
-        let root = root
-        if passes[key]?.before == nil {
-            passes[key]?.before = Task { await CockpitAgentAttempt.snapshot(of: root) }
-        }
-        if let picture = passes[key]?.before { return await picture.value }
-        return await CockpitAgentAttempt.snapshot(of: root)
-    }
-
-    private func after(_ key: String, member: String) async -> CockpitStepAudit.Snapshot? {
-        guard passes[key]?.remaining.contains(member) == true else { return nil }
-        return await withCheckedContinuation { continuation in
-            passes[key]?.waiting[member] = continuation
-            passes[key]?.remaining.remove(member)
-            closeIfDone(key)
-        }
-    }
-
-    private func abandon(_ key: String, member: String) {
-        guard var pass = passes[key] else { return }
-        pass.remaining.remove(member)
-        let waiter = pass.waiting.removeValue(forKey: member)
-        passes[key] = pass
-        waiter?.resume(returning: nil)
-        closeIfDone(key)
-    }
-
-    /// When no member is still working, the "after" picture is taken once and handed to every member that waits for it.
-    private func closeIfDone(_ key: String) {
-        guard let pass = passes[key], pass.remaining.isEmpty else { return }
-        passes[key] = nil
-        guard !pass.waiting.isEmpty else { return }
-        let root = root
-        // task: takes the one "after" picture and resumes the waiting members; it ends when they are resumed
-        Task { @MainActor in
-            let picture = await CockpitAgentAttempt.snapshot(of: root)
-            for waiter in pass.waiting.values { waiter.resume(returning: picture) }
-        }
     }
 }

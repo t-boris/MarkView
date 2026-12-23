@@ -388,91 +388,82 @@ final class AgentUsageTracker: ObservableObject {
     // MARK: - Snapshot
 
     private func rebuild(_ agent: CLITool) {
-        let officialState = official[agent] ?? OfficialState()
-        let windows = currentOfficialWindows(agent)
+        let state = official[agent] ?? OfficialState()
+        let reading = AgentUsageSnapshot.OfficialReading(
+            windows: currentOfficialWindows(agent), hasAnswered: state.windows != nil, fetchedAt: state.fetchedAt, note: state.note)
         guard agent.hasLocalLogs else {
-            // Antigravity: the official windows, or nothing to show (never a made-up number). Before the first
-            // answer there is no state yet rather than "unavailable".
-            if let windows {
-                snapshots[agent] = AgentUsageSnapshot(state: .official(windows), today: nil, officialUpdatedAt: officialState.fetchedAt,
-                                                      localUpdatedAt: nil, officialNote: officialState.note)
-            } else if officialState.note != nil || officialState.fetchedAt != nil {
-                snapshots[agent] = AgentUsageSnapshot(
-                    state: .unavailable(reason: officialState.note == nil ? "waiting for the next refresh" : "no official limit data"),
-                    today: nil, officialUpdatedAt: nil, localUpdatedAt: nil, officialNote: officialState.note)
-            } else {
-                snapshots[agent] = nil
-            }
+            snapshots[agent] = .officialOnly(reading)
             return
         }
         let localState = local[agent] ?? LocalState()
-        let events = localState.events
-        let startOfDay = Calendar.current.startOfDay(for: now)
-        let limit = Self.limit(for: agent)
-        let today = events?.usage(from: startOfDay)
-        var limitUsage: UsageAmount?
-        if let events, let limit, limit.isValid {
-            let interval = limit.window(containing: now)
-            limitUsage = events.usage(from: interval.start, to: interval.end)
-        }
-        let state = AgentUsageState.resolve(official: windows, limit: limit, limitUsage: limitUsage, today: today,
-                                            localError: localState.error, now: now)
-        var localByWindow: [String: UsageAmount] = [:]
-        if let events {
-            for window in windows ?? [] where window.modelScope == nil {
-                if let start = window.start { localByWindow[window.id] = events.usage(from: start) }
-            }
-        }
-        // Still scanning for the first time: no state yet rather than "unavailable".
-        if case .unavailable = state, localState.events == nil, localState.error == nil, officialState.windows == nil {
-            snapshots[agent] = nil
-            return
-        }
-        snapshots[agent] = AgentUsageSnapshot(
-            state: state, today: today, localByWindow: localByWindow, recordsCost: events?.recordsCost ?? false,
-            officialUpdatedAt: windows == nil ? nil : officialState.fetchedAt, localUpdatedAt: localState.updatedAt,
-            officialNote: officialState.note)
+        let logs = AgentUsageSnapshot.LogReading(
+            events: localState.events, error: localState.error, updatedAt: localState.updatedAt, limit: Self.limit(for: agent))
+        snapshots[agent] = .withLogs(reading, logs: logs, now: now)
     }
 }
 
-// MARK: - Official data client (DEC-005, REQ-006)
+// MARK: - Snapshot building
 
-/// What an assistant's usage reader may do (`UsageTransport`): HTTPS to the assistant's own vendor and commands. Credentials
-/// are read read-only on every call by the reader and sent only to that vendor; nothing is stored, logged or refreshed;
-/// redirects are refused so a token cannot follow one to another host.
-struct OfficialUsageClient: UsageTransport {
-    static func fetch(_ agent: CLITool) async -> UsageFetchResult {
-        guard let usage = agent.provider.usage else { return .failed(reason: "no usage source", retryAfter: nil) }
-        return await usage.fetchOfficial(using: OfficialUsageClient())
+extension AgentUsageSnapshot {
+    /// What is known from the vendor when a snapshot is built.
+    struct OfficialReading {
+        /// The windows still worth showing.
+        let windows: [QuotaWindow]?
+        /// Whether any windows are cached, outdated ones included.
+        let hasAnswered: Bool
+        let fetchedAt: Date?
+        let note: String?
     }
 
-    func http(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        let (data, response) = try await Self.session.data(for: request, delegate: NoRedirects.shared)
-        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-        return (data, http)
+    /// What is known from the local logs, and the limit the person set for them.
+    struct LogReading {
+        let events: [UsageEvent]?
+        let error: String?
+        let updatedAt: Date?
+        let limit: FallbackLimit?
     }
 
-    func run(_ executable: String, _ arguments: [String], stdin: Data?, timeout: TimeInterval) async -> UsageCommandResult {
-        let result = await CLIToolLocator.run(executable, arguments, stdin: stdin, timeout: timeout)
-        return UsageCommandResult(exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr)
-    }
-
-    func resolve(_ tool: CLITool) -> String? { CLIToolLocator.resolve(tool) }
-
-    /// No cookies, no cache, nothing written to disk.
-    private static let session: URLSession = {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.urlCache = nil
-        configuration.httpCookieStorage = nil
-        configuration.httpShouldSetCookies = false
-        return URLSession(configuration: configuration)
-    }()
-
-    private final class NoRedirects: NSObject, URLSessionTaskDelegate {
-        static let shared = NoRedirects()
-        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                        newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-            completionHandler(nil)
+    /// Antigravity: the official windows, or nothing to show (never a made-up number). Before the first
+    /// answer there is no state yet (nil) rather than "unavailable".
+    static func officialOnly(_ official: OfficialReading) -> AgentUsageSnapshot? {
+        if let windows = official.windows {
+            return AgentUsageSnapshot(state: .official(windows), today: nil, officialUpdatedAt: official.fetchedAt,
+                                      localUpdatedAt: nil, officialNote: official.note)
         }
+        guard official.note != nil || official.fetchedAt != nil else { return nil }
+        return AgentUsageSnapshot(
+            state: .unavailable(reason: official.note == nil ? "waiting for the next refresh" : "no official limit data"),
+            today: nil, officialUpdatedAt: nil, localUpdatedAt: nil, officialNote: official.note)
+    }
+
+    /// An agent with local logs: nil while they are scanned for the first time and there is nothing official either.
+    static func withLogs(_ official: OfficialReading, logs: LogReading, now: Date) -> AgentUsageSnapshot? {
+        let events = logs.events
+        let today = events?.usage(from: Calendar.current.startOfDay(for: now))
+        var limitUsage: UsageAmount?
+        if let events, let limit = logs.limit, limit.isValid {
+            let interval = limit.window(containing: now)
+            limitUsage = events.usage(from: interval.start, to: interval.end)
+        }
+        let state = AgentUsageState.resolve(
+            official: official.windows, limit: logs.limit,
+            local: AgentUsageState.LocalUsage(limitUsage: limitUsage, today: today, error: logs.error), now: now)
+        // Still scanning for the first time: no state yet rather than "unavailable".
+        if case .unavailable = state, events == nil, logs.error == nil, !official.hasAnswered { return nil }
+        return AgentUsageSnapshot(
+            state: state, today: today, localByWindow: usage(of: events, in: official.windows),
+            recordsCost: events?.recordsCost ?? false,
+            officialUpdatedAt: official.windows == nil ? nil : official.fetchedAt, localUpdatedAt: logs.updatedAt,
+            officialNote: official.note)
+    }
+
+    /// The local usage inside each official window that is not limited to one model, by window id.
+    private static func usage(of events: [UsageEvent]?, in windows: [QuotaWindow]?) -> [String: UsageAmount] {
+        var localByWindow: [String: UsageAmount] = [:]
+        guard let events else { return localByWindow }
+        for window in windows ?? [] where window.modelScope == nil {
+            if let start = window.start { localByWindow[window.id] = events.usage(from: start) }
+        }
+        return localByWindow
     }
 }

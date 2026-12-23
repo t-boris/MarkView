@@ -99,13 +99,13 @@ func runPhase5Tests() async {
         maxRepairAttempts: 1,
         buildRequest: { topic in
             CLICompletion.Request(project: nil, prompt: "Generate diagram for \(topic)")
-        },
-        validate: { _, payload in
+        })
+        .validating { _, payload, _ in
             if payload.nodeCount <= 0 {
                 throw AIOperationError.validationFailed(operation: "generate-diagram", reason: "nodeCount must be positive")
             }
-        },
-        runner: { req, _, onActivity in
+        }
+        .running { req, _, onActivity in
             attempts += 1
             onActivity?(.read("README.md"))
             if attempts == 1 {
@@ -127,7 +127,6 @@ func runPhase5Tests() async {
                 costUSD: 0.002
             )
         }
-    )
 
     let outcome = try? await op.execute("MarkView")
     phase5Check(attempts == 2, "AR-26: AIOperation retries once when first response fails validation")
@@ -140,8 +139,8 @@ func runPhase5Tests() async {
         allowTextSalvage: false,
         buildRequest: { topic in
             CLICompletion.Request(project: nil, prompt: "Generate strict JSON for \(topic)")
-        },
-        runner: { _, _, _ in
+        })
+        .running { _, _, _ in
             try CLICompletion.Result(
                 text: #"Here is your JSON: {"title": "Salvaged", "nodeCount": 2}"#,
                 structured: nil,
@@ -150,7 +149,6 @@ func runPhase5Tests() async {
                 costUSD: 0.0001
             )
         }
-    )
     var rejectedRawText = false
     do {
         _ = try await strictOp.execute("MarkView")
@@ -239,16 +237,16 @@ func runPipelineTests() async {
     let repairing = AIOperation<CLICompletion.Request, [String]>(
         name: "list", maxRepairAttempts: 1,
         parse: { result in (result.structured as? [String: Any])?["items"] as? [String] ?? [] },
-        validate: { items, _ in if items.isEmpty { throw Phase5Rejected(problems: ["the list is empty", "name at least one item"]) } },
-        repair: { context in
+        onResult: { usage.add($0.inputTokens) },
+        runner: repairScript.run)
+        .validating { _, items, _ in if items.isEmpty { throw Phase5Rejected(problems: ["the list is empty", "name at least one item"]) } }
+        .repairing { context in
             var next = context.original
             next.label = "\(context.original.label):repair\(context.attempt.number)"
             next.prompt = context.original.prompt + "\nProblems: " + ((context.error as? Phase5Rejected)?.problems.joined(separator: "; ") ?? "")
                 + "\nPrevious: " + context.previousAnswer
             return next
-        },
-        onResult: { usage.add($0.inputTokens) },
-        runner: repairScript.run)
+        }
     let repaired = try? await repairing.execute(base)
     phase5Check(repaired?.output == ["a", "b"] && repairScript.calls == 2, "AR-26: a rejected structured answer is asked again once and the repaired one is returned")
     phase5Check(repairScript.requests.last?.label == "list:repair1", "AR-26: the feature's repair request sets its own label")
@@ -263,10 +261,11 @@ func runPipelineTests() async {
     let bounded = AIOperation<CLICompletion.Request, String>(
         name: "bounded", maxRepairAttempts: 2,
         parse: { $0.text },
-        validate: { text, attempt in
+        runner: boundedScript.run)
+        .validating { _, text, attempt in
             attemptsSeen.add(attempt)
             throw Phase5Rejected(problems: ["rejected \(text)"])
-        }, runner: boundedScript.run)
+        }
     var boundedError: Error?
     do { _ = try await bounded.execute(base) } catch { boundedError = error }
     phase5Check(boundedScript.calls == 3, "AR-26: maxRepairAttempts 2 means three runs, no more")

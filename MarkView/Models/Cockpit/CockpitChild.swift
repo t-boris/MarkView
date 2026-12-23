@@ -37,15 +37,26 @@ final class CockpitChild: @unchecked Sendable {
     static func launch(executable: URL, arguments: [String], timeout: TimeInterval = 120,
                        ptyDescriptor: Int32? = nil, onExit: @escaping @Sendable () -> Void = {}) async throws -> (CockpitChild, Data) {
         let child = CockpitChild()
+        let request = Launch(executable: executable, arguments: arguments, timeout: timeout, ptyDescriptor: ptyDescriptor, onExit: onExit)
         let ready = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Data, Error>) in
-                DispatchQueue.global(qos: .userInitiated).async { child.start(executable: executable, arguments: arguments, timeout: timeout, ptyDescriptor: ptyDescriptor, onExit: onExit, continuation: continuation) }
+                DispatchQueue.global(qos: .userInitiated).async { child.start(request, continuation: continuation) }
             }
         } onCancel: { child.stop() }
         return (child, ready)
     }
 
-    private func start(executable: URL, arguments: [String], timeout: TimeInterval, ptyDescriptor: Int32?, onExit: @escaping @Sendable () -> Void, continuation: CheckedContinuation<Data, Error>) {
+    /// What one helper is started with.
+    private struct Launch: Sendable {
+        let executable: URL
+        let arguments: [String]
+        let timeout: TimeInterval
+        let ptyDescriptor: Int32?
+        let onExit: @Sendable () -> Void
+    }
+
+    private func start(_ request: Launch, continuation: CheckedContinuation<Data, Error>) {
+        let ptyDescriptor = request.ptyDescriptor, onExit = request.onExit
         lock.lock()
         if stopped { lock.unlock(); if let ptyDescriptor { close(ptyDescriptor) }; onExit(); continuation.resume(throwing: CancellationError()); return }
         self.continuation = continuation
@@ -53,7 +64,7 @@ final class CockpitChild: @unchecked Sendable {
         // Standard input is the app-lifetime lease (closed by `stop`). Diagnostics go to the terminal's PTY when there is one and
         // are dropped otherwise: helper messages must not enter app logs.
         let spec = SubprocessSpec(
-            executable: executable.path, arguments: arguments, timeout: 0
+            executable: request.executable.path, arguments: request.arguments, timeout: 0
         ).with {
             $0.stderrRouting = ptyDescriptor.map { .descriptor($0) } ?? .discard
             $0.keepsInputOpen = true
@@ -80,7 +91,7 @@ final class CockpitChild: @unchecked Sendable {
         lock.lock(); let shouldStop = stopped; lock.unlock()
         if shouldStop { stopInput() }
         // task: the child's time limit: finish() ends it once and ignores it after the child ended
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + max(1, timeout)) { [weak self] in
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + max(1, request.timeout)) { [weak self] in
             guard let self, self.finish(.failure(Failure.timeout)) else { return }
             self.stop()
         }

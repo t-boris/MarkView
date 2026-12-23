@@ -166,39 +166,60 @@ enum PasswordCSV {
 
     /// RFC 4180 records: quoted fields may hold commas, quotes (doubled) and line breaks.
     static func records(_ text: String) -> [[String]] {
-        var rows: [[String]] = []
-        var row: [String] = []
-        var field = ""
-        var quoted = false
+        var reader = RecordReader()
         let characters = Array(text.unicodeScalars)
-        var index = 0
-        func endField() { row.append(field); field = "" }
-        func endRow() { endField(); rows.append(row); row = [] }
-        if characters.first == "\u{FEFF}" { index = 1 }
+        var index = characters.first == "\u{FEFF}" ? 1 : 0
         while index < characters.count {
-            let c = characters[index]
-            if quoted {
-                if c == "\"" {
-                    if index + 1 < characters.count, characters[index + 1] == "\"" { field.unicodeScalars.append("\""); index += 1 }
-                    else { quoted = false }
-                } else {
-                    field.unicodeScalars.append(c)
-                }
-            } else if c == "\"" {
-                quoted = true
-            } else if c == "," {
-                endField()
-            } else if c == "\r" {
-                if index + 1 < characters.count, characters[index + 1] == "\n" { index += 1 }
-                endRow()
-            } else if c == "\n" {
-                endRow()
-            } else {
-                field.unicodeScalars.append(c)
-            }
-            index += 1
+            let next = index + 1 < characters.count ? characters[index + 1] : nil
+            index += reader.read(characters[index], next: next)
         }
-        if !field.isEmpty || !row.isEmpty { endRow() }
-        return rows
+        return reader.finish()
+    }
+
+    /// The state of reading records: the finished rows, the row and field being read, and whether a quote is open.
+    private struct RecordReader {
+        private var rows: [[String]] = []
+        private var row: [String] = []
+        private var field = ""
+        private var quoted = false
+
+        /// Takes `scalar` and returns how many characters were consumed (2 when `next` belongs to it).
+        mutating func read(_ scalar: Unicode.Scalar, next: Unicode.Scalar?) -> Int {
+            quoted ? readQuoted(scalar, next: next) : readPlain(scalar, next: next)
+        }
+
+        mutating func finish() -> [[String]] {
+            if !field.isEmpty || !row.isEmpty { endRow() }
+            return rows
+        }
+
+        private mutating func readQuoted(_ scalar: Unicode.Scalar, next: Unicode.Scalar?) -> Int {
+            guard scalar == "\"" else {
+                field.unicodeScalars.append(scalar)
+                return 1
+            }
+            guard next == "\"" else {
+                quoted = false
+                return 1
+            }
+            field.unicodeScalars.append("\"")
+            return 2
+        }
+
+        private mutating func readPlain(_ scalar: Unicode.Scalar, next: Unicode.Scalar?) -> Int {
+            switch scalar {
+            case "\"": quoted = true
+            case ",": endField()
+            case "\r":
+                endRow()
+                return next == "\n" ? 2 : 1
+            case "\n": endRow()
+            default: field.unicodeScalars.append(scalar)
+            }
+            return 1
+        }
+
+        private mutating func endField() { row.append(field); field = "" }
+        private mutating func endRow() { endField(); rows.append(row); row = [] }
     }
 }

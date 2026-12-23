@@ -2,8 +2,8 @@ import Foundation
 
 // The shared lifecycle rules of features and bugs (issue-lifecycle-management, plan I-1): who may move an
 // issue from one status to another, on what evidence, and why a request is refused. UI, project MCP and
-// MarkView's own workflows all ask this one function (REQ-001). Foundation only (with FeatureVocabulary.swift,
-// IssueListing.swift and ProjectWorkflow.swift), so tools/tests/issue-lifecycle-tests.sh compiles it on its own.
+// MarkView's own workflows all ask one function, `LifecyclePolicy.decide` (IssueLifecyclePolicy.swift, REQ-001). Foundation only
+// (with FeatureVocabulary.swift, IssueListing.swift and ProjectWorkflow.swift), so it compiles without the app.
 //
 // The statuses, the transitions and the conditions are the project's workflow (feature-3, ProjectWorkflow.swift); a request that
 // names none is judged by the standard workflow, which is the feature's idea … archived and the bug's open, fixing, fixed, closed
@@ -177,6 +177,15 @@ enum CancellationEvidence: Codable, Equatable, Sendable {
     /// The bug validity check found the bug already fixed on the default branch. It closes the bug, but it is a finding of a model
     /// about the code, not delivery evidence, so it is a cancellation and not verified completion.
     case alreadyFixed(String)
+
+    /// The evidence line the history keeps.
+    var line: String {
+        switch self {
+        case .duplicate(let id): return "duplicate of " + id
+        case .invalid(let text): return "invalid: " + text
+        case .alreadyFixed(let text): return "already fixed: " + text
+        }
+    }
 }
 
 /// What a feature's HTML preview looks like at the time of a request (`FeaturePreview.evidence`).
@@ -189,45 +198,44 @@ enum PreviewEvidence: Equatable, Sendable {
     case broken(String)
 
     var isRequired: Bool { if case .notRequired = self { return false } else { return true } }
+
+    /// What is wrong with a required preview; nil when nothing is.
+    var problem: String? { if case .broken(let problem) = self { return problem } else { return nil } }
 }
 
 struct LifecycleEvidence: Equatable, Sendable {
     var start: StartEvidence?
-    var delivery: DeliveryVerdict
+    var delivery: DeliveryVerdict = .notCollected
     var acceptance: AcceptanceEvidence?
     var regression: RegressionEvidence?
     var cancellation: CancellationEvidence?
     /// A feature's HTML preview; nil for a bug and where nobody looked (then the policy asks for none).
     var preview: PreviewEvidence?
 
-    init(start: StartEvidence? = nil, delivery: DeliveryVerdict = .notCollected, acceptance: AcceptanceEvidence? = nil,
-         regression: RegressionEvidence? = nil, cancellation: CancellationEvidence? = nil, preview: PreviewEvidence? = nil) {
-        self.preview = preview
-        self.start = start
-        self.delivery = delivery
-        self.acceptance = acceptance
-        self.regression = regression
-        self.cancellation = cancellation
-    }
-
     static let none = LifecycleEvidence()
 
     /// The evidence lines the history keeps with an applied transition.
     func lines(for met: [LifecycleCondition]) -> [String] {
-        var out: [String] = []
-        if met.contains(.startEvidence), let start { out.append("start: " + start.summary) }
-        if met.contains(.deliveryEvidence) { out += delivery.lines.map { "delivery: " + $0 } }
-        if met.contains(.acceptanceEvidence), let acceptance { out.append("acceptance: " + acceptance.text) }
-        if met.contains(.regressionEvidence), let regression, case .bug(let id) = regression { out.append("regression: " + id) }
-        if met.contains(.htmlPreview), case .working(let link)? = preview { out.append("preview: " + link) }
-        if met.contains(.cancellationEvidence), let cancellation {
-            switch cancellation {
-            case .duplicate(let id): out.append("duplicate of " + id)
-            case .invalid(let text): out.append("invalid: " + text)
-            case .alreadyFixed(let text): out.append("already fixed: " + text)
-            }
-        }
-        return out
+        let byCondition: [(LifecycleCondition, [String])] = [
+            (.startEvidence, startLines), (.deliveryEvidence, delivery.lines.map { "delivery: " + $0 }),
+            (.acceptanceEvidence, acceptanceLines), (.regressionEvidence, regressionLines),
+            (.htmlPreview, previewLines), (.cancellationEvidence, cancellationLines),
+        ]
+        return byCondition.filter { met.contains($0.0) }.flatMap(\.1)
+    }
+
+    private var startLines: [String] { start.map { ["start: " + $0.summary] } ?? [] }
+    private var acceptanceLines: [String] { acceptance.map { ["acceptance: " + $0.text] } ?? [] }
+    private var cancellationLines: [String] { cancellation.map { [$0.line] } ?? [] }
+
+    private var regressionLines: [String] {
+        guard case .bug(let id)? = regression else { return [] }
+        return ["regression: " + id]
+    }
+
+    private var previewLines: [String] {
+        guard case .working(let link)? = preview else { return [] }
+        return ["preview: " + link]
     }
 }
 
@@ -235,7 +243,7 @@ struct LifecycleEvidence: Equatable, Sendable {
 
 struct TransitionRequest: Sendable {
     /// Idempotency key: a request repeated with the same key returns its first outcome (REQ-005).
-    var command: String
+    var command: String = UUID().uuidString
     var kind: IssueKind
     /// Feature slug or bug key ("BUG-012").
     var issue: String
@@ -245,33 +253,15 @@ struct TransitionRequest: Sendable {
     var actor: LifecycleActor
     var reason: String?
     /// The person's override. Honoured for a human only, and only with a reason.
-    var force: Bool
-    var evidence: LifecycleEvidence
-    var at: Date
+    var force: Bool = false
+    var evidence: LifecycleEvidence = .none
+    var at: Date = Date()
     /// When the facts behind an automatic request were observed; older than the latest applied change → stale.
     var observedAt: Date?
     /// The project's workflow the request is judged by (DEC-020: always the current one) and the rule variant assigned to the item;
     /// nil means the default variant of its type.
-    var workflow: ProjectWorkflow
+    var workflow: ProjectWorkflow = .standard
     var variantID: String?
-
-    init(command: String = UUID().uuidString, kind: IssueKind, issue: String, from: String, to: String, actor: LifecycleActor,
-         reason: String? = nil, force: Bool = false, evidence: LifecycleEvidence = .none, at: Date = Date(), observedAt: Date? = nil,
-         workflow: ProjectWorkflow = .standard, variantID: String? = nil) {
-        self.workflow = workflow
-        self.variantID = variantID
-        self.command = command
-        self.kind = kind
-        self.issue = issue
-        self.from = from
-        self.to = to
-        self.actor = actor
-        self.reason = reason
-        self.force = force
-        self.evidence = evidence
-        self.at = at
-        self.observedAt = observedAt
-    }
 
     var trimmedReason: String { (reason ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
 }
@@ -293,6 +283,16 @@ enum TransitionDecision: Equatable, Sendable {
     case allowed(TransitionBasis)
     case overridden(TransitionBasis, bypassed: [LifecycleCondition])
     case rejected(Rejection)
+}
+
+extension ProjectWorkflow {
+    /// The variant of the built-in standard workflow, which every type of work item has.
+    static func standardVariant(_ kind: IssueKind) -> RuleVariant {
+        guard let variant = standard.resolvedVariant(kind, assigned: nil) else {
+            preconditionFailure("The built-in standard workflow has a variant for every type of work item.")
+        }
+        return variant
+    }
 }
 
 // MARK: - Vocabulary helpers
@@ -330,220 +330,6 @@ enum LifecycleVocabulary {
 extension TransitionRequest {
     /// The rule variant the request is judged by: the item's assigned one, else the default of its type.
     var variant: RuleVariant {
-        workflow.resolvedVariant(kind, assigned: variantID) ?? ProjectWorkflow.standard.resolvedVariant(kind, assigned: nil)!
-    }
-}
-
-enum LifecyclePolicy {
-    // MARK: Table
-
-    static func rules(_ kind: IssueKind, in workflow: ProjectWorkflow = .standard) -> [LifecycleRule] { workflow.lifecycle(kind).rules }
-
-    // MARK: Deciding
-
-    /// The one decision function. A refusal changes nothing and says what is missing (REQ-001 criterion 3).
-    static func decide(_ request: TransitionRequest) -> TransitionDecision {
-        let kind = request.kind
-        // The statuses of the type with the transitions of the process this item follows (BUG-108).
-        let lifecycle = request.workflow.lifecycle(kind, variant: request.variantID)
-        let from = LifecycleVocabulary.normalize(request.from)
-        let to = LifecycleVocabulary.normalize(request.to)
-        let vocabulary = lifecycle.statusIDs
-
-        guard lifecycle.isKnown(to) else {
-            return .rejected(Rejection(missing: [], message: "\"\(request.to)\" is not a \(kind.rawValue) status.",
-                                       hints: ["A \(kind.rawValue) status is one of: \(vocabulary.joined(separator: ", "))."]))
-        }
-        if request.force {
-            if request.actor.kind != .human {
-                return .rejected(Rejection(missing: [], message: "Only a person in the MarkView window can force a status.",
-                                           hints: ["An AI or an automatic workflow follows the rules; ask the person to use the override in the Lifecycle section."]))
-            }
-            if request.trimmedReason.isEmpty {
-                return .rejected(Rejection(missing: [.reason], message: "A forced status needs a reason.",
-                                           hints: ["Write why the status is set without the evidence."]))
-            }
-        }
-        if from == to { return .noChange }
-
-        // A status outside the vocabulary (a hand-written "done" or "in-progress") is unknown state: only a person moves it.
-        guard lifecycle.isKnown(from) else {
-            return unlisted(request, bypassed: [.listedTransition],
-                            message: "The current status \"\(request.from.isEmpty ? "(none)" : request.from)\" is not a \(kind.rawValue) status, so no rule applies.")
-        }
-
-        let candidates = lifecycle.rules.filter { $0.to == to && $0.from.contains(from) }
-        guard !candidates.isEmpty else {
-            return unlisted(request, bypassed: [.listedTransition],
-                            message: "\(kind.rawValue.capitalized) status \(from) → \(to) is not a lifecycle transition.")
-        }
-
-        // Several rules never overlap in the table; take the first that lets this actor in, else report on the first.
-        let rule = candidates.first { $0.needs[request.actor.kind] != nil } ?? candidates[0]
-        guard let listed = rule.needs[request.actor.kind] else {
-            return forcedOrRefused(request, rule: rule, unmet: [.listedTransition],
-                                   message: "\(who(request.actor)) may not change \(from) → \(to) by the rules.",
-                                   hints: actorHints(request.actor.kind, rule: rule))
-        }
-        let required = effectiveNeeds(listed, rule: rule, request: request)
-
-        var met: [LifecycleCondition] = []
-        var unmet: [LifecycleCondition] = []
-        for condition in required {
-            if isMet(condition, request) { met.append(condition) } else { unmet.append(condition) }
-        }
-        if unmet.isEmpty {
-            return .allowed(TransitionBasis(kind: outcomeKind(rule, request), met: met))
-        }
-        return forcedOrRefused(request, rule: rule, met: met, unmet: unmet,
-                               message: "\(from) → \(to) needs " + unmet.map(\.title).joined(separator: " and ") + ".",
-                               hints: unmetHints(unmet, request))
-    }
-
-    /// The conditions of a transition for one actor under the item's rule variant: where the variant lets only a person accept, an
-    /// acceptance by anyone else needs a person's acceptance, which they cannot give (DEC-027).
-    /// A feature that needs an HTML preview needs it on every step to Ready and on every start of implementation, whatever the
-    /// rule lists (feature required-html-previews-for-ui-features).
-    static func effectiveNeeds(_ listed: [LifecycleCondition], rule: LifecycleRule, request: TransitionRequest) -> [LifecycleCondition] {
-        var needs = listed
-        if rule.kind == .acceptance, request.variant.acceptance == .humanOnly, request.actor.kind != .human,
-           !needs.contains(.humanAcceptance) { needs.append(.humanAcceptance) }
-        if needsPreview(rule, request), !needs.contains(.htmlPreview) { needs.append(.htmlPreview) }
-        return needs
-    }
-
-    /// The status a specification ends in before implementation starts: the last not-started status of the workflow (`ready`).
-    static func readyStatus(_ kind: IssueKind, in workflow: ProjectWorkflow) -> String? {
-        workflow.lifecycle(kind).statuses(with: .notStarted).last?.id
-    }
-
-    private static func needsPreview(_ rule: LifecycleRule, _ request: TransitionRequest) -> Bool {
-        guard request.kind == .feature, request.evidence.preview?.isRequired == true else { return false }
-        switch rule.kind {
-        case .start: return true
-        case .spec: return rule.to == readyStatus(.feature, in: request.workflow)
-        default: return false
-        }
-    }
-
-    private static func forcedOrRefused(_ request: TransitionRequest, rule: LifecycleRule, met: [LifecycleCondition] = [],
-                                        unmet: [LifecycleCondition], message: String, hints: [String]) -> TransitionDecision {
-        if request.force {
-            return .overridden(TransitionBasis(kind: rule.kind, met: met), bypassed: unmet)
-        }
-        return .rejected(Rejection(missing: unmet, message: message, hints: hints))
-    }
-
-    private static func unlisted(_ request: TransitionRequest, bypassed: [LifecycleCondition], message: String) -> TransitionDecision {
-        if request.force { return .overridden(TransitionBasis(kind: .unlisted, met: []), bypassed: bypassed) }
-        return .rejected(Rejection(missing: bypassed, message: message,
-                                   hints: request.actor.kind == .human
-                                       ? ["Use the override in the Lifecycle section and write a reason."]
-                                       : ["Ask the person to change it in the MarkView window."]))
-    }
-
-    private static func who(_ actor: LifecycleActor) -> String {
-        switch actor.kind {
-        case .human: return "A person"
-        case .ai: return "An AI session"
-        case .system: return "MarkView"
-        }
-    }
-
-    private static func actorHints(_ kind: LifecycleActorKind, rule: LifecycleRule) -> [String] {
-        switch kind {
-        case .human: return ["Use the override in the Lifecycle section and write a reason."]
-        case .ai: return ["Ask the person; they can accept, reopen or force this in the MarkView window."]
-        case .system: return ["This step is made by a person or an AI session."]
-        }
-    }
-
-    private static func unmetHints(_ unmet: [LifecycleCondition], _ request: TransitionRequest) -> [String] {
-        var hints: [String] = []
-        for condition in unmet {
-            switch condition {
-            case .startEvidence:
-                hints.append("Start it from MarkView (Implement with AI / Fix with AI) or attach the session with markview_attach_issue."
-                             + (request.variant.start == .agentOrNote ? " This rule variant also accepts a person's note that manual work has started." : ""))
-            case .deliveryEvidence:
-                let detail = request.evidence.delivery.lines.prefix(4).joined(separator: "; ")
-                hints.append("Delivery evidence is \(request.evidence.delivery.label)" + (detail.isEmpty ? "." : ": \(detail)."))
-            case .acceptanceEvidence:
-                hints.append(request.kind == .feature
-                             ? "Pass evidence (what was verified) and tick every acceptance criterion of the active requirements first."
-                             : "Pass evidence: what was verified.")
-            case .regressionEvidence:
-                hints.append("File a bug report with regression_of: \(request.issue); an AI reopens only on that.")
-            case .cancellationEvidence:
-                hints.append("A bug is closed without a fix as a duplicate (duplicate_of) or with the validity check's evidence.")
-            case .reason:
-                hints.append("Write a reason.")
-            case .htmlPreview:
-                if case .broken(let problem)? = request.evidence.preview { hints.append(problem) }
-                hints.append("A feature that changes the UI needs an HTML preview stored in its folder and linked from its overview; "
-                             + "a feature with no visible change records ui_change: no and needs none.")
-            case .humanAcceptance:
-                hints.append("The rule variant \"\(request.variant.name)\" lets only a person accept this work; ask the person to accept it in the MarkView window.")
-            case .listedTransition:
-                break
-            }
-        }
-        return hints
-    }
-
-    private static func isMet(_ condition: LifecycleCondition, _ request: TransitionRequest) -> Bool {
-        let evidence = request.evidence
-        switch condition {
-        case .startEvidence:
-            guard let start = evidence.start else { return false }
-            if case .note = start { return request.variant.start == .agentOrNote }
-            return true
-        case .deliveryEvidence: return evidence.delivery.isComplete
-        case .acceptanceEvidence:
-            guard let acceptance = evidence.acceptance else { return false }
-            let text = acceptance.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            return !text.isEmpty && (request.kind == .bug || acceptance.criteriaAllTicked)
-        case .regressionEvidence: return evidence.regression != nil
-        case .cancellationEvidence: return evidence.cancellation != nil
-        case .reason: return !request.trimmedReason.isEmpty
-        case .listedTransition: return true
-        case .humanAcceptance: return request.actor.kind == .human
-        case .htmlPreview:
-            if case .broken = evidence.preview { return false }
-            return true
-        }
-    }
-
-    /// A close without a fix is a cancellation, whatever the finding (duplicate, invalid, withdrawn, already fixed on main): no
-    /// merge, check or release backs it, so it is never verified completion (DEC-010, DEC-013); a cancellation step made from a
-    /// completed status (a feature archived after completion) is an archive and keeps the completion.
-    private static func outcomeKind(_ rule: LifecycleRule, _ request: TransitionRequest) -> TransitionKind {
-        if rule.kind == .cancellation || rule.kind == .archive {
-            return request.workflow.isCompleted(request.kind, request.from) ? .archive : .cancellation
-        }
-        return rule.kind
-    }
-
-    // MARK: What the next step needs (for the context an AI gets and for the Lifecycle section)
-
-    struct NextStep: Equatable, Sendable {
-        var to: String
-        var kind: TransitionKind
-        /// Needs of the asking actor; nil when that actor may not make the step by the rules.
-        var needs: [LifecycleCondition]?
-        /// Needs not met by the evidence at hand.
-        var unmet: [LifecycleCondition]
-    }
-
-    static func nextSteps(kind: IssueKind, status: String, actor: LifecycleActorKind, evidence: LifecycleEvidence,
-                          reason: String? = nil, workflow: ProjectWorkflow = .standard, variantID: String? = nil) -> [NextStep] {
-        let from = LifecycleVocabulary.normalize(status)
-        let probe = TransitionRequest(kind: kind, issue: "", from: from, to: "", actor: LifecycleActor(kind: actor, name: ""), reason: reason,
-                                      evidence: evidence, workflow: workflow, variantID: variantID)
-        return workflow.lifecycle(kind, variant: variantID).rules.filter { $0.from.contains(from) }.map { rule in
-            guard let listed = rule.needs[actor] else { return NextStep(to: rule.to, kind: rule.kind, needs: nil, unmet: []) }
-            let needs = effectiveNeeds(listed, rule: rule, request: probe)
-            return NextStep(to: rule.to, kind: rule.kind, needs: needs, unmet: needs.filter { !isMet($0, probe) })
-        }
+        workflow.resolvedVariant(kind, assigned: variantID) ?? ProjectWorkflow.standardVariant(kind)
     }
 }

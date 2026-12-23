@@ -93,43 +93,74 @@ final class WindowSessionController {
         AgentToolServer.setWindowOpener { [weak self] folder in
             self?.openWorkspaceWindow(folder: folder) ?? false
         }
-        var closedBeforeLoad = false
+        let closedBeforeLoad = await loadSessions(watching: window)
+        guard entries[id] == nil, !terminating, !closedBeforeLoad else { return }
+
+        let state = claimState(for: id)
+        if !order.contains(id) { order.append(id) }
+        let entry = makeEntry(window: window, workspace: workspace)
+        entries[id] = entry
+        applyAppearance(of: state, to: window, workspace: workspace)
+        observe(entry, id: id, window: window, workspace: workspace)
+
+        // Value-based WindowGroup opens each saved identity at most once.
+        for other in order where other != id && entries[other] == nil {
+            openWindow(other)
+        }
+        if let state { await restore(state, on: window, into: workspace) }
+        guard entries[id] === entry else { return } // closed while its folder was loading
+        finishRestoring(entry, id: id, workspace: workspace)
+    }
+
+    /// Waits for the saved sessions and takes them in once per launch. True when `window` closed while they were being read.
+    private func loadSessions(watching window: NSWindow) async -> Bool {
+        var closed = false
         let closeObserver = NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)
             .filter { ($0.object as? NSWindow) === window }
-            .sink { _ in closedBeforeLoad = true }
+            .sink { _ in closed = true }
         defer { closeObserver.cancel() }
         let archive = await loadedArchive.value
         if !loaded {
             loaded = true
-            var windows = archive?.windows ?? []
-            // One-time migration from versions that only remembered one folder.
-            if archive == nil, let path = Settings.standard.stored(Setting.lastFolder) {
-                windows = [WorkspaceWindowState(id: UUID(), folder: URL(fileURLWithPath: path))]
-            }
-            order = windows.map(\.id)
-            pending = Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0) })
+            adopt(archive)
         }
-        guard entries[id] == nil, !terminating, !closedBeforeLoad else { return }
+        return closed
+    }
 
-        var state = pending[id]
-        if !openedStartupWindows {
-            openedStartupWindows = true
-            // The launch-created default window takes the first saved session.
-            if state == nil, let first = order.first, var initial = pending.removeValue(forKey: first) {
-                initial.id = id
-                order[0] = id
-                pending[id] = initial
-                state = initial
-            }
+    private func adopt(_ archive: WindowSessionArchive?) {
+        var windows = archive?.windows ?? []
+        // One-time migration from versions that only remembered one folder.
+        if archive == nil, let path = Settings.standard.stored(Setting.lastFolder) {
+            windows = [WorkspaceWindowState(id: UUID(), folder: URL(fileURLWithPath: path))]
         }
-        if !order.contains(id) { order.append(id) }
+        order = windows.map(\.id)
+        pending = Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0) })
+    }
+
+    /// The saved state the window `id` restores, if any.
+    private func claimState(for id: UUID) -> WorkspaceWindowState? {
+        let state = pending[id]
+        guard !openedStartupWindows else { return state }
+        openedStartupWindows = true
+        // The launch-created default window takes the first saved session.
+        guard state == nil, let first = order.first, var initial = pending.removeValue(forKey: first) else { return state }
+        initial.id = id
+        order[0] = id
+        pending[id] = initial
+        return initial
+    }
+
+    private func makeEntry(window: NSWindow, workspace: any WindowSessionWindow) -> Entry {
         let entry = Entry(window: window, workspace: workspace)
-        entries[id] = entry
         let closeDelegate = WindowCloseDelegate(previous: window.delegate, workspace: workspace)
         entry.closeDelegate = closeDelegate
         window.delegate = closeDelegate
         // Native restoration otherwise races us and creates extra empty windows.
         window.isRestorable = false
+        return entry
+    }
+
+    private func applyAppearance(of state: WorkspaceWindowState?, to window: NSWindow, workspace: any WindowSessionWindow) {
         // The window takes its own saved theme before anything is drawn; a window without one keeps the starting theme.
         if let saved = state?.theme { workspace.theme.restore(saved) }
         workspace.theme.attach(window)
@@ -137,7 +168,9 @@ final class WindowSessionController {
             window.setContentSize(NSSize(width: 1200, height: 800))
             window.center()
         }
+    }
 
+    private func observe(_ entry: Entry, id: UUID, window: NSWindow, workspace: any WindowSessionWindow) {
         workspace.sessionChanges
             .sink { [weak self] in self?.scheduleSave() }
             .store(in: &entry.subscriptions)
@@ -155,17 +188,16 @@ final class WindowSessionController {
                 self?.remove(id)
             }
             .store(in: &entry.subscriptions)
+    }
 
-        // Value-based WindowGroup opens each saved identity at most once.
-        for other in order where other != id && entries[other] == nil {
-            openWindow(other)
-        }
-        if let state {
-            if let frame = state.frame { restoreFrame(frame, on: window) }
-            await WindowSessionSnapshotter.restore(state, into: workspace)
-            if state.minimized { window.miniaturize(nil) }
-        }
-        guard entries[id] === entry else { return } // closed while its folder was loading
+    private func restore(_ state: WorkspaceWindowState, on window: NSWindow, into workspace: any WindowSessionWindow) async {
+        if let frame = state.frame { restoreFrame(frame, on: window) }
+        await WindowSessionSnapshotter.restore(state, into: workspace)
+        if state.minimized { window.miniaturize(nil) }
+    }
+
+    /// The window is restored: it is saved from now on, takes the files waiting for it, and the last one brings the front window forward.
+    private func finishRestoring(_ entry: Entry, id: UUID, workspace: any WindowSessionWindow) {
         entry.restoring = false
         pending.removeValue(forKey: id)
         if let files = pendingDocuments.removeValue(forKey: id) { workspace.openDocumentsOnly(files) }
@@ -294,19 +326,20 @@ final class WindowCloseDelegate: NSObject, NSWindowDelegate {
         forwarding.target(for: selector) ?? super.forwardingTarget(for: selector)
     }
 
-    func windowShouldClose(_ sender: NSWindow) -> Bool {
-        let originalAllows = previous?.windowShouldClose?(sender) ?? true
-        guard originalAllows else { return false }
-        guard !closeAfterStop, let workspace else { return true }
-        // Closing ends the window's terminals; assistants still working are stopped only when the person says so (BUG-137).
+    /// Closing ends the window's terminals; assistants still working are stopped only when the person says so (BUG-137).
+    private func personAllowsStoppingAssistants(in workspace: any WindowSessionWindow) -> Bool {
         let assistants = workspace.runningAssistantTitles
-        if !assistants.isEmpty {
-            let stop = UserPrompt(
-                title: "Stop the running agents and close this window?",
-                detail: assistants.joined(separator: "\n"),
-                buttons: ["Keep working", "Stop agents and close"])
-            guard workspace.prompts.confirm(stop, proceedingWith: 1) else { return false }
-        }
+        guard !assistants.isEmpty else { return true }
+        let stop = UserPrompt(
+            title: "Stop the running agents and close this window?",
+            detail: assistants.joined(separator: "\n"),
+            buttons: ["Keep working", "Stop agents and close"])
+        return workspace.prompts.confirm(stop, proceedingWith: 1)
+    }
+
+    /// True when no project operation is running. Otherwise the person is asked, and a window they let go closes itself once the
+    /// operations have stopped.
+    private func closesStoppingOperations(of workspace: any WindowSessionWindow, window sender: NSWindow) -> Bool {
         guard let store = workspace.projectOperations else { return true }
         let active = store.runs.values.filter(\.isActive)
         guard !active.isEmpty else { return true }
@@ -326,5 +359,13 @@ final class WindowCloseDelegate: NSObject, NSWindowDelegate {
             self.closeAfterStop = false
         }, for: "close-after-stop")
         return false
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        let originalAllows = previous?.windowShouldClose?(sender) ?? true
+        guard originalAllows else { return false }
+        guard !closeAfterStop, let workspace else { return true }
+        guard personAllowsStoppingAssistants(in: workspace) else { return false }
+        return closesStoppingOperations(of: workspace, window: sender)
     }
 }

@@ -183,12 +183,8 @@ struct StudioTrackingText {
         let titled = line(broken.isEmpty ? operation.request : broken, limit: 120)
         let title = titled.isEmpty ? "Interface repair" : titled
         let summary = clean(operation.summary)
-        var steps: [String] = []
-        if !facts.scenario.isEmpty { steps.append("Open the scenario \(line(facts.scenario, limit: 200)) in MarkView UI Studio") }
-        if !operation.selection.isEmpty { steps.append("Look at " + code(operation.selection)) }
-        var environment = ["MarkView UI Studio"]
-        if !facts.scenario.isEmpty { environment.append("scenario " + line(facts.scenario, limit: 200)) }
-        if let base = operation.baseRevision { environment.append("code revision " + base.label) }
+        let steps = reproductionSteps(operation, facts: facts)
+        let environment = environment(operation, facts: facts)
         let repaired = "Repaired in MarkView UI Studio on \(date)" + (summary.isEmpty ? "." : ": " + summary)
         let fix = (summary.isEmpty ? [] : [summary, ""]) + [details(operation, facts: facts).joined(separator: "\n"), "",
                                                             criteria(operation, otherwise: "Applied to the project's sources").joined(separator: "\n")]
@@ -200,7 +196,7 @@ struct StudioTrackingText {
             ("Steps to reproduce", steps.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")),
             ("Expected", request),
             ("Actual", broken.isEmpty ? "As the before picture shows." : broken),
-            ("Environment", environment.joined(separator: " · ")),
+            ("Environment", environment),
             ("Fix", fix.joined(separator: "\n")),
             ("Code changes", fencedPatch(operation)),
             ("Pictures", pictures.joined(separator: "\n\n")),
@@ -209,6 +205,20 @@ struct StudioTrackingText {
         let body = "# \(title)\n\n" + sections.map { "## \($0.0)\n\n\($0.1)" }.joined(separator: "\n\n")
         return BugReportDraft(title: title, body: body, status: "fixed", severity: "medium", reporter: reporter,
                               provenance: Self.provenance, fields: [(key: "feature", value: feature)])
+    }
+
+    private func reproductionSteps(_ operation: StudioOperation, facts: Facts) -> [String] {
+        var steps: [String] = []
+        if !facts.scenario.isEmpty { steps.append("Open the scenario \(line(facts.scenario, limit: 200)) in MarkView UI Studio") }
+        if !operation.selection.isEmpty { steps.append("Look at " + code(operation.selection)) }
+        return steps
+    }
+
+    private func environment(_ operation: StudioOperation, facts: Facts) -> String {
+        var parts = ["MarkView UI Studio"]
+        if !facts.scenario.isEmpty { parts.append("scenario " + line(facts.scenario, limit: 200)) }
+        if let base = operation.baseRevision { parts.append("code revision " + base.label) }
+        return parts.joined(separator: " · ")
     }
 
     /// `file` as a relative link from a record in `folder`; both are relative to the project root.

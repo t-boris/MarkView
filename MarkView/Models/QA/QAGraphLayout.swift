@@ -48,105 +48,142 @@ struct QAGraphLayout {
         for edge in edges {
             let line = QAGraphLayout.flatten(edge.curve)
             let distance = QAGraphLayout.distance(from: point, toPolyline: line)
-            if distance <= tolerance, best == nil || distance < best!.distance { best = (edge, distance) }
+            if distance <= tolerance, distance < (best?.distance ?? .infinity) { best = (edge, distance) }
         }
         return best?.edge
     }
 
     static func make(_ scenario: QAScenario, metrics m: Metrics = Metrics()) -> QAGraphLayout {
-        let known = Set(scenario.nodes.map(\.id))
-        var next: [String: [String]] = [:]
-        for edge in scenario.edges where known.contains(edge.from) && known.contains(edge.to) && edge.from != edge.to {
-            if !(next[edge.from] ?? []).contains(edge.to) { next[edge.from, default: []].append(edge.to) }
+        let walk = Walk(scenario)
+        let columns = Self.columns(of: walk, maxRounds: scenario.nodes.count)
+        var rows = Rows()
+        if let start = scenario.start, walk.reached.contains(start) {
+            rows.place(start, at: 0)
+            rows.descend(start, along: walk)
+        }
+        let nodes = placedNodes(scenario, walk: walk, columns: columns, rows: rows, metrics: m)
+        let width = (nodes.map(\.frame.maxX).max() ?? 0) + m.margin
+        let height = (nodes.map(\.frame.maxY).max() ?? 0) + m.margin + 44
+        return QAGraphLayout(nodes: nodes, edges: routedEdges(scenario, between: nodes),
+                             size: CGSize(width: max(width, 2 * m.margin), height: max(height, 2 * m.margin)), metrics: m)
+    }
+
+    /// Depth first from the start in the order the connections are written: the order of the rows, and the edges that close a loop.
+    private struct Walk {
+        private(set) var order: [String] = []
+        private(set) var reached = Set<String>()
+        private var next: [String: [String]] = [:]
+        private var back = Set<String>()   // "from>to" of an edge that leads back to a step on the current line
+        private var state: [String: Int] = [:]
+
+        init(_ scenario: QAScenario) {
+            let known = Set(scenario.nodes.map(\.id))
+            for edge in scenario.edges where known.contains(edge.from) && known.contains(edge.to) && edge.from != edge.to {
+                if !(next[edge.from] ?? []).contains(edge.to) { next[edge.from, default: []].append(edge.to) }
+            }
+            if let start = scenario.start, known.contains(start) { visit(start) }
         }
 
-        // Depth first from the start in the order the connections are written: the order of the rows, and the edges that close a loop.
-        var order: [String] = []
-        var state: [String: Int] = [:]
-        var back = Set<String>()   // "from>to" of an edge that leads back to a step on the current line
-        func visit(_ id: String) {
+        /// The steps a step leads to, without the connections that close a loop.
+        func forward(from id: String) -> [String] { (next[id] ?? []).filter { !back.contains(id + ">" + $0) } }
+
+        private mutating func visit(_ id: String) {
             state[id] = 1
             order.append(id)
+            reached.insert(id)
             for child in next[id] ?? [] {
                 if state[child] == 1 { back.insert(id + ">" + child) } else if state[child] == nil { visit(child) }
             }
             state[id] = 2
         }
-        if let start = scenario.start, known.contains(start) { visit(start) }
-        let reached = Set(order)
+    }
 
-        // Column: the longest line from the start, loops ignored.
+    /// Column: the longest line from the start, loops ignored.
+    private static func columns(of walk: Walk, maxRounds: Int) -> [String: Int] {
         var column: [String: Int] = [:]
-        for id in order { column[id] = 0 }
+        for id in walk.order { column[id] = 0 }
         var changed = true
         var rounds = 0
-        while changed && rounds <= scenario.nodes.count {
+        while changed && rounds <= maxRounds {
             changed = false
             rounds += 1
-            for id in order {
-                for child in next[id] ?? [] where !back.contains(id + ">" + child) && reached.contains(child) {
-                    if (column[child] ?? 0) < (column[id] ?? 0) + 1 { column[child] = (column[id] ?? 0) + 1; changed = true }
-                }
-            }
+            for id in walk.order where push(childrenOf: id, along: walk, in: &column) { changed = true }
         }
+        return column
+    }
 
-        // Row: a step continues the row of the first line out of its parent; every other line starts a new row.
-        // A row is one chain: it starts at a step that gets a fresh row, and only the first unplaced child of a step continues the
-        // step's row. Every step on the chain has a larger column than its parent (back edges are ignored), so no two steps share a cell.
-        var row: [String: Int] = [:]
-        var lastRow = -1
-        func place(_ id: String, preferred: Int) {
+    /// Moves every step `id` leads to at least one column right of it; true when one moved.
+    private static func push(childrenOf id: String, along walk: Walk, in column: inout [String: Int]) -> Bool {
+        var moved = false
+        for child in walk.forward(from: id) where walk.reached.contains(child) {
+            let wanted = (column[id] ?? 0) + 1
+            if (column[child] ?? 0) < wanted { column[child] = wanted; moved = true }
+        }
+        return moved
+    }
+
+    /// Row: a step continues the row of the first line out of its parent; every other line starts a new row.
+    /// A row is one chain: it starts at a step that gets a fresh row, and only the first unplaced child of a step continues the
+    /// step's row. Every step on the chain has a larger column than its parent (back edges are ignored), so no two steps share a cell.
+    private struct Rows {
+        private(set) var row: [String: Int] = [:]
+        private(set) var last = -1
+
+        mutating func place(_ id: String, at preferred: Int) {
             row[id] = preferred
-            lastRow = max(lastRow, preferred)
-        }
-        func descend(_ id: String) {
-            var first = true
-            for child in next[id] ?? [] where !back.contains(id + ">" + child) && row[child] == nil {
-                place(child, preferred: first ? (row[id] ?? 0) : lastRow + 1)
-                first = false
-                descend(child)
-            }
-        }
-        if let start = scenario.start, reached.contains(start) {
-            place(start, preferred: 0)
-            descend(start)
+            last = max(last, preferred)
         }
 
-        func frame(column: Int, row: Int) -> CGRect {
-            CGRect(x: m.margin + CGFloat(column) * (m.nodeWidth + m.columnGap), y: m.margin + CGFloat(row) * (m.nodeHeight + m.rowGap),
-                   width: m.nodeWidth, height: m.nodeHeight)
+        mutating func descend(_ id: String, along walk: Walk) {
+            var first = true
+            for child in walk.forward(from: id) where row[child] == nil {
+                place(child, at: first ? (row[id] ?? 0) : last + 1)
+                first = false
+                descend(child, along: walk)
+            }
+        }
+    }
+
+    private static func placedNodes(_ scenario: QAScenario, walk: Walk, columns: [String: Int], rows: Rows, metrics m: Metrics) -> [Node] {
+        func node(_ id: String, column: Int, row: Int, loose: Bool) -> Node {
+            let frame = CGRect(x: m.margin + CGFloat(column) * (m.nodeWidth + m.columnGap), y: m.margin + CGFloat(row) * (m.nodeHeight + m.rowGap),
+                               width: m.nodeWidth, height: m.nodeHeight)
+            return Node(id: id, frame: frame, column: column, row: row, loose: loose)
         }
         var nodes: [Node] = []
-        for step in scenario.nodes where reached.contains(step.id) {
-            nodes.append(Node(id: step.id, frame: frame(column: column[step.id] ?? 0, row: row[step.id] ?? 0), column: column[step.id] ?? 0, row: row[step.id] ?? 0, loose: false))
+        for step in scenario.nodes where walk.reached.contains(step.id) {
+            nodes.append(node(step.id, column: columns[step.id] ?? 0, row: rows.row[step.id] ?? 0, loose: false))
         }
         // Steps nothing leads to: rows below the graph, side by side, so they can still be picked and connected.
-        let looseRow = lastRow + 1
+        let looseRow = rows.last + 2
         var looseColumn = 0
-        for step in scenario.nodes where !reached.contains(step.id) && !nodes.contains(where: { $0.id == step.id }) {
-            nodes.append(Node(id: step.id, frame: frame(column: looseColumn, row: looseRow + 1), column: looseColumn, row: looseRow + 1, loose: true))
+        for step in scenario.nodes where !walk.reached.contains(step.id) && !nodes.contains(where: { $0.id == step.id }) {
+            nodes.append(node(step.id, column: looseColumn, row: looseRow, loose: true))
             looseColumn += 1
         }
+        return nodes
+    }
 
+    /// One curve for each connection between two placed steps, once.
+    private static func routedEdges(_ scenario: QAScenario, between nodes: [Node]) -> [Edge] {
         let byID = Dictionary(nodes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        var edges: [Edge] = []
         var drawn = Set<String>()
-        for edge in scenario.edges {
-            guard let from = byID[edge.from], let to = byID[edge.to], edge.from != edge.to, drawn.insert(edge.from + ">" + edge.to).inserted else { continue }
-            let back = from.frame.maxX > to.frame.minX
-            let p0 = CGPoint(x: back ? from.frame.midX : from.frame.maxX, y: back ? from.frame.maxY : from.frame.midY)
-            let p3 = CGPoint(x: back ? to.frame.midX : to.frame.minX, y: back ? to.frame.maxY : to.frame.midY)
-            let reach = max(abs(p3.x - p0.x) * 0.5, 24)
-            let curve = back
-                ? [p0, CGPoint(x: p0.x, y: p0.y + 40), CGPoint(x: p3.x, y: p3.y + 40), p3]
-                : [p0, CGPoint(x: p0.x + reach, y: p0.y), CGPoint(x: p3.x - reach, y: p3.y), p3]
-            let middle = QAGraphLayout.point(on: curve, at: 0.5)
-            edges.append(Edge(from: edge.from, to: edge.to, label: edge.label, curve: curve, labelPoint: middle))
+        return scenario.edges.compactMap { edge -> Edge? in
+            guard let from = byID[edge.from], let to = byID[edge.to], edge.from != edge.to, drawn.insert(edge.from + ">" + edge.to).inserted else { return nil }
+            let curve = Self.curve(from: from.frame, to: to.frame)
+            return Edge(from: edge.from, to: edge.to, label: edge.label, curve: curve, labelPoint: point(on: curve, at: 0.5))
         }
+    }
 
-        let width = (nodes.map(\.frame.maxX).max() ?? 0) + m.margin
-        let height = (nodes.map(\.frame.maxY).max() ?? 0) + m.margin + 44
-        return QAGraphLayout(nodes: nodes, edges: edges, size: CGSize(width: max(width, 2 * m.margin), height: max(height, 2 * m.margin)), metrics: m)
+    /// Left to right between the sides of the two steps; under them when the connection leads back.
+    private static func curve(from: CGRect, to: CGRect) -> [CGPoint] {
+        let back = from.maxX > to.minX
+        let p0 = CGPoint(x: back ? from.midX : from.maxX, y: back ? from.maxY : from.midY)
+        let p3 = CGPoint(x: back ? to.midX : to.minX, y: back ? to.maxY : to.midY)
+        let reach = max(abs(p3.x - p0.x) * 0.5, 24)
+        return back
+            ? [p0, CGPoint(x: p0.x, y: p0.y + 40), CGPoint(x: p3.x, y: p3.y + 40), p3]
+            : [p0, CGPoint(x: p0.x + reach, y: p0.y), CGPoint(x: p3.x - reach, y: p3.y), p3]
     }
 
     // MARK: Curves

@@ -1,5 +1,15 @@
 import Foundation
 
+/// A proposal that passed the checks, with what going on with it needs.
+private struct AcceptedProposal {
+    let messageID: UUID
+    let from: Int
+    let plan: CockpitPlan
+    let approval: CockpitApproval
+    let productionConfirmed: Bool
+    let live: Bool
+}
+
 /// The person's conversation with the supervisor of a run, paused or running, and where it leads: a retry that carries the decisions,
 /// or an accepted change of the remaining plan (talk-to-the-supervisor-of-a-paused-cockpit). While the run runs, a change covers the steps
 /// after the running one and applies at the next step boundary, and the decisions reach the next steps as the person's notes
@@ -45,44 +55,60 @@ extension CockpitSession {
         guard let proposal = latest.conversation?.proposal(of: messageID), proposal.outcome == .open, proposal.refusal == nil else {
             return "The proposal can no longer be accepted."
         }
-        guard !startingExecution, !revisingExecution, !answeringRuns.contains(run.id) else { return "Another change is under way." }
-        guard latest.pendingRevision == nil else { error = "A change already waits for the running step to end."; return error }
-        guard proposal.from >= CockpitConversation.firstChangeable(latest),
-              let plan = CockpitConversation.revisedPlan(proposal, run: latest) else {
-            error = "The run moved on since this proposal. Ask the supervisor again."
-            return error
-        }
+        guard !isChanging(run) else { return "Another change is under way." }
         let live = execution != nil
-        guard live || self.execution?.isActive != true else { error = Self.anotherRunGoes; return error }
-        let productionConfirmed = latest.approval?.productionConfirmed ?? false
+        let plan: CockpitPlan
         let approval: CockpitApproval
-        switch revisionApproval(plan, at: proposal.from, record: latest, productionConfirmed: productionConfirmed) {
+        switch acceptable(proposal, run: latest, live: live) {
         case .failure(let refusal): error = refusal.message; return error
-        case .success(let approved): approval = approved
+        case .success(let checked): (plan, approval) = checked
         }
         error = nil
-        let responses = (latest.conversation ?? CockpitConversation()).decisionNotes(at: Date())
+        let accepted = AcceptedProposal(messageID: messageID, from: proposal.from, plan: plan, approval: approval,
+                                        productionConfirmed: latest.approval?.productionConfirmed ?? false, live: live)
+        tasks.store(Task { [weak self] in
+            await self?.carryOut(accepted, run: latest)
+        }, for: "supervisor-accept:" + run.id.uuidString)
+        return nil
+    }
+
+    /// Goes on with the accepted proposal: the revision in this window's workflow, or a new run that continues `run`.
+    private func carryOut(_ proposal: AcceptedProposal, run: CockpitRun) async {
+        let responses = (run.conversation ?? CockpitConversation()).decisionNotes(at: Date())
         let now = Date()
         let accepted: () -> Void = { [weak self] in
             self?.tasks.store(Task { [weak self] in
-                _ = await self?.change(latest) { $0.decide(messageID, accepted: true, at: now) }
+                _ = await self?.change(run) { $0.decide(proposal.messageID, accepted: true, at: now) }
             }, for: "supervisor-accepted:" + run.id.uuidString)
         }
         // The decisions reach the steps first, so that the first step of the revised plan has them.
-        tasks.store(Task { [weak self] in
-            guard let self, let saved = await self.change(latest, responses: responses, { conversation in
-                if !responses.isEmpty { conversation.delivered = conversation.decided }
-            }) else { return }
-            if live {
-                if let refusal = self.revise(at: proposal.from, reviewed: plan, productionConfirmed: productionConfirmed, applied: accepted) {
-                    self.error = refusal
-                }
-            } else {
-                self.launch(plan: plan, approval: approval, index: proposal.from, recovering: saved, productionConfirmed: productionConfirmed,
-                            started: { _ in accepted() })
-            }
-        }, for: "supervisor-accept:" + run.id.uuidString)
-        return nil
+        guard let saved = await change(run, responses: responses, { conversation in
+            if !responses.isEmpty { conversation.delivered = conversation.decided }
+        }) else { return }
+        if proposal.live {
+            let confirmed = CockpitConfirmation(productionConfirmed: proposal.productionConfirmed)
+            if let refusal = revise(at: proposal.from, reviewed: proposal.plan, confirmed: confirmed, applied: accepted) { error = refusal }
+        } else {
+            launch(CockpitLaunchOrder(plan: proposal.plan, approval: proposal.approval, index: proposal.from, recovering: saved,
+                                      productionConfirmed: proposal.productionConfirmed), started: { _ in accepted() })
+        }
+    }
+
+    private func isChanging(_ run: CockpitRun) -> Bool {
+        startingExecution || revisingExecution || answeringRuns.contains(run.id)
+    }
+
+    /// The revised plan and its approval, when `proposal` may still be applied to `run`; `live` when this window runs it.
+    private func acceptable(_ proposal: CockpitConversation.Proposal, run: CockpitRun,
+                            live: Bool) -> Result<(CockpitPlan, CockpitApproval), RevisionRefusal> {
+        guard run.pendingRevision == nil else { return .failure(RevisionRefusal(message: "A change already waits for the running step to end.")) }
+        guard proposal.from >= CockpitConversation.firstChangeable(run),
+              let plan = CockpitConversation.revisedPlan(proposal, run: run) else {
+            return .failure(RevisionRefusal(message: "The run moved on since this proposal. Ask the supervisor again."))
+        }
+        guard live || execution?.isActive != true else { return .failure(RevisionRefusal(message: Self.anotherRunGoes)) }
+        let confirmed = CockpitConfirmation(productionConfirmed: run.approval?.productionConfirmed ?? false)
+        return revisionApproval(plan, at: proposal.from, record: run, confirmed: confirmed).map { (plan, $0) }
     }
 
     /// Retries the step the run stopped at, with the conversation's decisions given to the attempt as the person's direct responses.
@@ -145,10 +171,13 @@ extension CockpitSession {
             guard let answer = CockpitConversation.parse(result.structured) else { throw CockpitSupervisor.Failure.unusable }
             return answer
         }).execute(CLICompletion.Request(project: root, prompt: prompt, systemPrompt: systemPrompt,
-                                         jsonSchema: CockpitConversation.schema, readableFolder: root,
-                                         timeout: CockpitConversation.timeoutSeconds,
-                                         toolOverride: CLITool.allCases.first { $0.displayName == controls.supervisorAgent },
-                                         model: controls.supervisorModel, effort: "medium", label: operation)).output
+                                         jsonSchema: CockpitConversation.schema, readableFolder: root).with {
+            $0.timeout = CockpitConversation.timeoutSeconds
+            $0.toolOverride = CLITool.allCases.first { $0.displayName == controls.supervisorAgent }
+            $0.model = controls.supervisorModel
+            $0.effort = "medium"
+            $0.label = operation
+        }).output
     }
 
     /// `proposal` with MarkView's refusal when the revised plan does not pass the checks of a revision of the run.
@@ -159,8 +188,8 @@ extension CockpitSession {
             proposal.refusal = "The plan changed while the supervisor answered."
             return proposal
         }
-        if case .failure(let refusal) = revisionApproval(plan, at: proposal.from, record: run,
-                                                         productionConfirmed: run.approval?.productionConfirmed ?? false) {
+        let confirmed = CockpitConfirmation(productionConfirmed: run.approval?.productionConfirmed ?? false)
+        if case .failure(let refusal) = revisionApproval(plan, at: proposal.from, record: run, confirmed: confirmed) {
             proposal.refusal = refusal.message
         }
         return proposal

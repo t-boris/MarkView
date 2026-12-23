@@ -51,7 +51,6 @@ final class ProjectContext: ObservableObject, ProjectProviding {
     private weak var structuralIndexer: SubprocessChild?
     private var treeChanges: AnyCancellable?
 
-
     /// `recentFilesURL` is where the recently opened files are kept; the window uses the shared file in Application Support.
     init(prompts: any UserPrompts, recentFilesURL: URL? = nil, settings: Settings = .standard) {
         self.settings = settings
@@ -68,101 +67,16 @@ final class ProjectContext: ObservableObject, ProjectProviding {
     nonisolated static var defaultRecentFilesURL: URL {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let folder = appSupport.appendingPathComponent("MarkView", isDirectory: true)
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        } catch {
+            // The URL is still returned: saving the recent files fails there and says so.
+            AppLog.workspace.error("Could not create the Application Support folder: code \((error as NSError).code)")
+        }
         return folder.appendingPathComponent("recentFiles.json")
     }
 
-    // MARK: - ProjectProviding
-
-    var rootNode: FileNode? { fileTree.rootNode }
-    var root: URL? { fileTree.rootNode?.url }
-    /// The open project folder, the one that gets a project color; nil for a single file's folder.
-    var projectFolder: URL? { rootOpenedAsFolder ? root : nil }
-    var aiProject: URL? { projectFolder }
-    var linkedFolderURLs: [URL] { linkedFolders.map(\.url) }
-    var searchRoots: [URL] { (root.map { [$0] } ?? []) + linkedFolderURLs }
-
-    /// Changes whenever the searchable roots change (the project or its linked folders).
-    var searchRootsKey: String { ([root?.path ?? ""] + linkedFolders.map(\.path)).joined(separator: "\n") }
-
-    func relativePath(of url: URL) -> String {
-        let path = url.standardizedFileURL.path
-        if let root = root?.standardizedFileURL.path, path.hasPrefix(root + "/") {
-            return String(path.dropFirst(root.count + 1))
-        }
-        if linkedFolder(containing: url) != nil, let root {
-            return LinkedFolders.documentId(for: url, root: root, linked: linkedFolders)
-        }
-        return path
-    }
-
-    func refreshFileTree() { fileTree.refresh() }
-
-    func cacheDirectory(for url: URL) -> URL {
-        let path = url.standardizedFileURL.path
-        let base: URL
-        if let folder = root, path.hasPrefix(folder.standardizedFileURL.path + "/") {
-            base = folder
-        } else {
-            base = url.deletingLastPathComponent()
-        }
-        return ProjectPaths.cacheFolder(base)
-    }
-
-    /// Canonical document id for `url` in the project: its path relative to the root (the parent folder for a single-file workspace).
-    /// Must be used by EVERY docId producer so same-named files in different folders never collide.
-    func documentId(for url: URL) -> String {
-        LinkedFolders.documentId(for: url, root: root ?? url.deletingLastPathComponent(), linked: linkedFolders)
-    }
-
-    /// The file a document id of this project names: a path inside the project, or `@linked/<name>/…` inside a linked folder
-    /// (Task 59); nil when it is neither on disk.
-    func fileURL(forDocumentId id: String) -> URL? {
-        if let linked = LinkedFolders.resolve(documentId: id, in: linkedFolders) {
-            return FileManager.default.fileExists(atPath: linked.path) ? linked : nil
-        }
-        guard let root else { return nil }
-        let direct = root.appendingPathComponent(id)
-        return FileManager.default.fileExists(atPath: direct.path) ? direct : nil
-    }
-
-    /// The file a search hit names: `filePath` as it is or relative to the root, else the file the document id names, else the first file
-    /// in the folder with that name.
-    func fileURL(filePath: String?, fallbackDocumentId: String?) -> URL? {
-        let fm = FileManager.default
-
-        if let filePath, !filePath.isEmpty {
-            let directURL = URL(fileURLWithPath: filePath)
-            if fm.fileExists(atPath: directURL.path) {
-                return directURL
-            }
-
-            if let rootURL = root {
-                let relativeURL = rootURL.appendingPathComponent(filePath)
-                if fm.fileExists(atPath: relativeURL.path) {
-                    return relativeURL
-                }
-            }
-        }
-
-        guard let rootURL = root,
-              let fallbackDocumentId,
-              !fallbackDocumentId.isEmpty else { return nil }
-
-        if let resolved = fileURL(forDocumentId: fallbackDocumentId) { return resolved }
-
-        guard let enumerator = fm.enumerator(at: rootURL, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else {
-            return nil
-        }
-
-        while let url = enumerator.nextObject() as? URL {
-            if url.lastPathComponent == fallbackDocumentId {
-                return url
-            }
-        }
-
-        return nil
-    }
+    // MARK: - What the project holds
 
     /// Whether a folder is open and a database, or the setup of a single file's database, holds its documents.
     var hasWorkspace: Bool { root != nil && (database != nil || singleFileSetup != nil) }
@@ -224,7 +138,12 @@ final class ProjectContext: ObservableObject, ProjectProviding {
         indexingProgress = "Creating workspace structure..."
         try? await Task.sleep(nanoseconds: 100_000_000)
         for subdir in ["cache/provider_responses", "cache/embeddings", "cache/indexes", "overlays"] {
-            try? fm.createDirectory(at: ddeRoot.appendingPathComponent(subdir), withIntermediateDirectories: true)
+            do {
+                try fm.createDirectory(at: ddeRoot.appendingPathComponent(subdir), withIntermediateDirectories: true)
+            } catch {
+                // The database is opened anyway and reports a folder it cannot work with.
+                AppLog.workspace.error("Could not create .dde/\(subdir): code \((error as NSError).code)")
+            }
         }
 
         indexingProgress = "Opening database..."
@@ -345,21 +264,6 @@ final class ProjectContext: ObservableObject, ProjectProviding {
         prompts.inform(errors.count == 1 ? "The folder was not linked." : "Some folders were not linked.", errors.joined(separator: "\n"))
     }
 
-    /// The linked folder that contains `url`, if any.
-    func linkedFolder(containing url: URL) -> LinkedFolder? {
-        LinkedFolders.folder(containing: url, in: linkedFolders)
-    }
-
-    /// The root `url` belongs to: the project folder, or the linked folder containing it.
-    func containerRoot(for url: URL) -> URL? {
-        if let root {
-            let path = url.standardizedFileURL.path
-            let rootPath = root.standardizedFileURL.path
-            if path == rootPath || path.hasPrefix(rootPath + "/") { return root }
-        }
-        return linkedFolder(containing: url)?.url
-    }
-
     /// Persist the list, then index the linked folders (the search index follows `searchRootsKey`).
     private func linkedFoldersChanged(_ project: URL) {
         LinkedFolders.save(linkedFolders, project: project, settings: settings)
@@ -377,19 +281,26 @@ final class ProjectContext: ObservableObject, ProjectProviding {
         let root = self.root
         let linked = linkedFolders
         let forget = Task.detached {
-            var ids: [String] = []
-            if let enumerator = FileManager.default.enumerator(at: folderURL, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
-                while let url = enumerator.nextObject() as? URL {
-                    guard url.pathExtension.lowercased() == "md" else { continue }
-                    ids.append(LinkedFolders.documentId(for: url, root: root ?? url.deletingLastPathComponent(), linked: linked))
-                }
-            }
+            let ids = Self.markdownDocumentIds(under: folderURL, root: root, linked: linked)
             guard !Task.isCancelled else { return }
             await db.forgetDocuments(ids)
         }
         tasks.store(forget, for: "forget:" + relativePath)
         objectWillChange.send()
         AppLog.workspace.debug("Excluded folder: \(relativePath)")
+    }
+
+    /// The document ids of the Markdown files in `folder` and below it. Walks the disk: not for the main thread.
+    private nonisolated static func markdownDocumentIds(under folder: URL, root: URL?, linked: [LinkedFolder]) -> [String] {
+        guard let enumerator = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else {
+            return []
+        }
+        var ids: [String] = []
+        while let url = enumerator.nextObject() as? URL {
+            guard url.pathExtension.lowercased() == "md" else { continue }
+            ids.append(LinkedFolders.documentId(for: url, root: root ?? url.deletingLastPathComponent(), linked: linked))
+        }
+        return ids
     }
 
     /// Re-include a previously excluded folder.
@@ -402,96 +313,6 @@ final class ProjectContext: ObservableObject, ProjectProviding {
 
     func isExcluded(_ url: URL) -> Bool {
         fileTree.isExcluded(url)
-    }
-
-    // MARK: - Markdown file scanning (Recursive Insight)
-
-    /// Enumerate `.md` files in `folderURL` for Recursive Insight.
-    ///
-    /// Filters applied (per tech-spec Decision 10 §7):
-    /// - `.skipsHiddenFiles` and `.skipsPackageDescendants` enumerator options
-    ///   (the latter prevents descending into `.app` / `.bundle` / `.docset`).
-    /// - Path extension must be `.md` (case-insensitive).
-    /// - Paths containing `.dde` are excluded (matches existing convention).
-    /// - Symlinks resolving outside `folderURL` are skipped (containment check
-    ///   via `resolvingSymlinksInPath().standardizedFileURL` — order matters:
-    ///   resolve symlinks BEFORE standardizing).
-    ///
-    /// There is no file-count limit: folders too large to inline are handed to
-    /// the AI CLI as a catalog plus read-only folder access (see GraphRAG).
-    ///
-    /// Per-file size truncation is the caller's responsibility — this helper
-    /// only enumerates URLs.
-    nonisolated func markdownFiles(in folderURL: URL) -> [URL] {
-        let resolvedFolderPath = folderURL.resolvingSymlinksInPath().standardizedFileURL.path
-        // Append the platform path separator so prefix checks cannot be bypassed
-        // by sibling folders sharing a name prefix (e.g. `/x/foo` vs `/x/foobar`).
-        // `URL.standardizedFileURL.path` strips trailing slashes, so guard against
-        // an existing trailing `/` to avoid `//` artifacts on edge cases.
-        let resolvedFolderPrefix = resolvedFolderPath.hasSuffix("/")
-            ? resolvedFolderPath
-            : resolvedFolderPath + "/"
-        let fm = FileManager.default
-        guard let enumerator = fm.enumerator(
-            at: folderURL,
-            includingPropertiesForKeys: nil,
-            options: [.skipsHiddenFiles, .skipsPackageDescendants]
-        ) else {
-            return []
-        }
-
-        var results: [URL] = []
-        while let url = enumerator.nextObject() as? URL {
-            guard url.pathExtension.lowercased() == "md" else { continue }
-            guard !url.path.contains(ProjectPaths.localFolderName) else { continue }
-
-            let resolvedFile = url.resolvingSymlinksInPath().standardizedFileURL.path
-            // The `==` clause covers the (unlikely) case of the folder URL itself
-            // surfacing here; the prefix clause requires a path-separator boundary
-            // so a sibling like `/x/foobar/secret.md` cannot pass for `/x/foo`.
-            guard resolvedFile == resolvedFolderPath || resolvedFile.hasPrefix(resolvedFolderPrefix) else {
-                AppLog.workspace.debug("Skipped symlink escape: \(url.path)")
-                continue
-            }
-
-            results.append(url)
-        }
-        return results
-    }
-
-    /// Whether the open folder holds a Markdown file, for the menu's disabled state (`AR-42`): the store's flag, found by a
-    /// background walk, so reading it never touches the disk.
-    var hasMarkdownFiles: Bool { fileTree.hasMarkdownFiles }
-
-    // MARK: - Workspace metadata
-
-    /// Everything MarkView has written into the open folder: the index database and caches (`.dde/`), Recursive Insight pages
-    /// and a CLAUDE.md it generated.
-    func metadataItems() -> [URL] {
-        guard let root else { return [] }
-        let fm = FileManager.default
-        var items = [ProjectPaths.localFolder(root), ProjectPaths.insightFolder(root)]
-            .filter { fm.fileExists(atPath: $0.path) }
-        let claude = root.appendingPathComponent(".claude/CLAUDE.md")
-        if let text = try? String(contentsOf: claude, encoding: .utf8),
-           text.hasPrefix("# Project Context — Auto-generated by MarkView DDE") {
-            items.append(claude)
-        }
-        return items
-    }
-
-    /// Deletes `items` from the folder and the `.claude` folder when that leaves it empty. Returns the names that could not be deleted.
-    func deleteMetadata(_ items: [URL]) -> [String] {
-        guard let root else { return [] }
-        var failures: [String] = []
-        for item in items {
-            do { try FileManager.default.removeItem(at: item) } catch { failures.append(item.lastPathComponent) }
-        }
-        let claudeDir = root.appendingPathComponent(".claude")
-        if (try? FileManager.default.contentsOfDirectory(atPath: claudeDir.path))?.isEmpty == true {
-            try? FileManager.default.removeItem(at: claudeDir)
-        }
-        return failures
     }
 
     // MARK: - Recent files and folders
@@ -547,24 +368,10 @@ final class ProjectContext: ObservableObject, ProjectProviding {
             .with { $0.stdoutRouting = .discard }
         do {
             let child = try Subprocess.start(spec, onStderr: { [weak self] data in
-                guard let chunk = String(data: data, encoding: .utf8) else { return }
-                for raw in chunk.split(separator: "\n") {
-                    let line = String(raw)
-                    guard let r = line.range(of: "[mvindexer] ") else { continue }
-                    let msg = String(line[r.upperBound...])
-                    // The child emits bare "N/M" progress ticks; show them as a count.
-                    guard msg.range(of: #"^\d+/\d+$"#, options: .regularExpression) != nil else { continue }
-                    Task { @MainActor in self?.structuralIndexProgress = "Indexing \(msg) files" }
-                }
+                self?.showIndexProgress(data)
             }, onExit: { [weak self] finished, exit in
                 AppLog.index.debug("structural index process exited code=\(exit.status)")
-                Task { @MainActor in
-                    guard let self = self else { return }
-                    // A newer indexer (folder closed and reopened) owns the footer now.
-                    if let current = self.structuralIndexer, current !== finished { return }
-                    self.structuralIndexProgress = nil  // hide footer progress
-                    self.refreshSemanticViews()
-                }
+                Task { @MainActor in self?.indexerExited(finished) }
             })
             structuralIndexer = child
             AppLog.index.debug("structural index process launched pid=\(child.pid)")
@@ -572,6 +379,32 @@ final class ProjectContext: ObservableObject, ProjectProviding {
             structuralIndexProgress = nil
             AppLog.index.error("structural index process FAILED to launch: \(String(describing: error))")
         }
+    }
+
+    /// The "N/M" progress ticks the index process wrote in `data`.
+    private nonisolated static func indexProgressCounts(in data: Data) -> [String] {
+        guard let chunk = String(data: data, encoding: .utf8) else { return [] }
+        return chunk.split(separator: "\n").compactMap { raw in
+            let line = String(raw)
+            guard let marker = line.range(of: "[mvindexer] ") else { return nil }
+            let message = String(line[marker.upperBound...])
+            // The child emits bare "N/M" progress ticks; they are shown as a count.
+            return message.range(of: #"^\d+/\d+$"#, options: .regularExpression) != nil ? message : nil
+        }
+    }
+
+    /// Puts the index process's latest ticks in the footer. Called on the thread that drains the process.
+    private nonisolated func showIndexProgress(_ data: Data) {
+        for count in Self.indexProgressCounts(in: data) {
+            Task { @MainActor [weak self] in self?.structuralIndexProgress = "Indexing \(count) files" }
+        }
+    }
+
+    private func indexerExited(_ finished: SubprocessChild) {
+        // A newer indexer (folder closed and reopened) owns the footer now.
+        if let current = structuralIndexer, current !== finished { return }
+        structuralIndexProgress = nil  // hide footer progress
+        refreshSemanticViews()
     }
 
     /// Ends the index process and clears the progress of the folder and of the index.
@@ -585,51 +418,5 @@ final class ProjectContext: ObservableObject, ProjectProviding {
     /// Tell the views that read the database on demand to read it again.
     func refreshSemanticViews() {
         semanticRefreshVersion &+= 1
-    }
-
-    // MARK: - Single-file index
-
-    /// Index a single markdown file — structural parse + FTS. Works fully in sandbox: no directory scan, content passed directly.
-    private static func indexSingleFile(fileURL: URL, db: SemanticDatabase) async {
-        guard let content = try? String(contentsOf: fileURL, encoding: .utf8) else {
-            AppLog.index.error("indexSingleFile: cannot read \(fileURL.path)")
-            return
-        }
-
-        let docId = fileURL.lastPathComponent
-        let fileName = fileURL.deletingPathExtension().lastPathComponent
-        let modId = "mod_single_file"
-
-        // Root module
-        await db.upsertModule(id: modId, name: fileName, path: fileURL.deletingLastPathComponent().path,
-                              parentId: nil, level: 0, fileCount: 1)
-
-        // FTS index
-        await db.indexDocumentFTS(documentId: docId, title: fileName, content: content)
-
-        // Content hash
-        try? await db.upsertDocument(id: docId, projectId: fileName, filePath: fileURL.path,
-                                     fileName: docId, fileExt: "md", contentHash: fnv1a(content))
-
-        // Parse symbols inline (headings) — no directory scan
-        let lines = content.components(separatedBy: "\n")
-        for (i, line) in lines.enumerated() {
-            let lineNum = i + 1
-            if line.range(of: #"^#{1,6}\s+.+"#, options: .regularExpression) != nil {
-                let level = line.prefix(while: { $0 == "#" }).count
-                let text = String(line.dropFirst(level)).trimmingCharacters(in: .whitespaces)
-                let symId = "sym_h_\(fnv1a("\(docId):\(lineNum):\(text)"))"
-                await db.insertSymbol(id: symId, moduleId: modId, documentId: docId,
-                                      name: text, kind: "heading", lineStart: lineNum, lineEnd: lineNum, context: nil)
-            }
-        }
-
-        AppLog.index.debug("indexSingleFile: parsed \(docId), \(content.count) chars")
-    }
-
-    private static func fnv1a(_ text: String) -> String {
-        var hash: UInt32 = 0x811c9dc5
-        for byte in text.utf8 { hash ^= UInt32(byte); hash = hash &* 0x01000193 }
-        return String(hash, radix: 16)
     }
 }

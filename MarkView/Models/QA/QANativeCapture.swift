@@ -2,6 +2,9 @@ import CoreImage
 import CoreMedia
 import Foundation
 import ImageIO
+#if canImport(MarkViewCore)
+import MarkViewCore
+#endif
 import ScreenCaptureKit
 
 // End-to-End QA (feature end-to-end-qa, DEC-012, DEC-017, REQ-004): the pictures of a native player's window. One SCStream per player shows
@@ -92,7 +95,7 @@ final class QANativeCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
     }
 
     func stop() async {
-        try? await state.clear(stopping: true)?.stopCapture()
+        await end(state.clear(stopping: true))
     }
 
     // MARK: Choosing the window
@@ -102,7 +105,7 @@ final class QANativeCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
         if state.isStopped { return false }
         guard let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true),
               let window = Self.choose(from: content.windows.filter { $0.owningApplication?.processID == pid }, preferring: hint) else {
-            try? await state.clear()?.stopCapture()
+            await end(state.clear())
             return false
         }
         if state.shows(window.windowID) { return true }
@@ -124,7 +127,7 @@ final class QANativeCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
     // MARK: The stream
 
     private func start(on window: SCWindow) async -> Bool {
-        try? await state.clear()?.stopCapture()
+        await end(state.clear())
         let scale = Self.scale(of: window.frame)
         let configuration = SCStreamConfiguration()
         configuration.width = min(Int((window.frame.width * scale).rounded()), 4096)
@@ -140,8 +143,18 @@ final class QANativeCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
             try await created.startCapture()
             return true
         } catch {
-            try? await state.clear()?.stopCapture()
+            AppLog.app.error("QA window capture could not start: \(error.localizedDescription)")
+            await end(state.clear())
             return false
+        }
+    }
+
+    private func end(_ stream: SCStream?) async {
+        do {
+            try await stream?.stopCapture()
+        } catch {
+            // The stream is forgotten already; one the system ended by itself refuses to be stopped again.
+            AppLog.app.debug("QA window capture did not stop cleanly: \(error.localizedDescription)")
         }
     }
 

@@ -75,64 +75,77 @@ struct CockpitReadings: Equatable {
     /// A limited quantity is in `caution` from this share of its limit.
     static let cautionShare = 0.7
 
+    /// The values the execution keeps ahead of the saved record.
+    struct LiveValues {
+        var usedSeconds: Double? = nil
+        var usedFixCycles: Int? = nil
+        var cuts: CockpitLiveSwitches? = nil
+        var activity: Date? = nil
+        /// Each running step's last tool call.
+        var stepActivity: [UUID: Date] = [:]
+    }
+
     /// `live`: the run is going now (its clock runs and silence can be told); a saved run is read as it ended.
-    /// `usedSeconds`, `usedFixCycles`, `cuts`, `activity` and `stepActivity` (each running step's last tool call) are the live values
-    /// the execution keeps ahead of the saved record.
-    init(run: CockpitRun, live: Bool, now: Date, usedSeconds: Double? = nil, usedFixCycles: Int? = nil,
-         cuts: CockpitLiveSwitches? = nil, activity: Date? = nil, stepActivity: [UUID: Date] = [:]) {
+    init(run: CockpitRun, live: Bool, now: Date, ahead: LiveValues = LiveValues()) {
         let controls = run.plan.controls
         let steps = run.steps
         let done = steps.filter { $0.status == .passed || $0.status == .skipped }.count
         altitude = Altitude(done: done, total: steps.count)
+        distance = Distance(stepsLeft: steps.count - done, total: steps.count,
+                            estimatedSeconds: Self.estimate(run, stepsLeft: steps.count - done, live: live, now: now))
 
-        let left = steps.count - done
-        var estimate: Double?
+        fuel = Self.gauge(used: ahead.usedSeconds ?? run.activeSeconds ?? 0,
+                          limit: controls.timeLimitMinutes.map { Double($0) * 60 })
+        turns = Self.gauge(used: Double(ahead.usedFixCycles ?? run.fixCyclesUsed ?? 0),
+                           limit: controls.fixCycleLimit.map { Double($0) })
+
+        let failed = steps.filter { $0.status == .failed || $0.status == .interrupted }.count
+        let silent = live && run.isSilent(now: now, activity: ahead.activity, stepActivity: ahead.stepActivity)
+        wind = Self.wind(run, failedSteps: failed, silent: silent, reference: live ? now : (run.lastKnownActivity ?? now))
+        let quiet = live ? run.quietSeconds(now: now, activity: ahead.activity, stepActivity: ahead.stepActivity) : nil
+        pulse = Pulse(quietSeconds: quiet, band: Self.pulseBand(quiet: quiet, silent: silent))
+
+        let effective = controls.narrowed(by: ahead.cuts ?? run.switches ?? CockpitLiveSwitches())
+        lamps = Lamps(paused: run.status == .paused, stepFailed: failed > 0,
+                      limitReached: fuel.band == .limit || turns.band == .limit,
+                      silent: silent, supervisorOff: !effective.supervisor)
+    }
+
+    /// The time the steps left take, at the mean of the steps that passed.
+    private static func estimate(_ run: CockpitRun, stepsLeft: Int, live: Bool, now: Date) -> Double? {
+        let steps = run.steps
         let durations = steps.compactMap { step -> Double? in
             guard step.status == .passed, let start = step.startedAt, let end = step.endedAt else { return nil }
             return max(0, end.timeIntervalSince(start))
         }
-        if left > 0, !durations.isEmpty {
-            let mean = durations.reduce(0, +) / Double(durations.count)
-            var remaining = mean * Double(left)
-            // The step in progress has already used part of its share.
-            if live, let index = run.currentIndex, steps.indices.contains(index), steps[index].status == .running,
-               let started = steps[index].startedAt {
-                remaining -= min(max(0, now.timeIntervalSince(started)), mean)
-            }
-            estimate = max(0, remaining)
+        guard stepsLeft > 0, !durations.isEmpty else { return nil }
+        let mean = durations.reduce(0, +) / Double(durations.count)
+        var remaining = mean * Double(stepsLeft)
+        // The step in progress has already used part of its share.
+        if live, let index = run.currentIndex, steps.indices.contains(index), steps[index].status == .running,
+           let started = steps[index].startedAt {
+            remaining -= min(max(0, now.timeIntervalSince(started)), mean)
         }
-        distance = Distance(stepsLeft: left, total: steps.count, estimatedSeconds: estimate)
+        return max(0, remaining)
+    }
 
-        let seconds = usedSeconds ?? run.activeSeconds ?? 0
-        let secondsLimit = controls.timeLimitMinutes.map { Double($0) * 60 }
-        fuel = Gauge(used: seconds, limit: secondsLimit, band: Self.band(used: seconds, limit: secondsLimit))
-        let cycles = Double(usedFixCycles ?? run.fixCyclesUsed ?? 0)
-        let cycleLimit = controls.fixCycleLimit.map { Double($0) }
-        turns = Gauge(used: cycles, limit: cycleLimit, band: Self.band(used: cycles, limit: cycleLimit))
+    private static func gauge(used: Double, limit: Double?) -> Gauge {
+        Gauge(used: used, limit: limit, band: band(used: used, limit: limit))
+    }
 
-        // A saved run is judged as of its last activity, so reopening it later does not make old trouble look new.
-        let reference = live ? now : (run.lastKnownActivity ?? now)
-        let since = reference.addingTimeInterval(-Self.windWindow)
+    /// `reference`: a saved run is judged as of its last activity, so reopening it later does not make old trouble look new.
+    private static func wind(_ run: CockpitRun, failedSteps: Int, silent: Bool, reference: Date) -> Wind {
+        let since = reference.addingTimeInterval(-windWindow)
         let refusals = (run.events ?? []).filter { $0.kind == .refusal && $0.at >= since }.count
-        let failed = steps.filter { $0.status == .failed || $0.status == .interrupted }.count
         let unanswered = (run.exchanges ?? []).filter { $0.failed && $0.asked >= since }.count
-        let silent = live && run.isSilent(now: now, activity: activity, stepActivity: stepActivity)
-        let score = refusals + failed + unanswered + (silent ? 1 : 0)
-        wind = Wind(refusals: refusals, failedSteps: failed, unanswered: unanswered, silent: silent, score: score, band: Self.windBand(score))
+        let score = refusals + failedSteps + unanswered + (silent ? 1 : 0)
+        return Wind(refusals: refusals, failedSteps: failedSteps, unanswered: unanswered, silent: silent, score: score, band: windBand(score))
+    }
 
-        let quiet = live ? run.quietSeconds(now: now, activity: activity, stepActivity: stepActivity) : nil
-        let pulseBand: PulseBand
-        if let quiet {
-            pulseBand = silent ? .silent : (quiet >= CockpitRun.silenceThreshold / 4 ? .caution : .ok)
-        } else {
-            pulseBand = .idle
-        }
-        pulse = Pulse(quietSeconds: quiet, band: pulseBand)
-
-        let effective = controls.narrowed(by: cuts ?? run.switches ?? CockpitLiveSwitches())
-        lamps = Lamps(paused: run.status == .paused, stepFailed: failed > 0,
-                      limitReached: fuel.band == .limit || turns.band == .limit,
-                      silent: silent, supervisorOff: !effective.supervisor)
+    private static func pulseBand(quiet: TimeInterval?, silent: Bool) -> PulseBand {
+        guard let quiet else { return .idle }
+        if silent { return .silent }
+        return quiet >= CockpitRun.silenceThreshold / 4 ? .caution : .ok
     }
 
     static func band(used: Double, limit: Double?) -> Band {

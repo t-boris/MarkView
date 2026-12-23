@@ -43,6 +43,63 @@ enum PrototypeFeatureWriter {
         return "The feature stays a draft. " + (copied.map { "The prototype could not be copied as its HTML preview: \($0) " } ?? "") + moved.explanation
     }
 
+    /// A screenshot that became a source of the feature.
+    private struct Attached { var id: String; var title: String; var link: String }
+
+    private enum Attachment {
+        case attached(Attached)
+        /// Why the screenshot was left out.
+        case skipped(String)
+    }
+
+    /// Writes one screenshot as a source of the feature and copies the PNG next to it.
+    private static func attach(_ picture: PrototypeHandoff.FeaturePlan.Picture, to slug: String, in store: FeatureStore,
+                               provenance: String) async -> Attachment {
+        let origin = "Screenshot of \"\(picture.title)\", taken by Prototype Studio from the prototype's saved files."
+        guard let source = store.create(.source, in: slug, FeatureObjectDraft(
+            title: picture.title,
+            fields: [("origin", .string("prototype")), ("file", .string("")),
+                     ("role", .string("screenshot")), ("facts", .list([]))],
+            body: "## Origin\n\n\(origin)\n", provenance: provenance)) else {
+            return .skipped(store.lastError ?? "the source could not be written")
+        }
+        let name = "\(source.id)-\(PrototypeHandoff.shotFileName(unitID: picture.unitID, side: picture.side))"
+        let copy = source.url.deletingLastPathComponent().appendingPathComponent(name)
+        let from = URL(fileURLWithPath: picture.file)
+        let copied = await Task.detached { () -> Bool in
+            do { try FileManager.default.copyItem(at: from, to: copy); return true } catch { return false }
+        }.value
+        guard copied else {
+            _ = store.deleteObjects(slug, ids: [source.id])
+            return .skipped("the picture could not be copied")
+        }
+        store.update(source.id, in: slug) { front, body in
+            front.set("file", name)
+            body += "\nFile: [\(name)](\(name))\n"
+        }
+        return .attached(Attached(id: source.id, title: picture.title, link: "../\(FeatureObjectKind.source.folder)/\(name)"))
+    }
+
+    /// One approved requirement per changed unit, linking its screenshots; returns how many were written.
+    private static func writeRequirements(of plan: PrototypeHandoff.FeaturePlan, to slug: String, in store: FeatureStore,
+                                          pictures attached: [String: [Attached]]) -> Int {
+        var written = 0
+        for requirement in plan.requirements {
+            let pictures = attached[requirement.unitID] ?? []
+            let body = FeatureObject.requirementBody(statement: requirement.statement, criteria: requirement.criteria)
+                + PrototypeHandoff.screenshotsSection(pictures.map { (title: $0.title, link: $0.link) })
+            if store.create(.requirement, in: slug, FeatureObjectDraft(
+                title: requirement.title,
+                fields: [("status", .string("approved")), ("req_type", .string("functional")),
+                         ("depends_on", .list([])), ("decisions", .list([])),
+                         ("sources", .list(pictures.map { .string($0.id) })), ("issues", .list([]))],
+                body: body, provenance: plan.provenance)) != nil {
+                written += 1
+            }
+        }
+        return written
+    }
+
     static func write(_ plan: PrototypeHandoff.FeaturePlan, into store: FeatureStore) async throws -> Created {
         guard let slug = store.createFeature(title: plan.title, idea: plan.idea) else {
             throw Failure(message: store.lastError ?? "The feature could not be created.")
@@ -56,49 +113,15 @@ enum PrototypeFeatureWriter {
         }
 
         // Sources first: a requirement links the ids they were given.
-        struct Attached { var id: String; var title: String; var link: String }
         var attached: [String: [Attached]] = [:]
         var skipped: [String] = []
         for picture in plan.pictures {
-            let origin = "Screenshot of \"\(picture.title)\", taken by Prototype Studio from the prototype's saved files."
-            guard let source = store.create(.source, in: slug, title: picture.title,
-                                            fields: [("origin", .string("prototype")), ("file", .string("")),
-                                                     ("role", .string("screenshot")), ("facts", .list([]))],
-                                            body: "## Origin\n\n\(origin)\n", provenance: plan.provenance) else {
-                skipped.append("\(picture.title): \(store.lastError ?? "the source could not be written")")
-                continue
-            }
-            let name = "\(source.id)-\(PrototypeHandoff.shotFileName(unitID: picture.unitID, side: picture.side))"
-            let copy = source.url.deletingLastPathComponent().appendingPathComponent(name)
-            let from = URL(fileURLWithPath: picture.file)
-            let copied = await Task.detached { () -> Bool in
-                do { try FileManager.default.copyItem(at: from, to: copy); return true } catch { return false }
-            }.value
-            guard copied else {
-                skipped.append("\(picture.title): the picture could not be copied")
-                _ = store.deleteObjects(slug, ids: [source.id])
-                continue
-            }
-            store.update(source.id, in: slug) { front, body in
-                front.set("file", name)
-                body += "\nFile: [\(name)](\(name))\n"
-            }
-            attached[picture.unitID, default: []].append(Attached(id: source.id, title: picture.title, link: "../\(FeatureObjectKind.source.folder)/\(name)"))
-        }
-
-        var written = 0
-        for requirement in plan.requirements {
-            let pictures = attached[requirement.unitID] ?? []
-            let body = FeatureObject.requirementBody(statement: requirement.statement, criteria: requirement.criteria)
-                + PrototypeHandoff.screenshotsSection(pictures.map { (title: $0.title, link: $0.link) })
-            if store.create(.requirement, in: slug, title: requirement.title,
-                            fields: [("status", .string("approved")), ("req_type", .string("functional")),
-                                     ("depends_on", .list([])), ("decisions", .list([])),
-                                     ("sources", .list(pictures.map { .string($0.id) })), ("issues", .list([]))],
-                            body: body, provenance: plan.provenance) != nil {
-                written += 1
+            switch await attach(picture, to: slug, in: store, provenance: plan.provenance) {
+            case .attached(let source): attached[picture.unitID, default: []].append(source)
+            case .skipped(let reason): skipped.append("\(picture.title): \(reason)")
             }
         }
+        let written = writeRequirements(of: plan, to: slug, in: store, pictures: attached)
         guard written == plan.requirements.count else {
             throw Failure(message: "The feature \(slug) was created, but only \(written) of \(plan.requirements.count) requirements could be written: \(store.lastError ?? "unknown error").")
         }

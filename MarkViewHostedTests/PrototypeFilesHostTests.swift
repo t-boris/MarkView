@@ -216,12 +216,11 @@ check(lines.logs.contains("Writing index.html"), "progress: file path split acro
 check(lines.logs.contains("Writing app.js"), "progress: second file")
 
 // Images sent with a request are named in the prompt, by project-relative path.
-let withImages = PrototypePrompts.revisePrompt(instruction: "make it like this", pick: nil, siteRelative: "site", files: [],
-    runtimeErrors: [], priorFailure: nil,
-    attachments: [.init(path: ".dde/prototypes/x/attachments/a1.png", note: "image 1 from the reviewer")])
+let withImages = PrototypePrompts.revisePrompt(.init(instruction: "make it like this",
+    attachments: [.init(path: ".dde/prototypes/x/attachments/a1.png", note: "image 1 from the reviewer")]), of: .init(siteRelative: "site"))
 check(withImages.contains(".dde/prototypes/x/attachments/a1.png: image 1 from the reviewer") && withImages.contains("Read tool"),
       "prompt lists the images and tells the assistant to open them")
-check(!PrototypePrompts.revisePrompt(instruction: "x", pick: nil, siteRelative: "site", files: [], runtimeErrors: [], priorFailure: nil)
+check(!PrototypePrompts.revisePrompt(.init(instruction: "x"), of: .init(siteRelative: "site"))
         .contains("Images the reviewer sent"), "no images, no image section")
 
 do {
@@ -286,8 +285,8 @@ do {
         ("reviseSystem", PrototypePrompts.reviseSystem(language: ""), "31abde9e8392f5063365002697bd0b3e5a3dbb15da99b00c5bf9edd944bf6023"),
         ("foundationPrompt", PrototypePrompts.foundationPrompt(plan: "{plan}", failure: "bad"), "97fed5ee5fa21774cd81a51a96520b245e334c98258563edc5dc71cfbe4a1e0e"),
         ("screenPrompt", PrototypePrompts.screenPrompt(plan: "{plan}", screen: screen, foundation: files, failure: "bad"), "f7fdd93d414cdeb3b3b13ad41ac08f939988dfb430620eb3ce11cacb1547f228"),
-        ("revisePrompt", PrototypePrompts.revisePrompt(instruction: "do", pick: nil, siteRelative: ".dde/prototypes/x/site", files: files,
-                                                  runtimeErrors: ["e"], priorFailure: "pf", attachments: [.init(path: "a.png", note: "n")]),
+        ("revisePrompt", PrototypePrompts.revisePrompt(.init(instruction: "do", attachments: [.init(path: "a.png", note: "n")], runtimeErrors: ["e"]),
+                                                  of: .init(siteRelative: ".dde/prototypes/x/site", files: files), after: .init(failure: "pf")),
          "eb7e24aa369b6d4d2b7b4f9edd7459c26172314336f583a1a12460b7c69e0c0e"),
         ("specSystem", PrototypePrompts.specSystem, "286eaf7fb14e6cd7eafdc948900374470d1135d0459ddbbde101e0852e8c1e51"),
     ]
@@ -404,21 +403,20 @@ do {
     check(foundation.hasPrefix("The plan of the prototype:\n{plan}") && foundation.contains("reproduce the original design tokens"),
           "code-mode foundation prompt keeps the plan and asks for the original tokens")
     let screen = PrototypeAI.PlannedScreen(id: "cart", name: "Cart", route: "/cart", purpose: "p", evidence: ["web/src/Cart.vue", "web/src/cart.css"])
-    let screenPrompt = PrototypePrompts.screenPrompt(plan: "{plan}", screen: screen, foundation: [], failure: "bad", mode: .code)
+    let screenPrompt = PrototypePrompts.screenPrompt(plan: "{plan}", screen: screen, foundation: [], failure: "bad", options: .init(mode: .code))
     check(screenPrompt.contains("- web/src/Cart.vue\n- web/src/cart.css\n") && screenPrompt.contains("CSS tokens")
           && screenPrompt.contains("no network request") && screenPrompt.hasSuffix("Your previous answer was not usable:\nbad"),
           "code-mode screen prompt lists the evidence and keeps the standalone rule and the failure")
     let noEvidence = PrototypePrompts.screenPrompt(plan: "{plan}", screen: PrototypeAI.PlannedScreen(id: "a", name: "A", route: "/a", purpose: ""),
-                                              foundation: [], failure: nil, mode: .code)
+                                              foundation: [], failure: nil, options: .init(mode: .code))
     check(noEvidence.contains("find its source files with your tools"), "code-mode screen prompt without evidence asks the writer to find the sources")
 
     // Revisions name the sources instead of the project's documents.
-    let revise = PrototypePrompts.revisePrompt(instruction: "Bigger button", pick: nil, siteRelative: "site", files: [], runtimeErrors: [],
-                                          priorFailure: nil, mode: .code, sources: ["web/src"])
+    let revise = PrototypePrompts.revisePrompt(.init(instruction: "Bigger button"), of: .init(siteRelative: "site", mode: .code, sources: ["web/src"]))
     check(revise.contains("reconstruction of the existing interface implemented in the project's source code in `web/src`")
           && !revise.contains("requirements come from the project's documents") && revise.hasSuffix("Reviewer's request:\nBigger button"),
           "code-mode revise prompt names the sources")
-    check(PrototypePrompts.revisePrompt(instruction: "x", pick: nil, siteRelative: "site", files: [], runtimeErrors: [], priorFailure: nil, mode: .code)
+    check(PrototypePrompts.revisePrompt(.init(instruction: "x"), of: .init(siteRelative: "site", mode: .code))
             .contains("implemented in the project's own source code;"), "code-mode revise prompt without sources names the project")
 
     // The specification and the README disclose the reconstruction and its gaps.
@@ -725,7 +723,7 @@ do {
     check(!PrototypePrompts.foundationPrompt(plan: "{plan}", failure: nil).contains("data-mv-component"), "requirements-mode foundation prompt has no marker rule")
     let screen = PrototypeAI.PlannedScreen(id: "orders", name: "Orders", route: "/orders", purpose: "p", evidence: ["src/Orders.vue"],
                                            components: ["src/Orders.vue", "src/Badge.vue"])
-    let prompt = PrototypePrompts.screenPrompt(plan: "{plan}", screen: screen, foundation: [], failure: nil, mode: .code)
+    let prompt = PrototypePrompts.screenPrompt(plan: "{plan}", screen: screen, foundation: [], failure: nil, options: .init(mode: .code))
     check(prompt.contains(PrototypePrompts.componentRule) && prompt.contains("as the plan names them:\n- src/Orders.vue\n- src/Badge.vue\n"),
           "code-mode screen prompt carries the rule and the screen's components")
     check(!PrototypePrompts.screenPrompt(plan: "{plan}", screen: screen, foundation: [], failure: nil).contains("data-mv-component"), "requirements-mode screen prompt has no markers")
@@ -734,20 +732,21 @@ do {
                    "data-mv-component", "Do not edit other files", "In French."] {
         check(system.contains(phrase), "component system says: \(phrase)")
     }
-    let isolated = PrototypePrompts.componentPrompt(plan: "{plan}", component: "src/Badge.vue", page: "components/src-badge-vue.html",
-                                               screens: [screen], foundation: [.init(path: "app.js", content: "x")], failure: "bad")
+    let isolated = PrototypePrompts.componentPrompt(plan: "{plan}", view: .init(component: "src/Badge.vue", page: "components/src-badge-vue.html",
+                                                                              screens: [screen]),
+                                               foundation: [.init(path: "app.js", content: "x")], failure: "bad")
     for phrase in ["{plan}", "=== app.js ===\nx", "component `src/Badge.vue` as `components/src-badge-vue.html`",
                    "- Orders: screens/orders.js\n", "Read the component's source file `src/Badge.vue`", "Your previous answer was not usable:\nbad"] {
         check(isolated.contains(phrase), "component prompt says: \(phrase)")
     }
-    check(PrototypePrompts.componentPrompt(plan: "{plan}", component: "src/X.vue", page: "components/x.html", screens: [], foundation: [], failure: nil)
+    check(PrototypePrompts.componentPrompt(plan: "{plan}", view: .init(component: "src/X.vue", page: "components/x.html", screens: []), foundation: [], failure: nil)
             .contains("No screen script names it"), "component prompt without screens sends the writer to the source")
     let pick = PrototypeAI.Pick(selector: "div", tag: "div", text: "t", html: "<div/>", screen: "#/orders", component: "src/Badge.vue")
-    let revise = PrototypePrompts.revisePrompt(instruction: "x", pick: pick, siteRelative: "site", files: [], runtimeErrors: [], priorFailure: nil, mode: .code)
+    let revise = PrototypePrompts.revisePrompt(.init(instruction: "x", pick: pick), of: .init(siteRelative: "site", mode: .code))
     check(revise.contains("html: <div/>\nsource component: src/Badge.vue (the element"), "revise prompt names the picked element's component")
     var plain = pick
     plain.component = nil
-    check(!PrototypePrompts.revisePrompt(instruction: "x", pick: plain, siteRelative: "site", files: [], runtimeErrors: [], priorFailure: nil)
+    check(!PrototypePrompts.revisePrompt(.init(instruction: "x", pick: plain), of: .init(siteRelative: "site"))
             .contains("source component"), "no component, no component line")
 }
 
@@ -783,7 +782,7 @@ do {
     check(PrototypePrompts.sweepPrompt(instruction: "T", siteRelative: "p", file: file, priorFailure: "x: bad").contains("Your previous answer could not be applied:\nx: bad"),
           "sweep prompt carries the reason of a failed answer")
     // The reply to an empty answer is not the edits advice, and the default retry text is unchanged.
-    let empty = PrototypePrompts.revisePrompt(instruction: "x", pick: nil, siteRelative: "site", files: [], runtimeErrors: [], priorFailure: "no summary.", priorEmpty: true)
+    let empty = PrototypePrompts.revisePrompt(.init(instruction: "x"), of: .init(siteRelative: "site"), after: .init(failure: "no summary.", isEmpty: true))
     check(empty.contains("Your previous answer was empty: no summary.") && !empty.contains("`find` text"), "retry text of an empty answer")
     check(PrototypeSchemas.reviseSchema["required"] as? [String] == ["summary", "screens", "files", "edits", "delete", "remaining"], "the schema requires remaining")
 }
@@ -874,16 +873,17 @@ do {
     check(PrototypePrompts.embeddedShellContract.contains("inside a box that has a definite height") && PrototypePrompts.embeddedShellContract.contains("collapses to 0 px"),
           "the embedded shell contract demands a definite height for the box that holds a widget")
     let hostPrompt = PrototypePrompts.screenPrompt(plan: "{}", screen: PrototypeAI.PlannedScreen(id: "desk", name: "Desk", route: "/", purpose: "", embedded: false),
-                                              foundation: [], failure: nil, mode: .code, hosted: [PrototypeAI.PlannedScreen(id: "w", name: "W", route: "/w", purpose: "", embedded: true)])
+                                              foundation: [], failure: nil,
+                                              options: .init(mode: .code, hosted: [PrototypeAI.PlannedScreen(id: "w", name: "W", route: "/w", purpose: "", embedded: true)]))
     check(hostPrompt.contains("Give every panel that receives a widget a definite height"), "the host prompt asks for panels with a definite height")
     // The screen prompt tells the writer what made the strikedesk Trade screen blank.
     check(PrototypePrompts.screenSystem(language: "").contains("never the container that `App.load` returned"), "the screen prompt carries the App.load rule")
     check(PrototypePrompts.screenSystem(language: "").contains("(`root.replaceChildren(...)`, `root.innerHTML = ...`)"), "the screen prompt names the calls that remove the loader (BUG-062)")
-    let notSplit = PrototypePrompts.revisePrompt(instruction: "do", pick: nil, siteRelative: "p/site", files: [], runtimeErrors: [], priorFailure: nil, fanOut: false)
+    let notSplit = PrototypePrompts.revisePrompt(.init(instruction: "do"), of: .init(siteRelative: "p/site"), fanOut: false)
     check(notSplit.contains("answered in this one run") && notSplit.contains("leave `remaining` empty")
           && notSplit.range(of: "answered in this one run")!.lowerBound < notSplit.range(of: "Reviewer's request:")!.lowerBound,
           "a request that cannot fan out is told to leave remaining empty, before the request (BUG-062)")
-    check(!PrototypePrompts.revisePrompt(instruction: "do", pick: nil, siteRelative: "p/site", files: [], runtimeErrors: [], priorFailure: nil).contains("answered in this one run"),
+    check(!PrototypePrompts.revisePrompt(.init(instruction: "do"), of: .init(siteRelative: "p/site")).contains("answered in this one run"),
           "a request that can fan out is not")
 }
 
@@ -894,8 +894,7 @@ do {
     check(screen.kind == "Screen" && screen.name == "Trade" && screen.detail == nil, "a screen target has a kind and a name")
     check(component.kind == "Component" && component.name == "Badge" && component.detail == "src/Badge.tsx", "a component target shows its source path")
     func prompt(_ target: PrototypeAI.Target?, mode: PrototypeFiles.Mode = .code) -> String {
-        PrototypePrompts.revisePrompt(instruction: "Bigger", pick: nil, siteRelative: "docs/prototypes/x/site", files: [], runtimeErrors: [],
-                                 priorFailure: nil, mode: mode, target: target)
+        PrototypePrompts.revisePrompt(.init(instruction: "Bigger", target: target), of: .init(siteRelative: "docs/prototypes/x/site", mode: mode))
     }
     let aimedScreen = prompt(screen)
     check(aimedScreen.contains("aimed this request at one screen: \"Trade\", implemented in `docs/prototypes/x/site/screens/trade.js`")
@@ -910,7 +909,7 @@ do {
           && !prompt(PrototypeAI.Target.component(path: "src/Badge.tsx", label: "Badge", page: nil, screens: [])).contains("isolated view"),
           "without a page there is no isolated view; a requirements prototype has no source file to read")
     check(!prompt(nil).contains("aimed this request"), "no target, no scope paragraph: the request is about the whole prototype")
-    check(prompt(nil) == PrototypePrompts.revisePrompt(instruction: "Bigger", pick: nil, siteRelative: "docs/prototypes/x/site", files: [], runtimeErrors: [], priorFailure: nil, mode: .code),
+    check(prompt(nil) == PrototypePrompts.revisePrompt(.init(instruction: "Bigger"), of: .init(siteRelative: "docs/prototypes/x/site", mode: .code)),
           "the prompt without a target is what it was before targets existed")
 }
 
@@ -918,13 +917,13 @@ do {
 do {
     let screen = PrototypeAI.PlannedScreen(id: "orders", name: "Orders", route: "/orders", purpose: "", evidence: ["src/a.ts"], components: [], embedded: false, hosts: [])
     let update = PrototypeAI.ScreenUpdate(changed: ["src/a.ts"], removed: ["src/gone.ts"], current: "docs/prototypes/x/site/screens/orders.js")
-    let withUpdate = PrototypePrompts.screenPrompt(plan: "{}", screen: screen, foundation: [], failure: nil, mode: .code, update: update)
+    let withUpdate = PrototypePrompts.screenPrompt(plan: "{}", screen: screen, foundation: [], failure: nil, options: .init(mode: .code, update: update))
     check(withUpdate.contains("UPDATE of a screen that already exists") && withUpdate.contains("read them first:\n- src/a.ts\n")
           && withUpdate.contains("no longer exist; drop what depended only on them:\n- src/gone.ts\n")
           && withUpdate.contains("`docs/prototypes/x/site/screens/orders.js`") && withUpdate.contains("not a patch")
           && withUpdate.contains("define it inside this screen's script"), "the update note names the changed and removed files, the current screen and the data rule")
-    check(!PrototypePrompts.screenPrompt(plan: "{}", screen: screen, foundation: [], failure: nil, mode: .code).contains("UPDATE of a screen"), "a first build has no update note")
-    check(!PrototypePrompts.screenPrompt(plan: "{}", screen: screen, foundation: [], failure: nil, mode: .requirements, update: update).contains("UPDATE of a screen"),
+    check(!PrototypePrompts.screenPrompt(plan: "{}", screen: screen, foundation: [], failure: nil, options: .init(mode: .code)).contains("UPDATE of a screen"), "a first build has no update note")
+    check(!PrototypePrompts.screenPrompt(plan: "{}", screen: screen, foundation: [], failure: nil, options: .init(mode: .requirements, update: update)).contains("UPDATE of a screen"),
           "requirements mode has nothing to update from")
 }
 

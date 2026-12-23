@@ -148,11 +148,19 @@ actor SpecificationHandoffStore {
                 }
                 guard commitStatus(currentStatus) else { throw HandoffError.changedDuringHandoff }
             } catch {
-                try? fm.removeItem(at: target)
+                discardUnpublished(target)
                 throw error
             }
         }
         return revision
+    }
+
+    /// Removes a revision whose handoff failed. The handoff's own failure is the one the person hears, so a revision that
+    /// cannot be removed is only logged.
+    private func discardUnpublished(_ revision: URL) {
+        do { try fm.removeItem(at: revision) } catch {
+            AppLog.store.error("The unpublished handoff revision could not be removed: \(error.localizedDescription)")
+        }
     }
 
     func setLinkedFiles(_ links: [String], project: URL, slug: String) throws {

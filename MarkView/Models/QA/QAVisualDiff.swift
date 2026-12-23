@@ -72,78 +72,25 @@ enum QAVisualDiff {
         let reference = decodeRGBA(referencePNG)
 
         guard let actual else {
-            return QAVisualComparisonResult(
-                matched: false,
-                diffPixels: 0,
-                totalPixels: 0,
-                diffRatio: 1.0,
-                actualWidth: 0,
-                actualHeight: 0,
-                referenceWidth: reference?.width ?? 0,
-                referenceHeight: reference?.height ?? 0,
-                reason: "Could not decode captured screenshot PNG for visual comparison."
-            )
+            return rejected(actualSize: (0, 0), referenceSize: (reference?.width ?? 0, reference?.height ?? 0),
+                            reason: "Could not decode captured screenshot PNG for visual comparison.")
         }
         guard let reference else {
-            return QAVisualComparisonResult(
-                matched: false,
-                diffPixels: 0,
-                totalPixels: 0,
-                diffRatio: 1.0,
-                actualWidth: actual.width,
-                actualHeight: actual.height,
-                referenceWidth: 0,
-                referenceHeight: 0,
-                reason: "Could not decode approved reference screenshot PNG for visual comparison."
-            )
+            return rejected(actualSize: (actual.width, actual.height), referenceSize: (0, 0),
+                            reason: "Could not decode approved reference screenshot PNG for visual comparison.")
         }
-
         if actual.width != reference.width || actual.height != reference.height {
             let total = max(actual.width * actual.height, reference.width * reference.height)
-            return QAVisualComparisonResult(
-                matched: false,
-                diffPixels: total,
-                totalPixels: total,
-                diffRatio: 1.0,
-                actualWidth: actual.width,
-                actualHeight: actual.height,
-                referenceWidth: reference.width,
-                referenceHeight: reference.height,
-                reason: "Image dimensions differ: captured \(actual.width)x\(actual.height) px vs reference \(reference.width)x\(reference.height) px (\(total) of \(total) pixels, diff ratio 1.0000)."
-            )
+            return rejected(actualSize: (actual.width, actual.height), referenceSize: (reference.width, reference.height), differing: total,
+                            reason: "Image dimensions differ: captured \(actual.width)x\(actual.height) px vs reference \(reference.width)x\(reference.height) px (\(total) of \(total) pixels, diff ratio 1.0000).")
         }
 
         let totalPixels = actual.width * actual.height
-        let threshold = tolerance.threshold
-        var diffPixels = 0
-
-        for index in stride(from: 0, to: actual.bytes.count, by: 4) {
-            let dr = abs(Int(actual.bytes[index]) - Int(reference.bytes[index]))
-            let dg = abs(Int(actual.bytes[index + 1]) - Int(reference.bytes[index + 1]))
-            let db = abs(Int(actual.bytes[index + 2]) - Int(reference.bytes[index + 2]))
-            let da = abs(Int(actual.bytes[index + 3]) - Int(reference.bytes[index + 3]))
-            let maxChannelDiff = Double(max(max(dr, dg), max(db, da))) / 255.0
-            if maxChannelDiff > threshold {
-                diffPixels += 1
-            }
-        }
-
+        let diffPixels = differingPixels(actual.bytes, reference.bytes, threshold: tolerance.threshold)
         let diffRatio = Double(diffPixels) / Double(max(1, totalPixels))
         let ratioAllowed = diffRatio <= tolerance.maxDiffPixelRatio
         let countAllowed = tolerance.maxDiffPixels.map { diffPixels <= $0 } ?? true
         let matched = ratioAllowed && countAllowed
-
-        let ratioText = String(format: "%.4f", diffRatio)
-        let allowedRatioText = String(format: "%.4f", tolerance.maxDiffPixelRatio)
-        let thresholdText = String(format: "%.2f", tolerance.threshold)
-        let maxPixelsNote = tolerance.maxDiffPixels.map { ", max \($0) px" } ?? ""
-
-        let reason: String
-        if matched {
-            reason = "Visual match: \(diffPixels) of \(totalPixels) pixels differed (diff ratio \(ratioText), allowed max ratio \(allowedRatioText)\(maxPixelsNote), channel threshold \(thresholdText))."
-        } else {
-            reason = "Visual mismatch: \(diffPixels) of \(totalPixels) pixels differed (diff ratio \(ratioText), allowed max ratio \(allowedRatioText)\(maxPixelsNote), channel threshold \(thresholdText))."
-        }
 
         return QAVisualComparisonResult(
             matched: matched,
@@ -154,8 +101,53 @@ enum QAVisualDiff {
             actualHeight: actual.height,
             referenceWidth: reference.width,
             referenceHeight: reference.height,
+            reason: summary(matched: matched, diffPixels: diffPixels, totalPixels: totalPixels, diffRatio: diffRatio, tolerance: tolerance)
+        )
+    }
+
+    /// The result for pictures that cannot be compared pixel by pixel: everything counts as different.
+    private static func rejected(actualSize: (width: Int, height: Int), referenceSize: (width: Int, height: Int), differing total: Int = 0,
+                                 reason: String) -> QAVisualComparisonResult {
+        QAVisualComparisonResult(
+            matched: false,
+            diffPixels: total,
+            totalPixels: total,
+            diffRatio: 1.0,
+            actualWidth: actualSize.width,
+            actualHeight: actualSize.height,
+            referenceWidth: referenceSize.width,
+            referenceHeight: referenceSize.height,
             reason: reason
         )
+    }
+
+    /// Pixels of which any channel differs by more than `threshold`; both buffers are RGBA of the same size.
+    private static func differingPixels(_ actual: [UInt8], _ reference: [UInt8], threshold: Double) -> Int {
+        var diffPixels = 0
+        for index in stride(from: 0, to: actual.count, by: 4) {
+            let dr = abs(Int(actual[index]) - Int(reference[index]))
+            let dg = abs(Int(actual[index + 1]) - Int(reference[index + 1]))
+            let db = abs(Int(actual[index + 2]) - Int(reference[index + 2]))
+            let da = abs(Int(actual[index + 3]) - Int(reference[index + 3]))
+            let maxChannelDiff = Double(max(max(dr, dg), max(db, da))) / 255.0
+            if maxChannelDiff > threshold {
+                diffPixels += 1
+            }
+        }
+        return diffPixels
+    }
+
+    private static func summary(matched: Bool, diffPixels: Int, totalPixels: Int, diffRatio: Double, tolerance: QAVisualTolerance) -> String {
+        let ratioText = String(format: "%.4f", diffRatio)
+        let allowedRatioText = String(format: "%.4f", tolerance.maxDiffPixelRatio)
+        let thresholdText = String(format: "%.2f", tolerance.threshold)
+        let maxPixelsNote = tolerance.maxDiffPixels.map { ", max \($0) px" } ?? ""
+
+        if matched {
+            return "Visual match: \(diffPixels) of \(totalPixels) pixels differed (diff ratio \(ratioText), allowed max ratio \(allowedRatioText)\(maxPixelsNote), channel threshold \(thresholdText))."
+        } else {
+            return "Visual mismatch: \(diffPixels) of \(totalPixels) pixels differed (diff ratio \(ratioText), allowed max ratio \(allowedRatioText)\(maxPixelsNote), channel threshold \(thresholdText))."
+        }
     }
 
     // MARK: - Private helpers

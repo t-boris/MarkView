@@ -65,42 +65,60 @@ struct StudioSourceResolution: Sendable {
 
     /// Source files that contain the element's id, an Angular component's class, its first class name or its short text.
     static func search(_ context: StudioSelectionContext, root: URL, appFolder: URL) -> [(path: String, line: Int)] {
-        var needles: [String] = []
-        if let component = context.component, !component.isEmpty, component.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "$" }) {
-            needles.append("class \(component)")
-            // A function component's definition (React, Solid, Preact).
-            if context.framework == "react" || context.framework.isEmpty {
-                needles += ["function \(component)(", "function \(component)<", "const \(component) =", "const \(component): "]
-            }
+        let needles = needles(for: context)
+        guard !needles.isEmpty, let files = sourceFiles(in: appFolder) else { return [] }
+        let base = root.standardizedFileURL.path
+        for needle in needles {
+            let found = occurrences(of: needle, in: files, under: base)
+            if !found.isEmpty { return found }
         }
+        return []
+    }
+
+    /// What to look for, the most telling first.
+    private static func needles(for context: StudioSelectionContext) -> [String] {
+        var needles = definitionNeedles(for: context)
         let parts = context.tag.split(separator: "#", maxSplits: 1)
         if parts.count == 2 { needles.append("id=\"\(parts[1].split(separator: ".").first ?? "")\"") }
         if let firstClass = context.tag.split(separator: ".").dropFirst().first, firstClass.count >= 3 { needles.append(String(firstClass)) }
         let text = context.text.trimmingCharacters(in: .whitespacesAndNewlines)
         if (4...80).contains(text.count), !text.contains("\n") { needles.append(text) }
-        guard !needles.isEmpty, let enumerator = FileManager.default.enumerator(at: appFolder, includingPropertiesForKeys: [.isRegularFileKey],
-                                                                              options: [.skipsHiddenFiles]) else { return [] }
+        return needles
+    }
+
+    private static func definitionNeedles(for context: StudioSelectionContext) -> [String] {
+        guard let component = context.component, !component.isEmpty,
+              component.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "$" }) else { return [] }
+        // A function component's definition (React, Solid, Preact).
+        guard context.framework == "react" || context.framework.isEmpty else { return ["class \(component)"] }
+        return ["class \(component)", "function \(component)(", "function \(component)<", "const \(component) =", "const \(component): "]
+    }
+
+    private static func sourceFiles(in folder: URL) -> [URL]? {
+        guard let enumerator = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.isRegularFileKey],
+                                                              options: [.skipsHiddenFiles]) else { return nil }
         let extensions: Set<String> = ["tsx", "jsx", "ts", "js", "vue", "svelte", "html", "astro", "hbs", "erb", "njk"]
         let skipped = StudioSourceMap.generatedFolders.union(["node_modules", "coverage", "vendor"])
-        let base = root.standardizedFileURL.path
         var files: [URL] = []
         for case let url as URL in enumerator {
             if skipped.contains(url.lastPathComponent) { enumerator.skipDescendants(); continue }
             if extensions.contains(url.pathExtension.lowercased()) { files.append(url) }
             if files.count >= 3_000 { break }
         }
-        for needle in needles {
-            var found: [(String, Int)] = []
-            for file in files {
-                guard let content = try? String(contentsOf: file, encoding: .utf8), let range = content.range(of: needle) else { continue }
-                let line = content[..<range.lowerBound].filter { $0 == "\n" }.count + 1
-                let path = file.standardizedFileURL.path
-                guard path.hasPrefix(base + "/") else { continue }
-                found.append((String(path.dropFirst(base.count + 1)), line))
-                if found.count > 8 { break }
-            }
-            if !found.isEmpty { return found.map { (path: $0.0, line: $0.1) } }
+        return files
+    }
+
+    /// The first line with `needle` in each file under `base`, at most nine files.
+    private static func occurrences(of needle: String, in files: [URL], under base: String) -> [(path: String, line: Int)] {
+        var found: [(path: String, line: Int)] = []
+        for file in files {
+            guard let content = try? String(contentsOf: file, encoding: .utf8), let range = content.range(of: needle) else { continue }
+            let line = content[..<range.lowerBound].filter { $0 == "\n" }.count + 1
+            let path = file.standardizedFileURL.path
+            guard path.hasPrefix(base + "/") else { continue }
+            found.append((path: String(path.dropFirst(base.count + 1)), line: line))
+            if found.count > 8 { break }
         }
-        return []
+        return found
     }
 }

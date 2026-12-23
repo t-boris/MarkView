@@ -1,0 +1,136 @@
+import Foundation
+#if canImport(MarkViewCore)
+import MarkViewCore
+#endif
+
+// MARK: - Deployment map
+
+extension ArchitectureStore {
+    /// The assistant mapped no deployment nodes, even when asked twice.
+    struct EmptyDeploymentMap: LocalizedError {
+        var errorDescription: String? {
+            "The assistant returned an empty deployment map; the previous map was kept. Click Analyze to try again."
+        }
+    }
+
+    private static let deploymentSchema: [String: Any] = [
+        "type": "object",
+        "properties": [
+            "nodes": [
+                "type": "array",
+                "items": [
+                    "type": "object",
+                    "properties": [
+                        "id": ["type": "string", "description": "Short slug, unique."],
+                        "name": ["type": "string"],
+                        "kind": ["type": "string", "enum": ["service", "app", "job", "datastore", "queue", "client", "infra", "external"]],
+                        "tech": ["type": "string", "description": "Runtime or product, e.g. \"Node 20 on Cloud Run\", \"PostgreSQL\", \"macOS app\"."],
+                        "summary": ["type": "string"],
+                        "parent": ["type": "string", "description": "id of the containing node (cluster, host, app bundle) or empty."],
+                        "runs": ["type": "array", "items": ["type": "string"], "description": "Module ids from the list that run inside this node."],
+                    ],
+                    "required": ["id", "name", "kind", "tech", "summary", "parent", "runs"],
+                ],
+            ],
+            "edges": [
+                "type": "array",
+                "items": [
+                    "type": "object",
+                    "properties": [
+                        "source": ["type": "string"],
+                        "target": ["type": "string"],
+                        "label": ["type": "string", "description": "Protocol or purpose, e.g. \"HTTPS\", \"SQL\", \"spawns\"."],
+                    ],
+                    "required": ["source", "target", "label"],
+                ],
+            ],
+        ],
+        "required": ["nodes", "edges"],
+    ]
+
+    /// The Deployment view, or nil when the build/deploy config files did not change
+    /// since the last mapping. The config files are inlined; the assistant reads nothing.
+    /// Throws `EmptyDeploymentMap` rather than returning a view with no nodes.
+    func mapDeployment(in snapshot: ArchitectureSnapshot, plan: XRayDigest.Plan, root: URL,
+                       db: SemanticDatabase?, slots: SideBySide.Slots) async throws -> ArchView? {
+        guard let modules = snapshot.view("modules"), !deploymentMapIsCurrent(in: snapshot) else { return nil }
+        let request = await deploymentRequest(for: snapshot, plan: plan, root: root)
+        let nodeIds = { (object: [String: Any]) in
+            Set((object["nodes"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String })
+        }
+        let object = try await xrayCall(request, root: root, db: db, call: 100,
+                                        options: XRayCallOptions(slots: slots, accept: { !nodeIds($0).isEmpty }))
+        let ids = nodeIds(object)
+        guard !ids.isEmpty else { throw EmptyDeploymentMap() }
+        return Self.deploymentView(from: object, ids: ids, modules: modules, systemName: root.lastPathComponent)
+    }
+
+    private func deploymentMapIsCurrent(in snapshot: ArchitectureSnapshot) -> Bool {
+        // A stored map with only its root (an empty answer before BUG-020) counts as missing.
+        guard snapshot.view("deployment")?.nodes.contains(where: { $0.kind != "root" }) == true,
+              let signature = pendingDeploymentSignature ?? snapshot.deploymentSignature else { return false }
+        return signature == snapshot.deploymentSignature
+    }
+
+    private func deploymentRequest(for snapshot: ArchitectureSnapshot, plan: XRayDigest.Plan,
+                                   root: URL) async -> CLICompletion.Request {
+        let top = plan.units.sorted { ($0.loc, $1.path) > ($1.loc, $0.path) }.prefix(60)
+            .map { "- \($0.nodeId) | \($0.path.isEmpty ? "(root)" : $0.path)\($0.package.map { " | " + $0 } ?? "")" }
+            .joined(separator: "\n")
+        let configs = await Task.detached { XRayDigest.configExcerpts(root: root, paths: snapshot.deploymentHints) }.value
+        var request = CLICompletion.Request(
+            project: project,
+            prompt: """
+            \(plan.overview)
+
+            Build, deploy and runtime config files:
+            \(configs.isEmpty ? "(none found)" : configs)
+
+            Modules (id | path | package):
+            \(top)
+            """,
+            systemPrompt: """
+            You map how a software project is deployed and run: processes, services, apps, jobs, datastores, \
+            queues, clients and external services, which modules run where and how they talk to each other. \
+            Work only from the config files and module list given. Describe what actually exists — a desktop \
+            app, a CLI, a web service, a serverless function set — without inventing infrastructure the files \
+            do not show. Keep summaries to one short sentence.
+            """ + "\n\n" + Self.graphLanguageLine,
+            jsonSchema: Self.deploymentSchema)
+        request.timeout = 300
+        return request
+    }
+
+    private static func deploymentView(from object: [String: Any], ids: Set<String>, modules: ArchView,
+                                       systemName: String) -> ArchView {
+        let rawNodes = object["nodes"] as? [[String: Any]] ?? []
+        let rawEdges = object["edges"] as? [[String: Any]] ?? []
+        let moduleById = Dictionary(modules.nodes.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+
+        var nodes = [ArchNode(id: "p:", parent: nil, kind: "root", name: systemName)]
+        for raw in rawNodes {
+            guard let id = raw["id"] as? String else { continue }
+            let parent = (raw["parent"] as? String).flatMap { ids.contains($0) && $0 != id ? "p:" + $0 : nil } ?? "p:"
+            nodes.append(ArchNode(id: "p:" + id, parent: parent, kind: raw["kind"] as? String ?? "service",
+                                  name: raw["name"] as? String ?? id, summary: raw["summary"] as? String,
+                                  tech: raw["tech"] as? String))
+            // Modules running inside this node become its children, so drilling in shows them.
+            nodes += moduleRefs(raw["runs"] as? [String] ?? [], in: id, modules: moduleById)
+        }
+        let edges = rawEdges.compactMap { raw -> ArchEdge? in
+            guard let source = raw["source"] as? String, let target = raw["target"] as? String,
+                  ids.contains(source), ids.contains(target), source != target else { return nil }
+            return ArchEdge(source: "p:" + source, target: "p:" + target, kind: "calls", label: raw["label"] as? String)
+        }
+        return ArchView(id: "deployment", nodes: nodes, edges: edges)
+    }
+
+    private static func moduleRefs(_ moduleIds: [String], in id: String, modules: [String: ArchNode]) -> [ArchNode] {
+        moduleIds.compactMap { moduleId in
+            guard let module = modules[moduleId] else { return nil }
+            return ArchNode(id: "p:" + id + "|" + moduleId, parent: "p:" + id, kind: "moduleRef",
+                            name: module.name, path: module.path, loc: module.loc, files: module.files,
+                            summary: module.summary, role: module.role)
+        }
+    }
+}

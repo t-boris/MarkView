@@ -119,10 +119,11 @@ extension EditorHostTests {
             var result: DiagramSpec?
             var failure = ""
             do {
-                result = try await DiagramAI.generate(prompt: "P", root: root, label: "t", expectedLanguage: language, maxNodes: maxNodes,
-                                                      onStage: { _ in }, record: { _ in }, runner: { request, _, _ in
-                    await script.answer(request.prompt)
-                })
+                result = try await DiagramAI.generate(
+                    DiagramAI.Order(prompt: "P", root: root, label: "t", expectedLanguage: language, maxNodes: maxNodes),
+                    observers: DiagramAI.Observers(onStage: { _ in }, record: { _ in }), runner: { request, _, _ in
+                        await script.answer(request.prompt)
+                    })
             } catch { failure = "\(error)" }
             let prompts = await script.recordedPrompts()
             return (result, prompts.count, failure.isEmpty ? (prompts.last ?? "") : failure)

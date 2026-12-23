@@ -102,7 +102,8 @@ check("beta follows the new default", AIAssistantPreferences.backend(project: b)
 if ProcessInfo.processInfo.environment["MARKVIEW_LIVE_ANTIGRAVITY"] == "1", CLIToolLocator.resolve(.antigravity) != nil {
     check("antigravity binary name", CLITool.antigravity.binaryName, "agy")
     let schema: [String: Any] = ["type": "object", "properties": ["answer": ["type": "number"]], "required": ["answer"]]
-    let request = CLICompletion.Request(project: nil, prompt: "What is 2+2? Answer with the number.", jsonSchema: schema, toolOverride: .antigravity)
+    let request = CLICompletion.Request(project: nil, prompt: "What is 2+2? Answer with the number.", jsonSchema: schema)
+        .with { $0.toolOverride = .antigravity }
     let result = try? await CLICompletion.run(request)
     let answer = ((result?.structured as? [String: Any])?["answer"] as? NSNumber)?.doubleValue
     check("antigravity structured answer", answer.map { String(Int($0)) }, "4")

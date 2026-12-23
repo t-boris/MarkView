@@ -415,7 +415,7 @@ extension EditorHostTests {
 
             var finished = 0
             let strictTicket = CockpitAgentRegistry.register(root: root) { _ in finished += 1 }
-            CockpitAgentRegistry.restrict(strictTicket, policy: strict, shell: 4242) { _ in }
+            CockpitAgentRegistry.restrict(strictTicket, to: .init(policy: strict, shell: 4242)) { _ in }
 
             check("a call from outside the step's shell is not gated", gate("markview_flow_fix_bug", from: [1, 99]) == nil)
             check("a call with no known ancestors is not gated", gate("markview_flow_fix_bug", from: []) == nil)
@@ -428,7 +428,7 @@ extension EditorHostTests {
 
             var heard: [Int] = []
             let openTicket = CockpitAgentRegistry.register(root: root) { _ in }
-            CockpitAgentRegistry.restrict(openTicket, policy: open, shell: 5151) { heard.append($0) }
+            CockpitAgentRegistry.restrict(openTicket, to: .init(policy: open, shell: 5151)) { heard.append($0) }
             check("a move into fixing is allowed when fixing is on", allows(gate("markview_set_bug_status", ["status": "fixing"], from: [5151])))
             check("and another one", allows(gate("markview_set_bug_status", ["status": "fixing"], from: [5151])))
             check("each move into fixing is reported with the running count", heard == [1, 2] && CockpitAgentRegistry.fixCycles(openTicket) == 2)
@@ -445,14 +445,14 @@ extension EditorHostTests {
             check("a cancelled step is no longer gated", gate("markview_flow_new", from: [5151]) == nil)
 
             let late = CockpitAgentRegistry.register(root: root) { _ in }
-            CockpitAgentRegistry.restrict(late, policy: strict, shell: 0) { _ in }
+            CockpitAgentRegistry.restrict(late, to: .init(policy: strict, shell: 0)) { _ in }
             check("a shell that is not known is not bound", gate("markview_flow_new", from: [0]) == nil)
-            CockpitAgentRegistry.restrict(UUID(), policy: strict, shell: 7777) { _ in }
+            CockpitAgentRegistry.restrict(UUID(), to: .init(policy: strict, shell: 7777)) { _ in }
             check("a ticket that does not exist binds nothing", gate("markview_flow_new", from: [7777]) == nil)
             CockpitAgentRegistry.cancel(late, reason: "done")
 
             var asked: [CockpitSupervisor.Question] = []
-            let asking = CockpitAgentRegistry.register(root: root, ask: { question in asked.append(question); return "Supervisor: fine" }) { _ in }
+            let asking = CockpitAgentRegistry.register(root: root, handlers: .init(ask: { question in asked.append(question); return "Supervisor: fine" })) { _ in }
             let question = CockpitSupervisor.Question(text: "May I?", options: ["a"], proposed: "a")
             let answer = await CockpitAgentRegistry.ask(root: root, token: asking, question: question)
             check("a question is answered by the step's supervisor", answer == "Supervisor: fine" && asked == [question])
@@ -504,7 +504,7 @@ extension EditorHostTests {
             let root = URL(fileURLWithPath: "/tmp/cockpit-live-cut-checks")
             var current = CockpitLiveSwitches()
             let ticket = CockpitAgentRegistry.register(root: root) { _ in }
-            CockpitAgentRegistry.restrict(ticket, policy: open, cuts: { current }, shell: 6262, onFixCycle: { _ in })
+            CockpitAgentRegistry.restrict(ticket, to: .init(policy: open, shell: 6262, cuts: { current }), onFixCycle: { _ in })
             func gate(_ tool: String, _ arguments: [String: Any] = [:]) -> CockpitStepPolicy.Decision? {
                 CockpitAgentRegistry.gate(tool: tool, arguments: arguments, ancestors: [6262], isFixingStatus: isFixing, environmentNames: namesOf)
             }

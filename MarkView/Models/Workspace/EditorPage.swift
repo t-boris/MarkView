@@ -10,7 +10,10 @@ import MarkViewCore
 enum EditorPage {
     // A custom origin lets WebKit load the bundled styles and scripts for an HTML string.
     // File URLs have an opaque origin here and cannot load those sibling resources.
-    static let resourceBaseURL = URL(string: "mvproto://site/")!
+    static let resourceBaseURL: URL = {
+        guard let url = URL(string: "mvproto://site/") else { preconditionFailure("The editor page's constant origin is a valid URL") }
+        return url
+    }()
 
     @MainActor static func resourceHandler(root: URL) -> PrototypeSchemeHandler {
         PrototypeSchemeHandler(root: root)

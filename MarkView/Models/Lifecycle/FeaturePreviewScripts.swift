@@ -67,17 +67,24 @@ enum FeaturePreviewScripts {
         var parsedFiles: Set<String> = []
         for page in pages.prefix(maxPages) {
             for script in scripts(of: page.content) {
-                switch script {
-                case .inline(let source, let line):
-                    if let problem = syntaxProblem(source, file: page.path, firstLine: line, in: context) { found.append(problem) }
-                case .file(let src):
-                    guard let path = resolve(src, from: page.path), parsedFiles.insert(path).inserted,
-                          let source = read(path) else { continue }
-                    if let problem = syntaxProblem(source, file: path, firstLine: 1, in: context) { found.append(problem) }
+                if let problem = problem(of: script, on: page.path, parsedFiles: &parsedFiles, read: read, in: context) {
+                    found.append(problem)
                 }
             }
         }
         return found
+    }
+
+    /// The problem of one script of `page`; a file several pages load is parsed once.
+    private static func problem(of script: Script, on page: String, parsedFiles: inout Set<String>,
+                                read: (String) -> String?, in context: JSContext) -> Problem? {
+        switch script {
+        case .inline(let source, let line):
+            return syntaxProblem(source, file: page, firstLine: line, in: context)
+        case .file(let src):
+            guard let path = resolve(src, from: page), parsedFiles.insert(path).inserted, let source = read(path) else { return nil }
+            return syntaxProblem(source, file: path, firstLine: 1, in: context)
+        }
     }
 
     private static func scripts(of html: String) -> [Script] {

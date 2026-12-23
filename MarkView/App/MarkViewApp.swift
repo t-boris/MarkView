@@ -139,89 +139,6 @@ final class MarkViewAppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
-// MARK: - Process Entry Point
-//
-// The structural indexer runs out-of-process (re-exec of this same binary with
-// `--dde-index <folder>`) so heavy directory scanning never competes with the UI.
-// This entry point intercepts that flag BEFORE any SwiftUI / NSApplication setup;
-// for a normal launch it falls through to SwiftUI's synthesized `MarkViewApp.main()`.
-@main
-enum DDEAppEntry {
-    static func main() {
-        #if MARKVIEW_HOSTED_TEST_HOST
-        // The hosted fixture may run CLI entry points in a child process, without starting the app.
-        if CommandLine.arguments.contains("--mcp-browser") {
-            BrowserAgentTools.runServer(arguments: CommandLine.arguments)
-        }
-        if CommandLine.arguments.contains("--mcp-project") {
-            BrowserAgentTools.runServer(arguments: CommandLine.arguments, profile: ProjectAgentTools.profile)
-        }
-        if CommandLine.arguments.contains("--project-call") {
-            ProjectAgentTools.runCall(arguments: CommandLine.arguments)
-        }
-        if CommandLine.arguments.contains("--mcp-control") {
-            BrowserAgentTools.runServer(arguments: CommandLine.arguments, profile: ControlAgentTools.profile)
-        }
-        // The dedicated test build never starts windows, sockets or user session restoration.
-        NSApplication.shared.setActivationPolicy(.prohibited)
-        NSApplication.shared.run()
-        #else
-        let args = CommandLine.arguments
-        if args.contains("--remote-workspace-mcp") { RemoteUnixRPC.runMCP(arguments: args) }
-        if args.contains("--remote-workspace-guard") { RemoteUnixRPC.runGuard() }
-        if args.contains("--mcp-browser") {
-            BrowserAgentTools.runServer(arguments: args)  // never returns
-        }
-        if args.contains("--mcp-project") {
-            BrowserAgentTools.runServer(arguments: args, profile: ProjectAgentTools.profile)  // never returns
-        }
-        if args.contains("--mcp-control") {
-            BrowserAgentTools.runServer(arguments: args, profile: ControlAgentTools.profile)  // never returns
-        }
-        if args.contains("--project-call") {
-            ProjectAgentTools.runCall(arguments: args)  // never returns
-        }
-        if let i = args.firstIndex(of: "--dde-index"), i + 1 < args.count {
-            DDEIndexerRunner.run(folderPath: args[i + 1])  // never returns
-        }
-        MarkViewApp.main()
-        #endif
-    }
-}
-
-/// Headless structural-index runner for the `--dde-index` child process.
-/// Opens the workspace database, runs `StructuralIndexer.indexAll()`, and exits.
-/// `dispatchMain()` keeps the process alive while the indexing task runs.
-enum DDEIndexerRunner {
-    private static func err(_ msg: String) {
-        FileHandle.standardError.write(Data("[mvindexer] \(msg)\n".utf8))
-    }
-
-    static func run(folderPath: String) -> Never {
-        let url = URL(fileURLWithPath: folderPath)
-        err("start \(folderPath)")
-        // task: the child process is this task: it ends the process with exit(), and nothing in a headless run can cancel it
-        Task {
-            do {
-                let db = try await SemanticDatabase.open(workspacePath: url)
-                // A file the app must leave alone (newer schema, failed migration) gives an in-memory index: nothing to write.
-                guard db.dbPath != nil else { err("the index file is left untouched; nothing to index"); exit(1) }
-                try await db.ensureProject(id: url.lastPathComponent, name: url.lastPathComponent, rootPath: url.path)
-                let linked = LinkedFolders.load(project: url)
-                if !linked.isEmpty { err("linked folders: " + linked.map(\.name).joined(separator: ", ")) }
-                let indexer = StructuralIndexer(db: db, rootURL: url, linkedFolders: linked, progress: { msg in err(msg) })
-                await indexer.indexAll()
-                err("done")
-                exit(0)
-            } catch {
-                err("error: \(error)")
-                exit(1)
-            }
-        }
-        dispatchMain()  // never returns; the indexing task above runs while the main queue idles
-    }
-}
-
 struct MarkViewApp: App {
     @NSApplicationDelegateAdaptor(MarkViewAppDelegate.self) private var appDelegate
     @FocusedValue(\.workspaceManager) private var activeWorkspace
@@ -242,153 +159,181 @@ struct MarkViewApp: App {
             ContentView(windowSessionID: id.wrappedValue)
                 .appFontScaled()
                 .frame(minWidth: 900, minHeight: 600)
-                .onAppear {
-                    appDelegate.log("ContentView onAppear START")
-                    // Handle files/folders opened via Finder Services
-                    appDelegate.onOpenURLs = { urls in
-                        appDelegate.log("onOpenURLs callback fired with \(urls.count) URLs")
-                        Self.enqueueOpen(urls)
-                    }
-
-                    appDelegate.log("ContentView onAppear: handler set")
-                }
+                .onAppear { handleOpenRequests() }
         } defaultValue: {
             UUID()
         }
         .commands {
-            // MARK: - File Menu
-            CommandGroup(after: .newItem) {
-                Button("Open File...") {
-                    openFile()
-                }
-                .keyboardShortcut("o", modifiers: .command)
+            fileCommands
+            viewCommands
+        }
+    }
 
-                Button("Open Folder...") {
-                    NotificationCenter.default.post(name: .showFolderPicker, object: nil)
-                }
-                .keyboardShortcut("o", modifiers: [.command, .shift])
+    private func handleOpenRequests() {
+        appDelegate.log("ContentView onAppear START")
+        // Handle files/folders opened via Finder Services
+        appDelegate.onOpenURLs = { urls in
+            appDelegate.log("onOpenURLs callback fired with \(urls.count) URLs")
+            Self.enqueueOpen(urls)
+        }
 
-                Button("New Project…") {
-                    // A window without a folder takes it; otherwise a new window does.
-                    if let workspace = activeWorkspace, activeWorkspaceHasFolder != true {
-                        workspace.requests.newProject = NewProjectRequest()
-                    } else {
-                        Self.pendingNewProject = true
-                        newWindow()
-                    }
-                }
+        appDelegate.log("ContentView onAppear: handler set")
+    }
 
-                Button("Publish to GitHub…") {
-                    activeWorkspace?.requests.gitHubPublishRequested = true
-                }
-                .disabled(activeWorkspaceHasFolder != true)
+    // MARK: - File Menu
 
-                Button("Close Folder") {
-                    activeWorkspace?.closeFolder()
-                }
-                .disabled(activeWorkspaceHasFolder != true)
+    @CommandsBuilder private var fileCommands: some Commands {
+        CommandGroup(after: .newItem) {
+            openAndCloseItems
+            Divider()
 
-                Divider()
-
-                Button("Link Folder…") {
-                    activeWorkspace?.project.chooseFoldersToLink()
-                }
-                .disabled(activeWorkspaceHasFolder != true)
-
-                Divider()
-
-                Button("Recreate Metadata…") {
-                    activeWorkspace?.removeMetadata(recreate: true)
-                }
-                .disabled(activeWorkspaceHasFolder != true)
-
-                Button("Remove Metadata…") {
-                    activeWorkspace?.removeMetadata(recreate: false)
-                }
-                .disabled(activeWorkspaceHasFolder != true)
+            Button("Link Folder…") {
+                activeWorkspace?.project.chooseFoldersToLink()
             }
+            .disabled(activeWorkspaceHasFolder != true)
 
-            CommandGroup(replacing: .saveItem) {
-                Button("Save") {
-                    activeWorkspace?.tabs.saveActiveFile()
-                }
-                .keyboardShortcut("s", modifiers: .command)
+            Divider()
+            metadataItems
+        }
+
+        CommandGroup(replacing: .saveItem) {
+            Button("Save") {
+                activeWorkspace?.tabs.saveActiveFile()
             }
+            .keyboardShortcut("s", modifiers: .command)
+        }
 
-            CommandGroup(after: .saveItem) {
-                Button("Export PDF Book…") { activeWorkspace?.presentPDFBook() }
-                    .keyboardShortcut("e", modifiers: [.command, .shift])
-                    .disabled(activeWorkspace == nil)
-                Button("Export PDF...") {
-                    exportPDF()
-                }
-                .keyboardShortcut("e", modifiers: .command)
+        CommandGroup(after: .saveItem) {
+            Button("Export PDF Book…") { activeWorkspace?.presentPDFBook() }
+                .keyboardShortcut("e", modifiers: [.command, .shift])
+                .disabled(activeWorkspace == nil)
+            Button("Export PDF...") {
+                exportPDF()
             }
+            .keyboardShortcut("e", modifiers: .command)
+        }
+    }
 
-            // MARK: - View Menu
-            CommandGroup(after: .toolbar) {
-                Divider()
+    @ViewBuilder private var openAndCloseItems: some View {
+        Button("Open File...") {
+            openFile()
+        }
+        .keyboardShortcut("o", modifiers: .command)
 
-                Button("Search Project…") {
-                    activeWorkspace?.chrome.showGlobalSearch = true
-                }
-                .keyboardShortcut("k", modifiers: [.command, .shift])
+        Button("Open Folder...") {
+            NotificationCenter.default.post(name: .showFolderPicker, object: nil)
+        }
+        .keyboardShortcut("o", modifiers: [.command, .shift])
 
-                Button("Theme…") {
-                    activeWorkspace?.theme.showsPicker = true
-                }
-                .keyboardShortcut("t", modifiers: [.command, .shift])
+        Button("New Project…") {
+            newProject()
+        }
 
-                Button("Toggle File Tree") {
-                    activeWorkspace?.chrome.toggleNavigation()
-                }
-                .keyboardShortcut("1", modifiers: [.command])
+        Button("Publish to GitHub…") {
+            activeWorkspace?.requests.gitHubPublishRequested = true
+        }
+        .disabled(activeWorkspaceHasFolder != true)
 
-                Button("Toggle Right Panel") {
-                    activeWorkspace?.chrome.toggleRightPanel()
-                }
-                .keyboardShortcut("2", modifiers: [.command])
+        Button("Close Folder") {
+            activeWorkspace?.closeFolder()
+        }
+        .disabled(activeWorkspaceHasFolder != true)
+    }
 
-                Button("Agents") {
-                    activeWorkspace?.toggleAIConsole()
-                }
-                .keyboardShortcut("3", modifiers: [.command])
+    @ViewBuilder private var metadataItems: some View {
+        Button("Recreate Metadata…") {
+            activeWorkspace?.removeMetadata(recreate: true)
+        }
+        .disabled(activeWorkspaceHasFolder != true)
 
-                toolMenuItems(.afterAgents)
+        Button("Remove Metadata…") {
+            activeWorkspace?.removeMetadata(recreate: false)
+        }
+        .disabled(activeWorkspaceHasFolder != true)
+    }
 
-                Button("X-Ray") {
-                    activeWorkspace?.codeXRay.openArchitecture()
-                }
-                .keyboardShortcut("4", modifiers: [.command])
-                .disabled(activeWorkspaceHasFolder != true)
+    // MARK: - View Menu
 
-                Button("Browser") {
-                    activeWorkspace?.browser.open(nil)
-                }
-                .keyboardShortcut("5", modifiers: [.command])
+    @CommandsBuilder private var viewCommands: some Commands {
+        CommandGroup(after: .toolbar) {
+            Divider()
+            panelItems
 
-                Button("Preview Web App") {
-                    activeWorkspace?.browser.previewWebApp()
-                }
-                .keyboardShortcut("6", modifiers: [.command])
-                .disabled(activeWorkspaceHasFolder != true)
+            toolMenuItems(.afterAgents)
 
-                toolMenuItems(.afterWebPreview)
+            codeAndBrowserItems
 
-                Divider()
+            toolMenuItems(.afterWebPreview)
 
-                Menu("Layout") {
-                    LayoutMenuItems(library: layouts.library, enabled: activeWorkspaceHasFolder == true,
-                                    apply: { activeWorkspace?.applyLayoutPreset($0) }, reload: { layouts.startReload() })
-                }
+            Divider()
+
+            Menu("Layout") {
+                LayoutMenuItems(library: layouts.library, enabled: activeWorkspaceHasFolder == true,
+                                apply: { activeWorkspace?.applyLayoutPreset($0) }, reload: { layouts.startReload() })
             }
+        }
 
-            CommandGroup(after: .appSettings) {
-                Button("DDE Settings...") {
-                    DDESettingsWindow.show(workspace: activeWorkspace)
-                }
-                .keyboardShortcut(",", modifiers: [.command, .shift])
+        CommandGroup(after: .appSettings) {
+            Button("DDE Settings...") {
+                DDESettingsWindow.show(workspace: activeWorkspace)
             }
+            .keyboardShortcut(",", modifiers: [.command, .shift])
+        }
+    }
+
+    @ViewBuilder private var panelItems: some View {
+        Button("Search Project…") {
+            activeWorkspace?.chrome.showGlobalSearch = true
+        }
+        .keyboardShortcut("k", modifiers: [.command, .shift])
+
+        Button("Theme…") {
+            activeWorkspace?.theme.showsPicker = true
+        }
+        .keyboardShortcut("t", modifiers: [.command, .shift])
+
+        Button("Toggle File Tree") {
+            activeWorkspace?.chrome.toggleNavigation()
+        }
+        .keyboardShortcut("1", modifiers: [.command])
+
+        Button("Toggle Right Panel") {
+            activeWorkspace?.chrome.toggleRightPanel()
+        }
+        .keyboardShortcut("2", modifiers: [.command])
+
+        Button("Agents") {
+            activeWorkspace?.toggleAIConsole()
+        }
+        .keyboardShortcut("3", modifiers: [.command])
+    }
+
+    @ViewBuilder private var codeAndBrowserItems: some View {
+        Button("X-Ray") {
+            activeWorkspace?.codeXRay.openArchitecture()
+        }
+        .keyboardShortcut("4", modifiers: [.command])
+        .disabled(activeWorkspaceHasFolder != true)
+
+        Button("Browser") {
+            activeWorkspace?.browser.open(nil)
+        }
+        .keyboardShortcut("5", modifiers: [.command])
+
+        Button("Preview Web App") {
+            activeWorkspace?.browser.previewWebApp()
+        }
+        .keyboardShortcut("6", modifiers: [.command])
+        .disabled(activeWorkspaceHasFolder != true)
+    }
+
+    /// A window without a folder takes the new project; otherwise a new window does.
+    private func newProject() {
+        if let workspace = activeWorkspace, activeWorkspaceHasFolder != true {
+            workspace.requests.newProject = NewProjectRequest()
+        } else {
+            Self.pendingNewProject = true
+            newWindow()
         }
     }
 
@@ -424,8 +369,6 @@ struct MarkViewApp: App {
         }
     }
 
-    /// Pending folder URL for new window to pick up
-    static var pendingFolderURL: URL?
     /// File › New Project… asked for a new window: it shows the new-project sheet on appearing.
     static var pendingNewProject = false
     /// Files/folders requested from outside (Finder "Open With", Quick Action)
@@ -447,116 +390,9 @@ struct MarkViewApp: App {
         NSApp.sendAction(#selector(NSResponder.newWindowForTab(_:)), to: nil, from: nil)
     }
 
-    private func openFolder() {
-        let ws = activeWorkspace
-        let keyWindow = NSApp.keyWindow
-
-        let panel = NSOpenPanel()
-        panel.allowsMultipleSelection = false
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.message = "Choose a folder to open in MarkView"
-
-        let handler: (NSApplication.ModalResponse) -> Void = { response in
-            guard response == .OK, let url = panel.url else { return }
-            let currentIsEmpty = ws?.rootNode == nil && ws?.tabs.openTabs.isEmpty != false
-            if currentIsEmpty, let ws = ws {
-                ws.openFolder(url)
-            } else {
-                Self.pendingFolderURL = url
-                self.newWindow()
-                // task: one-shot 1 s fallback of the Finder open hand-off; it only reads and clears a static, and the window is not its owner
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-                    if Self.pendingFolderURL != nil {
-                        Self.pendingFolderURL = nil
-                        ws?.openFolder(url)
-                    }
-                }
-            }
-        }
-
-        // Show as sheet on current window to prevent window from closing
-        if let keyWindow = keyWindow {
-            panel.beginSheetModal(for: keyWindow, completionHandler: handler)
-        } else {
-            panel.begin(completionHandler: handler)
-        }
-    }
-
     private func exportPDF() {
         guard let activeWorkspace else { return }
         NotificationCenter.default.post(.exportPDFRequested, for: activeWorkspace)
-    }
-}
-
-/// The single DDE Settings window, opened from the menu and from places that point to a fix
-/// there (a dictation field whose OpenAI key or model failed). It shows the settings of the
-/// window that opened it: the assistant choice there is that window's project's (BUG-022).
-@MainActor
-enum DDESettingsWindow {
-    private static var window: NSWindow?
-    /// The workspace whose settings the window shows.
-    private static weak var shownWorkspace: WorkspaceManager?
-    private static var closeObserver: (any NSObjectProtocol)?
-
-    static func show(workspace: WorkspaceManager?) {
-        let window = self.window ?? makeWindow()
-        if let workspace, workspace !== shownWorkspace {
-            bind(window, to: workspace)
-        } else if shownWorkspace == nil {
-            // No window has focus (the menu with only the Settings window open): no project.
-            bind(window, to: WorkspaceManager(prompts: AlertPrompts()))
-        }
-        window.title = shownWorkspace?.projectFolder.map { "DDE Settings — \($0.lastPathComponent)" } ?? "DDE Settings"
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-    }
-
-    private static func makeWindow() -> NSWindow {
-        let screen = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1280, height: 900)
-        let size = NSSize(width: min(640, screen.width - 40), height: min(740, screen.height - 60))
-        let window = NSWindow(
-            contentRect: NSRect(origin: .zero, size: size),
-            styleMask: [.titled, .closable, .resizable],
-            backing: .buffered,
-            defer: false
-        )
-        window.isReleasedWhenClosed = false
-        window.isRestorable = false
-        window.contentMinSize = NSSize(width: min(600, size.width), height: min(440, size.height))
-        window.center()
-        self.window = window
-        // Closed, it lets go of the window whose settings it showed, which may close too (BUG-138); the next show binds again.
-        closeObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { _ in
-            MainActor.assumeIsolated { release() }
-        }
-        return window
-    }
-
-    private static func release() {
-        if let window { shownWorkspace?.theme.detach(window) }
-        shownWorkspace = nil
-        window?.contentView = nil
-    }
-
-    /// Show `workspace`'s settings: opened from another window, the content is rebuilt for it.
-    private static func bind(_ window: NSWindow, to workspace: WorkspaceManager) {
-        shownWorkspace?.theme.detach(window)
-        shownWorkspace = workspace
-        let size = window.contentLayoutRect.size
-        let hosting = NSHostingView(
-            rootView: DDESettingsView(terminals: workspace.terminals)
-                .environmentObject(workspace)
-                .environmentObject(workspace.windowUI)
-                .observingParts(of: workspace)
-                .appFontScaled()
-                .windowThemed(workspace.theme)
-        )
-        workspace.theme.attach(window)
-        // The window owns its dimensions; the scroll view follows the available viewport.
-        hosting.sizingOptions = []
-        window.contentView = hosting
-        window.setContentSize(size)
     }
 }
 

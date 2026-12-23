@@ -11,7 +11,7 @@ import XCTest
                               savedConnectionID: UUID?) async throws -> TerminalSession {
         guard let root else { throw RemoteFailure.invalid("Test project is missing") }
         let connection = try await RemoteTerminalConnection(invitation: RemoteInvitation(code: code), root: root,
-            browserWindowID: UUID(), provider: provider, model: model, resume: resume, savedConnectionID: nil)
+            browserWindowID: UUID(), assistant: RemoteAssistantChoice(provider: provider, model: model, resume: resume))
         let terminal = TerminalSession(directory: root)
         terminal.connection = connection
         terminals.append(terminal)
@@ -81,8 +81,9 @@ final class SavedRemoteConnectionsHostTests: XCTestCase {
             try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
             let host = SavedConnectionTestHost(); host.root = project
             let invitation = try RemoteInvitation(relay: URL(string: relay)!, persistent: true)
-            try await store.connect(name: "Home Mac", code: invitation.code, provider: CLITool(rawValue: "codex")!,
-                                    model: "test-model", resume: true, host: host)
+            let request = RemoteConnectionRequest(name: "Home Mac", code: try invitation.code, provider: CLITool(rawValue: "codex")!,
+                                                  model: "test-model", resume: true)
+            try await store.connect(request, host: host)
             XCTAssertEqual(store.entries.count, 3)
             XCTAssertEqual(host.opens, 1)
             XCTAssertNotEqual(try RemoteInvitation(code: store.entries[0].code).room,

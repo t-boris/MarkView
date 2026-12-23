@@ -112,7 +112,7 @@ extension EditorHostTests {
                 check(names(path, "PRAGMA journal_mode") == ["wal"], "the journal mode is WAL")
 
                 try await db.ensureProject(id: "fresh", name: "fresh", rootPath: root.path)
-                await db.upsertModule(id: "mod_a", name: "a", path: root.path, parentId: nil, level: 0, fileCount: 1)
+                await db.upsertModule(ModuleRecord(id: "mod_a", name: "a", path: root.path, parentId: nil, level: 0, fileCount: 1))
                 await db.indexDocumentFTS(documentId: "a.md", title: "a", content: "zebra crossing")
                 let found = await db.search(query: "zebra").map(\.documentId)
                 check(found == ["a.md"], "a project created by the migrations indexes and finds text")

@@ -15,16 +15,20 @@ final class PrototypeWaiter<Value: Sendable> {
     func wait(within limit: TimeInterval, timeoutMessage: String) async throws -> Value {
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                if Task.isCancelled { continuation.resume(throwing: CancellationError()); return }
-                if let result { continuation.resume(with: result); return }
-                self.continuation = continuation
-                timeout = Task { [weak self] in
-                    do { try await Task.sleep(nanoseconds: UInt64(limit * 1_000_000_000)) } catch { return }
-                    self?.finish(.failure(PrototypeScreenshots.Failure.timedOut(timeoutMessage)))
-                }
+                hold(continuation, within: limit, timeoutMessage: timeoutMessage)
             }
         } onCancel: {
             Task { @MainActor [weak self] in self?.finish(.failure(CancellationError())) }
+        }
+    }
+
+    private func hold(_ continuation: CheckedContinuation<Value, Error>, within limit: TimeInterval, timeoutMessage: String) {
+        if Task.isCancelled { continuation.resume(throwing: CancellationError()); return }
+        if let result { continuation.resume(with: result); return }
+        self.continuation = continuation
+        timeout = Task { [weak self] in
+            do { try await Task.sleep(nanoseconds: UInt64(limit * 1_000_000_000)) } catch { return }
+            self?.finish(.failure(PrototypeScreenshots.Failure.timedOut(timeoutMessage)))
         }
     }
 
@@ -168,7 +172,10 @@ final class PrototypeScreenshots {
             _ = try await web.evaluate("location.hash = hash; return 'ok'", arguments: ["hash": "#" + route])
         }
         _ = try await web.evaluate(Self.settleScript, limit: Self.settleLimit + 4)
+        return try await picture(of: web, size: size)
+    }
 
+    private func picture(of web: WKWebView, size: CGSize) async throws -> Data {
         let configurationShot = WKSnapshotConfiguration()
         configurationShot.rect = NSRect(origin: .zero, size: size)
         let image: NSImage = try await withCheckedThrowingContinuation { continuation in

@@ -143,23 +143,26 @@ private struct YAMLParser {
                 continue
             }
             position += 1
-            if rest.hasPrefix("|") || rest.hasPrefix(">") {
-                entries.append((key, .string(blockScalar(indent: indent, folded: rest.hasPrefix(">")))))
-            } else if !rest.isEmpty {
-                entries.append((key, Self.scalarOrInline(rest)))
-            } else if position < lines.count, lines[position].indent > indent
-                        || (lines[position].indent == indent && lines[position].text.hasPrefix("-")) {
-                let child = lines[position]
-                if child.text.hasPrefix("-") {
-                    entries.append((key, .list(parseList(indent: child.indent))))
-                } else {
-                    entries.append((key, .map(parseMap(indent: child.indent))))
-                }
-            } else {
-                entries.append((key, .string("")))
-            }
+            entries.append((key, value(after: rest, indent: indent)))
         }
         return entries
+    }
+
+    /// The value of a key at `indent`: what follows the colon (`rest`), or the block on the lines below.
+    private mutating func value(after rest: String, indent: Int) -> YAMLValue {
+        if rest.hasPrefix("|") || rest.hasPrefix(">") {
+            return .string(blockScalar(indent: indent, folded: rest.hasPrefix(">")))
+        }
+        if !rest.isEmpty { return Self.scalarOrInline(rest) }
+        guard position < lines.count, lines[position].indent > indent
+                || (lines[position].indent == indent && lines[position].text.hasPrefix("-")) else { return .string("") }
+        return nestedBlock()
+    }
+
+    /// The list or map that starts at the current line.
+    private mutating func nestedBlock() -> YAMLValue {
+        let child = lines[position]
+        return child.text.hasPrefix("-") ? .list(parseList(indent: child.indent)) : .map(parseMap(indent: child.indent))
     }
 
     mutating func parseList(indent: Int) -> [YAMLValue] {
@@ -170,33 +173,10 @@ private struct YAMLParser {
             let rest = String(line.text.dropFirst()).trimmingCharacters(in: .whitespaces)
             position += 1
             if rest.isEmpty {
-                if position < lines.count, lines[position].indent > indent {
-                    let child = lines[position]
-                    items.append(child.text.hasPrefix("-") ? .list(parseList(indent: child.indent))
-                                                            : .map(parseMap(indent: child.indent)))
-                } else {
-                    items.append(.string(""))
-                }
+                let hasBlock = position < lines.count && lines[position].indent > indent
+                items.append(hasBlock ? nestedBlock() : .string(""))
             } else if let (key, value) = Self.keyValue(rest), !Self.isQuoted(rest) {
-                // "- key: value" starts a map; its other keys sit under the first one.
-                let itemIndent = indent + 2
-                var entries: [(key: String, value: YAMLValue)] = []
-                if value.isEmpty, position < lines.count, lines[position].indent > indent {
-                    let child = lines[position]
-                    if child.text.hasPrefix("-") {
-                        entries.append((key, .list(parseList(indent: child.indent))))
-                    } else if child.indent > itemIndent {
-                        entries.append((key, .map(parseMap(indent: child.indent))))
-                    } else {
-                        entries.append((key, .string("")))
-                    }
-                } else {
-                    entries.append((key, Self.scalarOrInline(value)))
-                }
-                if position < lines.count, lines[position].indent == itemIndent, !lines[position].text.hasPrefix("-") {
-                    entries += parseMap(indent: itemIndent)
-                }
-                items.append(.map(entries))
+                items.append(mapItem(key: key, value: value, indent: indent))
             } else {
                 items.append(Self.scalarOrInline(rest))
             }
@@ -204,22 +184,34 @@ private struct YAMLParser {
         return items
     }
 
+    /// "- key: value" starts a map; its other keys sit under the first one.
+    private mutating func mapItem(key: String, value: String, indent: Int) -> YAMLValue {
+        let itemIndent = indent + 2
+        var entries: [(key: String, value: YAMLValue)] = [(key, firstValue(value, ofItemAt: indent))]
+        if position < lines.count, lines[position].indent == itemIndent, !lines[position].text.hasPrefix("-") {
+            entries += parseMap(indent: itemIndent)
+        }
+        return .map(entries)
+    }
+
+    private mutating func firstValue(_ value: String, ofItemAt indent: Int) -> YAMLValue {
+        guard value.isEmpty, position < lines.count, lines[position].indent > indent else { return Self.scalarOrInline(value) }
+        let child = lines[position]
+        guard child.text.hasPrefix("-") || child.indent > indent + 2 else { return .string("") }
+        return nestedBlock()
+    }
+
     static func isQuoted(_ text: String) -> Bool { text.hasPrefix("\"") || text.hasPrefix("'") }
 
     /// "key: value" → (key, value); nil when the text is not a key line.
     static func keyValue(_ text: String) -> (String, String)? {
         guard !isQuoted(text) else { return nil }
-        var index = text.startIndex
-        while index < text.endIndex {
-            if text[index] == ":" {
-                let next = text.index(after: index)
-                if next == text.endIndex || text[next] == " " {
-                    let key = String(text[..<index]).trimmingCharacters(in: .whitespaces)
-                    guard !key.isEmpty, !key.contains(" ") || key.count < 40 else { return nil }
-                    return (unquote(key), String(text[next...]).trimmingCharacters(in: .whitespaces))
-                }
-            }
-            index = text.index(after: index)
+        for index in text.indices where text[index] == ":" {
+            let next = text.index(after: index)
+            guard next == text.endIndex || text[next] == " " else { continue }
+            let key = String(text[..<index]).trimmingCharacters(in: .whitespaces)
+            guard !key.isEmpty, !key.contains(" ") || key.count < 40 else { return nil }
+            return (unquote(key), String(text[next...]).trimmingCharacters(in: .whitespaces))
         }
         return nil
     }
@@ -266,30 +258,38 @@ private struct YAMLParser {
     static func unquote(_ text: String) -> String {
         let t = text.trimmingCharacters(in: .whitespaces)
         if t.count >= 2, t.hasPrefix("\""), t.hasSuffix("\"") {
-            // One left-to-right pass, so "\\n" stays a backslash and an n.
-            var out = ""
-            var escaping = false
-            for character in t.dropFirst().dropLast() {
-                if escaping {
-                    switch character {
-                    case "n": out.append("\n")
-                    case "r": out.append("\r")
-                    case "t": out.append("\t")
-                    default: out.append(character)
-                    }
-                    escaping = false
-                } else if character == "\\" {
-                    escaping = true
-                } else {
-                    out.append(character)
-                }
-            }
-            return out
+            return unescaped(t.dropFirst().dropLast())
         }
         if t.count >= 2, t.hasPrefix("'"), t.hasSuffix("'") {
             return String(t.dropFirst().dropLast()).replacingOccurrences(of: "''", with: "'")
         }
         return t
+    }
+
+    /// The text of a double-quoted scalar. One left-to-right pass, so "\\n" stays a backslash and an n.
+    private static func unescaped(_ text: Substring) -> String {
+        var out = ""
+        var escaping = false
+        for character in text {
+            if escaping {
+                out.append(escapedCharacter(character))
+                escaping = false
+            } else if character == "\\" {
+                escaping = true
+            } else {
+                out.append(character)
+            }
+        }
+        return out
+    }
+
+    private static func escapedCharacter(_ character: Character) -> Character {
+        switch character {
+        case "n": return "\n"
+        case "r": return "\r"
+        case "t": return "\t"
+        default: return character
+        }
     }
 }
 
@@ -304,19 +304,21 @@ private enum YAMLWriter {
             case .string(let s):
                 out += "\(pad)\(key): \(scalar(s))\n"
             case .list(let items):
-                if items.isEmpty {
-                    out += "\(pad)\(key): []\n"
-                } else if items.allSatisfy({ ($0.string ?? "\n").count < 40 && !($0.string ?? "\n").contains("\n") }),
-                          items.count <= 8 {
-                    out += "\(pad)\(key): [" + items.compactMap(\.string).map { inlineScalar($0) }.joined(separator: ", ") + "]\n"
-                } else {
-                    out += "\(pad)\(key):\n" + list(items, indent: indent + 2)
-                }
+                out += listEntry(key, items, indent: indent)
             case .map(let children):
                 out += children.isEmpty ? "\(pad)\(key): {}\n" : "\(pad)\(key):\n" + map(children, indent: indent + 2)
             }
         }
         return out
+    }
+
+    /// `key: []`, a short inline list, or a block list under the key.
+    private static func listEntry(_ key: String, _ items: [YAMLValue], indent: Int) -> String {
+        let pad = String(repeating: " ", count: indent)
+        if items.isEmpty { return "\(pad)\(key): []\n" }
+        let isShort = items.count <= 8 && items.allSatisfy { ($0.string ?? "\n").count < 40 && !($0.string ?? "\n").contains("\n") }
+        guard isShort else { return "\(pad)\(key):\n" + list(items, indent: indent + 2) }
+        return "\(pad)\(key): [" + items.compactMap(\.string).map { inlineScalar($0) }.joined(separator: ", ") + "]\n"
     }
 
     static func list(_ items: [YAMLValue], indent: Int) -> String {
@@ -345,7 +347,6 @@ private enum YAMLWriter {
         if s != s.trimmingCharacters(in: .whitespaces) { return true }
         if s.contains(": ") || s.hasSuffix(":") || s.contains(" #") || s.contains("\n") || s.contains("\r") || s.contains("\t") { return true }
         if let first = s.first, "[]{}#&*!|>'\"%@`-?,".contains(first) { return true }
-        if ["true", "false", "null", "yes", "no", "~"].contains(s.lowercased()) { return false }
         return false
     }
 

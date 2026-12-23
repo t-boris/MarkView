@@ -97,8 +97,9 @@ private enum ProjectContextFixture {
 
         let db = context.database!
         for file in ["a.md", "docs/b.md", "skip/c.md"] {
-            try await db.upsertDocument(id: context.documentId(for: project.appendingPathComponent(file)), projectId: "proj",
-                                        filePath: project.appendingPathComponent(file).path, fileName: file, fileExt: "md", contentHash: "h-\(file)")
+            try await db.upsertDocument(DocumentRecord(id: context.documentId(for: project.appendingPathComponent(file)), projectId: "proj",
+                                                       filePath: project.appendingPathComponent(file).path, fileName: file, fileExt: "md",
+                                                       contentHash: "h-\(file)"))
         }
         for (file, word) in [("a.md", "alpha"), ("docs/b.md", "beta"), ("skip/c.md", "gamma")] {
             await db.indexDocumentFTS(documentId: file, title: file, content: word)

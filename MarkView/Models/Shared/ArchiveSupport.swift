@@ -88,27 +88,35 @@ enum Archive {
 
     /// `-rw-r--r--  0 user group  1234 Oct  7 12:00 dir/file name.txt`
     static func parse(listing: String) -> [ArchiveEntry] {
-        listing.split(separator: "\n", omittingEmptySubsequences: true).compactMap { line in
-            // Eight columns, then the name (which may hold spaces).
-            var index = line.startIndex
-            var columns: [Substring] = []
-            while columns.count < 8, index < line.endIndex {
-                while index < line.endIndex, line[index] == " " { index = line.index(after: index) }
-                let start = index
-                while index < line.endIndex, line[index] != " " { index = line.index(after: index) }
-                if start < index { columns.append(line[start..<index]) }
-            }
-            guard columns.count == 8, let size = Int64(columns[4]), let kind = columns[0].first else { return nil }
-            while index < line.endIndex, line[index] == " " { index = line.index(after: index) }
-            var path = String(line[index...])
-            let isSymlink = kind == "l"
-            if isSymlink, let arrow = path.range(of: " -> ") { path = String(path[..<arrow.lowerBound]) }
-            let isDirectory = kind == "d" || path.hasSuffix("/")
-            while path.hasSuffix("/") { path.removeLast() }
-            guard !path.isEmpty else { return nil }
-            return ArchiveEntry(path: path, isDirectory: isDirectory, isSymlink: isSymlink, size: size,
-                                modified: columns[5...7].joined(separator: " "))
+        listing.split(separator: "\n", omittingEmptySubsequences: true).compactMap(entry(fromListingLine:))
+    }
+
+    private static func entry(fromListingLine line: Substring) -> ArchiveEntry? {
+        let (columns, name) = columnsAndName(of: line)
+        guard columns.count == 8, let size = Int64(columns[4]), let kind = columns[0].first else { return nil }
+        var path = String(name)
+        let isSymlink = kind == "l"
+        if isSymlink, let arrow = path.range(of: " -> ") { path = String(path[..<arrow.lowerBound]) }
+        let isDirectory = kind == "d" || path.hasSuffix("/")
+        while path.hasSuffix("/") { path.removeLast() }
+        guard !path.isEmpty else { return nil }
+        return ArchiveEntry(path: path, isDirectory: isDirectory, isSymlink: isSymlink, size: size,
+                            modified: columns[5...7].joined(separator: " "))
+    }
+
+    /// Eight columns, then the name (which may hold spaces).
+    private static func columnsAndName(of line: Substring) -> (columns: [Substring], name: Substring) {
+        var index = line.startIndex
+        var columns: [Substring] = []
+        func skipSpaces() { while index < line.endIndex, line[index] == " " { index = line.index(after: index) } }
+        while columns.count < 8, index < line.endIndex {
+            skipSpaces()
+            let start = index
+            while index < line.endIndex, line[index] != " " { index = line.index(after: index) }
+            if start < index { columns.append(line[start..<index]) }
         }
+        skipSpaces()
+        return (columns, line[index...])
     }
 
     // MARK: Reading one entry
@@ -135,9 +143,14 @@ enum Archive {
         FileManager.default.createFile(atPath: target.path, contents: nil)
         guard let handle = try? FileHandle(forWritingTo: target) else { throw ArchiveError.tool("Could not write \(target.lastPathComponent).") }
         let result = run("/usr/bin/bsdtar", ["-xOf", archive.path, "--", escaped(entry.path)], stdout: handle)
-        try? handle.close()
+        do {
+            try handle.close()
+        } catch {
+            // The exit status of bsdtar decides whether the copy is used.
+            AppLog.fileTree.error("Archive entry copy not closed: \(error.localizedDescription, privacy: .private)")
+        }
         guard result.status == 0 else {
-            try? FileManager.default.removeItem(at: target)
+            removePartialOutput(target)
             throw ArchiveError.tool(result.error)
         }
         return target
@@ -174,7 +187,7 @@ enum Archive {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let result = run("/usr/bin/bsdtar", ["-xf", archive.path, "-C", folder.path, "--no-same-owner", "--no-same-permissions"])
         guard result.status == 0 else {
-            try? FileManager.default.removeItem(at: folder)
+            removePartialOutput(folder)
             throw ArchiveError.tool(result.error)
         }
         return entries.filter { !$0.isDirectory }.count
@@ -201,7 +214,7 @@ enum Archive {
         }
         let result = run("/usr/bin/zip", ["-r", "-q", "-y", "-X", destination.path] + names + ["-x", "*.DS_Store"], directory: URL(fileURLWithPath: parent))
         guard result.status == 0 else {
-            try? FileManager.default.removeItem(at: destination)
+            removePartialOutput(destination)
             throw ArchiveError.tool(result.error)
         }
         return destination
@@ -217,6 +230,17 @@ enum Archive {
             out.append(character)
         }
         return out
+    }
+
+    /// Removes what a failed run left behind. The run's own error is what the caller gets, so a failure here is logged.
+    private static func removePartialOutput(_ url: URL) {
+        // Nothing there: the tool failed before it wrote anything.
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        do {
+            try FileManager.default.removeItem(at: url)
+        } catch {
+            AppLog.fileTree.error("Partial archive output not removed: \(error.localizedDescription, privacy: .private)")
+        }
     }
 
     private static func fnv(_ text: String) -> UInt64 {

@@ -65,76 +65,113 @@ actor QAAPIClient {
         try Task.checkCancellation()
         var label = "Previous response"
         if !step.path.isEmpty {
-            // A failed send must never leave an older response available for the next check.
-            last = nil
-            let url = try resolved(try expand(step.path))
-            var request = URLRequest(url: url, timeoutInterval: TimeInterval(step.timeoutSeconds))
-            request.httpMethod = step.method
-            for header in step.headers {
-                let value = try expand(header.value)
-                guard QAAPIRequest.validHeaderValue(value) else { throw QAAPIError.invalid("An expanded header contains an invalid control character.") }
-                request.setValue(value, forHTTPHeaderField: header.name)
-                if ["authorization", "proxy-authorization", "cookie", "x-api-key"].contains(header.name.lowercased()) { secrets.insert(value) }
-            }
-            if !step.body.isEmpty {
-                request.httpBody = Data(try expand(step.body).utf8)
-                if request.value(forHTTPHeaderField: "Content-Type") == nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
-            }
-            let started = Date()
-            let (data, response) = try await send(request)
-            guard let http = response as? HTTPURLResponse else { throw QAAPIError.transport }
-            last = (http.statusCode, data, Int(Date().timeIntervalSince(started) * 1000))
+            try await perform(step)
             // The scenario's template is safe to keep; resolved query values can contain credentials.
             label = "\(step.method) \(step.path)"
         }
         guard let last else { throw QAAPIError.invalid("There is no response to check. Add a request before this step for this player and service.") }
+        // A response that is not JSON is checked by its status alone and shown as text; assertions on it then fail.
         let json = try? JSONSerialization.jsonObject(with: last.data, options: [.fragmentsAllowed])
         // Collect secrets before rendering any response, even when another assertion fails.
-        var captured: [String: String] = [:]
-        var capturedJSON: [String: String] = [:]
-        for capture in step.captures {
-            if let json, let value = QAAPIRequest.value(at: capture.pointer, in: json) {
-                let text = (value as? String) ?? QAAPIRequest.json(value) ?? ""
-                captured[capture.name] = text
-                capturedJSON[capture.name] = QAAPIRequest.json(value)
-                if capture.secret { secrets.insert(text) }
-            }
-        }
-        // Common authentication fields are always private, even if the generated capture omitted secret=true.
-        func protect(_ value: Any) {
-            if let map = value as? [String: Any] {
-                for (key, child) in map {
-                    if ["token", "accesstoken", "refreshtoken", "idtoken", "password", "secret", "apikey"].contains(key.lowercased().filter { $0.isLetter }), let string = child as? String { secrets.insert(string) }
-                    protect(child)
-                }
-            } else if let array = value as? [Any] { array.forEach(protect) }
-        }
+        let captured = collect(step.captures, from: json)
         if let json { protect(json) }
-        var failures: [String] = []
-        if !step.statuses.contains(last.status) { failures.append("Expected HTTP \(step.statuses.map(String.init).joined(separator: "/")); received \(last.status).") }
-        for assertion in step.assertions {
-            guard let json, let actual = QAAPIRequest.value(at: assertion.pointer, in: json),
-                  let expected = try? JSONSerialization.jsonObject(with: Data(assertion.equals.utf8), options: [.fragmentsAllowed]),
-                  QAAPIRequest.json(actual) == QAAPIRequest.json(expected) else {
-                failures.append("JSON assertion at \(assertion.pointer.isEmpty ? "(root)" : assertion.pointer) did not match \(assertion.equals).")
-                continue
-            }
-        }
-        for capture in step.captures where captured[capture.name] == nil { failures.append("Missing capture \(capture.name) at \(capture.pointer).") }
+        let failures = failures(of: step, status: last.status, json: json, captured: captured)
         if failures.isEmpty {
-            variables.merge(captured) { _, new in new }
-            jsonVariables.merge(capturedJSON) { _, new in new }
+            variables.merge(captured.values) { _, new in new }
+            jsonVariables.merge(captured.json) { _, new in new }
         }
-        // Scrub decoded strings before re-encoding, so JSON escaping cannot reveal captured or saved secrets.
-        func safe(_ value: Any) -> Any {
-            if let map = value as? [String: Any] { return map.mapValues(safe) }
-            if let array = value as? [Any] { return array.map(safe) }
-            if let string = value as? String { return scrub(string) }
-            return value
+        return result(label: label, response: last, json: json, failures: failures)
+    }
+
+    /// Sends the step's request and keeps its response for this and later checks.
+    private func perform(_ step: QAAPIRequest) async throws {
+        // A failed send must never leave an older response available for the next check.
+        last = nil
+        let request = try urlRequest(for: step)
+        let started = Date()
+        let (data, response) = try await send(request)
+        guard let http = response as? HTTPURLResponse else { throw QAAPIError.transport }
+        last = (http.statusCode, data, Int(Date().timeIntervalSince(started) * 1000))
+    }
+
+    private func urlRequest(for step: QAAPIRequest) throws -> URLRequest {
+        let url = try resolved(try expand(step.path))
+        var request = URLRequest(url: url, timeoutInterval: TimeInterval(step.timeoutSeconds))
+        request.httpMethod = step.method
+        for header in step.headers {
+            let value = try expand(header.value)
+            guard QAAPIRequest.validHeaderValue(value) else { throw QAAPIError.invalid("An expanded header contains an invalid control character.") }
+            request.setValue(value, forHTTPHeaderField: header.name)
+            if ["authorization", "proxy-authorization", "cookie", "x-api-key"].contains(header.name.lowercased()) { secrets.insert(value) }
         }
-        let body = json.flatMap { QAAPIRequest.json(safe($0)) } ?? scrub(String(decoding: last.data, as: UTF8.self))
+        if !step.body.isEmpty {
+            request.httpBody = Data(try expand(step.body).utf8)
+            if request.value(forHTTPHeaderField: "Content-Type") == nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
+        }
+        return request
+    }
+
+    /// The values a response holds for the step's captures, as text and as JSON.
+    private struct Captured {
+        var values: [String: String] = [:]
+        var json: [String: String] = [:]
+    }
+
+    private func collect(_ captures: [QAAPIRequest.Capture], from json: Any?) -> Captured {
+        var captured = Captured()
+        guard let json else { return captured }
+        for capture in captures {
+            guard let value = QAAPIRequest.value(at: capture.pointer, in: json) else { continue }
+            let text = (value as? String) ?? QAAPIRequest.json(value) ?? ""
+            captured.values[capture.name] = text
+            captured.json[capture.name] = QAAPIRequest.json(value)
+            if capture.secret { secrets.insert(text) }
+        }
+        return captured
+    }
+
+    private static let privateFields: Set<String> = ["token", "accesstoken", "refreshtoken", "idtoken", "password", "secret", "apikey"]
+
+    /// Common authentication fields are always private, even if the generated capture omitted secret=true.
+    private func protect(_ value: Any) {
+        if let map = value as? [String: Any] {
+            for (key, child) in map {
+                if Self.privateFields.contains(key.lowercased().filter { $0.isLetter }), let string = child as? String { secrets.insert(string) }
+                protect(child)
+            }
+        } else if let array = value as? [Any] {
+            for child in array { protect(child) }
+        }
+    }
+
+    private func failures(of step: QAAPIRequest, status: Int, json: Any?, captured: Captured) -> [String] {
+        var failures: [String] = []
+        if !step.statuses.contains(status) { failures.append("Expected HTTP \(step.statuses.map(String.init).joined(separator: "/")); received \(status).") }
+        for assertion in step.assertions where !holds(assertion, in: json) {
+            failures.append("JSON assertion at \(assertion.pointer.isEmpty ? "(root)" : assertion.pointer) did not match \(assertion.equals).")
+        }
+        for capture in step.captures where captured.values[capture.name] == nil { failures.append("Missing capture \(capture.name) at \(capture.pointer).") }
+        return failures
+    }
+
+    private func holds(_ assertion: QAAPIRequest.Assertion, in json: Any?) -> Bool {
+        guard let json, let actual = QAAPIRequest.value(at: assertion.pointer, in: json),
+              let expected = try? JSONSerialization.jsonObject(with: Data(assertion.equals.utf8), options: [.fragmentsAllowed]) else { return false }
+        return QAAPIRequest.json(actual) == QAAPIRequest.json(expected)
+    }
+
+    /// Scrubs decoded strings before re-encoding, so JSON escaping cannot reveal captured or saved secrets.
+    private func scrubbed(_ value: Any) -> Any {
+        if let map = value as? [String: Any] { return map.mapValues { scrubbed($0) } }
+        if let array = value as? [Any] { return array.map { scrubbed($0) } }
+        if let string = value as? String { return scrub(string) }
+        return value
+    }
+
+    private func result(label: String, response: (status: Int, data: Data, milliseconds: Int), json: Any?, failures: [String]) -> QAAPIResult {
+        let body = json.flatMap { QAAPIRequest.json(scrubbed($0)) } ?? scrub(String(decoding: response.data, as: UTF8.self))
         let excerpt = String(body.prefix(16000)) + (body.count > 16000 ? "\n[Response excerpt; assertions used the full response]" : "")
-        let evidence = "\(label) → HTTP \(last.status) · \(last.milliseconds) ms\n" + (failures.isEmpty ? "Checks passed" : failures.joined(separator: "\n")) + "\n" + excerpt
+        let evidence = "\(label) → HTTP \(response.status) · \(response.milliseconds) ms\n" + (failures.isEmpty ? "Checks passed" : failures.joined(separator: "\n")) + "\n" + excerpt
         return QAAPIResult(passed: failures.isEmpty, evidence: scrub(evidence))
     }
 
@@ -161,19 +198,24 @@ actor QAAPIClient {
     private func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
         let task = session.dataTask(with: request)
         let transfer = Transfer(task)
-        let transport = self.transport
         do {
             return try await withTaskCancellationHandler(operation: {
-                try await withCheckedThrowingContinuation { continuation in
-                    transport.queue.addOperation {
-                        transport.begin(task: task, continuation: continuation)
-                        transfer.start()
-                    }
-                }
+                try await completion(of: task, through: transfer)
             }, onCancel: { transfer.cancel() })
         } catch {
             try Task.checkCancellation()
             throw error
+        }
+    }
+
+    /// Installs the continuation on the delegate queue, then starts the task.
+    private func completion(of task: URLSessionDataTask, through transfer: Transfer) async throws -> (Data, URLResponse) {
+        let transport = self.transport
+        return try await withCheckedThrowingContinuation { continuation in
+            transport.queue.addOperation {
+                transport.begin(task: task, continuation: continuation)
+                transfer.start()
+            }
         }
     }
 }

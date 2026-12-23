@@ -2,8 +2,8 @@ import AppKit
 import QuartzCore
 
 final class LivingCellBackdrop: BackdropDrawing {
-    static let descriptor = BackdropDescriptor.scene("living-cell", title: "Living Cell", symbol: "circle.hexagongrid", order: 140,
-        ambientDescription: "The membrane flexes around this animal cell. Gold mitochondria supply energy. Vesicles carry cargo from the blue rough ER through the orange Golgi to the membrane. Ribosomes dot the rough ER beside the smooth ER. The purple nucleus contains chromatin and a nucleolus. Fibers radiate from the centrosome. Smaller compartments include lysosomes, peroxisomes and endosomes.")
+    static let descriptor = BackdropDescriptor.scene("living-cell", title: "Living Cell", symbol: "circle.hexagongrid", order: 140)
+        .explained("The membrane flexes around this animal cell. Gold mitochondria supply energy. Vesicles carry cargo from the blue rough ER through the orange Golgi to the membrane. Ribosomes dot the rough ER beside the smooth ER. The purple nucleus contains chromatin and a nucleolus. Fibers radiate from the centrosome. Smaller compartments include lysosomes, peroxisomes and endosomes.")
 
     static func layers(_ builder: BackdropBuilder) -> [CALayer] {
         [builder.livingCell()]

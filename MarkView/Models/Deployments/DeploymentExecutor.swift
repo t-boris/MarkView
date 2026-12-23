@@ -29,14 +29,22 @@ enum ConnectionProblem: Equatable {
         let text = result.stderr
         if result.timedOut { return .timedOut }
         if text.contains("REMOTE HOST IDENTIFICATION HAS CHANGED") || text.contains("Offending") && text.contains("key in") { return .hostKeyChanged }
-        if text.contains("Host key verification failed") || text.contains("No ED25519 host key is known") || text.contains("No RSA host key is known") || text.contains("No ECDSA host key is known") { return .hostKeyUnknown }
+        if unknownHostKeyMessages.contains(where: { text.contains($0) }) { return .hostKeyUnknown }
         if text.contains("Permission denied") { return .authFailed }
-        for needle in ["Connection refused", "Connection timed out", "No route to host", "Could not resolve hostname", "Network is unreachable", "Operation timed out", "Connection closed by", "Connection reset"] where text.contains(needle) {
-            return .unreachable(text.split(separator: "\n").first(where: { $0.contains(needle) }).map(String.init) ?? needle)
-        }
+        if let line = unreachableLine(in: text) { return .unreachable(line) }
         // A remote command that failed is not a connection problem.
         if result.status == 255 { return .other(String(text.trimmingCharacters(in: .whitespacesAndNewlines).suffix(300))) }
         return nil
+    }
+
+    private static let unknownHostKeyMessages = ["Host key verification failed", "No ED25519 host key is known", "No RSA host key is known", "No ECDSA host key is known"]
+
+    private static let unreachableMessages = ["Connection refused", "Connection timed out", "No route to host", "Could not resolve hostname", "Network is unreachable", "Operation timed out", "Connection closed by", "Connection reset"]
+
+    /// The line in which ssh says it did not reach the server.
+    private static func unreachableLine(in text: String) -> String? {
+        guard let needle = unreachableMessages.first(where: { text.contains($0) }) else { return nil }
+        return text.split(separator: "\n").first(where: { $0.contains(needle) }).map(String.init) ?? needle
     }
 
     var message: String {
@@ -215,7 +223,13 @@ enum HostKeys {
     /// Append the keys to the person's known_hosts (after they compared the fingerprints).
     static func trust(lines: [String]) -> Bool {
         let dir = (NSHomeDirectory() as NSString).appendingPathComponent(".ssh")
-        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        do {
+            try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        } catch {
+            // The write below fails too when there is no folder, and that answers false.
+            let reason = error as NSError
+            AppLog.store.error("Could not create the SSH folder: \(reason.domain) \(reason.code)")
+        }
         let path = (dir as NSString).appendingPathComponent("known_hosts")
         var existing = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
         if !existing.isEmpty && !existing.hasSuffix("\n") { existing += "\n" }

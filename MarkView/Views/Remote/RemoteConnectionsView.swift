@@ -123,8 +123,9 @@ struct RemoteConnectionsView: View {
                 Spacer()
                 Button(connecting ? "Connecting…" : "Connect") {
                     connecting = true; error = nil
-                    connections.startConnect(name: connectionName, code: connectionCode, provider: provider,
-                                             model: model.isEmpty ? nil : model, resume: resume, host: terminals) { failure in
+                    let request = RemoteConnectionRequest(name: connectionName, code: connectionCode, provider: provider,
+                                                          model: model.isEmpty ? nil : model, resume: resume)
+                    connections.startConnect(request, host: terminals) { failure in
                         connecting = false
                         if failure == nil { connectionCode = ""; connectionName = "" } else { show(failure) }
                     }

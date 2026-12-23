@@ -74,7 +74,7 @@ struct InsightArchiveExporter {
         // Best-effort cleanup: if a previous run crashed and left a `.tmp`
         // sibling, remove it before launching the new process so `zip -r` does
         // not append entries to a stale archive.
-        try? FileManager.default.removeItem(at: tmpURL)
+        Self.discard(tmpURL)
 
         let executable = "/usr/bin/zip"
         guard FileManager.default.isExecutableFile(atPath: executable) else {
@@ -93,18 +93,27 @@ struct InsightArchiveExporter {
         )
         let result = await Subprocess.run(spec)
 
+        do {
+            try Self.check(result)
+            try Self.moveIntoPlace(tmpURL, at: destinationURL)
+        } catch {
+            Self.discard(tmpURL)
+            throw error
+        }
+    }
+
+    /// Throws for a run that did not produce an archive.
+    private static func check(_ result: SubprocessResult) throws {
         // Check cancellation FIRST so an aborted tab close surfaces `.cancelled`
         // rather than a misleading `.zipFailed` for the signal exit status.
         if Task.isCancelled {
-            try? FileManager.default.removeItem(at: tmpURL)
             throw InsightArchiveExporterError.cancelled
         }
 
         if result.exitCode == -1 && !result.timedOut {
-            try? FileManager.default.removeItem(at: tmpURL)
             let message = result.stderr.isEmpty
                 ? "zip failed to launch"
-                : Self.sanitizeForError(result.stderr)
+                : sanitizeForError(result.stderr)
             throw InsightArchiveExporterError.launchFailed(message)
         }
 
@@ -112,14 +121,15 @@ struct InsightArchiveExporter {
             let raw = result.timedOut ? "zip timed out" : result.stderr
             let message = raw.isEmpty
                 ? "zip exited with status \(result.exitCode)"
-                : Self.sanitizeForError(raw)
-            try? FileManager.default.removeItem(at: tmpURL)
+                : sanitizeForError(raw)
             throw InsightArchiveExporterError.zipFailed(message)
         }
+    }
 
-        // Atomic move `.tmp` → final. `replaceItemAt` handles both cases:
-        // destination already exists (overwrites it) or doesn't yet
-        // (delegates to a plain rename). Cross-volume falls back internally.
+    /// Atomic move `.tmp` → final. `replaceItemAt` handles both cases:
+    /// destination already exists (overwrites it) or doesn't yet
+    /// (delegates to a plain rename). Cross-volume falls back internally.
+    private static func moveIntoPlace(_ tmpURL: URL, at destinationURL: URL) throws {
         do {
             let fm = FileManager.default
             if fm.fileExists(atPath: destinationURL.path) {
@@ -128,10 +138,19 @@ struct InsightArchiveExporter {
                 try fm.moveItem(at: tmpURL, to: destinationURL)
             }
         } catch {
-            try? FileManager.default.removeItem(at: tmpURL)
             throw InsightArchiveExporterError.moveFailed(
-                Self.sanitizeForError(error.localizedDescription)
+                sanitizeForError(error.localizedDescription)
             )
+        }
+    }
+
+    /// Removes the temporary archive when there is one.
+    private static func discard(_ tmpURL: URL) {
+        guard FileManager.default.fileExists(atPath: tmpURL.path) else { return }
+        do {
+            try FileManager.default.removeItem(at: tmpURL)
+        } catch {
+            AppLog.insight.error("Could not remove the temporary archive: \(error.localizedDescription)")
         }
     }
 

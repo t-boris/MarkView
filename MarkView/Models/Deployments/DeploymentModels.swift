@@ -54,17 +54,21 @@ struct DeploymentEnvironment: Codable, Identifiable, Equatable, Sendable {
     var problems: [String] {
         var found: [String] = []
         if name.trimmingCharacters(in: .whitespaces).isEmpty { found.append("The environment needs a name.") }
-        if kind == .ssh {
-            if host.isEmpty { found.append("An SSH environment needs a host.") }
-            if !host.isEmpty && !Self.isSafeToken(host) { found.append("The host holds characters that are not allowed.") }
-            if !user.isEmpty && !Self.isSafeToken(user) { found.append("The user holds characters that are not allowed.") }
-            if !(1...65535).contains(port) { found.append("The port must be between 1 and 65535.") }
-            if !identityFile.isEmpty && (identityFile.hasPrefix("-") || identityFile.contains("\n")) { found.append("The key file path is not valid.") }
-        }
+        if kind == .ssh { found += sshProblems }
         if kind == .cloud && provider.isEmpty { found.append("A cloud environment needs a provider.") }
         if let probe = versionProbe, probe.isConfigured {
             found.append(contentsOf: probe.problems)
         }
+        return found
+    }
+
+    private var sshProblems: [String] {
+        var found: [String] = []
+        if host.isEmpty { found.append("An SSH environment needs a host.") }
+        if !host.isEmpty && !Self.isSafeToken(host) { found.append("The host holds characters that are not allowed.") }
+        if !user.isEmpty && !Self.isSafeToken(user) { found.append("The user holds characters that are not allowed.") }
+        if !(1...65535).contains(port) { found.append("The port must be between 1 and 65535.") }
+        if !identityFile.isEmpty && (identityFile.hasPrefix("-") || identityFile.contains("\n")) { found.append("The key file path is not valid.") }
         return found
     }
 
@@ -159,34 +163,39 @@ struct DeploymentVersionProbe: Codable, Equatable, Sendable {
         guard isConfigured else { return [] }
         var found: [String] = []
         let trimmedTarget = target.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmedTarget.contains("\n") || trimmedTarget.contains("\r") || trimmedTarget.contains("\0") {
+        if Self.holdsLineBreak(trimmedTarget) {
             found.append("The version probe target cannot contain line breaks.")
         }
-        if header.contains("\n") || header.contains("\r") || header.contains("\0") {
+        if Self.holdsLineBreak(header) {
             found.append("The version probe header name is not valid.")
         }
-        if jsonPath.contains("\n") || jsonPath.contains("\r") || jsonPath.contains("\0") {
+        if Self.holdsLineBreak(jsonPath) {
             found.append("The version probe JSON path is not valid.")
         }
-        if kind == .http {
-            if trimmedTarget.hasPrefix("-") {
-                found.append("The version probe URL is not valid.")
-            } else if let url = URL(string: trimmedTarget),
-                      let scheme = url.scheme?.lowercased(),
-                      (scheme == "http" || scheme == "https"),
-                      let host = url.host, !host.isEmpty {
-                // Valid HTTP(S) URL.
-            } else {
-                found.append("An HTTP version probe needs an http:// or https:// URL.")
-            }
-        }
-        let trimmedPattern = pattern.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedPattern.isEmpty {
-            if (try? NSRegularExpression(pattern: trimmedPattern)) == nil {
-                found.append("The version probe regular expression is not valid.")
-            }
-        }
+        if kind == .http, let problem = Self.urlProblem(trimmedTarget) { found.append(problem) }
+        if let patternProblem { found.append(patternProblem) }
         return found
+    }
+
+    private static func holdsLineBreak(_ text: String) -> Bool {
+        text.contains("\n") || text.contains("\r") || text.contains("\0")
+    }
+
+    private static func urlProblem(_ target: String) -> String? {
+        if target.hasPrefix("-") { return "The version probe URL is not valid." }
+        if let url = URL(string: target),
+           let scheme = url.scheme?.lowercased(),
+           scheme == "http" || scheme == "https",
+           let host = url.host, !host.isEmpty {
+            return nil
+        }
+        return "An HTTP version probe needs an http:// or https:// URL."
+    }
+
+    private var patternProblem: String? {
+        let trimmed = pattern.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, (try? NSRegularExpression(pattern: trimmed)) == nil else { return nil }
+        return "The version probe regular expression is not valid."
     }
 }
 

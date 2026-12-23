@@ -57,8 +57,8 @@ final class ManualProviderLiveHostTests: XCTestCase {
             let prepared = try await renderer.prepare(chapters, options: options)
             let originalWords = try await renderer.proseWords()
             for chapter in prepared.html {
-                try await BookPDFAssistant.rewriteChapter(renderer: renderer, id: chapter.id, html: chapter.text, language: language, reduction: reduction,
-                    project: nil, tool: provider, slots: SideBySide.Slots(limit: CLICompletion.sideBySide))
+                try await BookPDFAssistant.rewriteChapter(chapter, renderer: renderer, to: .init(language: language, reduction: reduction),
+                    session: .init(project: nil, tool: provider, slots: SideBySide.Slots(limit: CLICompletion.sideBySide)))
             }
             let words = try await renderer.proseWords()
             let ratio = Double(words) / Double(originalWords)

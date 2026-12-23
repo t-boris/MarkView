@@ -17,6 +17,14 @@ protocol ToolTabsWindow: AnyObject {
     func startImplementation(_ url: URL, done: DefinitionOfDone)
 }
 
+/// What the tools take from the window's feature flow.
+@MainActor
+struct ToolTabsFlow {
+    let features: FeatureStore
+    /// The repository the window's GitHub integration works with, read when it is needed.
+    let gitHubRepo: () -> GitHubRepo?
+}
+
 /// Opens the tabs of the tools of `ToolRegistry` in one window (`AR-14` step 10, `AR-31`): the tool's tab is shown, or built once, and
 /// the tool's own store is wired to the project the window has open. The router owns the objects of the tools that have state or
 /// behaviour of their own (`DeploymentsHost`, `DiscussionsHost`, the studios), builds the ones that are not always needed on first
@@ -48,21 +56,23 @@ final class ToolTabsRouter: ToolOpening {
     /// End-to-End QA: the scenarios of the project and the one being edited.
     let qa = QAModel()
     private(set) lazy var uiStudio = UIStudioHost(project: project, tabs: tabs, features: features, window: window)
-    private lazy var cockpit = CockpitHost(window: window, tabs: tabs, tools: self, qa: qa, features: features, assistants: terminals)
+    private lazy var cockpit = CockpitHost(window: window, tabs: tabs, tools: self,
+                                           services: CockpitServices(qa: qa, features: features, assistants: terminals))
     /// The prototypes of the project and the creator sheet (Prototype Studio).
-    private(set) lazy var prototypes = PrototypeStudioHost(project: project, tabs: tabs, layout: layout, chrome: chrome, requests: requests, tools: self)
+    private(set) lazy var prototypes = PrototypeStudioHost(
+        project: project, surface: WindowSurface(tabs: tabs, panels: WindowPanels(layout: layout, chrome: chrome, requests: requests)),
+        tools: self)
 
-    init(window: any ToolTabsWindow, project: any ProjectProviding, tabs: TabsController, layout: PanelLayout, chrome: WindowChrome,
-         requests: WindowRequests, features: FeatureStore, assistants: any AssistantProviding & AssistantPrompting,
-         gitHubRepo: @escaping () -> GitHubRepo?) {
+    init(window: any ToolTabsWindow, project: any ProjectProviding, surface: WindowSurface, flow: ToolTabsFlow,
+         assistants: any AssistantProviding & AssistantPrompting) {
         self.window = window
-        self.gitHubRepo = gitHubRepo
+        self.gitHubRepo = flow.gitHubRepo
         self.project = project
-        self.tabs = tabs
-        self.layout = layout
-        self.chrome = chrome
-        self.requests = requests
-        self.features = features
+        tabs = surface.tabs
+        layout = surface.panels.layout
+        chrome = surface.panels.chrome
+        requests = surface.panels.requests
+        self.features = flow.features
         self.terminals = assistants
         qa.assistants = assistants
     }

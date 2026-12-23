@@ -2070,10 +2070,11 @@ extension EditorHostTests {
         var drawn = draft
         drawn.units[0].changes = ["Strikes: show them in a column."]
         drawn.units[0].before = .taken("docs/f/before.png"); drawn.units[0].after = .taken("docs/f/after.png")
-        let plain = PrototypeHandoff.brief(title: "Shop", reference: "mv://prototype/shop", version: 7, siteRelative: "docs/prototypes/shop/site", changes: changes)
-        let rich = PrototypeHandoff.brief(title: "Shop", reference: "mv://prototype/shop", version: 7, siteRelative: "docs/prototypes/shop/site", changes: changes, draft: drawn)
+        let subject = PrototypeHandoff.BriefSubject(title: "Shop", reference: "mv://prototype/shop", version: 7, siteRelative: "docs/prototypes/shop/site")
+        let plain = PrototypeHandoff.brief(for: subject, changes: changes)
+        let rich = PrototypeHandoff.brief(for: subject, changes: changes, draft: drawn)
         check(rich.contains("  - Strikes: show them in a column.\n") && rich.contains("  - Pictures: before: `docs/f/before.png`, after: `docs/f/after.png`\n"), "the brief lists what to change and the pictures")
-        check(plain == PrototypeHandoff.brief(title: "Shop", reference: "mv://prototype/shop", version: 7, siteRelative: "docs/prototypes/shop/site", changes: changes, draft: nil)
+        check(plain == PrototypeHandoff.brief(for: subject, changes: changes, draft: nil)
               && rich.count > plain.count, "no draft: the brief is as before")
 
         // The description: schema, prompt, parser.
@@ -2381,15 +2382,16 @@ extension EditorHostTests {
         let now = date("2026-10-26 09:00:00")
         let elapsed = GitHubActivityWindow.make(period: .hours, count: 48, now: now, calendar: calendar)!
         check(elapsed.start == date("2026-10-24 09:00:00"), "calendar hours do not skip weekends")
-        let custom = GitHubActivityWindow.make(period: .custom, customStart: date("2026-10-01 12:00:00"),
-                                               customEnd: date("2026-10-25 18:30:00"), now: now)!
+        let custom = GitHubActivityWindow.make(period: .custom,
+                                               custom: .init(from: date("2026-10-01 12:00:00"), to: date("2026-10-25 18:30:00")), now: now)!
         check(custom.end == date("2026-10-25 18:30:00"), "custom historical end is preserved")
-        check(GitHubActivityWindow.make(period: .custom, customStart: now, customEnd: now, now: now) == nil,
+        check(GitHubActivityWindow.make(period: .custom, custom: .init(from: now, to: now), now: now) == nil,
               "empty custom range is rejected")
-        check(GitHubActivityWindow.make(period: .custom, customStart: now, customEnd: elapsed.start, now: now) == nil,
+        check(GitHubActivityWindow.make(period: .custom, custom: .init(from: now, to: elapsed.start), now: now) == nil,
               "reversed custom range is rejected")
-        check(GitHubActivityWindow.make(period: .custom, customStart: elapsed.start,
-                                        customEnd: now.addingTimeInterval(60), now: now) == nil, "future end is rejected")
+        check(GitHubActivityWindow.make(period: .custom,
+                                        custom: .init(from: elapsed.start, to: now.addingTimeInterval(60)), now: now) == nil,
+              "future end is rejected")
         for period in [GitHubActivityPeriod.weekdays, .hours] {
             check(GitHubActivityWindow.make(period: period, count: 0) == nil, "zero \(period) is rejected")
             check(GitHubActivityWindow.make(period: period, count: Int.max) == nil, "unbounded \(period) is rejected")

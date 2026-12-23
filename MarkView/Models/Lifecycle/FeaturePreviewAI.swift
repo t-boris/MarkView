@@ -25,6 +25,33 @@ extension FeatureAssistant {
     @discardableResult
     func generatePreview(_ slug: String, instruction: String = "") async -> String? {
         guard let feature = store.feature(slug) else { return "The feature \(slug) was not found." }
+        let prompt = await previewPrompt(feature, instruction: instruction)
+        guard let drawn = await previewFiles(slug, prompt: prompt) else {
+            return fail("The HTML preview was not generated: \(error ?? "the assistant did not answer.")")
+        }
+        let files: [PreviewFile]
+        switch await runnableFiles(drawn, slug: slug, prompt: prompt) {
+        case .files(let runnable): files = runnable
+        case .refused(let why): return fail(why)
+        }
+        guard let folder = store.feature(slug)?.folder else { return fail("The feature \(slug) was closed before its preview was saved.") }
+        do {
+            try await Task.detached { try FeaturePreview.write(files: files, to: folder) }.value
+        } catch {
+            return fail("The HTML preview was not saved: \(error.localizedDescription)")
+        }
+        return linkPreview(slug)
+    }
+
+    private typealias PreviewFile = (path: String, content: String)
+
+    /// The drawn files once every script parses, or why they are not saved.
+    private enum RunnablePreview {
+        case files([PreviewFile])
+        case refused(String)
+    }
+
+    private func previewPrompt(_ feature: Feature, instruction: String) async -> String {
         let requirements = feature.activeRequirements.map { requirement in
             "### \(requirement.id) \(requirement.title)\n\(requirement.section("Statement").prefix(2_000))\n"
                 + requirement.acceptanceCriteria.map { "- \($0.text)" }.joined(separator: "\n")
@@ -32,8 +59,8 @@ extension FeatureAssistant {
         let previewFolder = feature.folder.appendingPathComponent(FeaturePreview.folderName, isDirectory: true)
         let current = await Task.detached { FeaturePreview.textFiles(in: previewFolder, limit: 80_000) }.value
         let currentProblems = await Task.detached { FeaturePreviewScripts.problems(in: current) }.value
-        let discussion = store.discussion(slug, limit: 16_000)
-        let prompt = """
+        let discussion = store.discussion(feature.slug, limit: 16_000)
+        return """
         # Feature: \(feature.title)
 
         \(feature.overviewBody.prefix(30_000))
@@ -61,49 +88,42 @@ extension FeatureAssistant {
         - Every script must parse: MarkView parses each one before saving and refuses a preview that does not.
         - `summary`: one or two sentences on which screens and states the preview shows.
         """
-        guard var files = await previewFiles(slug, prompt: prompt) else {
-            return fail("The HTML preview was not generated: \(error ?? "the assistant did not answer.")")
-        }
-        let drawn = files
-        let problems = await Task.detached { FeaturePreviewScripts.problems(in: drawn) }.value
-        if !problems.isEmpty {
-            let repair = prompt + """
+    }
+
+    /// A drawing whose script does not parse gets one repair round; it is refused when that does not fix it (BUG-151).
+    private func runnableFiles(_ files: [PreviewFile], slug: String, prompt: String) async -> RunnablePreview {
+        let problems = await Task.detached { FeaturePreviewScripts.problems(in: files) }.value
+        guard !problems.isEmpty else { return .files(files) }
+        let repair = prompt + """
 
 
-            ## Your answer does not run
+        ## Your answer does not run
 
-            A script of the files you returned does not parse, so the page would open blank:
-            \(Self.listing(problems))
+        A script of the files you returned does not parse, so the page would open blank:
+        \(Self.listing(problems))
 
-            The files you returned:
+        The files you returned:
 
-            \(Self.listing(files, limit: 160_000))
+        \(Self.listing(files, limit: 160_000))
 
-            Task: return every file again in full with these scripts fixed. Change nothing else.
-            """
-            guard let repaired = await previewFiles(slug, prompt: repair) else {
-                return fail("The HTML preview was not saved: its script does not parse (\(Self.inline(problems))), and the repair "
+        Task: return every file again in full with these scripts fixed. Change nothing else.
+        """
+        guard let repaired = await previewFiles(slug, prompt: repair) else {
+            return .refused("The HTML preview was not saved: its script does not parse (\(Self.inline(problems))), and the repair "
                             + "was not answered: \(error ?? "the assistant did not answer."). The earlier preview is kept.")
-            }
-            let stillBroken = await Task.detached { FeaturePreviewScripts.problems(in: repaired) }.value
-            guard stillBroken.isEmpty else {
-                return fail("The HTML preview was not saved: its script still does not parse after one repair "
+        }
+        let stillBroken = await Task.detached { FeaturePreviewScripts.problems(in: repaired) }.value
+        guard stillBroken.isEmpty else {
+            return .refused("The HTML preview was not saved: its script still does not parse after one repair "
                             + "(\(Self.inline(stillBroken))). The earlier preview is kept.")
-            }
-            files = repaired
         }
-        guard let folder = store.feature(slug)?.folder else { return fail("The feature \(slug) was closed before its preview was saved.") }
-        do {
-            try await Task.detached { try FeaturePreview.write(files: files, to: folder) }.value
-        } catch {
-            return fail("The HTML preview was not saved: \(error.localizedDescription)")
-        }
-        return linkPreview(slug)
+        return .files(repaired)
     }
 
     /// The files of one preview answer, or nil when the call failed (see `error`).
     private func previewFiles(_ slug: String, prompt: String) async -> [(path: String, content: String)]? {
-        guard let object = await structured("preview:" + slug, prompt: prompt, schema: Self.previewSchema, effort: "medium", timeout: 900) else {
+        guard let object = await structured("preview:" + slug, prompt: prompt, schema: Self.previewSchema,
+                                            options: AskOptions(effort: "medium", timeout: 900)) else {
             return nil
         }
         return (object["files"] as? [[String: Any]] ?? []).compactMap { file -> (path: String, content: String)? in

@@ -248,25 +248,23 @@ struct IssueSort: Equatable {
         }
         let newestFirst = field == .date ? descending : true
         return keyed.sorted { a, b in
-            switch (a.value, b.value) {
-            case let (x?, y?) where x != y: return descending ? x > y : x < y
-            case (_?, nil): return true
-            case (nil, _?): return false
-            default: break
-            }
-            if field == .priority {
-                switch (a.date, b.date) {
-                case let (x?, y?) where x != y: return x > y
-                case (_?, nil): return true
-                case (nil, _?): return false
-                default: break
-                }
-            }
+            if let ordered = Self.precedes(a.value, b.value, descending: descending) { return ordered }
+            if field == .priority, let ordered = Self.precedes(a.date, b.date, descending: true) { return ordered }
             // Front matter dates name a day, so everything filed that day ties. Ids are given in
             // filing order ("BUG-021" after "BUG-020"), so they keep the list in that order; a title
             // tie-breaker shuffled a day's items alphabetically (BUG-017).
             return Self.idsNewestFirst(a.facts.id, b.facts.id) == newestFirst
         }.map(\.item)
+    }
+
+    /// Whether `a` comes before `b`, a missing value last; nil when the two do not decide the order.
+    private static func precedes<Value: Comparable>(_ a: Value?, _ b: Value?, descending: Bool) -> Bool? {
+        switch (a, b) {
+        case let (x?, y?) where x != y: return descending ? x > y : x < y
+        case (_?, nil): return true
+        case (nil, _?): return false
+        default: return nil
+        }
     }
 
     /// Whether `a` was filed after `b`: ids compare with their numbers ("BUG-21" after "BUG-9").

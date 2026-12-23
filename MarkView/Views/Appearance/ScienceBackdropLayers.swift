@@ -73,8 +73,8 @@ func scienceLine(_ points: [CGPoint]) -> CGPath {
 }
 
 final class MolecularDiffusionBackdrop: BackdropDrawing {
-    static let descriptor = BackdropDescriptor.scene("molecular-diffusion", title: "Molecular Diffusion", symbol: "circle.grid.3x3.fill", order: 160,
-        ambientDescription: "Molecules wander and mix by diffusion. Nearby molecules can briefly associate and drift apart again.")
+    static let descriptor = BackdropDescriptor.scene("molecular-diffusion", title: "Molecular Diffusion", symbol: "circle.grid.3x3.fill", order: 160)
+        .explained("Molecules wander and mix by diffusion. Nearby molecules can briefly associate and drift apart again.")
 
     static func layers(_ builder: BackdropBuilder) -> [CALayer] {
         [builder.molecularDiffusion()]
@@ -82,8 +82,8 @@ final class MolecularDiffusionBackdrop: BackdropDrawing {
 }
 
 final class ThermalConvectionBackdrop: BackdropDrawing {
-    static let descriptor = BackdropDescriptor.scene("thermal-convection", title: "Thermal Convection", symbol: "thermometer", order: 180,
-        ambientDescription: "Fluid heated from below rises in plumes. Cooler fluid sinks. Lines trace the calculated buoyant flow.")
+    static let descriptor = BackdropDescriptor.scene("thermal-convection", title: "Thermal Convection", symbol: "thermometer", order: 180)
+        .explained("Fluid heated from below rises in plumes. Cooler fluid sinks. Lines trace the calculated buoyant flow.")
 
     static func layers(_ builder: BackdropBuilder) -> [CALayer] {
         [builder.convectionBackdrop()]

@@ -272,7 +272,8 @@ final class FeaturePreviewHostTests: XCTestCase {
         let store = flow.features
         let assistant = store.assistant
         let slug = try XCTUnwrap(store.createFeature(title: "Filter", idea: "Filter the list"))
-        store.create(.requirement, in: slug, title: "Filter bar", body: "## Statement\n\nA filter bar beside the list.\n\n## Acceptance Criteria\n\n- [ ] It filters.\n", provenance: "test")
+        store.create(.requirement, in: slug, FeatureObjectDraft(
+            title: "Filter bar", body: "## Statement\n\nA filter bar beside the list.\n\n## Acceptance Criteria\n\n- [ ] It filters.\n", provenance: "test"))
         let folder = try XCTUnwrap(store.feature(slug)?.folder)
         try FeaturePreview.write(files: [("index.html", "<h1>First</h1>")], to: folder)
         store.updateFeature(slug) { front, body in
@@ -361,9 +362,10 @@ final class FeaturePreviewHostTests: XCTestCase {
         let store = flow.features
         let assistant = store.assistant
         let slug = try XCTUnwrap(store.createFeature(title: "Task list filter", idea: "People filter their task list by status."))
-        store.create(.requirement, in: slug, title: "Filter bar",
-                     body: "## Statement\n\nThe task list shows a filter bar to the right of the list with the statuses Open, Done and All.\n\n"
-                         + "## Acceptance Criteria\n\n- [ ] Choosing a status shows only the tasks with that status.\n", provenance: "test")
+        store.create(.requirement, in: slug, FeatureObjectDraft(
+            title: "Filter bar",
+            body: "## Statement\n\nThe task list shows a filter bar to the right of the list with the statuses Open, Done and All.\n\n"
+                + "## Acceptance Criteria\n\n- [ ] Choosing a status shows only the tasks with that status.\n", provenance: "test"))
         let folder = try XCTUnwrap(store.feature(slug)?.folder)
         try FeaturePreview.write(files: [("index.html", "<!doctype html><main id=\"app\"></main><script src=\"preview.js\"></script>"),
                                          ("preview.js", "const app = document.getElementById('app');\napp.innerHTML = list(`<li>${'Buy milk'}</li>`;\n")],
@@ -498,7 +500,7 @@ final class FeaturePreviewHostTests: XCTestCase {
         XCTAssertNotNil(met(decide(from: "product-backlog", to: "sprint-backlog", actor: person, preview: working, workflow: board)))
 
         // What the next steps tell an agent.
-        let steps = LifecyclePolicy.nextSteps(kind: .feature, status: "draft", actor: .ai, evidence: LifecycleEvidence(preview: broken))
+        let steps = LifecyclePolicy.nextSteps(.init(kind: .feature, status: "draft", actor: .ai, evidence: LifecycleEvidence(preview: broken)))
         XCTAssertEqual(steps.first { $0.to == "ready" }?.unmet, [.htmlPreview])
         XCTAssertEqual(steps.first { $0.to == "review" }?.unmet, [])
         let context = IssueLifecycleContext.text(IssueContextInput(kind: .feature, issue: "f", title: "F", status: "draft",
@@ -516,9 +518,9 @@ final class FeaturePreviewHostTests: XCTestCase {
         window.project.fileTree.rootNode = FileNode(url: root, isDirectory: true)
         _ = try ProjectWorkflowStore(projectRoot: root).save(.standard, expectedRevision: 0)
         let tabs = PreviewTabsSpy()
-        let flow = FeatureFlowCoordinator(project: window.project, assistants: window.terminals, tabs: tabs, requests: window.requests,
-                                          layout: window.layout, chrome: window.chrome, gitClient: window.composition.gitClient,
-                                          research: window.composition.research)
+        let flow = FeatureFlowCoordinator(project: window.project, assistants: window.terminals, tabs: tabs, panels: WindowPanels(layout: window.layout, chrome: window.chrome, requests: window.requests),
+                                          sources: FeatureFlowSources(gitClient: window.composition.gitClient,
+                                                                      research: window.composition.research))
         flow.features.setup(root: root)
         return (window, flow, tabs)
     }
@@ -591,7 +593,8 @@ final class FeaturePreviewHostTests: XCTestCase {
         store.markImplementing(slug, handoff: "Claude Code")
         XCTAssertEqual(store.feature(slug)?.status, "ready")
         // A person overrides it with a reason, like any other condition (DEC-007).
-        result = store.lifecycle.transition(.feature, slug, to: "implementing", actor: person, reason: "The preview is on another branch", force: true)
+        result = store.lifecycle.transition(.feature, slug, to: "implementing", actor: person,
+                                            with: TransitionOptions(reason: "The preview is on another branch", force: true))
         XCTAssertTrue(result.reachedStatus, result.explanation)
 
         // A feature that was ready before the rule (no record) starts without a preview; a change of its UI requirements ends that.

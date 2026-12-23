@@ -30,8 +30,7 @@ extension EditorHostTests {
         StoreFixture.write(original, to: url)
         XCTAssertFalse(FrontMatter.split(original).0.isLossless)
         let service = IssueTransitionService(storage: MemoryTransitionStorage(), statuses: statuses)
-        let result = service.applyReplacement(.bug, "BUG-001", from: "closed", to: "fixed", actor: .human("Test"),
-                                              reason: "Status removed from the workflow", workflowRevision: 2, variant: nil)
+        let result = service.applyReplacement(.bug, "BUG-001", .init(from: "closed", to: "fixed", reason: "Status removed from the workflow", workflowRevision: 2), actor: .human("Test"))
         XCTAssertTrue(result.isApplied, result.explanation)
         XCTAssertEqual(statuses.status(kind: .bug, issue: "BUG-001"), "fixed")
         XCTAssertEqual(service.history(.bug, "BUG-001").lastChange?.transitionKind, .replacement)
@@ -334,8 +333,8 @@ extension EditorHostTests {
 
         do {
             let rig = Rig("implemented")
-            rig.service.recordGitHub(.feature, "f", target: "#294", outcome: .confirmed, message: "closed as completed")
-            rig.service.recordGitHub(.feature, "f", target: "#294", outcome: .unconfirmed, message: "no answer from GitHub")
+            rig.service.recordGitHub(.feature, "f", write: .init(target: "#294", outcome: .confirmed, message: "closed as completed"))
+            rig.service.recordGitHub(.feature, "f", write: .init(target: "#294", outcome: .unconfirmed, message: "no answer from GitHub"))
             let outcomes = rig.service.history(.feature, "f").githubOutcomes
             check("the three outcomes are told apart", outcomes.map(\.githubOutcome) == [.confirmed, .unconfirmed])
             check("an outcome names its issue", outcomes.allSatisfy { $0.target == "#294" })
@@ -377,11 +376,11 @@ extension EditorHostTests {
             check("a refusal names them too", rig.service.history(.feature, "f").records.last { $0.phase == .rejected }?.workflowRevision == 4)
 
             check("an item starts without an assigned variant", history.assignedVariant == nil)
-            let first = rig.service.recordAssignment(.feature, "f", variant: "by-hand", previous: nil, actor: boris, reason: "Done by hand", workflowRevision: 4)
+            let first = rig.service.recordAssignment(.feature, "f", .init(variant: "by-hand", reason: "Done by hand", workflowRevision: 4), actor: boris)
             check("a variant assignment is a record", first?.phase == .assignment && first?.to == "by-hand" && first?.reason == "Done by hand")
             check("the last assignment is the variant of the item", rig.service.history(.feature, "f").assignedVariant == "by-hand")
-            check("the same variant again writes nothing", rig.service.recordAssignment(.feature, "f", variant: "by-hand", previous: "by-hand", actor: boris, workflowRevision: 4) == nil)
-            _ = rig.service.recordAssignment(.feature, "f", variant: "standard-feature", previous: "by-hand", actor: boris, workflowRevision: 5)
+            check("the same variant again writes nothing", rig.service.recordAssignment(.feature, "f", .init(variant: "by-hand", previous: "by-hand", workflowRevision: 4), actor: boris) == nil)
+            _ = rig.service.recordAssignment(.feature, "f", .init(variant: "standard-feature", previous: "by-hand", workflowRevision: 5), actor: boris)
             check("a later assignment replaces it", rig.service.history(.feature, "f").assignedVariant == "standard-feature")
             check("an assignment is not a change of status", rig.service.history(.feature, "f").expectedStatus == "implementing" && rig.status() == "implementing")
         }
@@ -389,7 +388,7 @@ extension EditorHostTests {
         do {
             // The adoption of a workflow gives every existing item its variant in one pass over the journal (DEC-024).
             let rig = Rig("ready")
-            _ = rig.service.recordAssignment(.bug, "BUG-002", variant: "by-hand-bug", previous: nil, actor: boris, workflowRevision: 1)
+            _ = rig.service.recordAssignment(.bug, "BUG-002", .init(variant: "by-hand-bug", workflowRevision: 1), actor: boris)
             let items: [(kind: IssueKind, issue: String)] = [(.feature, "f"), (.bug, "BUG-001"), (.bug, "BUG-002")]
             let done = rig.service.recordInitialAssignments(items, variantFor: { $0 == .feature ? StandardWorkflow.featureVariantID : StandardWorkflow.bugVariantID },
                                                             actor: .system("MarkView"), reason: "The standard workflow was adopted.", workflowRevision: 1)
@@ -407,9 +406,9 @@ extension EditorHostTests {
         do {
             let rig = Rig("ready")
             check("no start note is pending at first", rig.service.history(.feature, "f").pendingStartNote == nil)
-            check("an AI cannot write a person's note", rig.service.recordHumanEvidence(.feature, "f", evidence: .start, text: "I started", actor: claude) == nil)
-            check("an empty note is not evidence", rig.service.recordHumanEvidence(.feature, "f", evidence: .start, text: "   ", actor: boris) == nil)
-            let written = rig.service.recordHumanEvidence(.feature, "f", evidence: .start, text: "  Started by hand  ", actor: boris, variant: "by-hand", workflowRevision: 2)
+            check("an AI cannot write a person's note", rig.service.recordHumanEvidence(.feature, "f", .init(kind: .start, text: "I started"), actor: claude) == nil)
+            check("an empty note is not evidence", rig.service.recordHumanEvidence(.feature, "f", .init(kind: .start, text: "   "), actor: boris) == nil)
+            let written = rig.service.recordHumanEvidence(.feature, "f", .init(kind: .start, text: "  Started by hand  ", variant: "by-hand", workflowRevision: 2), actor: boris)
             check("a person's start note is a record", written?.phase == .evidence && written?.humanEvidence == .start && written?.reason == "Started by hand")
             check("it is pending until work starts", rig.service.history(.feature, "f").pendingStartNote?.reason == "Started by hand")
             check("a note is not a change of status", rig.status() == "ready" && rig.service.history(.feature, "f").expectedStatus == nil)
@@ -431,8 +430,8 @@ extension EditorHostTests {
             let rig = Rig("implementing")
             let history = { rig.service.history(.feature, "f") }
             check("a delivery event is unconfirmed at first", history().deliveryConfirmation(event: "Installed") == nil)
-            check("an AI cannot confirm a delivery event", rig.service.recordHumanEvidence(.feature, "f", evidence: .delivery, text: "ok", event: "installed", actor: claude) == nil)
-            _ = rig.service.recordHumanEvidence(.feature, "f", evidence: .delivery, text: "On the other Mac", event: "installed", actor: boris)
+            check("an AI cannot confirm a delivery event", rig.service.recordHumanEvidence(.feature, "f", .init(kind: .delivery, text: "ok", event: "installed"), actor: claude) == nil)
+            _ = rig.service.recordHumanEvidence(.feature, "f", .init(kind: .delivery, text: "On the other Mac", event: "installed"), actor: boris)
             check("a person's confirmation is found by the event name, ignoring case and spacing", history().deliveryConfirmation(event: "  INSTALLED ")?.reason == "On the other Mac")
             check("another event is not confirmed", history().deliveryConfirmation(event: "deployed") == nil)
             _ = rig.service.apply(request("implementing", "implemented", boris, reason: "delivered", force: true))
@@ -445,20 +444,20 @@ extension EditorHostTests {
         do {
             let rig = Rig("implementing")
             let history = { rig.service.history(.feature, "f") }
-            check("a person cannot write through the AI path", rig.service.recordAIDeliveryConfirmation(.feature, "f", text: "ok", event: "installed", actor: boris) == nil)
-            check("MarkView cannot write through the AI path", rig.service.recordAIDeliveryConfirmation(.feature, "f", text: "ok", event: "installed", actor: LifecycleActor.system("MarkView")) == nil)
-            check("an empty text is no evidence", rig.service.recordAIDeliveryConfirmation(.feature, "f", text: "  ", event: "installed", actor: claude) == nil)
-            let written = rig.service.recordAIDeliveryConfirmation(.feature, "f", text: "  Version 5.52.0 installed, codesign valid  ", event: "installed", actor: claude, variant: "standard-feature", workflowRevision: 4)
+            check("a person cannot write through the AI path", rig.service.recordAIDeliveryConfirmation(.feature, "f", .init(kind: .delivery, text: "ok", event: "installed"), actor: boris) == nil)
+            check("MarkView cannot write through the AI path", rig.service.recordAIDeliveryConfirmation(.feature, "f", .init(kind: .delivery, text: "ok", event: "installed"), actor: LifecycleActor.system("MarkView")) == nil)
+            check("an empty text is no evidence", rig.service.recordAIDeliveryConfirmation(.feature, "f", .init(kind: .delivery, text: "  ", event: "installed"), actor: claude) == nil)
+            let written = rig.service.recordAIDeliveryConfirmation(.feature, "f", .init(kind: .delivery, text: "  Version 5.52.0 installed, codesign valid  ", event: "installed", variant: "standard-feature", workflowRevision: 4), actor: claude)
             check("an AI's confirmation is written with its actor, text and event",
                   written?.actor == claude && written?.reason == "Version 5.52.0 installed, codesign valid" && written?.target == "installed" && written?.humanEvidence == .delivery)
             check("it does not count under a process that wants a person", history().deliveryConfirmation(event: "installed") == nil)
             check("it does not count when the reader asks for a person explicitly", history().deliveryConfirmation(event: "installed", confirmer: .person) == nil)
             check("it counts under a process that lets an AI confirm", history().deliveryConfirmation(event: "installed", confirmer: .personOrAI)?.actor == claude)
             check("the evidence text is what the collector reads", history().deliveryConfirmation(event: "installed", confirmer: .personOrAI)?.reason == "Version 5.52.0 installed, codesign valid")
-            _ = rig.service.recordHumanEvidence(.feature, "f", evidence: .delivery, text: "Seen on the other Mac", event: "installed", actor: boris)
+            _ = rig.service.recordHumanEvidence(.feature, "f", .init(kind: .delivery, text: "Seen on the other Mac", event: "installed"), actor: boris)
             check("a person's later confirmation counts under either process", history().deliveryConfirmation(event: "installed")?.actor == boris
                   && history().deliveryConfirmation(event: "installed", confirmer: .personOrAI)?.actor == boris)
-            _ = rig.service.recordAIDeliveryConfirmation(.feature, "f", text: "Checked again", event: "installed", actor: claude)
+            _ = rig.service.recordAIDeliveryConfirmation(.feature, "f", .init(kind: .delivery, text: "Checked again", event: "installed"), actor: claude)
             check("under a process that wants a person, an AI's later record does not hide the person's earlier one",
                   history().deliveryConfirmation(event: "installed")?.actor == boris)
             check("under a process that lets an AI confirm, the latest record wins", history().deliveryConfirmation(event: "installed", confirmer: .personOrAI)?.reason == "Checked again")
@@ -504,11 +503,11 @@ extension EditorHostTests {
             var workflow = ProjectWorkflow.standard
             workflow.revision = 6
             let rig = Rig("implemented")
-            let blocked = rig.service.applyReplacement(.feature, "f", from: "implemented", to: "verified", actor: claude, reason: "workflow changed", workflowRevision: 6, variant: nil)
+            let blocked = rig.service.applyReplacement(.feature, "f", .init(from: "implemented", to: "verified", reason: "workflow changed", workflowRevision: 6), actor: claude)
             check("only a person replaces a status", !blocked.isApplied && rig.status() == "implemented")
-            let stale = rig.service.applyReplacement(.feature, "f", from: "draft", to: "verified", actor: boris, reason: "workflow changed", workflowRevision: 6, variant: nil)
+            let stale = rig.service.applyReplacement(.feature, "f", .init(from: "draft", to: "verified", reason: "workflow changed", workflowRevision: 6), actor: boris)
             if case .stale = stale { check("a replacement from a status the item no longer has is stale", true) } else { check("a replacement from a status the item no longer has is stale", false) }
-            let replaced = rig.service.applyReplacement(.feature, "f", from: "implemented", to: "verified", actor: boris, reason: "The workflow no longer has implemented", workflowRevision: 6, variant: nil)
+            let replaced = rig.service.applyReplacement(.feature, "f", .init(from: "implemented", to: "verified", reason: "The workflow no longer has implemented", workflowRevision: 6), actor: boris)
             check("a replacement moves the item", replaced.isApplied && rig.status() == "verified")
             let record = rig.service.history(.feature, "f").lastChange
             check("it is recorded as a replacement, not an override", record?.transitionKind == .replacement && record?.override == false && record?.workflowRevision == 6)
@@ -1278,7 +1277,7 @@ extension EditorHostTests {
             let rig = Rig("implementing")
             rig.move("implemented", app, evidence: delivered)
             check("the item is verified complete before the change", IssueCompletion.isVerified(IssueCompletion.state(kind: .feature, status: "implemented", history: rig.history, deliveryNow: nil)))
-            let moved = rig.service.applyReplacement(.feature, "f", from: "implemented", to: "verified", actor: boris, reason: "implemented was removed", workflowRevision: 2, variant: nil)
+            let moved = rig.service.applyReplacement(.feature, "f", .init(from: "implemented", to: "verified", reason: "implemented was removed", workflowRevision: 2), actor: boris)
             check("a replacement into another completed status moves the item", moved.isApplied && rig.status == "verified")
             check("it keeps its verified completion", IssueCompletion.isVerified(IssueCompletion.state(kind: .feature, status: "verified", history: rig.history, deliveryNow: nil)))
         }
@@ -1286,12 +1285,12 @@ extension EditorHostTests {
         do {
             // A replacement into a completed status of an item that was not completed has no evidence behind it.
             let rig = Rig("draft")
-            let moved = rig.service.applyReplacement(.feature, "f", from: "draft", to: "implemented", actor: boris, reason: "draft was removed", workflowRevision: 2, variant: nil)
+            let moved = rig.service.applyReplacement(.feature, "f", .init(from: "draft", to: "implemented", reason: "draft was removed", workflowRevision: 2), actor: boris)
             check("a replacement can move an unfinished item", moved.isApplied && rig.status == "implemented")
             check("a replacement is never delivery evidence", !IssueCompletion.isVerified(IssueCompletion.state(kind: .feature, status: "implemented", history: rig.history, deliveryNow: nil)))
             let toDraft = Rig("implemented")
             toDraft.move("implementing", boris, reason: "back")
-            let replaced = toDraft.service.applyReplacement(.feature, "f", from: "implementing", to: "ready", actor: boris, reason: "implementing was removed", workflowRevision: 2, variant: nil)
+            let replaced = toDraft.service.applyReplacement(.feature, "f", .init(from: "implementing", to: "ready", reason: "implementing was removed", workflowRevision: 2), actor: boris)
             check("a replacement into an unfinished status leaves no completion", replaced.isApplied && IssueCompletion.state(kind: .feature, status: "ready", history: toDraft.history, deliveryNow: nil) == .notComplete)
         }
 

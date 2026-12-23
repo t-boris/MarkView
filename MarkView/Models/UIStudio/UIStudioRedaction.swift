@@ -129,14 +129,26 @@ struct StudioRedactor {
     static func looksRandom(_ token: String) -> Bool {
         let characters = Array(token)
         guard characters.count >= 24 else { return false }
-        let kinds: [Int] = characters.compactMap { character in
-            guard character.isASCII else { return nil }
-            return character.isNumber ? 0 : character.isUppercase ? 1 : character.isLowercase ? 2 : nil
-        }
+        let kinds = characters.compactMap(characterClass)
         guard Set(kinds).count >= 2 else { return false }
-        let digits = kinds.filter { $0 == 0 }.count
+        let digits = kinds.filter { $0 == .digit }.count
         let letters = kinds.count - digits
         if characters.allSatisfy({ $0.isHexDigit || $0 == "-" }), digits >= 4, letters >= 4 { return true }
+        return changesClassOften(kinds)
+    }
+
+    private enum CharacterClass { case digit, uppercase, lowercase }
+
+    /// nil for punctuation and for anything outside ASCII, which say nothing about how a token was made.
+    private static func characterClass(_ character: Character) -> CharacterClass? {
+        guard character.isASCII else { return nil }
+        return character.isNumber ? .digit : character.isUppercase ? .uppercase : character.isLowercase ? .lowercase : nil
+    }
+
+    /// Short runs of one class, as generated data has and words do not.
+    private static func changesClassOften(_ kinds: [CharacterClass]) -> Bool {
+        let digits = kinds.filter { $0 == .digit }.count
+        let letters = kinds.count - digits
         var runs = 1
         for (previous, next) in zip(kinds, kinds.dropFirst()) where previous != next { runs += 1 }
         let meanRun = Double(kinds.count) / Double(runs)

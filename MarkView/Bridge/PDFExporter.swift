@@ -45,30 +45,42 @@ enum PDFExporter {
         let roots = documentFiles.allowedRoots()
         switch tab.kind {
         case .file:
-            let url = tab.url, text = tab.content
-            begin(fileName: fileName, roots: roots) {
-                try await Task.detached {
-                    guard let chapter = try BookPDFSource.collect([url], drafts: [url.path: text]).chapters.first else {
-                        throw BookPDFError.invalid("This file has nothing to print.")
-                    }
-                    return chapter
-                }.value
-            }
+            exportFile(tab, fileName: fileName, roots: roots)
         case .insight:
-            webView.evaluateJavaScript(insightProbe) { result, _ in
-                let html = (result as? String) ?? ""
-                MainActor.assumeIsolated {
-                    guard !html.isEmpty else {
-                        return showError("The insight is not shown yet. Wait a moment for it to render and try again.")
-                    }
-                    let title = tab.url.deletingPathExtension().lastPathComponent
-                    let chapter = BookPDFChapter(id: "c0", url: tab.url, path: tab.url.lastPathComponent, title: title, format: "html", text: html, original: html)
-                    begin(fileName: fileName, roots: roots) { chapter }
-                }
-            }
+            exportInsight(tab, shownIn: webView, fileName: fileName, roots: roots)
         default:
             showError("This tab has no document to export as a PDF.")
         }
+    }
+
+    private static func exportFile(_ tab: OpenTab, fileName: String, roots: [URL]) {
+        let url = tab.url, text = tab.content
+        begin(fileName: fileName, roots: roots) {
+            try await Task.detached { try chapter(of: url, text: text) }.value
+        }
+    }
+
+    nonisolated private static func chapter(of url: URL, text: String) throws -> BookPDFChapter {
+        guard let chapter = try BookPDFSource.collect([url], drafts: [url.path: text]).chapters.first else {
+            throw BookPDFError.invalid("This file has nothing to print.")
+        }
+        return chapter
+    }
+
+    private static func exportInsight(_ tab: OpenTab, shownIn webView: WKWebView, fileName: String, roots: [URL]) {
+        webView.evaluateJavaScript(insightProbe) { result, _ in
+            let html = (result as? String) ?? ""
+            MainActor.assumeIsolated { printInsight(html, of: tab.url, fileName: fileName, roots: roots) }
+        }
+    }
+
+    private static func printInsight(_ html: String, of url: URL, fileName: String, roots: [URL]) {
+        guard !html.isEmpty else {
+            return showError("The insight is not shown yet. Wait a moment for it to render and try again.")
+        }
+        let title = url.deletingPathExtension().lastPathComponent
+        let chapter = BookPDFChapter(id: "c0", url: url, path: url.lastPathComponent, title: title, format: "html", text: html, original: html)
+        begin(fileName: fileName, roots: roots) { chapter }
     }
 
     /// A document the page builds on request, such as the report of a research map: printed from its Markdown.
@@ -91,7 +103,7 @@ enum PDFExporter {
         options.theme = style.theme
         options.paper = style.paper
         options.locale = BookPDFLabels.detectedLanguage(of: plainText(chapter))
-        let words = BookPDFLabels.known[options.locale] ?? BookPDFLabels.known["en"]!
+        let words = BookPDFLabels.known[options.locale] ?? BookPDFLabels.english
         let renderer = try BookPDFRenderer(entry: entry)
         _ = try await renderer.prepare([chapter], options: options, allowFile: allowFile)
         return try await renderer.render(options: options, labels: BookPDFLabels.dictionary(words)) { _, _ in }
@@ -123,21 +135,29 @@ enum PDFExporter {
             guard response == .OK, let url = panel.url else { return }
             let style = accessory.style
             style.remember()
-            // task: the one export the person confirmed in the save panel; it ends on its own and its result (the file, a notice) belongs to no window
-            Task { @MainActor in
-                do {
-                    let chapter = try await load()
-                    // A picture is read only from the folders the document may use (the project and the folders of open documents).
-                    let result = try await render(chapter, style: style) { allows($0, within: roots) }
-                    try await Task.detached { try result.data.write(to: url, options: .atomic) }.value
-                    NSWorkspace.shared.selectFile(url.path, inFileViewerRootedAtPath: "")
-                    let notes = Set(result.warnings.filter { $0.hasPrefix("A picture") || $0.hasPrefix("A diagram") })
-                    if !notes.isEmpty { showNotice("The PDF was saved, with notes in it:\n\n" + notes.sorted().prefix(6).joined(separator: "\n")) }
-                } catch {
-                    showError(error.localizedDescription)
-                }
+            save(to: url, style: style, roots: roots, load: load)
+        }
+    }
+
+    private static func save(to url: URL, style: Style, roots: [URL], load: @escaping @Sendable () async throws -> BookPDFChapter) {
+        // task: the one export the person confirmed in the save panel; it ends on its own and its result (the file, a notice) belongs to no window
+        Task { @MainActor in
+            do {
+                let chapter = try await load()
+                // A picture is read only from the folders the document may use (the project and the folders of open documents).
+                let result = try await render(chapter, style: style) { allows($0, within: roots) }
+                try await Task.detached { try result.data.write(to: url, options: .atomic) }.value
+                NSWorkspace.shared.selectFile(url.path, inFileViewerRootedAtPath: "")
+                report(result.warnings)
+            } catch {
+                showError(error.localizedDescription)
             }
         }
+    }
+
+    private static func report(_ warnings: [String]) {
+        let notes = Set(warnings.filter { $0.hasPrefix("A picture") || $0.hasPrefix("A diagram") })
+        if !notes.isEmpty { showNotice("The PDF was saved, with notes in it:\n\n" + notes.sorted().prefix(6).joined(separator: "\n")) }
     }
 
     /// The body of the insight page shown in the editor, without its footer and progress banner (nil text when it is not shown).

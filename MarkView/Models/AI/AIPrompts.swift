@@ -102,48 +102,51 @@ struct GitHubActivityWindow: Equatable {
     let start: Date
     let end: Date
 
-    static func make(period: GitHubActivityPeriod, count: Int = 2,
-                     customStart: Date? = nil, customEnd: Date? = nil,
+    /// The bounds a person picked for `.custom`.
+    struct CustomRange {
+        let from: Date
+        let to: Date
+    }
+
+    static func make(period: GitHubActivityPeriod, count: Int = 2, custom: CustomRange? = nil,
                      now: Date = Date(), calendar: Calendar = .current) -> Self? {
-        let start: Date
-        let end: Date
         switch period {
         case .weekdays:
-            guard (1...365).contains(count) else { return nil }
-            end = now
-            var cursor = end
-            var remaining = TimeInterval(count) * 24 * 60 * 60
-            while remaining > 0 {
-                var dayStart = calendar.startOfDay(for: cursor)
-                if dayStart == cursor {
-                    guard let previous = calendar.date(byAdding: .day, value: -1, to: dayStart) else { return nil }
-                    dayStart = calendar.startOfDay(for: previous)
-                }
-                let weekday = calendar.component(.weekday, from: dayStart)
-                if weekday != 1 && weekday != 7 {
-                    let available = cursor.timeIntervalSince(dayStart)
-                    if remaining <= available {
-                        cursor = cursor.addingTimeInterval(-remaining)
-                        remaining = 0
-                    } else {
-                        remaining -= available
-                        cursor = dayStart
-                    }
-                } else {
-                    cursor = dayStart
-                }
-            }
-            start = cursor
+            guard (1...365).contains(count), let start = weekdaysStart(count, before: now, calendar: calendar) else { return nil }
+            return Self(start: start, end: now)
         case .hours:
             guard (1...8760).contains(count) else { return nil }
-            end = now
-            start = end.addingTimeInterval(-TimeInterval(count) * 60 * 60)
+            return Self(start: now.addingTimeInterval(-TimeInterval(count) * 60 * 60), end: now)
         case .custom:
-            guard let from = customStart, let to = customEnd, from < to, to <= now else { return nil }
-            start = from
-            end = to
+            guard let range = custom, range.from < range.to, range.to <= now else { return nil }
+            return Self(start: range.from, end: range.to)
         }
-        return Self(start: start, end: end)
+    }
+
+    /// Where the lookback of `count` whole weekdays (24 hours each) before `end` starts; weekends count for nothing.
+    private static func weekdaysStart(_ count: Int, before end: Date, calendar: Calendar) -> Date? {
+        var cursor = end
+        var remaining = TimeInterval(count) * 24 * 60 * 60
+        while remaining > 0 {
+            guard let dayStart = startOfDay(before: cursor, calendar: calendar) else { return nil }
+            let weekday = calendar.component(.weekday, from: dayStart)
+            if weekday == 1 || weekday == 7 {
+                cursor = dayStart
+                continue
+            }
+            let available = cursor.timeIntervalSince(dayStart)
+            if remaining <= available { return cursor.addingTimeInterval(-remaining) }
+            remaining -= available
+            cursor = dayStart
+        }
+        return cursor
+    }
+
+    /// The start of the day the time just before `moment` belongs to.
+    private static func startOfDay(before moment: Date, calendar: Calendar) -> Date? {
+        let dayStart = calendar.startOfDay(for: moment)
+        guard dayStart == moment else { return dayStart }
+        return calendar.date(byAdding: .day, value: -1, to: dayStart).map { calendar.startOfDay(for: $0) }
     }
 
     var instruction: String {

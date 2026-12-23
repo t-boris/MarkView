@@ -716,14 +716,15 @@ extension EditorHostTests {
         guard nodes.count >= 2 else { XCTFail("The scan must find both source files"); return }
         let source = nodes[0].id, target = nodes[1].id
         let key = "modules|\(source)|\(target)"
-        store.explainEdge(view: "modules", source: source, target: target, kind: "imports", label: nil, root: root, db: nil)
+        let link = ArchitectureStore.EdgeLink(view: "modules", source: source, target: target, kind: "imports", label: nil)
+        store.explainEdge(link, root: root, db: nil)
         for _ in 0..<500 {
             if await fixture.requests("xray-link") == 1 { break }
             try await Task.sleep(nanoseconds: 10_000_000)
         }
         let first = await fixture.requests("xray-link")
         XCTAssertEqual(first, 1)
-        store.explainEdge(view: "modules", source: source, target: target, kind: "imports", label: nil, root: root, db: nil, fresh: true)
+        store.explainEdge(link, root: root, db: nil, fresh: true)
         for _ in 0..<500 {
             let requests = await fixture.requests("xray-link")
             let cancellations = await fixture.cancellations("xray-link")
@@ -751,7 +752,7 @@ extension EditorHostTests {
         }
         await fixture.stream(["a", "b", "c"], for: "xray-link")
         let revision = store.revision
-        store.explainEdge(view: "modules", source: source, target: target, kind: "imports", label: nil, root: root, db: nil, fresh: true)
+        store.explainEdge(link, root: root, db: nil, fresh: true)
         for _ in 0..<500 {
             if store.edgeNotes[key]?.text == "abc" { break }
             try await Task.sleep(nanoseconds: 10_000_000)
@@ -776,7 +777,7 @@ extension EditorHostTests {
         }
         await fixture.stream([], for: "xray-link")
         await fixture.answerNextCalls()
-        store.explainEdge(view: "modules", source: source, target: target, kind: "imports", label: nil, root: root, db: nil, fresh: true)
+        store.explainEdge(link, root: root, db: nil, fresh: true)
         for _ in 0..<500 {
             if store.edgeNotes[key]?.pending == false { break }
             try await Task.sleep(nanoseconds: 10_000_000)
@@ -910,8 +911,8 @@ extension EditorHostTests {
             .write(to: sourceFolder.appendingPathComponent("ViewThing.swift"), atomically: true, encoding: .utf8)
         var opened: [String] = []
         let open: (URL, Int) -> Void = { url, _ in opened.append(url.lastPathComponent) }
-        navigation.goToDefinition(name: "Model", line: 1, url: url, path: "Sources/App/Model.swift", root: root, open: open)
-        navigation.goToDefinition(name: "ViewThing", line: 1, url: url, path: "Sources/App/Model.swift", root: root, open: open)
+        navigation.goToDefinition(.init(name: "Model", line: 1, url: url, path: "Sources/App/Model.swift", root: root), open: open)
+        navigation.goToDefinition(.init(name: "ViewThing", line: 1, url: url, path: "Sources/App/Model.swift", root: root), open: open)
         for _ in 0..<500 where opened.isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
         XCTAssertEqual(opened, ["ViewThing.swift"], "The latest symbol lookup wins")
         let beforeUsage = events.count()
@@ -1032,7 +1033,7 @@ extension EditorHostTests {
         }
         XCTAssertEqual(store.explanations[path]?.sections.count, 2)
         let filter = ImportanceRater.Filter(id: "topic", name: "Topic", criterion: "where is the model", levels: ["strong", "none"])
-        store.rate(path: path, content: content, filter: filter, root: root, directory: directory, db: nil)
+        store.rate(path: path, content: content, filter: filter, in: .init(root: root, directory: directory, db: nil))
         for _ in 0..<1000 where store.working.contains(path) { try await Task.sleep(nanoseconds: 10_000_000) }
         let peak = await fixture.peak
         XCTAssertEqual(peak, 2, "the rating is with the assistant while the keyword search is")

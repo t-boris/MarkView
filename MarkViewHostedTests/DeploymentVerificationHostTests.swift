@@ -116,9 +116,7 @@ final class DeploymentVerificationHostTests: XCTestCase {
             work: [workStep],
             criteria: ["Feature works"],
             feature: context,
-            implementer: "Codex",
-            reviewer: "Claude Code",
-            delegation: ["Codex"]
+            agents: CockpitManagedAgents(implementer: "Codex", reviewer: "Claude Code", delegation: ["Codex"])
         )
         var controls = CockpitControls()
         controls.deployment = targetEnvironment
@@ -733,9 +731,7 @@ final class DeploymentVerificationHostTests: XCTestCase {
         guard case .supported(let withEnvText) = CockpitManagedRun.support(
             for: releaseStep,
             feature: plan.feature!,
-            results: [],
-            managed: CockpitManagedState(),
-            delivery: deliveryWithBoth
+            evidence: CockpitSupportEvidence(results: [], managed: CockpitManagedState(), delivery: deliveryWithBoth)
         ) else {
             return XCTFail("Expected release criterion to be supported")
         }
@@ -758,9 +754,7 @@ final class DeploymentVerificationHostTests: XCTestCase {
         guard case .supported(let releaseOnlyText) = CockpitManagedRun.support(
             for: releaseStep,
             feature: plan.feature!,
-            results: [],
-            managed: CockpitManagedState(),
-            delivery: deliveryWithBoth
+            evidence: CockpitSupportEvidence(results: [], managed: CockpitManagedState(), delivery: deliveryWithBoth)
         ) else {
             return XCTFail("AC #21: Published release must satisfy the release criterion without environment verification")
         }
@@ -771,7 +765,7 @@ final class DeploymentVerificationHostTests: XCTestCase {
         envOnlyDelivery.release = nil
         envOnlyDelivery.environmentVerification = qualifying
         XCTAssertEqual(
-            CockpitManagedRun.support(for: releaseStep, feature: plan.feature!, results: [], managed: CockpitManagedState(), delivery: envOnlyDelivery),
+            CockpitManagedRun.support(for: releaseStep, feature: plan.feature!, evidence: .init(results: [], managed: CockpitManagedState(), delivery: envOnlyDelivery)),
             .unsupported
         )
 

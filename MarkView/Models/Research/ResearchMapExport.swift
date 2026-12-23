@@ -57,9 +57,7 @@ extension ResearchMap {
             out.append(String(repeating: "#", count: level) + " " + number + " " + Self.iconMark(node.icon) + Self.heading(node.title))
             out.append("")
         }
-        var facts: [String] = []
-        if let number = node.number { facts.append("Number: \(number)") }
-        if !node.tags.isEmpty { facts.append("Tags: " + node.tags.map { "`" + $0.replacingOccurrences(of: "`", with: "'") + "`" }.joined(separator: ", ")) }
+        let facts = Self.facts(of: node)
         if !facts.isEmpty {
             out.append(facts.joined(separator: " · "))
             out.append("")
@@ -75,17 +73,30 @@ extension ResearchMap {
             for item in node.evidence { out.append("- **\(item.label.rawValue)**: " + Self.oneLine(item.text) + Self.sourceSuffix(item.source)) }
             out.append("")
         }
-        let related = links.compactMap { link -> String? in
-            let other = link.from == node.id ? link.to : (link.to == node.id ? link.from : nil)
-            guard let other, let target = self.node(other) else { return nil }
-            let number = numbers[other].map { $0.isEmpty ? "" : $0 + " " } ?? ""
-            return number + Self.heading(target.title)
-        }
+        let related = relatedHeadings(of: node, numbers: numbers)
         if !related.isEmpty {
             out.append("See also: " + related.joined(separator: " · "))
             out.append("")
         }
         return out
+    }
+
+    /// The number and the tags of a node.
+    private static func facts(of node: Node) -> [String] {
+        var facts: [String] = []
+        if let number = node.number { facts.append("Number: \(number)") }
+        if !node.tags.isEmpty { facts.append("Tags: " + node.tags.map { "`" + $0.replacingOccurrences(of: "`", with: "'") + "`" }.joined(separator: ", ")) }
+        return facts
+    }
+
+    /// The numbered headings of the nodes connected to `node`, for "See also".
+    private func relatedHeadings(of node: Node, numbers: [String: String]) -> [String] {
+        links.compactMap { link -> String? in
+            let other = link.from == node.id ? link.to : (link.to == node.id ? link.from : nil)
+            guard let other, let target = self.node(other) else { return nil }
+            let number = numbers[other].map { $0.isEmpty ? "" : $0 + " " } ?? ""
+            return number + Self.heading(target.title)
+        }
     }
 
     /// "1", "1.1", "2" … per node; the root has none.

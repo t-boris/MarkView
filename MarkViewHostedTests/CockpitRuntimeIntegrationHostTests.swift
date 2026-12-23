@@ -1141,7 +1141,7 @@ final class CockpitRuntimeIntegrationHostTests: XCTestCase {
             XCTAssertEqual(revised.steps.count, 3)
             XCTAssertEqual(revised.steps[1].ownerApprovedWrite, true)
             let insertedWriteStepID = revised.steps[1].id
-            let revisedApproval = try XCTUnwrap(CockpitApproval(plan: revised, productionConfirmed: false, startingStep: 1))
+            let revisedApproval = try XCTUnwrap(CockpitApproval(plan: revised, productionConfirmed: false, review: CockpitLaunchReview(startingStep: 1)))
 
             await execution.decidePendingWriteApproval(approved: true)
             XCTAssertEqual(execution.record?.pendingWriteApproval?.approved, true)
@@ -1298,7 +1298,7 @@ final class CockpitRuntimeIntegrationHostTests: XCTestCase {
         let revised = try XCTUnwrap(CockpitConversation.revisedPlan(proposal, run: running))
         let message = CockpitConversation.Message(at: Date(), author: .supervisor, text: "Added the privacy page.", proposal: proposal)
         await execution.changeConversation { $0.add(message); $0.decide(message.id, accepted: true, at: Date()) }
-        try await execution.replan(revised, approval: try XCTUnwrap(CockpitApproval(plan: revised, productionConfirmed: false, startingStep: proposal.from)),
+        try await execution.replan(revised, approval: try XCTUnwrap(CockpitApproval(plan: revised, productionConfirmed: false, review: CockpitLaunchReview(startingStep: proposal.from))),
                                    step: proposal.from)
         for _ in 0..<50 where execution.state?.pendingFingerprint.isEmpty != false { try await Task.sleep(nanoseconds: 100_000_000) }
         guard execution.record?.pendingRevision != nil, execution.state?.pendingFingerprint.isEmpty == false else {
@@ -1432,7 +1432,7 @@ final class CockpitRuntimeIntegrationHostTests: XCTestCase {
         ])
         let proposal = try XCTUnwrap(CockpitConversation.proposal(draft, for: paused))
         let revised = try XCTUnwrap(CockpitConversation.revisedPlan(proposal, run: paused))
-        let revisedApproval = try XCTUnwrap(CockpitApproval(plan: revised, productionConfirmed: false, startingStep: proposal.from))
+        let revisedApproval = try XCTUnwrap(CockpitApproval(plan: revised, productionConfirmed: false, review: CockpitLaunchReview(startingStep: proposal.from)))
         var conversation = CockpitConversation()
         conversation.decided = ["Region: Frankfurt"]
         paused.changeConversation { $0.decided = ["Region: Frankfurt"]; $0.delivered = ["Region: Frankfurt"] }
@@ -1530,20 +1530,21 @@ private enum UnattendedRuntimeFixture {
             .map(\.detail)
         let attemptsUsed = task.recoveryAttempt ?? (run.recoveryAttempts ?? 0)
         let maxAttempts = step.recovery?.boundedAttempts ?? CockpitStepRecovery.maxAllowedAttempts
-        let decision = CockpitRecoveryPlanner.diagnose(
+        let decision = CockpitRecoveryPlanner.diagnose(CockpitRecoveryRequest(
             step: step,
             plan: run.plan,
-            failureDetail: reply.result.detail,
-            neededInput: reply.result.neededInput,
-            liveSwitches: execution.liveCuts,
-            attemptsUsed: attemptsUsed,
-            maxAttempts: maxAttempts,
-            triedRemedies: tried,
-            remainingTimeSeconds: execution.remainingTimeSeconds(),
-            remainingFixCycles: execution.remainingFixCycles(),
-            failureCause: reply.result.failureCause,
-            priorFailureDetails: priorFailureDetails
-        )
+            failure: CockpitFailureReport(
+                detail: reply.result.detail,
+                neededInput: reply.result.neededInput,
+                cause: reply.result.failureCause,
+                priorDetails: priorFailureDetails
+            ),
+            attempts: CockpitAttemptBudget(used: attemptsUsed, max: maxAttempts, tried: tried),
+            conditions: CockpitRecoveryConditions(
+                liveSwitches: execution.liveCuts,
+                limits: CockpitRunLimits(remainingTimeSeconds: execution.remainingTimeSeconds(), remainingFixCycles: execution.remainingFixCycles())
+            )
+        ))
         switch decision {
         case .tryRemedy(let assignment, _):
             if task.recoveryAttempt == nil,
@@ -1600,7 +1601,7 @@ private enum UnattendedRuntimeFixture {
         let finalStep = run.plan.steps[stepIndex]
         let preview = run.previewingStepResult(
             stepID: stepID,
-            passed: reply.result.passed,
+            .init(passed: reply.result.passed,
             detail: reply.result.detail,
             build: reply.result.build,
             scenarioID: reply.result.scenarioID,
@@ -1608,7 +1609,7 @@ private enum UnattendedRuntimeFixture {
             progress: reply.result.progress,
             neededInput: reply.result.neededInput,
             recoveryAttempt: nil,
-            failureCause: reply.result.failureCause
+            failureCause: reply.result.failureCause)
         )
         let verdict = CockpitCompletionVerifier.evaluate(preview)
         if verdict.status == .succeeded && reply.result.passed {
@@ -1617,20 +1618,21 @@ private enum UnattendedRuntimeFixture {
             }
             return RoutedFinalResult(reply: reply, verdict: verdict, decision: .verified)
         }
-        let decision = CockpitCompletionVerifier.planPostVerification(
+        let decision = CockpitCompletionVerifier.planPostVerification(CockpitPostVerificationRequest(
             run: preview,
             finalStep: finalStep,
             verdict: verdict,
-            failureDetail: reply.result.detail,
-            neededInput: reply.result.neededInput,
-            failureCause: reply.result.failureCause,
-            liveSwitches: execution.liveCuts,
-            attemptsUsed: run.recoveryAttempts ?? 0,
-            maxAttempts: CockpitStepRecovery.maxAllowedAttempts,
-            triedRemedies: execution.triedRemedies(forStep: task.step.id),
-            remainingTimeSeconds: execution.remainingTimeSeconds(),
-            remainingFixCycles: execution.remainingFixCycles()
-        )
+            failure: CockpitFailureReport(detail: reply.result.detail, neededInput: reply.result.neededInput, cause: reply.result.failureCause),
+            attempts: CockpitAttemptBudget(
+                used: run.recoveryAttempts ?? 0,
+                max: CockpitStepRecovery.maxAllowedAttempts,
+                tried: execution.triedRemedies(forStep: task.step.id)
+            ),
+            conditions: CockpitRecoveryConditions(
+                liveSwitches: execution.liveCuts,
+                limits: CockpitRunLimits(remainingTimeSeconds: execution.remainingTimeSeconds(), remainingFixCycles: execution.remainingFixCycles())
+            )
+        ))
         let passedCount = preview.steps.prefix(stepIndex).filter { $0.status == .passed }.count
         switch decision {
         case .verified:
@@ -1659,14 +1661,9 @@ private enum UnattendedRuntimeFixture {
             )
             execution.setPendingWriteApproval(request)
             let handoff = CockpitPauseHandoff.makeForPendingWrite(
-                stepID: finalStep.id,
-                stepNumber: stepIndex + 1,
-                stepTitle: finalStep.title,
-                missingCriteria: missingCriteria,
-                proposedAction: proposedAction,
-                reason: reason,
-                triedActions: [],
-                preservedPassedSteps: passedCount
+                step: CockpitPauseStep(id: finalStep.id, number: stepIndex + 1, title: finalStep.title),
+                request: CockpitPendingWriteRequest(missingCriteria: missingCriteria, proposedAction: proposedAction, reason: reason),
+                history: CockpitPausedWork(triedActions: [], preservedPassedSteps: passedCount)
             )
             execution.setPauseHandoff(handoff)
         case .pauseForOwner(let cause, let neededAction, let externalAuth):

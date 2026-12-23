@@ -175,7 +175,7 @@ import MarkViewCore
             try await hover(); try await click()
             check(opened.count == 1 && opened.first?.0 == root.appendingPathComponent("archive.iso") && external.isEmpty, "a file of any type opens in the app")
             // A terminal that belongs to no window (a project operation's) hands the file to the default app.
-            let loose = TerminalSession(directory: root, openExternalURL: { [weak self] url in self?.external.append(url) })
+            let loose = TerminalSession(directory: root, opening: TerminalOpening(openExternalURL: { [weak self] url in self?.external.append(url) }))
             external.removeAll(); opened.removeAll()
             loose.activateLink("archive.iso")
             await pause(400)
@@ -218,11 +218,11 @@ import MarkViewCore
         BridgeContract.bundledURL = TerminalSession.pageURL!.deletingLastPathComponent().appendingPathComponent("js/bridge-contract.json")
         linkWindow.onFile = { [weak self] url, line in self?.opened.append((url, line)) }
         linkWindow.onWeb = { [weak self] url in self?.external.append(url) }
-        session = TerminalSession(directory: root, links: linkWindow, openExternalURL: { [weak self] url in
+        session = TerminalSession(directory: root, opening: TerminalOpening(links: linkWindow, openExternalURL: { [weak self] url in
             guard let self else { return }
             if self.dispatchExternal { self.didDispatchExternal = NSWorkspace.shared.open(url) }
             else { self.external.append(url) }
-        })
+        }))
         let web = session.webView
         web.configuration.userContentController.removeScriptMessageHandler(forName: "terminal")
         web.configuration.userContentController.add(self, name: "terminal")

@@ -20,8 +20,8 @@ enum PrototypeThemes {
                       let nameRange = Range(match.range(at: 1), in: css), let valueRange = Range(match.range(at: 2), in: css) else { continue }
                 let name = String(css[nameRange]), value = String(css[valueRange])
                 guard name.range(of: attributeName, options: [.regularExpression, .caseInsensitive]) != nil else { continue }
-                if values[name] == nil { order.append(name); values[name] = [] }
-                if !values[name]!.contains(value) { values[name]!.append(value) }
+                if values[name] == nil { order.append(name) }
+                if !values[name, default: []].contains(value) { values[name, default: []].append(value) }
             }
         }
         // The attribute with the most values is the theme switch; the first seen wins a tie.
@@ -88,10 +88,17 @@ enum PrototypeThemes {
     // MARK: - Private
 
     /// `[attr="value"]`, optionally on `html`, `:root` or `body`; the attribute name is checked afterwards.
-    private static let selector = try! NSRegularExpression(
-        pattern: #"(?:html|:root|body)?\[\s*([A-Za-z_][\w:-]*)\s*=\s*["']?([\w-]+)["']?\s*(?:[iIsS])?\s*\]"#)
+    private static let selector = expression(#"(?:html|:root|body)?\[\s*([A-Za-z_][\w:-]*)\s*=\s*["']?([\w-]+)["']?\s*(?:[iIsS])?\s*\]"#)
     private static let attributeName = #"^(data-)?([\w-]*-)?(theme|scheme|skin|mode)(-[\w-]*)?$"#
-    private static let link = try! NSRegularExpression(pattern: #"<link[^>]*href=["']([^"']+\.css)["']"#, options: .caseInsensitive)
+    private static let link = expression(#"<link[^>]*href=["']([^"']+\.css)["']"#, options: .caseInsensitive)
+
+    private static func expression(_ pattern: String, options: NSRegularExpression.Options = []) -> NSRegularExpression {
+        do {
+            return try NSRegularExpression(pattern: pattern, options: options)
+        } catch {
+            preconditionFailure("The constant theme pattern \(pattern) must compile: \(error)")
+        }
+    }
 
     /// Only a selector that starts here can be a root selector: `.card[data-theme=x]` and `main [data-theme=x]` are not.
     private static func startsSelector(_ css: String, at index: String.Index) -> Bool {

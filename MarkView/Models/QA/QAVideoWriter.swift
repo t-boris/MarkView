@@ -231,24 +231,7 @@ final class QAVideoWriter: @unchecked Sendable {
         do { writer = try AVAssetWriter(outputURL: url, fileType: .mp4) } catch {
             throw QAVideoError.unwritableDestination(path: url.path, reason: error.localizedDescription)
         }
-        let bitRate = min(20_000_000, max(500_000, Int(Double(geometry.width * geometry.height * framesPerSecond) * 0.25)))
-        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
-            AVVideoCodecKey: AVVideoCodecType.h264,
-            AVVideoWidthKey: geometry.width,
-            AVVideoHeightKey: geometry.height,
-            AVVideoColorPropertiesKey: [
-                AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
-                AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
-                AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
-            ],
-            AVVideoCompressionPropertiesKey: [
-                AVVideoAverageBitRateKey: bitRate,
-                AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
-                AVVideoExpectedSourceFrameRateKey: framesPerSecond,
-                AVVideoMaxKeyFrameIntervalKey: framesPerSecond * 2,
-                AVVideoAllowFrameReorderingKey: false,
-            ],
-        ])
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: Self.encoderSettings(geometry, framesPerSecond: framesPerSecond))
         input.expectsMediaDataInRealTime = false
         input.mediaTimeScale = CMTimeScale(framesPerSecond * 1000)
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
@@ -274,6 +257,28 @@ final class QAVideoWriter: @unchecked Sendable {
         self.input = input
         self.adaptor = adaptor
         self.pool = pool
+    }
+
+    /// H.264 in the BT.709 colour space, with a bit rate that follows the size and the frame rate.
+    private static func encoderSettings(_ geometry: QAVideoGeometry, framesPerSecond: Int) -> [String: Any] {
+        let bitRate = min(20_000_000, max(500_000, Int(Double(geometry.width * geometry.height * framesPerSecond) * 0.25)))
+        return [
+            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoWidthKey: geometry.width,
+            AVVideoHeightKey: geometry.height,
+            AVVideoColorPropertiesKey: [
+                AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
+                AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+                AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
+            ],
+            AVVideoCompressionPropertiesKey: [
+                AVVideoAverageBitRateKey: bitRate,
+                AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
+                AVVideoExpectedSourceFrameRateKey: framesPerSecond,
+                AVVideoMaxKeyFrameIntervalKey: framesPerSecond * 2,
+                AVVideoAllowFrameReorderingKey: false,
+            ],
+        ]
     }
 
     deinit {
@@ -478,6 +483,6 @@ final class QAVideoWriter: @unchecked Sendable {
             do { try manager.removeItem(at: url) } catch { throw unwritable("the existing file cannot be replaced: \(error.localizedDescription)") }
         }
         guard manager.createFile(atPath: url.path, contents: nil) else { throw unwritable("the folder is not writable") }
-        try? manager.removeItem(at: url)
+        do { try manager.removeItem(at: url) } catch { throw unwritable("the writability probe cannot be removed: \(error.localizedDescription)") }
     }
 }

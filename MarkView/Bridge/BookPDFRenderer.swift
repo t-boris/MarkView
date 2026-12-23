@@ -54,7 +54,7 @@ final class BookPDFRenderer: NSObject, WKNavigationDelegate {
         for request in requests {
             try Task.checkCancellation()
             guard let id = request["id"], let raw = request["url"], let url = URL(string: raw) else { throw BookPDFError.invalid("An illustration has an invalid URL.") }
-            let reading = Task.detached { try await Self.image(url, allowFile: allowFile) }
+            let reading = Task.detached { try await BookPDFImage.dataURL(url, allowFile: allowFile) }
             let value: String
             do { value = try await withTaskCancellationHandler { try await reading.value } onCancel: { reading.cancel() } }
             catch {
@@ -106,54 +106,27 @@ final class BookPDFRenderer: NSObject, WKNavigationDelegate {
             throw BookPDFError.invalid("The book could not be paginated.")
         }
         webView.setFrameSize(CGSize(width: width, height: height))
+        let pdf = try await printPages(count, size: CGSize(width: width, height: height), progress: progress)
+        BookPDFAssembly.finish(pdf, layout: layout, pageHeight: height, options: options)
+        guard let data = pdf.dataRepresentation() else { throw BookPDFError.invalid("The PDF could not be assembled.") }
+        return Result(data: data, pages: count, warnings: layout["warnings"] as? [String] ?? [])
+    }
+
+    /// Prints the laid-out pages one by one, so no page boundary cuts what the page typeset.
+    private func printPages(_ count: Int, size: CGSize, progress: (Int, Int) -> Void) async throws -> PDFDocument {
         let pdf = PDFDocument()
         for index in 0..<count {
             try Task.checkCancellation()
             progress(index + 1, count)
             let configuration = WKPDFConfiguration()
-            configuration.rect = CGRect(x: 0, y: Double(index) * height, width: width, height: height)
+            configuration.rect = CGRect(x: 0, y: Double(index) * size.height, width: size.width, height: size.height)
             let data: Data = try await perform { completion in webView.createPDF(configuration: configuration, completionHandler: completion) }
             guard let page = PDFDocument(data: data)?.page(at: 0) else { throw BookPDFError.invalid("Page \(index + 1) could not be rendered.") }
             // WebKit's internal file:// links are not portable after assembling separate pages.
             for annotation in page.annotations { page.removeAnnotation(annotation) }
             pdf.insert(page, at: pdf.pageCount)
         }
-        var destinations: [String: PDFDestination] = [:]
-        for value in layout["destinations"] as? [[String: Any]] ?? [] {
-            guard let id = value["id"] as? String, let index = value["page"] as? Int,
-                  let x = value["x"] as? Double, let y = value["y"] as? Double, let page = pdf.page(at: index) else { continue }
-            destinations[id] = PDFDestination(page: page, at: NSPoint(x: x, y: height - y))
-        }
-        for link in layout["links"] as? [[String: Any]] ?? [] {
-            guard let index = link["page"] as? Int, let page = pdf.page(at: index),
-                  let x = link["x"] as? Double, let y = link["y"] as? Double,
-                  let w = link["w"] as? Double, let h = link["h"] as? Double else { continue }
-            let annotation = PDFAnnotation(bounds: NSRect(x: x, y: height - y - h, width: w, height: h), forType: .link, withProperties: nil)
-            if let id = link["target"] as? String, let destination = destinations[id] { annotation.action = PDFActionGoTo(destination: destination) }
-            else if let raw = link["url"] as? String, let url = URL(string: raw), ["https", "http", "mailto", "tel"].contains(url.scheme?.lowercased() ?? "") {
-                annotation.action = PDFActionURL(url: url)
-            } else { continue }
-            annotation.border = PDFBorder(); annotation.border?.lineWidth = 0
-            page.addAnnotation(annotation)
-        }
-        let root = PDFOutline()
-        var stack: [(Int, PDFOutline)] = [(0, root)]
-        for entry in layout["outline"] as? [[String: Any]] ?? [] {
-            guard let id = entry["id"] as? String, let title = entry["title"] as? String,
-                  let level = entry["level"] as? Int, let destination = destinations[id] else { continue }
-            while let last = stack.last, last.0 >= level { stack.removeLast() }
-            let item = PDFOutline(); item.label = title; item.destination = destination
-            let parent = stack.last?.1 ?? root; parent.insertChild(item, at: parent.numberOfChildren); stack.append((level, item))
-        }
-        pdf.outlineRoot = root
-        let title = layout["title"] as? String ?? options.title
-        let author = layout["author"] as? String ?? options.author
-        pdf.documentAttributes = [PDFDocumentAttribute.titleAttribute: title,
-                                  PDFDocumentAttribute.authorAttribute: author,
-                                  PDFDocumentAttribute.creatorAttribute: "MarkView",
-                                  PDFDocumentAttribute.subjectAttribute: options.mode == "document" ? "Document" : "Book · \(options.language)"]
-        guard let data = pdf.dataRepresentation() else { throw BookPDFError.invalid("The PDF could not be assembled.") }
-        return Result(data: data, pages: count, warnings: layout["warnings"] as? [String] ?? [])
+        return pdf
     }
 
     func cancel() {
@@ -167,21 +140,27 @@ final class BookPDFRenderer: NSObject, WKNavigationDelegate {
     private func call(_ script: String, _ arguments: [String: Any] = [:]) async throws -> Any? {
         try Task.checkCancellation()
         do {
-            let value: BookPDFWebValue = try await perform { completion in
-                webView.callAsyncJavaScript(script, arguments: arguments, in: nil, in: .page) { result in
-                    completion(result.map { BookPDFWebValue(value: $0) })
-                }
-            }
-            return value.value
+            return try await evaluate(script, arguments).value
         } catch {
-            let failure = error as NSError
-            if failure.domain == WKError.errorDomain,
-               failure.code == WKError.javaScriptExceptionOccurred.rawValue,
-               let detail = failure.userInfo["WKJavaScriptExceptionMessage"] as? String, !detail.isEmpty {
-                throw BookPDFError.invalid("The book could not be rendered: \(detail)")
-            }
-            throw error
+            throw Self.readable(error)
         }
+    }
+
+    private func evaluate(_ script: String, _ arguments: [String: Any]) async throws -> BookPDFWebValue {
+        try await perform { completion in
+            webView.callAsyncJavaScript(script, arguments: arguments, in: nil, in: .page) { result in
+                completion(result.map { BookPDFWebValue(value: $0) })
+            }
+        }
+    }
+
+    /// A script exception with the page's own message; any other error as it is.
+    private static func readable(_ error: Error) -> Error {
+        let failure = error as NSError
+        guard failure.domain == WKError.errorDomain,
+              failure.code == WKError.javaScriptExceptionOccurred.rawValue,
+              let detail = failure.userInfo["WKJavaScriptExceptionMessage"] as? String, !detail.isEmpty else { return error }
+        return BookPDFError.invalid("The book could not be rendered: \(detail)")
     }
 
     /// WebKit does not reliably resume its async-JavaScript completion when navigation destroys
@@ -190,29 +169,43 @@ final class BookPDFRenderer: NSObject, WKNavigationDelegate {
         let id = UUID()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                guard !Task.isCancelled else { continuation.resume(throwing: CancellationError()); return }
-                operations[id] = { continuation.resume(throwing: CancellationError()) }
-                start { [weak self] result in
-                    guard self?.operations.removeValue(forKey: id) != nil else { return }
-                    continuation.resume(with: result)
-                }
+                own(continuation, as: id, start)
             }
-        } onCancel: { Task { @MainActor [weak self] in self?.operations.removeValue(forKey: id)?() } }
+        } onCancel: { Task { @MainActor [weak self] in self?.retire(id) } }
+    }
+
+    private func own<T: Sendable>(_ continuation: CheckedContinuation<T, Error>, as id: UUID,
+                                  _ start: (@escaping @MainActor @Sendable (Swift.Result<T, Error>) -> Void) -> Void) {
+        guard !Task.isCancelled else { continuation.resume(throwing: CancellationError()); return }
+        operations[id] = { continuation.resume(throwing: CancellationError()) }
+        start { [weak self] result in
+            guard self?.operations.removeValue(forKey: id) != nil else { return }
+            continuation.resume(with: result)
+        }
+    }
+
+    private func retire(_ id: UUID) {
+        operations.removeValue(forKey: id)?()
     }
 
     private func load() async throws {
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                navigation = continuation
-                navigationTimeout = Task { [weak self] in
-                    try? await Task.sleep(nanoseconds: 30_000_000_000)
-                    guard !Task.isCancelled else { return }
-                    self?.finishNavigation(.failure(BookPDFError.invalid("The book renderer did not load within 30 seconds.")))
-                }
-                webView.loadFileURL(entry, allowingReadAccessTo: entry.deletingLastPathComponent())
+                startLoading(continuation)
             }
         } onCancel: { Task { @MainActor [weak self] in self?.cancel() } }
     }
+
+    private func startLoading(_ continuation: CheckedContinuation<Void, Error>) {
+        navigation = continuation
+        navigationTimeout = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 30_000_000_000)
+            guard !Task.isCancelled else { return }
+            self?.finishNavigation(.failure(BookPDFError.invalid("The book renderer did not load within 30 seconds.")))
+        }
+        webView.loadFileURL(entry, allowingReadAccessTo: entry.deletingLastPathComponent())
+    }
+
     private func finishNavigation(_ result: Swift.Result<Void, Error>) {
         let waiting = navigation; navigation = nil
         navigationTimeout?.cancel(); navigationTimeout = nil
@@ -221,32 +214,137 @@ final class BookPDFRenderer: NSObject, WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { finishNavigation(.success(())) }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { finishNavigation(.failure(error)) }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { finishNavigation(.failure(error)) }
+}
 
-    nonisolated private static func image(_ url: URL, allowFile: (@Sendable (URL) -> Bool)?) async throws -> String {
+/// What the printed pages do not carry by themselves: the links, the bookmarks and the document's properties, taken from the
+/// layout the page reported.
+@MainActor
+private enum BookPDFAssembly {
+    static func finish(_ pdf: PDFDocument, layout: [String: Any], pageHeight: Double, options: BookPDFOptions) {
+        let destinations = destinations(layout, in: pdf, pageHeight: pageHeight)
+        addLinks(layout, to: pdf, destinations: destinations, pageHeight: pageHeight)
+        pdf.outlineRoot = outline(layout, destinations: destinations)
+        describe(pdf, layout: layout, options: options)
+    }
+
+    private static func destinations(_ layout: [String: Any], in pdf: PDFDocument, pageHeight: Double) -> [String: PDFDestination] {
+        var destinations: [String: PDFDestination] = [:]
+        for value in layout["destinations"] as? [[String: Any]] ?? [] {
+            guard let id = value["id"] as? String, let index = value["page"] as? Int,
+                  let x = value["x"] as? Double, let y = value["y"] as? Double, let page = pdf.page(at: index) else { continue }
+            destinations[id] = PDFDestination(page: page, at: NSPoint(x: x, y: pageHeight - y))
+        }
+        return destinations
+    }
+
+    private static func addLinks(_ layout: [String: Any], to pdf: PDFDocument, destinations: [String: PDFDestination], pageHeight: Double) {
+        for link in layout["links"] as? [[String: Any]] ?? [] {
+            guard let index = link["page"] as? Int, let page = pdf.page(at: index),
+                  let bounds = bounds(of: link, pageHeight: pageHeight),
+                  let action = action(of: link, destinations: destinations) else { continue }
+            let annotation = PDFAnnotation(bounds: bounds, forType: .link, withProperties: nil)
+            annotation.action = action
+            annotation.border = PDFBorder(); annotation.border?.lineWidth = 0
+            page.addAnnotation(annotation)
+        }
+    }
+
+    private static func bounds(of link: [String: Any], pageHeight: Double) -> NSRect? {
+        guard let x = link["x"] as? Double, let y = link["y"] as? Double,
+              let w = link["w"] as? Double, let h = link["h"] as? Double else { return nil }
+        return NSRect(x: x, y: pageHeight - y - h, width: w, height: h)
+    }
+
+    /// A link inside the book, or to a web, mail or phone address; anything else is not linked.
+    private static func action(of link: [String: Any], destinations: [String: PDFDestination]) -> PDFAction? {
+        if let id = link["target"] as? String, let destination = destinations[id] { return PDFActionGoTo(destination: destination) }
+        if let raw = link["url"] as? String, let url = URL(string: raw), ["https", "http", "mailto", "tel"].contains(url.scheme?.lowercased() ?? "") {
+            return PDFActionURL(url: url)
+        }
+        return nil
+    }
+
+    private static func outline(_ layout: [String: Any], destinations: [String: PDFDestination]) -> PDFOutline {
+        let root = PDFOutline()
+        var stack: [(Int, PDFOutline)] = [(0, root)]
+        for entry in layout["outline"] as? [[String: Any]] ?? [] {
+            guard let id = entry["id"] as? String, let title = entry["title"] as? String,
+                  let level = entry["level"] as? Int, let destination = destinations[id] else { continue }
+            while let last = stack.last, last.0 >= level { stack.removeLast() }
+            let item = PDFOutline(); item.label = title; item.destination = destination
+            let parent = stack.last?.1 ?? root; parent.insertChild(item, at: parent.numberOfChildren); stack.append((level, item))
+        }
+        return root
+    }
+
+    private static func describe(_ pdf: PDFDocument, layout: [String: Any], options: BookPDFOptions) {
+        let title = layout["title"] as? String ?? options.title
+        let author = layout["author"] as? String ?? options.author
+        pdf.documentAttributes = [PDFDocumentAttribute.titleAttribute: title,
+                                  PDFDocumentAttribute.authorAttribute: author,
+                                  PDFDocumentAttribute.creatorAttribute: "MarkView",
+                                  PDFDocumentAttribute.subjectAttribute: options.mode == "document" ? "Document" : "Book · \(options.language)"]
+    }
+}
+
+/// One illustration as a data URL the page can embed: read within its limits, SVG kept as it is, a bitmap reduced to PNG.
+private enum BookPDFImage {
+    private static let byteLimit = 24 * 1024 * 1024
+
+    static func dataURL(_ url: URL, allowFile: (@Sendable (URL) -> Bool)?) async throws -> String {
         let data: Data
         if url.scheme == "data" {
-            guard url.absoluteString.hasPrefix("data:image/"), let comma = url.absoluteString.firstIndex(of: ",") else { throw BookPDFError.invalid("Only image data URLs can be embedded.") }
-            let payload = String(url.absoluteString[url.absoluteString.index(after: comma)...])
-            guard let decoded = Data(base64Encoded: payload), decoded.count <= 24 * 1024 * 1024 else { throw BookPDFError.invalid("An inline illustration is invalid or too large.") }
-            data = decoded
+            data = try inline(url)
         } else if url.isFileURL {
-            guard allowFile?(url) ?? true else { throw BookPDFError.invalid("Illustration \(url.lastPathComponent) is outside the folders this document may use.") }
-            let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-            guard size <= 24 * 1024 * 1024 else { throw BookPDFError.invalid("Illustration \(url.lastPathComponent) exceeds 24 MB.") }
-            data = try Data(contentsOf: url)
+            data = try file(url, allowFile: allowFile)
         } else {
-            guard ["https", "http"].contains(url.scheme?.lowercased() ?? "") else { throw BookPDFError.invalid("An illustration uses an unsupported URL scheme.") }
-            let config = URLSessionConfiguration.ephemeral; config.timeoutIntervalForResource = 30; config.httpShouldSetCookies = false
-            let session = URLSession(configuration: config); defer { session.invalidateAndCancel() }
-            let (temporary, response) = try await session.download(from: url)
-            defer { try? FileManager.default.removeItem(at: temporary) }
-            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-                  (try temporary.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) <= 24 * 1024 * 1024 else { throw BookPDFError.invalid("Illustration \(url.lastPathComponent) could not be downloaded or exceeds 24 MB.") }
-            data = try Data(contentsOf: temporary)
+            data = try await download(url)
         }
+        return try embedded(data, from: url)
+    }
+
+    private static func inline(_ url: URL) throws -> Data {
+        guard url.absoluteString.hasPrefix("data:image/"), let comma = url.absoluteString.firstIndex(of: ",") else { throw BookPDFError.invalid("Only image data URLs can be embedded.") }
+        let payload = String(url.absoluteString[url.absoluteString.index(after: comma)...])
+        guard let decoded = Data(base64Encoded: payload), decoded.count <= byteLimit else { throw BookPDFError.invalid("An inline illustration is invalid or too large.") }
+        return decoded
+    }
+
+    private static func file(_ url: URL, allowFile: (@Sendable (URL) -> Bool)?) throws -> Data {
+        guard allowFile?(url) ?? true else { throw BookPDFError.invalid("Illustration \(url.lastPathComponent) is outside the folders this document may use.") }
+        let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        guard size <= byteLimit else { throw BookPDFError.invalid("Illustration \(url.lastPathComponent) exceeds 24 MB.") }
+        return try Data(contentsOf: url)
+    }
+
+    private static func download(_ url: URL) async throws -> Data {
+        guard ["https", "http"].contains(url.scheme?.lowercased() ?? "") else { throw BookPDFError.invalid("An illustration uses an unsupported URL scheme.") }
+        let config = URLSessionConfiguration.ephemeral; config.timeoutIntervalForResource = 30; config.httpShouldSetCookies = false
+        let session = URLSession(configuration: config); defer { session.invalidateAndCancel() }
+        let (temporary, response) = try await session.download(from: url)
+        defer { discard(temporary) }
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+              (try temporary.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) <= byteLimit else { throw BookPDFError.invalid("Illustration \(url.lastPathComponent) could not be downloaded or exceeds 24 MB.") }
+        return try Data(contentsOf: temporary)
+    }
+
+    private static func discard(_ temporary: URL) {
+        do {
+            try FileManager.default.removeItem(at: temporary)
+        } catch {
+            // The picture is already read; the system clears its temporary folder later.
+            AppLog.app.debug("Book PDF: a downloaded illustration stays in the temporary folder: \(error.localizedDescription)")
+        }
+    }
+
+    private static func embedded(_ data: Data, from url: URL) throws -> String {
         if let text = String(data: data, encoding: .utf8), text.range(of: "<svg", options: .caseInsensitive) != nil {
             return "data:image/svg+xml;base64," + data.base64EncodedString()
         }
+        return "data:image/png;base64," + (try png(data, from: url)).base64EncodedString()
+    }
+
+    private static func png(_ data: Data, from url: URL) throws -> Data {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true,
                 kCGImageSourceThumbnailMaxPixelSize: 4000, kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary) else {
@@ -256,6 +354,6 @@ final class BookPDFRenderer: NSObject, WKNavigationDelegate {
         guard let target = CGImageDestinationCreateWithData(encoded, UTType.png.identifier as CFString, 1, nil) else { throw BookPDFError.invalid("An illustration could not be encoded.") }
         CGImageDestinationAddImage(target, image, nil)
         guard CGImageDestinationFinalize(target) else { throw BookPDFError.invalid("An illustration could not be encoded.") }
-        return "data:image/png;base64," + (encoded as Data).base64EncodedString()
+        return encoded as Data
     }
 }
