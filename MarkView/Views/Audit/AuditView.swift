@@ -3,7 +3,7 @@ import SwiftUI
 import MarkViewCore
 #endif
 
-/// The Audit tab (Project Audit): the last run of the project as Summary, Hotspots, Functions, Layers and Findings, for the whole
+/// The Audit tab (Project Audit): the last run of the project as Summary, Hotspots, Functions, Layers, Findings and Tools, for the whole
 /// project or for chosen modules, or the audit of a change (`AuditChangeView`). A row opens its file at the line through `openFile`.
 struct AuditView: View {
     @Environment(\.palette) private var palette
@@ -17,7 +17,7 @@ struct AuditView: View {
     @State private var expandedFindings: Set<String> = []
 
     enum Section: String, CaseIterable {
-        case summary = "Summary", hotspots = "Hotspots", functions = "Functions", layers = "Layers", findings = "Findings"
+        case summary = "Summary", hotspots = "Hotspots", functions = "Functions", layers = "Layers", findings = "Findings", tools = "Tools"
     }
 
     var body: some View {
@@ -66,6 +66,10 @@ struct AuditView: View {
                     Button("Audit change") { host.startChange() }.controlSize(.small).keyboardShortcut(.defaultAction).disabled(host.isBusy)
                 }
             } else if host.run != nil {
+                if let notice = host.reportNotice {
+                    Text(notice).uiFont(size: 11).foregroundColor(palette.textDim).lineLimit(1).truncationMode(.middle)
+                }
+                Button("Export report…") { host.exportReport() }.controlSize(.small).disabled(host.isBusy)
                 Button("Run audit") { host.start() }.controlSize(.small).keyboardShortcut(.defaultAction).disabled(host.isBusy)
             }
         }
@@ -166,6 +170,7 @@ struct AuditView: View {
         case .measuring(let files): return "Measuring \(files.formatted()) files"
         case .history: return "Reading change history"
         case .layers: return "Checking the layers"
+        case .tool(let name): return "Running \(name)"
         }
     }
 
@@ -212,6 +217,7 @@ struct AuditView: View {
                     case .layers:
                         AuditLayersView(host: host, run: run, paths: host.scope.isEmpty ? nil : paths, openFile: openFile,
                                         made: { show(finding: $0) })
+                    case .tools: AuditToolsView(host: host, run: run, openFile: openFile)
                     case .findings: AuditFindingsView(host: host, openFile: openFile, expanded: $expandedFindings)
                     }
                 }
@@ -228,24 +234,33 @@ struct AuditView: View {
 
     @ViewBuilder
     private func summary(_ run: AuditRun, paths: Set<String>) -> some View {
-        let totals = run.totals(of: paths, tests: false)
+        let now = run.controlNumbers(findings: host.findings.findings, modules: host.scope)
+        let before = run.previousNumbers(modules: host.scope)
+        let totals = now.totals, was = before?.totals
         HStack(spacing: 10) {
             card("Functions over complexity \(AuditThresholds.complexity.warning)", totals.complexityWarning,
-                 "\(totals.complexityHigh.formatted()) over \(AuditThresholds.complexity.high)")
+                 "\(totals.complexityHigh.formatted()) over \(AuditThresholds.complexity.high)", was: was?.complexityWarning, since: run.previous?.date)
             card("Functions over \(AuditThresholds.functionLength.warning) lines", totals.lengthWarning,
-                 "\(totals.lengthHigh.formatted()) over \(AuditThresholds.functionLength.high)")
+                 "\(totals.lengthHigh.formatted()) over \(AuditThresholds.functionLength.high)", was: was?.lengthWarning)
             card("Functions with over \(AuditThresholds.parameters.warning) parameters", totals.parametersWarning,
-                 "\(totals.parametersHigh.formatted()) over \(AuditThresholds.parameters.high)")
+                 "\(totals.parametersHigh.formatted()) over \(AuditThresholds.parameters.high)", was: was?.parametersWarning)
             card("Files over \(AuditThresholds.fileLines.warning) lines", totals.filesWarning,
-                 "\(totals.filesHigh.formatted()) over \(AuditThresholds.fileLines.high.formatted())")
+                 "\(totals.filesHigh.formatted()) over \(AuditThresholds.fileLines.high.formatted())", was: was?.filesWarning)
             card("Types over \(AuditThresholds.typeLines.warning) lines", totals.typesWarning,
-                 "\(totals.typesHigh.formatted()) over \(AuditThresholds.typeLines.high)")
-            if let layers = run.layers {
-                card("Layer violations", (host.scope.isEmpty ? layers.violations : layers.violations(in: paths)).count,
-                     "\(layers.cycles.count) \(layers.cycles.count == 1 ? "cycle" : "cycles") between layers")
+                 "\(totals.typesHigh.formatted()) over \(AuditThresholds.typeLines.high)", was: was?.typesWarning)
+            if let violations = now.violations {
+                let cycles = run.layers?.cycles.count ?? 0
+                card("Layer violations", violations, "\(cycles) \(cycles == 1 ? "cycle" : "cycles") between layers", was: before?.violations)
             }
+            let worst = (now.findings[.critical] ?? 0) + (now.findings[.high] ?? 0)
+            card("Open findings", now.openFindings, "\(worst.formatted()) critical or high", was: before?.openFindings)
         }
+        // The cards are as tall as the tallest of them.
+        .fixedSize(horizontal: false, vertical: true)
         .padding(.bottom, 6)
+        if run.previous != nil, !host.scope.isEmpty {
+            Text("Compared with the same \(host.scope.count == 1 ? "module" : "modules") in the previous run.").uiFont(size: 11).foregroundColor(palette.textDim)
+        }
 
         heading("By language (production code)")
         AuditTable(columns: Self.totalsColumns(first: "Language"), rows: run.languages(of: paths).map { row in
@@ -294,17 +309,41 @@ struct AuditView: View {
          totals.parametersWarning, totals.filesWarning, totals.filesHigh].map { $0.formatted() }
     }
 
-    private func card(_ title: String, _ value: Int, _ detail: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
+    /// A control number. `was` is the same number in the previous run: fewer is better (green), more is worse (red).
+    private func card(_ title: String, _ value: Int, _ detail: String, was: Int? = nil, since: Date? = nil) -> some View {
+        let move = AuditMove(now: value, before: was)
+        return VStack(alignment: .leading, spacing: 3) {
             Text(title).uiFont(size: 11).foregroundColor(palette.textDim).lineLimit(2).fixedSize(horizontal: false, vertical: true)
             Text(value.formatted()).uiFont(size: 22, weight: .semibold).foregroundColor(palette.textBright).monospacedDigit()
             Text(detail).uiFont(size: 11).foregroundColor(palette.textDim)
+            if let text = move.text {
+                Text(text + (since.map { " since " + $0.formatted(.dateTime.day().month(.abbreviated)) } ?? ""))
+                    .uiFont(size: 11, weight: move == .same ? .regular : .semibold)
+                    .foregroundColor(Self.moveColor(move, palette))
+                    .accessibilityLabel("\(title): \(Self.moveWord(move))")
+            }
         }
         .padding(.horizontal, 12).padding(.vertical, 10)
-        .frame(maxWidth: .infinity, minHeight: 84, alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: 84, maxHeight: .infinity, alignment: .topLeading)
         .background(palette.bgSidebar)
         .overlay(RoundedRectangle(cornerRadius: 6).stroke(palette.border, lineWidth: 1))
         .cornerRadius(6)
+    }
+
+    private static func moveColor(_ move: AuditMove, _ palette: AppPalette) -> Color {
+        switch move {
+        case .better: return palette.green
+        case .worse: return palette.red
+        case .same, .unknown: return palette.textDim
+        }
+    }
+
+    private static func moveWord(_ move: AuditMove) -> String {
+        switch move {
+        case .better: return "\(move.text ?? "") since the previous run, better"
+        case .worse: return "\(move.text ?? "") since the previous run, worse"
+        case .same, .unknown: return "no change since the previous run"
+        }
     }
 
     private func heading(_ text: String) -> some View {

@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 #if canImport(MarkViewCore)
 import MarkViewCore
@@ -16,6 +17,8 @@ final class AuditHost: ObservableObject {
         case measuring(files: Int)
         case history
         case layers
+        /// An external tool is running.
+        case tool(String)
         /// Reading and measuring both sides of a change.
         case change
     }
@@ -75,6 +78,12 @@ final class AuditHost: ObservableObject {
     @Published var fileLimit = AuditFindings.defaultFileCount
     /// What the last action on findings could not do.
     @Published private(set) var findingsProblem: String?
+    /// The external tools the person turned on for this project (REQ-008); none by default.
+    @Published private(set) var toolsOn: Set<AuditTool> = []
+    /// Which of the tools are on this Mac; nil until the Tools section looked.
+    @Published private(set) var toolsInstalled: [AuditTool: Bool]?
+    /// Where the last report was written, or why it was not (REQ-007).
+    @Published private(set) var reportNotice: String?
 
     private let project: any ProjectProviding
     private let features: FeatureStore
@@ -85,10 +94,12 @@ final class AuditHost: ObservableObject {
     private static let store = SchemaVersionedStore<AuditRun>()
     private static let findingsStore = SchemaVersionedStore<AuditFindingsFile>()
     private static let changeStore = SchemaVersionedStore<AuditChangeRun>()
+    private static let toolsStore = SchemaVersionedStore<AuditToolChoice>()
     private static let sourcesKey = "sources"
     private static let runKey = "run"
     private static let passKey = "pass"
     private static let recordKey = "record"
+    private static let toolsKey = "tools"
 
     /// `open` shows a file of the project in the window.
     init(project: any ProjectProviding, features: FeatureStore, assistants: any AssistantPrompting,
@@ -107,6 +118,10 @@ final class AuditHost: ObservableObject {
     /// The project's layers (REQ-004): one file in the project folder, read and edited by the person, committed with the code.
     static func rulesFile(_ root: URL) -> URL {
         root.appendingPathComponent(AuditRules.fileName)
+    }
+
+    static func toolsFile(_ root: URL) -> URL {
+        ProjectPaths.auditFolder(root).appendingPathComponent("tools.json")
     }
 
     static func findingsFile(_ root: URL) -> URL {
@@ -157,7 +172,11 @@ final class AuditHost: ObservableObject {
         changeRead = nil
         findings = AuditFindingsFile()
         findingsProblem = nil
+        toolsOn = []
+        toolsInstalled = nil
+        reportNotice = nil
         guard let newRoot else { return }
+        toolsOn = Set(Self.toolsStore.load(from: Self.toolsFile(newRoot)).value?.on ?? [])
         let loaded = Self.store.load(from: Self.runFile(newRoot))
         loaded.logProblem("AuditHost")
         run = loaded.value
@@ -200,12 +219,22 @@ final class AuditHost: ObservableObject {
                                        types: measured.flatMap(\.types), skipped: files.skipped)
             self.stage = .layers
             let rulesFile = Self.rulesFile(root)
-            let finished = await Task.detached { () -> AuditRun in
+            var finished = await Task.detached { () -> AuditRun in
                 var run = measuredRun
                 run.checkLayers(rulesFile: try? Data(contentsOf: rulesFile), texts: files.texts)
                 return run
             }.value
             guard !Task.isCancelled, self.root?.standardizedFileURL == root.standardizedFileURL else { return }
+            // The tools the person turned on, one after another; each result says how its run ended.
+            let languages = finished.languages(of: Set(finished.files.map(\.path))).map(\.language)
+            let tools = AuditTool.allCases.filter { self.toolsOn.contains($0) && !$0.applies(to: languages).isEmpty }
+            if !self.toolsOn.isEmpty { finished.tools = [] }
+            for tool in tools {
+                self.stage = .tool(tool.title)
+                let result = await AuditToolRunner.run(tool, root: root)
+                guard !Task.isCancelled, self.root?.standardizedFileURL == root.standardizedFileURL else { return }
+                finished.tools?.append(result)
+            }
             self.finish(finished, root: root, seconds: Date().timeIntervalSince(started))
         }, for: Self.runKey)
     }
@@ -216,8 +245,11 @@ final class AuditHost: ObservableObject {
         stage = nil
     }
 
-    private func finish(_ finished: AuditRun, root: URL, seconds: TimeInterval) {
+    private func finish(_ measured: AuditRun, root: URL, seconds: TimeInterval) {
         stage = nil
+        var finished = measured
+        // What the next Summary compares with: the run this one replaces, and the findings open until now (REQ-007).
+        finished.previous = run.map { AuditSnapshot(run: $0, findings: findings.findings) }
         run = finished
         scope = scope.intersection(finished.modules)
         if mode == .project, !findings.findings.isEmpty {
@@ -233,6 +265,57 @@ final class AuditHost: ObservableObject {
         }
         // Counts and the duration only; no path and no file content (REQ-009).
         AppLog.store.info("Audit run: \(finished.files.count) files, \(finished.functions.count) functions, \(Int(seconds * 1000)) ms")
+    }
+
+    // MARK: Report (REQ-007)
+
+    /// Export report: asks where to write it, starting in the project folder.
+    func exportReport() {
+        guard let root, let run else { return }
+        let panel = NSSavePanel()
+        panel.directoryURL = root
+        panel.nameFieldStringValue = AuditReport.fileName(for: run.date)
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        writeReport(to: url)
+    }
+
+    /// Writes the shown run as one Markdown report to the path the person confirmed.
+    func writeReport(to url: URL) {
+        guard let root, let run else { return }
+        let text = AuditReport.markdown(project: root.lastPathComponent, run: run, findings: findings, period: period)
+        do {
+            try AtomicFile.write(text, to: url)
+            reportNotice = "Report saved: \(project.relativePath(of: url))"
+        } catch {
+            reportNotice = "The report could not be written: \(error.localizedDescription)"
+        }
+    }
+
+    // MARK: External tools (REQ-008)
+
+    /// Looks which of the tools are on this Mac. Nothing is run and nothing is installed.
+    func lookForTools() {
+        guard let root else { return }
+        tasks.store(Task { [weak self] in
+            let found = await Task.detached {
+                Dictionary(uniqueKeysWithValues: AuditTool.allCases.map { ($0, AuditToolRunner.executable(of: $0, root: root) != nil) })
+            }.value
+            guard !Task.isCancelled, let self, self.root?.standardizedFileURL == root.standardizedFileURL else { return }
+            self.toolsInstalled = found
+        }, for: Self.toolsKey)
+    }
+
+    /// Turns a tool on or off for this project. It runs with the next audit.
+    func set(_ tool: AuditTool, on: Bool) {
+        guard let root, on != toolsOn.contains(tool) else { return }
+        if on { toolsOn.insert(tool) } else { toolsOn.remove(tool) }
+        do {
+            try FileManager.default.createDirectory(at: ProjectPaths.auditFolder(root), withIntermediateDirectories: true)
+            try Self.toolsStore.save(AuditToolChoice(on: AuditTool.allCases.filter(toolsOn.contains)), to: Self.toolsFile(root))
+        } catch {
+            problem = "The choice of tools could not be saved: \(error.localizedDescription)"
+        }
     }
 
     // MARK: Layers (REQ-004)
