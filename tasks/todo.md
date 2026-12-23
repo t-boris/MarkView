@@ -293,6 +293,21 @@ BUG-153, the feature discussion only talks:
 - [ ] R1 Three pull requests merged (#542 7.60.1, #543 7.61.0, #544 7.62.0); one release v7.62.0; nodna previews repaired
       with Update preview after the install.
 
+## Audit cleanup: every open problem in one pull request (2026-12-23)
+
+Boris saved the Audit plan as 994 feature records and asked to fix all of them in one PR ("literally all": app, tests,
+prototypes, tools). Branch `fix/audit-cleanup`. Baseline: 5,442 problems of the measured rules (plus "complex file that
+changes often", which depends on git history). Done = the command-line audit reports 0, or each remaining one is listed
+with its reason. Behavior must not change; no gaming of a rule (no `part2` helpers, no comment that repeats a name).
+
+- [ ] Wave 1: Packages/MarkViewCore (966) — swift test green
+- [ ] Wave 2: Models, Bridge, App (1,907) — Debug build
+- [ ] Wave 3: Views (749) — Debug build
+- [ ] Wave 4: hosted tests (805) — hosted suite green
+- [ ] Wave 5: editor JavaScript (642) — check:editor, bundle rebuilt
+- [ ] Wave 6: tools and prototypes (373) — their suites
+- [ ] Final: lints and ratchets, pure tier, CI green, minor version, one PR, release, app-probe smoke run
+
 ## Review
 
 - BUG-151 (PR #542): `FeaturePreviewScripts` parses the classic scripts of a preview with JavaScriptCore; generation gets one
