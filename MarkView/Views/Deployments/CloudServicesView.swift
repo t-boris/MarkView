@@ -22,50 +22,13 @@ struct CloudServicesCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Text("SERVICES").uiFont(size: 9, weight: .semibold).foregroundColor(palette.textDim)
-                ForEach(CloudServices.totals(state.items), id: \.group) { total in
-                    HStack(spacing: 4) {
-                        Text("\(total.count) \(total.group.lowercased())").uiFont(size: 10).foregroundColor(palette.textDim)
-                        if total.bad > 0 { badge("\(total.bad) failing", palette.red) }
-                        if total.warn > 0 { badge("\(total.warn) warning", palette.orange) }
-                    }
-                }
-                Spacer()
-                if state.loading { ProgressView().controlSize(.small) }
-                Button { store.startServices(env.id) } label: { Image(systemName: "arrow.clockwise") }
-                    .buttonStyle(.plain).disabled(state.loading).help("Look again")
-            }
-            ForEach(state.problems, id: \.self) { problem in
-                Label(problem, systemImage: "exclamationmark.triangle").uiFont(size: 10).foregroundColor(palette.orange)
-                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-            }
+            header
+            problemList
             if state.items.isEmpty {
-                Text(state.loading ? "Looking…" : state.updated == nil ? "Not looked at yet." : "The provider lists nothing for this project.")
+                Text(emptyText)
                     .uiFont(size: 10).foregroundColor(palette.textDim)
             } else {
-                if state.items.count > 8 {
-                    TextField("Filter by name", text: $filter).textFieldStyle(.roundedBorder).uiFont(size: 11)
-                }
-                ForEach(groups, id: \.self) { group in
-                    let rows = shown.filter { $0.group == group }
-                    if !rows.isEmpty {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Button { toggle(group) } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: collapsed.contains(group) ? "chevron.right" : "chevron.down").uiFont(size: 8)
-                                    Text(group).uiFont(size: 11, weight: .semibold)
-                                    Text("\(rows.count)").uiFont(size: 10).foregroundColor(palette.textDim)
-                                }
-                            }.buttonStyle(.plain).foregroundColor(palette.text)
-                            if !collapsed.contains(group) { ForEach(rows) { row($0) } }
-                        }
-                    }
-                }
-                if let updated = state.updated {
-                    Text("Looked at \(updated.formatted(date: .omitted, time: .standard)). A badge on a site is its answer to a request from this Mac; a function has no state here, read its log.")
-                        .uiFont(size: 9).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true)
-                }
+                serviceList
             }
         }
         .padding(10).frame(maxWidth: .infinity, alignment: .leading).background(palette.bgSidebar).cornerRadius(6)
@@ -73,6 +36,76 @@ struct CloudServicesCard: View {
         .sheet(item: $logRequest) { request in
             ServiceLogSheet(env: env, store: store, request: request, askAI: askAI)
         }
+    }
+
+    private var header: some View {
+        HStack(spacing: 8) {
+            Text("SERVICES").uiFont(size: 9, weight: .semibold).foregroundColor(palette.textDim)
+            ForEach(CloudServices.totals(state.items), id: \.group) { total in
+                totalSummary(total)
+            }
+            Spacer()
+            if state.loading { ProgressView().controlSize(.small) }
+            Button { store.startServices(env.id) } label: { Image(systemName: "arrow.clockwise") }
+                .buttonStyle(.plain).disabled(state.loading).help("Look again")
+        }
+    }
+
+    private func totalSummary(_ total: CloudServices.Total) -> some View {
+        HStack(spacing: 4) {
+            Text("\(total.count) \(total.group.lowercased())").uiFont(size: 10).foregroundColor(palette.textDim)
+            if total.bad > 0 { badge("\(total.bad) failing", palette.red) }
+            if total.warn > 0 { badge("\(total.warn) warning", palette.orange) }
+        }
+    }
+
+    private var problemList: some View {
+        ForEach(state.problems, id: \.self) { problem in
+            Label(problem, systemImage: "exclamationmark.triangle").uiFont(size: 10).foregroundColor(palette.orange)
+                .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+        }
+    }
+
+    private var emptyText: String {
+        if state.loading { return "Looking…" }
+        return state.updated == nil ? "Not looked at yet." : "The provider lists nothing for this project."
+    }
+
+    @ViewBuilder private var serviceList: some View {
+        if state.items.count > 8 {
+            TextField("Filter by name", text: $filter).textFieldStyle(.roundedBorder).uiFont(size: 11)
+        }
+        ForEach(groups, id: \.self) { group in
+            groupSection(group)
+        }
+        if let updated = state.updated {
+            Text("Looked at \(updated.formatted(date: .omitted, time: .standard)). A badge on a site is its answer to a request from this Mac; a function has no state here, read its log.")
+                .uiFont(size: 9).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder private func groupSection(_ group: String) -> some View {
+        let rows = shown.filter { $0.group == group }
+        if !rows.isEmpty {
+            VStack(alignment: .leading, spacing: 2) {
+                groupToggle(group, count: rows.count)
+                if !collapsed.contains(group) { serviceRows(rows) }
+            }
+        }
+    }
+
+    private func serviceRows(_ rows: [CloudService]) -> some View {
+        ForEach(rows) { row($0) }
+    }
+
+    private func groupToggle(_ group: String, count: Int) -> some View {
+        Button { toggle(group) } label: {
+            HStack(spacing: 4) {
+                Image(systemName: collapsed.contains(group) ? "chevron.right" : "chevron.down").uiFont(size: 8)
+                Text(group).uiFont(size: 11, weight: .semibold)
+                Text("\(count)").uiFont(size: 10).foregroundColor(palette.textDim)
+            }
+        }.buttonStyle(.plain).foregroundColor(palette.text)
     }
 
     private var groups: [String] {

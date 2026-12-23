@@ -50,12 +50,7 @@ struct IssueLifecycleSection: View {
             HStack(spacing: 5) {
                 Image(systemName: expanded ? "chevron.down" : "chevron.right").uiFont(size: 8).foregroundColor(palette.textDim).frame(width: 10)
                 Text("LIFECYCLE").uiFont(size: 9, weight: .bold).foregroundColor(palette.textDim)
-                if let model {
-                    Text(model.completion).uiFont(size: 9).foregroundColor(palette.textDim).lineLimit(1)
-                    if !model.discrepancies.isEmpty {
-                        Text("· \(model.discrepancies.count) to reconcile").uiFont(size: 9, weight: .semibold).foregroundColor(palette.orange)
-                    }
-                }
+                if let model { headerSummary(model) }
                 Spacer(minLength: 0)
             }
             .contentShape(Rectangle())
@@ -64,63 +59,104 @@ struct IssueLifecycleSection: View {
         .help("Status history, evidence, blocked requests and differences between the status and the observed work")
     }
 
+    @ViewBuilder
+    private func headerSummary(_ model: IssueLifecycleDisplay) -> some View {
+        Text(model.completion).uiFont(size: 9).foregroundColor(palette.textDim).lineLimit(1)
+        if !model.discrepancies.isEmpty {
+            Text("· \(model.discrepancies.count) to reconcile").uiFont(size: 9, weight: .semibold).foregroundColor(palette.orange)
+        }
+    }
+
     // MARK: Actions
 
     private func actions(_ model: IssueLifecycleDisplay) -> some View {
         FlowButtons {
-            if model.canStartWithNote {
-                SmallButton(title: "Start by note…", icon: "square.and.pencil") {
-                    if LifecycleStatusChange.startByNote(store: store, kind: kind, issue: issue) { reload() }
-                }
-                .help("Manual work has started: your note is the start evidence under this rule variant.")
-            }
-            if let event = model.eventToConfirm, !model.eventConfirmed {
-                SmallButton(title: "Confirm “\(event)”…", icon: "checkmark.shield") {
-                    LifecycleStatusChange.startConfirmDelivery(store: store, kind: kind, issue: issue, event: event) { reload() }
-                }
-                .help("This rule variant counts the work as delivered when you confirm that “\(event)” happened.")
-            }
-            if model.canCheckEvidence || LifecycleVocabulary.isActiveStatus(kind, model.status, in: store.lifecycle.workflow) {
-                SmallButton(title: checking ? "Checking…" : "Check evidence", icon: "checkmark.seal") { check() }
-                    .disabled(checking)
-                    .help("Reads git and, with the GitHub integration on, GitHub: merge, checks and the required release. A completed status that the evidence backs is confirmed.")
-            }
-            if let target = model.acceptTarget {
-                SmallButton(title: "Accept", icon: "checkmark.circle") {
-                    LifecycleStatusChange.start(store: store, kind: kind, issue: issue, to: target) { reload() }
-                }
-                .help(kind == .feature ? "Mark the feature verified: you checked that it works" : "Close the bug: you checked that the fix works")
-            }
-            if let target = model.reopenTarget {
-                SmallButton(title: "Reopen…", icon: "arrow.uturn.backward") {
-                    LifecycleStatusChange.startReopen(store: store, kind: kind, issue: issue, to: target) { reload() }
-                }
-                .help("The work came back: it goes back to \(target). Asks for a reason, which the history keeps.")
-            }
+            startByNoteButton(model)
+            confirmEventButton(model)
+            checkEvidenceButton(model)
+            acceptButton(model)
+            reopenButton(model)
             SmallButton(title: "Refresh", icon: "arrow.clockwise") { reload() }
                 .help("Read the history again")
+        }
+    }
+
+    @ViewBuilder
+    private func startByNoteButton(_ model: IssueLifecycleDisplay) -> some View {
+        if model.canStartWithNote {
+            SmallButton(title: "Start by note…", icon: "square.and.pencil") {
+                if LifecycleStatusChange.startByNote(store: store, kind: kind, issue: issue) { reload() }
+            }
+            .help("Manual work has started: your note is the start evidence under this rule variant.")
+        }
+    }
+
+    @ViewBuilder
+    private func confirmEventButton(_ model: IssueLifecycleDisplay) -> some View {
+        if let event = model.eventToConfirm, !model.eventConfirmed {
+            SmallButton(title: "Confirm “\(event)”…", icon: "checkmark.shield") {
+                LifecycleStatusChange.startConfirmDelivery(store: store, kind: kind, issue: issue, event: event) { reload() }
+            }
+            .help("This rule variant counts the work as delivered when you confirm that “\(event)” happened.")
+        }
+    }
+
+    @ViewBuilder
+    private func checkEvidenceButton(_ model: IssueLifecycleDisplay) -> some View {
+        if model.canCheckEvidence || LifecycleVocabulary.isActiveStatus(kind, model.status, in: store.lifecycle.workflow) {
+            SmallButton(title: checking ? "Checking…" : "Check evidence", icon: "checkmark.seal") { check() }
+                .disabled(checking)
+                .help("Reads git and, with the GitHub integration on, GitHub: merge, checks and the required release. A completed status that the evidence backs is confirmed.")
+        }
+    }
+
+    @ViewBuilder
+    private func acceptButton(_ model: IssueLifecycleDisplay) -> some View {
+        if let target = model.acceptTarget {
+            SmallButton(title: "Accept", icon: "checkmark.circle") {
+                LifecycleStatusChange.start(store: store, kind: kind, issue: issue, to: target) { reload() }
+            }
+            .help(kind == .feature ? "Mark the feature verified: you checked that it works" : "Close the bug: you checked that the fix works")
+        }
+    }
+
+    @ViewBuilder
+    private func reopenButton(_ model: IssueLifecycleDisplay) -> some View {
+        if let target = model.reopenTarget {
+            SmallButton(title: "Reopen…", icon: "arrow.uturn.backward") {
+                LifecycleStatusChange.startReopen(store: store, kind: kind, issue: issue, to: target) { reload() }
+            }
+            .help("The work came back: it goes back to \(target). Asks for a reason, which the history keeps.")
         }
     }
 
     /// The rule variant of the item: how its start, delivery and acceptance are judged. A person picks another at any time (DEC-019);
     /// the workflow's current rules apply to the next transition (DEC-020).
     private func variantPicker(_ model: IssueLifecycleDisplay) -> some View {
-        let variants = store.lifecycle.workflow.variants(for: kind)
-        return VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 6) {
                 Text("Rule variant").uiFont(size: 10, weight: .semibold).foregroundColor(palette.textDim)
-                Picker("", selection: Binding(get: { model.variantID }, set: { chosen in
-                    if store.lifecycle.assignVariant(kind, issue, to: chosen, by: .human(store.lifecycleActor)) { reload() }
-                })) {
-                    ForEach(variants) { Text($0.name).tag($0.id) }
-                }
-                .labelsHidden().fixedSize().controlSize(.small)
-                .help("Which conditions this \(kind.rawValue) must meet to start, to count as delivered and to be accepted")
+                variantMenu(model)
             }
             if !model.variantSummary.isEmpty {
                 Text(model.variantSummary).uiFont(size: 9).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+
+    private func variantMenu(_ model: IssueLifecycleDisplay) -> some View {
+        let variants = store.lifecycle.workflow.variants(for: kind)
+        return Picker("", selection: variantSelection(model)) {
+            ForEach(variants) { Text($0.name).tag($0.id) }
+        }
+        .labelsHidden().fixedSize().controlSize(.small)
+        .help("Which conditions this \(kind.rawValue) must meet to start, to count as delivered and to be accepted")
+    }
+
+    private func variantSelection(_ model: IssueLifecycleDisplay) -> Binding<String> {
+        Binding(get: { model.variantID }, set: { chosen in
+            if store.lifecycle.assignVariant(kind, issue, to: chosen, by: .human(store.lifecycleActor)) { reload() }
+        })
     }
 
     /// The check reads git and GitHub; it runs as a job of the store (one per item, ended by closing the folder), and shows its verdict here.

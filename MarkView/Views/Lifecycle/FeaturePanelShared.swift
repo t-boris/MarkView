@@ -111,22 +111,26 @@ struct ResultCard: View {
             Text(panelMarkdown(result.text.isEmpty ? "…" : result.text))
                 .uiFont(size: 11).foregroundColor(palette.text).textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
-            if let diagram = result.diagram {
-                SmallButton(title: "Save diagram to feature", icon: "square.and.arrow.down") {
-                    if let url = assistant.saveDiagram(diagram, title: "Diagram", in: feature.slug) { flow.open(url) }
+            if let diagram = result.diagram { saveDiagramButton(diagram) }
+            if let decision = result.decision { decisionSuggestion(decision) }
+        }
+    }
+
+    private func saveDiagramButton(_ diagram: String) -> some View {
+        SmallButton(title: "Save diagram to feature", icon: "square.and.arrow.down") {
+            if let url = assistant.saveDiagram(diagram, title: "Diagram", in: feature.slug) { flow.open(url) }
+        }
+    }
+
+    private func decisionSuggestion(_ decision: DecisionCandidate) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("This discussion appears to contain a decision:").uiFont(size: 10).foregroundColor(palette.yellow)
+            Text(decision.title).uiFont(size: 11, weight: .semibold).foregroundColor(palette.textBright)
+            HStack {
+                SmallButton(title: "Create Decision", icon: "signpost.right", prominent: true) {
+                    assistant.saveDecision(decision, in: feature.slug, from: result.id)
                 }
-            }
-            if let decision = result.decision {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("This discussion appears to contain a decision:").uiFont(size: 10).foregroundColor(palette.yellow)
-                    Text(decision.title).uiFont(size: 11, weight: .semibold).foregroundColor(palette.textBright)
-                    HStack {
-                        SmallButton(title: "Create Decision", icon: "signpost.right", prominent: true) {
-                            assistant.saveDecision(decision, in: feature.slug, from: result.id)
-                        }
-                        SmallButton(title: "Continue Discussion") { assistant.dismissDecision(result.id) }
-                    }
-                }
+                SmallButton(title: "Continue Discussion") { assistant.dismissDecision(result.id) }
             }
         }
     }
@@ -145,25 +149,34 @@ struct DiscussionInput: View {
         DictationInput(text: $text, isFocused: { textFocused }, resetOn: feature.slug) { voice in
             VStack(spacing: 0) {
                 Divider().background(palette.border)
-                HStack(alignment: .bottom, spacing: 6) {
-                    TextField("Discuss this feature…", text: $text, axis: .vertical)
-                        .textFieldStyle(.plain).uiFont(size: 11).lineLimit(1...5)
-                        .focused($textFocused)
-                        .onSubmit(send)
-                    voice.mic()
-                    if assistant.isRunning("chat:" + feature.slug) {
-                        ProgressView().scaleEffect(0.45).frame(width: 14, height: 14)
-                    } else {
-                        Button(action: send) { Image(systemName: "arrow.up.circle.fill").uiFont(size: 15).foregroundColor(palette.blue) }
-                            .buttonStyle(.plain).disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }
-                }
-                .padding(8)
-                .background(palette.bgInput)
+                inputRow(voice)
                 voice.status
                     .padding(.horizontal, 8)
             }
             .onChange(of: feature.slug) { _ in text = "" }
+        }
+    }
+
+    private func inputRow(_ voice: DictationParts) -> some View {
+        HStack(alignment: .bottom, spacing: 6) {
+            TextField("Discuss this feature…", text: $text, axis: .vertical)
+                .textFieldStyle(.plain).uiFont(size: 11).lineLimit(1...5)
+                .focused($textFocused)
+                .onSubmit(send)
+            voice.mic()
+            sendControl
+        }
+        .padding(8)
+        .background(palette.bgInput)
+    }
+
+    @ViewBuilder
+    private var sendControl: some View {
+        if assistant.isRunning("chat:" + feature.slug) {
+            ProgressView().scaleEffect(0.45).frame(width: 14, height: 14)
+        } else {
+            Button(action: send) { Image(systemName: "arrow.up.circle.fill").uiFont(size: 15).foregroundColor(palette.blue) }
+                .buttonStyle(.plain).disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
     }
 

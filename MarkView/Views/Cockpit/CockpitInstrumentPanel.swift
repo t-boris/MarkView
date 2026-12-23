@@ -268,33 +268,42 @@ private final class CockpitPulseHostView: NSView {
     private func rebuild() {
         let size = bounds.size
         guard size.width > 1, size.height > 1 else { return }
+        redrawTrace(in: size)
+        updateScrolling(width: size.width)
+    }
+
+    /// Draws the trace again when its amplitude, rounded to steps of 0.05, or the view's size changed.
+    private func redrawTrace(in size: NSSize) {
         let steps = (amplitude * 20).rounded() / 20
-        if steps != drawnAmplitude || size != drawnSize {
-            let width = size.width, mid = size.height / 2
-            let samples = 192
-            let path = CGMutablePath()
-            for index in 0...samples {
-                let x = Double(index) / Double(samples) * 2
-                let t = (x * 3).truncatingRemainder(dividingBy: 1)
-                let point = CGPoint(x: CGFloat(x) * width, y: mid + CGFloat(CockpitHeartbeat.value(t) * steps) * size.height * 0.45)
-                if index == 0 { path.move(to: point) } else { path.addLine(to: point) }
-            }
-            line.frame = CGRect(x: 0, y: 0, width: width * 2, height: size.height)
-            line.path = path
-            drawnAmplitude = steps
-            drawnSize = size
+        guard steps != drawnAmplitude || size != drawnSize else { return }
+        let width = size.width, mid = size.height / 2
+        let samples = 192
+        let path = CGMutablePath()
+        for index in 0...samples {
+            let x = Double(index) / Double(samples) * 2
+            let t = (x * 3).truncatingRemainder(dividingBy: 1)
+            let point = CGPoint(x: CGFloat(x) * width, y: mid + CGFloat(CockpitHeartbeat.value(t) * steps) * size.height * 0.45)
+            if index == 0 { path.move(to: point) } else { path.addLine(to: point) }
         }
+        line.frame = CGRect(x: 0, y: 0, width: width * 2, height: size.height)
+        line.path = path
+        drawnAmplitude = steps
+        drawnSize = size
+    }
+
+    /// Starts the slide, restarts it for a new width, or stops it.
+    private func updateScrolling(width: CGFloat) {
         let scrolling = line.animation(forKey: Self.scrollKey) != nil
-        if animated && (!scrolling || animatedWidth != size.width) {
+        if animated && (!scrolling || animatedWidth != width) {
             let slide = CABasicAnimation(keyPath: "transform.translation.x")
             slide.fromValue = 0
-            slide.toValue = -size.width
+            slide.toValue = -width
             slide.duration = Self.secondsPerWidth
             slide.repeatCount = .infinity
             slide.timingFunction = CAMediaTimingFunction(name: .linear)
             slide.isRemovedOnCompletion = false
             line.add(slide, forKey: Self.scrollKey)
-            animatedWidth = size.width
+            animatedWidth = width
         } else if !animated && scrolling {
             line.removeAnimation(forKey: Self.scrollKey)
         }
@@ -417,13 +426,17 @@ struct CockpitInstrumentPanel: View {
         let row2 = [CockpitLamp(text: "SILENT", lit: l.silent, tint: palette.orange), CockpitLamp(text: "SUPERVISOR OFF", lit: l.supervisorOff, tint: palette.yellow)]
         // One row when the panel is wide enough, two rows or one column at a large text size or in a narrow window.
         return ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) { ForEach(row1.indices, id: \.self) { row1[$0] }; ForEach(row2.indices, id: \.self) { row2[$0] } }
+            HStack(spacing: 8) { lampGroup(row1); lampGroup(row2) }
             VStack(spacing: 8) {
-                HStack(spacing: 8) { ForEach(row1.indices, id: \.self) { row1[$0] } }
-                HStack(spacing: 8) { ForEach(row2.indices, id: \.self) { row2[$0] } }
+                HStack(spacing: 8) { lampGroup(row1) }
+                HStack(spacing: 8) { lampGroup(row2) }
             }
-            VStack(spacing: 8) { ForEach(row1.indices, id: \.self) { row1[$0] }; ForEach(row2.indices, id: \.self) { row2[$0] } }
+            VStack(spacing: 8) { lampGroup(row1); lampGroup(row2) }
         }
         .frame(maxWidth: .infinity)
+    }
+
+    private func lampGroup(_ lamps: [CockpitLamp]) -> some View {
+        ForEach(lamps.indices, id: \.self) { lamps[$0] }
     }
 }

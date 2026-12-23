@@ -33,99 +33,142 @@ struct PrototypeCreatorSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Image(systemName: "rectangle.on.rectangle.angled").uiFont(size: 16).foregroundColor(palette.blue)
-                Text(isCode ? "New Prototype from Code" : "New Prototype").uiFont(.title3, weight: .bold).foregroundColor(palette.text)
-                Spacer()
-            }
+            heading
             Text(intro).uiFont(size: 11).foregroundColor(palette.textDim)
-
-            GroupBox(isCode ? "Existing code" : "Requirements") {
-                VStack(alignment: .leading, spacing: 6) {
-                    if isCode {
-                        Text("The agent reproduces the interface found in these files; nothing selected means the whole project.")
-                            .uiFont(size: 11).foregroundColor(palette.textDim)
-                    } else if sources.isEmpty {
-                        Text("Nothing chosen: the agent reads the whole project.").uiFont(size: 11).foregroundColor(palette.textDim)
-                    }
-                    ForEach(sources, id: \.self) { path in
-                        HStack {
-                            Image(systemName: "doc.text").foregroundColor(palette.textDim)
-                            Text(path).uiFont(size: 11).lineLimit(1)
-                            Spacer()
-                            Button { sources.removeAll { $0 == path } } label: { Image(systemName: "xmark.circle.fill") }
-                                .buttonStyle(.plain).foregroundColor(palette.textDim)
-                        }
-                    }
-                    HStack {
-                        Button("Add file or folder…") { chooseSources() }
-                        if let current = currentFile, !sources.contains(current) {
-                            Button("Add current file") { sources.append(current) }
-                        }
-                    }
-                    .controlSize(.small)
-                    if isCode { detection }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading).padding(4)
-            }
-
-            GroupBox(isCode ? "What should the preview focus on?" : "What should the prototype show?") {
-                DictationInput(text: $brief, isFocused: { briefFocused }) { voice in
-                    VStack(alignment: .leading, spacing: 4) {
-                        TextEditor(text: $brief)
-                            .uiFont(size: 12).frame(height: 90).scrollContentBackground(.hidden)
-                            .focused($briefFocused)
-                            .padding(2)
-                            .overlay(alignment: .bottomTrailing) { voice.mic().padding(4) }
-                        voice.status
-                    }
-                }
-            }
+            sourcesBox
+            briefBox
             Text(isCode ? "Optional: the screens or flows that matter most, what to leave out."
                         : "Optional: the audience, the flows that matter most, what to leave out.")
                 .uiFont(size: 10).foregroundColor(palette.textDim)
-
             TextField("Name (optional)", text: $title).textFieldStyle(.roundedBorder)
-
-            let saved = prototypes.saved()
-            if !saved.isEmpty {
-                GroupBox("Open an earlier prototype") {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 4) {
-                            ForEach(saved) { prototype in
-                                Button(prototype.label) {
-                                    isPresented = false
-                                    prototypes.openSaved(prototype.slug)
-                                }
-                                .buttonStyle(.link)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .frame(maxHeight: 70)
-                }
-            }
-
-            HStack {
-                Spacer()
-                Button("Cancel") { isPresented = false }.keyboardShortcut(.cancelAction)
-                Button("Build Prototype") {
-                    isPresented = false
-                    prototypes.create(title: title.isEmpty ? defaultTitle : title, brief: brief, sources: sources,
-                                      mode: mode, codeScope: PrototypeAI.CodeScope(apps: detected ?? []))
-                }
-                .keyboardShortcut(.defaultAction)
-                .disabled(isCode && !webInterfaceDetected)
-            }
+            earlierPrototypes
+            buttonRow
         }
         .padding(16)
         .frame(width: 520)
-        .onAppear {
-            // The open file is a natural first source; in code mode only when it is a web-interface file.
-            guard sources.isEmpty, let current = currentFile else { return }
-            if !isCode || PrototypeFiles.isInventoryFile((current as NSString).lastPathComponent) { sources = [current] }
-        }
+        .onAppear(perform: preselectCurrentFile)
         .task(id: sources) { await detect() }
+    }
+
+    private var heading: some View {
+        HStack {
+            Image(systemName: "rectangle.on.rectangle.angled").uiFont(size: 16).foregroundColor(palette.blue)
+            Text(isCode ? "New Prototype from Code" : "New Prototype").uiFont(.title3, weight: .bold).foregroundColor(palette.text)
+            Spacer()
+        }
+    }
+
+    private var sourcesBox: some View {
+        GroupBox(isCode ? "Existing code" : "Requirements") {
+            VStack(alignment: .leading, spacing: 6) {
+                sourcesNote
+                ForEach(sources, id: \.self) { path in
+                    sourceRow(path)
+                }
+                sourceButtons
+                if isCode { detection }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading).padding(4)
+        }
+    }
+
+    @ViewBuilder
+    private var sourcesNote: some View {
+        if isCode {
+            Text("The agent reproduces the interface found in these files; nothing selected means the whole project.")
+                .uiFont(size: 11).foregroundColor(palette.textDim)
+        } else if sources.isEmpty {
+            Text("Nothing chosen: the agent reads the whole project.").uiFont(size: 11).foregroundColor(palette.textDim)
+        }
+    }
+
+    private func sourceRow(_ path: String) -> some View {
+        HStack {
+            Image(systemName: "doc.text").foregroundColor(palette.textDim)
+            Text(path).uiFont(size: 11).lineLimit(1)
+            Spacer()
+            Button { sources.removeAll { $0 == path } } label: { Image(systemName: "xmark.circle.fill") }
+                .buttonStyle(.plain).foregroundColor(palette.textDim)
+        }
+    }
+
+    private var sourceButtons: some View {
+        HStack {
+            Button("Add file or folder…") { chooseSources() }
+            if let current = currentFile, !sources.contains(current) {
+                Button("Add current file") { sources.append(current) }
+            }
+        }
+        .controlSize(.small)
+    }
+
+    private var briefBox: some View {
+        GroupBox(isCode ? "What should the preview focus on?" : "What should the prototype show?") {
+            DictationInput(text: $brief, isFocused: { briefFocused }) { voice in
+                briefEditor(voice)
+            }
+        }
+    }
+
+    private func briefEditor(_ voice: DictationParts) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            TextEditor(text: $brief)
+                .uiFont(size: 12).frame(height: 90).scrollContentBackground(.hidden)
+                .focused($briefFocused)
+                .padding(2)
+                .overlay(alignment: .bottomTrailing) { voice.mic().padding(4) }
+            voice.status
+        }
+    }
+
+    @ViewBuilder
+    private var earlierPrototypes: some View {
+        let saved = prototypes.saved()
+        if !saved.isEmpty {
+            GroupBox("Open an earlier prototype") {
+                savedList(saved)
+                    .frame(maxHeight: 70)
+            }
+        }
+    }
+
+    private func savedList(_ saved: [PrototypeStudioHost.SavedPrototype]) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(saved) { prototype in savedButton(prototype) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func savedButton(_ prototype: PrototypeStudioHost.SavedPrototype) -> some View {
+        Button(prototype.label) {
+            isPresented = false
+            prototypes.openSaved(prototype.slug)
+        }
+        .buttonStyle(.link)
+    }
+
+    private var buttonRow: some View {
+        HStack {
+            Spacer()
+            Button("Cancel") { isPresented = false }.keyboardShortcut(.cancelAction)
+            Button("Build Prototype", action: build)
+                .keyboardShortcut(.defaultAction)
+                .disabled(isCode && !webInterfaceDetected)
+        }
+    }
+
+    private func build() {
+        isPresented = false
+        prototypes.create(title: title.isEmpty ? defaultTitle : title, brief: brief, sources: sources,
+                          mode: mode, codeScope: PrototypeAI.CodeScope(apps: detected ?? []))
+    }
+
+    /// The open file is a natural first source; in code mode only when it is a web-interface file.
+    private func preselectCurrentFile() {
+        guard sources.isEmpty, let current = currentFile else { return }
+        if !isCode || PrototypeFiles.isInventoryFile((current as NSString).lastPathComponent) { sources = [current] }
     }
 
     private var intro: String {

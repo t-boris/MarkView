@@ -33,20 +33,35 @@ struct ContentsPanelView<Headings: View>: View {
                 Divider().background(palette.border)
                 info
             case .file, .image, .pdf, .data:
-                if case .image = tab.kind { ImageThumbnail(url: tab.url).id(tab.url) }
-                else if case .file = tab.kind, tab.fileType == .markdown { placeholder("No headings") }
-                ScrollView { FileInfoRows(url: tab.url, revision: tab.dataRevision).padding(10) }
-            case .browser(let session):
-                BrowserContentsPanel(session: session).id(session.id)
-            case .prototype(let session):
-                PrototypeContentsPanel(session: session).id(session.id)
-            case .uiStudio(let session):
-                UIStudioContentsPanel(session: session).id(session.id)
+                fileFacts
             default:
-                TabFactsPanel(tab: tab, terminals: terminals)
+                sessionContents
             }
         }
         .background(palette.bgSidebar)
+    }
+
+    /// A file with no outline of its own: its picture or a note, then its facts.
+    @ViewBuilder
+    private var fileFacts: some View {
+        if case .image = tab.kind { ImageThumbnail(url: tab.url).id(tab.url) }
+        else if case .file = tab.kind, tab.fileType == .markdown { placeholder("No headings") }
+        ScrollView { FileInfoRows(url: tab.url, revision: tab.dataRevision).padding(10) }
+    }
+
+    /// The tabs that are not files: what their session holds, else facts only.
+    @ViewBuilder
+    private var sessionContents: some View {
+        switch tab.kind {
+        case .browser(let session):
+            BrowserContentsPanel(session: session).id(session.id)
+        case .prototype(let session):
+            PrototypeContentsPanel(session: session).id(session.id)
+        case .uiStudio(let session):
+            UIStudioContentsPanel(session: session).id(session.id)
+        default:
+            TabFactsPanel(tab: tab, terminals: terminals)
+        }
     }
 
     private var info: some View {
@@ -81,12 +96,7 @@ struct FileInfoRows: View {
         VStack(alignment: .leading, spacing: 4) {
             if let info {
                 ForEach(info.rows) { row in
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(row.label).uiFont(size: 10).foregroundColor(palette.textDim).frame(width: 70, alignment: .leading)
-                        Text(row.value).uiFont(size: 10).foregroundColor(palette.text).textSelection(.enabled)
-                            .lineLimit(row.label == "Path" ? 4 : 2).truncationMode(.middle)
-                        Spacer(minLength: 0)
-                    }
+                    factLine(label: row.label, value: row.value)
                 }
             } else {
                 ProgressView().controlSize(.small)
@@ -96,6 +106,15 @@ struct FileInfoRows: View {
         .task(id: "\(url.path)|\(revision)") {
             let url = url
             info = await Task.detached(priority: .utility) { FileInfo.load(url) }.value
+        }
+    }
+
+    private func factLine(label: String, value: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(label).uiFont(size: 10).foregroundColor(palette.textDim).frame(width: 70, alignment: .leading)
+            Text(value).uiFont(size: 10).foregroundColor(palette.text).textSelection(.enabled)
+                .lineLimit(label == "Path" ? 4 : 2).truncationMode(.middle)
+            Spacer(minLength: 0)
         }
     }
 }
@@ -155,28 +174,37 @@ struct ArchiveContentsPanel: View {
             case .failed(let message):
                 Spacer(); Text(message).uiFont(size: 10).foregroundColor(palette.orange).padding(12); Spacer()
             case .loaded:
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("\(model.files) files · \(model.folders) folders")
-                        .uiFont(size: 10, weight: .semibold).foregroundColor(palette.text)
-                    Text("\(byteString(model.unpackedBytes)) unpacked · \(byteString(model.archiveBytes)) archive")
-                        .uiFont(size: 10).foregroundColor(palette.textDim)
-                    HStack(spacing: 6) {
-                        Image(systemName: "magnifyingglass").uiFont(size: 9).foregroundColor(palette.textDim)
-                        TextField("Filter files", text: $model.filter).textFieldStyle(.plain).uiFont(size: 10)
-                    }
-                    .padding(.horizontal, 6).padding(.vertical, 3).background(palette.bgInput).cornerRadius(4)
-                    if let error = model.error {
-                        Text(error).uiFont(size: 9).foregroundColor(palette.red).textSelection(.enabled)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading).padding(10)
-                Divider().background(palette.border)
-                ArchiveEntriesList(model: model, compact: true)
-                Divider().background(palette.border)
-                ScrollView { FileInfoRows(url: model.url).padding(10) }.frame(maxHeight: 130)
+                loadedContents
             }
         }
         .task(id: model.url) { await model.load() }
+    }
+
+    @ViewBuilder
+    private var loadedContents: some View {
+        summary
+        Divider().background(palette.border)
+        ArchiveEntriesList(model: model, compact: true)
+        Divider().background(palette.border)
+        ScrollView { FileInfoRows(url: model.url).padding(10) }.frame(maxHeight: 130)
+    }
+
+    private var summary: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("\(model.files) files · \(model.folders) folders")
+                .uiFont(size: 10, weight: .semibold).foregroundColor(palette.text)
+            Text("\(byteString(model.unpackedBytes)) unpacked · \(byteString(model.archiveBytes)) archive")
+                .uiFont(size: 10).foregroundColor(palette.textDim)
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").uiFont(size: 9).foregroundColor(palette.textDim)
+                TextField("Filter files", text: $model.filter).textFieldStyle(.plain).uiFont(size: 10)
+            }
+            .padding(.horizontal, 6).padding(.vertical, 3).background(palette.bgInput).cornerRadius(4)
+            if let error = model.error {
+                Text(error).uiFont(size: 9).foregroundColor(palette.red).textSelection(.enabled)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading).padding(10)
     }
 
     private func byteString(_ bytes: Int64) -> String { ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
@@ -208,24 +236,7 @@ struct StructureOutlineList: View {
                     .uiFont(size: 11).foregroundColor(palette.textDim)
                 Spacer()
             } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(shown) { item in
-                            Button { window?.revealStructure(url, item: item) } label: {
-                                HStack(spacing: 4) {
-                                    Color.clear.frame(width: CGFloat(filter.isEmpty ? item.depth : 0) * 12, height: 1)
-                                    Circle().fill(palette.textDim.opacity(0.4)).frame(width: 5, height: 5)
-                                    Text(item.title).uiFont(size: 11, design: item.title.hasPrefix("[") ? .monospaced : .default)
-                                        .foregroundColor(palette.text).lineLimit(1).truncationMode(.middle)
-                                    Spacer(minLength: 4)
-                                    Text("\(item.line)").uiFont(size: 9, design: .monospaced).foregroundColor(palette.textDim)
-                                }
-                                .padding(.vertical, 2).padding(.horizontal, 8).contentShape(Rectangle())
-                            }.buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
+                keyList
             }
         }
         .task(id: text.hashValue) {
@@ -234,6 +245,34 @@ struct StructureOutlineList: View {
             items = await Task.detached(priority: .userInitiated) { StructureOutline.items(for: url, text: text) }.value
             computing = false
         }
+    }
+
+    private var keyList: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(shown) { item in
+                    keyButton(item)
+                }
+            }
+            .padding(.vertical, 4)
+        }
+    }
+
+    private func keyButton(_ item: StructureOutline.Item) -> some View {
+        Button { window?.revealStructure(url, item: item) } label: { keyRow(item) }
+            .buttonStyle(.plain)
+    }
+
+    private func keyRow(_ item: StructureOutline.Item) -> some View {
+        HStack(spacing: 4) {
+            Color.clear.frame(width: CGFloat(filter.isEmpty ? item.depth : 0) * 12, height: 1)
+            Circle().fill(palette.textDim.opacity(0.4)).frame(width: 5, height: 5)
+            Text(item.title).uiFont(size: 11, design: item.title.hasPrefix("[") ? .monospaced : .default)
+                .foregroundColor(palette.text).lineLimit(1).truncationMode(.middle)
+            Spacer(minLength: 4)
+            Text("\(item.line)").uiFont(size: 9, design: .monospaced).foregroundColor(palette.textDim)
+        }
+        .padding(.vertical, 2).padding(.horizontal, 8).contentShape(Rectangle())
     }
 
     private var shown: [StructureOutline.Item] {
@@ -253,23 +292,31 @@ struct TabFactsPanel: View {
     private var rows: [(String, String)] {
         switch tab.kind {
         case .terminal(let id):
-            var rows: [(String, String)] = [("Tab", "Terminal")]
-            if let session = terminals.tabTerminal(id) {
-                rows.append(("Runs", session.profile == .shell ? "Shell" : session.profile.rawValue.capitalized))
-                rows.append(("Status", session.isRunning ? "Running" : "Exited" + (session.exitCode.map { " (code \($0))" } ?? "")))
-                rows.append(("Folder", session.directory.path.replacingOccurrences(of: NSHomeDirectory(), with: "~")))
-            }
-            return rows
+            return terminalRows(id)
         case .github(let item):
-            switch item {
-            case .issue(let number, let repo, let title): return [("Tab", "GitHub issue"), ("Repository", repo), ("Number", "#\(number)"), ("Title", title)]
-            case .pullRequest(let number, let repo, let title): return [("Tab", "GitHub pull request"), ("Repository", repo), ("Number", "#\(number)"), ("Title", title)]
-            case .run(let id, let repo, let title): return [("Tab", "GitHub Actions run"), ("Repository", repo), ("Run", String(id)), ("Title", title)]
-            }
+            return gitHubRows(item)
         case .architecture(let scope):
             return [("Tab", "X-Ray"), ("Scope", scope.isEmpty ? "Whole project" : scope == XRayScope.pullRequest ? "Pull request" : scope)]
         default:
             return [("Tab", tab.displayName)]
+        }
+    }
+
+    private func terminalRows(_ id: UUID) -> [(String, String)] {
+        var rows: [(String, String)] = [("Tab", "Terminal")]
+        if let session = terminals.tabTerminal(id) {
+            rows.append(("Runs", session.profile == .shell ? "Shell" : session.profile.rawValue.capitalized))
+            rows.append(("Status", session.isRunning ? "Running" : "Exited" + (session.exitCode.map { " (code \($0))" } ?? "")))
+            rows.append(("Folder", session.directory.path.replacingOccurrences(of: NSHomeDirectory(), with: "~")))
+        }
+        return rows
+    }
+
+    private func gitHubRows(_ item: GitHubItem) -> [(String, String)] {
+        switch item {
+        case .issue(let number, let repo, let title): return [("Tab", "GitHub issue"), ("Repository", repo), ("Number", "#\(number)"), ("Title", title)]
+        case .pullRequest(let number, let repo, let title): return [("Tab", "GitHub pull request"), ("Repository", repo), ("Number", "#\(number)"), ("Title", title)]
+        case .run(let id, let repo, let title): return [("Tab", "GitHub Actions run"), ("Repository", repo), ("Run", String(id)), ("Title", title)]
         }
     }
 }
@@ -287,21 +334,31 @@ struct PrototypeContentsPanel: View {
                                 ("Approved", manifest.approved ? "Yes" : "Not yet"),
                                 ("Screens", String(manifest.screens.count)), ("Sources", manifest.sources.joined(separator: ", "))])
                 if !manifest.screens.isEmpty {
-                    Text("SCREENS").uiFont(size: 9, weight: .semibold).foregroundColor(palette.textDim)
-                    ForEach(manifest.screens, id: \.self) { screen in
-                        HStack(spacing: 4) {
-                            Image(systemName: "rectangle.portrait").uiFont(size: 9).foregroundColor(palette.textDim)
-                            Text(screen).uiFont(size: 11).foregroundColor(palette.text).lineLimit(1)
-                        }
-                    }
+                    screenList(manifest.screens)
                 }
                 if !manifest.assumptions.isEmpty {
-                    Text("ASSUMPTIONS").uiFont(size: 9, weight: .semibold).foregroundColor(palette.textDim)
-                    ForEach(manifest.assumptions, id: \.self) { Text("• " + $0).uiFont(size: 10).foregroundColor(palette.text) }
+                    assumptionList(manifest.assumptions)
                 }
             }
             .padding(10)
         }
+    }
+
+    @ViewBuilder
+    private func screenList(_ screens: [String]) -> some View {
+        Text("SCREENS").uiFont(size: 9, weight: .semibold).foregroundColor(palette.textDim)
+        ForEach(screens, id: \.self) { screen in
+            HStack(spacing: 4) {
+                Image(systemName: "rectangle.portrait").uiFont(size: 9).foregroundColor(palette.textDim)
+                Text(screen).uiFont(size: 11).foregroundColor(palette.text).lineLimit(1)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func assumptionList(_ assumptions: [String]) -> some View {
+        Text("ASSUMPTIONS").uiFont(size: 9, weight: .semibold).foregroundColor(palette.textDim)
+        ForEach(assumptions, id: \.self) { Text("• " + $0).uiFont(size: 10).foregroundColor(palette.text) }
     }
 }
 
@@ -348,8 +405,12 @@ final class BrowserOutlineModel: ObservableObject {
 
     func scroll(to heading: Heading) {
         tasks.store(Task { [session] in
-            _ = try? await session.webView.callAsyncJavaScript(
-                Self.scrollScript, arguments: ["selector": Self.selector, "index": heading.id], in: nil, contentWorld: .page)
+            do {
+                _ = try await session.webView.callAsyncJavaScript(
+                    Self.scrollScript, arguments: ["selector": Self.selector, "index": heading.id], in: nil, contentWorld: .page)
+            } catch {
+                AppLog.browser.error("Could not scroll the page to a heading: \(error.localizedDescription)")
+            }
         }, for: "scroll")
     }
 }
@@ -387,22 +448,7 @@ struct BrowserContentsPanel: View {
                 Text(session.isLoading ? "Loading…" : "No headings on this page").uiFont(size: 11).foregroundColor(palette.textDim)
                 Spacer()
             } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(model.headings) { heading in
-                            Button { model.scroll(to: heading) } label: {
-                                HStack(spacing: 4) {
-                                    Color.clear.frame(width: CGFloat(heading.level - 1) * 12, height: 1)
-                                    Circle().fill(palette.textDim.opacity(0.4)).frame(width: 5, height: 5)
-                                    Text(heading.text).uiFont(size: 11).foregroundColor(palette.text).lineLimit(2)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                }
-                                .padding(.vertical, 2).padding(.horizontal, 8).contentShape(Rectangle())
-                            }.buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
+                headingList
             }
         }
         // Read the page when it finishes loading, and when the address changes.
@@ -411,5 +457,31 @@ struct BrowserContentsPanel: View {
             if !loading { DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { model.reload() } }
         }
         .task(id: session.url) { model.reload() }
+    }
+
+    private var headingList: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(model.headings) { heading in
+                    headingButton(heading)
+                }
+            }
+            .padding(.vertical, 4)
+        }
+    }
+
+    private func headingButton(_ heading: BrowserOutlineModel.Heading) -> some View {
+        Button { model.scroll(to: heading) } label: { headingRow(heading) }
+            .buttonStyle(.plain)
+    }
+
+    private func headingRow(_ heading: BrowserOutlineModel.Heading) -> some View {
+        HStack(spacing: 4) {
+            Color.clear.frame(width: CGFloat(heading.level - 1) * 12, height: 1)
+            Circle().fill(palette.textDim.opacity(0.4)).frame(width: 5, height: 5)
+            Text(heading.text).uiFont(size: 11).foregroundColor(palette.text).lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.vertical, 2).padding(.horizontal, 8).contentShape(Rectangle())
     }
 }

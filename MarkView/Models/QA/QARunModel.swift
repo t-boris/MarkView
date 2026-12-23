@@ -245,7 +245,8 @@ final class QARunModel: ObservableObject {
             // A queue ends when its branch has ended; a later branch's screens wait until then.
             for queue in queues {
                 for await job in queue {
-                    await self?.review(job)
+                    guard let self else { return }
+                    await self.review(job)
                 }
             }
         }

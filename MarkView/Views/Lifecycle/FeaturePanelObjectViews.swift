@@ -67,37 +67,55 @@ struct ObjectContextView: View {
     @ViewBuilder
     private var actions: some View {
         FlowButtons {
-            switch object.kind {
-            case .requirement:
-                SmallButton(title: "Review requirement", icon: "sparkles") {
-                    assistant.start("review:" + feature.slug) { await $0.review(feature.slug, focus: object.id) }
-                }
-                SmallButton(title: "Acceptance criteria", icon: "sparkles") {
-                    assistant.start("criteria:" + object.id) { await $0.acceptanceCriteria(feature.slug, requirement: object.id) }
-                }
-            case .question:
-                SmallButton(title: "Research", icon: "globe") {
-                    assistant.start("research:" + feature.slug) { await $0.research(feature.slug, topic: object.title, for: object.id) }
-                }
-            case .finding:
-                if (object.front["options"]?.list ?? []).isEmpty && !object.isClosed {
-                    SmallButton(title: "Resolve", icon: "sparkles") {
-                        assistant.start("resolveopts:" + object.id) { await $0.resolutionOptions(feature.slug, finding: object.id) }
-                    }
-                }
-            default:
-                EmptyView()
-            }
-            if [.requirement, .decision, .question, .finding, .research].contains(object.kind) {
-                SmallButton(title: "Delete…", icon: "trash") {
-                    FeatureObjectDeletion.confirmAndDelete([object.id], in: feature, store: store, tabs: tabs)
-                }
-            }
+            kindActions
+            if [.requirement, .decision, .question, .finding, .research].contains(object.kind) { deleteButton }
         }
         if object.kind == .finding { ResolutionOptions(store: store, feature: feature, finding: object) }
         if object.kind == .question && object.status == "open" { QuestionRound(store: store, feature: feature, questions: [object]).id(object.id) }
-        if ["review:" + feature.slug, "criteria:" + object.id, "research:" + feature.slug].contains(where: assistant.isRunning) {
-            Working(text: "Working…")
+        if isWorking { Working(text: "Working…") }
+    }
+
+    private var isWorking: Bool {
+        ["review:" + feature.slug, "criteria:" + object.id, "research:" + feature.slug].contains(where: assistant.isRunning)
+    }
+
+    @ViewBuilder
+    private var kindActions: some View {
+        switch object.kind {
+        case .requirement: requirementActions
+        case .question: researchButton
+        case .finding:
+            if (object.front["options"]?.list ?? []).isEmpty && !object.isClosed { resolveButton }
+        default:
+            EmptyView()
+        }
+    }
+
+    @ViewBuilder
+    private var requirementActions: some View {
+        SmallButton(title: "Review requirement", icon: "sparkles") {
+            assistant.start("review:" + feature.slug) { await $0.review(feature.slug, focus: object.id) }
+        }
+        SmallButton(title: "Acceptance criteria", icon: "sparkles") {
+            assistant.start("criteria:" + object.id) { await $0.acceptanceCriteria(feature.slug, requirement: object.id) }
+        }
+    }
+
+    private var researchButton: some View {
+        SmallButton(title: "Research", icon: "globe") {
+            assistant.start("research:" + feature.slug) { await $0.research(feature.slug, topic: object.title, for: object.id) }
+        }
+    }
+
+    private var resolveButton: some View {
+        SmallButton(title: "Resolve", icon: "sparkles") {
+            assistant.start("resolveopts:" + object.id) { await $0.resolutionOptions(feature.slug, finding: object.id) }
+        }
+    }
+
+    private var deleteButton: some View {
+        SmallButton(title: "Delete…", icon: "trash") {
+            FeatureObjectDeletion.confirmAndDelete([object.id], in: feature, store: store, tabs: tabs)
         }
     }
 
@@ -110,16 +128,20 @@ struct ObjectContextView: View {
             Text("TRACE").uiFont(size: 8, weight: .bold).foregroundColor(palette.textDim).padding(.top, 2)
             ForEach(Array(upstream.enumerated()), id: \.offset) { _, link in traceRow("↑ " + relation(link.relation), link.to) }
             ForEach(Array(downstream.enumerated()), id: \.offset) { _, link in traceRow("↓ " + relation(link.relation, incoming: true), link.from) }
-            ForEach(issues, id: \.self) { issue in
-                HStack(spacing: 4) {
-                    Text("↓ implemented by").uiFont(size: 9).foregroundColor(palette.textDim)
-                    Button(issue) {
-                        if let number = Int(issue.filter(\.isNumber)), let slug = assistant.gitHubClient()?.repo.slug,
-                           let url = URL(string: "https://github.com/\(slug)/issues/\(number)") { NSWorkspace.shared.open(url) }
-                    }.buttonStyle(.link).uiFont(size: 10)
-                }
-            }
+            ForEach(issues, id: \.self) { issue in implementedRow(issue) }
         }
+    }
+
+    private func implementedRow(_ issue: String) -> some View {
+        HStack(spacing: 4) {
+            Text("↓ implemented by").uiFont(size: 9).foregroundColor(palette.textDim)
+            Button(issue) { openOnGitHub(issue) }.buttonStyle(.link).uiFont(size: 10)
+        }
+    }
+
+    private func openOnGitHub(_ issue: String) {
+        if let number = Int(issue.filter(\.isNumber)), let slug = assistant.gitHubClient()?.repo.slug,
+           let url = URL(string: "https://github.com/\(slug)/issues/\(number)") { NSWorkspace.shared.open(url) }
     }
 
     private func traceRow(_ label: String, _ target: FeatureObject) -> some View {
@@ -150,18 +172,25 @@ struct ObjectContextView: View {
         if !requirements.isEmpty || !issues.isEmpty || !mentions.isEmpty || !code.isEmpty {
             Text("CHANGE IMPACT").uiFont(size: 8, weight: .bold).foregroundColor(palette.textDim).padding(.top, 2)
             ForEach(requirements) { traceRow("req", $0) }
-            ForEach(issues) { issue in
-                Text("issue \(issue.github.map { "#\($0)" } ?? issue.id) \(issue.title)").uiFont(size: 9).foregroundColor(palette.text).lineLimit(1)
-            }
-            ForEach(mentions, id: \.self) { path in
-                Button(path) { if let root = store.root { flow.open(root.appendingPathComponent(path)) } }
-                    .buttonStyle(.link).uiFont(size: 9)
-            }
-            if !code.isEmpty {
-                Text("Potentially affected code").uiFont(size: 9).foregroundColor(palette.textDim)
-                ForEach(code.prefix(12), id: \.self) { Text($0).uiFont(size: 9, design: .monospaced).foregroundColor(palette.text).lineLimit(1) }
-            }
+            ForEach(issues) { issue in impactedIssue(issue) }
+            ForEach(mentions, id: \.self) { path in mentionButton(path) }
+            if !code.isEmpty { affectedCode }
         }
+    }
+
+    private func impactedIssue(_ issue: PlannedIssue) -> some View {
+        Text("issue \(issue.github.map { "#\($0)" } ?? issue.id) \(issue.title)").uiFont(size: 9).foregroundColor(palette.text).lineLimit(1)
+    }
+
+    private func mentionButton(_ path: String) -> some View {
+        Button(path) { if let root = store.root { flow.open(root.appendingPathComponent(path)) } }
+            .buttonStyle(.link).uiFont(size: 9)
+    }
+
+    @ViewBuilder
+    private var affectedCode: some View {
+        Text("Potentially affected code").uiFont(size: 9).foregroundColor(palette.textDim)
+        ForEach(code.prefix(12), id: \.self) { Text($0).uiFont(size: 9, design: .monospaced).foregroundColor(palette.text).lineLimit(1) }
     }
 
     /// History, documents that mention the id, and code of the pull requests implementing it.
@@ -239,104 +268,149 @@ struct FeatureCleanupSheet: View {
             Text("Clean up \(feature?.title ?? slug)").uiFont(size: 13, weight: .semibold)
             Text("Chosen files go to the Trash (restorable). Links to them in the remaining objects and the plan move to the object that replaced them, or are removed.")
                 .uiFont(size: 11).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true)
-            HStack(alignment: .top, spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Decisions and findings written against older requirements").uiFont(size: 11, weight: .medium)
-                    Text(marked ?? "AI compares them with the current requirements and marks the ones that no longer apply (decisions superseded, findings dismissed); they then appear below.")
-                        .uiFont(size: 10).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer()
-                if assistant.isRunning("outdated:" + slug) {
-                    ProgressView().scaleEffect(0.5).frame(width: 14, height: 14)
-                    Text("Checking… a few minutes").uiFont(size: 10).foregroundColor(palette.textDim)
-                } else {
-                    Button("Find outdated (AI)") {
-                        marked = nil
-                        assistant.start("outdated:" + slug) { assistant in
-                            if let result = await assistant.markOutdated(slug) {
-                                marked = "Marked \(result.decisions) decisions and \(result.findings) findings as outdated — see the lists below."
-                                if result.decisions > 0 { selected.insert(.decisions) }
-                                if result.findings > 0 { selected.insert(.findings) }
-                            } else {
-                                marked = assistant.error ?? "The check failed."
-                            }
-                        }
-                    }
-                    .disabled(working || removed != nil)
-                }
-            }
-            .padding(8).background(Color.secondary.opacity(0.08)).cornerRadius(5)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(FeatureCleanup.allCases) { category in
-                        section(category, objects: candidates[category] ?? [])
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .frame(minHeight: 180, maxHeight: 380)
-            HStack {
-                if let removed {
-                    Text("\(removed) files moved to the Trash.").uiFont(size: 11).foregroundColor(palette.textDim)
-                } else if working {
-                    ProgressView().scaleEffect(0.5).frame(width: 14, height: 14)
-                    Text("Deleting…").uiFont(size: 11).foregroundColor(palette.textDim)
-                }
-                Spacer()
-                Button(removed == nil ? "Cancel" : "Done", action: close).keyboardShortcut(.cancelAction)
-                if removed == nil {
-                    Button("Move \(chosen.count) to Trash", role: .destructive) {
-                        working = true
-                        let ids = Set(chosen.map(\.id))
-                        // Let the spinner draw before the (synchronous) file work.
-                        DispatchQueue.main.async {
-                            removed = store.cleanUp(slug, ids: ids)
-                            working = false
-                        }
-                    }
-                    .disabled(chosen.isEmpty || working)
-                }
-            }
+            outdatedBox
+            categoryList(candidates)
+            footer(chosen)
         }
         .padding(16).frame(width: 520)
     }
 
+    private var outdatedBox: some View {
+        HStack(alignment: .top, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Decisions and findings written against older requirements").uiFont(size: 11, weight: .medium)
+                Text(marked ?? "AI compares them with the current requirements and marks the ones that no longer apply (decisions superseded, findings dismissed); they then appear below.")
+                    .uiFont(size: 10).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+            outdatedControl
+        }
+        .padding(8).background(Color.secondary.opacity(0.08)).cornerRadius(5)
+    }
+
+    @ViewBuilder
+    private var outdatedControl: some View {
+        if assistant.isRunning("outdated:" + slug) {
+            ProgressView().scaleEffect(0.5).frame(width: 14, height: 14)
+            Text("Checking… a few minutes").uiFont(size: 10).foregroundColor(palette.textDim)
+        } else {
+            Button("Find outdated (AI)") { findOutdated() }
+                .disabled(working || removed != nil)
+        }
+    }
+
+    private func findOutdated() {
+        marked = nil
+        assistant.start("outdated:" + slug) { assistant in
+            if let result = await assistant.markOutdated(slug) {
+                marked = "Marked \(result.decisions) decisions and \(result.findings) findings as outdated — see the lists below."
+                if result.decisions > 0 { selected.insert(.decisions) }
+                if result.findings > 0 { selected.insert(.findings) }
+            } else {
+                marked = assistant.error ?? "The check failed."
+            }
+        }
+    }
+
+    private func categoryList(_ candidates: [FeatureCleanup: [FeatureObject]]) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(FeatureCleanup.allCases) { category in
+                    section(category, objects: candidates[category] ?? [])
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(minHeight: 180, maxHeight: 380)
+    }
+
+    private func footer(_ chosen: [FeatureObject]) -> some View {
+        HStack {
+            removalStatus
+            Spacer()
+            Button(removed == nil ? "Cancel" : "Done", action: close).keyboardShortcut(.cancelAction)
+            if removed == nil {
+                Button("Move \(chosen.count) to Trash", role: .destructive) { moveToTrash(chosen) }
+                    .disabled(chosen.isEmpty || working)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var removalStatus: some View {
+        if let removed {
+            Text("\(removed) files moved to the Trash.").uiFont(size: 11).foregroundColor(palette.textDim)
+        } else if working {
+            ProgressView().scaleEffect(0.5).frame(width: 14, height: 14)
+            Text("Deleting…").uiFont(size: 11).foregroundColor(palette.textDim)
+        }
+    }
+
+    private func moveToTrash(_ chosen: [FeatureObject]) {
+        working = true
+        let ids = Set(chosen.map(\.id))
+        // Let the spinner draw before the (synchronous) file work.
+        DispatchQueue.main.async {
+            removed = store.cleanUp(slug, ids: ids)
+            working = false
+        }
+    }
+
     private func section(_ category: FeatureCleanup, objects: [FeatureObject]) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                Toggle(isOn: Binding(get: { selected.contains(category) },
-                                     set: { if $0 { selected.insert(category) } else { selected.remove(category) } })) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("\(category.title) (\(objects.count))").uiFont(size: 12, weight: .medium)
-                        Text(category.detail).uiFont(size: 10).foregroundColor(palette.textDim)
-                    }
-                }
+            sectionHeader(category, objects: objects)
+            if expanded.contains(category) { objectList(objects) }
+        }
+    }
+
+    private func sectionHeader(_ category: FeatureCleanup, objects: [FeatureObject]) -> some View {
+        HStack(spacing: 6) {
+            categoryToggle(category, count: objects.count)
                 .disabled(objects.isEmpty || working || removed != nil)
-                Spacer()
-                if !objects.isEmpty {
-                    Button(expanded.contains(category) ? "Hide" : "Show") {
-                        if expanded.contains(category) { expanded.remove(category) } else { expanded.insert(category) }
-                    }
+            Spacer()
+            if !objects.isEmpty {
+                Button(expanded.contains(category) ? "Hide" : "Show") { toggleExpanded(category) }
                     .buttonStyle(.link).uiFont(size: 10)
-                }
             }
-            if expanded.contains(category) {
-                VStack(alignment: .leading, spacing: 2) {
-                    ForEach(objects, id: \.id) { object in
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Text(object.id).uiFont(size: 10, design: .monospaced).foregroundColor(palette.textDim)
-                            Text(object.title).uiFont(size: 10).lineLimit(1)
-                            Spacer()
-                            Text(object.status).uiFont(size: 9).foregroundColor(palette.textDim)
-                        }
-                        let reason = object.front.string("outdated_reason") + object.front.string("dismissed_reason")
-                        if !reason.isEmpty {
-                            Text(reason).uiFont(size: 9).foregroundColor(palette.textDim).lineLimit(2).padding(.leading, 12)
-                        }
-                    }
-                }
-                .padding(.leading, 22)
+        }
+    }
+
+    private func categoryToggle(_ category: FeatureCleanup, count: Int) -> some View {
+        Toggle(isOn: selection(of: category)) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("\(category.title) (\(count))").uiFont(size: 12, weight: .medium)
+                Text(category.detail).uiFont(size: 10).foregroundColor(palette.textDim)
             }
+        }
+    }
+
+    private func selection(of category: FeatureCleanup) -> Binding<Bool> {
+        Binding(get: { selected.contains(category) },
+                set: { if $0 { selected.insert(category) } else { selected.remove(category) } })
+    }
+
+    private func toggleExpanded(_ category: FeatureCleanup) {
+        if expanded.contains(category) { expanded.remove(category) } else { expanded.insert(category) }
+    }
+
+    private func objectList(_ objects: [FeatureObject]) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(objects, id: \.id) { object in objectRow(object) }
+        }
+        .padding(.leading, 22)
+    }
+
+    @ViewBuilder
+    private func objectRow(_ object: FeatureObject) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(object.id).uiFont(size: 10, design: .monospaced).foregroundColor(palette.textDim)
+            Text(object.title).uiFont(size: 10).lineLimit(1)
+            Spacer()
+            Text(object.status).uiFont(size: 9).foregroundColor(palette.textDim)
+        }
+        let reason = object.front.string("outdated_reason") + object.front.string("dismissed_reason")
+        if !reason.isEmpty {
+            Text(reason).uiFont(size: 9).foregroundColor(palette.textDim).lineLimit(2).padding(.leading, 12)
         }
     }
 }

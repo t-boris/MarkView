@@ -17,24 +17,7 @@ struct ModuleExplorerView: View {
                 // Only the AI cost and the indexing progress give way when the panel is narrow. The agent usage
                 // indicators live in the workspace top bar now (ContentView.workspaceHeader).
                 let showStats = geometry.size.width >= 460 * max(1, fontScale)
-                HStack(spacing: 6) {
-                    Text("Agents").uiFont(size: 11, weight: .semibold).foregroundColor(palette.text)
-                        .lineLimit(1)
-                    Spacer(minLength: 6)
-                    if showStats {
-                        if let costDollars {
-                            Text("$\(String(format: "%.2f", costDollars))")
-                                .uiFont(size: 9, weight: .bold).foregroundColor(palette.textDim)
-                        }
-                        if let progress = project.indexingProgress {
-                            ProgressView().scaleEffect(0.4)
-                            Text(progress).uiFont(size: 8).foregroundColor(palette.blue).lineLimit(1)
-                        }
-                    }
-                }
-                .padding(.leading, 36)
-                .padding(.trailing, 90)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                headerRow(showStats: showStats)
             }
             .frame(height: 26 * min(1.5, max(1, fontScale)))
             .background(palette.bg)
@@ -43,6 +26,31 @@ struct ModuleExplorerView: View {
             AITerminalPanel(terminals: terminals, folderOpen: project.rootNode != nil)
         }
         .task(id: project.database.map(ObjectIdentifier.init)) { await refreshCost() }
+    }
+
+    private func headerRow(showStats: Bool) -> some View {
+        HStack(spacing: 6) {
+            Text("Agents").uiFont(size: 11, weight: .semibold).foregroundColor(palette.text)
+                .lineLimit(1)
+            Spacer(minLength: 6)
+            if showStats { stats }
+        }
+        .padding(.leading, 36)
+        .padding(.trailing, 90)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// The AI cost and the indexing progress.
+    @ViewBuilder
+    private var stats: some View {
+        if let costDollars {
+            Text("$\(String(format: "%.2f", costDollars))")
+                .uiFont(size: 9, weight: .bold).foregroundColor(palette.textDim)
+        }
+        if let progress = project.indexingProgress {
+            ProgressView().scaleEffect(0.4)
+            Text(progress).uiFont(size: 8).foregroundColor(palette.blue).lineLimit(1)
+        }
     }
 
     /// Re-read the spend every few seconds while the panel is on screen (the task ends with the view).

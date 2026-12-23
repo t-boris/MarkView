@@ -50,57 +50,74 @@ struct AgentActivityBanner: View {
 
     var body: some View {
         if let entry = monitor.entries.first(where: { $0.id == terminalID }) {
-            let activity = entry.activity
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .top, spacing: 7) {
-                    AgentStatusDot(state: activity.state).padding(.top, 4)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(activity.text).uiFont(size: 11, weight: .medium)
-                            .foregroundColor(activity.state == .idle ? palette.textDim : palette.text)
-                            .lineLimit(2)
-                        if let task = activity.task {
-                            Text("Task: " + task).uiFont(size: 10).foregroundColor(palette.textDim).lineLimit(1)
-                        }
-                    }
-                    Spacer(minLength: 0)
-                    if !activity.plan.isEmpty {
-                        Button { withAnimation(.easeInOut(duration: 0.15)) { expanded.toggle() } } label: {
-                            HStack(spacing: 3) {
-                                Text("\(activity.planDone)/\(activity.plan.count)").uiFont(size: 10, weight: .semibold, design: .monospaced)
-                                Image(systemName: expanded ? "chevron.up" : "chevron.down").uiFont(size: 8, weight: .bold)
-                            }
-                            .foregroundColor(palette.textDim)
-                        }
-                        .buttonStyle(.plain)
-                        .help("The agent's task list: \(activity.planDone) of \(activity.plan.count) done")
-                    }
-                }
-                if !activity.plan.isEmpty {
-                    ProgressView(value: Double(activity.planDone), total: Double(activity.plan.count))
-                        .progressViewStyle(.linear).tint(palette.green).scaleEffect(y: 0.6)
-                    if expanded {
-                        VStack(alignment: .leading, spacing: 3) {
-                            ForEach(Array(activity.plan.enumerated()), id: \.offset) { _, item in
-                                HStack(alignment: .top, spacing: 6) {
-                                    Image(systemName: item.status == .done ? "checkmark.circle.fill"
-                                          : item.status == .active ? "circle.inset.filled" : "circle")
-                                        .uiFont(size: 10)
-                                        .foregroundColor(item.status == .done ? palette.green : item.status == .active ? palette.blue : palette.textDim)
-                                    Text(item.title).uiFont(size: 10, weight: item.status == .active ? .semibold : .regular)
-                                        .foregroundColor(item.status == .done ? palette.textDim : palette.text)
-                                        .strikethrough(item.status == .done)
-                                        .lineLimit(2)
-                                }
-                            }
-                        }
-                        .padding(.leading, 14)
-                    }
+            banner(entry.activity)
+        }
+    }
+
+    private func banner(_ activity: AgentActivity) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            headline(activity)
+            if !activity.plan.isEmpty { planProgress(activity) }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 5)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.bgSidebar)
+        .help(activity.summary)
+    }
+
+    private func headline(_ activity: AgentActivity) -> some View {
+        HStack(alignment: .top, spacing: 7) {
+            AgentStatusDot(state: activity.state).padding(.top, 4)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(activity.text).uiFont(size: 11, weight: .medium)
+                    .foregroundColor(activity.state == .idle ? palette.textDim : palette.text)
+                    .lineLimit(2)
+                if let task = activity.task {
+                    Text("Task: " + task).uiFont(size: 10).foregroundColor(palette.textDim).lineLimit(1)
                 }
             }
-            .padding(.horizontal, 10).padding(.vertical, 5)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(palette.bgSidebar)
-            .help(activity.summary)
+            Spacer(minLength: 0)
+            if !activity.plan.isEmpty { planToggle(activity) }
+        }
+    }
+
+    private func planToggle(_ activity: AgentActivity) -> some View {
+        Button { withAnimation(.easeInOut(duration: 0.15)) { expanded.toggle() } } label: {
+            HStack(spacing: 3) {
+                Text("\(activity.planDone)/\(activity.plan.count)").uiFont(size: 10, weight: .semibold, design: .monospaced)
+                Image(systemName: expanded ? "chevron.up" : "chevron.down").uiFont(size: 8, weight: .bold)
+            }
+            .foregroundColor(palette.textDim)
+        }
+        .buttonStyle(.plain)
+        .help("The agent's task list: \(activity.planDone) of \(activity.plan.count) done")
+    }
+
+    /// The progress bar and, when opened, the list itself.
+    @ViewBuilder
+    private func planProgress(_ activity: AgentActivity) -> some View {
+        ProgressView(value: Double(activity.planDone), total: Double(activity.plan.count))
+            .progressViewStyle(.linear).tint(palette.green).scaleEffect(y: 0.6)
+        if expanded {
+            VStack(alignment: .leading, spacing: 3) {
+                ForEach(Array(activity.plan.enumerated()), id: \.offset) { _, item in
+                    planRow(item)
+                }
+            }
+            .padding(.leading, 14)
+        }
+    }
+
+    private func planRow(_ item: AgentPlanItem) -> some View {
+        HStack(alignment: .top, spacing: 6) {
+            Image(systemName: item.status == .done ? "checkmark.circle.fill"
+                  : item.status == .active ? "circle.inset.filled" : "circle")
+                .uiFont(size: 10)
+                .foregroundColor(item.status == .done ? palette.green : item.status == .active ? palette.blue : palette.textDim)
+            Text(item.title).uiFont(size: 10, weight: item.status == .active ? .semibold : .regular)
+                .foregroundColor(item.status == .done ? palette.textDim : palette.text)
+                .strikethrough(item.status == .done)
+                .lineLimit(2)
         }
     }
 }

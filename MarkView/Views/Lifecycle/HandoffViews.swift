@@ -19,27 +19,7 @@ struct HandoffStartList: View {
                     .help("Refresh handoffs")
                     .accessibilityLabel("Refresh handoffs")
             }
-            ForEach(ready, id: \.feature.slug) { item in
-                HStack(spacing: 8) {
-                    Image(systemName: item.state.hasChanged ? "exclamationmark.triangle" : "checkmark.seal")
-                        .foregroundColor(item.state.hasChanged ? palette.orange : palette.green)
-                    Text(item.feature.title).lineLimit(1)
-                    Text(item.state.hasChanged ? "Changed" : "Ready")
-                        .uiFont(size: 10, weight: .semibold)
-                    Spacer()
-                    Button("Files") {
-                        if let revision = item.state.revision {
-                            flow.resumeHandoff(slug: item.feature.slug, title: item.feature.title, linkedFiles: revision.linkedFiles)
-                        }
-                    }
-                    Button("Specification") {
-                        store.activeSlug = item.feature.slug
-                        layout.workspaceArea = .work
-                        layout.workSection = .features
-                    }
-                }
-                .uiFont(size: 11)
-            }
+            ForEach(ready, id: \.feature.slug) { item in readyRow(item.feature, item.state) }
             if ready.isEmpty {
                 Text("A handed-off specification appears here with links to Files and Work.")
                     .uiFont(size: 11).foregroundColor(palette.textDim)
@@ -54,6 +34,32 @@ struct HandoffStartList: View {
                 try? await Task.sleep(nanoseconds: 5_000_000_000)
             }
         }
+    }
+
+    private func readyRow(_ feature: Feature, _ state: HandoffState) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: state.hasChanged ? "exclamationmark.triangle" : "checkmark.seal")
+                .foregroundColor(state.hasChanged ? palette.orange : palette.green)
+            Text(feature.title).lineLimit(1)
+            Text(state.hasChanged ? "Changed" : "Ready")
+                .uiFont(size: 10, weight: .semibold)
+            Spacer()
+            Button("Files") { resumeFiles(feature, state) }
+            Button("Specification") { openSpecification(feature) }
+        }
+        .uiFont(size: 11)
+    }
+
+    private func resumeFiles(_ feature: Feature, _ state: HandoffState) {
+        if let revision = state.revision {
+            flow.resumeHandoff(slug: feature.slug, title: feature.title, linkedFiles: revision.linkedFiles)
+        }
+    }
+
+    private func openSpecification(_ feature: Feature) {
+        store.activeSlug = feature.slug
+        layout.workspaceArea = .work
+        layout.workSection = .features
     }
 
     @MainActor private func load() async {
@@ -87,80 +93,14 @@ struct HandoffPanelView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Button { expanded.toggle() } label: {
-                    Label("Specification handoff", systemImage: expanded ? "chevron.down" : "chevron.right")
-                        .uiFont(size: 12, weight: .semibold)
-                }
-                .buttonStyle(.plain)
-                Spacer()
-                if let revision = state?.revision {
-                    Label("Ready · revision \(revision.number)", systemImage: "checkmark.seal")
-                        .uiFont(size: 11)
-                    if state?.hasChanged == true {
-                        Label("Changed since handoff", systemImage: "exclamationmark.triangle")
-                            .uiFont(size: 11, weight: .semibold)
-                            .foregroundColor(palette.orange)
-                    }
-                } else {
-                    Text("No handoff yet").uiFont(size: 11).foregroundColor(palette.textDim)
-                }
-            }
-
-            if expanded {
-                if let revision = state?.revision {
-                    Text("Handed off by \(revision.actor) · \(revision.createdAt.formatted(date: .abbreviated, time: .shortened))")
-                        .uiFont(size: 10).foregroundColor(palette.textDim)
-                    if let changes = state?.changes, !changes.isEmpty {
-                        Text(changes.map { "\($0.kind.rawValue.capitalized): \($0.path)" }.joined(separator: " · "))
-                            .uiFont(size: 10).foregroundColor(palette.orange)
-                            .lineLimit(2)
-                    }
-                }
-                HStack(spacing: 8) {
-                    Button(state?.revision == nil ? "Mark ready and hand off" : "Mark current version ready again") {
-                        startMarkReady()
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(busy || project == nil)
-                    Button { addFiles() } label: { Label("Link files", systemImage: "plus") }
-                        .disabled(busy || project == nil)
-                    if state?.revision != nil {
-                        Button { resume() } label: { Label("Resume in Files", systemImage: "folder") }
-                        Button { showingVersions = true } label: { Label("Versions", systemImage: "clock.arrow.circlepath") }
-                    }
-                }
-                .controlSize(.small)
-                if let links = state?.currentLinks, !links.isEmpty {
-                    ForEach(links, id: \.self) { path in
-                        HStack(spacing: 6) {
-                            Image(systemName: linkedFileExists(path) ? "doc" : "exclamationmark.triangle")
-                            Text(path).uiFont(size: 10, design: .monospaced).lineLimit(1)
-                            if !linkedFileExists(path) { Text("Missing").uiFont(size: 10).foregroundColor(palette.orange) }
-                            Spacer(minLength: 0)
-                            Button { startSaveLinks((state?.currentLinks ?? []).filter { $0 != path }) } label: { Image(systemName: "xmark") }
-                                .buttonStyle(.plain).help("Remove linked file")
-                                .accessibilityLabel("Remove linked file \(path)")
-                        }
-                    }
-                } else {
-                    Text("No files linked. The developer can browse the project after handoff.")
-                        .uiFont(size: 10).foregroundColor(palette.textDim)
-                }
-                if let error {
-                    Text(error).uiFont(size: 10).foregroundColor(palette.red)
-                }
-            }
+            headerRow
+            if expanded { details }
         }
         .padding(10)
         .background(palette.bgActive)
         .cornerRadius(8)
         .padding(.horizontal, 10).padding(.top, 8)
-        .sheet(isPresented: $showingVersions) {
-            if let project, let state {
-                HandoffVersionsView(project: project, feature: feature, state: state)
-            }
-        }
+        .sheet(isPresented: $showingVersions) { versionsSheet }
         .onAppear { if chrome.compactLayout { expanded = false } }
         .onChange(of: chrome.compactLayout) { compact in
             if compact { expanded = false }
@@ -170,6 +110,106 @@ struct HandoffPanelView: View {
                 await refresh()
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
             }
+        }
+    }
+
+    private var headerRow: some View {
+        HStack(spacing: 8) {
+            Button { expanded.toggle() } label: {
+                Label("Specification handoff", systemImage: expanded ? "chevron.down" : "chevron.right")
+                    .uiFont(size: 12, weight: .semibold)
+            }
+            .buttonStyle(.plain)
+            Spacer()
+            revisionStatus
+        }
+    }
+
+    @ViewBuilder
+    private var revisionStatus: some View {
+        if let revision = state?.revision {
+            Label("Ready · revision \(revision.number)", systemImage: "checkmark.seal")
+                .uiFont(size: 11)
+            if state?.hasChanged == true {
+                Label("Changed since handoff", systemImage: "exclamationmark.triangle")
+                    .uiFont(size: 11, weight: .semibold)
+                    .foregroundColor(palette.orange)
+            }
+        } else {
+            Text("No handoff yet").uiFont(size: 11).foregroundColor(palette.textDim)
+        }
+    }
+
+    @ViewBuilder
+    private var details: some View {
+        revisionSummary
+        handoffButtons
+        linkedFileList
+        if let error {
+            Text(error).uiFont(size: 10).foregroundColor(palette.red)
+        }
+    }
+
+    @ViewBuilder
+    private var revisionSummary: some View {
+        if let revision = state?.revision {
+            Text("Handed off by \(revision.actor) · \(revision.createdAt.formatted(date: .abbreviated, time: .shortened))")
+                .uiFont(size: 10).foregroundColor(palette.textDim)
+            if let changes = state?.changes, !changes.isEmpty {
+                Text(changes.map { "\($0.kind.rawValue.capitalized): \($0.path)" }.joined(separator: " · "))
+                    .uiFont(size: 10).foregroundColor(palette.orange)
+                    .lineLimit(2)
+            }
+        }
+    }
+
+    private var handoffButtons: some View {
+        HStack(spacing: 8) {
+            Button(state?.revision == nil ? "Mark ready and hand off" : "Mark current version ready again") {
+                startMarkReady()
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(busy || project == nil)
+            Button { addFiles() } label: { Label("Link files", systemImage: "plus") }
+                .disabled(busy || project == nil)
+            if state?.revision != nil {
+                Button { resume() } label: { Label("Resume in Files", systemImage: "folder") }
+                Button { showingVersions = true } label: { Label("Versions", systemImage: "clock.arrow.circlepath") }
+            }
+        }
+        .controlSize(.small)
+    }
+
+    @ViewBuilder
+    private var linkedFileList: some View {
+        if let links = state?.currentLinks, !links.isEmpty {
+            ForEach(links, id: \.self) { path in linkedFileRow(path) }
+        } else {
+            Text("No files linked. The developer can browse the project after handoff.")
+                .uiFont(size: 10).foregroundColor(palette.textDim)
+        }
+    }
+
+    private func linkedFileRow(_ path: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: linkedFileExists(path) ? "doc" : "exclamationmark.triangle")
+            Text(path).uiFont(size: 10, design: .monospaced).lineLimit(1)
+            if !linkedFileExists(path) { Text("Missing").uiFont(size: 10).foregroundColor(palette.orange) }
+            Spacer(minLength: 0)
+            Button { unlink(path) } label: { Image(systemName: "xmark") }
+                .buttonStyle(.plain).help("Remove linked file")
+                .accessibilityLabel("Remove linked file \(path)")
+        }
+    }
+
+    private func unlink(_ path: String) {
+        startSaveLinks((state?.currentLinks ?? []).filter { $0 != path })
+    }
+
+    @ViewBuilder
+    private var versionsSheet: some View {
+        if let project, let state {
+            HandoffVersionsView(project: project, feature: feature, state: state)
         }
     }
 
@@ -328,18 +368,7 @@ private struct HandoffVersionsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text("Specification versions").uiFont(.title3, weight: .semibold)
-                Picker("Revision", selection: $revisionNumber) {
-                    ForEach(state.history) { revision in
-                        Text("Revision \(revision.number) · \(revision.actor)").tag(revision.number)
-                    }
-                }
-                .frame(width: 220)
-                Spacer()
-                Button("Done") { dismiss() }
-            }
-            .padding(12)
+            toolbar
             Divider()
             HStack(spacing: 0) {
                 List(Array(Set((selectedRevision?.hashes.keys.map { $0 } ?? []) +
@@ -359,18 +388,27 @@ private struct HandoffVersionsView: View {
         .task(id: "\(revisionNumber):\(selectedPath)") { await loadText() }
     }
 
+    private var toolbar: some View {
+        HStack {
+            Text("Specification versions").uiFont(.title3, weight: .semibold)
+            Picker("Revision", selection: $revisionNumber) {
+                ForEach(state.history) { revision in
+                    Text("Revision \(revision.number) · \(revision.actor)").tag(revision.number)
+                }
+            }
+            .frame(width: 220)
+            Spacer()
+            Button("Done") { dismiss() }
+        }
+        .padding(12)
+    }
+
     private func versionColumn(_ title: String, text: String) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text(title).uiFont(size: 12, weight: .semibold)
                 Spacer()
-                if title == "Current" {
-                    Button("Open in Files") {
-                        flow.open(feature.folder.appendingPathComponent(selectedPath))
-                        dismiss()
-                    }
-                    .disabled(state.currentHashes[selectedPath] == nil)
-                }
+                if title == "Current" { openInFilesButton }
             }.padding(8)
             Divider()
             ScrollView {
@@ -381,6 +419,14 @@ private struct HandoffVersionsView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var openInFilesButton: some View {
+        Button("Open in Files") {
+            flow.open(feature.folder.appendingPathComponent(selectedPath))
+            dismiss()
+        }
+        .disabled(state.currentHashes[selectedPath] == nil)
     }
 
     @MainActor private func loadText() async {

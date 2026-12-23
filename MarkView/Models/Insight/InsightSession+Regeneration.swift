@@ -37,6 +37,7 @@ extension InsightSession {
         // Delete every node's cached HTML file before dropping in-memory map.
         for id in nodes.keys { cache.deleteNode(nodeId: id) }
         nodes.removeAll()
+        rootNodeId = nil
         currentNodeId = nil
         resetNodeView()
         await generateRoot()

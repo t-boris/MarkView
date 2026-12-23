@@ -118,34 +118,42 @@ struct CockpitStepCard: View {
 
     private var summary: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                CockpitChip(text: kind.title, icon: kind.icon)
-                if inGroup {
-                    CockpitChip(text: groupText, icon: "arrow.triangle.branch", tint: palette.blue)
-                        .help("These steps only inspect the project and start together; the run goes on when all of them have ended.")
-                }
-                if step.isPrerequisite, let recovery = step.recovery, recovery.isConfigured {
-                    CockpitChip(text: "Auto-recovery ×\(recovery.boundedAttempts)", icon: "arrow.triangle.2.circlepath", tint: palette.blue)
-                        .help("If this prerequisite fails, Cockpit attempts recovery up to \(recovery.boundedAttempts) time(s): \(recovery.assignment)")
-                }
-                if let id = step.qaScenarioID { CockpitChip(text: scenarioTitle(id), icon: "testtube.2", tint: palette.purple) }
-                if let review = plan.qaReviews?.first(where: { $0.scenarioID == step.qaScenarioID }) {
-                    CockpitChip(text: review.targetID, tint: review.production ? palette.orange : palette.green)
-                }
-            }
+            summaryChips
             let unavailablePrereqs = (step.prerequisites ?? []).filter { $0.available == false }
             if !unavailablePrereqs.isEmpty {
-                HStack(spacing: 6) {
-                    ForEach(Array(unavailablePrereqs.enumerated()), id: \.offset) { _, prereq in
-                        CockpitChip(text: "Unavailable: \(prereq.name)", icon: "exclamationmark.triangle.fill", tint: palette.orange)
-                            .help(prereq.reason ?? "\(prereq.name) is unavailable before launch.")
-                    }
-                }
+                unavailableChips(unavailablePrereqs)
             }
             if !step.assignment.isEmpty { Text(step.assignment).uiFont(size: 12).lineLimit(3).fixedSize(horizontal: false, vertical: true) }
             if !step.completionCondition.isEmpty {
                 Label(step.completionCondition, systemImage: "checkmark.circle").uiFont(size: 11).foregroundColor(palette.textDim)
                     .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var summaryChips: some View {
+        HStack(spacing: 6) {
+            CockpitChip(text: kind.title, icon: kind.icon)
+            if inGroup {
+                CockpitChip(text: groupText, icon: "arrow.triangle.branch", tint: palette.blue)
+                    .help("These steps only inspect the project and start together; the run goes on when all of them have ended.")
+            }
+            if step.isPrerequisite, let recovery = step.recovery, recovery.isConfigured {
+                CockpitChip(text: "Auto-recovery ×\(recovery.boundedAttempts)", icon: "arrow.triangle.2.circlepath", tint: palette.blue)
+                    .help("If this prerequisite fails, Cockpit attempts recovery up to \(recovery.boundedAttempts) time(s): \(recovery.assignment)")
+            }
+            if let id = step.qaScenarioID { CockpitChip(text: scenarioTitle(id), icon: "testtube.2", tint: palette.purple) }
+            if let review = plan.qaReviews?.first(where: { $0.scenarioID == step.qaScenarioID }) {
+                CockpitChip(text: review.targetID, tint: review.production ? palette.orange : palette.green)
+            }
+        }
+    }
+
+    private func unavailableChips(_ prerequisites: [CockpitStepPrerequisite]) -> some View {
+        HStack(spacing: 6) {
+            ForEach(Array(prerequisites.enumerated()), id: \.offset) { _, prereq in
+                CockpitChip(text: "Unavailable: \(prereq.name)", icon: "exclamationmark.triangle.fill", tint: palette.orange)
+                    .help(prereq.reason ?? "\(prereq.name) is unavailable before launch.")
             }
         }
     }
@@ -229,35 +237,49 @@ struct CockpitStepCard: View {
             }
             Toggle("Prerequisite: the run does not go on until this passes", isOn: prerequisiteBinding).uiFont(size: 12)
             if step.isPrerequisite {
-                Toggle("Bounded recovery on failure: attempt recovery and re-check before pausing", isOn: recoveryEnabledBinding).uiFont(size: 12)
-                if step.recovery != nil {
-                    field("Recovery assignment", hint: "Authorized action Cockpit runs when this prerequisite fails, then re-checks the prerequisite.") {
-                        editorText(recoveryAssignmentBinding, height: 64, label: "Step \(index + 1) recovery assignment")
-                    }
-                    HStack(spacing: 8) {
-                        Text("Max recovery attempts").uiFont(size: 11, weight: .semibold).foregroundColor(palette.textDim)
-                        Picker("Max recovery attempts", selection: recoveryAttemptsBinding) {
-                            ForEach(1...CockpitStepRecovery.maxAllowedAttempts, id: \.self) { count in
-                                Text("\(count) attempt\(count == 1 ? "" : "s")").tag(count)
-                            }
-                        }.labelsHidden().fixedSize()
-                    }
-                }
+                recoveryFields
             }
             field("QA scenario", hint: "Run an existing End-to-End QA scenario at the end of this step.") { scenarioPicker }
             Divider()
-            HStack(spacing: 12) {
-                Button { session.editPlan { $0.moveStep(at: index, by: -1) } } label: { Label("Up", systemImage: "arrow.up") }.disabled(index == 0)
-                Button { session.editPlan { $0.moveStep(at: index, by: 1) } } label: { Label("Down", systemImage: "arrow.down") }.disabled(isLast)
-                Button { session.editPlan { $0.duplicateStep(at: index) } } label: { Label("Duplicate", systemImage: "plus.square.on.square") }
-                if inGroup {
-                    Button { session.editPlan { $0.ungroupStep(step.id) } } label: { Label("Run on its own", systemImage: "arrow.down.to.line") }
-                        .help("Take this step out of its group: it then runs after the steps it ran with")
-                }
-                Spacer()
-                Button(role: .destructive) { remove() } label: { Label("Delete", systemImage: "trash") }
-            }.buttonStyle(.borderless).uiFont(size: 12)
+            stepActions
         }
+    }
+
+    @ViewBuilder private var recoveryFields: some View {
+        Toggle("Bounded recovery on failure: attempt recovery and re-check before pausing", isOn: recoveryEnabledBinding).uiFont(size: 12)
+        if step.recovery != nil {
+            field("Recovery assignment", hint: "Authorized action Cockpit runs when this prerequisite fails, then re-checks the prerequisite.") {
+                editorText(recoveryAssignmentBinding, height: 64, label: "Step \(index + 1) recovery assignment")
+            }
+            recoveryAttemptsRow
+        }
+    }
+
+    private var recoveryAttemptsRow: some View {
+        HStack(spacing: 8) {
+            Text("Max recovery attempts").uiFont(size: 11, weight: .semibold).foregroundColor(palette.textDim)
+            Picker("Max recovery attempts", selection: recoveryAttemptsBinding) {
+                ForEach(1...CockpitStepRecovery.maxAllowedAttempts, id: \.self) { count in
+                    Text("\(count) attempt\(count == 1 ? "" : "s")").tag(count)
+                }
+            }.labelsHidden().fixedSize()
+        }
+    }
+
+    private var stepActions: some View {
+        HStack(spacing: 12) {
+            Button { session.editPlan { $0.moveStep(at: index, by: -1) } } label: { Label("Up", systemImage: "arrow.up") }.disabled(index == 0)
+            Button { session.editPlan { $0.moveStep(at: index, by: 1) } } label: { Label("Down", systemImage: "arrow.down") }.disabled(isLast)
+            Button { session.editPlan { $0.duplicateStep(at: index) } } label: { Label("Duplicate", systemImage: "plus.square.on.square") }
+            if inGroup { ungroupButton }
+            Spacer()
+            Button(role: .destructive) { remove() } label: { Label("Delete", systemImage: "trash") }
+        }.buttonStyle(.borderless).uiFont(size: 12)
+    }
+
+    private var ungroupButton: some View {
+        Button { session.editPlan { $0.ungroupStep(step.id) } } label: { Label("Run on its own", systemImage: "arrow.down.to.line") }
+            .help("Take this step out of its group: it then runs after the steps it ran with")
     }
 
     private func remove() {

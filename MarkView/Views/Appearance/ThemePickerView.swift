@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(MarkViewCore)
+import MarkViewCore
+#endif
 
 /// The theme picker of a window: System and the themes of the catalog (Classic while it is active), the accent of the
 /// chosen appearance, and what is wrong with the themes (files ignored, a chosen theme that is gone). Opened from the header
@@ -83,13 +86,7 @@ struct ThemePickerView: View {
                     .disabled(override == nil)
                     .help("Use the accent of \(themeName)")
             }
-            HStack(spacing: 7) {
-                swatch(name: "\(themeName) default",
-                       color: theme.defaultAccent, selected: override == nil) { theme.setAccent(nil) }
-                ForEach(Self.swatches, id: \.name) { item in
-                    swatch(name: item.name, color: item.color, selected: override == item.color) { theme.setAccent(item.color) }
-                }
-            }
+            swatchRow(override: override)
             ColorPicker("Custom colour", selection: Binding(
                 get: { Color(theme.effectiveAccent) },
                 set: { picked in if let color = ThemeColor(NSColor(picked)) { theme.setAccent(color) } }
@@ -97,6 +94,16 @@ struct ThemePickerView: View {
             .uiFont(size: 11).foregroundColor(palette.text)
             Text("Each theme remembers its own accent in this window.")
                 .uiFont(size: 10).foregroundColor(palette.textDim)
+        }
+    }
+
+    private func swatchRow(override: ThemeColor?) -> some View {
+        HStack(spacing: 7) {
+            swatch(name: "\(themeName) default",
+                   color: theme.defaultAccent, selected: override == nil) { theme.setAccent(nil) }
+            ForEach(Self.swatches, id: \.name) { item in
+                swatch(name: item.name, color: item.color, selected: override == item.color) { theme.setAccent(item.color) }
+            }
         }
     }
 
@@ -145,7 +152,12 @@ private struct ThemeNotices: View {
     /// The folder for a person's own themes, made when it is first asked for; nothing else is ever written there.
     private static func revealFolder() {
         let folder = ThemeCatalog.userFolder
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        } catch {
+            // The folder is still asked to open: it may exist already, or Finder reports what is wrong.
+            AppLog.workspace.error("Could not create the themes folder: \(error.localizedDescription)")
+        }
         NSWorkspace.shared.open(folder)
     }
 }

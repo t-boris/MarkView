@@ -11,6 +11,13 @@ struct AuditProblemFilter: Equatable {
     var component: String?
     var newToday = false
     var worstOnly = false
+
+    /// Whether the list shows the problem; `today` is the keys of the problems new today, when only those are wanted.
+    func allows(_ problem: AuditProblem, component ofProblem: @autoclosure () -> String?, today: Set<String>?) -> Bool {
+        (group == nil || problem.group == group) && (rule == nil || problem.rule == rule)
+            && (component == nil || ofProblem() == component)
+            && (!worstOnly || problem.level == .high) && (today == nil || today?.contains(problem.key) == true)
+    }
 }
 
 /// Every open problem in one list (Project Audit, REQ-015): narrowed by kind, component, level and "new today", selected
@@ -31,28 +38,7 @@ struct AuditProblemsView: View {
             chips(all)
             bar(listed)
             AuditPanel(title: "") {
-                if listed.isEmpty {
-                    Text(all.isEmpty ? "The last check found no problem." : "No open problem matches this choice.")
-                        .uiFont(size: 13).foregroundColor(palette.text).padding(.vertical, 12)
-                }
-                ForEach(Array(listed.prefix(shown).enumerated()), id: \.element.key) { index, problem in
-                    if index > 0 { Divider().background(palette.border) }
-                    HStack(alignment: .top, spacing: 10) {
-                        Toggle("Select \(problem.title)", isOn: Binding(get: { selected.contains(problem.key) }, set: { on in
-                            if on { selected.insert(problem.key) } else { selected.remove(problem.key) }
-                        }))
-                        .labelsHidden().toggleStyle(.checkbox).padding(.top, 9)
-                        AuditProblemRow(problem: problem, component: host.component(of: problem), showWhy: filter.rule == nil,
-                                        open: { show(problem) }) {
-                            if host.plan.problemKeys.contains(problem.key) {
-                                Text("in the plan").uiFont(size: 11).foregroundColor(palette.textDim).padding(.top, 2)
-                            }
-                        }
-                    }
-                }
-                if listed.count > shown {
-                    Button("Show \(min(200, listed.count - shown)) more of \(listed.count.formatted())") { shown += 200 }.controlSize(.small).padding(.top, 6)
-                }
+                rows(listed, noneFound: all.isEmpty)
             }
         }
         .onChange(of: filter) { _ in
@@ -61,12 +47,44 @@ struct AuditProblemsView: View {
         }
     }
 
+    @ViewBuilder
+    private func rows(_ listed: [AuditProblem], noneFound: Bool) -> some View {
+        if listed.isEmpty {
+            Text(noneFound ? "The last check found no problem." : "No open problem matches this choice.")
+                .uiFont(size: 13).foregroundColor(palette.text).padding(.vertical, 12)
+        }
+        ForEach(Array(listed.prefix(shown).enumerated()), id: \.element.key) { index, problem in
+            if index > 0 { Divider().background(palette.border) }
+            row(problem)
+        }
+        if listed.count > shown {
+            Button("Show \(min(200, listed.count - shown)) more of \(listed.count.formatted())") { shown += 200 }.controlSize(.small).padding(.top, 6)
+        }
+    }
+
+    private func row(_ problem: AuditProblem) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Toggle("Select \(problem.title)", isOn: selectionBinding(problem.key))
+                .labelsHidden().toggleStyle(.checkbox).padding(.top, 9)
+            AuditProblemRow(problem: problem, component: host.component(of: problem), showWhy: filter.rule == nil,
+                            open: { show(problem) }) {
+                if host.plan.problemKeys.contains(problem.key) {
+                    Text("in the plan").uiFont(size: 11).foregroundColor(palette.textDim).padding(.top, 2)
+                }
+            }
+        }
+    }
+
+    private func selectionBinding(_ key: String) -> Binding<Bool> {
+        Binding(get: { selected.contains(key) }, set: { on in
+            if on { selected.insert(key) } else { selected.remove(key) }
+        })
+    }
+
     private func filtered(_ all: [AuditProblem]) -> [AuditProblem] {
         let today = filter.newToday ? newToday : nil
         return all.filter { problem in
-            (filter.group == nil || problem.group == filter.group) && (filter.rule == nil || problem.rule == filter.rule)
-                && (filter.component == nil || host.components.component(of: problem.path) == filter.component)
-                && (!filter.worstOnly || problem.level == .high) && (today == nil || today?.contains(problem.key) == true)
+            filter.allows(problem, component: host.components.component(of: problem.path), today: today)
         }
     }
 
@@ -83,28 +101,37 @@ struct AuditProblemsView: View {
                 filter.rule = nil
             }
             ForEach(AuditRuleGroup.allCases, id: \.self) { group in
-                let count = all.filter { $0.group == group }.count
-                if count > 0 {
-                    chip("\(group.title) \(count.formatted())", on: filter.group == group) {
-                        filter.group = filter.group == group ? nil : group
-                        filter.rule = nil
-                    }
-                }
+                groupChip(group, in: all)
             }
             Spacer(minLength: 8)
             chip("New today \(newToday.intersection(all.map(\.key)).count)", on: filter.newToday) { filter.newToday.toggle() }
             chip("Worst only", on: filter.worstOnly) { filter.worstOnly.toggle() }
-            Menu {
-                Button("All components") { filter.component = nil }
-                Divider()
-                ForEach(componentCounts(all), id: \.id) { item in
-                    Button("\(item.name)  \(item.count.formatted())") { filter.component = item.id }
-                }
-            } label: {
-                Text(filter.component.map { host.components.name(of: $0) } ?? "Component: all").uiFont(size: 11)
-            }
-            .menuStyle(.borderlessButton).fixedSize()
+            componentMenu(all)
         }
+    }
+
+    @ViewBuilder
+    private func groupChip(_ group: AuditRuleGroup, in all: [AuditProblem]) -> some View {
+        let count = all.filter { $0.group == group }.count
+        if count > 0 {
+            chip("\(group.title) \(count.formatted())", on: filter.group == group) {
+                filter.group = filter.group == group ? nil : group
+                filter.rule = nil
+            }
+        }
+    }
+
+    private func componentMenu(_ all: [AuditProblem]) -> some View {
+        Menu {
+            Button("All components") { filter.component = nil }
+            Divider()
+            ForEach(componentCounts(all), id: \.id) { item in
+                Button("\(item.name)  \(item.count.formatted())") { filter.component = item.id }
+            }
+        } label: {
+            Text(filter.component.map { host.components.name(of: $0) } ?? "Component: all").uiFont(size: 11)
+        }
+        .menuStyle(.borderlessButton).fixedSize()
     }
 
     private func componentCounts(_ all: [AuditProblem]) -> [(id: String, name: String, count: Int)] {

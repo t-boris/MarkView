@@ -23,10 +23,12 @@ extension CockpitSession {
             return Self.gateReply(true, "Reviewed earlier in this run, and no implementation step has run since: the review is not repeated. "
                                   + "The run's \(count) finding(s) stand and are fixed and verified by the next steps.")
         }
-        var observed = ObservedSource()
+        // Read before the delivery is recorded below, which may move the run's worktree.
+        var observed = ObservedSource(worktreePath: execution?.record?.managed?.worktreePath ?? feature.worktreePath)
         if kind.isExternalDelivery {
             let delivery = await CockpitDeliveryProbe.probe(root: root, feature: feature, managed: execution?.record?.managed, targetEnvironment: effectiveDeploymentTarget(for: plan))
-            observed = ObservedSource(head: delivery.head, sameSource: delivery.sameSourceAsHead)
+            observed.head = delivery.head
+            observed.sameSource = delivery.sameSourceAsHead
             execution?.recordPreStepDelivery(delivery, forStep: step.id.uuidString)
             await recordObservedDelivery(delivery, on: execution)
             if let settled = await externalDeliveryGate(step: step, feature: feature, plan: plan, delivery: delivery) { return settled }
@@ -76,6 +78,7 @@ extension CockpitSession {
 
     /// The revision a delivery step looks at, and the revisions that hold the same source.
     private struct ObservedSource {
+        var worktreePath: String?
         var head: String?
         var sameSource: Set<String> = []
     }
@@ -86,7 +89,7 @@ extension CockpitSession {
         var revision = observed.head
         var sameSource = observed.sameSource
         if revision == nil {
-            let worktreePath = execution?.record?.managed?.worktreePath ?? feature.worktreePath
+            let worktreePath = observed.worktreePath
             revision = await CockpitDeliveryProbe.head(root: root, branch: feature.branch, worktreePath: worktreePath)
             let checkout = await CockpitDeliveryProbe.resolveCheckout(root: root, branch: feature.branch, approvedWorktreePath: worktreePath)
             sameSource = await CockpitDeliveryProbe.sameSource(as: revision, candidates: managed.evidenceRevisions, feature: feature, checkout: checkout)

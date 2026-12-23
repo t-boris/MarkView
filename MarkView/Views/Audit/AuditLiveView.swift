@@ -46,28 +46,41 @@ struct AuditLiveView: View {
             chip("Fixed", .fixed)
         }
         if events.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(host.feed.events.isEmpty ? "Nothing has changed since the last check" : "Nothing of this kind yet")
-                    .uiFont(size: 14, weight: .semibold).foregroundColor(palette.textBright)
-                Text(host.watching
-                     ? "The audit is watching. When a saved file adds a problem, makes one worse or removes one, it is listed here."
-                     : "Turn on Watch continuously and the audit checks every file you or an assistant saves, and lists here what appeared, "
-                       + "got worse or was fixed. Without it, the list grows with every Check everything now.")
-                    .uiFont(size: 12).foregroundColor(palette.text).fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 8) {
-                    if !host.watching { Button("Watch continuously") { host.setWatching(true) }.controlSize(.small) }
-                    Button("See the \(host.problems.count.formatted()) open problems") { seeAll(nil) }.controlSize(.small)
-                }
-            }
-            .padding(.vertical, 18)
+            emptyFeed
         } else {
-            ForEach(Array(events.prefix(120).enumerated()), id: \.element.id) { index, event in
-                if index > 0 { Divider().background(palette.border) }
-                row(event)
-            }
-            if events.count > 120 {
-                Text("The newest 120 of \(events.count.formatted()) are shown.").uiFont(size: 11).foregroundColor(palette.textDim)
-            }
+            eventList
+        }
+    }
+
+    private var emptyFeed: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(host.feed.events.isEmpty ? "Nothing has changed since the last check" : "Nothing of this kind yet")
+                .uiFont(size: 14, weight: .semibold).foregroundColor(palette.textBright)
+            Text(host.watching
+                 ? "The audit is watching. When a saved file adds a problem, makes one worse or removes one, it is listed here."
+                 : "Turn on Watch continuously and the audit checks every file you or an assistant saves, and lists here what appeared, "
+                   + "got worse or was fixed. Without it, the list grows with every Check everything now.")
+                .uiFont(size: 12).foregroundColor(palette.text).fixedSize(horizontal: false, vertical: true)
+            emptyFeedActions
+        }
+        .padding(.vertical, 18)
+    }
+
+    private var emptyFeedActions: some View {
+        HStack(spacing: 8) {
+            if !host.watching { Button("Watch continuously") { host.setWatching(true) }.controlSize(.small) }
+            Button("See the \(host.problems.count.formatted()) open problems") { seeAll(nil) }.controlSize(.small)
+        }
+    }
+
+    @ViewBuilder
+    private var eventList: some View {
+        ForEach(Array(events.prefix(120).enumerated()), id: \.element.id) { index, event in
+            if index > 0 { Divider().background(palette.border) }
+            row(event)
+        }
+        if events.count > 120 {
+            Text("The newest 120 of \(events.count.formatted()) are shown.").uiFont(size: 11).foregroundColor(palette.textDim)
         }
     }
 
@@ -77,26 +90,38 @@ struct AuditLiveView: View {
         let points = AuditScan.startingPoints(host.problems, churn: host.run?.churn ?? [:])
         if !points.isEmpty {
             AuditPanel(title: "Where to start") {
-                HStack(alignment: .top) {
-                    Text("The serious problems first: safety, then architecture, and inside a kind the files that changed most in the last "
-                         + "12 months. A problem in code nobody touches can wait.")
-                        .uiFont(size: 12).foregroundColor(palette.text).fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 8)
-                    Button("Add these \(points.count) to the plan") { host.addToPlan(Set(points.map(\.key))) }.controlSize(.small)
-                        .disabled(points.allSatisfy { host.plan.problemKeys.contains($0.key) })
-                }
+                startIntro(points)
                 ForEach(points) { problem in
                     Divider().background(palette.border)
-                    AuditProblemRow(problem: problem, component: host.component(of: problem), showWhy: false, open: { show(problem) }) {
-                        HStack(spacing: 6) {
-                            Button("Show") { show(problem) }.controlSize(.small)
-                            Button(host.plan.problemKeys.contains(problem.key) ? "In the plan" : "Add to plan") { host.addToPlan([problem.key]) }
-                                .controlSize(.small).disabled(host.plan.problemKeys.contains(problem.key))
-                        }
-                    }
+                    startRow(problem)
                 }
             }
         }
+    }
+
+    private func startIntro(_ points: [AuditProblem]) -> some View {
+        HStack(alignment: .top) {
+            Text("The serious problems first: safety, then architecture, and inside a kind the files that changed most in the last "
+                 + "12 months. A problem in code nobody touches can wait.")
+                .uiFont(size: 12).foregroundColor(palette.text).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            Button("Add these \(points.count) to the plan") { host.addToPlan(Set(points.map(\.key))) }.controlSize(.small)
+                .disabled(points.allSatisfy { host.plan.problemKeys.contains($0.key) })
+        }
+    }
+
+    private func startRow(_ problem: AuditProblem) -> some View {
+        AuditProblemRow(problem: problem, component: host.component(of: problem), showWhy: false, open: { show(problem) }) {
+            HStack(spacing: 6) {
+                Button("Show") { show(problem) }.controlSize(.small)
+                planButton(problem.key)
+            }
+        }
+    }
+
+    private func planButton(_ key: String) -> some View {
+        Button(host.plan.problemKeys.contains(key) ? "In the plan" : "Add to plan") { host.addToPlan([key]) }
+            .controlSize(.small).disabled(host.plan.problemKeys.contains(key))
     }
 
     private func chip(_ title: String, _ value: AuditFeedEvent.Kind?) -> some View {
@@ -115,16 +140,20 @@ struct AuditLiveView: View {
                 .uiFont(size: 11).foregroundColor(palette.textDim).monospacedDigit().frame(width: 62, alignment: .leading).padding(.top, 10)
             AuditProblemRow(problem: marked(event), component: host.component(of: event.problem), label: event.title,
                             showWhy: event.kind != .fixed, open: { show(event.problem) }) {
-                if event.kind == .fixed {
-                    Text("fixed").uiFont(size: 11).foregroundColor(palette.green)
-                } else {
-                    HStack(spacing: 6) {
-                        Button("Ignore") { host.ignore([event.problem.key]) }.controlSize(.small)
-                        Button("Show") { show(event.problem) }.controlSize(.small)
-                        Button(host.plan.problemKeys.contains(event.problem.key) ? "In the plan" : "Add to plan") { host.addToPlan([event.problem.key]) }
-                            .controlSize(.small).disabled(host.plan.problemKeys.contains(event.problem.key))
-                    }
-                }
+                eventActions(event)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func eventActions(_ event: AuditFeedEvent) -> some View {
+        if event.kind == .fixed {
+            Text("fixed").uiFont(size: 11).foregroundColor(palette.green)
+        } else {
+            HStack(spacing: 6) {
+                Button("Ignore") { host.ignore([event.problem.key]) }.controlSize(.small)
+                Button("Show") { show(event.problem) }.controlSize(.small)
+                planButton(event.problem.key)
             }
         }
     }
@@ -161,16 +190,24 @@ struct AuditLiveView: View {
         if !paths.isEmpty {
             AuditPanel(title: "Files that changed today") {
                 ForEach(paths.prefix(8), id: \.self) { path in
-                    let net = recent.filter { $0.problem.path == path }.reduce(0) { $0 + ($1.kind == .appeared ? 1 : $1.kind == .fixed ? -1 : 0) }
-                    HStack {
-                        Text((path as NSString).lastPathComponent).uiFont(size: 12, design: .monospaced).foregroundColor(palette.accent)
-                            .lineLimit(1).truncationMode(.middle).help(path)
-                        Spacer()
-                        Text(net > 0 ? "+\(net)" : net < 0 ? "−\(-net)" : "0").uiFont(size: 12, weight: .medium)
-                            .foregroundColor(net > 0 ? palette.red : net < 0 ? palette.green : palette.textDim).monospacedDigit()
-                    }
+                    changedFile(path, net: netChange(of: path, in: recent))
                 }
             }
+        }
+    }
+
+    /// The problems that appeared in the file minus the ones fixed there.
+    private func netChange(of path: String, in recent: [AuditFeedEvent]) -> Int {
+        recent.filter { $0.problem.path == path }.reduce(0) { $0 + ($1.kind == .appeared ? 1 : $1.kind == .fixed ? -1 : 0) }
+    }
+
+    private func changedFile(_ path: String, net: Int) -> some View {
+        HStack {
+            Text((path as NSString).lastPathComponent).uiFont(size: 12, design: .monospaced).foregroundColor(palette.accent)
+                .lineLimit(1).truncationMode(.middle).help(path)
+            Spacer()
+            Text(net > 0 ? "+\(net)" : net < 0 ? "−\(-net)" : "0").uiFont(size: 12, weight: .medium)
+                .foregroundColor(net > 0 ? palette.red : net < 0 ? palette.green : palette.textDim).monospacedDigit()
         }
     }
 

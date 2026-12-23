@@ -101,20 +101,24 @@ private struct SessionDictationButton: View {
                 Image(systemName: "exclamationmark.triangle").foregroundColor(palette.orange)
                 Text(message ?? "").textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             }
-            HStack {
-                if WhisperClient.microphoneStatus == .denied || WhisperClient.microphoneStatus == .restricted {
-                    Button("Open Microphone Settings") { DictationStatusView.openPrivacySettings("Privacy_Microphone") }
-                } else if WhisperClient.engine == .onDevice,
-                          OnDeviceSpeech.authorization == .denied || OnDeviceSpeech.authorization == .restricted {
-                    Button("Open Speech Recognition Settings") { DictationStatusView.openPrivacySettings("Privacy_SpeechRecognition") }
-                }
-                Spacer(minLength: 0)
-                Button("OK") { whisper.error = nil; nothingHeard = nil }
-            }
+            noticeActions
         }
         .uiFont(.caption)
         .padding(12)
         .frame(width: 320)
+    }
+
+    private var noticeActions: some View {
+        HStack {
+            if WhisperClient.microphoneStatus == .denied || WhisperClient.microphoneStatus == .restricted {
+                Button("Open Microphone Settings") { DictationStatusView.openPrivacySettings("Privacy_Microphone") }
+            } else if WhisperClient.engine == .onDevice,
+                      OnDeviceSpeech.authorization == .denied || OnDeviceSpeech.authorization == .restricted {
+                Button("Open Speech Recognition Settings") { DictationStatusView.openPrivacySettings("Privacy_SpeechRecognition") }
+            }
+            Spacer(minLength: 0)
+            Button("OK") { whisper.error = nil; nothingHeard = nil }
+        }
     }
 
     private func toggle() {
@@ -183,36 +187,7 @@ struct AITerminalPanel: View {
     var body: some View {
         GeometryReader { geometry in
             let compact = geometry.size.width < 420 * max(1, fontScale)
-            VStack(spacing: 0) {
-                tabBar(compact: compact)
-                AgentActivityBanner(monitor: terminals.activity, terminalID: terminals.shown?.id)
-                Divider().background(palette.border)
-                if let session = terminals.shown {
-                    HStack(spacing: 7) {
-                        Image(systemName: "exclamationmark.shield")
-                        if session.isRemote {
-                            Text("Local files and commands").fixedSize()
-                            Text(session.directory.path).lineLimit(1).truncationMode(.middle)
-                                .help(session.directory.path)
-                        } else {
-                            Text(compact ? "Unrestricted · \(session.title)" : "Unrestricted · \(session.title) · \(session.directory.path)")
-                                .lineLimit(1).truncationMode(.middle)
-                                .help(session.directory.path)
-                        }
-                        Spacer(minLength: 0)
-                        if !compact { Text("Changes: review below") }
-                    }
-                    .uiFont(size: 9).foregroundColor(palette.textDim)
-                    .padding(.horizontal, 8).padding(.vertical, 4)
-                    .background(palette.bgSidebar)
-                }
-                if let session = terminals.shown {
-                    TerminalHostView(session: session).id(session.id)
-                } else {
-                    placeholder(height: max(0, geometry.size.height - 40))
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            panelContent(compact: compact, height: geometry.size.height)
         }
         .background(palette.bg)
         .sheet(isPresented: $showRemoteConnections) { RemoteConnectionsView(terminals: terminals) }
@@ -238,6 +213,42 @@ struct AITerminalPanel: View {
         }
     }
 
+    private func panelContent(compact: Bool, height: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            tabBar(compact: compact)
+            AgentActivityBanner(monitor: terminals.activity, terminalID: terminals.shown?.id)
+            Divider().background(palette.border)
+            if let session = terminals.shown { accessNotice(session, compact: compact) }
+            if let session = terminals.shown {
+                TerminalHostView(session: session).id(session.id)
+            } else {
+                placeholder(height: max(0, height - 40))
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// The line above a terminal that says what the session may touch and where it runs.
+    private func accessNotice(_ session: TerminalSession, compact: Bool) -> some View {
+        HStack(spacing: 7) {
+            Image(systemName: "exclamationmark.shield")
+            if session.isRemote {
+                Text("Local files and commands").fixedSize()
+                Text(session.directory.path).lineLimit(1).truncationMode(.middle)
+                    .help(session.directory.path)
+            } else {
+                Text(compact ? "Unrestricted · \(session.title)" : "Unrestricted · \(session.title) · \(session.directory.path)")
+                    .lineLimit(1).truncationMode(.middle)
+                    .help(session.directory.path)
+            }
+            Spacer(minLength: 0)
+            if !compact { Text("Changes: review below") }
+        }
+        .uiFont(size: 9).foregroundColor(palette.textDim)
+        .padding(.horizontal, 8).padding(.vertical, 4)
+        .background(palette.bgSidebar)
+    }
+
     private func currentChoice() -> (tool: String, model: String) {
         let project = terminals.project
         let tool = AIAssistantPreferences.backend(project: project)
@@ -247,35 +258,50 @@ struct AITerminalPanel: View {
     private func tabBar(compact: Bool) -> some View {
         Group {
             if terminals.sessions.count == 1, let session = terminals.sessions.first {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 6) {
-                        terminalTab(session, compact: false).fixedSize(horizontal: true, vertical: false)
-                        Spacer(minLength: 0)
-                        terminalControls(compact: compact)
-                    }
-                    VStack(alignment: .leading, spacing: 4) {
-                        terminalTab(session, compact: false)
-                        HStack {
-                            Spacer(minLength: 0)
-                            terminalControls(compact: compact)
-                        }
-                    }
-                }
+                singleTabBar(session, compact: compact)
             } else {
-                HStack(spacing: 6) {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 2) {
-                            ForEach(terminals.sessions) { session in
-                                terminalTab(session, compact: compact)
-                            }
-                        }
-                    }
-                    terminalControls(compact: compact)
-                }
+                scrollingTabBar(compact: compact)
             }
         }
         .padding(.horizontal, 8).padding(.vertical, 4)
         .background(palette.bgSidebar)
+    }
+
+    /// One terminal: its tab beside the controls, or above them when both do not fit in a line.
+    private func singleTabBar(_ session: TerminalSession, compact: Bool) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) {
+                terminalTab(session, compact: false).fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 0)
+                terminalControls(compact: compact)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                terminalTab(session, compact: false)
+                trailingControls(compact: compact)
+            }
+        }
+    }
+
+    private func trailingControls(compact: Bool) -> some View {
+        HStack {
+            Spacer(minLength: 0)
+            terminalControls(compact: compact)
+        }
+    }
+
+    private func scrollingTabBar(compact: Bool) -> some View {
+        HStack(spacing: 6) {
+            ScrollView(.horizontal, showsIndicators: false) { tabStrip(compact: compact) }
+            terminalControls(compact: compact)
+        }
+    }
+
+    private func tabStrip(compact: Bool) -> some View {
+        HStack(spacing: 2) {
+            ForEach(terminals.sessions) { session in
+                terminalTab(session, compact: compact)
+            }
+        }
     }
 
     private func terminalTab(_ session: TerminalSession, compact: Bool) -> some View {
@@ -322,52 +348,14 @@ struct AITerminalPanel: View {
     private func placeholder(height: CGFloat) -> some View {
         ScrollView {
             VStack(spacing: 0) {
-                Image(systemName: "terminal")
-                    .uiFont(size: 24, weight: .medium)
-                    .foregroundColor(palette.accent)
-                    .frame(width: 56, height: 56)
-                    .background(palette.accent.opacity(0.10))
-                    .clipShape(RoundedRectangle(cornerRadius: 16))
-                    .padding(.bottom, 18)
-
-                Text("Start a session")
-                    .uiFont(size: 17, weight: .semibold)
-                    .foregroundColor(palette.textBright)
+                placeholderHeading
                 if terminals.workspaceRoot == nil && !folderOpen {
                     Text("Open a folder to start a terminal.")
                         .uiFont(size: 12).foregroundColor(palette.textDim)
                         .multilineTextAlignment(.center)
                         .padding(.top, 6)
                 } else {
-                    Text("Choose an assistant or open a shell in your project.")
-                        .uiFont(size: 12).foregroundColor(palette.textDim)
-                        .multilineTextAlignment(.center)
-                        .padding(.top, 6)
-                        .padding(.bottom, 22)
-
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 145 * min(fontScale, 1.5)), spacing: 8)], spacing: 8) {
-                        ForEach(TerminalProfile.allCases) { profile in
-                            Button { terminals.openAITerminal(profile) } label: {
-                                HStack(spacing: 10) {
-                                    Image(systemName: profile.icon)
-                                        .foregroundColor(palette.accent)
-                                        .frame(width: 20)
-                                    Text(profile.title).foregroundColor(palette.text)
-                                    Spacer(minLength: 0)
-                                    Image(systemName: "chevron.right")
-                                        .uiFont(size: 9, weight: .semibold)
-                                        .foregroundColor(palette.textDim)
-                                }
-                                .uiFont(size: 12, weight: .medium)
-                                .padding(.horizontal, 12).padding(.vertical, 12)
-                                .background(palette.bgSidebar)
-                                .overlay(RoundedRectangle(cornerRadius: 8).stroke(palette.border))
-                                .clipShape(RoundedRectangle(cornerRadius: 8))
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
+                    profileChoice
                 }
             }
             .frame(maxWidth: 500)
@@ -375,6 +363,54 @@ struct AITerminalPanel: View {
             .frame(maxWidth: .infinity, minHeight: height)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    @ViewBuilder private var placeholderHeading: some View {
+        Image(systemName: "terminal")
+            .uiFont(size: 24, weight: .medium)
+            .foregroundColor(palette.accent)
+            .frame(width: 56, height: 56)
+            .background(palette.accent.opacity(0.10))
+            .clipShape(RoundedRectangle(cornerRadius: 16))
+            .padding(.bottom, 18)
+
+        Text("Start a session")
+            .uiFont(size: 17, weight: .semibold)
+            .foregroundColor(palette.textBright)
+    }
+
+    @ViewBuilder private var profileChoice: some View {
+        Text("Choose an assistant or open a shell in your project.")
+            .uiFont(size: 12).foregroundColor(palette.textDim)
+            .multilineTextAlignment(.center)
+            .padding(.top, 6)
+            .padding(.bottom, 22)
+
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 145 * min(fontScale, 1.5)), spacing: 8)], spacing: 8) {
+            ForEach(TerminalProfile.allCases) { profile in profileButton(profile) }
+        }
+    }
+
+    private func profileButton(_ profile: TerminalProfile) -> some View {
+        Button { terminals.openAITerminal(profile) } label: {
+            HStack(spacing: 10) {
+                Image(systemName: profile.icon)
+                    .foregroundColor(palette.accent)
+                    .frame(width: 20)
+                Text(profile.title).foregroundColor(palette.text)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .uiFont(size: 9, weight: .semibold)
+                    .foregroundColor(palette.textDim)
+            }
+            .uiFont(size: 12, weight: .medium)
+            .padding(.horizontal, 12).padding(.vertical, 12)
+            .background(palette.bgSidebar)
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(palette.border))
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 

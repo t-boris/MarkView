@@ -66,15 +66,7 @@ struct ProjectChangeReviewTab: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text("Observed file changes").uiFont(.title3, weight: .semibold)
-                Spacer()
-                if review.isScanning { ProgressView().controlSize(.small) }
-                Button { tasks.store(Task { await review.refresh() }, for: "refresh") } label: { Label("Refresh", systemImage: "arrow.clockwise") }
-                Button("Mark reviewed") { tasks.store(Task { await review.acknowledge() }, for: "acknowledge") }
-                    .disabled(review.changes.isEmpty)
-                    .help("Take the files as they are now as the new starting point. Nothing is applied or reverted.")
-            }.padding(12)
+            titleBar
             Text("Changes since this project opened. MarkView observes disk files; the source of each change is unknown. Original files remain on disk; reviewing does not apply or revert anything.")
                 .uiFont(size: 10).foregroundColor(palette.textDim)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.bottom, 8)
@@ -84,15 +76,31 @@ struct ProjectChangeReviewTab: View {
                     .uiFont(size: 11).foregroundColor(palette.textDim)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                HStack(spacing: 0) {
-                    fileList
-                    Divider()
-                    if let selected { detail(selected) }
-                }
+                filesAndChanges
             }
         }
         .background(palette.bg)
         .onAppear { if selectedPath == nil { selectedPath = review.changes.first?.path } }
+    }
+
+    private var titleBar: some View {
+        HStack {
+            Text("Observed file changes").uiFont(.title3, weight: .semibold)
+            Spacer()
+            if review.isScanning { ProgressView().controlSize(.small) }
+            Button { tasks.store(Task { await review.refresh() }, for: "refresh") } label: { Label("Refresh", systemImage: "arrow.clockwise") }
+            Button("Mark reviewed") { tasks.store(Task { await review.acknowledge() }, for: "acknowledge") }
+                .disabled(review.changes.isEmpty)
+                .help("Take the files as they are now as the new starting point. Nothing is applied or reverted.")
+        }.padding(12)
+    }
+
+    private var filesAndChanges: some View {
+        HStack(spacing: 0) {
+            fileList
+            Divider()
+            if let selected { detail(selected) }
+        }
     }
 
     private var fileList: some View {
@@ -122,31 +130,7 @@ struct ProjectChangeReviewTab: View {
         return VStack(spacing: 0) {
             header(change, key: key, explanation: explanation)
             Divider()
-            if computing {
-                ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if Self.isUnreadable(change) {
-                note("No readable text is available for this file, so its changes cannot be shown line by line. It is a binary file or a large one; MarkView only knows that it changed.")
-            } else if hunks.isEmpty {
-                note("The text of this file is the same; only its date or line endings changed.")
-            } else {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 14) {
-                            if let explanation, !explanation.summary.isEmpty {
-                                Text(explanation.summary).uiFont(size: 11)
-                                    .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(RoundedRectangle(cornerRadius: 6).fill(palette.bgActive))
-                            }
-                            ForEach(hunks) { hunk in
-                                hunkCard(hunk, count: hunks.count, explanation: explanation?.hunks[hunk.id]).id(hunk.id)
-                            }
-                        }.padding(12)
-                    }
-                    .onChange(of: focusedHunk) { index in
-                        withAnimation { proxy.scrollTo(index, anchor: .top) }
-                    }
-                }
-            }
+            changes(change, explanation: explanation)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // The changes of the selected file, computed off the main thread and again when its text changes.
@@ -159,32 +143,78 @@ struct ProjectChangeReviewTab: View {
         }
     }
 
+    /// The changes one by one, or why there are none to show.
+    @ViewBuilder
+    private func changes(_ change: ProjectChange, explanation: ChangeExplanation?) -> some View {
+        if computing {
+            ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if Self.isUnreadable(change) {
+            note("No readable text is available for this file, so its changes cannot be shown line by line. It is a binary file or a large one; MarkView only knows that it changed.")
+        } else if hunks.isEmpty {
+            note("The text of this file is the same; only its date or line endings changed.")
+        } else {
+            hunkList(explanation)
+        }
+    }
+
+    private func hunkList(_ explanation: ChangeExplanation?) -> some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                hunkCards(explanation)
+            }
+            .onChange(of: focusedHunk) { index in
+                withAnimation { proxy.scrollTo(index, anchor: .top) }
+            }
+        }
+    }
+
+    private func hunkCards(_ explanation: ChangeExplanation?) -> some View {
+        LazyVStack(alignment: .leading, spacing: 14) {
+            if let explanation, !explanation.summary.isEmpty {
+                Text(explanation.summary).uiFont(size: 11)
+                    .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(palette.bgActive))
+            }
+            ForEach(hunks) { hunk in
+                hunkCard(hunk, count: hunks.count, explanation: explanation?.hunks[hunk.id]).id(hunk.id)
+            }
+        }.padding(12)
+    }
+
     private func header(_ change: ProjectChange, key: String, explanation: ChangeExplanation?) -> some View {
-        let added = hunks.reduce(0) { $0 + $1.added }, removed = hunks.reduce(0) { $0 + $1.removed }
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Text(change.path).uiFont(size: 12, weight: .semibold).lineLimit(1).truncationMode(.middle)
-                    .textSelection(.enabled).help(change.path)
-                Spacer(minLength: 8)
-                if change.kind != .deleted, let root = fileTree.rootNode?.url {
-                    Button("Open in Files") { window?.openFile(root.appendingPathComponent(change.path)) }
-                }
-            }
-            // The counts and the buttons share a row when there is room, and take two when the tab is narrow.
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 10) {
-                    stats(change, added: added, removed: removed)
-                    Spacer(minLength: 8)
-                    controls(change, key: key, explanation: explanation)
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    stats(change, added: added, removed: removed)
-                    HStack(spacing: 10) { controls(change, key: key, explanation: explanation); Spacer(minLength: 0) }
-                }
-            }
-            .uiFont(size: 10)
+        VStack(alignment: .leading, spacing: 6) {
+            pathRow(change)
+            countsAndControls(change, key: key, explanation: explanation)
         }
         .padding(10)
+    }
+
+    private func pathRow(_ change: ProjectChange) -> some View {
+        HStack(spacing: 8) {
+            Text(change.path).uiFont(size: 12, weight: .semibold).lineLimit(1).truncationMode(.middle)
+                .textSelection(.enabled).help(change.path)
+            Spacer(minLength: 8)
+            if change.kind != .deleted, let root = fileTree.rootNode?.url {
+                Button("Open in Files") { window?.openFile(root.appendingPathComponent(change.path)) }
+            }
+        }
+    }
+
+    /// The counts and the buttons share a row when there is room, and take two when the tab is narrow.
+    private func countsAndControls(_ change: ProjectChange, key: String, explanation: ChangeExplanation?) -> some View {
+        let added = hunks.reduce(0) { $0 + $1.added }, removed = hunks.reduce(0) { $0 + $1.removed }
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                stats(change, added: added, removed: removed)
+                Spacer(minLength: 8)
+                controls(change, key: key, explanation: explanation)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                stats(change, added: added, removed: removed)
+                HStack(spacing: 10) { controls(change, key: key, explanation: explanation); Spacer(minLength: 0) }
+            }
+        }
+        .uiFont(size: 10)
     }
 
     private func stats(_ change: ProjectChange, added: Int, removed: Int) -> some View {

@@ -87,14 +87,18 @@ struct CockpitSupervisorDecidedCard: View {
                 CockpitMarkdownView(text: message.text, fontSize: 12).textSelection(.enabled)
                 Text(outcome(message) + bound)
                     .uiFont(size: 11).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 8) {
-                    if talks { toggle(open: "Show the conversation") }
-                    if run.isUnfinished, !phase.isFinished {
-                        Button("Open remaining plan") { session.openPlanForRun(run) }.buttonStyle(.bordered).controlSize(.small)
-                    }
-                }
+                decisionActions
             }
             Spacer(minLength: 0)
+        }
+    }
+
+    private var decisionActions: some View {
+        HStack(spacing: 8) {
+            if talks { toggle(open: "Show the conversation") }
+            if run.isUnfinished, !phase.isFinished {
+                Button("Open remaining plan") { session.openPlanForRun(run) }.buttonStyle(.bordered).controlSize(.small)
+            }
         }
     }
 
@@ -132,24 +136,34 @@ struct CockpitWaitingForOwnerCard: View {
                 Text("The supervisor may not decide these. The run goes on without them; each one names what you do.")
                     .uiFont(size: 11).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true)
                 ForEach(waiting) { item in
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
-                            Text(item.title).uiFont(size: 12, weight: .semibold).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                            CockpitChip(text: item.kind.label, icon: icon(item.kind), tint: palette.orange)
-                        }
-                        Text(item.need).uiFont(size: 11).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                    }
-                    .padding(.vertical, 4)
-                    .overlay(alignment: .top) { Rectangle().fill(palette.text.opacity(0.05)).frame(height: 1) }
+                    waitingRow(item)
                 }
-                if phase.isFinished || !run.isUnfinished, CockpitAutopilot.waitingPlan(for: run) != nil {
-                    Button("Open the waiting steps as a new plan") { session.openWaitingAsPlan(run) }
-                        .buttonStyle(.bordered).controlSize(.small)
-                        .help("A new plan of the parked steps, to run once you have done what they need.")
-                }
+                openAsPlan
             }
             Spacer(minLength: 0)
         }.cockpitCard(outline: palette.orange)
+    }
+
+    private func waitingRow(_ item: CockpitConversation.Waiting) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                Text(item.title).uiFont(size: 12, weight: .semibold).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                CockpitChip(text: item.kind.label, icon: icon(item.kind), tint: palette.orange)
+            }
+            Text(item.need).uiFont(size: 11).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+        }
+        .padding(.vertical, 4)
+        .overlay(alignment: .top) { Rectangle().fill(palette.text.opacity(0.05)).frame(height: 1) }
+    }
+
+    /// Offered once the run no longer goes on and a plan can be made of what is parked.
+    @ViewBuilder
+    private var openAsPlan: some View {
+        if phase.isFinished || !run.isUnfinished, CockpitAutopilot.waitingPlan(for: run) != nil {
+            Button("Open the waiting steps as a new plan") { session.openWaitingAsPlan(run) }
+                .buttonStyle(.bordered).controlSize(.small)
+                .help("A new plan of the parked steps, to run once you have done what they need.")
+        }
     }
 
     private func icon(_ kind: CockpitConversation.Waiting.Kind) -> String {

@@ -1,6 +1,20 @@
 import AppKit
 import QuartzCore
 
+/// The clock of a keyframed science animation: one cycle, the fraction of it already passed, and how the frames are timed and joined.
+struct FrameTiming {
+    var seconds: Double
+    var phase: Double = 0
+    var times: [CGFloat]? = nil
+    var mode: CAAnimationCalculationMode = .linear
+}
+
+/// One there-and-back of a science animation: how long it takes and where in it the layer starts, in seconds.
+struct PulseBeat {
+    var seconds: Double
+    var offset: Double = 0
+}
+
 extension BackdropBuilder {
     /// Common brightness and time scale for the window-sized science backgrounds.
     func scienceStage() -> CALayer {
@@ -39,24 +53,21 @@ extension BackdropBuilder {
         return disc
     }
 
-    func scienceFrames<Value>(
-        _ target: CALayer, _ keyPath: String, values: [Value], seconds: Double,
-        phase: Double = 0, times: [CGFloat]? = nil, mode: CAAnimationCalculationMode = .linear
-    ) {
+    func scienceFrames<Value>(_ target: CALayer, _ keyPath: String, values: [Value], timing: FrameTiming) {
         guard animated else { return }
         let frames = CAKeyframeAnimation(keyPath: keyPath)
         frames.values = values
-        frames.keyTimes = times?.map { NSNumber(value: Double($0)) }
-        frames.calculationMode = mode
-        frames.duration = seconds
-        frames.timeOffset = phase * seconds
+        frames.keyTimes = timing.times?.map { NSNumber(value: Double($0)) }
+        frames.calculationMode = timing.mode
+        frames.duration = timing.seconds
+        frames.timeOffset = timing.phase * timing.seconds
         frames.repeatCount = .infinity
         target.add(frames, forKey: keyPath)
     }
 
-    func sciencePulse(_ target: CALayer, _ keyPath: String, from: Double, to: Double, seconds: Double, offset: Double = 0) {
+    func sciencePulse(_ target: CALayer, _ keyPath: String, from: Double, to: Double, beat: PulseBeat) {
         guard animated else { return }
-        target.add(basic(keyPath, from: from, to: to, seconds: seconds, offset: offset, reverses: true, eased: true), forKey: keyPath)
+        target.add(basic(keyPath, from: from, to: to, seconds: beat.seconds, style: .swaying(at: beat.offset)), forKey: keyPath)
     }
 }
 
@@ -102,63 +113,75 @@ private extension BackdropBuilder {
         // playback loop closed while keeping the local Gaussian displacement.
         for column in 0..<6 {
             for row in 0..<4 {
-                let x = (CGFloat(column) + random.range(0.16, 0.84)) / 6
-                let y = (CGFloat(row) + random.range(0.13, 0.87)) / 4
-                let point = sciencePoint(x * size.width, y * size.height)
-                let tint = column < 3 ? colors.cyan : colors.orange
-                let scale = random.range(0.8, 1.35)
-                let molecule = layer(frame: point, width: 44, height: 36)
-                molecule.name = "diffusing-molecule"
-                stage.addSublayer(molecule)
-                drawMolecule(in: molecule, tint: tint, scale: scale, bent: row.isMultiple(of: 2))
-                let phase = Double(random.unit())
-                let duration = Double(random.range(28, 44))
-                let track = diffusionTrack(from: point, spread: spread, random: &random)
-                scienceFrames(molecule, "position", values: track.map(NSValue.init(point:)), seconds: duration, phase: phase)
-                sciencePulse(molecule, "transform.rotation.z", from: -0.55, to: 0.55, seconds: duration * 0.42, offset: phase * duration)
+                addDiffusingMolecule(to: stage, cell: (column, row), spread: spread, random: &random)
             }
         }
         for column in 0..<4 {
-            let point = sciencePoint(size.width * (CGFloat(column) + 0.5) / 4,
-                                     size.height * [0.76, 0.23, 0.73, 0.27][column])
-            let pair = layer(frame: point, width: 100, height: 90)
-            pair.name = "reversible-association"
-            stage.addSublayer(pair)
-            let duration = 46 + Double(column) * 4
-            let phase = 0.19 * Double(column)
-            let center = sciencePoint(50, 45)
-            let separation = associationTrack(angle: CGFloat(column) * 1.13 - 0.76, random: &random)
-            let linkPaths = separation.map { vector in
-                let distance = hypot(vector.x, vector.y)
-                let halfLink = max(0, distance / 2 - 5)
-                let x = vector.x * halfLink / distance
-                let y = vector.y * halfLink / distance
-                return scienceLine([sciencePoint(center.x - x, center.y - y), sciencePoint(center.x + x, center.y + y)])
-            }
-            let link = shape(linkPaths[0], stroke: colors.cyan.withAlphaComponent(0.79), width: 1.4)
-            link.name = "association-link"
-            link.lineDashPattern = [2, 3]
-            let visibility = separation.map { vector in
-                min(1, max(0, (24 - hypot(vector.x, vector.y)) / 4))
-            }
-            link.opacity = Float(visibility[0])
-            pair.addSublayer(link)
-            scienceFrames(link, "path", values: linkPaths, seconds: duration, phase: phase)
-            scienceFrames(link, "opacity", values: visibility, seconds: duration, phase: phase)
-
-            for side: CGFloat in [-1, 1] {
-                let positions = separation.map { vector in
-                    sciencePoint(center.x + side * vector.x / 2, center.y + side * vector.y / 2)
-                }
-                let unit = layer(frame: positions[0], width: 44, height: 36)
-                drawMolecule(in: unit, tint: side < 0 ? colors.blue : colors.cyan, scale: 0.82, bent: true)
-                pair.addSublayer(unit)
-                scienceFrames(unit, "position", values: positions.map(NSValue.init(point:)), seconds: duration, phase: phase)
-            }
-            let track = diffusionTrack(from: point, spread: spread * 0.48, random: &random)
-            scienceFrames(pair, "position", values: track.map(NSValue.init(point:)), seconds: duration, phase: phase)
+            addAssociatingPair(to: stage, column: column, spread: spread, random: &random)
         }
         return stage
+    }
+
+    private func addDiffusingMolecule(to stage: CALayer, cell: (column: Int, row: Int), spread: CGFloat, random: inout BackdropRandom) {
+        let x = (CGFloat(cell.column) + random.range(0.16, 0.84)) / 6
+        let y = (CGFloat(cell.row) + random.range(0.13, 0.87)) / 4
+        let point = sciencePoint(x * size.width, y * size.height)
+        let tint = cell.column < 3 ? colors.cyan : colors.orange
+        let scale = random.range(0.8, 1.35)
+        let molecule = layer(frame: point, width: 44, height: 36)
+        molecule.name = "diffusing-molecule"
+        stage.addSublayer(molecule)
+        drawMolecule(in: molecule, tint: tint, scale: scale, bent: cell.row.isMultiple(of: 2))
+        let phase = Double(random.unit())
+        let duration = Double(random.range(28, 44))
+        let track = diffusionTrack(from: point, spread: spread, random: &random)
+        scienceFrames(molecule, "position", values: track.map(NSValue.init(point:)), timing: FrameTiming(seconds: duration, phase: phase))
+        sciencePulse(molecule, "transform.rotation.z", from: -0.55, to: 0.55, beat: PulseBeat(seconds: duration * 0.42, offset: phase * duration))
+    }
+
+    /// Two molecules that wander together, linked only while they are close.
+    private func addAssociatingPair(to stage: CALayer, column: Int, spread: CGFloat, random: inout BackdropRandom) {
+        let point = sciencePoint(size.width * (CGFloat(column) + 0.5) / 4,
+                                 size.height * [0.76, 0.23, 0.73, 0.27][column])
+        let pair = layer(frame: point, width: 100, height: 90)
+        pair.name = "reversible-association"
+        stage.addSublayer(pair)
+        let timing = FrameTiming(seconds: 46 + Double(column) * 4, phase: 0.19 * Double(column))
+        let center = sciencePoint(50, 45)
+        let separation = associationTrack(angle: CGFloat(column) * 1.13 - 0.76, random: &random)
+        addAssociationLink(to: pair, center: center, separation: separation, timing: timing)
+
+        for side: CGFloat in [-1, 1] {
+            let positions = separation.map { vector in
+                sciencePoint(center.x + side * vector.x / 2, center.y + side * vector.y / 2)
+            }
+            let unit = layer(frame: positions[0], width: 44, height: 36)
+            drawMolecule(in: unit, tint: side < 0 ? colors.blue : colors.cyan, scale: 0.82, bent: true)
+            pair.addSublayer(unit)
+            scienceFrames(unit, "position", values: positions.map(NSValue.init(point:)), timing: timing)
+        }
+        let track = diffusionTrack(from: point, spread: spread * 0.48, random: &random)
+        scienceFrames(pair, "position", values: track.map(NSValue.init(point:)), timing: timing)
+    }
+
+    private func addAssociationLink(to pair: CALayer, center: CGPoint, separation: [CGPoint], timing: FrameTiming) {
+        let linkPaths = separation.map { vector in
+            let distance = hypot(vector.x, vector.y)
+            let halfLink = max(0, distance / 2 - 5)
+            let x = vector.x * halfLink / distance
+            let y = vector.y * halfLink / distance
+            return scienceLine([sciencePoint(center.x - x, center.y - y), sciencePoint(center.x + x, center.y + y)])
+        }
+        let link = shape(linkPaths[0], stroke: colors.cyan.withAlphaComponent(0.79), width: 1.4)
+        link.name = "association-link"
+        link.lineDashPattern = [2, 3]
+        let visibility = separation.map { vector in
+            min(1, max(0, (24 - hypot(vector.x, vector.y)) / 4))
+        }
+        link.opacity = Float(visibility[0])
+        pair.addSublayer(link)
+        scienceFrames(link, "path", values: linkPaths, timing: timing)
+        scienceFrames(link, "opacity", values: visibility, timing: timing)
     }
 
     func drawMolecule(in holder: CALayer, tint: NSColor, scale: CGFloat, bent: Bool) {

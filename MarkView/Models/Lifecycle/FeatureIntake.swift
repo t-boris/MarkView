@@ -167,7 +167,7 @@ extension FeatureAssistant {
               let slug = store.createFeature(title: object["title"] as? String ?? "New feature", idea: object["idea"] as? String ?? dump)
         else { return nil }
         writeIntakeSections(object, to: slug)
-        applyUnderstanding(object, to: slug)
+        applyUnderstanding(object, to: slug, replacingNotes: true)
         // The raw material stays as the feature's first source.
         let intake = await ingest(.text(title: "Original request", text: dump, kind: "intake"), into: slug)
         createIntakeRequirements(object, source: intake, in: slug)

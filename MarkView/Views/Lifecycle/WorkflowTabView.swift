@@ -11,10 +11,10 @@ import MarkViewCore
 /// graphically or as the JSON of `.dde/workflow/workflow.json`. Saving is checked as a whole; a status or process that work items
 /// still use is removed only after a person chose what replaces it (DEC-021).
 struct WorkflowTabView: View {
-    @Environment(\.palette) private var palette
+    @Environment(\.palette) var palette
     @ObservedObject var store: FeatureStore
     @ObservedObject var editor: WorkflowEditorModel
-    @State private var processToRemove: RuleVariant?
+    @State var processToRemove: RuleVariant?
 
     private var load: WorkflowLoad { store.lifecycle.workflowLoad }
     private var editable: Bool { load.isEditable && store.root != nil }
@@ -43,15 +43,7 @@ struct WorkflowTabView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text("Workflow").uiFont(size: 15, weight: .semibold)
-                Text(ProjectPaths.workflowRelativePath).uiFont(size: 10, design: .monospaced).foregroundColor(palette.textDim).lineLimit(1)
-                Spacer(minLength: 8)
-                Picker("", selection: Binding(get: { editor.mode }, set: { editor.switchMode($0, store: store) })) {
-                    ForEach(WorkflowEditorModel.Mode.allCases) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented).labelsHidden().frame(width: 170)
-            }
+            titleRow
             Text("How work moves in this project: the statuses of features and bugs, who may make each step and on what evidence, and the processes an item can follow. This is the authority for transitions; the Definition of Done and the project instructions only guide the work. Settings keeps the templates a process starts from.")
                 .uiFont(size: 11).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true)
             if let problem = load.problem {
@@ -62,20 +54,38 @@ struct WorkflowTabView: View {
                                        review: { editor.apply(proposal) }, dismiss: { store.lifecycle.dismissWorkflowProposal() })
             }
             if editor.mode == .visual {
-                HStack(spacing: 8) {
-                    Text("Name").uiFont(size: 11)
-                    TextField("Workflow name", text: $editor.draft.name).textFieldStyle(.roundedBorder).frame(maxWidth: 260)
-                    Spacer(minLength: 0)
-                    flowButton
-                    Text("Revision \(editor.draft.revision)").uiFont(size: 10).foregroundColor(palette.textDim)
-                }
-                Picker("", selection: $editor.page) {
-                    ForEach(WorkflowEditorModel.Page.allCases) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented).labelsHidden()
+                visualControls
             }
         }
         .padding(16)
+    }
+
+    private var titleRow: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text("Workflow").uiFont(size: 15, weight: .semibold)
+            Text(ProjectPaths.workflowRelativePath).uiFont(size: 10, design: .monospaced).foregroundColor(palette.textDim).lineLimit(1)
+            Spacer(minLength: 8)
+            Picker("", selection: Binding(get: { editor.mode }, set: { editor.switchMode($0, store: store) })) {
+                ForEach(WorkflowEditorModel.Mode.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented).labelsHidden().frame(width: 170)
+        }
+    }
+
+    /// The name, flow and page of the graphical view.
+    @ViewBuilder
+    private var visualControls: some View {
+        HStack(spacing: 8) {
+            Text("Name").uiFont(size: 11)
+            TextField("Workflow name", text: $editor.draft.name).textFieldStyle(.roundedBorder).frame(maxWidth: 260)
+            Spacer(minLength: 0)
+            flowButton
+            Text("Revision \(editor.draft.revision)").uiFont(size: 10).foregroundColor(palette.textDim)
+        }
+        Picker("", selection: $editor.page) {
+            ForEach(WorkflowEditorModel.Page.allCases) { Text($0.rawValue).tag($0) }
+        }
+        .pickerStyle(.segmented).labelsHidden()
     }
 
     // MARK: Flows
@@ -141,175 +151,6 @@ struct WorkflowTabView: View {
     }
 
 
-    // MARK: Processes
-
-    private var processesEditor: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            sectionTitle("Processes", "A process is how one kind of work moves: how it reaches the default branch, which checks must pass, which event counts as delivery, who accepts it and, when it has transitions of its own, which steps it takes between the statuses of its type. A person picks one for each item; the workflow's current rules apply to its next step.")
-            ForEach(Self.allKinds, id: \.self) { kind in
-                Text(kind.rawValue.capitalized + " processes").uiFont(size: 11, weight: .semibold).padding(.top, 4)
-                ForEach(editor.draft.variants(for: kind)) { processRow($0.id) }
-            }
-            addProcessMenu
-            HStack(spacing: 12) {
-                defaultPicker(.feature, $editor.draft.defaultFeatureVariant)
-                defaultPicker(.bug, $editor.draft.defaultBugVariant)
-            }
-        }
-        .confirmationDialog("Choose a new default process", isPresented: Binding(
-            get: { processToRemove != nil }, set: { if !$0 { processToRemove = nil } }
-        ), titleVisibility: .visible, presenting: processToRemove) { process in
-            ForEach(editor.draft.variants(for: process.kind).filter { $0.id != process.id }) { candidate in
-                Button("\(candidate.name) (\(candidate.id))") {
-                    editor.removeProcess(process.id, replacementDefault: candidate.id)
-                }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: { process in
-            Text("“\(process.name)” is the default for new \(process.kind.rawValue)s. Choose which process they will use after you remove it.")
-        }
-    }
-
-    private var addProcessMenu: some View {
-        Menu {
-            ForEach(Self.allKinds, id: \.self) { kind in
-                Menu(kind.rawValue.capitalized) {
-                    Section("With transitions of its own") {
-                        ForEach(ProcessTemplate.allCases.filter { $0.applies(to: kind) }) { template in
-                            Button(template.title) { addProcess(template, kind) }
-                        }
-                    }
-                    Section("Following the transitions of the type") {
-                        ForEach(VariantTemplate.allCases, id: \.self) { template in
-                            Button(template.title) { addProcess(template, kind) }
-                        }
-                    }
-                }
-            }
-        } label: { Label("New process from a template", systemImage: "plus") }
-        .fixedSize().controlSize(.small)
-    }
-
-    private func defaultPicker(_ kind: IssueKind, _ selection: Binding<String>) -> some View {
-        HStack(spacing: 6) {
-            Text("Default for new \(kind.rawValue)s").uiFont(size: 11)
-            Picker("", selection: selection) { ForEach(editor.draft.variants(for: kind)) { Text($0.name).tag($0.id) } }
-                .labelsHidden().frame(width: 190)
-        }
-    }
-
-    private func processRow(_ id: String) -> some View {
-        let variant = editor.variantBinding(id)
-        let process = variant.wrappedValue
-        let own = process.rules != nil
-        let canRemove = editor.draft.variants(for: process.kind).count > 1
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                TextField("Name", text: variant.name).textFieldStyle(.roundedBorder)
-                Text(id).uiFont(size: 9, design: .monospaced).foregroundColor(palette.textDim).lineLimit(1)
-                Button { removeProcess(process) } label: { Image(systemName: "trash") }
-                    .buttonStyle(.plain)
-                    .disabled(!canRemove)
-                    .accessibilityLabel("Remove process \(process.name)")
-                    .help(canRemove ? "Remove this process. Items that use it follow a process you choose when you save."
-                          : "Keep at least one process for \(process.kind.rawValue)s.")
-            }
-            flowStrip(id)
-            WorkflowProcessControls(variant: variant, parts: .all)
-            Text(variant.wrappedValue.description).uiFont(size: 9).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true)
-            transitionsSection(id, own: own)
-        }
-        .padding(8)
-        .background(RoundedRectangle(cornerRadius: 6).fill(palette.bgInput))
-    }
-
-    /// The statuses of the type in order, the ones this process uses lit and coloured by role, the others dim: the shape of the
-    /// process at a glance.
-    private func flowStrip(_ id: String) -> some View {
-        let kind = editor.draft.variant(id)?.kind ?? .feature
-        let statuses = editor.draft.lifecycle(kind).statuses
-        let table = editor.draft.lifecycle(kind, variant: id).rules
-        let used = table.reduce(into: Set<String>()) { $0.formUnion($1.from); $0.insert($1.to) }
-        return ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 4) {
-                ForEach(statuses) { status in
-                    let lit = used.contains(status.id)
-                    Text(status.title).uiFont(size: 9, weight: .medium)
-                        .padding(.horizontal, 6).padding(.vertical, 2)
-                        .foregroundColor(lit ? roleColor(status.role) : palette.textDim)
-                        .background(Capsule().fill((lit ? roleColor(status.role) : palette.textDim).opacity(lit ? 0.16 : 0.08)))
-                        .help(lit ? "\(status.title): used by this process" : "\(status.title): this process has no transition to or from it")
-                }
-            }
-        }
-    }
-
-    private func roleColor(_ role: LifecycleRole) -> Color {
-        switch role {
-        case .notStarted: return palette.textDim
-        case .active: return palette.blue
-        case .completed: return palette.green
-        case .cancelled: return palette.orange
-        }
-    }
-
-    private func transitionsSection(_ id: String, own: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if own {
-                DisclosureGroup(isExpanded: Binding(get: { editor.expanded.contains(id) },
-                                                    set: { if $0 { editor.expanded.insert(id) } else { editor.expanded.remove(id) } })) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        WorkflowTransitionsEditor(editor: editor, scope: .process(id))
-                        Button("Follow the transitions of the type again") { followType(id) }
-                            .controlSize(.small).help("Drops the transitions of this process; it reads those of its type.")
-                    }
-                    .padding(.top, 6)
-                } label: {
-                    Text("Own transitions (\(editor.draft.variant(id)?.rules?.count ?? 0))").uiFont(size: 11, weight: .medium)
-                }
-            } else {
-                HStack(spacing: 8) {
-                    Text("Follows the transitions of its type.").uiFont(size: 10).foregroundColor(palette.textDim)
-                    Button("Give it its own transitions") { giveOwnTransitions(id) }.controlSize(.small)
-                        .help("Starts from a copy of the transitions of the type, to change for this process only.")
-                }
-            }
-        }
-    }
-
-    private func addProcess(_ template: ProcessTemplate, _ kind: IssueKind) {
-        let base = template == .quickFeature ? ProcessTemplate.quickFeatureID : kind.rawValue + "-" + template.rawValue
-        let id = editor.draft.freshVariantID(base)
-        editor.draft.variants.append(template.variant(kind: kind, id: id, in: editor.draft))
-        editor.expanded.insert(id)
-    }
-
-    private func addProcess(_ template: VariantTemplate, _ kind: IssueKind) {
-        let id = editor.draft.freshVariantID(kind.rawValue + "-" + template.rawValue)
-        editor.draft.variants.append(template.variant(kind: kind, id: id))
-    }
-
-    private func removeProcess(_ process: RuleVariant) {
-        if editor.draft.defaultVariantID(process.kind) == process.id,
-           editor.draft.variants(for: process.kind).count > 2 {
-            processToRemove = process
-        } else {
-            editor.removeProcess(process.id)
-        }
-    }
-
-    private func giveOwnTransitions(_ id: String) {
-        guard let index = editor.draft.variants.firstIndex(where: { $0.id == id }) else { return }
-        editor.draft.variants[index].rules = editor.draft.lifecycle(editor.draft.variants[index].kind).rules
-        editor.expanded.insert(id)
-    }
-
-    private func followType(_ id: String) {
-        guard let index = editor.draft.variants.firstIndex(where: { $0.id == id }) else { return }
-        editor.draft.variants[index].rules = nil
-        editor.expanded.remove(id)
-    }
-
     // MARK: Items that lose a status or a process (DEC-021)
 
     private var impactEditor: some View {
@@ -317,34 +158,45 @@ struct WorkflowTabView: View {
             sectionTitle("Work items that need a replacement", "Some work items use a status or a process this change removes. Choose what they move to; each move is recorded in the item's history.")
             ForEach(editor.impact.statuses.keys.sorted { $0.rawValue < $1.rawValue }, id: \.self) { kind in
                 ForEach((editor.impact.statuses[kind] ?? [:]).keys.sorted(), id: \.self) { status in
-                    HStack(spacing: 8) {
-                        Text("\(kind.rawValue.capitalized) status “\(status)” — \((editor.impact.statuses[kind]?[status] ?? []).joined(separator: ", "))")
-                            .uiFont(size: 11).fixedSize(horizontal: false, vertical: true)
-                        Spacer()
-                        Picker("", selection: Binding(get: { editor.statusChoices["\(kind.rawValue):\(status)"] ?? "" },
-                                                      set: { editor.statusChoices["\(kind.rawValue):\(status)"] = $0 })) {
-                            Text("Choose…").tag("")
-                            ForEach(editor.draft.lifecycle(kind).statuses) { Text($0.title).tag($0.id) }
-                        }
-                        .labelsHidden().frame(width: 170)
-                    }
+                    statusReplacementRow(kind, status)
                 }
             }
             ForEach(editor.impact.variants.keys.sorted(), id: \.self) { variant in
-                HStack(spacing: 8) {
-                    Text("Process “\(variant)” — \((editor.impact.variants[variant] ?? []).joined(separator: ", "))")
-                        .uiFont(size: 11).fixedSize(horizontal: false, vertical: true)
-                    Spacer()
-                    Picker("", selection: Binding(get: { editor.variantChoices[variant] ?? "" }, set: { editor.variantChoices[variant] = $0 })) {
-                        Text("Choose…").tag("")
-                        ForEach(editor.draft.variants(for: store.lifecycle.workflow.variant(variant)?.kind ?? .feature)) { Text($0.name).tag($0.id) }
-                    }
-                    .labelsHidden().frame(width: 170)
-                }
+                variantReplacementRow(variant)
             }
         }
         .padding(8)
         .background(palette.orange.opacity(0.08)).cornerRadius(6)
+    }
+
+    private func statusReplacementRow(_ kind: IssueKind, _ status: String) -> some View {
+        HStack(spacing: 8) {
+            Text("\(kind.rawValue.capitalized) status “\(status)” — \((editor.impact.statuses[kind]?[status] ?? []).joined(separator: ", "))")
+                .uiFont(size: 11).fixedSize(horizontal: false, vertical: true)
+            Spacer()
+            Picker("", selection: statusChoice("\(kind.rawValue):\(status)")) {
+                Text("Choose…").tag("")
+                ForEach(editor.draft.lifecycle(kind).statuses) { Text($0.title).tag($0.id) }
+            }
+            .labelsHidden().frame(width: 170)
+        }
+    }
+
+    private func statusChoice(_ key: String) -> Binding<String> {
+        Binding(get: { editor.statusChoices[key] ?? "" }, set: { editor.statusChoices[key] = $0 })
+    }
+
+    private func variantReplacementRow(_ variant: String) -> some View {
+        HStack(spacing: 8) {
+            Text("Process “\(variant)” — \((editor.impact.variants[variant] ?? []).joined(separator: ", "))")
+                .uiFont(size: 11).fixedSize(horizontal: false, vertical: true)
+            Spacer()
+            Picker("", selection: Binding(get: { editor.variantChoices[variant] ?? "" }, set: { editor.variantChoices[variant] = $0 })) {
+                Text("Choose…").tag("")
+                ForEach(editor.draft.variants(for: store.lifecycle.workflow.variant(variant)?.kind ?? .feature)) { Text($0.name).tag($0.id) }
+            }
+            .labelsHidden().frame(width: 170)
+        }
     }
 
     // MARK: Footer
@@ -356,21 +208,25 @@ struct WorkflowTabView: View {
             }
             if problems.count > 4 { Text("… and \(problems.count - 4) more").uiFont(size: 10).foregroundColor(palette.red) }
             if let message = editor.message { Text(message).uiFont(size: 11).foregroundColor(palette.orange).fixedSize(horizontal: false, vertical: true) }
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) {
-                    resetButton
-                    reloadButton
-                    Spacer(minLength: 8)
-                    dirtyLabel
-                    saveButton
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 8) { dirtyLabel; Spacer(minLength: 8); saveButton }
-                    HStack(spacing: 8) { resetButton; reloadButton; Spacer(minLength: 0) }
-                }
-            }
+            footerButtons
         }
         .padding(16)
+    }
+
+    private var footerButtons: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                resetButton
+                reloadButton
+                Spacer(minLength: 8)
+                dirtyLabel
+                saveButton
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) { dirtyLabel; Spacer(minLength: 8); saveButton }
+                HStack(spacing: 8) { resetButton; reloadButton; Spacer(minLength: 0) }
+            }
+        }
     }
 
     private var resetButton: some View {
@@ -391,14 +247,14 @@ struct WorkflowTabView: View {
             .disabled(!editable || !problems.isEmpty || editor.sourceError != nil || !editor.isDirty && editor.impact.isEmpty)
     }
 
-    private func sectionTitle(_ title: String, _ help: String) -> some View {
+    func sectionTitle(_ title: String, _ help: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title).uiFont(size: 12, weight: .semibold)
             Text(help).uiFont(size: 10).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    private static let allKinds: [IssueKind] = [.feature, .bug]
+    static let allKinds: [IssueKind] = [.feature, .bug]
 }
 
 /// A plain monospaced text view for the source of the workflow. Typing quotes must stay straight quotes and nothing may be

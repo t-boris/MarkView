@@ -59,10 +59,11 @@ extension BackdropBuilder {
         let trailing = progress.map { max(0, $0 - 0.13) }
         let duration = max(15, Double(flow.count) * 0.47)
         let shades = flow.map { convectionColor(temperature: $0.temperature, opacity: 0.84).cgColor }
-        scienceFrames(ribbon, "strokeStart", values: trailing, seconds: duration, phase: phase)
-        scienceFrames(ribbon, "strokeEnd", values: leading, seconds: duration, phase: phase)
-        scienceFrames(ribbon, "strokeColor", values: shades, seconds: duration, phase: phase)
-        scienceFrames(ribbon, "opacity", values: [0, 0.75, 0.75, 0], seconds: duration, phase: phase, times: [0, 0.12, 0.87, 1])
+        let timing = FrameTiming(seconds: duration, phase: phase)
+        scienceFrames(ribbon, "strokeStart", values: trailing, timing: timing)
+        scienceFrames(ribbon, "strokeEnd", values: leading, timing: timing)
+        scienceFrames(ribbon, "strokeColor", values: shades, timing: timing)
+        scienceFrames(ribbon, "opacity", values: [0, 0.75, 0.75, 0], timing: FrameTiming(seconds: duration, phase: phase, times: [0, 0.12, 0.87, 1]))
     }
 
     private func convectionColor(temperature: CGFloat, opacity: CGFloat) -> NSColor {

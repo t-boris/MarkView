@@ -56,7 +56,7 @@ extension CockpitSession {
                   latest.plan.steps.indices.contains(retryIndex) else { return }
             retryAfterCleanInterruption(latest, approval: approval,
                                         continuation: CockpitContinuationPlan.make(run: latest, delivery: observed.delivery),
-                                        retry: (retryIndex, evidence))
+                                        retry: (retryIndex, evidence, interrupted.step.title))
 
         case .requireOwnerDecision(let reason, let outcome):
             let handoff = Self.reconciliationHandoff(for: interrupted, reason: reason, outcome: outcome)
@@ -156,9 +156,8 @@ extension CockpitSession {
     }
 
     private func retryAfterCleanInterruption(_ latest: CockpitRun, approval: CockpitApproval, continuation: CockpitContinuationPlan,
-                                             retry: (index: Int, evidence: String)) {
-        let title = latest.plan.steps[retry.index].title
-        let explanation = "Verified no side effects from interruption (\(retry.evidence)); retrying step \(retry.index + 1) (\(title)). \(continuation.explanation)"
+                                             retry: (index: Int, evidence: String, stepTitle: String)) {
+        let explanation = "Verified no side effects from interruption (\(retry.evidence)); retrying step \(retry.index + 1) (\(retry.stepTitle)). \(continuation.explanation)"
         self.evidenceNote = continuation.preservedSteps + continuation.invalidatedSteps
         self.launch(CockpitLaunchOrder(
             plan: latest.plan,

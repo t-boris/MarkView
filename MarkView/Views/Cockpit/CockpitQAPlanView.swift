@@ -28,15 +28,19 @@ struct CockpitQAPlanView: View {
         if let scenario = session.qaScenarios.first(where: { $0.id == id }) {
             let active = plan.steps.dropFirst(max(0, startingStep)).contains { $0.qaScenarioID == id }
             VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Label(scenario.title, systemImage: "testtube.2").uiFont(size: 13, weight: .semibold)
-                    Spacer()
-                    if active { environmentPicker(scenario) } else { CockpitChip(text: "Skipped from this starting step") }
-                }
+                scenarioHeader(scenario, active: active)
                 if active, let review = prepared?.qaReviews?.first(where: { $0.scenarioID == id }) { reviewBody(review) }
             }.cockpitCard()
         } else {
             Label("Scenario unavailable: \(id)", systemImage: "exclamationmark.triangle.fill").uiFont(size: 12).foregroundColor(palette.red).cockpitCard()
+        }
+    }
+
+    private func scenarioHeader(_ scenario: QAScenario, active: Bool) -> some View {
+        HStack {
+            Label(scenario.title, systemImage: "testtube.2").uiFont(size: 13, weight: .semibold)
+            Spacer()
+            if active { environmentPicker(scenario) } else { CockpitChip(text: "Skipped from this starting step") }
         }
     }
 
@@ -63,36 +67,49 @@ struct CockpitQAPlanView: View {
             ForEach(presented.selectedBranches, id: \.self) { branch in branchChain(branch, scenario: scenario) }
             if !presented.preparation.isEmpty { preparationList(presented.preparation, production: review.production) }
             if !presented.confirmations.isEmpty { confirmationList(presented.confirmations, production: review.production) }
-            if review.production, !review.dataChangingActions.isEmpty {
-                VStack(alignment: .leading, spacing: 2) {
-                    Label("Actions that change or may change production data", systemImage: "exclamationmark.triangle.fill")
-                        .uiFont(size: 11, weight: .semibold).foregroundColor(palette.orange)
-                    ForEach(review.dataChangingActions, id: \.self) { Text("• " + $0).uiFont(size: 11).foregroundColor(palette.orange) }
-                }
-            }
+            if review.production, !review.dataChangingActions.isEmpty { productionActions(review.dataChangingActions) }
         } else {
             Text("This plan could not be drawn; its exact text is below.").uiFont(size: 11).foregroundColor(palette.textDim)
         }
+        exactJSON(review.exactPlan)
+    }
+
+    private func productionActions(_ actions: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Label("Actions that change or may change production data", systemImage: "exclamationmark.triangle.fill")
+                .uiFont(size: 11, weight: .semibold).foregroundColor(palette.orange)
+            ForEach(actions, id: \.self) { Text("• " + $0).uiFont(size: 11).foregroundColor(palette.orange) }
+        }
+    }
+
+    private func exactJSON(_ exactPlan: String) -> some View {
         DisclosureGroup("Exact JSON (what your approval covers)") {
             VStack(alignment: .leading, spacing: 4) {
-                Button("Copy") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(review.exactPlan, forType: .string) }
+                Button("Copy") { copy(exactPlan) }
                     .buttonStyle(.borderless).uiFont(size: 11)
-                Text(review.exactPlan).font(.system(size: 10, design: .monospaced)).textSelection(.enabled)
+                Text(exactPlan).font(.system(size: 10, design: .monospaced)).textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }.uiFont(size: 11).foregroundColor(palette.textDim)
+    }
+
+    private func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
     }
 
     private func branchChain(_ branch: String, scenario: QAScenario) -> some View {
         let ids = branch.split(separator: ">").map(String.init)
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 4) {
-                ForEach(Array(ids.enumerated()), id: \.offset) { position, nodeID in
-                    if position > 0 { Image(systemName: "chevron.right").font(.system(size: 9)).foregroundColor(palette.textDim) }
-                    nodeChip(scenario.node(nodeID))
-                }
+                ForEach(Array(ids.enumerated()), id: \.offset) { position, nodeID in chainLink(scenario.node(nodeID), follows: position > 0) }
             }
         }
+    }
+
+    @ViewBuilder private func chainLink(_ node: QANode?, follows: Bool) -> some View {
+        if follows { Image(systemName: "chevron.right").font(.system(size: 9)).foregroundColor(palette.textDim) }
+        nodeChip(node)
     }
 
     private func nodeChip(_ node: QANode?) -> some View {
@@ -110,13 +127,15 @@ struct CockpitQAPlanView: View {
     private func preparationList(_ items: [CockpitQAPresented.Preparation], production: Bool) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text("Preparation").uiFont(size: 11, weight: .semibold).foregroundColor(palette.textDim)
-            ForEach(items, id: \.id) { item in
-                HStack(spacing: 6) {
-                    Text(item.title).uiFont(size: 11)
-                    if item.manual { CockpitChip(text: "manual", icon: "hand.raised") }
-                    if item.changesData != "no" { CockpitChip(text: item.changesData == "yes" ? "changes data" : "may change data", tint: production ? palette.orange : palette.textDim) }
-                }
-            }
+            ForEach(items, id: \.id) { item in preparationRow(item, production: production) }
+        }
+    }
+
+    private func preparationRow(_ item: CockpitQAPresented.Preparation, production: Bool) -> some View {
+        HStack(spacing: 6) {
+            Text(item.title).uiFont(size: 11)
+            if item.manual { CockpitChip(text: "manual", icon: "hand.raised") }
+            if item.changesData != "no" { CockpitChip(text: item.changesData == "yes" ? "changes data" : "may change data", tint: production ? palette.orange : palette.textDim) }
         }
     }
 

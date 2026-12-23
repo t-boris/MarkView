@@ -30,16 +30,7 @@ struct PrototypeHandoffDraftView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Hand off to code").uiFont(size: 15, weight: .semibold).foregroundColor(palette.text)
             if let draft = run.draft {
-                Text("\(draft.units.count) screen\(draft.units.count == 1 ? "" : "s") or component\(draft.units.count == 1 ? "" : "s") changed in the prototype since the last sync (v\(draft.baselineVersion)). Read and edit what the code must do, then create a feature to implement, or give the brief to an agent. Nothing is written to your project until you create the feature.")
-                    .uiFont(size: 11).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true)
-                Picker("", selection: $tab) { ForEach(Tab.allCases) { Text($0.rawValue).tag($0) } }
-                    .pickerStyle(.segmented).labelsHidden()
-                progressRow
-                switch tab {
-                case .feature: featureTab(draft)
-                case .brief: briefTab
-                }
-                footer
+                draftContent(draft)
             }
         }
         .padding(16)
@@ -48,6 +39,24 @@ struct PrototypeHandoffDraftView: View {
         .onChange(of: tab) { newTab in
             if newTab == .brief, !briefEdited { brief = run.brief() }
         }
+    }
+
+    @ViewBuilder
+    private func draftContent(_ draft: PrototypeHandoff.Draft) -> some View {
+        Text("\(draft.units.count) screen\(draft.units.count == 1 ? "" : "s") or component\(draft.units.count == 1 ? "" : "s") changed in the prototype since the last sync (v\(draft.baselineVersion)). Read and edit what the code must do, then create a feature to implement, or give the brief to an agent. Nothing is written to your project until you create the feature.")
+            .uiFont(size: 11).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true)
+        tabPicker
+        progressRow
+        switch tab {
+        case .feature: featureTab(draft)
+        case .brief: briefTab
+        }
+        footer
+    }
+
+    private var tabPicker: some View {
+        Picker("", selection: $tab) { ForEach(Tab.allCases) { Text($0.rawValue).tag($0) } }
+            .pickerStyle(.segmented).labelsHidden()
     }
 
     // MARK: Progress
@@ -65,17 +74,21 @@ struct PrototypeHandoffDraftView: View {
         }
         if !progress.notes.isEmpty {
             DisclosureGroup(isExpanded: $showNotes) {
-                VStack(alignment: .leading, spacing: 3) {
-                    ForEach(progress.notes, id: \.self) { note in
-                        Text("• \(note)").uiFont(size: 10).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                noteList(progress.notes)
             } label: {
                 Text("\(progress.notes.count) note\(progress.notes.count == 1 ? "" : "s") on screenshots and descriptions")
                     .uiFont(size: 11).foregroundColor(palette.textDim)
             }
         }
+    }
+
+    private func noteList(_ notes: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            ForEach(notes, id: \.self) { note in
+                Text("• \(note)").uiFont(size: 10).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     // MARK: Feature tab
@@ -84,12 +97,16 @@ struct PrototypeHandoffDraftView: View {
         VStack(alignment: .leading, spacing: 8) {
             TextField("Feature title", text: Binding(get: { run.draft?.title ?? "" }, set: { run.setTitle($0) }))
                 .textFieldStyle(.roundedBorder)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(draft.units) { unit in unitCard(unit) }
-                }
+            unitList(draft.units)
+                .frame(height: 380)
+        }
+    }
+
+    private func unitList(_ units: [PrototypeHandoff.Unit]) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(units) { unit in unitCard(unit) }
             }
-            .frame(height: 380)
         }
     }
 
@@ -157,13 +174,17 @@ struct PrototypeHandoffDraftView: View {
                 .scrollContentBackground(.hidden)
                 .padding(6).background(RoundedRectangle(cornerRadius: 5).fill(palette.bgInput))
                 .frame(height: 420)
-            HStack {
-                Picker("Agent", selection: $agent) {
-                    ForEach(TerminalProfile.allCases.filter { $0 != .shell }) { profile in Text(profile.title).tag(profile) }
-                }
-                .pickerStyle(.menu).fixedSize()
-                Text("starts a new session in the AI panel").uiFont(size: 10).foregroundColor(palette.textDim)
+            agentRow
+        }
+    }
+
+    private var agentRow: some View {
+        HStack {
+            Picker("Agent", selection: $agent) {
+                ForEach(TerminalProfile.allCases.filter { $0 != .shell }) { profile in Text(profile.title).tag(profile) }
             }
+            .pickerStyle(.menu).fixedSize()
+            Text("starts a new session in the AI panel").uiFont(size: 10).foregroundColor(palette.textDim)
         }
     }
 
@@ -177,30 +198,36 @@ struct PrototypeHandoffDraftView: View {
             HStack {
                 Button("Close") { onClose() }
                 Spacer()
-                Button(copied ? "Copied" : "Copy brief") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(currentBrief, forType: .string)
-                    copied = true
-                }
+                Button(copied ? "Copied" : "Copy brief", action: copyBrief)
                 .disabled(currentBrief.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                Button("Send to \(agent.title)") {
-                    let text = currentBrief
-                    let terminal = terminals.openAITerminal(agent)
-                    terminals.sendToAssistant(text, submit: true, work: .parts, to: terminal)
-                    onClose()
-                }
+                Button("Send to \(agent.title)", action: sendBrief)
                 .disabled(currentBrief.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || run.progress.running)
-                Button(run.creating ? "Creating…" : "Create feature") {
-                    run.startCreate(into: flow.features) { created in
-                        flow.featureWritten(created.slug, overview: created.overview)
-                        onClose()
-                    }
-                }
+                Button(run.creating ? "Creating…" : "Create feature", action: createFeature)
                 .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
                 .disabled(run.progress.running || run.creating || (run.draft?.title.trimmingCharacters(in: .whitespaces).isEmpty ?? true))
                 .help(run.progress.running ? "Wait for the screenshots and descriptions, or stop them" : "Write the feature, its requirements and the screenshots into the project")
             }
             .controlSize(.regular)
+        }
+    }
+
+    private func copyBrief() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(currentBrief, forType: .string)
+        copied = true
+    }
+
+    private func sendBrief() {
+        let text = currentBrief
+        let terminal = terminals.openAITerminal(agent)
+        terminals.sendToAssistant(text, submit: true, work: .parts, to: terminal)
+        onClose()
+    }
+
+    private func createFeature() {
+        run.startCreate(into: flow.features) { created in
+            flow.featureWritten(created.slug, overview: created.overview)
+            onClose()
         }
     }
 

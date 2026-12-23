@@ -13,8 +13,7 @@ extension PrototypeSession {
         for _ in 0..<Self.autoFixRounds {
             try? await Task.sleep(nanoseconds: Self.settleDelay)
             guard !Task.isCancelled else { return }
-            let findings = await previewFindings(audit: shouldAudit)
-            guard !Task.isCancelled else { return }
+            guard let findings = await previewFindings(audit: shouldAudit) else { return }
             guard !findings.problems.isEmpty else { unresolvedProblems = []; return }
             guard await fixRound(findings, language: language, audit: shouldAudit) else { return }
         }
@@ -26,9 +25,10 @@ extension PrototypeSession {
         var onlyScriptErrors: Bool
     }
 
-    private func previewFindings(audit shouldAudit: Bool) async -> PreviewFindings {
+    /// Nil when the run was cancelled during the audit.
+    private func previewFindings(audit shouldAudit: Bool) async -> PreviewFindings? {
         let found = shouldAudit ? await auditedProblems() : []
-        guard !Task.isCancelled else { return PreviewFindings(problems: [], onlyScriptErrors: false) }
+        guard !Task.isCancelled else { return nil }
         let lint = shouldAudit ? await loaderProblems(besides: found) : []
         let problems = Array((runtimeErrors + found + lint).prefix(Self.fixLimit))
         return PreviewFindings(problems: problems, onlyScriptErrors: found.isEmpty && problems.count == runtimeErrors.count)

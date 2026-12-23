@@ -70,14 +70,7 @@ struct AuditProblemRow<Actions: View>: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(label ?? problem.title).uiFont(size: 13).foregroundColor(palette.textBright)
                     .lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 5) {
-                    AuditTag(text: problem.group.title, color: palette.color(of: problem.group))
-                    AuditTag(text: component, color: palette.blue)
-                    Button(action: open) {
-                        Text(problem.place).uiFont(size: 11, design: .monospaced).foregroundColor(palette.accent).lineLimit(1).truncationMode(.middle)
-                    }
-                    .buttonStyle(.plain).help("Show the place in the code")
-                }
+                tags
                 if showWhy {
                     Text(problem.rule.why).uiFont(size: 11.5).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true)
                 }
@@ -91,6 +84,18 @@ struct AuditProblemRow<Actions: View>: View {
             actions()
         }
         .padding(.vertical, 9)
+    }
+
+    /// The kind, the component and the place, which opens the code.
+    private var tags: some View {
+        HStack(spacing: 5) {
+            AuditTag(text: problem.group.title, color: palette.color(of: problem.group))
+            AuditTag(text: component, color: palette.blue)
+            Button(action: open) {
+                Text(problem.place).uiFont(size: 11, design: .monospaced).foregroundColor(palette.accent).lineLimit(1).truncationMode(.middle)
+            }
+            .buttonStyle(.plain).help("Show the place in the code")
+        }
     }
 }
 

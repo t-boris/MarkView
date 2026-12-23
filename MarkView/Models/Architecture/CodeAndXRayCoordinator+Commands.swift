@@ -153,6 +153,8 @@ extension CodeAndXRayCoordinator {
             }
         case .temporaryFilter(let criterion):
             setTemporaryFilter(criterion)
+        case .filterSearch(let filter):
+            architecture.filters.searchFilter(filterId: filter, root: root, db: db)
         case .rateImportance(let view, let parent, let filter):
             architecture.filters.rateImportance(viewId: view, parentId: parent, filterId: filter, root: root, db: db)
         case .createFilter(let name, let criterion):

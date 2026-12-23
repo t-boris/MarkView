@@ -376,7 +376,8 @@ private func allLayers(_ layer: CALayer) -> [CALayer] { [layer] + (layer.sublaye
 private struct ProjectContextScreen: View {
     @ObservedObject var fixture: ProjectContextFixture
     var body: some View {
-        WelcomeScreen(projectName: "Mobile project", backdrop: .constant(.project), projectContext: fixture.context, sceneSeed: 11,
+        WelcomeScreen(project: WelcomeProject(name: "Mobile project", context: fixture.context),
+                      backdrop: WelcomeBackdropSettings(choice: .constant(.project), seed: 11),
                       perform: { _ in }) { EmptyView() }
     }
 }
@@ -438,7 +439,9 @@ private struct ProjectContextScreen: View {
 @MainActor private func host(project: String?, git: Bool, theme: AppTheme, accent: ThemeColor? = nil, size: NSSize, still: Bool, backdrop: WelcomeBackdrop = .matrix,
                       perform: @escaping (WelcomeActionID) -> Void = { _ in })
     -> (NSWindow, NSHostingView<AnyView>) {
-    let screen = WelcomeScreen(projectName: project, isGitRepo: git, backdrop: .constant(backdrop), still: still, sceneSeed: 11, perform: perform) {
+    let screen = WelcomeScreen(project: WelcomeProject(name: project, isGitRepo: git),
+                               backdrop: WelcomeBackdropSettings(choice: .constant(backdrop), still: still, seed: 11),
+                               perform: perform) {
         if project != nil {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Ready to resume").font(.system(size: 13, weight: .semibold))

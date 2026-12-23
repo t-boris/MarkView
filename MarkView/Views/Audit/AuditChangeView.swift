@@ -10,22 +10,26 @@ struct AuditChangePicker: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Menu {
-                ForEach(host.changeSources, id: \.id) { source in
-                    Button(source.title) { host.choose(change: source) }
-                }
-                if !host.changeSources.isEmpty { Divider() }
-                Button("Refresh the list") { host.listChanges() }
-            } label: {
-                Text(host.changeSource?.title ?? "Choose a change").uiFont(size: 11).lineLimit(1)
-            }
-            .menuStyle(.borderlessButton).fixedSize().disabled(host.isBusy)
-            .accessibilityLabel("Change to audit")
+            sourceMenu
             if host.listingChanges { ProgressView().controlSize(.small) }
             if let change = host.change {
                 Text(Self.line(change)).uiFont(size: 11).foregroundColor(palette.textDim).lineLimit(1)
             }
         }
+    }
+
+    private var sourceMenu: some View {
+        Menu {
+            ForEach(host.changeSources, id: \.id) { source in
+                Button(source.title) { host.choose(change: source) }
+            }
+            if !host.changeSources.isEmpty { Divider() }
+            Button("Refresh the list") { host.listChanges() }
+        } label: {
+            Text(host.changeSource?.title ?? "Choose a change").uiFont(size: 11).lineLimit(1)
+        }
+        .menuStyle(.borderlessButton).fixedSize().disabled(host.isBusy)
+        .accessibilityLabel("Change to audit")
     }
 
     static func line(_ change: AuditChangeRun) -> String {
@@ -50,20 +54,7 @@ struct AuditChangeView: View {
     var body: some View {
         if let source = host.changeSource {
             if let change = host.change {
-                sections(change)
-                Divider().background(palette.border)
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
-                        switch section {
-                        case .summary: summary(change)
-                        case .files: files(change)
-                        case .functions: functions(change)
-                        case .layers: layers(change)
-                        case .findings: AuditFindingsView(host: host, openFile: openFile, expanded: $expandedFindings)
-                        }
-                    }
-                    .padding(16).frame(maxWidth: .infinity, alignment: .leading)
-                }
+                audit(change)
             } else if host.stage == .change {
                 centered {
                     ProgressView()
@@ -74,6 +65,29 @@ struct AuditChangeView: View {
             }
         } else {
             chooser
+        }
+    }
+
+    @ViewBuilder
+    private func audit(_ change: AuditChangeRun) -> some View {
+        sections(change)
+        Divider().background(palette.border)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                sectionContent(change)
+            }
+            .padding(16).frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    @ViewBuilder
+    private func sectionContent(_ change: AuditChangeRun) -> some View {
+        switch section {
+        case .summary: summary(change)
+        case .files: files(change)
+        case .functions: functions(change)
+        case .layers: layers(change)
+        case .findings: AuditFindingsView(host: host, openFile: openFile, expanded: $expandedFindings)
         }
     }
 
@@ -94,11 +108,7 @@ struct AuditChangeView: View {
                         .uiFont(size: 12).foregroundColor(palette.textDim)
                 }
                 ForEach(host.changeSources, id: \.id) { source in
-                    Button { host.choose(change: source) } label: {
-                        Text(source.title).uiFont(size: 12).foregroundColor(palette.blue).lineLimit(1)
-                            .padding(.vertical, 3).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
+                    sourceButton(source)
                 }
                 Text("Pull requests are listed while the GitHub integration is on. Nothing is checked out: the other revision is read through git.")
                     .uiFont(size: 11).foregroundColor(palette.textDim).padding(.top, 8)
@@ -106,6 +116,14 @@ struct AuditChangeView: View {
             .padding(24).frame(maxWidth: 720, alignment: .leading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private func sourceButton(_ source: PRSource) -> some View {
+        Button { host.choose(change: source) } label: {
+            Text(source.title).uiFont(size: 12).foregroundColor(palette.blue).lineLimit(1)
+                .padding(.vertical, 3).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private func notAudited(_ source: PRSource) -> some View {
@@ -138,20 +156,24 @@ struct AuditChangeView: View {
         ]
         return HStack(spacing: 2) {
             ForEach(Section.allCases, id: \.self) { item in
-                Button { section = item } label: {
-                    HStack(spacing: 4) {
-                        Text(item.rawValue).uiFont(size: 12, weight: section == item ? .semibold : .regular)
-                        if let count = counts[item] ?? nil { Text(count.formatted()).uiFont(size: 11).foregroundColor(palette.textDim) }
-                    }
-                    .padding(.horizontal, 11).padding(.vertical, 6)
-                    .foregroundColor(section == item ? palette.textBright : palette.textDim)
-                    .overlay(alignment: .bottom) { Rectangle().fill(section == item ? palette.accent : .clear).frame(height: 2) }
-                }
-                .buttonStyle(.plain)
+                sectionTab(item, count: counts[item] ?? nil)
             }
             Spacer()
         }
         .padding(.horizontal, 16).padding(.top, 6)
+    }
+
+    private func sectionTab(_ item: Section, count: Int?) -> some View {
+        Button { section = item } label: {
+            HStack(spacing: 4) {
+                Text(item.rawValue).uiFont(size: 12, weight: section == item ? .semibold : .regular)
+                if let count { Text(count.formatted()).uiFont(size: 11).foregroundColor(palette.textDim) }
+            }
+            .padding(.horizontal, 11).padding(.vertical, 6)
+            .foregroundColor(section == item ? palette.textBright : palette.textDim)
+            .overlay(alignment: .bottom) { Rectangle().fill(section == item ? palette.accent : .clear).frame(height: 2) }
+        }
+        .buttonStyle(.plain)
     }
 
     private func heading(_ text: String) -> some View {
@@ -270,19 +292,7 @@ struct AuditChangeView: View {
             if violations.isEmpty {
                 fact("No changed file breaks the dependency rule.")
             } else {
-                AuditTable(columns: [.text("File"), .number("Line"), .number("In this change"), .text("Layers"), .text("Rule"), .text("What")],
-                           rows: violations.prefix(500).map { item in
-                    AuditTable.Row(id: item.id, cells: [item.violation.path, "\(item.violation.line)", item.introduced ? "introduced" : "was there",
-                                                        item.violation.layers, item.violation.ruleTitle, item.violation.what],
-                                   levels: [2: item.introduced ? .high : .warning])
-                }, monospacedFirst: true, mark: { id in
-                    guard let item = violations.first(where: { $0.id == id }) else { return }
-                    expandedFindings.insert(host.makeFinding(violation: item.violation))
-                    section = .findings
-                }, open: { id in
-                    guard let item = violations.first(where: { $0.id == id }) else { return }
-                    openFile(item.violation.path, item.violation.line)
-                })
+                violationTable(violations)
             }
             fact("The layers are the ones in \(AuditRules.fileName) of this folder. The files the change does not touch are read from this "
                  + "folder, so a type that exists only on a far branch is not seen.").opacity(0.7)
@@ -290,6 +300,22 @@ struct AuditChangeView: View {
             fact("The dependency rule is not checked: the project has no usable \(AuditRules.fileName). "
                  + "Declare the layers in the Whole project scope (Layers), then audit the change again.")
         }
+    }
+
+    private func violationTable(_ violations: [AuditChangedViolation]) -> some View {
+        AuditTable(columns: [.text("File"), .number("Line"), .number("In this change"), .text("Layers"), .text("Rule"), .text("What")],
+                   rows: violations.prefix(500).map { item in
+            AuditTable.Row(id: item.id, cells: [item.violation.path, "\(item.violation.line)", item.introduced ? "introduced" : "was there",
+                                                item.violation.layers, item.violation.ruleTitle, item.violation.what],
+                           levels: [2: item.introduced ? .high : .warning])
+        }, monospacedFirst: true, mark: { id in
+            guard let item = violations.first(where: { $0.id == id }) else { return }
+            expandedFindings.insert(host.makeFinding(violation: item.violation))
+            section = .findings
+        }, open: { id in
+            guard let item = violations.first(where: { $0.id == id }) else { return }
+            openFile(item.violation.path, item.violation.line)
+        })
     }
 
     @ViewBuilder

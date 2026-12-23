@@ -59,7 +59,8 @@ struct DiscussionThreadView: NSViewRepresentable {
                 // The page takes the turns as one JSON text and parses it itself.
                 call("window.mvSetTurns", [Self.json(wanted.turns.map { ["question": $0.question, "answer": $0.answer] })], on: view)
             }
-            if sentLive == nil || sentLive! != wanted.live {
+            // Also true before anything was sent, when there is no live answer to compare with.
+            if sentLive.map({ $0 != wanted.live }) ?? true {
                 sentLive = .some(wanted.live)
                 if let live = wanted.live {
                     call("window.mvSetLive", [Self.json(["question": live.question, "text": live.text, "status": live.status])], on: view)
@@ -106,7 +107,11 @@ struct DiscussionThreadView: NSViewRepresentable {
             panel.nameFieldStringValue = suggested
             panel.begin { response in
                 guard response == .OK, let url = panel.url else { return }
-                try? data.write(to: url, options: .atomic)
+                do {
+                    try data.write(to: url, options: .atomic)
+                } catch {
+                    AppLog.store.error("Could not save the file of a discussion answer: \(error.localizedDescription)")
+                }
             }
         }
 

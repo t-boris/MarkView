@@ -23,9 +23,9 @@ private extension BackdropBuilder {
                                   color: tint.withAlphaComponent(0.51), name: "dissolved-ion")
             stage.addSublayer(ion)
             sciencePulse(ion, "position.x", from: Double(x - 9), to: Double(x + 9),
-                         seconds: Double(random.range(9, 18)), offset: Double(index))
+                         beat: PulseBeat(seconds: Double(random.range(9, 18)), offset: Double(index)))
             sciencePulse(ion, "position.y", from: Double(y - 7), to: Double(y + 7),
-                         seconds: Double(random.range(11, 21)), offset: Double(index))
+                         beat: PulseBeat(seconds: Double(random.range(11, 21)), offset: Double(index)))
         }
 
         let placements: [(CGFloat, CGFloat, CGFloat, CGFloat, Int, Double, Double)] = [
@@ -63,8 +63,8 @@ private extension BackdropBuilder {
                 let tie = shape(scienceLine([point, end]), stroke: colors.cyan.withAlphaComponent(0.53), width: 1.65)
                 tie.name = "ionic-lattice-connection"
                 holder.addSublayer(tie)
-                scienceFrames(tie, "opacity", values: [0, 0, 1, 1, 0, 0], seconds: duration, phase: phase,
-                              times: [0, connects, connects + 0.014, disconnects - 0.012, disconnects, 1])
+                scienceFrames(tie, "opacity", values: [0, 0, 1, 1, 0, 0],
+                              timing: FrameTiming(seconds: duration, phase: phase, times: [0, connects, connects + 0.014, disconnects - 0.012, disconnects, 1]))
             }
         }
 
@@ -83,10 +83,10 @@ private extension BackdropBuilder {
             let wake = sciencePoint(near.x - sin(angle) * 12, near.y + cos(angle) * 12)
             let end = sciencePoint(start.x - sin(angle) * 26, start.y + cos(angle) * 26)
             let positions = [start, start, near, point, point, wake, end, end].map(NSValue.init(point:))
-            scienceFrames(ion, "position", values: positions, seconds: duration, phase: phase,
-                          times: [0, entered - 0.10, entered - 0.035, entered, left, left + 0.034, left + 0.10, 1])
-            scienceFrames(ion, "opacity", values: [0, 0, 0.52, 1, 1, 0.55, 0, 0], seconds: duration, phase: phase,
-                          times: [0, entered - 0.10, entered - 0.059, entered, left, left + 0.035, left + 0.10, 1])
+            scienceFrames(ion, "position", values: positions,
+                          timing: FrameTiming(seconds: duration, phase: phase, times: [0, entered - 0.10, entered - 0.035, entered, left, left + 0.034, left + 0.10, 1]))
+            scienceFrames(ion, "opacity", values: [0, 0, 0.52, 1, 1, 0.55, 0, 0],
+                          timing: FrameTiming(seconds: duration, phase: phase, times: [0, entered - 0.10, entered - 0.059, entered, left, left + 0.035, left + 0.10, 1]))
         }
     }
 

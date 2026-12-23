@@ -95,10 +95,7 @@ struct CockpitLeverPanel: View {
             Text("SWITCHES").uiFont(size: 10, weight: .semibold, design: .monospaced).tracking(1.4).foregroundColor(CockpitGlass.dim)
             ForEach(levers) { lever in row(lever) }
             Divider().overlay(CockpitGlass.line)
-            HStack(spacing: 8) {
-                if live && canPause { Button { session.control("pause") } label: { Label("Pause", systemImage: "pause.fill") }.buttonStyle(CockpitPanelButtonStyle(tint: palette.orange)) }
-                if live { Button { session.control("stop") } label: { Label("Stop", systemImage: "stop.fill") }.buttonStyle(CockpitPanelButtonStyle(tint: palette.red)) }
-            }
+            runButtons
             Text(coordinatorLine).uiFont(size: 11).foregroundColor(CockpitGlass.dim).fixedSize(horizontal: false, vertical: true)
             if live && canPause {
                 Text("Pause interrupts the running step. You then choose which step to continue from.").uiFont(size: 10).foregroundColor(CockpitGlass.dim)
@@ -107,6 +104,13 @@ struct CockpitLeverPanel: View {
             footer
         }
         .cockpitGlassPanel()
+    }
+
+    private var runButtons: some View {
+        HStack(spacing: 8) {
+            if live && canPause { Button { session.control("pause") } label: { Label("Pause", systemImage: "pause.fill") }.buttonStyle(CockpitPanelButtonStyle(tint: palette.orange)) }
+            if live { Button { session.control("stop") } label: { Label("Stop", systemImage: "stop.fill") }.buttonStyle(CockpitPanelButtonStyle(tint: palette.red)) }
+        }
     }
 
     private func row(_ lever: Lever) -> some View {
@@ -209,17 +213,7 @@ struct CockpitRadioPanel: View {
 
     private var composer: some View {
         VStack(alignment: .leading, spacing: 6) {
-            DictationInput(text: $draft, isFocused: { draftFocused }, resetOn: run.id) { voice in
-                VStack(alignment: .leading, spacing: 4) {
-                    TextEditor(text: $draft).uiFont(size: 12).focused($draftFocused).scrollContentBackground(.hidden)
-                        .foregroundColor(CockpitGlass.text).padding(4).frame(height: 62)
-                        .accessibilityLabel("Note to the supervisor")
-                        .background(RoundedRectangle(cornerRadius: 6).fill(CockpitGlass.face))
-                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(CockpitGlass.line))
-                        .overlay(alignment: .bottomTrailing) { voice.mic(compact: true).padding(6) }
-                    voice.status
-                }
-            }
+            DictationInput(text: $draft, isFocused: { draftFocused }, resetOn: run.id) { voice in noteEditor(voice) }
             HStack(spacing: 8) {
                 Button("Send note") {
                     session.execution?.sendNote(draft)
@@ -236,24 +230,42 @@ struct CockpitRadioPanel: View {
         }
     }
 
+    private func noteEditor(_ voice: DictationParts) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            TextEditor(text: $draft).uiFont(size: 12).focused($draftFocused).scrollContentBackground(.hidden)
+                .foregroundColor(CockpitGlass.text).padding(4).frame(height: 62)
+                .accessibilityLabel("Note to the supervisor")
+                .background(RoundedRectangle(cornerRadius: 6).fill(CockpitGlass.face))
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(CockpitGlass.line))
+                .overlay(alignment: .bottomTrailing) { voice.mic(compact: true).padding(6) }
+            voice.status
+        }
+    }
+
     @ViewBuilder private var noteList: some View {
         if !notes.isEmpty {
             Divider().overlay(CockpitGlass.line)
-            ForEach(Array(notes.suffix(5).reversed())) { note in
-                let delivery = run.delivery(of: note)
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text(CockpitFormat.moment(note.at)).uiFont(size: 10).foregroundColor(CockpitGlass.dim)
-                        CockpitLamp(text: delivery.isQueued ? "QUEUED" : "DELIVERED", lit: true, tint: delivery.isQueued ? palette.yellow : palette.green)
-                        if delivery.answersAfter > 0 {
-                            Text("heard in \(delivery.answersAfter) answer\(delivery.answersAfter == 1 ? "" : "s")").uiFont(size: 10).foregroundColor(CockpitGlass.dim)
-                        }
-                        if let step = delivery.briefedStep {
-                            Text("in the briefing of step \(step)").uiFont(size: 10).foregroundColor(CockpitGlass.dim)
-                        }
-                    }
-                    Text(note.text).uiFont(size: 11).foregroundColor(CockpitGlass.text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                }
+            ForEach(Array(notes.suffix(5).reversed())) { note in noteRow(note) }
+        }
+    }
+
+    private func noteRow(_ note: CockpitCuratorNote) -> some View {
+        let delivery = run.delivery(of: note)
+        return VStack(alignment: .leading, spacing: 3) {
+            noteStamp(note, delivery: delivery)
+            Text(note.text).uiFont(size: 11).foregroundColor(CockpitGlass.text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func noteStamp(_ note: CockpitCuratorNote, delivery: CockpitRun.NoteDelivery) -> some View {
+        HStack(spacing: 6) {
+            Text(CockpitFormat.moment(note.at)).uiFont(size: 10).foregroundColor(CockpitGlass.dim)
+            CockpitLamp(text: delivery.isQueued ? "QUEUED" : "DELIVERED", lit: true, tint: delivery.isQueued ? palette.yellow : palette.green)
+            if delivery.answersAfter > 0 {
+                Text("heard in \(delivery.answersAfter) answer\(delivery.answersAfter == 1 ? "" : "s")").uiFont(size: 10).foregroundColor(CockpitGlass.dim)
+            }
+            if let step = delivery.briefedStep {
+                Text("in the briefing of step \(step)").uiFont(size: 10).foregroundColor(CockpitGlass.dim)
             }
         }
     }

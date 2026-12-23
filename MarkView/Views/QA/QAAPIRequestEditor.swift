@@ -25,53 +25,91 @@ struct QAAPIRequestEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("HTTP request and response checks").uiFont(size: 11.5, weight: .semibold)
-            Toggle("Execute API step", isOn: Binding(get: { node.api != nil }, set: { enabled in
-                model.edit { $0.update(node: node.id) { $0.api = enabled ? QAAPIRequest() : nil } }
-            }))
+            Toggle("Execute API step", isOn: executes)
             if node.api != nil {
-                Picker("Method", selection: field(\.method)) {
-                    ForEach(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"], id: \.self) { Text($0).tag($0) }
-                }
-                Text("Request path").uiFont(size: 10.5)
-                TextField("Path, e.g. /items/{{itemId}}", text: field(\.path)).textFieldStyle(.roundedBorder)
-                Text("Leave the path empty to check this player's previous response. A relative path uses the service base URL.")
-                    .uiFont(size: 10).foregroundColor(palette.textDim)
-                headers
-                Text("Request body").uiFont(size: 10.5)
-                TextEditor(text: field(\.body)).font(.system(size: 11, design: .monospaced)).frame(minHeight: 65)
-                    .overlay(RoundedRectangle(cornerRadius: 4).stroke(palette.border))
-                Text("Use {{username}} / {{password}} from a saved login and {{captureName}} from an earlier response. Use {{captureName.json}} for an escaped JSON value.")
-                    .uiFont(size: 10).foregroundColor(palette.textDim)
-                Text("Expected HTTP statuses").uiFont(size: 10.5)
-                TextField("Expected statuses (comma separated)", text: Binding(get: { request.statuses.map(String.init).joined(separator: ", ") }, set: { value in
-                    change { $0.statuses = value.components(separatedBy: ",").map { Int($0.trimmingCharacters(in: .whitespaces)) ?? 0 } }
-                })).textFieldStyle(.roundedBorder)
-                Stepper("Timeout: \(request.timeoutSeconds) seconds", value: field(\.timeoutSeconds), in: 1...120).uiFont(size: 10.5)
-                assertions
-                captures
-                ForEach(Array(request.problems.enumerated()), id: \.offset) { _, problem in
-                    Text(problem).uiFont(size: 10).foregroundColor(palette.red)
-                }
+                requestFields
             }
         }
     }
 
+    private var executes: Binding<Bool> {
+        Binding(get: { node.api != nil }, set: { enabled in
+            model.edit { $0.update(node: node.id) { $0.api = enabled ? QAAPIRequest() : nil } }
+        })
+    }
+
+    private var expectedStatuses: Binding<String> {
+        Binding(get: { request.statuses.map(String.init).joined(separator: ", ") }, set: { value in
+            change { $0.statuses = value.components(separatedBy: ",").map { Int($0.trimmingCharacters(in: .whitespaces)) ?? 0 } }
+        })
+    }
+
+    @ViewBuilder
+    private var requestFields: some View {
+        Picker("Method", selection: field(\.method)) {
+            ForEach(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"], id: \.self) { Text($0).tag($0) }
+        }
+        Text("Request path").uiFont(size: 10.5)
+        TextField("Path, e.g. /items/{{itemId}}", text: field(\.path)).textFieldStyle(.roundedBorder)
+        Text("Leave the path empty to check this player's previous response. A relative path uses the service base URL.")
+            .uiFont(size: 10).foregroundColor(palette.textDim)
+        headers
+        Text("Request body").uiFont(size: 10.5)
+        TextEditor(text: field(\.body)).font(.system(size: 11, design: .monospaced)).frame(minHeight: 65)
+            .overlay(RoundedRectangle(cornerRadius: 4).stroke(palette.border))
+        Text("Use {{username}} / {{password}} from a saved login and {{captureName}} from an earlier response. Use {{captureName.json}} for an escaped JSON value.")
+            .uiFont(size: 10).foregroundColor(palette.textDim)
+        Text("Expected HTTP statuses").uiFont(size: 10.5)
+        TextField("Expected statuses (comma separated)", text: expectedStatuses).textFieldStyle(.roundedBorder)
+        Stepper("Timeout: \(request.timeoutSeconds) seconds", value: field(\.timeoutSeconds), in: 1...120).uiFont(size: 10.5)
+        assertions
+        captures
+        ForEach(Array(request.problems.enumerated()), id: \.offset) { _, problem in
+            Text(problem).uiFont(size: 10).foregroundColor(palette.red)
+        }
+    }
+
+    /// The title of a list of the request with the button that adds an entry to it.
+    private func listTitle(_ title: String, add: @escaping () -> Void) -> some View {
+        HStack {
+            Text(title).uiFont(size: 10.5)
+            Spacer()
+            Button("Add", action: add).uiFont(size: 10)
+        }
+    }
+
+    private func removeButton(_ remove: @escaping () -> Void) -> some View {
+        Button(action: remove) { Image(systemName: "minus.circle") }.buttonStyle(.borderless)
+    }
+
+    private func removeHeader(_ index: Int) {
+        change { $0.headers.remove(at: index) }
+    }
+
+    private func removeAssertion(_ index: Int) {
+        change { $0.assertions.remove(at: index) }
+    }
+
+    private func removeCapture(_ index: Int) {
+        change { $0.captures.remove(at: index) }
+    }
+
     private var headers: some View {
         VStack(alignment: .leading, spacing: 5) {
-            HStack {
-                Text("Headers").uiFont(size: 10.5)
-                Spacer()
-                Button("Add") { change { $0.headers.append(.init(name: "", value: "")) } }.uiFont(size: 10)
-            }
+            listTitle("Headers") { change { $0.headers.append(.init(name: "", value: "")) } }
             ForEach(Array(request.headers.indices), id: \.self) { index in
-                VStack(spacing: 4) {
-                    HStack {
-                        TextField("Name", text: header(index, \.name)).textFieldStyle(.roundedBorder)
-                        Button { change { $0.headers.remove(at: index) } } label: { Image(systemName: "minus.circle") }.buttonStyle(.borderless)
-                    }
-                    TextField("Value or {{token}}", text: header(index, \.value)).textFieldStyle(.roundedBorder)
-                }
+                headerRow(index)
             }
+        }
+    }
+
+    private func headerRow(_ index: Int) -> some View {
+        VStack(spacing: 4) {
+            HStack {
+                TextField("Name", text: header(index, \.name)).textFieldStyle(.roundedBorder)
+                removeButton { removeHeader(index) }
+            }
+            TextField("Value or {{token}}", text: header(index, \.value)).textFieldStyle(.roundedBorder)
         }
     }
 
@@ -83,21 +121,21 @@ struct QAAPIRequestEditor: View {
 
     private var assertions: some View {
         VStack(alignment: .leading, spacing: 5) {
-            HStack {
-                Text("JSON assertions").uiFont(size: 10.5)
-                Spacer()
-                Button("Add") { change { $0.assertions.append(.init(pointer: "/id", equals: "null")) } }.uiFont(size: 10)
-            }
+            listTitle("JSON assertions") { change { $0.assertions.append(.init(pointer: "/id", equals: "null")) } }
             Text("JSON Pointer → expected JSON literal (e.g. /name → \"Alice\", /active → true)").uiFont(size: 10).foregroundColor(palette.textDim)
             ForEach(Array(request.assertions.indices), id: \.self) { index in
-                VStack(spacing: 4) {
-                    HStack {
-                        TextField("/path", text: assertion(index, \.pointer)).textFieldStyle(.roundedBorder)
-                        Button { change { $0.assertions.remove(at: index) } } label: { Image(systemName: "minus.circle") }.buttonStyle(.borderless)
-                    }
-                    TextField("Expected JSON", text: assertion(index, \.equals)).textFieldStyle(.roundedBorder)
-                }
+                assertionRow(index)
             }
+        }
+    }
+
+    private func assertionRow(_ index: Int) -> some View {
+        VStack(spacing: 4) {
+            HStack {
+                TextField("/path", text: assertion(index, \.pointer)).textFieldStyle(.roundedBorder)
+                removeButton { removeAssertion(index) }
+            }
+            TextField("Expected JSON", text: assertion(index, \.equals)).textFieldStyle(.roundedBorder)
         }
     }
 
@@ -115,23 +153,27 @@ struct QAAPIRequestEditor: View {
 
     private var captures: some View {
         VStack(alignment: .leading, spacing: 5) {
-            HStack {
-                Text("Capture response values").uiFont(size: 10.5)
-                Spacer()
-                Button("Add") { change { $0.captures.append(.init(name: "value", pointer: "/id")) } }.uiFont(size: 10)
-            }
+            listTitle("Capture response values") { change { $0.captures.append(.init(name: "value", pointer: "/id")) } }
             ForEach(Array(request.captures.indices), id: \.self) { index in
-                VStack(spacing: 4) {
-                    HStack {
-                        TextField("Variable name", text: capture(index, \.name)).textFieldStyle(.roundedBorder)
-                        Button { change { $0.captures.remove(at: index) } } label: { Image(systemName: "minus.circle") }.buttonStyle(.borderless)
-                    }
-                    TextField("/response/path", text: capture(index, \.pointer)).textFieldStyle(.roundedBorder)
-                    Toggle("Secret (hide from reports)", isOn: Binding(get: { request.captures.indices.contains(index) && request.captures[index].secret }, set: { value in
-                        change { if $0.captures.indices.contains(index) { $0.captures[index].secret = value } }
-                    })).uiFont(size: 10.5)
-                }
+                captureRow(index)
             }
         }
+    }
+
+    private func captureRow(_ index: Int) -> some View {
+        VStack(spacing: 4) {
+            HStack {
+                TextField("Variable name", text: capture(index, \.name)).textFieldStyle(.roundedBorder)
+                removeButton { removeCapture(index) }
+            }
+            TextField("/response/path", text: capture(index, \.pointer)).textFieldStyle(.roundedBorder)
+            Toggle("Secret (hide from reports)", isOn: captureSecret(index)).uiFont(size: 10.5)
+        }
+    }
+
+    private func captureSecret(_ index: Int) -> Binding<Bool> {
+        Binding(get: { request.captures.indices.contains(index) && request.captures[index].secret }, set: { value in
+            change { if $0.captures.indices.contains(index) { $0.captures[index].secret = value } }
+        })
     }
 }

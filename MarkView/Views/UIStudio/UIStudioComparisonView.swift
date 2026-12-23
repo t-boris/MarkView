@@ -29,20 +29,14 @@ struct StudioComparisonView: View {
         _zoom = State(initialValue: zoom)
     }
 
-    private static let steps: [Double] = [0.25, 0.5, 1, 2, 4]
+    private static let minimumStep = 0.25, maximumStep = 4.0
+    private static let steps: [Double] = [minimumStep, 0.5, 1, 2, maximumStep]
 
     var body: some View {
         VStack(spacing: 0) {
             header
             Divider().background(palette.border)
-            if !comparison.reasons.isEmpty {
-                VStack(alignment: .leading, spacing: 2) {
-                    ForEach(comparison.reasons, id: \.self) { reason in
-                        Label(reason, systemImage: "exclamationmark.triangle").uiFont(size: 11).foregroundColor(palette.orange)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 6).background(palette.bgBanner)
-            }
+            if !comparison.reasons.isEmpty { reasonsBanner }
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(palette.bg)
@@ -50,6 +44,16 @@ struct StudioComparisonView: View {
             // Esc closes the view, wherever the focus is.
             Button("", action: close).keyboardShortcut(.cancelAction).opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
         )
+    }
+
+    /// Why the two captures may not compare like for like.
+    private var reasonsBanner: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(comparison.reasons, id: \.self) { reason in
+                Label(reason, systemImage: "exclamationmark.triangle").uiFont(size: 11).foregroundColor(palette.orange)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 6).background(palette.bgBanner)
     }
 
     // MARK: Header
@@ -76,11 +80,11 @@ struct StudioComparisonView: View {
     private var zoomControls: some View {
         HStack(spacing: 4) {
             Button { step(-1) } label: { Image(systemName: "minus") }
-                .help("Zoom out").disabled(zoom != nil && zoom! <= Self.steps.first!)
+                .help("Zoom out").disabled(zoom.map { $0 <= Self.minimumStep } ?? false)
             Text(zoom.map { "\(Int(($0 * 100).rounded())) %" } ?? "Fit")
                 .uiFont(size: 11).foregroundColor(palette.textDim).frame(minWidth: 38)
             Button { step(1) } label: { Image(systemName: "plus") }
-                .help("Zoom in").disabled(zoom != nil && zoom! >= Self.steps.last!)
+                .help("Zoom in").disabled(zoom.map { $0 >= Self.maximumStep } ?? false)
             if zoom != nil { Button("Fit") { zoom = nil }.help("Fit the pictures into the room") }
             if zoom != 1 { Button("100 %") { zoom = 1 }.help("One pixel of the capture per pixel on the screen") }
         }

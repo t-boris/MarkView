@@ -12,19 +12,30 @@ enum CockpitRunPhase: Equatable {
     /// its stop now.
     init(run: CockpitRun, coordinator: String?, deciding: Bool = false) {
         if deciding, run.status == .paused || coordinator == "paused" { self = .deciding; return }
-        let failed = run.currentMembers.contains { run.steps[$0].status == .failed }
-        let interrupted = run.steps.contains { $0.status == .interrupted }
         switch coordinator ?? run.status.rawValue {
         case "running": self = .running
-        case "finished":
-            let verdict = run.completionVerdict
-            let hasFailure = !verdict.unresolvedFailures.isEmpty || !verdict.unmetCriteria.isEmpty || !verdict.incompleteDelivery.isEmpty
-            self = hasFailure ? .finishedWithFailures : .finished
-        case "stopped": self = interrupted ? .interrupted : .stopped
+        case "finished": self = Self.afterFinish(run)
+        case "stopped": self = Self.hasInterruptedStep(run) ? .interrupted : .stopped
         case "interrupted": self = .interrupted
-        case "paused": self = failed ? .needsYou : (interrupted ? .interrupted : .paused)
-        default: self = run.status == .awaitingApproval ? .paused : .paused
+        case "paused": self = Self.whilePaused(run)
+        default: self = .paused
         }
+    }
+
+    private static func hasInterruptedStep(_ run: CockpitRun) -> Bool {
+        run.steps.contains { $0.status == .interrupted }
+    }
+
+    /// A finished run is a success only when nothing is left unresolved.
+    private static func afterFinish(_ run: CockpitRun) -> CockpitRunPhase {
+        let verdict = run.completionVerdict
+        let hasFailure = !verdict.unresolvedFailures.isEmpty || !verdict.unmetCriteria.isEmpty || !verdict.incompleteDelivery.isEmpty
+        return hasFailure ? .finishedWithFailures : .finished
+    }
+
+    private static func whilePaused(_ run: CockpitRun) -> CockpitRunPhase {
+        if run.currentMembers.contains(where: { run.steps[$0].status == .failed }) { return .needsYou }
+        return hasInterruptedStep(run) ? .interrupted : .paused
     }
 
     var title: String {
@@ -87,21 +98,29 @@ struct CockpitRunList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Button { session.leaveDraft() } label: {
-                Label("New plan", systemImage: "plus").uiFont(size: 12, weight: .semibold).frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .buttonStyle(.plain).padding(10).background(session.screen == .plan && session.draft == nil ? palette.bgActive : Color.clear)
+            newPlanButton
             Divider()
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    if !session.drafts.isEmpty { drafts }
-                    if entries.isEmpty { Text("Runs appear here after you approve a plan.").uiFont(size: 11).foregroundColor(palette.textDim).padding(10) }
-                    ForEach(entries, id: \.id) { run in row(run) }
-                    if !session.savedQAResults.isEmpty { evidence }
-                }
+                runColumn
             }
         }
         .background(palette.bgSidebar)
+    }
+
+    private var newPlanButton: some View {
+        Button { session.leaveDraft() } label: {
+            Label("New plan", systemImage: "plus").uiFont(size: 12, weight: .semibold).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(.plain).padding(10).background(session.screen == .plan && session.draft == nil ? palette.bgActive : Color.clear)
+    }
+
+    private var runColumn: some View {
+        LazyVStack(alignment: .leading, spacing: 0) {
+            if !session.drafts.isEmpty { drafts }
+            if entries.isEmpty { Text("Runs appear here after you approve a plan.").uiFont(size: 11).foregroundColor(palette.textDim).padding(10) }
+            ForEach(entries, id: \.id) { run in row(run) }
+            if !session.savedQAResults.isEmpty { evidence }
+        }
     }
 
     /// One draft per feature prepared from Build (REQ-001): opening one keeps the others and their runs.
@@ -109,18 +128,22 @@ struct CockpitRunList: View {
         VStack(alignment: .leading, spacing: 0) {
             Text("FEATURES").uiFont(size: 10, weight: .semibold).foregroundColor(palette.textDim).padding(.horizontal, 10).padding(.top, 8)
             ForEach(session.drafts.sorted { $0.updated > $1.updated }) { draft in
-                let selected = session.screen == .plan && session.draft?.slug == draft.slug
-                Button { session.openDraft(draft.slug) } label: {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(draft.feature.title).uiFont(size: 12, weight: .medium).lineLimit(2).multilineTextAlignment(.leading)
-                        Text(draftState(draft)).uiFont(size: 10).foregroundColor(draft.preparation == .blocked ? palette.red : palette.textDim).lineLimit(1)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(10).contentShape(Rectangle())
-                    .background(selected ? palette.bgActive : Color.clear)
-                }.buttonStyle(.plain)
+                draftButton(draft)
             }
             Divider()
         }
+    }
+
+    private func draftButton(_ draft: CockpitDraft) -> some View {
+        let selected = session.screen == .plan && session.draft?.slug == draft.slug
+        return Button { session.openDraft(draft.slug) } label: {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(draft.feature.title).uiFont(size: 12, weight: .medium).lineLimit(2).multilineTextAlignment(.leading)
+                Text(draftState(draft)).uiFont(size: 10).foregroundColor(draft.preparation == .blocked ? palette.red : palette.textDim).lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading).padding(10).contentShape(Rectangle())
+            .background(selected ? palette.bgActive : Color.clear)
+        }.buttonStyle(.plain)
     }
 
     private func draftState(_ draft: CockpitDraft) -> String {
@@ -176,15 +199,19 @@ struct CockpitRunList: View {
         DisclosureGroup("QA evidence (\(session.savedQAResults.count))") {
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(session.savedQAResults) { item in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("\(item.result.outcome) · \(item.result.plan.displayTitle)").uiFont(size: 10).lineLimit(2)
-                        if item.detailsDeleted { Text("Details deleted").uiFont(size: 10).foregroundColor(palette.orange) }
-                        else if let scenario = item.result.scenarioID, let id = item.result.qaRunID {
-                            Button("Open QA result") { session.openQAResult(scenarioID: scenario, runID: id) }.buttonStyle(.borderless).uiFont(size: 10)
-                        }
-                    }
+                    evidenceRow(item)
                 }
             }.padding(.top, 4)
         }.uiFont(size: 11).padding(10)
+    }
+
+    private func evidenceRow(_ item: CockpitLinkedResult) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("\(item.result.outcome) · \(item.result.plan.displayTitle)").uiFont(size: 10).lineLimit(2)
+            if item.detailsDeleted { Text("Details deleted").uiFont(size: 10).foregroundColor(palette.orange) }
+            else if let scenario = item.result.scenarioID, let id = item.result.qaRunID {
+                Button("Open QA result") { session.openQAResult(scenarioID: scenario, runID: id) }.buttonStyle(.borderless).uiFont(size: 10)
+            }
+        }
     }
 }

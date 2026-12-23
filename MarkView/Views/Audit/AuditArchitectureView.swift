@@ -22,30 +22,38 @@ struct AuditArchitectureView: View {
         VStack(alignment: .leading, spacing: 14) {
             if run.rulesProblem != nil || run.layers == nil { AuditLayersView(host: host, run: run) }
             if let architecture = run.architecture, !architecture.nodes.isEmpty {
-                HStack(alignment: .top, spacing: 14) {
-                    AuditPanel(title: architecture.layers.isEmpty ? "Components and what depends on what" : "Layers and what depends on what") {
-                        diagram(architecture)
-                        HStack(spacing: 14) {
-                            key(palette.textDim, "allowed dependency")
-                            if !architecture.layers.isEmpty { key(palette.red, "against the rule, with the number of places") }
-                            Spacer()
-                            Text(architecture.layers.isEmpty ? "The largest components and their \(Self.allowedDrawn) strongest dependencies are drawn."
-                                 : "The largest components of each layer are drawn, with the strongest dependencies. An inner layer is lower; "
-                                   + "a dependency may only point down.")
-                                .uiFont(size: 11).foregroundColor(palette.textDim)
-                        }
-                    }
-                    VStack(spacing: 14) {
-                        facts(architecture)
-                        violations
-                    }
-                    .frame(width: 320)
-                }
+                columns(architecture)
             } else {
                 AuditPanel(title: "Architecture") {
                     Text("The components of this project are not known yet. Check everything now works them out.")
                         .uiFont(size: 12).foregroundColor(palette.text)
                 }
+            }
+        }
+    }
+
+    private func columns(_ architecture: AuditArchitecture) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            diagramPanel(architecture)
+            VStack(spacing: 14) {
+                facts(architecture)
+                violations
+            }
+            .frame(width: 320)
+        }
+    }
+
+    private func diagramPanel(_ architecture: AuditArchitecture) -> some View {
+        AuditPanel(title: architecture.layers.isEmpty ? "Components and what depends on what" : "Layers and what depends on what") {
+            diagram(architecture)
+            HStack(spacing: 14) {
+                key(palette.textDim, "allowed dependency")
+                if !architecture.layers.isEmpty { key(palette.red, "against the rule, with the number of places") }
+                Spacer()
+                Text(architecture.layers.isEmpty ? "The largest components and their \(Self.allowedDrawn) strongest dependencies are drawn."
+                     : "The largest components of each layer are drawn, with the strongest dependencies. An inner layer is lower; "
+                       + "a dependency may only point down.")
+                    .uiFont(size: 11).foregroundColor(palette.textDim)
             }
         }
     }
@@ -93,39 +101,54 @@ struct AuditArchitectureView: View {
             let positions = positions(bands, width: area.size.width)
             ZStack(alignment: .topLeading) {
                 ForEach(Array(bands.enumerated()), id: \.offset) { index, band in
-                    RoundedRectangle(cornerRadius: 7).fill(palette.bgInput.opacity(0.55))
-                        .frame(width: area.size.width, height: Self.bandHeight - 10)
-                        .offset(y: CGFloat(index) * Self.bandHeight)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(band.name.uppercased()).uiFont(size: 10, weight: .semibold).foregroundColor(palette.textDim)
-                        if band.hidden > 0 { Text("+\(band.hidden) smaller").uiFont(size: 10).foregroundColor(palette.textDim) }
-                    }
-                    .offset(x: 10, y: CGFloat(index) * Self.bandHeight + 8)
+                    bandStrip(band, at: index, width: area.size.width)
                 }
-                Canvas { context, _ in
-                    for edge in drawn(architecture.edges, among: positions).reversed() {
-                        guard let from = positions[edge.from], let to = positions[edge.to] else { continue }
-                        draw(edge, from: from, to: to, in: &context)
-                    }
-                }
-                .allowsHitTesting(false)
+                edgeCanvas(architecture, positions: positions)
                 ForEach(bands.flatMap(\.nodes)) { node in
-                    if let center = positions[node.id] {
-                        let broken = architecture.edges.contains { $0.forbidden > 0 && $0.from == node.id }
-                        Button { seeComponent(node.component) } label: {
-                            Text(node.name).uiFont(size: 11.5, weight: .medium).foregroundColor(palette.textBright).lineLimit(1)
-                                .padding(.horizontal, 6).frame(width: Self.nodeSize.width, height: Self.nodeSize.height)
-                                .background(broken ? palette.red.opacity(0.22) : palette.bgSidebar)
-                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(broken ? palette.red : palette.border, lineWidth: 1))
-                                .cornerRadius(6)
-                        }
-                        .buttonStyle(.plain).help("\(node.name): \(node.lines.formatted()) lines\(node.layer.map { ", layer \($0)" } ?? "")")
-                        .position(center)
-                    }
+                    nodeButton(node, in: architecture, at: positions[node.id])
                 }
             }
         }
         .frame(height: CGFloat(bands.count) * Self.bandHeight)
+    }
+
+    /// The background of one band with its name.
+    @ViewBuilder
+    private func bandStrip(_ band: (name: String, nodes: [AuditArchitecture.Node], hidden: Int), at index: Int, width: CGFloat) -> some View {
+        RoundedRectangle(cornerRadius: 7).fill(palette.bgInput.opacity(0.55))
+            .frame(width: width, height: Self.bandHeight - 10)
+            .offset(y: CGFloat(index) * Self.bandHeight)
+        VStack(alignment: .leading, spacing: 2) {
+            Text(band.name.uppercased()).uiFont(size: 10, weight: .semibold).foregroundColor(palette.textDim)
+            if band.hidden > 0 { Text("+\(band.hidden) smaller").uiFont(size: 10).foregroundColor(palette.textDim) }
+        }
+        .offset(x: 10, y: CGFloat(index) * Self.bandHeight + 8)
+    }
+
+    private func edgeCanvas(_ architecture: AuditArchitecture, positions: [String: CGPoint]) -> some View {
+        Canvas { context, _ in
+            for edge in drawn(architecture.edges, among: positions).reversed() {
+                guard let from = positions[edge.from], let to = positions[edge.to] else { continue }
+                draw(edge, from: from, to: to, in: &context)
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
+    @ViewBuilder
+    private func nodeButton(_ node: AuditArchitecture.Node, in architecture: AuditArchitecture, at center: CGPoint?) -> some View {
+        if let center {
+            let broken = architecture.edges.contains { $0.forbidden > 0 && $0.from == node.id }
+            Button { seeComponent(node.component) } label: {
+                Text(node.name).uiFont(size: 11.5, weight: .medium).foregroundColor(palette.textBright).lineLimit(1)
+                    .padding(.horizontal, 6).frame(width: Self.nodeSize.width, height: Self.nodeSize.height)
+                    .background(broken ? palette.red.opacity(0.22) : palette.bgSidebar)
+                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(broken ? palette.red : palette.border, lineWidth: 1))
+                    .cornerRadius(6)
+            }
+            .buttonStyle(.plain).help("\(node.name): \(node.lines.formatted()) lines\(node.layer.map { ", layer \($0)" } ?? "")")
+            .position(center)
+        }
     }
 
     /// Every dependency against the rule, and of the allowed ones the strongest: a line for each pair of components is a
@@ -150,30 +173,29 @@ struct AuditArchitectureView: View {
     }
 
     private func draw(_ edge: AuditArchitecture.Edge, from: CGPoint, to: CGPoint, in context: inout GraphicsContext) {
-        let down = to.y > from.y
-        let sameRow = abs(to.y - from.y) < 1
-        let half = Self.nodeSize.height / 2
-        let start = sameRow ? CGPoint(x: from.x, y: from.y + half) : CGPoint(x: from.x, y: from.y + (down ? half : -half))
-        let end = sameRow ? CGPoint(x: to.x, y: to.y + half) : CGPoint(x: to.x, y: to.y + (down ? -half : half))
-        let middle = sameRow ? from.y + half + 14 : (start.y + end.y) / 2
+        let route = EdgeRoute(from: from, to: to, halfNode: Self.nodeSize.height / 2)
         var path = Path()
-        path.move(to: start)
-        path.addCurve(to: end, control1: CGPoint(x: start.x, y: middle), control2: CGPoint(x: end.x, y: middle))
+        path.move(to: route.start)
+        path.addCurve(to: route.end, control1: CGPoint(x: route.start.x, y: route.middle), control2: CGPoint(x: route.end.x, y: route.middle))
         let color = edge.forbidden > 0 ? palette.red : palette.textDim.opacity(0.45)
         context.stroke(path, with: .color(color), lineWidth: edge.forbidden > 0 ? 2 : 1)
-        // The arrowhead points along the last stretch of the curve, which is vertical.
-        let tip = end
-        let direction: CGFloat = sameRow ? -1 : (down ? 1 : -1)
+        context.fill(arrowhead(for: route), with: .color(color))
+        if edge.forbidden > 0 {
+            context.draw(Text("\(edge.forbidden)").font(.system(size: 11, weight: .bold)).foregroundColor(palette.red),
+                         at: CGPoint(x: route.start.x + 12, y: route.start.y + route.countOffset))
+        }
+    }
+
+    /// The arrowhead points along the last stretch of the curve, which is vertical.
+    private func arrowhead(for route: EdgeRoute) -> Path {
+        let tip = route.end
+        let direction = route.arrowDirection
         var head = Path()
         head.move(to: tip)
         head.addLine(to: CGPoint(x: tip.x - 4, y: tip.y - 7 * direction))
         head.addLine(to: CGPoint(x: tip.x + 4, y: tip.y - 7 * direction))
         head.closeSubpath()
-        context.fill(head, with: .color(color))
-        if edge.forbidden > 0 {
-            context.draw(Text("\(edge.forbidden)").font(.system(size: 11, weight: .bold)).foregroundColor(palette.red),
-                         at: CGPoint(x: start.x + 12, y: start.y + (sameRow ? 8 : (down ? 9 : -9))))
-        }
+        return head
     }
 
     // MARK: The numbers beside it
@@ -224,21 +246,50 @@ struct AuditArchitectureView: View {
         if !broken.isEmpty {
             AuditPanel(title: "Against the rule · \(broken.count.formatted())") {
                 ForEach(broken.prefix(8)) { problem in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(problem.detail).uiFont(size: 12).foregroundColor(palette.textBright).lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                        if !problem.path.isEmpty {
-                            Button { show(problem) } label: {
-                                Text(problem.place).uiFont(size: 11, design: .monospaced).foregroundColor(palette.accent).lineLimit(1).truncationMode(.middle)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
+                    violationRow(problem)
                 }
-                HStack(spacing: 8) {
-                    if broken.count > 8 { Button("See all") { seeRule(.dependsOutward) }.controlSize(.small) }
-                    Button("Add all \(broken.count.formatted()) to the plan") { host.addToPlan(Set(broken.map(\.key))) }.controlSize(.small)
-                }
+                violationActions(broken)
             }
         }
+    }
+
+    private func violationRow(_ problem: AuditProblem) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(problem.detail).uiFont(size: 12).foregroundColor(palette.textBright).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            if !problem.path.isEmpty {
+                Button { show(problem) } label: {
+                    Text(problem.place).uiFont(size: 11, design: .monospaced).foregroundColor(palette.accent).lineLimit(1).truncationMode(.middle)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func violationActions(_ broken: [AuditProblem]) -> some View {
+        HStack(spacing: 8) {
+            if broken.count > 8 { Button("See all") { seeRule(.dependsOutward) }.controlSize(.small) }
+            Button("Add all \(broken.count.formatted()) to the plan") { host.addToPlan(Set(broken.map(\.key))) }.controlSize(.small)
+        }
+    }
+}
+
+/// How the line of one dependency runs: from the edge of one node to the edge of another, below them when they share a row.
+private struct EdgeRoute {
+    let start, end: CGPoint
+    /// The height of both control points of the curve.
+    let middle: CGFloat
+    /// 1 when the line arrives going down, -1 when it arrives going up.
+    let arrowDirection: CGFloat
+    /// Where the number of places sits, below or above the start.
+    let countOffset: CGFloat
+
+    init(from: CGPoint, to: CGPoint, halfNode half: CGFloat) {
+        let down = to.y > from.y
+        let sameRow = abs(to.y - from.y) < 1
+        start = sameRow ? CGPoint(x: from.x, y: from.y + half) : CGPoint(x: from.x, y: from.y + (down ? half : -half))
+        end = sameRow ? CGPoint(x: to.x, y: to.y + half) : CGPoint(x: to.x, y: to.y + (down ? -half : half))
+        middle = sameRow ? from.y + half + 14 : (start.y + end.y) / 2
+        arrowDirection = sameRow ? -1 : (down ? 1 : -1)
+        countOffset = sameRow ? 8 : (down ? 9 : -9)
     }
 }

@@ -49,7 +49,7 @@ extension BackdropBuilder {
             layers.append(star)
         }
         let core = glow(at: center, radius: min(size.width, size.height) * 0.19, tint: colors.purple)
-        if animated { core.add(basic("transform.scale", from: 0.75, to: 1.2, seconds: 8, reverses: true, eased: true), forKey: "stellar-breath") }
+        if animated { core.add(basic("transform.scale", from: 0.75, to: 1.2, seconds: 8, style: .swaying()), forKey: "stellar-breath") }
         layers.append(core)
         for index in 0..<(5 + min(3, max(0, detail - 1))) {
             let radius = CGFloat(index + 1) * min(size.width, size.height) * 0.105
@@ -91,16 +91,16 @@ extension BackdropBuilder {
             for row in 0..<4 {
                 let rect = CGRect(x: 12, y: 20 + CGFloat(row) * (height - 55) / 4, width: width - 24, height: (height - 75) / 4)
                 let card = shape(CGPath(roundedRect: rect, cornerWidth: 5, cornerHeight: 5, transform: nil), stroke: tints[(row + index) % tints.count].withAlphaComponent(0.35), fill: colors.blue.withAlphaComponent(0.08))
-                if animated { card.add(basic("opacity", from: 0.35, to: 1, seconds: 2.4, offset: Double(row) * 0.6, reverses: true), forKey: "assemble") }
+                if animated { card.add(basic("opacity", from: 0.35, to: 1, seconds: 2.4, style: .bouncing(at: Double(row) * 0.6)), forKey: "assemble") }
                 phone.addSublayer(card)
             }
             let scan = glow(at: CGPoint(x: width / 2, y: height / 2), radius: width * 0.65, tint: colors.cyan)
             scan.bounds.size.height = 16
             scan.opacity = 0.6
-            if animated { scan.add(basic("position.y", from: 16, to: Double(height - 16), seconds: 4 + Double(index), offset: Double(index), reverses: true), forKey: "scan") }
+            if animated { scan.add(basic("position.y", from: 16, to: Double(height - 16), seconds: 4 + Double(index), style: .bouncing(at: Double(index))), forKey: "scan") }
             phone.addSublayer(scan)
             let floatSeconds = Double(random.range(4, 7))
-            if animated { phone.add(basic("position.y", from: Double(center.y - 8), to: Double(center.y + 8), seconds: floatSeconds, offset: Double(index), reverses: true, eased: true), forKey: "float") }
+            if animated { phone.add(basic("position.y", from: Double(center.y - 8), to: Double(center.y + 8), seconds: floatSeconds, style: .swaying(at: Double(index))), forKey: "float") }
             layers.append(phone)
         }
         return layers
@@ -145,41 +145,68 @@ extension BackdropBuilder {
         var random = BackdropRandom(seed: seed)
         var layers: [CALayer] = []
         for index in 0..<(9 + detail) {
-            let base = CGPoint(x: (CGFloat(index) + 0.5) * size.width / CGFloat(9 + detail), y: -10)
-            let height = size.height * random.range(0.25, 0.8), sway = random.range(-50, 50)
-            let stem = CGMutablePath(); stem.move(to: base)
-            stem.addCurve(to: CGPoint(x: base.x + sway, y: height), control1: CGPoint(x: base.x - 35, y: height * 0.3), control2: CGPoint(x: base.x + 35, y: height * 0.7))
-            let stalk = shape(stem, stroke: colors.green.withAlphaComponent(0.55 * colors.strength), width: 1.5)
-            let growSeconds = Double(random.range(9, 15))
-            if animated { stalk.add(basic("opacity", from: 0.45, to: 1, seconds: growSeconds, offset: Double(index), reverses: true, eased: true), forKey: "grow") }
-            layers.append(stalk)
-            for branch in 1...5 {
-                let fraction = CGFloat(branch) / 6
-                let u = 1 - fraction, t = fraction
-                let point = CGPoint(x: u * u * u * base.x + 3 * u * u * t * (base.x - 35) + 3 * u * t * t * (base.x + 35) + t * t * t * (base.x + sway),
-                                    y: u * u * u * base.y + 3 * u * u * t * height * 0.3 + 3 * u * t * t * height * 0.7 + t * t * t * height)
-                let direction: CGFloat = branch % 2 == 0 ? 1 : -1
-                let leaf = layer(frame: point, width: 40, height: 22)
-                leaf.anchorPoint = .zero
-                let path = CGMutablePath(); path.move(to: CGPoint(x: 0, y: 0))
-                path.addQuadCurve(to: CGPoint(x: 40, y: 22), control: CGPoint(x: 5, y: 34))
-                path.addQuadCurve(to: .zero, control: CGPoint(x: 32, y: -8))
-                leaf.addSublayer(shape(path, stroke: colors.green.withAlphaComponent(0.4), fill: (branch % 3 == 0 ? colors.cyan : colors.green).withAlphaComponent(0.16 * colors.strength)))
-                leaf.transform = CATransform3DMakeRotation(direction > 0 ? 0.15 : 2.6, 0, 0, 1)
-                let swaySeconds = Double(random.range(3, 5))
-                if animated { leaf.add(basic("transform.rotation.z", from: direction > 0 ? -0.1 : 2.4, to: direction > 0 ? 0.35 : 2.85, seconds: swaySeconds, offset: Double(index), reverses: true, eased: true), forKey: "sway") }
-                if animated { leaf.add(basic("transform.scale", from: 0.75, to: 1.08, seconds: growSeconds, offset: Double(index), reverses: true, eased: true), forKey: "unfurl") }
-                layers.append(leaf)
-            }
-            let bud = glow(at: CGPoint(x: base.x + sway, y: height), radius: 15, tint: colors.orange)
-            if animated { bud.add(basic("opacity", from: 0.3, to: 0.85, seconds: 3, offset: Double(index), reverses: true), forKey: "bloom") }
-            layers.append(bud)
+            layers += gardenPlant(index, random: &random)
         }
+        layers += gardenSpores(&random)
+        return layers
+    }
+
+    /// One stalk with its five leaves and the bud on top.
+    private func gardenPlant(_ index: Int, random: inout BackdropRandom) -> [CALayer] {
+        let base = CGPoint(x: (CGFloat(index) + 0.5) * size.width / CGFloat(9 + detail), y: -10)
+        let height = size.height * random.range(0.25, 0.8), sway = random.range(-50, 50)
+        let stem = CGMutablePath(); stem.move(to: base)
+        stem.addCurve(to: CGPoint(x: base.x + sway, y: height), control1: CGPoint(x: base.x - 35, y: height * 0.3), control2: CGPoint(x: base.x + 35, y: height * 0.7))
+        let stalk = shape(stem, stroke: colors.green.withAlphaComponent(0.55 * colors.strength), width: 1.5)
+        let growSeconds = Double(random.range(9, 15))
+        if animated { stalk.add(basic("opacity", from: 0.45, to: 1, seconds: growSeconds, style: .swaying(at: Double(index))), forKey: "grow") }
+        var layers: [CALayer] = [stalk]
+        for branch in 1...5 {
+            let fraction = CGFloat(branch) / 6
+            let u = 1 - fraction, t = fraction
+            let point = CGPoint(x: u * u * u * base.x + 3 * u * u * t * (base.x - 35) + 3 * u * t * t * (base.x + 35) + t * t * t * (base.x + sway),
+                                y: u * u * u * base.y + 3 * u * u * t * height * 0.3 + 3 * u * t * t * height * 0.7 + t * t * t * height)
+            let leaf = gardenLeaf(at: point, branch: branch)
+            animate(leaf: leaf, plant: index, branch: branch, growSeconds: growSeconds, random: &random)
+            layers.append(leaf)
+        }
+        let bud = glow(at: CGPoint(x: base.x + sway, y: height), radius: 15, tint: colors.orange)
+        if animated { bud.add(basic("opacity", from: 0.3, to: 0.85, seconds: 3, style: .bouncing(at: Double(index))), forKey: "bloom") }
+        layers.append(bud)
+        return layers
+    }
+
+    /// A leaf points right on the even branches and left on the odd ones.
+    private func gardenLeaf(at point: CGPoint, branch: Int) -> CALayer {
+        let leaf = layer(frame: point, width: 40, height: 22)
+        leaf.anchorPoint = .zero
+        let path = CGMutablePath(); path.move(to: CGPoint(x: 0, y: 0))
+        path.addQuadCurve(to: CGPoint(x: 40, y: 22), control: CGPoint(x: 5, y: 34))
+        path.addQuadCurve(to: .zero, control: CGPoint(x: 32, y: -8))
+        leaf.addSublayer(shape(path, stroke: colors.green.withAlphaComponent(0.4), fill: (branch % 3 == 0 ? colors.cyan : colors.green).withAlphaComponent(0.16 * colors.strength)))
+        leaf.transform = CATransform3DMakeRotation(branch % 2 == 0 ? 0.15 : 2.6, 0, 0, 1)
+        return leaf
+    }
+
+    private func animate(leaf: CALayer, plant: Int, branch: Int, growSeconds: Double, random: inout BackdropRandom) {
+        let pointsRight = branch % 2 == 0
+        let swaySeconds = Double(random.range(3, 5))
+        guard animated else { return }
+        leaf.add(basic("transform.rotation.z", from: pointsRight ? -0.1 : 2.4, to: pointsRight ? 0.35 : 2.85, seconds: swaySeconds,
+                       style: .swaying(at: Double(plant))), forKey: "sway")
+        leaf.add(basic("transform.scale", from: 0.75, to: 1.08, seconds: growSeconds, style: .swaying(at: Double(plant))), forKey: "unfurl")
+    }
+
+    private func gardenSpores(_ random: inout BackdropRandom) -> [CALayer] {
+        var layers: [CALayer] = []
         for _ in 0..<25 {
             let point = CGPoint(x: random.unit() * size.width, y: random.unit() * size.height)
             let spore = glow(at: point, radius: random.range(2, 5), tint: colors.yellow)
             let driftSeconds = Double(random.range(4, 8)), driftOffset = Double(random.range(0, 8))
-            if animated { spore.add(basic("position.y", from: Double(point.y - 30), to: Double(point.y + 30), seconds: driftSeconds, offset: driftOffset, reverses: true), forKey: "drift") }
+            if animated {
+                spore.add(basic("position.y", from: Double(point.y - 30), to: Double(point.y + 30), seconds: driftSeconds, style: .bouncing(at: driftOffset)),
+                          forKey: "drift")
+            }
             layers.append(spore)
         }
         return layers
@@ -192,7 +219,7 @@ extension BackdropBuilder {
             let point = CGPoint(x: random.unit() * size.width, y: random.unit() * size.height)
             let star = glow(at: point, radius: random.range(1, 3), tint: colors.bright)
             let starSeconds = Double(random.range(3, 6)), starOffset = Double(random.range(0, 6))
-            if animated { star.add(basic("position.y", from: Double(point.y + 35), to: Double(point.y - 35), seconds: starSeconds, offset: starOffset, reverses: true), forKey: "starlight") }
+            if animated { star.add(basic("position.y", from: Double(point.y + 35), to: Double(point.y - 35), seconds: starSeconds, style: .bouncing(at: starOffset)), forKey: "starlight") }
             layers.append(star)
         }
         for index in 0..<(3 + min(3, detail)) {
@@ -212,7 +239,7 @@ extension BackdropBuilder {
             rocket.addSublayer(shape(CGPath(ellipseIn: CGRect(x: 14, y: 65, width: 12, height: 12), transform: nil), stroke: colors.cyan, fill: colors.blue.withAlphaComponent(0.5)))
             let flame = glow(at: CGPoint(x: 20, y: 29), radius: 19, tint: colors.orange)
             flame.bounds.size.height = 54
-            if animated { flame.add(basic("transform.scale.y", from: 0.6, to: 1.3, seconds: 0.3, offset: phase, reverses: true), forKey: "thrust") }
+            if animated { flame.add(basic("transform.scale.y", from: 0.6, to: 1.3, seconds: 0.3, style: .bouncing(at: phase)), forKey: "thrust") }
             rocket.addSublayer(flame)
             rocket.transform = CATransform3DMakeRotation(-0.13, 0, 0, 1)
             let path = CGMutablePath(); path.move(to: from); path.addLine(to: to)

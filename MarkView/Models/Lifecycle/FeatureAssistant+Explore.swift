@@ -111,8 +111,9 @@ extension FeatureAssistant {
     to ask — many do not apply to a small feature.
     """
 
-    /// States and notes of the understanding dimensions from an answer.
-    func applyUnderstanding(_ object: [String: Any], to slug: String) {
+    /// States and notes of the understanding dimensions from an answer. `replacingNotes`: the notes are written as the answer
+    /// gives them (the intake of a new feature) instead of being merged into the recorded ones.
+    func applyUnderstanding(_ object: [String: Any], to slug: String, replacingNotes: Bool = false) {
         let items = object["understanding"] as? [[String: Any]] ?? []
         let states = items.reduce(into: [String: String]()) {
             if let d = $1["dimension"] as? String, let s = $1["state"] as? String { $0[d] = s }
@@ -123,7 +124,13 @@ extension FeatureAssistant {
             return (d, .string(n))
         }
         if !notes.isEmpty {
-            store.updateFeature(slug) { front, _ in Self.mergeUnderstandingNotes(notes, into: &front) }
+            store.updateFeature(slug) { front, _ in
+                if replacingNotes {
+                    front["understanding_notes"] = .map(notes)
+                } else {
+                    Self.mergeUnderstandingNotes(notes, into: &front)
+                }
+            }
         }
     }
 

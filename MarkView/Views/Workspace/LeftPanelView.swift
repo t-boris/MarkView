@@ -30,27 +30,34 @@ private struct LeftPanelContent: View {
     var body: some View {
         let showingIssues = mode == "issues" && store.hasIssues
         VStack(spacing: 0) {
-            if store.hasIssues {
-                HStack(spacing: 4) {
-                    sidebarButton("Files", symbol: "folder", selected: !showingIssues) { mode = "files" }
-                    sidebarButton("Issues", symbol: "checklist", selected: showingIssues) { mode = "issues" }
-                }
-                .padding(6)
-                Divider().background(palette.border)
-            }
+            if store.hasIssues { switcher(showingIssues: showingIssues) }
             if showingIssues {
-                if let slug = openFeature, store.feature(slug) != nil {
-                    FeatureNavigatorView(store: store, onBack: { openFeature = nil }, onStep: step)
-                } else {
-                    IssuesListView(store: store, batch: flow.bugBatch, open: openFromList)
-                }
-                // The basket stays in view while features are opened and closed (REQ-001).
-                BugBasketView(batch: flow.bugBatch, assistant: store.assistant)
+                issues
             } else {
                 FileTreeView()
             }
         }
         .background(palette.bgSidebar)
+    }
+
+    /// The Files / Issues buttons, shown when the project has issues.
+    @ViewBuilder private func switcher(showingIssues: Bool) -> some View {
+        HStack(spacing: 4) {
+            sidebarButton("Files", symbol: "folder", selected: !showingIssues) { mode = "files" }
+            sidebarButton("Issues", symbol: "checklist", selected: showingIssues) { mode = "issues" }
+        }
+        .padding(6)
+        Divider().background(palette.border)
+    }
+
+    @ViewBuilder private var issues: some View {
+        if let slug = openFeature, store.feature(slug) != nil {
+            FeatureNavigatorView(store: store, onBack: { openFeature = nil }, onStep: step)
+        } else {
+            IssuesListView(store: store, batch: flow.bugBatch, open: openFromList)
+        }
+        // The basket stays in view while features are opened and closed (REQ-001).
+        BugBasketView(batch: flow.bugBatch, assistant: store.assistant)
     }
 
     /// A feature opened from the Issues list: it becomes the active one, the sidebar shows it, the right panel follows and its

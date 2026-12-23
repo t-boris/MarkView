@@ -23,25 +23,29 @@ struct WorkflowFlowPicker: View {
             Text("A flow replaces the states and transitions of features and bugs and keeps the delivery settings of the processes. A template replaces all of it, processes included. Nothing is saved until you press Save.")
                 .uiFont(size: 10).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true)
             ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
-                    saveBlock
-                    sectionTitle("My templates")
-                    if library.loaded && library.templates.isEmpty {
-                        Text("None yet. Set the workflow up, then save it above; every project can take it from here.")
-                            .uiFont(size: 10).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true)
-                    }
-                    ForEach(library.templates) { template in templateRow(template) }
-                    ForEach(library.listing.unusable) { file in
-                        Text("\(file.file) cannot be used: \(file.reason).").uiFont(size: 10).foregroundColor(palette.orange).fixedSize(horizontal: false, vertical: true)
-                    }
-                    sectionTitle("Classic flows")
-                    ForEach(WorkflowFlow.catalogue) { flow in row(flow) }
-                }
+                flowList
             }
         }
         .padding(14)
         .frame(width: 460, height: 560)
         .task { await library.reload() }
+    }
+
+    private var flowList: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            saveBlock
+            sectionTitle("My templates")
+            if library.loaded && library.templates.isEmpty {
+                Text("None yet. Set the workflow up, then save it above; every project can take it from here.")
+                    .uiFont(size: 10).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true)
+            }
+            ForEach(library.templates) { template in templateRow(template) }
+            ForEach(library.listing.unusable) { file in
+                Text("\(file.file) cannot be used: \(file.reason).").uiFont(size: 10).foregroundColor(palette.orange).fixedSize(horizontal: false, vertical: true)
+            }
+            sectionTitle("Classic flows")
+            ForEach(WorkflowFlow.catalogue) { flow in row(flow) }
+        }
     }
 
     private func sectionTitle(_ title: String) -> some View {
@@ -58,21 +62,7 @@ struct WorkflowFlowPicker: View {
     private var saveBlock: some View {
         VStack(alignment: .leading, spacing: 6) {
             if saving {
-                Text("Save this workflow as a template").uiFont(size: 11, weight: .semibold)
-                TextField("Name, for example “Kanban with GitHub”", text: $name).textFieldStyle(.roundedBorder).uiFont(size: 11)
-                TextField("What it is for (optional)", text: $note).textFieldStyle(.roundedBorder).uiFont(size: 11)
-                let problems = editor.draft.validate()
-                if !problems.isEmpty {
-                    Text("The workflow cannot be a template yet: " + problems.map(\.message).joined(separator: " "))
-                        .uiFont(size: 10).foregroundColor(palette.orange).fixedSize(horizontal: false, vertical: true)
-                }
-                HStack(spacing: 8) {
-                    Button(sameName == nil ? "Save template" : "Replace “\(sameName?.name ?? "")”") { save() }
-                        .controlSize(.small).disabled(trimmedName.isEmpty || !problems.isEmpty)
-                    Button("Cancel") { saving = false; saveMessage = nil }.controlSize(.small)
-                }
-                Text("It keeps the states, transitions and every process as they are in the draft now, saved or not.")
-                    .uiFont(size: 10).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true)
+                saveForm
             } else {
                 Button("Save as template…") { saving = true; saveMessage = nil }.controlSize(.small)
             }
@@ -83,6 +73,25 @@ struct WorkflowFlowPicker: View {
         .padding(9)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 6).fill(palette.bgInput))
+    }
+
+    @ViewBuilder
+    private var saveForm: some View {
+        Text("Save this workflow as a template").uiFont(size: 11, weight: .semibold)
+        TextField("Name, for example “Kanban with GitHub”", text: $name).textFieldStyle(.roundedBorder).uiFont(size: 11)
+        TextField("What it is for (optional)", text: $note).textFieldStyle(.roundedBorder).uiFont(size: 11)
+        let problems = editor.draft.validate()
+        if !problems.isEmpty {
+            Text("The workflow cannot be a template yet: " + problems.map(\.message).joined(separator: " "))
+                .uiFont(size: 10).foregroundColor(palette.orange).fixedSize(horizontal: false, vertical: true)
+        }
+        HStack(spacing: 8) {
+            Button(sameName == nil ? "Save template" : "Replace “\(sameName?.name ?? "")”") { save() }
+                .controlSize(.small).disabled(trimmedName.isEmpty || !problems.isEmpty)
+            Button("Cancel") { saving = false; saveMessage = nil }.controlSize(.small)
+        }
+        Text("It keeps the states, transitions and every process as they are in the draft now, saved or not.")
+            .uiFont(size: 10).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true)
     }
 
     private func save() {
@@ -112,11 +121,7 @@ struct WorkflowFlowPicker: View {
                 Text(template.name).uiFont(size: 12, weight: .semibold)
                 if template.needsGitHub { Text("Needs GitHub").uiFont(size: 10, weight: .medium).foregroundColor(palette.orange) }
                 Spacer(minLength: 6)
-                if current {
-                    Text("In use").uiFont(size: 10, weight: .medium).foregroundColor(palette.green)
-                } else {
-                    Button("Use") { chooseTemplate(template) }.controlSize(.small)
-                }
+                useControl(current: current) { chooseTemplate(template) }
             }
             if !template.note.isEmpty { Text(template.note).uiFont(size: 10.5).fixedSize(horizontal: false, vertical: true) }
             Text((template.bugsDiffer ? "Features: " : "") + template.outline(.feature)).uiFont(size: 10).foregroundColor(palette.textDim)
@@ -131,6 +136,16 @@ struct WorkflowFlowPicker: View {
         .overlay(RoundedRectangle(cornerRadius: 6).stroke(current ? palette.green.opacity(0.6) : Color.clear))
     }
 
+    /// "In use" for the flow or template the draft already is, otherwise the button that loads it.
+    @ViewBuilder
+    private func useControl(current: Bool, use: @escaping () -> Void) -> some View {
+        if current {
+            Text("In use").uiFont(size: 10, weight: .medium).foregroundColor(palette.green)
+        } else {
+            Button("Use", action: use).controlSize(.small)
+        }
+    }
+
     private func row(_ flow: WorkflowFlow) -> some View {
         let current = editor.currentFlow?.id == flow.id
         return VStack(alignment: .leading, spacing: 4) {
@@ -138,11 +153,7 @@ struct WorkflowFlowPicker: View {
                 Text(flow.title).uiFont(size: 12, weight: .semibold)
                 Text(flow.origin).uiFont(size: 10).foregroundColor(palette.textDim).lineLimit(1)
                 Spacer(minLength: 6)
-                if current {
-                    Text("In use").uiFont(size: 10, weight: .medium).foregroundColor(palette.green)
-                } else {
-                    Button("Use") { choose(flow) }.controlSize(.small)
-                }
+                useControl(current: current) { choose(flow) }
             }
             Text(flow.summary).uiFont(size: 10.5).fixedSize(horizontal: false, vertical: true)
             Text((flow.bugsDiffer ? "Features: " : "") + flow.outline(.feature)).uiFont(size: 10).foregroundColor(palette.textDim)
