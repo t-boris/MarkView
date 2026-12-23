@@ -67,7 +67,6 @@ final class ResearchMapWebHarness {
     var baselineReports = 0
     let tabP = UUID().uuidString, tabM = UUID().uuidString, tabN = UUID().uuidString
     let mapText = "---\ntype: research-map\nid: 2026-11-04-builds\ntitle: Why do builds get slow?\nstatus: complete\n---\n\n# Why do builds get slow?\n\n## Map\n\n- [Why do builds get slow?](#n1)\n"
-    var swiftSource = ""
     var longEllipse = ""
     var longDiamond = ""
     var deepNodes = ""

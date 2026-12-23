@@ -4,6 +4,7 @@ import MarkViewCore
 import WebKit
 import XCTest
 @testable import MarkView
+@testable import MarkView
 
 extension ResearchMapWebHarness {
     func checkIconsAndNumbers() {
@@ -18,12 +19,8 @@ extension ResearchMapWebHarness {
 
     func checkIconContract() {
         // ---- icons and numbers on a node (REQ-008, DEC-011) -------------------------------------------------------------------------------
-        swiftSource = (try? String(contentsOfFile: editor + "/../../Models/Research/ResearchMapDocument.swift", encoding: .utf8)) ?? ""
-        let swiftIcons: [String] = {
-            guard let start = swiftSource.range(of: "static let iconIDs = ["), let end = swiftSource.range(of: "]", range: start.upperBound..<swiftSource.endIndex) else { return [] }
-            return swiftSource[start.upperBound..<end.lowerBound].components(separatedBy: CharacterSet(charactersIn: ", \n\"")).filter { !$0.isEmpty }
-        }()
-        check(swiftIcons.count == 41, "the built-in icon ids were read from ResearchMapDocument.swift", "\(swiftIcons)")
+        let swiftIcons = ResearchMap.iconIDs
+        check(swiftIcons.count == 41, "Swift accepts the 41 built-in icon ids", "\(swiftIcons)")
         let pageIcons = (try? JSONSerialization.jsonObject(with: Data(eval("JSON.stringify(window.MVResearchMap.iconIDs())").utf8)) as? [String]) ?? []
         check(pageIcons == swiftIcons, "the page draws exactly the icons Swift accepts, in the same order", "swift \(swiftIcons) page \(pageIcons)")
     }

@@ -4,6 +4,7 @@ import MarkViewCore
 import WebKit
 import XCTest
 @testable import MarkView
+@testable import MarkView
 
 extension ResearchMapWebHarness {
     func checkShapesAndSizes() {
@@ -20,13 +21,10 @@ extension ResearchMapWebHarness {
     }
 
     func checkShapeContract() {
-        let swiftShapes: [String] = {
-            guard let start = swiftSource.range(of: "static let shapes: [(id: String, name: String)] = ["), let end = swiftSource.range(of: "]", range: start.upperBound..<swiftSource.endIndex) else { return [] }
-            return swiftSource[start.upperBound..<end.lowerBound].components(separatedBy: "(\"").dropFirst().map { String($0.prefix(while: { $0 != "\"" })) }
-        }()
+        let swiftShapes = ResearchMap.shapes.map(\.id)
         let pageShapes = (try? JSONSerialization.jsonObject(with: Data(eval("JSON.stringify(window.MVResearchMap.shapeIDs())").utf8)) as? [String]) ?? []
         check(swiftShapes.count == 5 && pageShapes == swiftShapes, "the page draws exactly the shapes Swift accepts, in the same order", "swift \(swiftShapes) page \(pageShapes)")
-        check(swiftSource.contains("widthRange = 60...800") && swiftSource.contains("heightRange = 28...600") && eval("JSON.stringify(window.MVResearchMap.sizeLimits())") == "{\"width\":[60,800],\"height\":[28,600]}", "the page's default limits equal Swift's")
+        check(ResearchMap.widthRange == 60...800 && ResearchMap.heightRange == 28...600 && eval("JSON.stringify(window.MVResearchMap.sizeLimits())") == "{\"width\":[60,800],\"height\":[28,600]}", "the page's default limits equal Swift's")
         deliver("{ sizeLimits: { width: [50, 700], height: [20, 500] } }")
         check(eval("JSON.stringify(window.MVResearchMap.sizeLimits())") == "{\"width\":[50,700],\"height\":[20,500]}", "the limits of the snapshot replace the page's defaults")
         deliver()

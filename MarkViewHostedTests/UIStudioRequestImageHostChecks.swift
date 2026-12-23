@@ -116,12 +116,12 @@ extension StudioRequestImageChecks {
               "\(pendingImages)")
         _ = await idle()
         studioAssistant.answer = previousAnswer
-        guard let sentValue = session.history.last, sent.request == "Make the page look like the mock-up" else {
+        guard let sentValue = session.history.last, sentValue.request == "Make the page look like the mock-up" else {
             studioCheck("REQ-005 the request with images is a turn", false, session.history.last?.request ?? "nil")
             return false
         }
         self.sent = sentValue
-            return true
+        return true
     }
 
     func checkAttachedImageFiles() {

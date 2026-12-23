@@ -1778,6 +1778,7 @@
         "Packages/MarkViewCore/Sources/MarkViewCore/StoredJSON.swift",
         "Packages/MarkViewCore/Sources/MarkViewCore/CoreFiles.swift",
         "MarkView/Models/Research/ResearchMapDocument.swift",
+        "MarkView/Models/Research/ResearchMapRules.swift",
         "tools/ci/hosted-tests.xcconfig",
         "tools/ci/xcodebuild",
         "tools/ci/build-cache-mtimes.py",
