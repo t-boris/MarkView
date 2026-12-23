@@ -185,24 +185,25 @@ final class PrivateSocketTests: XCTestCase {
         check(wrongMode == 0 && seen > 0, "a socket is never seen at its path with a mode other than 0600 (seen \(seen) times)")
     }
 
-    /// Counts how often the path is there, and how often it is there with a mode other than 0600, until cancelled.
-    private func startModePoller(of watched: String, started: AsyncStream<Void>.Continuation) -> Task<(Int, Int), Never> {
-        Task.detached {
-            var seen = 0
-            var wrongMode = 0
-            started.yield(())
-            started.finish()
-            while !Task.isCancelled {
-                guard let mode = Self.modeOfExistingFile(watched) else { continue }
-                seen += 1
-                if mode != 0o600 { wrongMode += 1 }
-            }
-            return (seen, wrongMode)
-        }
-    }
+}
 
-    private static func modeOfExistingFile(_ path: String) -> Int? {
-        var info = stat()
-        return lstat(path, &info) == 0 ? Int(info.st_mode & 0o7777) : nil
+/// Counts how often the path is there, and how often it is there with a mode other than 0600, until cancelled.
+private func startModePoller(of watched: String, started: AsyncStream<Void>.Continuation) -> Task<(Int, Int), Never> {
+    Task.detached {
+        var seen = 0
+        var wrongMode = 0
+        started.yield(())
+        started.finish()
+        while !Task.isCancelled {
+            guard let mode = modeOfExistingFile(watched) else { continue }
+            seen += 1
+            if mode != 0o600 { wrongMode += 1 }
+        }
+        return (seen, wrongMode)
     }
+}
+
+private func modeOfExistingFile(_ path: String) -> Int? {
+    var info = stat()
+    return lstat(path, &info) == 0 ? Int(info.st_mode & 0o7777) : nil
 }

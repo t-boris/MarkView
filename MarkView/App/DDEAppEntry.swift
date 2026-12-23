@@ -14,7 +14,7 @@ import MarkViewCore
 enum DDEAppEntry {
     static func main() {
         #if MARKVIEW_HOSTED_TEST_HOST
-        runHostedTestHost()
+        MainActor.assumeIsolated { runHostedTestHost() }
         #else
         let args = CommandLine.arguments
         runRemoteEntryPoint(args)
@@ -25,7 +25,7 @@ enum DDEAppEntry {
     }
 
     #if MARKVIEW_HOSTED_TEST_HOST
-    private static func runHostedTestHost() {
+    @MainActor private static func runHostedTestHost() {
         // The hosted fixture may run CLI entry points in a child process, without starting the app.
         runAgentServer(CommandLine.arguments)
         runProjectCall(CommandLine.arguments)
