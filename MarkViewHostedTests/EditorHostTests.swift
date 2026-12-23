@@ -629,7 +629,7 @@ final class EditorHostTests: XCTestCase {
         try text.write(to: document, atomically: true, encoding: .utf8)
         let workspace = WorkspaceManager(prompts: QAPlayerPrompts(), recentFilesURL: folder.appendingPathComponent("recent.json"))
         defer { workspace.windowWillClose() }
-        let editor = EditorView(research: workspace.research, insight: workspace.insight, taskBag: workspace.taskBag)
+        let editor = EditorView(research: workspace.research, insight: workspace.insight, taskBag: workspace.taskBag, audit: workspace.toolTabs.audit)
             .observingParts(of: workspace)
             .environmentObject(workspace.theme)
         let hosting = NSHostingView(rootView: editor)

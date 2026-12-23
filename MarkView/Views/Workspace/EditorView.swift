@@ -16,6 +16,8 @@ struct EditorView: NSViewRepresentable {
     let research: ResearchMapController
     let insight: InsightCoordinator
     let taskBag: TaskBag
+    /// The Audit of the window's project: its problems are marked in the code viewer (Project Audit, REQ-014).
+    let audit: AuditHost
     @EnvironmentObject var tabs: TabsController
     @EnvironmentObject var windowTheme: WindowTheme
     @Environment(\.appFontScale) private var fontScale
@@ -529,12 +531,18 @@ struct EditorView: NSViewRepresentable {
             let codeXRay = parent.codeXRay
             codeXRay.prepareCodeNotes(for: url)
             // Notes change with the explanation and with the selected pull request (X-Ray).
+            // The Audit's marks change with a check, with the rules and with what the person ignored.
+            let audit = parent.audit
+            bridge.setCodeAudit(audit.editorMarksJSON(for: parent.project.relativePath(of: url)), in: webView)
             codeNotesCancellable = codeXRay.codeExplain.$revision.map { _ in () }
                 .merge(with: codeXRay.architecture.$revision.map { _ in () })
+                .merge(with: audit.$run.map { _ in () })
+                .merge(with: audit.$settings.map { _ in () })
                 .debounce(for: .milliseconds(120), scheduler: DispatchQueue.main)
                 .sink { [weak self, weak webView] _ in
                     guard let self, let webView, let current = self.currentCodeURL else { return }
                     self.bridge.setCodeNotes(self.parent.codeXRay.codeNotesJSON(for: current), in: webView)
+                    self.bridge.setCodeAudit(self.parent.audit.editorMarksJSON(for: self.parent.project.relativePath(of: current)), in: webView)
                 }
         }
 
@@ -1141,7 +1149,7 @@ extension EditorView.Coordinator {
 
 #Preview {
     let workspace = WorkspaceManager(prompts: AlertPrompts())
-    EditorView(research: workspace.research, insight: workspace.insight, taskBag: workspace.taskBag)
+    EditorView(research: workspace.research, insight: workspace.insight, taskBag: workspace.taskBag, audit: workspace.toolTabs.audit)
         .observingParts(of: workspace)
         .environmentObject(WindowTheme())
 }

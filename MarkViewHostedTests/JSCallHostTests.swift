@@ -207,7 +207,7 @@ check(page("return String(window.__evil);") == "0", "no markdown ran code in the
 
 let commands = ["mvSetDocument", "setContent", "setCodeContent", "setStructuredContent", "setDocumentBase", "scrollToHeading", "setTheme",
                 "updateInsightSection", "setInsightStatus", "setInsightError", "revealStructure", "documentGotoLine", "codeGotoLine",
-                "mvResearchMapSet", "showArchitecture", "setArchitectureProgress", "setProjectOperations", "setCodeNotes", "onCodeNavEvent",
+                "mvResearchMapSet", "showArchitecture", "setArchitectureProgress", "setProjectOperations", "setCodeNotes", "setCodeAudit", "onCodeNavEvent",
                 "setDataContent", "loadInsightSkeleton", "releaseInsightBlobs"]
 _ = page("""
 window.__spy = [];
@@ -256,6 +256,7 @@ for item in hostile {
     bridge.setArchitectureProgress(objectJSON, in: web)
     bridge.setProjectOperations(objectJSON, in: web)
     bridge.setCodeNotes(objectJSON, in: web)
+    bridge.setCodeAudit(objectJSON, in: web)
     bridge.sendCodeNavEvent(objectJSON, in: web)
     bridge.loadInsightSkeleton(skeleton: skeleton, sessionId: text, nodeId: text, breadcrumbs: [(text, text)], into: web)
     bridge.revealCodeLine(3, endLine: nil, in: web)
@@ -280,6 +281,7 @@ for item in hostile {
         ["name": "setArchitectureProgress", "args": [parsed]],
         ["name": "setProjectOperations", "args": [parsed]],
         ["name": "setCodeNotes", "args": [parsed]],
+        ["name": "setCodeAudit", "args": [parsed]],
         ["name": "onCodeNavEvent", "args": [parsed]],
         ["name": "loadInsightSkeleton", "args": [["title": text, "sections": []] as [String: Any], text, text, [["nodeId": text, "title": text]]]],
         ["name": "codeGotoLine", "args": [3, 3]],

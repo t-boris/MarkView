@@ -4,10 +4,11 @@ import Foundation
 import MarkViewCore
 #endif
 
-/// The Audit tool of a window (Project Audit, REQ-001): it measures the project when the person asks, keeps the last finished
-/// run under `.dde/audit`, and holds what the tab is looking at (the period of the hotspots and the chosen modules).
-/// Nothing runs by itself: opening the project or the tab only reads the saved run. The measurement runs off the main
-/// actor; the host owns it in a `TaskBag`, so cancelling, switching the folder and closing the window end it.
+/// The Audit tool of a window (Project Audit, REQ-001): it checks the project against the rule catalogue when the person
+/// asks, keeps the last finished check under `.dde/audit`, and, while the person has Watch continuously on, checks the
+/// files that change and keeps a feed of what appeared, got worse or was fixed (REQ-012). Opening the project or the
+/// tab only reads what was saved. Every check runs off the main actor; the host owns it in a `TaskBag`, so cancelling,
+/// switching the folder and closing the window end it. It also holds the plan made from the problems (REQ-015).
 /// It also holds the findings (REQ-005, REQ-006): the semantic pass the person starts, and what they decide for each finding.
 @MainActor
 final class AuditHost: ObservableObject {
@@ -17,6 +18,8 @@ final class AuditHost: ObservableObject {
         case measuring(files: Int)
         case history
         case layers
+        /// Working out the project's components.
+        case components
         /// An external tool is running.
         case tool(String)
         /// Reading and measuring both sides of a change.
@@ -34,10 +37,25 @@ final class AuditHost: ObservableObject {
     @Published private(set) var stage: Stage?
     /// Why the saved run cannot be shown or the last run did not finish.
     @Published private(set) var problem: String?
-    /// The period the hotspots are ranked for; changing it re-ranks the saved run without measuring again (REQ-003).
-    @Published var period: AuditPeriod = .sixMonths
-    /// The modules the tab shows; empty is the whole project (REQ-010).
-    @Published var scope: Set<String> = []
+    /// The rules the person turned off, their own limits, and what they chose to ignore (REQ-011).
+    @Published private(set) var settings = AuditRuleSettings()
+    /// The ordered work chosen from the problems (REQ-015).
+    @Published private(set) var plan = AuditPlan()
+    /// What the checks noticed, newest first (REQ-012).
+    @Published private(set) var feed = AuditFeed()
+    /// Whether changed files are checked as they are saved. Off by default, kept per project.
+    @Published private(set) var watching = false
+    /// When the files were last looked at, by a run or by the watch.
+    @Published private(set) var lastCheck: Date?
+    /// The components of the shown run, for grouping and filtering.
+    @Published private(set) var components = AuditComponents.Index([])
+    /// What the plan could not do, or where it was saved.
+    @Published private(set) var planNotice: String?
+    /// What the last check holds, so that the watch measures only the files that changed.
+    private var check = AuditCheckState()
+    private var monitor: ProjectChangeMonitor?
+    /// The history every ranking uses: the last twelve months.
+    static let period = AuditPeriod.twelveMonths
     @Published private(set) var mode: Mode = .project
     /// The changes the person can choose from: this checkout, pull requests, branches.
     @Published private(set) var changeSources: [PRSource] = []
@@ -90,11 +108,20 @@ final class AuditHost: ObservableObject {
     private let assistants: any AssistantPrompting
     private let open: (URL) -> Void
     private let tasks = TaskBag()
-    private var root: URL?
+    private(set) var root: URL?
     private static let store = SchemaVersionedStore<AuditRun>()
     private static let findingsStore = SchemaVersionedStore<AuditFindingsFile>()
     private static let changeStore = SchemaVersionedStore<AuditChangeRun>()
     private static let toolsStore = SchemaVersionedStore<AuditToolChoice>()
+    private static let settingsStore = SchemaVersionedStore<AuditRuleSettings>()
+    private static let planStore = SchemaVersionedStore<AuditPlan>()
+    private static let feedStore = SchemaVersionedStore<AuditFeed>()
+    private static let watchStore = SchemaVersionedStore<WatchChoice>()
+    private static let watchKey = "watch"
+    private static let planKey = "plan"
+
+    /// Whether the person left the watch on for this project.
+    struct WatchChoice: Codable, Equatable { var on: Bool }
     private static let sourcesKey = "sources"
     private static let runKey = "run"
     private static let passKey = "pass"
@@ -124,6 +151,11 @@ final class AuditHost: ObservableObject {
         ProjectPaths.auditFolder(root).appendingPathComponent("tools.json")
     }
 
+    static func settingsFile(_ root: URL) -> URL { ProjectPaths.auditFolder(root).appendingPathComponent("rule-settings.json") }
+    static func planFile(_ root: URL) -> URL { ProjectPaths.auditFolder(root).appendingPathComponent("plan.json") }
+    static func feedFile(_ root: URL) -> URL { ProjectPaths.auditFolder(root).appendingPathComponent("feed.json") }
+    static func watchFile(_ root: URL) -> URL { ProjectPaths.auditFolder(root).appendingPathComponent("watch.json") }
+
     static func findingsFile(_ root: URL) -> URL {
         ProjectPaths.auditFolder(root).appendingPathComponent("findings.json")
     }
@@ -152,17 +184,28 @@ final class AuditHost: ObservableObject {
     func projectClosed() { setRoot(nil) }
 
     /// The window closes: nothing it started goes on.
-    func close() { tasks.cancelAll() }
+    func close() {
+        monitor = nil
+        tasks.cancelAll()
+    }
 
     private func setRoot(_ newRoot: URL?) {
         guard root?.standardizedFileURL != newRoot?.standardizedFileURL else { return }
         tasks.cancelAll()
         root = newRoot
         stage = nil
-        scope = []
         run = nil
         problem = nil
         pass = nil
+        monitor = nil
+        watching = false
+        lastCheck = nil
+        check = AuditCheckState()
+        settings = AuditRuleSettings()
+        plan = AuditPlan()
+        feed = AuditFeed()
+        components = AuditComponents.Index([])
+        planNotice = nil
         mode = .project
         changeSources = []
         listingChanges = false
@@ -181,7 +224,13 @@ final class AuditHost: ObservableObject {
         loaded.logProblem("AuditHost")
         run = loaded.value
         problem = loaded.problem
+        lastCheck = run?.date
+        components = AuditComponents.Index(run?.components ?? [])
+        settings = Self.settingsStore.load(from: Self.settingsFile(newRoot)).value ?? AuditRuleSettings()
+        plan = Self.planStore.load(from: Self.planFile(newRoot)).value ?? AuditPlan()
+        feed = Self.feedStore.load(from: Self.feedFile(newRoot)).value ?? AuditFeed()
         loadFindings(newRoot)
+        if Self.watchStore.load(from: Self.watchFile(newRoot)).value?.on == true { setWatching(true) }
     }
 
     /// Reads the findings of what the tab shows.
@@ -198,30 +247,41 @@ final class AuditHost: ObservableObject {
     /// A run or a pass is under way: what the tab shows does not switch, because its findings are the ones being written.
     var isBusy: Bool { stage != nil || pass != nil }
 
-    /// Run audit: lists and measures the project, reads its history, and replaces the shown run when it is finished.
+    /// Check everything now: lists and measures the project, reads its history, checks every rule, and replaces the shown
+    /// run when it is finished.
     func start() {
         guard !isBusy, mode == .project, let root else { return }
         stage = .listing
         problem = nil
+        tasks.cancel(key: Self.watchKey)
+        let settings = self.settings
         tasks.store(Task { [weak self] in
             let started = Date()
             let files = await AuditSource.readFiles(root: root)
             guard !Task.isCancelled else { return }
             self?.stage = .measuring(files: files.texts.count)
-            let measured = await AuditSource.measure(files.texts)
-            guard !Task.isCancelled else { return }
+            let texts = files.texts
+            // The components need the whole model of the project; they are worked out beside the measurement.
+            let grouping = Task.detached(priority: .utility) { AuditComponents.infer(texts: texts) }
+            var state = AuditCheckState()
+            await AuditCheck.update(&state, texts: texts, settings: settings)
+            guard !Task.isCancelled else { grouping.cancel(); return }
             self?.stage = .history
             let git = await AuditSource.readGit(root: root)
-            guard !Task.isCancelled, let self, self.root?.standardizedFileURL == root.standardizedFileURL else { return }
+            guard !Task.isCancelled, let self, self.root?.standardizedFileURL == root.standardizedFileURL else { grouping.cancel(); return }
             // Whole seconds: the saved file keeps no fraction, and the run shown must equal the run read back.
             let measuredRun = AuditRun(date: Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down)), commit: git.commit, uncommittedFiles: git.uncommittedFiles, history: git.history,
-                                       files: measured.map(\.file), functions: measured.flatMap(\.functions),
-                                       types: measured.flatMap(\.types), skipped: files.skipped)
+                                       files: state.files, functions: [], types: [], skipped: files.skipped)
+            self.stage = .components
+            let components = await grouping.value
+            guard !Task.isCancelled, self.root?.standardizedFileURL == root.standardizedFileURL else { return }
             self.stage = .layers
             let rulesFile = Self.rulesFile(root)
+            let checked = state
             var finished = await Task.detached { () -> AuditRun in
                 var run = measuredRun
-                run.checkLayers(rulesFile: try? Data(contentsOf: rulesFile), texts: files.texts)
+                run.components = components
+                AuditCheck.apply(checked, to: &run, rulesFile: try? Data(contentsOf: rulesFile), settings: settings)
                 return run
             }.value
             guard !Task.isCancelled, self.root?.standardizedFileURL == root.standardizedFileURL else { return }
@@ -235,7 +295,41 @@ final class AuditHost: ObservableObject {
                 guard !Task.isCancelled, self.root?.standardizedFileURL == root.standardizedFileURL else { return }
                 finished.tools?.append(result)
             }
+            self.check = state
             self.finish(finished, root: root, seconds: Date().timeIntervalSince(started))
+            // Files saved during the check are looked at now.
+            self.scheduleCheck(after: 0)
+        }, for: Self.runKey)
+    }
+
+    /// A limit changed: the files of the last check are scanned again with it. Nothing is listed or measured again, and
+    /// the feed says nothing, because the code did not change. A window that has not looked at the files yet checks everything.
+    func applyLimits() {
+        guard !isBusy, mode == .project, let root, let current = run else { return }
+        guard !check.texts.isEmpty else {
+            start()
+            return
+        }
+        stage = .layers
+        tasks.cancel(key: Self.watchKey)
+        let settings = self.settings
+        let kept = check
+        tasks.store(Task { [weak self] in
+            var state = kept
+            await AuditCheck.update(&state, texts: kept.texts, settings: settings)
+            guard !Task.isCancelled else { return }
+            let rulesFile = Self.rulesFile(root)
+            let checked = state
+            let updated = await Task.detached { () -> AuditRun in
+                var run = current
+                AuditCheck.apply(checked, to: &run, rulesFile: try? Data(contentsOf: rulesFile), settings: settings)
+                return run
+            }.value
+            guard !Task.isCancelled, let self, self.root?.standardizedFileURL == root.standardizedFileURL else { return }
+            self.stage = nil
+            self.check = checked
+            self.replaceRun(updated, root: root)
+            self.scheduleCheck(after: 0)
         }, for: Self.runKey)
     }
 
@@ -250,8 +344,10 @@ final class AuditHost: ObservableObject {
         var finished = measured
         // What the next Summary compares with: the run this one replaces, and the findings open until now (REQ-007).
         finished.previous = run.map { AuditSnapshot(run: $0, findings: findings.findings) }
+        note(from: run, to: finished, at: finished.date)
         run = finished
-        scope = scope.intersection(finished.modules)
+        lastCheck = finished.date
+        components = AuditComponents.Index(finished.components ?? [])
         if mode == .project, !findings.findings.isEmpty {
             findings.refreshMeasured(run: finished)
             saveFindings()
@@ -283,7 +379,7 @@ final class AuditHost: ObservableObject {
     /// Writes the shown run as one Markdown report to the path the person confirmed.
     func writeReport(to url: URL) {
         guard let root, let run else { return }
-        let text = AuditReport.markdown(project: root.lastPathComponent, run: run, findings: findings, period: period)
+        let text = AuditReport.markdown(project: root.lastPathComponent, run: run, findings: findings, period: Self.period)
         do {
             try AtomicFile.write(text, to: url)
             reportNotice = "Report saved: \(project.relativePath(of: url))"
@@ -348,14 +444,6 @@ final class AuditHost: ObservableObject {
         }
     }
 
-    /// A violation of the dependency rule becomes a finding; returns its key.
-    @discardableResult
-    func makeFinding(violation: AuditViolation) -> String {
-        let key = findings.add(AuditFindings.finding(for: violation))
-        saveFindings()
-        return key
-    }
-
     // MARK: A change (REQ-010)
 
     /// Switches between the project and a change. Showing changes lists them: this checkout, pull requests, branches.
@@ -378,6 +466,10 @@ final class AuditHost: ObservableObject {
             guard !Task.isCancelled, let self, self.root?.standardizedFileURL == root.standardizedFileURL else { return }
             self.changeSources = sources
             self.listingChanges = false
+            // Before a commit: the scope opens on the working copy (the branch's commits and what is not committed yet).
+            if self.changeSource == nil, self.mode == .change, !self.isBusy, let local = sources.first(where: { $0.id == "local" }) {
+                self.choose(change: local)
+            }
         }, for: Self.sourcesKey)
     }
 
@@ -442,33 +534,19 @@ final class AuditHost: ObservableObject {
         AppLog.store.info("Audit change: \(audited.run.files.count) files, \(audited.run.functions.count) functions, \(Int(seconds * 1000)) ms")
     }
 
-    // MARK: What the tab shows
-
-    /// The paths of the chosen scope in the shown run.
-    var scopePaths: Set<String> { run?.paths(inModules: scope) ?? [] }
-
-    /// Shows one module, or the whole project for nil.
-    func show(module: String?) {
-        scope = module.map { [$0] } ?? []
-    }
-
-    func toggle(module: String) {
-        if scope.contains(module) { scope.remove(module) } else { scope.insert(module) }
-    }
-
     // MARK: Semantic pass (REQ-005)
 
     /// The project's assistant and model, which a pass uses.
     private var passAssistant: CLICompletion.Assistant { CLICompletion.Assistant.project(project.aiProject ?? root) }
 
-    /// What a pass started now would read: the top hotspots of the shown scope and period, or the most complex files of the
+    /// What a pass started now would read: the files that are complex and change most, or the most complex files of the
     /// shown change, in slices by module.
     var passPlan: PassPlan? {
         let slices: [AuditSlice]
         switch mode {
         case .project:
             guard let run else { return nil }
-            slices = AuditFindings.slices(files: AuditFindings.targets(run: run, period: period, paths: scopePaths, limit: fileLimit),
+            slices = AuditFindings.slices(files: AuditFindings.targets(run: run, period: Self.period, paths: Set(run.files.map(\.path)), limit: fileLimit),
                                           modules: run.modules)
         case .change:
             guard let change else { return nil }
@@ -558,7 +636,7 @@ final class AuditHost: ObservableObject {
 
     private func chosen(_ keys: Set<String>) -> [AuditFinding] { findings.ordered.filter { keys.contains($0.key) } }
 
-    /// A function over a threshold becomes a finding; returns its key.
+    /// A function of a change that is over a limit becomes a finding; returns its key.
     @discardableResult
     func makeFinding(function: AuditFunction) -> String {
         let key = findings.add(AuditFindings.finding(for: function))
@@ -566,10 +644,10 @@ final class AuditHost: ObservableObject {
         return key
     }
 
-    /// A hotspot becomes a finding; returns its key.
+    /// A violation of the dependency rule in a change becomes a finding; returns its key.
     @discardableResult
-    func makeFinding(hotspot: AuditHotspot) -> String {
-        let key = findings.add(AuditFindings.finding(for: hotspot, period: period))
+    func makeFinding(violation: AuditViolation) -> String {
+        let key = findings.add(AuditFindings.finding(for: violation))
         saveFindings()
         return key
     }
@@ -632,5 +710,70 @@ final class AuditHost: ObservableObject {
         findingsProblem = nil
         findings.decide(keys, .sent(assistant: terminal.profile.title))
         saveFindings()
+    }
+
+    // MARK: What the extension in AuditHost+Watch.swift changes
+
+    static var ruleSettingsStore: SchemaVersionedStore<AuditRuleSettings> { settingsStore }
+    static var watchChoiceStore: SchemaVersionedStore<WatchChoice> { watchStore }
+    static var feedLogStore: SchemaVersionedStore<AuditFeed> { feedStore }
+    var checkState: AuditCheckState { check }
+
+    func checkedText(of path: String) -> String? { check.texts[path] }
+    func applySettings(_ changed: AuditRuleSettings) { settings = changed }
+    func setWatchingState(_ on: Bool) { watching = on }
+    func setFeed(_ changed: AuditFeed) { feed = changed }
+    func openFile(_ url: URL) { open(url) }
+
+    func keep(_ state: AuditCheckState, checkedAt date: Date) {
+        check = state
+        lastCheck = date
+    }
+
+    /// The run a look at the changed files gave: shown and saved in place of the one before.
+    func replaceRun(_ updated: AuditRun, root: URL) {
+        run = updated
+        if !findings.findings.isEmpty {
+            findings.refreshMeasured(run: updated)
+            saveFindings()
+        }
+        save(updated, with: Self.store, to: Self.runFile(root), what: "The check")
+    }
+
+    func setPlan(_ changed: AuditPlan, notice: String?) {
+        plan = changed
+        planNotice = notice
+        if let root { save(changed, with: Self.planStore, to: Self.planFile(root), what: "The plan") }
+    }
+
+    func recordFeature(title: String, idea: String) -> String? {
+        guard let slug = features.createFeature(title: title, idea: idea), let feature = features.feature(slug) else { return nil }
+        return project.relativePath(of: feature.overviewURL)
+    }
+
+    func save<Value: Codable>(_ value: Value, with store: SchemaVersionedStore<Value>, to file: URL, what: String) {
+        do {
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try store.save(value, to: file)
+        } catch {
+            problem = "\(what) could not be saved: \(error.localizedDescription)"
+        }
+    }
+
+    func startMonitor(root: URL) {
+        // MarkView's own data and git's are not the project's code; saving a check must not start the next one.
+        monitor = ProjectChangeMonitor(root: root, shouldInclude: { !$0.contains("/.dde/") && !$0.contains("/.git/") }, changed: { [weak self] in
+            Task { @MainActor in self?.scheduleCheck() }
+        })
+    }
+
+    func stopMonitor() {
+        monitor = nil
+        tasks.cancel(key: Self.watchKey)
+    }
+
+    /// The one look at the changed files that is waiting or running; a new one replaces it, and closing the tab ends it.
+    func watch(_ look: @escaping @MainActor () async -> Void) {
+        tasks.store(Task { await look() }, for: Self.watchKey)
     }
 }

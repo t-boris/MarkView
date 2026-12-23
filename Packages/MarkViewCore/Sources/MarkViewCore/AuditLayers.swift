@@ -547,11 +547,15 @@ extension AuditRun {
     /// The dependency rule for this run (REQ-004). With a rules file the rule is checked; with a file that cannot be used
     /// the reason is kept and nothing is checked; without one a layering is proposed and nothing is checked.
     public mutating func checkLayers(rulesFile: Data?, texts: [String: String]) {
+        checkLayers(rulesFile: rulesFile, dependencies: AuditLayers.read(texts: texts, types: types))
+    }
+
+    /// The same check from dependencies that were already read.
+    public mutating func checkLayers(rulesFile: Data?, dependencies: AuditDependencies) {
         layers = nil
         proposal = nil
         proposalUnassigned = nil
         rulesProblem = nil
-        let dependencies = AuditLayers.read(texts: texts, types: types)
         guard let rulesFile else {
             let proposed = AuditLayers.propose(files: files, dependencies: dependencies)
             proposal = proposed

@@ -135,6 +135,14 @@ public struct AuditRun: Codable, Equatable, Sendable {
     public var previous: AuditSnapshot?
     /// What the external tools the person turned on gave (REQ-008), or nil when none was on.
     public var tools: [AuditToolResult]?
+    /// Every place that breaks a rule that is on (REQ-011), or nil for a run saved before the rules existed.
+    public var problems: [AuditProblem]?
+    /// The project's logical components (REQ-013), or nil when they were not worked out.
+    public var components: [AuditComponent]?
+    /// The limits the problems were found with (rule -> warning, high), or nil in a run from before the rules.
+    public var limits: [String: [Int]]?
+    /// The components in their layers and what depends on what, or nil when the components are not known.
+    public var architecture: AuditArchitecture?
 
     public init(date: Date, commit: String?, uncommittedFiles: Int, history: AuditHistory, files: [AuditFile],
                 functions: [AuditFunction], types: [AuditType], skipped: [AuditSkipReason: Int]) {
@@ -184,16 +192,6 @@ public struct AuditHotspot: Equatable, Sendable, Identifiable {
     public let bugFixes: Int
     public var score: Int { commits * file.complexity }
     public var id: String { file.path }
-}
-
-public struct AuditModuleRow: Equatable, Sendable, Identifiable {
-    /// The module's folder, or "" for files in the project's root.
-    public let module: String
-    public let totals: AuditTotals
-    public let hotspotScore: Int
-    /// Dependency-rule violations that start or end in the module; 0 while the rule is not checked.
-    public var violations = 0
-    public var id: String { module }
 }
 
 extension AuditRun {
@@ -294,25 +292,5 @@ extension AuditRun {
             return hotspot.score > 0 ? hotspot : nil
         }
         .sorted { ($0.score, $1.file.path) > ($1.score, $0.file.path) }
-    }
-
-    /// One row per module, by hotspot score, for the whole-project summary (REQ-010).
-    public func moduleRows(period: AuditPeriod) -> [AuditModuleRow] {
-        let all = modules
-        let byModule = Dictionary(grouping: files.filter { !$0.isTest }) { Self.module(of: $0.path, in: all) }
-        return byModule.map { module, chosen in
-            let score = chosen.reduce(0) { $0 + (churn[$1.path]?.commits[period.rawValue] ?? 0) * $1.complexity }
-            var row = AuditModuleRow(module: module, totals: totals(files: chosen), hotspotScore: score)
-            row.violations = layers?.violations(in: Set(chosen.map(\.path))).count ?? 0
-            return row
-        }
-        .sorted { ($0.hotspotScore, $1.module) > ($1.hotspotScore, $0.module) }
-    }
-
-    /// Functions past at least the first threshold of any measure, worst first.
-    public func functionsOverThreshold(of paths: Set<String>, tests: Bool) -> [AuditFunction] {
-        let testPaths = Set(files.filter(\.isTest).map(\.path))
-        return functions.filter { paths.contains($0.path) && testPaths.contains($0.path) == tests && $0.worstLevel > .ok }
-            .sorted { ($0.complexity, $0.length, $1.path, $1.line) > ($1.complexity, $1.length, $0.path, $0.line) }
     }
 }

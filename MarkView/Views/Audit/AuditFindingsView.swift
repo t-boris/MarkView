@@ -55,7 +55,7 @@ struct AuditFindingsView: View {
                     }
                     .fixedSize()
                     Text(host.mode == .change ? "changed files, the most complex first"
-                         : "hotspots of \(host.scope.isEmpty ? "the project" : "the chosen modules")").uiFont(size: 12).foregroundColor(palette.text)
+                         : "files that are complex and change most").uiFont(size: 12).foregroundColor(palette.text)
                 }
                 Text("\(plan.assistant) will read \(count(plan.files, "file")) in \(count(plan.slices.count, "slice")) and return findings; "
                      + "a second call per slice checks every finding against the cited lines.")

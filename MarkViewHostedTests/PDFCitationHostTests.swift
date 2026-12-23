@@ -701,7 +701,7 @@ final class PDFCitationHostTests: XCTestCase {
         let saved = try workspace.pdfCitations.saveCitation(try XCTUnwrap(setupReader.currentSelection), from: pdfURL, allowsCopying: true, to: noteDest)
         setupWindow.close()
 
-        let editor = EditorView(research: workspace.research, insight: workspace.insight, taskBag: workspace.taskBag)
+        let editor = EditorView(research: workspace.research, insight: workspace.insight, taskBag: workspace.taskBag, audit: workspace.toolTabs.audit)
             .observingParts(of: workspace)
             .environmentObject(workspace.theme)
         let hosting = NSHostingView(rootView: editor)
