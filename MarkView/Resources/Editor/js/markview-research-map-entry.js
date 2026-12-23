@@ -1,4 +1,4 @@
-// Research map, part 6 of 6: entering and leaving the map, the Source/Map switch, the wrappers around the page's own functions and the public window.MVResearchMap API.
+// Research map: entering and leaving the map, the Source/Map switch, the wrappers around the page's own functions and the public window.MVResearchMap API.
 (function (A) {
     'use strict';
     if (!A.ready) return;   // the page has no editor area, or no layout engine (the first part returned early): nothing to set up
@@ -57,20 +57,26 @@
         el.body.hidden = true;
     }
 
-    function enterMap() {
-        const docId = window.mvDocumentId || '';
-        if (rm.docId !== docId) resetForDocument(docId);
+    function leaveOtherViews() {
         if (typeof window.leaveCodeView === 'function') window.leaveCodeView();
         if (typeof window.leaveArchitectureView === 'function') window.leaveArchitectureView();
         if (typeof window.leaveCanvasView === 'function') window.leaveCanvasView();
         if (typeof window.leaveDataView === 'function') window.leaveDataView();
         if (typeof leaveInsightView === 'function') leaveInsightView();
+    }
+    function hidePageEditor() {
         state.mode = 'research-map';
         DOM.editorPane.style.display = 'none';
         DOM.previewPane.style.display = 'none';
         const bar = document.getElementById('wysiwyg-toolbar');
         if (bar) bar.style.display = 'none';
         if (DOM.statusMode) DOM.statusMode.textContent = 'MAP';
+    }
+    function enterMap() {
+        const docId = window.mvDocumentId || '';
+        if (rm.docId !== docId) resetForDocument(docId);
+        leaveOtherViews();
+        hidePageEditor();
         document.body.classList.add('research-map-mode');
         el.root.classList.add('visible');
         rm.active = true;

@@ -54,13 +54,17 @@ func Start(ctx context.Context, options Options) (_ *Server, resultErr error) {
 			UnlockRuntime(lock)
 		}
 	}()
-	if err := PrivateDir(options.State); err != nil {
+	server, err := startWithIdentity(ctx, options)
+	if err != nil {
 		return nil, err
 	}
-	if !filepath.IsAbs(options.PostgresBinaries) || !filepath.IsAbs(options.PostgresSupervisor) {
-		return nil, errors.New("packaged PostgreSQL paths are required")
-	}
-	password, err := Password(options.State)
+	server.lock = lock
+	return server, nil
+}
+
+// startWithIdentity prepares the persistent password and this launch's TLS identity, then starts the services.
+func startWithIdentity(ctx context.Context, options Options) (_ *Server, resultErr error) {
+	password, err := prepareState(options)
 	if err != nil {
 		return nil, err
 	}
@@ -73,42 +77,40 @@ func Start(ctx context.Context, options Options) (_ *Server, resultErr error) {
 			removeTLS(certs)
 		}
 	}()
-	pg := postgres.NewDatabase(postgres.DefaultConfig().Version(postgres.V16).Port(0).Username("markview").Password(password).
-		Storage(postgres.Storage{DataDir: filepath.Join(options.State, "postgres"), WorkDir: options.Runtime}).
-		Provider(postgres.LocalProvider(options.PostgresBinaries)).Supervisor(options.PostgresSupervisor).Logger(io.Discard))
-	if err := pg.StartContext(ctx); err != nil {
-		return nil, fmt.Errorf("local PostgreSQL could not start: %w", err)
+	return startServices(ctx, options, password, certs)
+}
+
+func prepareState(options Options) (string, error) {
+	if err := PrivateDir(options.State); err != nil {
+		return "", err
+	}
+	if !filepath.IsAbs(options.PostgresBinaries) || !filepath.IsAbs(options.PostgresSupervisor) {
+		return "", errors.New("packaged PostgreSQL paths are required")
+	}
+	return Password(options.State)
+}
+
+// startServices starts PostgreSQL, then Temporal on it, and stops whatever started if a later step fails.
+func startServices(ctx context.Context, options Options, password string, certs localtls.Files) (_ *Server, resultErr error) {
+	pg, err := startPostgres(ctx, options, password)
+	if err != nil {
+		return nil, err
 	}
 	defer func() {
 		if resultErr != nil {
 			_ = pg.Close()
 		}
 	}()
-	dbAddress := net.JoinHostPort("127.0.0.1", strconv.Itoa(int(pg.GetPort())))
-	if err := Migrate(dbAddress, "markview", password); err != nil {
+	db := Database{Address: net.JoinHostPort("127.0.0.1", strconv.Itoa(int(pg.GetPort()))), User: "markview", Password: password}
+	if err := Migrate(db.Address, db.User, db.Password); err != nil {
 		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	ports, err := PickPorts()
+	server, ports, err := startTemporal(options, db, certs)
 	if err != nil {
 		return nil, err
-	}
-	cfg, err := MakeConfig(options.Runtime, dbAddress, "markview", password, certs, ports)
-	if err != nil {
-		return nil, err
-	}
-	logger := options.Logger
-	if logger == nil {
-		logger = quietLogger{}
-	}
-	server, err := temporal.NewServer(temporal.ForServices(temporal.DefaultServices), temporal.WithConfig(cfg), temporal.WithLogger(logger))
-	if err != nil {
-		return nil, fmt.Errorf("local Temporal configuration: %w", err)
-	}
-	if err := server.Start(); err != nil {
-		return nil, fmt.Errorf("local Temporal could not start: %w", err)
 	}
 	defer func() {
 		if resultErr != nil {
@@ -119,15 +121,56 @@ func Start(ctx context.Context, options Options) (_ *Server, resultErr error) {
 		return nil, err
 	}
 	endpoint := Endpoint{Address: net.JoinHostPort("127.0.0.1", strconv.Itoa(ports.Frontend)), TLS: certs}
-	tlsConfig, err := localtls.Client(certs)
-	if err != nil {
+	if err := prepareNamespace(ctx, endpoint); err != nil {
 		return nil, err
+	}
+	return &Server{temporal: server, postgres: pg, Endpoint: endpoint}, nil
+}
+
+func startPostgres(ctx context.Context, options Options, password string) (*postgres.EmbeddedPostgres, error) {
+	pg := postgres.NewDatabase(postgres.DefaultConfig().Version(postgres.V16).Port(0).Username("markview").Password(password).
+		Storage(postgres.Storage{DataDir: filepath.Join(options.State, "postgres"), WorkDir: options.Runtime}).
+		Provider(postgres.LocalProvider(options.PostgresBinaries)).Supervisor(options.PostgresSupervisor).Logger(io.Discard))
+	if err := pg.StartContext(ctx); err != nil {
+		return nil, fmt.Errorf("local PostgreSQL could not start: %w", err)
+	}
+	return pg, nil
+}
+
+func startTemporal(options Options, db Database, certs localtls.Files) (temporal.Server, Ports, error) {
+	ports, err := PickPorts()
+	if err != nil {
+		return nil, Ports{}, err
+	}
+	cfg, err := MakeConfig(options.Runtime, db, certs, ports)
+	if err != nil {
+		return nil, Ports{}, err
+	}
+	logger := options.Logger
+	if logger == nil {
+		logger = quietLogger{}
+	}
+	server, err := temporal.NewServer(temporal.ForServices(temporal.DefaultServices), temporal.WithConfig(cfg), temporal.WithLogger(logger))
+	if err != nil {
+		return nil, Ports{}, fmt.Errorf("local Temporal configuration: %w", err)
+	}
+	if err := server.Start(); err != nil {
+		return nil, Ports{}, fmt.Errorf("local Temporal could not start: %w", err)
+	}
+	return server, ports, nil
+}
+
+// prepareNamespace connects to the new server and registers the default namespace unless an earlier launch did.
+func prepareNamespace(ctx context.Context, endpoint Endpoint) error {
+	tlsConfig, err := localtls.Client(endpoint.TLS)
+	if err != nil {
+		return err
 	}
 	dialCtx, dialCancel := context.WithTimeout(ctx, 30*time.Second)
 	defer dialCancel()
 	c, err := client.DialContext(dialCtx, client.Options{HostPort: endpoint.Address, Logger: cockpit.QuietSDKLogger{}, ConnectionOptions: client.ConnectionOptions{TLS: tlsConfig}})
 	if err != nil {
-		return nil, fmt.Errorf("connect local Temporal: %w", err)
+		return fmt.Errorf("connect local Temporal: %w", err)
 	}
 	defer c.Close()
 	registerCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -135,9 +178,9 @@ func Start(ctx context.Context, options Options) (_ *Server, resultErr error) {
 	_, err = c.WorkflowService().RegisterNamespace(registerCtx, &workflowservice.RegisterNamespaceRequest{Namespace: "default", WorkflowExecutionRetentionPeriod: durationpb.New(30 * 24 * time.Hour)})
 	var exists *serviceerror.NamespaceAlreadyExists
 	if err != nil && !errors.As(err, &exists) {
-		return nil, fmt.Errorf("prepare local Temporal namespace: %w", err)
+		return fmt.Errorf("prepare local Temporal namespace: %w", err)
 	}
-	return &Server{temporal: server, postgres: pg, lock: lock, Endpoint: endpoint}, nil
+	return nil
 }
 
 func (s *Server) Close() error {

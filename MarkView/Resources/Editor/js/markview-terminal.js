@@ -114,22 +114,19 @@ document.addEventListener('DOMContentLoaded', function() {
             refit();
         });
     }
-    function refit() {
-        // FitAddon can return before xterm has measured a cell. The element does not
-        // necessarily resize again when those metrics arrive, so retry before starting
-        // the PTY instead of leaving its default 80x24 grid in a clipped viewport.
-        if (!host.clientWidth || !host.clientHeight) return;
+    /** Fits the grid to the element; false while xterm cannot say how large a cell is. */
+    function fitGrid() {
         try {
             const dimensions = fit.proposeDimensions();
-            if (!dimensions || !Number.isFinite(dimensions.cols) || !Number.isFinite(dimensions.rows)) {
-                retryFit();
-                return;
-            }
+            if (!dimensions || !Number.isFinite(dimensions.cols) || !Number.isFinite(dimensions.rows)) return false;
             fit.fit();
+            return true;
         } catch (e) {
-            retryFit();
-            return;
+            return false;
         }
+    }
+    /** Tells Swift the grid size: once as `ready`, then each change as `resize`. */
+    function reportGridSize() {
         if (term.cols !== size.cols || term.rows !== size.rows) {
             size = { cols: term.cols, rows: term.rows };
             if (ready) post('resize', { cols: term.cols, rows: term.rows });
@@ -138,6 +135,17 @@ document.addEventListener('DOMContentLoaded', function() {
             ready = true;
             post('ready', { cols: term.cols, rows: term.rows });
         }
+    }
+    function refit() {
+        // FitAddon can return before xterm has measured a cell. The element does not
+        // necessarily resize again when those metrics arrive, so retry before starting
+        // the PTY instead of leaving its default 80x24 grid in a clipped viewport.
+        if (!host.clientWidth || !host.clientHeight) return;
+        if (!fitGrid()) {
+            retryFit();
+            return;
+        }
+        reportGridSize();
     }
     window.mvRefit = refit;
     new ResizeObserver(refit).observe(host);

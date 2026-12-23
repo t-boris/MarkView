@@ -227,7 +227,7 @@
             clearHighlights();
             const query = document.getElementById('find-input').value;
             if (!query) {
-                document.getElementById('find-count').textContent = '';
+                setFindCount('');
                 return;
             }
 
@@ -242,53 +242,71 @@
                 return;
             }
 
-            // Build regex from query
-            let regex;
-            try {
-                const flags = findState.caseSensitive ? 'g' : 'gi';
-                regex = findState.useRegex ? new RegExp(query, flags) : new RegExp(escapeRegex(query), flags);
-            } catch(e) {
-                document.getElementById('find-count').textContent = 'Invalid regex';
+            const regex = findRegex(query);
+            if (!regex) {
+                setFindCount('Invalid regex');
                 return;
             }
+            for (const textNode of textNodesUnder(container)) highlightMatches(textNode, regex);
+            showFindResults();
+        }
 
-            // Walk text nodes and highlight matches
+        function setFindCount(text) {
+            document.getElementById('find-count').textContent = text;
+        }
+
+        // Build regex from query; null when the person's expression is not valid.
+        function findRegex(query) {
+            try {
+                const flags = findState.caseSensitive ? 'g' : 'gi';
+                return findState.useRegex ? new RegExp(query, flags) : new RegExp(escapeRegex(query), flags);
+            } catch(e) {
+                // The error text quotes what was typed, so only its name is logged.
+                console.warn('[find] the search expression is not valid:', e.name);
+                return null;
+            }
+        }
+
+        function textNodesUnder(container) {
             const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, null);
             const textNodes = [];
             let node;
             while (node = walker.nextNode()) {
                 if (node.textContent.length > 0) textNodes.push(node);
             }
+            return textNodes;
+        }
 
-            for (const textNode of textNodes) {
-                const text = textNode.textContent;
-                const matches = [...text.matchAll(regex)];
-                if (matches.length === 0) continue;
+        // Replaces a text node with itself, its matches wrapped in <mark>.
+        function highlightMatches(textNode, regex) {
+            const text = textNode.textContent;
+            const matches = [...text.matchAll(regex)];
+            if (matches.length === 0) return;
 
-                const frag = document.createDocumentFragment();
-                let lastIdx = 0;
-                for (const match of matches) {
-                    const start = match.index;
-                    const end = start + match[0].length;
-                    if (start > lastIdx) {
-                        frag.appendChild(document.createTextNode(text.substring(lastIdx, start)));
-                    }
-                    const mark = document.createElement('mark');
-                    mark.className = 'find-highlight';
-                    mark.textContent = text.substring(start, end);
-                    frag.appendChild(mark);
-                    findState.highlights.push(mark);
-                    lastIdx = end;
-                }
-                if (lastIdx < text.length) {
-                    frag.appendChild(document.createTextNode(text.substring(lastIdx)));
-                }
-                textNode.parentNode.replaceChild(frag, textNode);
+            const frag = document.createDocumentFragment();
+            const appendText = (from, to) => {
+                if (to > from) frag.appendChild(document.createTextNode(text.substring(from, to)));
+            };
+            let lastIdx = 0;
+            for (const match of matches) {
+                const start = match.index;
+                const end = start + match[0].length;
+                appendText(lastIdx, start);
+                const mark = document.createElement('mark');
+                mark.className = 'find-highlight';
+                mark.textContent = text.substring(start, end);
+                frag.appendChild(mark);
+                findState.highlights.push(mark);
+                lastIdx = end;
             }
+            appendText(lastIdx, text.length);
+            textNode.parentNode.replaceChild(frag, textNode);
+        }
 
+        function showFindResults() {
             findState.matches = findState.highlights;
             const count = findState.matches.length;
-            document.getElementById('find-count').textContent = count > 0 ? `${count} found` : 'No results';
+            setFindCount(count > 0 ? `${count} found` : 'No results');
             if (count > 0) {
                 findState.currentIndex = 0;
                 highlightCurrent();

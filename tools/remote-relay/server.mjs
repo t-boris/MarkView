@@ -11,6 +11,102 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const token = /^[A-Za-z0-9_-]{43}$/;
 const maxBody = 2 * 1024 * 1024 + 4096;
 
+const failure = status => Object.assign(new Error(), { status });
+
+function parseJSON(text) {
+    try { return JSON.parse(text); } catch { throw failure(400); }
+}
+
+/** A platform such as Vercel may have read the body already; standalone Node streams it. */
+async function readBody(req) {
+    if (req.body !== undefined) {
+        const text = typeof req.body === 'string' ? req.body : Buffer.isBuffer(req.body) ? req.body.toString('utf8') : JSON.stringify(req.body);
+        if (Buffer.byteLength(text) > maxBody) throw failure(413);
+        return parseJSON(text);
+    }
+    let size = 0; const chunks = [];
+    for await (const chunk of req) {
+        size += chunk.length;
+        if (size > maxBody) throw failure(413);
+        chunks.push(chunk);
+    }
+    return parseJSON(Buffer.concat(chunks).toString('utf8'));
+}
+
+function reply(res, status, body = {}) {
+    if (res.destroyed || res.writableEnded) return;
+    res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+    res.end(JSON.stringify(body));
+}
+
+function send(res, result) {
+    const { status, ...data } = result;
+    reply(res, status, data);
+}
+
+const validRegistration = data => Boolean(data) && uuid.test(data.room) && token.test(data.homeToken) && token.test(data.workToken) && data.homeToken !== data.workToken;
+const validMessage = data => Boolean(data) && uuid.test(data.id) && typeof data.body === 'string' && data.body.length >= 32 && data.body.length <= 2 * 1024 * 1024 && /^[A-Za-z0-9+/=]+$/.test(data.body);
+
+async function registerRoom({ store, registrationToken }, req, res, bearer) {
+    if (registrationToken && !equal(req.headers['x-registration-token'], registrationToken)) return reply(res, 403);
+    const data = await readBody(req);
+    if (!validRegistration(data)) return reply(res, 400);
+    if (!equal(bearer, data.homeToken)) return reply(res, 401);
+    return send(res, await store.register(data.room, digest(data.homeToken), digest(data.workToken), data.persistent === true));
+}
+
+async function exchangeSession(store, req, res, { room, role, authHash }) {
+    const next = req.method === 'POST' ? (await readBody(req)).session : undefined;
+    if (req.method === 'POST' && !uuid.test(next ?? '')) return reply(res, 400);
+    return send(res, await store.session(room, role, authHash, next));
+}
+
+async function receiveMessages(store, req, res, { url, room, role, authHash }) {
+    const raw = url.searchParams.get('after'), after = Number(raw), consumer = url.searchParams.get('consumer');
+    if (!raw || !Number.isSafeInteger(after) || after < 0 || !uuid.test(consumer ?? '')) return reply(res, 400);
+    const cancellation = new AbortController(), abort = () => cancellation.abort();
+    res.on('close', abort);
+    const reader = { role, authHash, after, consumer, session: req.headers['x-markview-session'] };
+    try { return send(res, await store.receive(room, reader, cancellation.signal)); }
+    finally { res.removeListener('close', abort); }
+}
+
+async function appendMessage(store, req, res, { room, role, authHash }) {
+    const data = await readBody(req);
+    if (!validMessage(data)) return reply(res, 400);
+    return send(res, await store.append(room, role, authHash, { id: data.id, body: data.body, hash: digest(data.body) }, req.headers['x-markview-session']));
+}
+
+async function routeRoom(store, req, res, { url, authHash }) {
+    const match = /^\/v1\/rooms\/([0-9a-f-]+)(?:\/(home|work))?$/.exec(url.pathname);
+    if (!match || !uuid.test(match[1])) return reply(res, 404);
+    const [, room, role] = match;
+    if (!role && req.method === 'DELETE') return send(res, await store.revoke(room, authHash));
+    if (!role) return reply(res, 405);
+    if (req.method === 'GET') return receiveMessages(store, req, res, { url, room, role, authHash });
+    if (req.method === 'POST') return appendMessage(store, req, res, { room, role, authHash });
+    reply(res, 405);
+}
+
+async function route(relay, req, res) {
+    const { store } = relay;
+    if (req.headers.origin) return reply(res, 403);
+    const url = new URL(req.url, 'http://relay.local');
+    if (url.pathname === '/healthz' && req.method === 'GET') {
+        await store.health?.();
+        return reply(res, 200, { protocol: 2, persistentConnections: true });
+    }
+    const bearer = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1];
+    if (!bearer) return reply(res, 401);
+    const authHash = digest(bearer);
+    if (url.pathname === '/v1/rooms' && req.method === 'POST') return registerRoom(relay, req, res, bearer);
+    const sessionMatch = /^\/v1\/rooms\/([0-9a-f-]+)\/session\/(home|work)$/.exec(url.pathname);
+    if (sessionMatch && uuid.test(sessionMatch[1]) && ['GET', 'POST'].includes(req.method)) {
+        return exchangeSession(store, req, res, { room: sessionMatch[1], role: sessionMatch[2], authHash });
+    }
+    return routeRoom(store, req, res, { url, authHash });
+}
+
 /** Shared HTTP boundary for standalone Node, Workers and Vercel. The store owns atomic
  * authentication, acknowledgement and deduplication. A failed shared store never falls
  * back to an independent in-memory queue.
@@ -18,73 +114,9 @@ const maxBody = 2 * 1024 * 1024 + 4096;
 export function createRelay(options = {}) {
     const store = options.store ?? new MemoryRelayStore(options);
     const registrationToken = options.registrationToken ?? process.env.REGISTRATION_TOKEN;
-    const reply = (res, status, body = {}) => {
-        if (res.destroyed || res.writableEnded) return;
-        res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
-        res.end(JSON.stringify(body));
-    };
-    const body = async req => {
-        if (req.body !== undefined) {
-            const text = typeof req.body === 'string' ? req.body : Buffer.isBuffer(req.body) ? req.body.toString('utf8') : JSON.stringify(req.body);
-            if (Buffer.byteLength(text) > maxBody) throw Object.assign(new Error(), { status: 413 });
-            try { return JSON.parse(text); } catch { throw Object.assign(new Error(), { status: 400 }); }
-        }
-        let size = 0; const chunks = [];
-        for await (const chunk of req) {
-            size += chunk.length;
-            if (size > maxBody) throw Object.assign(new Error(), { status: 413 });
-            chunks.push(chunk);
-        }
-        try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw Object.assign(new Error(), { status: 400 }); }
-    };
-    const send = (res, result) => {
-        const { status, ...data } = result;
-        reply(res, status, data);
-    };
     const handler = async (req, res) => {
-        try {
-            if (req.headers.origin) return reply(res, 403);
-            const url = new URL(req.url, 'http://relay.local');
-            if (url.pathname === '/healthz' && req.method === 'GET') {
-                await store.health?.();
-                return reply(res, 200, { protocol: 2, persistentConnections: true });
-            }
-            const bearer = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1];
-            if (!bearer) return reply(res, 401);
-            const authHash = digest(bearer);
-            if (url.pathname === '/v1/rooms' && req.method === 'POST') {
-                if (registrationToken && !equal(req.headers['x-registration-token'], registrationToken)) return reply(res, 403);
-                const data = await body(req);
-                if (!data || !uuid.test(data.room) || !token.test(data.homeToken) || !token.test(data.workToken) || data.homeToken === data.workToken) return reply(res, 400);
-                if (!equal(bearer, data.homeToken)) return reply(res, 401);
-                return send(res, await store.register(data.room, digest(data.homeToken), digest(data.workToken), data.persistent === true));
-            }
-            const sessionMatch = /^\/v1\/rooms\/([0-9a-f-]+)\/session\/(home|work)$/.exec(url.pathname);
-            if (sessionMatch && uuid.test(sessionMatch[1]) && ['GET', 'POST'].includes(req.method)) {
-                const next = req.method === 'POST' ? (await body(req)).session : undefined;
-                if (req.method === 'POST' && !uuid.test(next ?? '')) return reply(res, 400);
-                return send(res, await store.session(sessionMatch[1], sessionMatch[2], authHash, next));
-            }
-            const match = /^\/v1\/rooms\/([0-9a-f-]+)(?:\/(home|work))?$/.exec(url.pathname);
-            if (!match || !uuid.test(match[1])) return reply(res, 404);
-            const [, room, role] = match;
-            if (!role && req.method === 'DELETE') return send(res, await store.revoke(room, authHash));
-            if (!role) return reply(res, 405);
-            if (req.method === 'GET') {
-                const raw = url.searchParams.get('after'), after = Number(raw), consumer = url.searchParams.get('consumer');
-                if (!raw || !Number.isSafeInteger(after) || after < 0 || !uuid.test(consumer ?? '')) return reply(res, 400);
-                const cancellation = new AbortController(), abort = () => cancellation.abort();
-                res.on('close', abort);
-                try { return send(res, await store.receive(room, role, authHash, after, consumer, cancellation.signal, req.headers['x-markview-session'])); }
-                finally { res.removeListener('close', abort); }
-            }
-            if (req.method === 'POST') {
-                const data = await body(req);
-                if (!data || !uuid.test(data.id) || typeof data.body !== 'string' || data.body.length < 32 || data.body.length > 2 * 1024 * 1024 || !/^[A-Za-z0-9+/=]+$/.test(data.body)) return reply(res, 400);
-                return send(res, await store.append(room, role, authHash, { id: data.id, body: data.body, hash: digest(data.body) }, req.headers['x-markview-session']));
-            }
-            reply(res, 405);
-        } catch (error) { reply(res, error.status ?? 500); }
+        try { await route({ store, registrationToken }, req, res); }
+        catch (error) { reply(res, error.status ?? 500); }
     };
     return { handler, close() { store.close(); } };
 }

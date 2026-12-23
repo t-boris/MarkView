@@ -1,4 +1,4 @@
-// UI Studio page runtime, part 5 of 6: select mode (hover, selection, instances) and the recording and replay of restoration steps.
+// UI Studio page runtime: select mode (hover, selection, instances) and the recording and replay of restoration steps.
 (function (A, config) {
   'use strict';
   if (!A.ready) return;   // no configuration, already installed, or no bridge to MarkView (the first part returned early)
@@ -261,21 +261,27 @@
     location.assign(target.href);
   }
 
+  // Runs one step of a replay; why it could not run, or null.
+  async function runStep(step) {
+    if (step.action === 'wait') { await sleep(Math.min(Math.max(0, step.ms | 0), 10000)); return null; }
+    if (step.action === 'navigate') { navigateTo(step.text || '/'); await whenIdle(5000, 200); return null; }
+    var el = await waitFor(step.selector, 5000);
+    if (!el) return 'No element matches ' + step.selector + '.';
+    if (step.action === 'click') clickElement(el);
+    else if (step.action === 'type') typeInto(el, step.text || '');
+    else if (step.action === 'press') pressKey(el, step.text || 'Enter');
+    else return 'Unknown step ' + step.action + '.';
+    await whenIdle(4000, 200);
+    return null;
+  }
+
   async function replay(steps) {
     var wasSelecting = selecting;
     setSelecting(false);
     try {
       for (var i = 0; i < steps.length; i++) {
-        var step = steps[i] || {};
-        if (step.action === 'wait') { await sleep(Math.min(Math.max(0, step.ms | 0), 10000)); continue; }
-        if (step.action === 'navigate') { navigateTo(step.text || '/'); await whenIdle(5000, 200); continue; }
-        var el = await waitFor(step.selector, 5000);
-        if (!el) return { ok: false, step: i, reason: 'No element matches ' + step.selector + '.' };
-        if (step.action === 'click') clickElement(el);
-        else if (step.action === 'type') typeInto(el, step.text || '');
-        else if (step.action === 'press') pressKey(el, step.text || 'Enter');
-        else return { ok: false, step: i, reason: 'Unknown step ' + step.action + '.' };
-        await whenIdle(4000, 200);
+        var failure = await runStep(steps[i] || {});
+        if (failure) return { ok: false, step: i, reason: failure };
       }
       return { ok: true };
     } catch (error) {

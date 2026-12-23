@@ -71,12 +71,26 @@
 
     // Prism, the tree views and the code view all read these; a preset states only what differs from the shared rules.
     function derive(theme, accentInput) {
+        const look = lookOf(theme, accentInput);
+        return Object.assign({}, surfaceVars(look), controlVars(look), syntaxVars(look), panelVars(look), graphVars(look),
+                             codeViewVars(look));
+    }
+
+    // The colours the groups of properties below are made from.
+    function lookOf(theme, accentInput) {
         const base = theme.base, t = theme.t, dark = theme.mode === 'dark';
         const bg = base.bg.toLowerCase(), panel = base.panel.toLowerCase(), text = base.text.toLowerCase();
         const accent = (accentInput || base.accent).toLowerCase();
         const readable = adjusted(accent, 4.5, [bg, panel]);
         const fill = accent;
         const onFill = readableText(fill);
+        return { t: t, dark: dark, bg: bg, panel: panel, text: text, accent: accent, readable: readable, fill: fill, onFill: onFill,
+                 s: theme.syn, u: theme.struct };
+    }
+
+    // Backgrounds, text, borders, accent, code, selection and shadows.
+    function surfaceVars(look) {
+        const { t, dark, bg, panel, text, accent, readable, fill, onFill } = look;
         const v = {};
         v['--bg-primary'] = bg; v['--bg-secondary'] = panel; v['--bg-tertiary'] = t.tertiary;
         v['--text-primary'] = text; v['--text-secondary'] = t.textSecondary; v['--text-tertiary'] = t.textTertiary;
@@ -90,6 +104,12 @@
         v['--shadow-sm'] = dark ? '0 1px 2px rgba(0, 0, 0, 0.3)' : '0 1px 2px rgba(0, 0, 0, 0.07)';
         v['--shadow-md'] = dark ? '0 2px 4px rgba(0, 0, 0, 0.4)' : '0 2px 4px rgba(0, 0, 0, 0.1)';
         v['--shadow-lg'] = dark ? '0 4px 12px rgba(0, 0, 0, 0.5)' : '0 4px 12px rgba(0, 0, 0, 0.12)';
+        return v;
+    }
+    // Toolbar, floating bars and the headings and code of the document.
+    function controlVars(look) {
+        const { t, text, accent, fill, onFill } = look;
+        const v = {};
         v['--toolbar-text'] = t.textSecondary; v['--toolbar-text-hover'] = text; v['--toolbar-hover-bg'] = t.hover; v['--toolbar-sep'] = t.border;
         v['--toolbar-active-bg'] = fill; v['--toolbar-active-text'] = onFill; v['--mode-label'] = t.textTertiary;
         v['--float-bg'] = t.tertiary; v['--float-border'] = t.border; v['--float-text'] = text; v['--float-hover'] = t.hover; v['--float-sep'] = t.border;
@@ -97,15 +117,25 @@
         v['--pre-bg'] = t.preBg; v['--pre-border'] = t.preBorder; v['--pre-text'] = t.preText;
         v['--h2-color'] = t.h2; v['--h3-color'] = t.h3;
         v['--link-underline'] = rgba(accent, 0.3); v['--dim-opacity'] = '1'; v['--code-shadow'] = 'none'; v['--line-numbers'] = t.textTertiary;
-        const s = theme.syn;
+        return v;
+    }
+    // Code highlighting and the tree views.
+    function syntaxVars(look) {
+        const { t, s, u, dark } = look;
+        const v = {};
         v['--syn-comment'] = s.comment; v['--syn-punct'] = s.punct; v['--syn-property'] = s.property; v['--syn-number'] = s.number;
         v['--syn-string'] = s.string; v['--syn-operator'] = s.operator; v['--syn-func'] = s.func; v['--syn-keyword'] = s.keyword; v['--syn-regex'] = s.regex;
-        const u = theme.struct;
         v['--struct-key'] = u.key; v['--struct-string'] = u.string; v['--struct-number'] = u.number; v['--struct-boolean'] = u.boolean;
         v['--struct-null'] = u.null; v['--struct-bracket'] = u.bracket; v['--struct-tag'] = u.tag; v['--struct-attr-name'] = u.attrName;
         v['--struct-attr-value'] = u.attrValue; v['--struct-comment'] = u.comment; v['--struct-count'] = u.count;
         v['--struct-hover'] = dark ? 'rgba(255, 255, 255, 0.04)' : 'rgba(0, 0, 0, 0.04)';
         v['--ok-text'] = t.success; v['--warn-text'] = t.warning; v['--bad-text'] = t.danger;
+        return v;
+    }
+    // The research map, the canvas, the discussion thread and the charts drawn in it.
+    function panelVars(look) {
+        const { t, dark, bg, panel, text, accent, readable, fill, onFill } = look;
+        const v = {};
         v['--rm-active-bg'] = mix(bg, accent, dark ? 0.3 : 0.22); v['--rm-primary-bg'] = fill; v['--rm-primary-hover-bg'] = mix(fill, text, 0.18);
         v['--on-rm-primary'] = onFill; v['--rm-danger-bg'] = t.danger; v['--on-rm-danger'] = readableText(t.danger);
         v['--cv-edge-color'] = t.textTertiary; v['--cv-node-bg'] = rgba(panel, 0.92); v['--cv-node-border'] = t.border;
@@ -114,11 +144,21 @@
         v['--dc-bg'] = bg; v['--dc-fg'] = text; v['--dc-dim'] = t.textSecondary; v['--dc-card'] = panel; v['--dc-border'] = t.border;
         v['--dc-accent'] = readable; v['--dc-user'] = mix(bg, accent, dark ? 0.22 : 0.14); v['--dc-code'] = t.codeBg || t.tertiary;
         v['--dc-error'] = t.danger; v['--chart-text'] = text; v['--chart-grid'] = t.border;
-        // The architecture graph.
+        return v;
+    }
+    // The architecture graph.
+    function graphVars(look) {
+        const { t, bg, panel, text, readable } = look;
+        const v = {};
         v['--arch-bg'] = bg; v['--arch-node'] = panel; v['--arch-box'] = readable; v['--arch-box-line'] = t.border; v['--arch-line'] = t.border;
         v['--arch-text'] = text; v['--arch-mute'] = t.textSecondary; v['--arch-accent'] = readable; v['--arch-ok'] = t.success;
         v['--arch-warn'] = t.warning; v['--arch-bad'] = t.danger; v['--arch-info'] = t.secondary;
-        // The code view (CodeMirror) draws on the page background; its token colours are the shared syntax colours.
+        return v;
+    }
+    // The code view (CodeMirror) draws on the page background; its token colours are the shared syntax colours.
+    function codeViewVars(look) {
+        const { t, s, dark, bg, panel, text, accent } = look;
+        const v = {};
         v['--cm-bg'] = bg; v['--cm-fg'] = text; v['--cm-gutter'] = t.textTertiary; v['--cm-active'] = panel;
         v['--cm-sel'] = mix(bg, accent, dark ? 0.24 : 0.18); v['--cm-kw'] = s.keyword; v['--cm-str'] = s.string; v['--cm-num'] = s.number;
         v['--cm-com'] = s.comment; v['--cm-fn'] = s.func; v['--cm-type'] = t.secondary; v['--cm-prop'] = s.property; v['--cm-op'] = s.operator;
@@ -207,7 +247,11 @@
         if (accent) element.setAttribute('data-accent', accent); else element.removeAttribute('data-accent');
         if (doc === root.document) {
             state.id = id; state.accent = accent;
-            try { root.dispatchEvent(new root.CustomEvent('markview-theme', { detail: current() })); } catch (e) { /* no window */ }
+            try {
+                root.dispatchEvent(new root.CustomEvent('markview-theme', { detail: current() }));
+            } catch (e) {
+                console.debug('themes: no window to tell about the theme', e.name);
+            }
         }
         return current();
     }
@@ -217,7 +261,11 @@
     function applyFromDocument() {
         const element = root.document.documentElement;
         let definition = null;
-        try { definition = JSON.parse(element.getAttribute('data-theme-tokens') || 'null'); } catch (e) { /* unreadable: no data */ }
+        try {
+            definition = JSON.parse(element.getAttribute('data-theme-tokens') || 'null');
+        } catch (e) {
+            console.warn('themes: the theme data in the page is unreadable; only known themes can be applied', e.name);
+        }
         return apply(element.getAttribute('data-preset') || FALLBACK, element.getAttribute('data-accent') || '', definition);
     }
 
@@ -242,6 +290,10 @@
     root.MarkViewThemes = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     if (root.document && root.document.documentElement) {
-        try { applyFromDocument(); } catch (e) {}
+        try {
+            applyFromDocument();
+        } catch (e) {
+            console.warn('themes: the theme in the page could not be applied; the first call from Swift paints it', e.name);
+        }
     }
 })(typeof window !== 'undefined' ? window : globalThis);

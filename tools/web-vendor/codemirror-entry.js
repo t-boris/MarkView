@@ -111,100 +111,132 @@ function themeExtensions(dark) {
     colors: { light: c.marker, dark: c.marker, activeLight: c.gutter, activeDark: c.gutter } })];
 }
 
-/** Create a viewer inside `parent`; it is read-only until `setEditable(true)`. Returns a small controller. */
-function create(parent, { doc = "", language = "", dark = false, startLine = 1 } = {}) {
-  let currentLanguage = language;
-  let isDark = dark;
-  let editable = false;
-  const theme = new Compartment();
-  const editing = new Compartment();
-  const editExtensions = () => (editable ? [] : [EditorState.readOnly.of(true), EditorView.editable.of(false)]);
-  const changeListeners = [];
-  const layoutListeners = [];
-  const notifyLayout = () => layoutListeners.forEach((fn) => fn());
-  const build = () => [
-    lineNumbers({ formatNumber: number => String(number + startLine - 1) }), highlightActiveLineGutter(), highlightSpecialChars(), drawSelection(),
+// A viewer's state is one `session`: what it shows now (language, colours, editability, first line number), the two
+// compartments that are reconfigured in place, and the listeners of its controller.
+
+function editExtensions(session) {
+  return session.editable ? [] : [EditorState.readOnly.of(true), EditorView.editable.of(false)];
+}
+
+function notifyLayout(session) { session.layoutListeners.forEach((fn) => fn()); }
+
+function reportUpdate(session, u) {
+  if (u.geometryChanged || u.viewportChanged || u.docChanged) notifyLayout(session);
+  if (u.docChanged && session.editable) {
+    const text = u.state.doc.toString();
+    session.changeListeners.forEach((fn) => fn(text));
+  }
+}
+
+function viewerState(session, doc) {
+  const extensions = [
+    lineNumbers({ formatNumber: number => String(number + session.startLine - 1) }), highlightActiveLineGutter(),
+    highlightSpecialChars(), drawSelection(),
     highlightActiveLine(), codeFolding(), foldGutter(), bracketMatching(),
     highlightSelectionMatches(), search({ top: true }), indentUnit.of("    "),
-    editing.of(editExtensions()), history(),
+    session.editing.of(editExtensions(session)), history(),
     EditorView.contentAttributes.of({ tabindex: "0" }),
     keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap, ...foldKeymap, indentWithTab]),
-    languages[currentLanguage] ? languages[currentLanguage]() : [],
-    theme.of(themeExtensions(isDark)),
-    EditorView.updateListener.of((u) => {
-      if (u.geometryChanged || u.viewportChanged || u.docChanged) notifyLayout();
-      if (u.docChanged && editable) { const text = u.state.doc.toString(); changeListeners.forEach((fn) => fn(text)); }
-    }),
+    languages[session.language] ? languages[session.language]() : [],
+    session.theme.of(themeExtensions(session.dark)),
+    EditorView.updateListener.of((u) => reportUpdate(session, u)),
   ];
-  const view = new EditorView({ parent, state: EditorState.create({ doc, extensions: build() }) });
-  view.scrollDOM.addEventListener("scroll", notifyLayout, { passive: true });
+  return EditorState.create({ doc, extensions });
+}
+
+/** The 1-based line number `n`, kept inside the document. */
+function clampLine(doc, n) { return Math.min(Math.max(1, n), doc.lines); }
+
+function scrollToCentre(position) { return EditorView.scrollIntoView(position, { y: "center" }); }
+
+/** Whether the view still shows the document, selection and scroll position a navigation left behind. */
+function isUntouchedSince(view, navigation) {
+  return view.state.doc === navigation.document && view.dom.isConnected &&
+    view.state.selection.main.anchor === navigation.from && view.scrollDOM.scrollTop === navigation.originalScroll &&
+    !!view.scrollDOM.clientHeight;
+}
+
+function scrollAgainIfHidden(view, position) {
+  const target = view.coordsAtPos(position), bounds = view.scrollDOM.getBoundingClientRect();
+  if (!target || target.top < bounds.top || target.bottom > bounds.bottom) {
+    view.dispatch({ effects: scrollToCentre(position) });
+  }
+}
+
+/** A function that selects 1-based `line`…`endLine` and scrolls it to the centre. */
+function lineNavigator(view) {
   let navigationGeneration = 0;
+  return (line, endLine) => {
+    const document = view.state.doc;
+    const from = document.line(clampLine(document, line));
+    const to = document.line(clampLine(document, Math.max(line, endLine || line)));
+    const generation = ++navigationGeneration;
+    const navigation = { document, from: from.from, originalScroll: view.scrollDOM.scrollTop };
+    view.dispatch({ selection: { anchor: from.from, head: to.to }, effects: scrollToCentre(from.from) });
+    // CodeMirror can consume a scroll request before the target has coordinates. Retry after its
+    // first measurement only while this is still the same document, selection, and scroll position.
+    requestAnimationFrame(() => {
+      if (generation === navigationGeneration && isUntouchedSince(view, navigation)) scrollAgainIfHidden(view, from.from);
+    });
+  };
+}
+
+/** Vertical geometry for margin notes: pixel offsets inside the scrolled content. */
+function lineGeometry(view) {
+  const doc = view.state.doc;
+  const pad = view.documentPadding.top;
+  const block = (n) => view.lineBlockAt(doc.line(clampLine(doc, n)).from);
+  return {
+    scrollTop: view.scrollDOM.scrollTop,
+    height: view.contentHeight,
+    lineTop: (n) => block(n).top + pad,
+    lineBottom: (n) => block(n).bottom + pad,
+  };
+}
+
+/** Create a viewer inside `parent`; it is read-only until `setEditable(true)`. Returns a small controller. */
+function create(parent, { doc = "", language = "", dark = false, startLine = 1 } = {}) {
+  const session = {
+    language, dark, startLine, editable: false,
+    theme: new Compartment(), editing: new Compartment(),
+    changeListeners: [], layoutListeners: [],
+  };
+  const view = new EditorView({ parent, state: viewerState(session, doc) });
+  view.scrollDOM.addEventListener("scroll", () => notifyLayout(session), { passive: true });
   return {
     view,
     /** Replace the document (and optionally its language); resets scroll and folds. */
     setDoc(text, nextLanguage, nextStartLine) {
-      if (nextLanguage !== undefined) currentLanguage = nextLanguage;
-      if (nextStartLine !== undefined) startLine = nextStartLine;
-      editable = false;
-      view.setState(EditorState.create({ doc: text, extensions: build() }));
+      if (nextLanguage !== undefined) session.language = nextLanguage;
+      if (nextStartLine !== undefined) session.startLine = nextStartLine;
+      session.editable = false;
+      view.setState(viewerState(session, text));
     },
     /** Let the person type (Edit) or lock the text again (Done). A new document starts read-only. */
     setEditable(on) {
-      editable = !!on;
-      view.dispatch({ effects: editing.reconfigure(editExtensions()) });
-      if (editable) view.focus();
+      session.editable = !!on;
+      view.dispatch({ effects: session.editing.reconfigure(editExtensions(session)) });
+      if (session.editable) view.focus();
     },
-    isEditable() { return editable; },
+    isEditable() { return session.editable; },
     /** Call `fn(text)` with the whole text after every change the person makes. */
-    onChange(fn) { changeListeners.push(fn); },
+    onChange(fn) { session.changeListeners.push(fn); },
     getDoc() { return view.state.doc.toString(); },
     setTheme(dark) {
-      isDark = dark;
-      view.dispatch({ effects: theme.reconfigure(themeExtensions(isDark)) });
+      session.dark = dark;
+      view.dispatch({ effects: session.theme.reconfigure(themeExtensions(session.dark)) });
     },
     /** Select 1-based `line`…`endLine` and scroll it to the centre. */
-    gotoLine(line, endLine) {
-      const total = view.state.doc.lines;
-      const clamp = (n) => Math.min(Math.max(1, n), total);
-      const from = view.state.doc.line(clamp(line));
-      const to = view.state.doc.line(clamp(Math.max(line, endLine || line)));
-      const generation = ++navigationGeneration;
-      const document = view.state.doc;
-      const originalScroll = view.scrollDOM.scrollTop;
-      view.dispatch({ selection: { anchor: from.from, head: to.to },
-                      effects: EditorView.scrollIntoView(from.from, { y: "center" }) });
-      // CodeMirror can consume a scroll request before the target has coordinates. Retry after its
-      // first measurement only while this is still the same document, selection, and scroll position.
-      requestAnimationFrame(() => {
-        if (generation !== navigationGeneration || view.state.doc !== document || !view.dom.isConnected ||
-            view.state.selection.main.anchor !== from.from || view.scrollDOM.scrollTop !== originalScroll ||
-            !view.scrollDOM.clientHeight) return;
-        const target = view.coordsAtPos(from.from), bounds = view.scrollDOM.getBoundingClientRect();
-        if (!target || target.top < bounds.top || target.bottom > bounds.bottom) {
-          view.dispatch({ effects: EditorView.scrollIntoView(from.from, { y: "center" }) });
-        }
-      });
-    },
+    gotoLine: lineNavigator(view),
     openSearch() { openSearchPanel(view); },
-    /** Vertical geometry for margin notes: pixel offsets inside the scrolled content. */
-    geometry() {
-      const doc = view.state.doc;
-      const clamp = (n) => Math.min(Math.max(1, n), doc.lines);
-      const pad = view.documentPadding.top;
-      return {
-        scrollTop: view.scrollDOM.scrollTop,
-        height: view.contentHeight,
-        lineTop: (n) => view.lineBlockAt(doc.line(clamp(n)).from).top + pad,
-        lineBottom: (n) => view.lineBlockAt(doc.line(clamp(n)).from).bottom + pad,
-      };
-    },
+    geometry() { return lineGeometry(view); },
     /** Re-measure after the font size changes (zoom). */
-    refresh() { view.requestMeasure(); notifyLayout(); },
+    refresh() { view.requestMeasure(); notifyLayout(session); },
     /** Visible height of the scroller, for "fit the whole file". */
     viewportHeight() { return view.scrollDOM.clientHeight; },
     lineCount() { return view.state.doc.lines; },
     /** Call `fn` whenever scroll position or line geometry changes. */
-    onLayout(fn) { layoutListeners.push(fn); },
+    onLayout(fn) { session.layoutListeners.push(fn); },
     destroy() { view.destroy(); },
   };
 }

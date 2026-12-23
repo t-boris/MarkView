@@ -48,112 +48,185 @@ DECLARATION = re.compile(
     re.M)
 
 
-def identifiers(text):
-    """Every identifier in code that is not a member name (`x.Name`): comments and string literals are skipped, interpolations read."""
-    found = set()
+COMMENT_EDGE = re.compile(r"/\*|\*/")
 
-    def string_end(position, opener):
+
+def block_comment_end(text, position):
+    """The index after the (nesting) block comment whose `/*` ends at `position`."""
+    nesting = 1
+    while nesting and position < len(text):
+        step = COMMENT_EDGE.search(text, position)
+        if not step:
+            return len(text)
+        nesting += 1 if step.group() == "/*" else -1
+        position = step.end()
+    return position
+
+
+class IdentifierScanner:
+    """Walks Swift code and collects into `found` the identifiers that are not member names."""
+
+    def __init__(self, text):
+        self.text = text
+        self.found = set()
+
+    def string_end(self, position, opener):
+        """The index after the string literal that `opener` starts and whose body begins at `position`."""
         hashes = opener.count("#")
         close = ('"""' if opener.endswith('"""') else '"') + "#" * hashes
         escape = "\\" + "#" * hashes
         body = re.compile(re.escape(close) + "|" + re.escape(escape) + r"\(|" + re.escape(escape) + r"[\s\S]")
         while True:
-            match = body.search(text, position)
+            match = body.search(self.text, position)
             if not match:
-                return len(text)
+                return len(self.text)
             if match.group() == close:
                 return match.end()
             if match.group().endswith("("):
-                position = code(match.end(), True)
+                position = self.code(match.end(), True)
             else:
                 position = match.end()
 
-    def code(position, until_paren):
+    def skipped_end(self, position, token):
+        """For a token that opens a comment or a string, the index after what it opens; None for any other token."""
+        if token.startswith("//"):
+            return position
+        if token == "/*":
+            return block_comment_end(self.text, position)
+        if '"' in token:
+            return self.string_end(position, token)
+        return None
+
+    def code(self, position, until_paren):
+        """Scan code from `position`; with `until_paren`, stop after the `)` that closes an interpolation."""
         depth = 0
         while True:
-            match = TOKEN.search(text, position)
+            match = TOKEN.search(self.text, position)
             if not match:
-                return len(text)
+                return len(self.text)
             token = match.group()
             position = match.end()
-            if token.startswith("//"):
-                continue
-            if token == "/*":
-                nesting = 1
-                while nesting and position < len(text):
-                    step = re.compile(r"/\*|\*/").search(text, position)
-                    if not step:
-                        return len(text)
-                    nesting += 1 if step.group() == "/*" else -1
-                    position = step.end()
-                continue
-            if '"' in token:
-                position = string_end(position, token)
-                continue
-            if token == "(":
+            skipped = self.skipped_end(position, token)
+            if skipped is not None:
+                position = skipped
+            elif token == "(":
                 depth += 1
             elif token == ")":
                 if until_paren and depth == 0:
                     return position
                 depth -= 1
-            elif match.start() == 0 or text[match.start() - 1] != ".":
-                found.add(token)
+            else:
+                self.add_unless_member(match)
 
-    code(0, False)
-    return found
+    def add_unless_member(self, match):
+        if match.start() == 0 or self.text[match.start() - 1] != ".":
+            self.found.add(match.group())
+
+
+def identifiers(text):
+    """Every identifier in code that is not a member name (`x.Name`): comments and string literals are skipped, interpolations read."""
+    scanner = IdentifierScanner(text)
+    scanner.code(0, False)
+    return scanner.found
+
+
+class LayerDeclarations:
+    """What the Swift files of one layer declare, and their texts."""
+
+    def __init__(self, files):
+        self.toplevel = {}    # type name -> domains that declare it at the top level and not privately
+        self.nested = {}      # domain -> every name declared anywhere in it (any indentation, private or not)
+        self.texts = {}
+        for domain, paths in files.items():
+            self.nested[domain] = set()
+            for path in paths:
+                self.read(domain, path)
+
+    def read(self, domain, path):
+        text = path.read_text(encoding="utf-8", errors="replace")
+        self.texts[path] = text
+        for match in DECLARATION.finditer(text):
+            self.nested[domain].add(match.group("name"))
+            if not match.group("indent") and not re.search(r"private|fileprivate", match.group("mods")):
+                self.toplevel.setdefault(match.group("name"), set()).add(domain)
+
+
+class References:
+    """The names one layer's files use from other domains: `ambiguous` ones, and `links` that attribute the rest."""
+
+    def __init__(self, root, declarations):
+        self.root = root
+        self.declarations = declarations
+        self.ambiguous = {}   # name -> domains in which it is declared or ignored
+        self.links = {}       # (from, to) -> {type name -> [files]}
+
+    def read(self, domain, path):
+        text = self.declarations.texts[path]
+        local = {m.group("name") for m in DECLARATION.finditer(text)}
+        for name in identifiers(text) - local:
+            self.add(domain, path, name)
+
+    def add(self, domain, path, name):
+        owners = self.declarations.toplevel.get(name)
+        if not owners or owners == {domain}:
+            return
+        nested_here = name in self.declarations.nested[domain]
+        if len(owners) > 1 or nested_here:
+            self.ambiguous.setdefault(name, set()).update(owners | ({domain} if nested_here else set()))
+            return
+        owner = next(iter(owners))
+        self.links.setdefault((domain, owner), {}).setdefault(name, []).append(path.relative_to(self.root).as_posix())
+
+
+def references(root, files, declarations):
+    """(ambiguous, links): the names that cannot be attributed, and {(from, to): {type name -> [files]}}."""
+    found = References(root, declarations)
+    for domain, paths in files.items():
+        for path in paths:
+            found.read(domain, path)
+    return found.ambiguous, found.links
+
+
+def cycle_pairs(edges):
+    """The pairs of domains that name each other, with the weight of both directions."""
+    pairs = []
+    for (a, b), weight in sorted(edges.items()):
+        back = edges.get((b, a))
+        if back and (a, b) < (b, a):
+            pairs.append({"a": a, "b": b, "a_to_b": weight, "b_to_a": back})
+    return pairs
+
+
+def domain_files(root, layer):
+    """{domain: its Swift files} for the folders under root/MarkView/<layer>."""
+    base = Path(root) / "MarkView" / layer
+    domains = sorted(p.name for p in base.iterdir() if p.is_dir()) if base.is_dir() else []
+    return {domain: sorted(p for p in (base / domain).rglob("*.swift") if p.is_file()) for domain in domains}
+
+
+def declared_counts(files, toplevel):
+    return {domain: sum(1 for owners in toplevel.values() if domain in owners) for domain in files}
+
+
+def measure_layer(root, layer):
+    files = domain_files(root, layer)
+    declarations = LayerDeclarations(files)
+    ambiguous, links = references(root, files, declarations)
+    edges = {pair: len(types) for pair, types in links.items()}
+    return {
+        "domains": list(files),
+        "files": {domain: len(paths) for domain, paths in files.items()},
+        "declared": declared_counts(files, declarations.toplevel),
+        "ambiguous": {name: sorted(owners) for name, owners in sorted(ambiguous.items())},
+        "edges": edges,
+        "pairs": cycle_pairs(edges),
+        "links": links,
+    }
 
 
 def measure(root, layers=LAYERS):
     """{layer: {domains, files, declared, ambiguous, edges, pairs}} for the Swift code under root/MarkView/<layer>/<domain>/."""
-    result = {}
-    for layer in layers:
-        base = Path(root) / "MarkView" / layer
-        domains = sorted(p.name for p in base.iterdir() if p.is_dir()) if base.is_dir() else []
-        files = {}
-        for domain in domains:
-            files[domain] = sorted(p for p in (base / domain).rglob("*.swift") if p.is_file())
-        toplevel = {}    # type name -> domains that declare it at the top level and not privately
-        nested = {}      # domain -> every name declared anywhere in it (any indentation, private or not)
-        texts = {}
-        for domain in domains:
-            nested[domain] = set()
-            for path in files[domain]:
-                text = path.read_text(encoding="utf-8", errors="replace")
-                texts[path] = text
-                for match in DECLARATION.finditer(text):
-                    nested[domain].add(match.group("name"))
-                    if not match.group("indent") and not re.search(r"private|fileprivate", match.group("mods")):
-                        toplevel.setdefault(match.group("name"), set()).add(domain)
-        ambiguous = {}   # name -> domains in which it is declared or ignored
-        links = {}       # (from, to) -> {type name -> [files]}
-        for domain in domains:
-            for path in files[domain]:
-                local = {m.group("name") for m in DECLARATION.finditer(texts[path])}
-                for name in identifiers(texts[path]) - local:
-                    owners = toplevel.get(name)
-                    if not owners or owners == {domain}:
-                        continue
-                    if len(owners) > 1 or name in nested[domain]:
-                        ambiguous.setdefault(name, set()).update(owners | ({domain} if name in nested[domain] else set()))
-                        continue
-                    owner = next(iter(owners))
-                    links.setdefault((domain, owner), {}).setdefault(name, []).append(path.relative_to(root).as_posix())
-        edges = {pair: len(types) for pair, types in links.items()}
-        pairs = []
-        for (a, b), weight in sorted(edges.items()):
-            back = edges.get((b, a))
-            if back and (a, b) < (b, a):
-                pairs.append({"a": a, "b": b, "a_to_b": weight, "b_to_a": back})
-        result[layer] = {
-            "domains": domains,
-            "files": {domain: len(paths) for domain, paths in files.items()},
-            "declared": {domain: sum(1 for owners in toplevel.values() if domain in owners) for domain in domains},
-            "ambiguous": {name: sorted(owners) for name, owners in sorted(ambiguous.items())},
-            "edges": edges,
-            "pairs": pairs,
-            "links": links,
-        }
-    return result
+    return {layer: measure_layer(root, layer) for layer in layers}
 
 
 def back_edge(pair, preferred=()):
@@ -182,40 +255,52 @@ def back_edges(layer, preferred=()):
     return [(source, target, weight, forward) for (source, target), (weight, forward) in sorted(found.items())]
 
 
+class StronglyConnected:
+    """Tarjan's algorithm over {node: [targets]}; `groups` collects the components of more than one node."""
+
+    def __init__(self, graph):
+        self.graph = graph
+        self.index, self.low, self.on_stack, self.stack, self.groups = {}, {}, set(), [], []
+
+    def visit(self, node):
+        self.index[node] = self.low[node] = len(self.index)
+        self.stack.append(node)
+        self.on_stack.add(node)
+        for target in self.graph[node]:
+            self.follow(node, target)
+        if self.low[node] == self.index[node]:
+            self.close_group(node)
+
+    def follow(self, node, target):
+        if target not in self.index:
+            self.visit(target)
+            self.low[node] = min(self.low[node], self.low[target])
+        elif target in self.on_stack:
+            self.low[node] = min(self.low[node], self.index[target])
+
+    def close_group(self, root):
+        group = []
+        while True:
+            member = self.stack.pop()
+            self.on_stack.discard(member)
+            group.append(member)
+            if member == root:
+                break
+        if len(group) > 1:
+            self.groups.append(sorted(group))
+
+
 def components(layer):
     """The strongly connected groups of domains (size above one) of the edge graph, as sorted lists."""
     graph = {domain: [] for domain in layer["domains"]}
     for (a, b) in layer["edges"]:
         graph[a].append(b)
-    index, low, on_stack, stack, groups, counter = {}, {}, set(), [], [], [0]
-
-    def visit(node):
-        index[node] = low[node] = counter[0]
-        counter[0] += 1
-        stack.append(node)
-        on_stack.add(node)
-        for target in graph[node]:
-            if target not in index:
-                visit(target)
-                low[node] = min(low[node], low[target])
-            elif target in on_stack:
-                low[node] = min(low[node], index[target])
-        if low[node] == index[node]:
-            group = []
-            while True:
-                member = stack.pop()
-                on_stack.discard(member)
-                group.append(member)
-                if member == node:
-                    break
-            if len(group) > 1:
-                groups.append(sorted(group))
-
+    search = StronglyConnected(graph)
     sys.setrecursionlimit(10000)
     for node in layer["domains"]:
-        if node not in index:
-            visit(node)
-    return sorted(groups)
+        if node not in search.index:
+            search.visit(node)
+    return sorted(search.groups)
 
 
 def report(layer_name, layer):
@@ -245,32 +330,45 @@ def report(layer_name, layer):
     return lines
 
 
-def main():
+def parse_arguments():
     parser = argparse.ArgumentParser(description="Dependencies between the domain folders of MarkView/Models and MarkView/Views.")
     parser.add_argument("--root", default=str(Path(__file__).resolve().parents[2]))
     parser.add_argument("--layer", choices=LAYERS)
     parser.add_argument("--why", nargs=2, metavar=("FROM", "TO"))
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
+    args.fail = parser.error
+    return args
+
+
+def print_why(source, target, layer):
+    types = layer["links"].get((source, target), {})
+    print(f"{source} -> {target}: {len(types)} type(s)")
+    for name, found in sorted(types.items()):
+        print(f"  {name}: " + ", ".join(sorted(set(found))))
+
+
+def print_json(measured):
+    printable = {}
+    for layer, data in measured.items():
+        printable[layer] = {key: value for key, value in data.items() if key not in ("edges", "links")}
+        printable[layer]["edges"] = {f"{a} -> {b}": weight for (a, b), weight in sorted(data["edges"].items())}
+    print(json.dumps(printable, indent=1, sort_keys=True))
+
+
+def main():
+    args = parse_arguments()
     layers = (args.layer,) if args.layer else LAYERS
     measured = measure(args.root, layers)
     if args.why:
         if not args.layer:
-            parser.error("--why needs --layer")
-        types = measured[args.layer]["links"].get(tuple(args.why), {})
-        print(f"{args.why[0]} -> {args.why[1]}: {len(types)} type(s)")
-        for name, found in sorted(types.items()):
-            print(f"  {name}: " + ", ".join(sorted(set(found))))
-        return
-    if args.json:
-        printable = {}
-        for layer, data in measured.items():
-            printable[layer] = {key: value for key, value in data.items() if key not in ("edges", "links")}
-            printable[layer]["edges"] = {f"{a} -> {b}": weight for (a, b), weight in sorted(data["edges"].items())}
-        print(json.dumps(printable, indent=1, sort_keys=True))
-        return
-    for layer in layers:
-        print("\n".join(report(layer, measured[layer])))
+            args.fail("--why needs --layer")
+        print_why(*args.why, measured[args.layer])
+    elif args.json:
+        print_json(measured)
+    else:
+        for layer in layers:
+            print("\n".join(report(layer, measured[layer])))
 
 
 if __name__ == "__main__":

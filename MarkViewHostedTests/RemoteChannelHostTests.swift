@@ -44,14 +44,7 @@ private final class RelayURLProtocol: URLProtocol {
         do {
             var request = request
             if request.httpBody == nil, let stream = request.httpBodyStream {
-                stream.open(); defer { stream.close() }
-                var data = Data(), buffer = [UInt8](repeating: 0, count: 8192)
-                while stream.hasBytesAvailable {
-                    let count = stream.read(&buffer, maxLength: buffer.count)
-                    if count <= 0 { break }
-                    data.append(contentsOf: buffer[..<count])
-                }
-                request.httpBody = data
+                request.httpBody = Self.contents(of: stream)
             }
             let data = try Self.relay.handle(request)
             client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])!, cacheStoragePolicy: .notAllowed)
@@ -60,6 +53,17 @@ private final class RelayURLProtocol: URLProtocol {
         } catch { client?.urlProtocol(self, didFailWithError: error) }
     }
     override func stopLoading() {}
+    /// URLSession hands a protocol the request body as a stream; the relay boundary reads it as bytes.
+    private static func contents(of stream: InputStream) -> Data {
+        stream.open(); defer { stream.close() }
+        var data = Data(), buffer = [UInt8](repeating: 0, count: 8192)
+        while stream.hasBytesAvailable {
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            if count <= 0 { break }
+            data.append(contentsOf: buffer[..<count])
+        }
+        return data
+    }
 }
 private actor Deliveries {
     private(set) var ids: [UUID] = []
@@ -69,11 +73,6 @@ private actor Deliveries {
 final class RemoteChannelHostTests: XCTestCase {
     func testChannelAndToolRequests() async throws {
         RelayURLProtocol.relay.reset()
-        func session() -> URLSession {
-            let configuration = URLSessionConfiguration.ephemeral
-            configuration.protocolClasses = [RelayURLProtocol.self]
-            return URLSession(configuration: configuration)
-        }
         let invitation = try RemoteInvitation(relay: URL(string: "https://relay.example.invalid")!)
         let home = RemoteChannel(invitation: invitation, role: .home, session: session())
         let work = RemoteChannel(invitation: invitation, role: .work, session: session())
@@ -93,6 +92,17 @@ final class RemoteChannelHostTests: XCTestCase {
         XCTAssertTrue(log.bodies.count == 1 && !log.bodies[0].contains("work file contents"), "Retries must not duplicate encrypted commands or expose plaintext.")
         print("Remote HTTPS channel: encryption, ambiguous-send retry, delivery and acknowledgement checks passed.")
 
+        try await checkToolRequests(invitation: invitation)
+    }
+
+    /// A session whose requests are answered by the in-process relay boundary.
+    private func session() -> URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [RelayURLProtocol.self]
+        return URLSession(configuration: configuration)
+    }
+
+    private func checkToolRequests(invitation: RemoteInvitation) async throws {
         let requestChannel = RemoteChannel(invitation: invitation, role: .home, session: session())
         let requests = RemoteToolRequests(channel: requestChannel)
         func waitForSend(_ id: UUID) async throws {

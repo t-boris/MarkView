@@ -44,7 +44,10 @@
   function read(key, fallback) {
     try { var value = localStorage.getItem(prefix + key); return value == null ? fallback : JSON.parse(value); } catch (e) { return fallback; }
   }
-  function write(key, value) { try { localStorage.setItem(prefix + key, JSON.stringify(value)); } catch (e) {} }
+  function write(key, value) {
+    try { localStorage.setItem(prefix + key, JSON.stringify(value)); }
+    catch (e) { if (window.console) console.warn('The prototype setting is kept only until reload:', e.name); }
+  }
 
   App.configure = function (options) {
     for (var name in options || {}) config[name] = options[name];
@@ -105,14 +108,23 @@
   };
 
   // An error inside a screen is shown in its place and reported with the screen's own file and line.
+  function screenFrame(error) {
+    var stack = String(error && error.stack || '');
+    return /((?:[a-z]+:\/\/[^\s)]*?)?[^\s(@]*\.js):(\d+)(?::(\d+))?/.exec(stack.split('\n').filter(function (line) { return !/\/app\.js:/.test(line); })[0] || stack) || [];
+  }
+  function errorEventFields(error, frame) {
+    return { message: (error && error.name ? error.name + ': ' : '') + (error && error.message || String(error)),
+      filename: frame[1] || '', lineno: frame[2] ? Number(frame[2]) : 0, colno: frame[3] ? Number(frame[3]) : 0, error: error };
+  }
   function report(error) {
     if (window.console) console.error(error);
-    var stack = String(error && error.stack || '');
-    var frame = /((?:[a-z]+:\/\/[^\s)]*?)?[^\s(@]*\.js):(\d+)(?::(\d+))?/.exec(stack.split('\n').filter(function (line) { return !/\/app\.js:/.test(line); })[0] || stack) || [];
+    var frame = screenFrame(error);
     try {
-      window.dispatchEvent(new ErrorEvent('error', { message: (error && error.name ? error.name + ': ' : '') + (error && error.message || String(error)),
-        filename: frame[1] || '', lineno: frame[2] ? Number(frame[2]) : 0, colno: frame[3] ? Number(frame[3]) : 0, error: error }));
-    } catch (e) {}
+      window.dispatchEvent(new ErrorEvent('error', errorEventFields(error, frame)));
+    } catch (e) {
+      // The error itself is already in the console above; only its location report is lost.
+      if (window.console) console.warn('The screen error could not be dispatched:', e.name);
+    }
   }
   function failure(error) {
     return h('div', { class: 'card error-card', role: 'alert' },
@@ -382,12 +394,13 @@
     shell.querySelector('.app-proto-error').checked = !!proto.error;
     shell.classList.toggle('is-forced', !!(proto.empty || proto.error));
   }
-  function buildShell() {
-    var entries = navigable().filter(function (entry) { return entry.route.indexOf(':') < 0; });
-    var solo = navigable().length <= 1;
+  function protoOption(flag, className, label) {
+    return h('label', { class: 'app-proto-option' }, h('input', { type: 'checkbox', class: className, onChange: function (event) { proto[flag] = event.target.checked; write('proto', proto); syncShell(); App.refresh(); } }), label);
+  }
+  function prototypeMenu() {
     var menu = h('div', { class: 'app-proto-menu card', role: 'menu', hidden: true },
-      h('label', { class: 'app-proto-option' }, h('input', { type: 'checkbox', class: 'app-proto-empty', onChange: function (event) { proto.empty = event.target.checked; write('proto', proto); syncShell(); App.refresh(); } }), ' Показать пустое состояние'),
-      h('label', { class: 'app-proto-option' }, h('input', { type: 'checkbox', class: 'app-proto-error', onChange: function (event) { proto.error = event.target.checked; write('proto', proto); syncShell(); App.refresh(); } }), ' Показать ошибку'),
+      protoOption('empty', 'app-proto-empty', ' Показать пустое состояние'),
+      protoOption('error', 'app-proto-error', ' Показать ошибку'),
       h('button', { type: 'button', class: 'btn btn-ghost', onClick: function () {
         if (window.DB && DB.reset) DB.reset();
         menu.hidden = true;
@@ -396,15 +409,23 @@
       } }, 'Сбросить демонстрационные данные'));
     var toggle = h('button', { type: 'button', class: 'btn btn-ghost app-proto-toggle', 'aria-haspopup': 'true', onClick: function (event) { event.stopPropagation(); menu.hidden = !menu.hidden; } }, 'Прототип ▾');
     document.addEventListener('click', function (event) { if (!menu.hidden && !menu.contains(event.target) && event.target !== toggle) menu.hidden = true; });
-    var roleSwitch = config.roles.length > 1
-      ? h('label', { class: 'app-role' }, h('span', null, 'Вы вошли как: '),
-          h('select', { class: 'select', onChange: function (event) { App.setRole(event.target.value); } },
-            config.roles.map(function (name) { return h('option', { value: name }, name); })))
-      : h('span', { class: 'app-role' }, App.user().name);
+    return h('div', { class: 'app-proto' }, toggle, menu);
+  }
+  function roleControl() {
+    if (config.roles.length <= 1) return h('span', { class: 'app-role' }, App.user().name);
+    return h('label', { class: 'app-role' }, h('span', null, 'Вы вошли как: '),
+      h('select', { class: 'select', onChange: function (event) { App.setRole(event.target.value); } },
+        config.roles.map(function (name) { return h('option', { value: name }, name); })));
+  }
+  function buildShell() {
+    var entries = navigable().filter(function (entry) { return entry.route.indexOf(':') < 0; });
+    var solo = navigable().length <= 1;
+    var controls = prototypeMenu();
+    var roleSwitch = roleControl();
     var header = h('header', { class: 'app-header toolbar' },
       solo ? null : h('button', { type: 'button', class: 'app-menu-toggle', 'aria-label': 'Меню', onClick: function () { shell.classList.toggle('nav-open'); } }, '☰'),
       h('a', { class: 'app-title', href: '#' + (firstRoute() || '/') }, config.title),
-      h('div', { class: 'app-header-tools' }, roleSwitch, h('div', { class: 'app-proto' }, toggle, menu)));
+      h('div', { class: 'app-header-tools' }, roleSwitch, controls));
     var nav = solo ? null : h('nav', { class: 'app-nav', 'aria-label': 'Экраны' },
       entries.map(function (entry) { return h('a', { href: '#' + entry.route }, entry.name); }));
     shell = h('div', { class: 'app-shell' + (solo ? ' app-solo' : '') }, header,

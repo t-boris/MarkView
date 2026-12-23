@@ -78,47 +78,63 @@ func TestHostRequestCarriesTokenBesideTheTask(t *testing.T) {
 	}
 }
 
+// tokenDamages lists the ways the token file next to the socket stops being a private token.
+var tokenDamages = map[string]func(dir string) error{
+	"missing":        func(dir string) error { return os.Remove(filepath.Join(dir, "host.token")) },
+	"group readable": func(dir string) error { return os.Chmod(filepath.Join(dir, "host.token"), 0640) },
+	"world readable": func(dir string) error { return os.Chmod(filepath.Join(dir, "host.token"), 0644) },
+	"empty":          func(dir string) error { return os.WriteFile(filepath.Join(dir, "host.token"), []byte(" \n"), 0600) },
+	"symbolic link":  linkToken,
+	"directory":      replaceTokenWithDirectory,
+}
+
+func linkToken(dir string) error {
+	real := filepath.Join(dir, "real.token")
+	if err := os.Rename(filepath.Join(dir, "host.token"), real); err != nil {
+		return err
+	}
+	return os.Symlink(real, filepath.Join(dir, "host.token"))
+}
+
+func replaceTokenWithDirectory(dir string) error {
+	if err := os.Remove(filepath.Join(dir, "host.token")); err != nil {
+		return err
+	}
+	return os.Mkdir(filepath.Join(dir, "host.token"), 0700)
+}
+
+// reportConnection signals on the returned channel if anything connects to the listener.
+func reportConnection(listener net.Listener) <-chan struct{} {
+	connected := make(chan struct{}, 1)
+	go func() {
+		if conn, err := listener.Accept(); err == nil {
+			connected <- struct{}{}
+			conn.Close()
+		}
+	}()
+	return connected
+}
+
 func TestHostNeverConnectsWithoutAPrivateToken(t *testing.T) {
-	for name, damage := range map[string]func(dir string) error{
-		"missing":        func(dir string) error { return os.Remove(filepath.Join(dir, "host.token")) },
-		"group readable": func(dir string) error { return os.Chmod(filepath.Join(dir, "host.token"), 0640) },
-		"world readable": func(dir string) error { return os.Chmod(filepath.Join(dir, "host.token"), 0644) },
-		"empty":          func(dir string) error { return os.WriteFile(filepath.Join(dir, "host.token"), []byte(" \n"), 0600) },
-		"symbolic link": func(dir string) error {
-			real := filepath.Join(dir, "real.token")
-			if err := os.Rename(filepath.Join(dir, "host.token"), real); err != nil {
-				return err
-			}
-			return os.Symlink(real, filepath.Join(dir, "host.token"))
-		},
-		"directory": func(dir string) error {
-			if err := os.Remove(filepath.Join(dir, "host.token")); err != nil {
-				return err
-			}
-			return os.Mkdir(filepath.Join(dir, "host.token"), 0700)
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			path, listener := socket(t)
-			connected := make(chan struct{}, 1)
-			go func() {
-				if conn, err := listener.Accept(); err == nil {
-					connected <- struct{}{}
-					conn.Close()
-				}
-			}()
-			if err := damage(filepath.Dir(path)); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := (HostActivity{Socket: path}).send(context.Background(), StepTask{}); err == nil {
-				t.Fatal("task sent without a private token")
-			}
-			select {
-			case <-connected:
-				t.Fatal("worker connected to the host socket without a private token")
-			case <-time.After(100 * time.Millisecond):
-			}
-		})
+	for name, damage := range tokenDamages {
+		t.Run(name, func(t *testing.T) { assertNeverConnects(t, damage) })
+	}
+}
+
+func assertNeverConnects(t *testing.T, damage func(dir string) error) {
+	t.Helper()
+	path, listener := socket(t)
+	connected := reportConnection(listener)
+	if err := damage(filepath.Dir(path)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (HostActivity{Socket: path}).send(context.Background(), StepTask{}); err == nil {
+		t.Fatal("task sent without a private token")
+	}
+	select {
+	case <-connected:
+		t.Fatal("worker connected to the host socket without a private token")
+	case <-time.After(100 * time.Millisecond):
 	}
 }
 

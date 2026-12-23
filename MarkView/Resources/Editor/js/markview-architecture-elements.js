@@ -1,0 +1,323 @@
+        // X-Ray tab: node labels and the graph elements (boxes and links) of the view on screen.
+        (function (A) {
+            if (!A.ready) return;   // no #arch-container on this page (the first part returned early): nothing to set up
+            const {
+                bookColor, bookImportance, bookText, changeFacts, codeViews, currentView, drawnNodes, indexView, isBook, isHidden, isPart,
+                nodeDescription, overlayApplies, overlayColor, overlayFlag, overlayInfo, palette, prDependencyEdges,
+                representative, requestRatings, roleColor, ui
+            } = A;
+            Object.assign(A, {
+                ago, buildElements, codeOverview, expandedSet, formatCount, stateKey
+            });
+
+            function ago(unix) {
+                const days = Math.max(0, Math.round((Date.now() / 1000 - unix) / 86400));
+                if (days < 1) return 'today';
+                if (days < 45) return days + (days === 1 ? ' day ago' : ' days ago');
+                if (days < 540) return Math.round(days / 30) + ' months ago';
+                return (days / 365).toFixed(1).replace('.0', '') + ' years ago';
+            }
+
+            function formatCount(n) { return n >= 1000 ? (n / 1000).toFixed(n >= 10000 ? 0 : 1) + 'k' : String(n); }
+
+            /** Risk the PR analysis gave a component (PR X-Ray only). */
+            function prImpact(node) {
+                const a = (ui.view === 'pr' || ui.prTab) && ui.overlay === 'pr' && ui.payload.pr && ui.payload.pr.analysis;
+                if (!a || node.kind !== 'component') return null;
+                const id = node.id.replace(/^l:c:/, '');
+                return a.impact.find(function(i) { return i.component === id; }) || null;
+            }
+
+            function cut(text, max, keep) { return text.length > max ? text.slice(0, keep) + '…' : text; }
+
+            /** Long names (dated notes, generated files) are cut; the details panel has them whole. A file the change
+             *  removes is marked in its name, so it cannot be taken for a live one. */
+            function shortName(node, facts) {
+                const name = cut(node.name || node.id, 40, 38);
+                return facts && facts.removed ? '✕ ' + name : name;
+            }
+
+            /** A layer of the Code view: the first part of its summary and how many files it holds. */
+            function layerLabel(label, node) {
+                const first = (node.summary || '').split(' · ')[0];
+                if (first) label += '\n' + cut(first, 48, 46);
+                if (node.files) label += '\n' + formatCount(node.files) + ' files';
+                return label;
+            }
+
+            /** The Book's title of a document drawn as a file in another view, when it says more than the file name. */
+            function bookTitle(node) {
+                const book = bookText(node);
+                if (!book || node.kind !== 'file' || !book.name) return null;
+                if (book.name === node.name || book.name + '.md' === node.name) return null;
+                return cut(book.name, 60, 58);
+            }
+
+            /** Every described box says what it is, under its name: a component's purpose, a folder's or file's AI
+             *  description, a chapter's or section's annotation. Documents and their sections drawn in other views
+             *  borrow the Book's texts. */
+            function textLines(node, isBox) {
+                const impact = prImpact(node);
+                return [bookTitle(node), isBox ? null : nodeDescription(node), impact ? 'risk: ' + impact.risk : null].filter(Boolean);
+            }
+
+            function lineRange(node) {
+                const lines = node.endLine && node.endLine !== node.line ? 'lines ' + node.line + '–' + node.endLine : 'line ' + node.line;
+                return (node.change ? node.change + ' · ' : '') + lines;
+            }
+
+            function plural(count, shown, one, many) { return shown + (count === 1 ? one : many); }
+
+            /** How much is inside: changes, items, chapters or files. */
+            function countMeta(node) {
+                if (node.kind === 'change') return lineRange(node);
+                if (node.kind === 'changePart') return plural(node.files, node.files, ' change', ' changes');
+                if (!node.files || ['file', 'doc', 'entity'].indexOf(node.kind) >= 0) return null;
+                if (node.kind === 'collection' || node.kind === 'group') return plural(node.files, formatCount(node.files), ' item', ' items');
+                return formatCount(node.files) + (isBook() && node.kind !== 'section' ? ' chapters' : ' files');
+            }
+
+            function locMeta(node) {
+                return node.loc && !(isBook() && node.kind === 'section') ? formatCount(node.loc) + ' lines' : null;
+            }
+
+            function coverageMeta(info) {
+                if (!info || info.kind !== 'coverage' || info.total <= 1) return null;
+                return Math.round(info.ratio * 100) + '% documented' + (info.stale ? ' · ' + info.stale + ' outdated' : '');
+            }
+
+            function lineDelta(removed, counts) { return removed ? 'removed −' + counts.dels : '+' + counts.adds + ' −' + counts.dels; }
+
+            /** Line counts are the file's; parts and changes inside it do not repeat them. When another overlay
+             *  colours the box, the change is still counted in its label. */
+            function changeMeta(node, info, facts) {
+                if (info && info.kind === 'pr') {
+                    return info.changed && !isPart(node) ? lineDelta(facts && facts.removed, info) : null;
+                }
+                return facts ? lineDelta(facts.removed, facts) : null;
+            }
+
+            function testsMeta(node, info) {
+                if (!info.sources) return null;
+                return info.lineCoverage != null ? Math.round(info.lineCoverage * 100) + '% lines covered'
+                                                 : info.tested + '/' + info.sources + ' tested';
+            }
+            function bugsMeta(node, info) {
+                if (!info.files) return null;
+                if (node.kind === 'file') return info.fixes + ' bug-fix commits of ' + info.commits;
+                return info.fixes ? 'worst: ' + info.worstName + ' (' + info.worst + ' fixes)' : 'no bug fixes';
+            }
+            function freshnessMeta(node, info) { return info.files ? 'changed ' + ago(info.newest) : null; }
+            function aiMeta(node, info) { return info.label ? (info.inherited ? 'contains ' : '') + info.label : null; }
+            function complexityMeta(node, info) {
+                if (!info.files) return null;
+                return 'max ' + info.worst + (info.worstName ? ' in ' + info.worstName : '')
+                    + (node.kind !== 'file' && info.complexFns ? ' · ' + info.complexFns + ' complex fns' : '');
+            }
+            const overlayMetas = new Map([
+                ['tests', testsMeta], ['bugs', bugsMeta], ['freshness', freshnessMeta], ['ai', aiMeta], ['complexity', complexityMeta],
+            ]);
+            function overlayMeta(node, info) {
+                const meta = info ? overlayMetas.get(info.kind) : null;
+                return meta ? meta(node, info) : null;
+            }
+
+            /** `isBox`: an opened container — its title sits above its children and stays short. */
+            function nodeLabel(node, info, isBox, facts) {
+                const name = shortName(node, facts);
+                if (ui.view === 'code' && node.kind === 'layer' && !isBox) return layerLabel(name, node);
+                const meta = [countMeta(node), locMeta(node), node.tech, coverageMeta(info), changeMeta(node, info, facts), overlayMeta(node, info)]
+                    .filter(Boolean);
+                return [name].concat(textLines(node, isBox), meta.length ? [meta.join(' · ')] : []).join('\n');
+            }
+
+            /** Median lines of code among drawn nodes — the unit size for the Size overlay. */
+            function sizeBase(drawn) {
+                const locs = drawn.map(function(n) { return n.loc || 0; }).filter(function(v) { return v > 0; }).sort(function(a, b) { return a - b; });
+                return locs.length ? locs[Math.floor(locs.length / 2)] : 1;
+            }
+
+            // The Code view is a layered diagram: the layers of the flow are bands stacked
+            // top to bottom, the cross-cutting ones stand as columns beside them (REQ-005).
+            // Opening a part unfolds it inside its layer; the layers keep their places (BUG-085).
+            const bandRoles = ['presentation', 'application', 'domain', 'data', 'other'];
+            A.bandRoles = bandRoles;
+            const crossRoles = ['integration', 'infrastructure', 'platform', 'tooling', 'tests'];
+            A.crossRoles = crossRoles;
+            // Above this many parts a layer stays a plain band: its contents are read by zooming in.
+            const bandPartsLimit = 18;
+
+            /** True while the Code view shows its overview — nothing opened by the user yet. */
+            function codeOverview() { return ui.view === 'code' && !ui.expanded.code.size; }
+
+            /** Layers open themselves in the Code overview, so each band shows its components. */
+            /** Which open parts and focus the shown view keeps: the full map of a change has its own, so that what is
+             *  opened while reviewing a change does not open the same parts of the project's Logical or Structure view. */
+            function stateKey() { return ui.prTab && ui.prFull ? 'prfull:' + ui.view : ui.view; }
+
+            function expandedSet(idx) {
+                const expanded = ui.expanded[stateKey()];
+                if (!codeOverview()) return expanded;
+                const open = new Set();
+                idx.byId.forEach(function(n) {
+                    const kids = (idx.children.get(n.id) || []).length;
+                    if ((n.kind === 'layer' || n.kind === 'externalGroup') && kids && kids <= bandPartsLimit) open.add(n.id);
+                });
+                return open;
+            }
+
+            /** Size overlay: area grows with lines of code. */
+            function sizeGrowth(node, drawn) {
+                return ui.overlay === 'size' && overlayApplies() && node.loc
+                    ? Math.min(3.2, Math.max(1, Math.sqrt(node.loc / Math.max(1, sizeBase(drawn))))) : 1;
+            }
+
+            /** A described box is set in smaller type so its whole text fits: wider, and as tall as the wrapped lines. */
+            function nodeSize(label, described, grow) {
+                const longest = label.split('\n').reduce(function(m, l) { return Math.max(m, l.length); }, 0);
+                const perChar = described ? 5.4 : 6.6;
+                const w = Math.min(described ? 340 : 260, Math.max(70, longest * perChar + 22)) * grow;
+                const rows = label.split('\n').reduce(function(a, l) { return a + Math.max(1, Math.ceil((l.length * perChar) / Math.max(40, w - 24))); }, 0);
+                return { w: w, tw: Math.max(40, w - 14), h: rowsHeight(rows, described) * grow };
+            }
+            function rowsHeight(rows, described) {
+                if (rows > 2) return 12 + (described ? 11 : 12) * rows;
+                return rows > 1 ? 38 : 26;
+            }
+
+            function riskColor(node, c) {
+                const impact = prImpact(node);
+                return impact ? { high: c.bad, medium: c.warn, low: c.ok }[impact.risk] : null;
+            }
+
+            function nodeFill(node, info, scene) {
+                const c = scene.colors;
+                return riskColor(node, c) || overlayColor(info, c) || bookColor(bookImportance(node, scene.idx), c)
+                    || (node.role ? roleColor[node.role] : null) || '';
+            }
+
+            function flagValue(condition) { return condition ? 1 : 0; }
+
+            // Without a change loaded there is nothing to tell apart: nothing is dimmed.
+            function isDimmed(info) { return ui.overlay === 'pr' && ui.payload.pr && info && !info.changed; }
+
+            // Keyword match not yet confirmed by the AI: drawn dashed.
+            function isProvisional(info) { return info && info.kind === 'ai' && info.provisional && info.level > 0; }
+
+            function nodeMarks(info, facts, isBox) {
+                return {
+                    dimmed: flagValue(isDimmed(info)),
+                    // The change, whatever overlay colours the node: a halo (a container that is open shows it on its parts).
+                    changed: flagValue(facts && !isBox),
+                    removed: flagValue(facts && facts.removed),
+                    provisional: flagValue(isProvisional(info)),
+                    // "Only flagged": the top two levels of an AI filter, else anything not green/neutral.
+                    flag: flagValue(overlayFlag(info)),
+                };
+            }
+
+            /** Draft layers (REQ-004): guessed from file paths until the code analysis names components. */
+            function isDraftLayer(node) { return ui.view === 'code' && node.kind === 'layer' && !A.codeModelOf(ui.payload.snapshot); }
+
+            function nodeClasses(node, isBox, expandable, described) {
+                return [node.kind, isBox ? 'box' : 'leaf', expandable ? 'expandable' : '', described ? 'described' : '',
+                    isDraftLayer(node) ? 'draft' : ''].join(' ');
+            }
+
+            function drawnParent(node, scene) {
+                return node.parent != null && scene.drawnIds.has(node.parent) && scene.expanded.has(node.parent) ? node.parent : undefined;
+            }
+
+            function nodeElement(node, scene) {
+                const kids = scene.idx.children.get(node.id) || [];
+                const isBox = scene.expanded.has(node.id) && kids.length > 0;
+                const info = overlayInfo(node, scene.idx);
+                const facts = changeFacts(node, scene.idx);
+                const label = nodeLabel(node, info, isBox, facts);
+                const grow = sizeGrowth(node, scene.drawn);
+                const described = !isBox && !!nodeDescription(node);
+                const expandable = kids.length && !isBox;
+                const data = Object.assign(
+                    { id: node.id, parent: drawnParent(node, scene), label: label, kind: node.kind, role: node.role || '' },
+                    nodeSize(label, described, grow),
+                    { fill: nodeFill(node, info, scene) },
+                    nodeMarks(info, facts, isBox),
+                    { expandable: expandable ? 1 : 0 });
+                return { group: 'nodes', data: data, classes: nodeClasses(node, isBox, expandable, described) };
+            }
+
+            /** The people the system serves: the layered diagram has them above the top band, as the classic diagram
+             *  does, also while parts are open. They are a caption, not a part of the model. */
+            function actorsElement() {
+                return { group: 'nodes', data: { id: 'code:actors', label: 'Users', kind: 'actors',
+                    w: 260, tw: 240, h: 30, fill: '', dimmed: 0, provisional: 0, flag: 0, expandable: 0 }, classes: 'actors leaf' };
+            }
+
+            /** The links a shown change adds or removes, in the views that do not already have them. */
+            function changeEdges() {
+                if (ui.view === 'pr') return [];
+                const shown = (overlayApplies() && ui.overlay === 'pr') || (ui.prTab && ui.payload.pr && codeViews[ui.view]);
+                return shown ? prDependencyEdges(ui.view === 'logical' ? 'l:f:' : 'm:') : [];
+            }
+
+            function mergeEdge(cur, e) {
+                cur.weight += e.weight || 1;
+                if (!cur.label && e.label) cur.label = e.label;
+                if (e.evidence && cur.evidence.indexOf(e.evidence) < 0 && cur.evidence.length < 20) cur.evidence.push(e.evidence);
+            }
+
+            function newEdge(key, source, target, e) {
+                return { id: 'e:' + key, source: source, target: target, weight: e.weight || 1, label: e.label || '', kind: e.kind,
+                         evidence: e.evidence ? [e.evidence] : [] };
+            }
+
+            /** Lifts a file-level link to the drawn nodes and folds it into the links between the same two. */
+            function addEdge(agg, e, scene) {
+                const s = representative(e.source, scene.idx, scene.expanded), t = representative(e.target, scene.idx, scene.expanded);
+                if (!s || !t || s === t || !scene.drawnIds.has(s) || !scene.drawnIds.has(t)) return;
+                // Related sections the AI found are many; they are drawn for the selected box only
+                // (`showRelated`), so the overview shows the authors' links and stays readable.
+                if (e.kind === 'related') return;
+                const key = s + '→' + t + (e.kind === 'added' || e.kind === 'removed' ? '|' + e.kind : '');
+                const cur = agg.get(key);
+                if (cur) mergeEdge(cur, e);
+                else agg.set(key, newEdge(key, s, t, e));
+            }
+
+            function edgeElements(view, scene) {
+                const agg = new Map();
+                view.edges.concat(changeEdges()).forEach(function(e) { addEdge(agg, e, scene); });
+                // A dependency with a citation is the AI's inference; one without is a scanner fact (REQ-004).
+                return Array.from(agg.values(), function(e) { return { group: 'edges', data: e, classes: e.evidence.length ? 'inference' : '' }; });
+            }
+
+            function buildElements() {
+                const view = currentView();
+                if (!view) return [];
+                const idx = indexView(view);
+                const expanded = expandedSet(idx);
+                const drawn = drawnNodes(idx, expanded).filter(function(n) { return !isHidden(n, idx); });
+                requestRatings(idx, drawn);
+                const drawnIds = new Set(drawn.map(function(n) { return n.id; }));
+                const scene = { idx: idx, expanded: expanded, drawn: drawn, drawnIds: drawnIds, colors: palette() };
+                const elements = drawn.map(function(node) { return nodeElement(node, scene); });
+                if (ui.view === 'code' && drawn.some(function(n) { return n.kind === 'layer'; })) elements.push(actorsElement());
+                edgeElements(view, scene).forEach(function(edge) { elements.push(edge); });
+                if (ui.onlyFlagged && !ui.prTab && overlayApplies() && ui.overlay !== 'size') return keepFlagged(elements, scene.colors);
+                return elements;
+            }
+
+            /** "Only flagged": drop leaves the overlay leaves neutral or green, then empty containers. */
+            function keepFlagged(elements, c) {
+                const nodes = elements.filter(function(e) { return e.group === 'nodes'; });
+                const flagged = new Set(nodes.filter(function(e) {
+                    return e.classes.indexOf('box') < 0 && e.data.flag === 1;
+                }).map(function(e) { return e.data.id; }));
+                const parentOf = new Map(nodes.map(function(e) { return [e.data.id, e.data.parent]; }));
+                const keep = new Set(flagged);
+                flagged.forEach(function(id) { let p = parentOf.get(id); while (p) { keep.add(p); p = parentOf.get(p); } });
+                return elements.filter(function(e) {
+                    return e.group === 'nodes' ? keep.has(e.data.id) : keep.has(e.data.source) && keep.has(e.data.target);
+                });
+            }
+        })(window['MVArchitecture']);

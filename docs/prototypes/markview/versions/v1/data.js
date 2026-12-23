@@ -29,12 +29,15 @@
     try {
       var saved = JSON.parse(localStorage.getItem(KEY) || 'null');
       if (saved && saved.version === version && saved.data) { state = saved.data; return state; }
-    } catch (e) {}
+    } catch (e) {
+      if (window.console) console.warn('Saved prototype data could not be read; the seed is used:', e.name);
+    }
     state = clone(seed);
     return state;
   }
   function save(entity) {
-    try { localStorage.setItem(KEY, JSON.stringify({ version: version, data: state })); } catch (e) {}
+    try { localStorage.setItem(KEY, JSON.stringify({ version: version, data: state })); }
+    catch (e) { if (window.console) console.warn('The change is kept only until reload:', e.name); }
     listeners.forEach(function (fn) { try { fn(entity); } catch (e) { if (window.console) console.error(e); } });
   }
   function name(entity) {
@@ -65,12 +68,12 @@
     if (typeof value === 'object') return Object.keys(value).map(function (key) { return text(value[key]); }).join(' ');
     return String(value);
   }
+  function rank(flag) { return flag ? 1 : 0; }
   function compare(a, b) {
-    if (a == null && b == null) return 0;
-    if (a == null) return 1;
-    if (b == null) return -1;
+    // Missing values sort after present ones.
+    if (a == null || b == null) return rank(a == null) - rank(b == null);
     if (typeof a === 'number' && typeof b === 'number') return a - b;
-    if (typeof a === 'boolean' || typeof b === 'boolean') return (a ? 1 : 0) - (b ? 1 : 0);
+    if (typeof a === 'boolean' || typeof b === 'boolean') return rank(a) - rank(b);
     return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
   }
   function newId(entity, rows) {
@@ -144,7 +147,8 @@
   };
   DB.reset = function () {
     state = clone(seed);
-    try { localStorage.removeItem(KEY); } catch (e) {}
+    try { localStorage.removeItem(KEY); }
+    catch (e) { if (window.console) console.warn('Saved prototype data could not be removed; it may return after reload:', e.name); }
     save(null);
   };
   DB.on = function (fn) { if (typeof fn === 'function') listeners.push(fn); };

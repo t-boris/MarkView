@@ -47,36 +47,57 @@ extension EditorHostTests {
             return CockpitHostReply(result: CockpitHostResult(passed: task.controls == "No deploy", detail: task.step.id, build: "b1"), error: "")
         }
         defer { bridge.stop() }
-        guard let token = PrivateSocket.readToken(forSocket: bridge.path), token.count == 64 else { throw CockpitBridgeTestFailure(message: "the host socket has no 256-bit token file") }
-        let tokenMode = try FileManager.default.attributesOfItem(atPath: PrivateSocket.tokenPath(forSocket: bridge.path))[.posixPermissions] as? NSNumber
+        let token = try assertPrivateToken(of: bridge.path)
+        try await assertUntrustedRequestsAreClosed(bridge.path, token: token, handled: handled)
+        try await assertTrustedTaskIsAnswered(bridge.path, token: token, handled: handled)
+        try await assertOversizedRequestIsClosed(bridge.path)
+        bridge.stop()
+        guard !FileManager.default.fileExists(atPath: bridge.path) else { throw CockpitBridgeTestFailure(message: "socket remained after stop") }
+        guard PrivateSocket.readToken(forSocket: bridge.path) == nil else { throw CockpitBridgeTestFailure(message: "token file remained after stop") }
+        try await assertDisconnectCancelsTheHandler()
+    }
+
+    private func assertPrivateToken(of path: String) throws -> String {
+        guard let token = PrivateSocket.readToken(forSocket: path), token.count == 64 else { throw CockpitBridgeTestFailure(message: "the host socket has no 256-bit token file") }
+        let tokenMode = try FileManager.default.attributesOfItem(atPath: PrivateSocket.tokenPath(forSocket: path))[.posixPermissions] as? NSNumber
         guard tokenMode?.intValue == 0o600 else { throw CockpitBridgeTestFailure(message: "token file is not private") }
+        return token
+    }
+
+    private func assertUntrustedRequestsAreClosed(_ path: String, token: String, handled: CockpitBridgeCounter) async throws {
         // Without the token, or with another one, the worker's task never reaches the handler.
         for rejected in [nil, "wrong-token", String(token.reversed())] as [String?] {
             try await Task.detached {
-                let fd = try connectCockpitTestSocket(bridge.path); defer { Darwin.close(fd) }
+                let fd = try connectCockpitTestSocket(path); defer { Darwin.close(fd) }
                 try sendTask(fd, token: rejected)
                 guard closedWithoutReply(fd) else { throw CockpitBridgeTestFailure(message: "a request with token \(rejected ?? "none") was answered") }
             }.value
         }
         try await Task.detached {
-            let fd = try connectCockpitTestSocket(bridge.path); defer { Darwin.close(fd) }
+            let fd = try connectCockpitTestSocket(path); defer { Darwin.close(fd) }
             let unparsable = Data("not json\n".utf8)
             _ = unparsable.withUnsafeBytes { Darwin.write(fd, $0.baseAddress!, $0.count) }
             guard closedWithoutReply(fd) else { throw CockpitBridgeTestFailure(message: "an unparsable request was answered") }
         }.value
         guard handled.count == 0 else { throw CockpitBridgeTestFailure(message: "the handler ran for a request without the token") }
+    }
+
+    private func assertTrustedTaskIsAnswered(_ path: String, token: String, handled: CockpitBridgeCounter) async throws {
         let result = try await Task.detached { () throws -> CockpitHostReply in
-            let fd = try connectCockpitTestSocket(bridge.path); defer { Darwin.close(fd) }
+            let fd = try connectCockpitTestSocket(path); defer { Darwin.close(fd) }
             try sendTask(fd, token: token)
             var data = Data(), byte: UInt8 = 0
             while Darwin.read(fd, &byte, 1) == 1 && byte != 10 { data.append(byte) }
             return try JSONDecoder().decode(CockpitHostReply.self, from: data)
         }.value
         guard result.result.passed && result.result.detail == "one" && handled.count == 1 else { throw CockpitBridgeTestFailure(message: "wrong reply") }
-        let mode = try FileManager.default.attributesOfItem(atPath: bridge.path)[.posixPermissions] as? NSNumber
+        let mode = try FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? NSNumber
         guard mode?.intValue == 0o600 else { throw CockpitBridgeTestFailure(message: "socket is not private") }
+    }
+
+    private func assertOversizedRequestIsClosed(_ path: String) async throws {
         try await Task.detached {
-            let oversized = try connectCockpitTestSocket(bridge.path); defer { Darwin.close(oversized) }
+            let oversized = try connectCockpitTestSocket(path); defer { Darwin.close(oversized) }
             var noSignal: Int32 = 1
             setsockopt(oversized, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size))
             let bytes = [UInt8](repeating: 65, count: 1_048_577)
@@ -91,9 +112,9 @@ extension EditorHostTests {
             var byte: UInt8 = 0
             guard Darwin.read(oversized, &byte, 1) == 0 else { throw CockpitBridgeTestFailure(message: "oversized request was not closed without a newline") }
         }.value
-        bridge.stop()
-        guard !FileManager.default.fileExists(atPath: bridge.path) else { throw CockpitBridgeTestFailure(message: "socket remained after stop") }
-        guard PrivateSocket.readToken(forSocket: bridge.path) == nil else { throw CockpitBridgeTestFailure(message: "token file remained after stop") }
+    }
+
+    private func assertDisconnectCancelsTheHandler() async throws {
         let started = DispatchSemaphore(value: 0), cancelled = DispatchSemaphore(value: 0)
         let pending = try CockpitHostBridge { _ in
             await withTaskCancellationHandler {

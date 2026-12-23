@@ -29,116 +29,56 @@ private final class DiscussionRunnerSpy: @unchecked Sendable {
     var cancellationCount: Int { lock.lock(); defer { lock.unlock() }; return cancellations }
 }
 
+/// The project of the window services test and a folder beside it, with one note in each.
+private struct StudioProjectFiles {
+    let root: URL
+    let outside: URL
+    let note: URL
+    let stray: URL
+}
 
-extension EditorHostTests {
-    @MainActor func testRealToolTabsRoutingAndProjectLifecycle() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("tool-routing-" + UUID().uuidString)
-        let first = root.appendingPathComponent("first", isDirectory: true)
-        let second = root.appendingPathComponent("second", isDirectory: true)
-        try FileManager.default.createDirectory(at: first, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: second, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let blank = WorkspaceManager(prompts: QAPlayerPrompts(), recentFilesURL: root.appendingPathComponent("blank.json"))
-        defer { blank.composition.close() }
-        blank.toolTabs.open(.git)
-        XCTAssertTrue(blank.tabs.openTabs.isEmpty, "A tool cannot open without a project")
-        let window = WorkspaceManager(prompts: QAPlayerPrompts(), recentFilesURL: root.appendingPathComponent("recent.json"))
-        defer { window.composition.close() }
-        window.project.fileTree.rootNode = FileNode(url: first, isDirectory: true)
-        let router = window.toolTabs
-        XCTAssertTrue(router.qa.assistants === window.terminals)
-        let tools = ToolRegistry.shared.tools
-        for tool in tools {
-            router.open(tool.id)
-            XCTAssertEqual(window.tabs.openTabs.filter { $0.kind.toolID == tool.id }.count, 1, "\(tool.id.rawValue) opens once")
-            XCTAssertEqual(window.tabs.activeTab?.kind.toolID, tool.id)
-        }
-        XCTAssertEqual(window.tabs.openTabs.count, tools.count)
-        for tool in tools {
-            router.open(tool.id)
-            XCTAssertEqual(window.tabs.openTabs.filter { $0.kind.toolID == tool.id }.count, 1, "\(tool.id.rawValue) is reused")
-            XCTAssertEqual(window.tabs.activeTab?.kind.toolID, tool.id)
-        }
-        XCTAssertEqual(window.tabs.openTabs.count, tools.count)
-        XCTAssertEqual(window.layout.workspaceArea, .files)
-        XCTAssertTrue(window.chrome.showCenter)
-        XCTAssertEqual(router.deployments.store.root, first)
-        XCTAssertEqual(router.discussions.store.root, first)
-        XCTAssertEqual(router.qa.root, first)
-        XCTAssertNotNil(router.qa.run.bugFiler)
-        XCTAssertTrue(router.qa.run.bugFiler === router.qa.archive.bugFiler)
-        XCTAssertTrue(router.qa.run.runLinks is CockpitRunLinks)
-        XCTAssertTrue(router.qa.archive.runLinks is CockpitRunLinks)
-        guard let studioTab = window.tabs.openTabs.first(where: { $0.kind.toolID == .uiStudio }),
-              case .uiStudio(let studio) = studioTab.kind,
-              let cockpitTab = window.tabs.openTabs.first(where: { $0.kind.toolID == .cockpit }),
-              case .cockpit(let cockpit) = cockpitTab.kind else {
-            XCTFail("UI Studio and Cockpit must carry their actual sessions")
-            return
-        }
-        XCTAssertEqual(studio.root, first)
-        XCTAssertEqual(cockpit.root, first)
-        XCTAssertTrue(cockpit.controls.allowDelegation, "a new plan lets its steps delegate where the agent supports it (DEC-038)")
-        let cockpitIndex = try XCTUnwrap(window.tabs.openTabs.firstIndex { $0.kind.toolID == .cockpit })
-        window.tabs.closeTab(at: cockpitIndex)
-        router.open(.cockpit)
-        guard case .cockpit(let reopened)? = window.tabs.activeTab?.kind else { XCTFail("Cockpit did not reopen"); return }
-        XCTAssertTrue(reopened === cockpit)
-        let deploymentIndex = try XCTUnwrap(window.tabs.openTabs.firstIndex { $0.kind.toolID == .deployments })
-        window.tabs.closeTab(at: deploymentIndex)
-        router.deployments.store.needsAttention.send()
-        XCTAssertEqual(window.tabs.activeTab?.kind.toolID, .deployments)
-        router.projectOpened(second)
-        XCTAssertEqual(router.deployments.store.root, second)
-        XCTAssertEqual(router.discussions.store.root, second)
-        router.projectClosed()
-        XCTAssertNil(router.deployments.store.root)
-        XCTAssertNil(router.discussions.store.root)
-        let oldCockpitIndex = try XCTUnwrap(window.tabs.openTabs.firstIndex { $0.kind.toolID == .cockpit })
-        window.tabs.closeTab(at: oldCockpitIndex)
-        router.open(.cockpit)
-        guard case .cockpit(let renewed)? = window.tabs.activeTab?.kind else { XCTFail("Cockpit did not renew"); return }
-        XCTAssertFalse(renewed === cockpit)
-        XCTAssertTrue(renewed.controls.allowDelegation)
-        await studio.close()
+/// One project's discussions, asked of scripted assistants: answered, outside the project, failed, stopped and closed.
+@MainActor
+private final class DiscussionRoutingScenario {
+    private let project: ProjectContext
+    private let root: URL
+    private let outside: URL
+    let spy = DiscussionRunnerSpy()
+    private(set) var opened = 0
+    private(set) lazy var host = DiscussionsHost(project: project, showTab: { [unowned self] in opened += 1 }, runner: answer)
+
+    init(project: ProjectContext, root: URL, outside: URL) {
+        self.project = project
+        self.root = root
+        self.outside = outside
     }
 
-    @MainActor func testRealDiscussionHostLifecycle() async throws {
-        let base = FileManager.default.temporaryDirectory.appendingPathComponent("discussion-routing-" + UUID().uuidString)
-        let root = base.appendingPathComponent("project", isDirectory: true)
-        let outside = base.appendingPathComponent("outside", isDirectory: true)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: base) }
-        let suite = "discussion-routing-" + UUID().uuidString
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let project = ProjectContext(prompts: QAPlayerPrompts(), recentFilesURL: base.appendingPathComponent("recent.json"), settings: Settings(defaults))
-        project.beginOpening(root)
-        project.fileTree.rootNode = FileNode(url: root, isDirectory: true)
-        func wait(_ condition: () -> Bool) async throws -> Bool {
-            for _ in 0..<500 {
-                if condition() { return true }
-                try await Task.sleep(nanoseconds: 10_000_000)
-            }
-            return condition()
-        }
-        func expectEventually(_ condition: () -> Bool, line: UInt = #line) async throws {
-            let reached = try await wait(condition)
-            XCTAssertTrue(reached, "Expected condition was not reached", line: line)
-        }
-        let spy = DiscussionRunnerSpy()
+    private var answer: AIOperation<CLICompletion.Request, CLICompletion.Result>.Runner {
+        let spy = self.spy
         let notes = "\n```discussion-notes\n{\"decisions\": [\"Documents only\"], \"open_questions\": [\"Sync back?\"]}\n```"
-        let answer: AIOperation<CLICompletion.Request, CLICompletion.Result>.Runner = { request, onDelta, onActivity in
+        return { request, onDelta, onActivity in
             spy.record(request)
             onActivity?(.read("/project/Sources/App.swift"))
             onDelta?("Offline works ")
             onDelta?("for documents.")
             return try CLICompletion.Result(text: "Offline works for documents." + notes, structured: nil, inputTokens: 0, outputTokens: 0, costUSD: nil)
         }
-        var opened = 0
-        let host = DiscussionsHost(project: project, showTab: { opened += 1 }, runner: answer)
-        defer { host.close() }
+    }
+
+    func wait(_ condition: () -> Bool) async throws -> Bool {
+        for _ in 0..<500 {
+            if condition() { return true }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        return condition()
+    }
+    func expectEventually(_ condition: () -> Bool, line: UInt = #line) async throws {
+        let reached = try await wait(condition)
+        XCTAssertTrue(reached, "Expected condition was not reached", line: line)
+    }
+
+    /// A question in the project's own scope; returns the discussion it was asked in.
+    func checkAnsweredQuestion() async throws -> String {
         host.projectOpened(root)
         let slug = try XCTUnwrap(host.store.create(title: "Offline mode", scope: "Sources"))
         host.ask(slug, question: "   ")
@@ -165,12 +105,18 @@ extension EditorHostTests {
         XCTAssertEqual(sent.systemPrompt, DiscussionPrompt.system)
         XCTAssertEqual(sent.project, root)
         XCTAssertEqual(sent.readableFolder, root)
+        return slug
+    }
+
+    func checkScopeOutsideTheProject() async throws {
         let away = try XCTUnwrap(host.store.create(title: "Outside", scope: outside.path))
         host.ask(away, question: "What is there?")
         try await expectEventually { host.store.asking == nil }
         XCTAssertEqual(spy.seen.last?.readableFolder, outside)
         XCTAssertEqual(spy.seen.last?.extraReadableFolders, [root])
+    }
 
+    func checkFailedAnswers(_ slug: String) async throws {
         let silent = DiscussionsHost(project: project, showTab: {}, runner: { _, _, _ in
             try CLICompletion.Result(text: "  \n", structured: nil, inputTokens: 0, outputTokens: 0, costUSD: nil)
         })
@@ -189,7 +135,9 @@ extension EditorHostTests {
         try await expectEventually { broken.store.asking == nil }
         XCTAssertEqual(broken.store.lastError, "boom")
         XCTAssertNil(broken.store.live)
+    }
 
+    func checkStoppedAnswer(_ slug: String) async throws {
         let stopSpy = DiscussionRunnerSpy()
         let lingering: AIOperation<CLICompletion.Request, CLICompletion.Result>.Runner = { request, delta, _ in
             stopSpy.record(request)
@@ -216,6 +164,9 @@ extension EditorHostTests {
         XCTAssertNil(stopping.store.asking)
         stopping.projectOpened(root)
         XCTAssertEqual(stopping.store.discussions.first { $0.slug == slug }?.turns.count, 1)
+    }
+
+    func checkClosingEndsTheAnswer(_ slug: String) async throws {
         let closeSpy = DiscussionRunnerSpy()
         let closing = DiscussionsHost(project: project, showTab: {}, runner: { request, delta, _ in
             closeSpy.record(request)
@@ -228,7 +179,9 @@ extension EditorHostTests {
         try await expectEventually { closing.store.live?.text == "Partial " }
         closing.close()
         try await expectEventually { closeSpy.cancellationCount == 1 }
+    }
 
+    func checkDiscussingAFile() {
         let file = root.appendingPathComponent("Sources/App.swift")
         host.discuss(about: file)
         XCTAssertEqual(opened, 1)
@@ -244,6 +197,123 @@ extension EditorHostTests {
         host.discuss(about: file)
         XCTAssertEqual(opened, countOpened)
     }
+}
+
+extension EditorHostTests {
+    @MainActor func testRealToolTabsRoutingAndProjectLifecycle() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("tool-routing-" + UUID().uuidString)
+        let first = root.appendingPathComponent("first", isDirectory: true)
+        let second = root.appendingPathComponent("second", isDirectory: true)
+        try FileManager.default.createDirectory(at: first, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: second, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let blank = WorkspaceManager(prompts: QAPlayerPrompts(), recentFilesURL: root.appendingPathComponent("blank.json"))
+        defer { blank.composition.close() }
+        blank.toolTabs.open(.git)
+        XCTAssertTrue(blank.tabs.openTabs.isEmpty, "A tool cannot open without a project")
+        let window = WorkspaceManager(prompts: QAPlayerPrompts(), recentFilesURL: root.appendingPathComponent("recent.json"))
+        defer { window.composition.close() }
+        window.project.fileTree.rootNode = FileNode(url: first, isDirectory: true)
+        let router = window.toolTabs
+        XCTAssertTrue(router.qa.assistants === window.terminals)
+        checkEveryToolOpensOnce(in: window)
+        checkToolServices(of: router, root: first)
+        guard let (studio, cockpit) = routedSessions(of: window, root: first) else { return }
+        try checkToolsFollowTheProject(in: window, second: second, cockpit: cockpit)
+        await studio.close()
+    }
+
+    @MainActor private func checkEveryToolOpensOnce(in window: WorkspaceManager) {
+        let router = window.toolTabs
+        let tools = ToolRegistry.shared.tools
+        for tool in tools {
+            router.open(tool.id)
+            XCTAssertEqual(window.tabs.openTabs.filter { $0.kind.toolID == tool.id }.count, 1, "\(tool.id.rawValue) opens once")
+            XCTAssertEqual(window.tabs.activeTab?.kind.toolID, tool.id)
+        }
+        XCTAssertEqual(window.tabs.openTabs.count, tools.count)
+        for tool in tools {
+            router.open(tool.id)
+            XCTAssertEqual(window.tabs.openTabs.filter { $0.kind.toolID == tool.id }.count, 1, "\(tool.id.rawValue) is reused")
+            XCTAssertEqual(window.tabs.activeTab?.kind.toolID, tool.id)
+        }
+        XCTAssertEqual(window.tabs.openTabs.count, tools.count)
+        XCTAssertEqual(window.layout.workspaceArea, .files)
+        XCTAssertTrue(window.chrome.showCenter)
+    }
+
+    @MainActor private func checkToolServices(of router: ToolTabsRouter, root first: URL) {
+        XCTAssertEqual(router.deployments.store.root, first)
+        XCTAssertEqual(router.discussions.store.root, first)
+        XCTAssertEqual(router.qa.root, first)
+        XCTAssertNotNil(router.qa.run.bugFiler)
+        XCTAssertTrue(router.qa.run.bugFiler === router.qa.archive.bugFiler)
+        XCTAssertTrue(router.qa.run.runLinks is CockpitRunLinks)
+        XCTAssertTrue(router.qa.archive.runLinks is CockpitRunLinks)
+    }
+
+    /// The sessions the UI Studio and Cockpit tabs carry.
+    @MainActor private func routedSessions(of window: WorkspaceManager, root first: URL) -> (StudioSession, CockpitSession)? {
+        guard let studioTab = window.tabs.openTabs.first(where: { $0.kind.toolID == .uiStudio }),
+              case .uiStudio(let studio) = studioTab.kind,
+              let cockpitTab = window.tabs.openTabs.first(where: { $0.kind.toolID == .cockpit }),
+              case .cockpit(let cockpit) = cockpitTab.kind else {
+            XCTFail("UI Studio and Cockpit must carry their actual sessions")
+            return nil
+        }
+        XCTAssertEqual(studio.root, first)
+        XCTAssertEqual(cockpit.root, first)
+        XCTAssertTrue(cockpit.controls.allowDelegation, "a new plan lets its steps delegate where the agent supports it (DEC-038)")
+        return (studio, cockpit)
+    }
+
+    @MainActor private func checkToolsFollowTheProject(in window: WorkspaceManager, second: URL, cockpit: CockpitSession) throws {
+        let router = window.toolTabs
+        let cockpitIndex = try XCTUnwrap(window.tabs.openTabs.firstIndex { $0.kind.toolID == .cockpit })
+        window.tabs.closeTab(at: cockpitIndex)
+        router.open(.cockpit)
+        guard case .cockpit(let reopened)? = window.tabs.activeTab?.kind else { XCTFail("Cockpit did not reopen"); return }
+        XCTAssertTrue(reopened === cockpit)
+        let deploymentIndex = try XCTUnwrap(window.tabs.openTabs.firstIndex { $0.kind.toolID == .deployments })
+        window.tabs.closeTab(at: deploymentIndex)
+        router.deployments.store.needsAttention.send()
+        XCTAssertEqual(window.tabs.activeTab?.kind.toolID, .deployments)
+        router.projectOpened(second)
+        XCTAssertEqual(router.deployments.store.root, second)
+        XCTAssertEqual(router.discussions.store.root, second)
+        router.projectClosed()
+        XCTAssertNil(router.deployments.store.root)
+        XCTAssertNil(router.discussions.store.root)
+        let oldCockpitIndex = try XCTUnwrap(window.tabs.openTabs.firstIndex { $0.kind.toolID == .cockpit })
+        window.tabs.closeTab(at: oldCockpitIndex)
+        router.open(.cockpit)
+        guard case .cockpit(let renewed)? = window.tabs.activeTab?.kind else { XCTFail("Cockpit did not renew"); return }
+        XCTAssertFalse(renewed === cockpit)
+        XCTAssertTrue(renewed.controls.allowDelegation)
+    }
+
+    @MainActor func testRealDiscussionHostLifecycle() async throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("discussion-routing-" + UUID().uuidString)
+        let root = base.appendingPathComponent("project", isDirectory: true)
+        let outside = base.appendingPathComponent("outside", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let suite = "discussion-routing-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let project = ProjectContext(prompts: QAPlayerPrompts(), recentFilesURL: base.appendingPathComponent("recent.json"), settings: Settings(defaults))
+        project.beginOpening(root)
+        project.fileTree.rootNode = FileNode(url: root, isDirectory: true)
+        let scenario = DiscussionRoutingScenario(project: project, root: root, outside: outside)
+        defer { scenario.host.close() }
+        let slug = try await scenario.checkAnsweredQuestion()
+        try await scenario.checkScopeOutsideTheProject()
+        try await scenario.checkFailedAnswers(slug)
+        try await scenario.checkStoppedAnswer(slug)
+        try await scenario.checkClosingEndsTheAnswer(slug)
+        scenario.checkDiscussingAFile()
+    }
 
     @MainActor func testRealDeploymentHostApprovalAndAssistantRouting() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("deployment-routing-" + UUID().uuidString)
@@ -255,6 +325,11 @@ extension EditorHostTests {
         let assistant = RoutingAssistant(root: root)
         let host = DeploymentsHost(project: window.project, assistants: assistant, showTab: {})
         defer { host.close() }
+        let prod = try checkAssistantRouting(of: host, assistant: assistant, root: root)
+        try await checkCommandApproval(of: host, on: prod, root: root)
+    }
+
+    @MainActor private func checkAssistantRouting(of host: DeploymentsHost, assistant: RoutingAssistant, root: URL) throws -> String {
         host.analyzeWithAI()
         XCTAssertEqual(assistant.prompts.count, 1)
         XCTAssertTrue(assistant.prompts[0].submit)
@@ -279,7 +354,10 @@ extension EditorHostTests {
         XCTAssertEqual(assistant.prompts.count, 2)
         XCTAssertTrue(assistant.prompts[1].text.contains("Is it up?"))
         XCTAssertTrue(assistant.prompts[1].text.hasSuffix(try XCTUnwrap(ParallelWork.parts.request(for: CLITool(rawValue: "claude")!.provider))))
+        return prod
+    }
 
+    @MainActor private func checkCommandApproval(of host: DeploymentsHost, on prod: String, root: URL) async throws {
         let polling = PollingScheduler()
         host.store.polling = polling
         host.store.autoRefresh = true
@@ -323,6 +401,18 @@ extension EditorHostTests {
         XCTAssertNotNil(database)
         window.toolTabs.open(.uiStudio)
         guard case .uiStudio(let studio)? = window.tabs.activeTab?.kind else { return XCTFail("UI Studio was not opened") }
+        await checkEditorBuffers(of: studio, in: window, files: StudioProjectFiles(root: root, outside: outside, note: note, stray: stray))
+        try await checkUsageRecording(by: studio, in: window)
+        try await checkStudioServices(of: studio, in: window, note: note)
+        await studio.close()
+        window.toolTabs.uiStudio.close()
+        window.project.releaseDatabase()
+        for _ in 0..<200 where database != nil { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertNil(database, "The temporary database must close before its folder is removed")
+    }
+
+    @MainActor private func checkEditorBuffers(of studio: StudioSession, in window: WorkspaceManager, files: StudioProjectFiles) async {
+        let (root, outside, note, stray) = (files.root, files.outside, files.note, files.stray)
         await window.tabs.openTextFile(note)
         await window.tabs.openTextFile(stray)
         XCTAssertTrue(studio.editorBuffers().isEmpty)
@@ -333,6 +423,9 @@ extension EditorHostTests {
         window.project.fileTree.rootNode = FileNode(url: outside, isDirectory: true)
         XCTAssertEqual(studio.editorBuffers(), ["note.md": "Edited"], "The session retains its original root")
         window.project.fileTree.rootNode = FileNode(url: root, isDirectory: true)
+    }
+
+    @MainActor private func checkUsageRecording(by studio: StudioSession, in window: WorkspaceManager) async throws {
         studio.recordUsage(10, 20, 0.5)
         studio.recordUsage(1, 2, 0.25)
         var usage = await window.project.database?.getUsageStats()
@@ -345,6 +438,9 @@ extension EditorHostTests {
         XCTAssertEqual(stats.totalInputTokens, 11)
         XCTAssertEqual(stats.totalOutputTokens, 22)
         XCTAssertEqual(stats.totalCostCents, 75, accuracy: 0.001)
+    }
+
+    @MainActor private func checkStudioServices(of studio: StudioSession, in window: WorkspaceManager, note: URL) async throws {
         studio.openFile(note)
         for _ in 0..<200 where window.tabs.activeTab?.url != note {
             try await Task.sleep(nanoseconds: 10_000_000)
@@ -353,11 +449,6 @@ extension EditorHostTests {
         studio.windowServices?.studioDidExportFeature("feature-one")
         XCTAssertEqual(window.layout.issuesFeature, "feature-one")
         XCTAssertTrue(studio.featureStore() === window.flow.features)
-        await studio.close()
-        window.toolTabs.uiStudio.close()
-        window.project.releaseDatabase()
-        for _ in 0..<200 where database != nil { try await Task.sleep(nanoseconds: 10_000_000) }
-        XCTAssertNil(database, "The temporary database must close before its folder is removed")
     }
 
     @MainActor func testRealPrototypeStudioRouting() async throws {
@@ -403,5 +494,4 @@ extension EditorHostTests {
         XCTAssertEqual(window.tabs.openTabs.filter { if case .prototype = $0.kind { return true }; return false }.count, 2)
         await studio.close()
     }
-
 }

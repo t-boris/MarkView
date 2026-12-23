@@ -67,19 +67,20 @@ test('Redis atomically shares authentication, queue order, deduplication and ack
         assert.ok(results.every(result => result.status === 200 && result.seq === 1));
         assert.equal((await second.append(room, 'home', work, message)).status, 401);
         assert.equal((await second.append(room, 'home', home, { ...message, hash: hash('different') })).status, 409);
-        assert.equal((await first.read(room, 'work', work, 999, consumer)).status, 400);
-        assert.deepEqual((await second.read(room, 'work', work, 0, consumer)).messages, [{ seq: 1, body }]);
-        assert.equal((await first.read(room, 'work', work, 0, randomUUID())).status, 409);
-        assert.deepEqual((await first.read(room, 'work', work, 1, consumer)).messages, []);
+        const reader = (after, as = consumer) => ({ role: 'work', authHash: work, after, consumer: as });
+        assert.equal((await first.read(room, reader(999))).status, 400);
+        assert.deepEqual((await second.read(room, reader(0))).messages, [{ seq: 1, body }]);
+        assert.equal((await first.read(room, reader(0, randomUUID()))).status, 409);
+        assert.deepEqual((await first.read(room, reader(1))).messages, []);
         assert.equal((await second.append(room, 'home', home, message)).seq, 1, 'Acknowledging a frame must not delete its deduplication record.');
-        assert.deepEqual((await second.read(room, 'work', work, 1, consumer)).messages, []);
-        const waiting = second.receive(room, 'work', work, 1, consumer);
+        assert.deepEqual((await second.read(room, reader(1))).messages, []);
+        const waiting = second.receive(room, reader(1));
         const next = { id: randomUUID(), body, hash: hash(body) };
         assert.equal((await first.append(room, 'home', home, next)).seq, 2);
         assert.deepEqual((await waiting).messages, [{ seq: 2, body }], 'A publish racing subscription setup must not be lost.');
         assert.equal((await second.revoke(room, work)).status, 401);
         assert.equal((await first.revoke(room, home)).status, 200);
-        assert.equal((await second.read(room, 'work', work, 2, consumer)).status, 410);
+        assert.equal((await second.read(room, reader(2))).status, 410);
     } finally { await first.revoke(room, home); }
 });
 
@@ -88,7 +89,7 @@ test('Redis room expiry removes credentials and queued ciphertext', { skip: !por
     const room = randomUUID();
     assert.equal((await store.register(room, hash('home'), hash('work'))).status, 201);
     await new Promise(resolve => setTimeout(resolve, 100));
-    assert.equal((await store.read(room, 'home', hash('home'), 0, randomUUID())).status, 410);
+    assert.equal((await store.read(room, { role: 'home', authHash: hash('home'), after: 0, consumer: randomUUID() })).status, 410);
 });
 
 test('Redis saved pairing is durable across store instances, resets stale commands and keeps revocation tombstones', { skip: !port }, async () => {
@@ -103,7 +104,7 @@ test('Redis saved pairing is durable across store instances, resets stale comman
         assert.equal((await first.append(room, 'home', home, { id: randomUUID(), body, hash: hash(body) }, epoch1)).status, 200);
         assert.equal((await second.session(room, 'work', work, epoch2)).session, epoch2);
         assert.equal((await first.append(room, 'home', home, { id: randomUUID(), body, hash: hash(body) }, epoch1)).status, 409);
-        assert.deepEqual((await second.read(room, 'work', work, 0, randomUUID(), epoch2)).messages, []);
+        assert.deepEqual((await second.read(room, { role: 'work', authHash: work, after: 0, consumer: randomUUID(), session: epoch2 })).messages, []);
         assert.equal((await first.session(room, 'home', home, epoch1)).status, 409);
         assert.equal((await second.session(room, 'work', work)).session, epoch2);
         assert.equal((await second.revoke(room, work)).status, 200);

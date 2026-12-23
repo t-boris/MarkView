@@ -44,7 +44,11 @@
   function read(key, fallback) {
     try { var value = localStorage.getItem(prefix + key); return value == null ? fallback : JSON.parse(value); } catch (e) { return fallback; }
   }
-  function write(key, value) { try { localStorage.setItem(prefix + key, JSON.stringify(value)); } catch (e) {} }
+  function write(key, value) {
+    try { localStorage.setItem(prefix + key, JSON.stringify(value)); } catch (e) {
+      if (window.console) console.warn('UI state could not be saved; it lasts until the page reloads.', e && e.name);
+    }
+  }
 
   App.configure = function (options) {
     for (var name in options || {}) config[name] = options[name];
@@ -105,14 +109,24 @@
   };
 
   // An error inside a screen is shown in its place and reported with the screen's own file and line.
+  function sourceFrame(error) {
+    var stack = String(error && error.stack || '');
+    var outside = stack.split('\n').filter(function (line) { return !/\/app\.js:/.test(line); })[0];
+    return /((?:[a-z]+:\/\/[^\s)]*?)?[^\s(@]*\.js):(\d+)(?::(\d+))?/.exec(outside || stack) || [];
+  }
+  function summary(error) {
+    return (error && error.name ? error.name + ': ' : '') + (error && error.message || String(error));
+  }
   function report(error) {
     if (window.console) console.error(error);
-    var stack = String(error && error.stack || '');
-    var frame = /((?:[a-z]+:\/\/[^\s)]*?)?[^\s(@]*\.js):(\d+)(?::(\d+))?/.exec(stack.split('\n').filter(function (line) { return !/\/app\.js:/.test(line); })[0] || stack) || [];
+    var frame = sourceFrame(error);
     try {
-      window.dispatchEvent(new ErrorEvent('error', { message: (error && error.name ? error.name + ': ' : '') + (error && error.message || String(error)),
+      window.dispatchEvent(new ErrorEvent('error', { message: summary(error),
         filename: frame[1] || '', lineno: frame[2] ? Number(frame[2]) : 0, colno: frame[3] ? Number(frame[3]) : 0, error: error }));
-    } catch (e) {}
+    } catch (e) {
+      // The error is already on the console above; only the preview's own report is lost.
+      if (window.console) console.warn('The error event could not be dispatched.', e && e.name);
+    }
   }
   function failure(error) {
     return h('div', { class: 'card error-card', role: 'alert' },
@@ -382,9 +396,7 @@
     shell.querySelector('.app-proto-error').checked = !!proto.error;
     shell.classList.toggle('is-forced', !!(proto.empty || proto.error));
   }
-  function buildShell() {
-    var entries = navigable().filter(function (entry) { return entry.route.indexOf(':') < 0; });
-    var solo = navigable().length <= 1;
+  function protoControls() {
     var menu = h('div', { class: 'app-proto-menu card', role: 'menu', hidden: true },
       h('label', { class: 'app-proto-option' }, h('input', { type: 'checkbox', class: 'app-proto-empty', onChange: function (event) { proto.empty = event.target.checked; write('proto', proto); syncShell(); App.refresh(); } }), ' Force empty state'),
       h('label', { class: 'app-proto-option' }, h('input', { type: 'checkbox', class: 'app-proto-error', onChange: function (event) { proto.error = event.target.checked; write('proto', proto); syncShell(); App.refresh(); } }), ' Force error state'),
@@ -396,15 +408,23 @@
       } }, 'Reset demo data'));
     var toggle = h('button', { type: 'button', class: 'btn btn-ghost app-proto-toggle', 'aria-haspopup': 'true', onClick: function (event) { event.stopPropagation(); menu.hidden = !menu.hidden; } }, 'Prototype ▾');
     document.addEventListener('click', function (event) { if (!menu.hidden && !menu.contains(event.target) && event.target !== toggle) menu.hidden = true; });
-    var roleSwitch = config.roles.length > 1
+    return h('div', { class: 'app-proto' }, toggle, menu);
+  }
+  function roleControl() {
+    return config.roles.length > 1
       ? h('label', { class: 'app-role' }, h('span', null, 'Signed in as '),
           h('select', { class: 'select', onChange: function (event) { App.setRole(event.target.value); } },
             config.roles.map(function (name) { return h('option', { value: name }, name); })))
       : h('span', { class: 'app-role' }, App.user().name);
+  }
+  function buildShell() {
+    var entries = navigable().filter(function (entry) { return entry.route.indexOf(':') < 0; });
+    var solo = navigable().length <= 1;
+    var roleSwitch = roleControl();
     var header = h('header', { class: 'app-header toolbar' },
       solo ? null : h('button', { type: 'button', class: 'app-menu-toggle', 'aria-label': 'Menu', onClick: function () { shell.classList.toggle('nav-open'); } }, '☰'),
       h('a', { class: 'app-title', href: '#' + (firstRoute() || '/') }, config.title),
-      h('div', { class: 'app-header-tools' }, roleSwitch, h('div', { class: 'app-proto' }, toggle, menu)));
+      h('div', { class: 'app-header-tools' }, roleSwitch, protoControls()));
     var nav = solo ? null : h('nav', { class: 'app-nav', 'aria-label': 'Screens' },
       entries.map(function (entry) { return h('a', { href: '#' + entry.route }, entry.name); }));
     shell = h('div', { class: 'app-shell' + (solo ? ' app-solo' : '') }, header,

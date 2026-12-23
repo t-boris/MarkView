@@ -41,21 +41,8 @@
 
     function positive(value) { return typeof value === 'number' && isFinite(value) && value > 0 ? value : 0; }
 
-    /** A size guess for a node when the page cannot measure it: roughly the prototype's node look. A given width is exact
-        and the title wraps inside it, a given height is a floor, and an ellipse or a diamond keeps the title in its
-        inscribed rectangle (the same rules as the page, REQ-009). */
-    function estimateSize(node, isRoot) {
-        var title = String((node && node.title) || '');
-        var givenW = positive(node && node.width), givenH = positive(node && node.height);
-        var shape = node && node.shape;
-        var fit = shape === 'ellipse' ? Math.SQRT1_2 : (shape === 'diamond' ? 0.5 : 0);   // the title's share of the shape
-        var font = isRoot ? 16 : 14;
-        var charWidth = font * 0.6;
-        var padX = fit ? 24 : 52;         // 17 + 28 padding and the border
-        var minW = isRoot ? 170 : 110;
-        var maxW = 220;
-        var avail = givenW ? givenW * (fit || 1) : (fit ? (shape === 'diamond' ? 130 : 170) + padX : maxW);
-        var perLine = Math.max(4, Math.floor((avail - padX) / charWidth));
+    /** The title broken into lines of at most `perLine` characters; a longer word is cut. */
+    function titleLines(title, perLine) {
         var words = title.split(/\s+/).filter(Boolean);
         var lines = [], line = '';
         words.forEach(function (word) {
@@ -69,18 +56,60 @@
             else { lines.push(line); line = word; }
         });
         if (line || !lines.length) lines.push(line);
+        return lines;
+    }
+
+    /** The title's share of an ellipse or a diamond, 0 for the shapes the title fills. */
+    function titleShare(shape) { return shape === 'ellipse' ? Math.SQRT1_2 : (shape === 'diamond' ? 0.5 : 0); }
+
+    /** The width a title has for wrapping, padding included. */
+    function titleWidth(givenW, shape, padX) {
+        var fit = titleShare(shape);
+        if (givenW) return givenW * (fit || 1);
+        if (fit) return (shape === 'diamond' ? 130 : 170) + padX;
+        return 220;
+    }
+
+    /** `text` is the wrapped title: its longest line, its line count and the font it is measured with. */
+    function shapedSize(shape, text, padX) {
+        var fit = titleShare(shape), diamond = shape === 'diamond';
+        return {
+            w: Math.max(diamond ? 112 : 88, Math.round(text.widest * text.charWidth / fit) + padX),
+            h: Math.max(diamond ? 68 : 46, Math.round(text.count * text.font * 1.3 / fit) + 12)
+        };
+    }
+
+    function boxSize(isRoot, text, padX) {
+        return {
+            w: Math.min(220, Math.max(isRoot ? 170 : 110, Math.round(text.widest * text.charWidth + padX))),
+            h: Math.round(text.count * text.font * 1.3 + (isRoot ? 40 : 26))
+        };
+    }
+
+    /** A given width is exact, a given height is a floor. */
+    function applyGiven(size, givenW, givenH) {
+        if (givenW) size.w = givenW;
+        if (givenH) size.h = Math.max(size.h, givenH);
+        return size;
+    }
+
+    /** A size guess for a node when the page cannot measure it: roughly the prototype's node look. A given width is exact
+        and the title wraps inside it, a given height is a floor, and an ellipse or a diamond keeps the title in its
+        inscribed rectangle (the same rules as the page, REQ-009). */
+    function estimateSize(node, isRoot) {
+        var title = String((node && node.title) || '');
+        var givenW = positive(node && node.width), givenH = positive(node && node.height);
+        var shape = node && node.shape;
+        var fit = titleShare(shape);
+        var font = isRoot ? 16 : 14;
+        var charWidth = font * 0.6;
+        var padX = fit ? 24 : 52;         // 17 + 28 padding and the border
+        var perLine = Math.max(4, Math.floor((titleWidth(givenW, shape, padX) - padX) / charWidth));
+        var lines = titleLines(title, perLine);
         var widest = lines.reduce(function (m, l) { return Math.max(m, l.length); }, 0);
-        var w, h;
-        if (fit) {
-            w = Math.max(shape === 'diamond' ? 112 : 88, Math.round(widest * charWidth / fit) + padX);
-            h = Math.max(shape === 'diamond' ? 68 : 46, Math.round(lines.length * font * 1.3 / fit) + 12);
-        } else {
-            w = Math.min(maxW, Math.max(minW, Math.round(widest * charWidth + padX)));
-            h = Math.round(lines.length * font * 1.3 + (isRoot ? 40 : 26));
-        }
-        if (givenW) w = givenW;
-        if (givenH) h = Math.max(h, givenH);
-        return { w: w, h: h };
+        var text = { widest: widest, count: lines.length, font: font, charWidth: charWidth };
+        var size = fit ? shapedSize(shape, text, padX) : boxSize(isRoot, text, padX);
+        return applyGiven(size, givenW, givenH);
     }
 
     function validPresets(layouts) {
@@ -117,61 +146,76 @@
     }
 
     // ---- the tree --------------------------------------------------------------------------------------------------
-    function build(opts) {
-        var list = Array.isArray(opts.nodes) ? opts.nodes : [];
-        var valid = validPresets(opts.layouts);
+    function newItem(node, id, valid) {
+        return {
+            id: id, node: node, kids: [], parent: null,
+            parentId: node.parent == null ? '' : String(node.parent),
+            own: (typeof node.layout === 'string' && valid.has(node.layout)) ? node.layout : null,
+            eff: null, manual: isManual(node), x: Number(node.x), y: Number(node.y),
+            w: 0, h: 0, rel: { x: 0, y: 0 }, box: null
+        };
+    }
+
+    /** One item per node with an id; the first of two equal ids wins. */
+    function collectItems(list, valid) {
         var byId = new Map(), items = [];
         list.forEach(function (node) {
             if (!node || node.id == null) return;
             var id = String(node.id);
             if (byId.has(id)) return;
-            var item = {
-                id: id, node: node, kids: [], parent: null,
-                parentId: node.parent == null ? '' : String(node.parent),
-                own: (typeof node.layout === 'string' && valid.has(node.layout)) ? node.layout : null,
-                eff: null, manual: isManual(node), x: Number(node.x), y: Number(node.y),
-                w: 0, h: 0, rel: { x: 0, y: 0 }, box: null
-            };
+            var item = newItem(node, id, valid);
             byId.set(id, item);
             items.push(item);
         });
-        if (!items.length) return null;
-        var top = items.filter(function (i) { return i.parentId === ''; })[0] || items[0];
+        return { byId: byId, items: items };
+    }
+
+    function linkParents(items, byId, top) {
         items.forEach(function (item) {
             if (item === top) return;
             var parent = byId.get(item.parentId);
             item.parent = (parent && parent !== item) ? parent : top;
             item.parent.kids.push(item);
         });
-        // Nodes that cannot be reached from the root (a parent cycle) hang from the root.
-        var reached = new Set();
-        function walk(start) {
-            var stack = [start];
-            while (stack.length) {
-                var cur = stack.pop();
-                if (reached.has(cur)) continue;
-                reached.add(cur);
-                for (var k = cur.kids.length - 1; k >= 0; k--) stack.push(cur.kids[k]);
-            }
+    }
+
+    /** `start` and everything below it, parents before children; items already in `seen` are not entered. */
+    function preorder(start, seen) {
+        var order = [], stack = [start];
+        while (stack.length) {
+            var cur = stack.pop();
+            if (seen.has(cur)) continue;
+            seen.add(cur);
+            order.push(cur);
+            for (var k = cur.kids.length - 1; k >= 0; k--) stack.push(cur.kids[k]);
         }
-        walk(top);
+        return order;
+    }
+
+    /** Nodes that cannot be reached from the root (a parent cycle) hang from the root. */
+    function attachUnreached(items, top) {
+        var reached = new Set();
+        preorder(top, reached);
         items.forEach(function (item) {
             if (reached.has(item)) return;
             if (item.parent) item.parent.kids = item.parent.kids.filter(function (k) { return k !== item; });
             item.parent = top;
             top.kids.push(item);
-            walk(item);
+            preorder(item, reached);
         });
+    }
+
+    function build(opts) {
+        var list = Array.isArray(opts.nodes) ? opts.nodes : [];
+        var valid = validPresets(opts.layouts);
+        var found = collectItems(list, valid);
+        var byId = found.byId, items = found.items;
+        if (!items.length) return null;
+        var top = items.filter(function (i) { return i.parentId === ''; })[0] || items[0];
+        linkParents(items, byId, top);
+        attachUnreached(items, top);
         // Effective layout, parents before children.
-        var order = [];
-        (function pre(start) {
-            var stack = [start];
-            while (stack.length) {
-                var cur = stack.pop();
-                order.push(cur);
-                for (var k = cur.kids.length - 1; k >= 0; k--) stack.push(cur.kids[k]);
-            }
-        })(top);
+        var order = preorder(top, new Set());
         order.forEach(function (item) { item.eff = item.own || (item.parent ? item.parent.eff : 'balanced'); });
         return { root: top, items: items, order: order, byId: byId };
     }
@@ -250,63 +294,82 @@
         return box;
     }
 
+    function totalWeight(members) { return members.reduce(function (s, k) { return s + k.weight; }, 0); }
+
+    /** A descendant of the radial owner: an atom keeps its own layout, any other node opens its children into `members`. */
+    function radialMember(kid, parent, members) {
+        var km = { item: kid, parent: parent, depth: parent.depth + 1, kids: [], atom: !!kid.own, off: null, angle: 0, weight: 1 };
+        parent.kids.push(km);
+        members.push(km);
+        if (km.atom) {
+            km.box = arrange(kid, kid.own);
+            km.weight = Math.max(1, Math.round(Math.max(km.box.r - km.box.l, km.box.b - km.box.t) / 200));
+        } else {
+            km.box = rect(kid);
+            growRadial(km, members);
+            km.weight = km.kids.length ? totalWeight(km.kids) : 1;
+        }
+    }
+    function growRadial(member, members) {
+        member.item.kids.forEach(function (kid) { radialMember(kid, member, members); });
+    }
+
+    /** Splits the sector a0..a1 of `m` among its children by weight. */
+    function assignAngles(m, a0, a1) {
+        var sum = totalWeight(m.kids);
+        var a = a0;
+        m.kids.forEach(function (k) {
+            var span = (a1 - a0) * k.weight / sum;
+            k.angle = a + span / 2;
+            assignAngles(k, a, a + span);
+            a += span;
+        });
+    }
+
+    function ringClashes(ring, placed) {
+        return ring.some(function (m, i) {
+            function touched(box) { return touches(m.rect, box, D.ringGap); }
+            return placed.some(touched) || ring.slice(0, i).some(function (other) { return touched(other.rect); });
+        });
+    }
+
+    /** Puts one depth of the tree on a ring of radius `r` or wider, the first that clears every box; returns the radius. */
+    function placeRing(ring, placed, r) {
+        function put(m) {
+            m.off = { x: Math.cos(m.angle) * r, y: Math.sin(m.angle) * r };
+            m.rect = shift(m.box, m.off.x, m.off.y);
+        }
+        for (var guard = 0; guard < 6000; guard++) {
+            ring.forEach(put);
+            if (!ringClashes(ring, placed)) break;
+            r += 10 + Math.floor(guard / 60) * 10;
+        }
+        return r;
+    }
+
+    function placeRings(owner, members) {
+        var placed = [rect(owner)];
+        var maxDepth = members.reduce(function (m, k) { return Math.max(m, k.depth); }, 0);
+        var previous = 0;
+        function atDepth(depth) { return members.filter(function (m) { return m.depth === depth; }); }
+        function keep(m) { placed.push(m.rect); }
+        for (var depth = 1; depth <= maxDepth; depth++) {
+            var ring = atDepth(depth);
+            previous = placeRing(ring, placed, Math.max(previous + D.ringStep, depth === 1 ? D.ring1 : 0));
+            ring.forEach(keep);
+        }
+    }
+
     /** Rings around the node. Each child owns an angular sector proportional to its subtree; deeper levels sit on wider
         rings inside that sector. A descendant with a layout of its own is an atom: its whole box is kept clear. */
     function arrangeRadial(owner) {
         var top = { item: owner, parent: null, depth: 0, kids: [], off: { x: 0, y: 0 } };
         var members = [];
-        (function grow(m) {
-            m.item.kids.forEach(function (kid) {
-                var km = { item: kid, parent: m, depth: m.depth + 1, kids: [], atom: !!kid.own, off: null, angle: 0, weight: 1 };
-                m.kids.push(km);
-                members.push(km);
-                if (km.atom) {
-                    km.box = arrange(kid, kid.own);
-                    km.weight = Math.max(1, Math.round(Math.max(km.box.r - km.box.l, km.box.b - km.box.t) / 200));
-                } else {
-                    km.box = rect(kid);
-                    grow(km);
-                    km.weight = km.kids.length ? km.kids.reduce(function (s, k) { return s + k.weight; }, 0) : 1;
-                }
-            });
-        })(top);
-        var total = top.kids.reduce(function (s, k) { return s + k.weight; }, 0);
+        growRadial(top, members);
         var full = Math.PI * 2;
-        function assign(m, a0, a1) {
-            var sum = m.kids.reduce(function (s, k) { return s + k.weight; }, 0);
-            var a = a0;
-            m.kids.forEach(function (k) {
-                var span = (a1 - a0) * k.weight / sum;
-                k.angle = a + span / 2;
-                assign(k, a, a + span);
-                a += span;
-            });
-        }
-        var firstSpan = full * top.kids[0].weight / total;
-        assign(top, -firstSpan / 2, full - firstSpan / 2);
-
-        var placed = [rect(owner)];
-        var maxDepth = members.reduce(function (m, k) { return Math.max(m, k.depth); }, 0);
-        var previous = 0;
-        for (var depth = 1; depth <= maxDepth; depth++) {
-            var ring = members.filter(function (m) { return m.depth === depth; });
-            var r = Math.max(previous + D.ringStep, depth === 1 ? D.ring1 : 0);
-            for (var guard = 0; guard < 6000; guard++) {
-                ring.forEach(function (m) {
-                    m.off = { x: Math.cos(m.angle) * r, y: Math.sin(m.angle) * r };
-                    m.rect = shift(m.box, m.off.x, m.off.y);
-                });
-                var clash = false;
-                for (var i = 0; i < ring.length && !clash; i++) {
-                    for (var j = 0; j < placed.length && !clash; j++) if (touches(ring[i].rect, placed[j], D.ringGap)) clash = true;
-                    for (var k = 0; k < i && !clash; k++) if (touches(ring[i].rect, ring[k].rect, D.ringGap)) clash = true;
-                }
-                if (!clash) break;
-                r += 10 + Math.floor(guard / 60) * 10;
-            }
-            ring.forEach(function (m) { placed.push(m.rect); });
-            previous = r;
-        }
+        var firstSpan = full * top.kids[0].weight / totalWeight(top.kids);
+        assignAngles(top, -firstSpan / 2, full - firstSpan / 2);
+        placeRings(owner, members);
         var box = rect(owner);
         members.forEach(function (m) {
             var parentOff = m.parent.off;

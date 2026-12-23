@@ -34,6 +34,8 @@ final class WebPrimitiveTests: XCTestCase {
         let contractText = (try? String(contentsOf: repoRoot.appendingPathComponent("MarkView/Resources/Editor/js/bridge-contract.json"), encoding: .utf8)) ?? ""
         ctx.evaluateScript("window.mvBridgeContract = \(contractText);")
         ctx.evaluateScript(mvKitSrc)
+        let sanitizers = (try? String(contentsOf: repoRoot.appendingPathComponent("MarkView/Resources/Editor/js/mv-sanitize.js"), encoding: .utf8)) ?? ""
+        ctx.evaluateScript(sanitizers)
     }
 
     private func checkEscaping(in ctx: JSContext) {

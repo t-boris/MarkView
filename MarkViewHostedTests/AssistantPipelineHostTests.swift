@@ -14,7 +14,23 @@ struct Phase5SampleDiagramPayload: Codable, Equatable {
 
 @MainActor
 func runPhase5Tests() async {
-    // 1. AR-35: AssistantProviderRegistry covers all CLITools with identical semantics
+    assertRegistryCoversEveryTool()
+    assertDefaultModelsAndClaudeLogin()
+    assertCodexLoginState()
+    assertOnlyClaudeTakesExtraFolders()
+    assertClineACPProfile()
+    assertCopilotACPProfile()
+    assertStableToolFacts()
+    assertJSONSalvage()
+    await assertOperationRepairsInvalidOutput()
+    await assertStrictOperationRejectsRawText()
+
+    await runPipelineTests()
+}
+
+// 1. AR-35: AssistantProviderRegistry covers all CLITools with identical semantics
+@MainActor
+private func assertRegistryCoversEveryTool() {
     phase5Check(AssistantProviderRegistry.all.count == CLITool.allCases.count, "AR-35: AssistantProviderRegistry covers all CLITool cases")
     for tool in CLITool.allCases {
         let p = AssistantProviderRegistry.provider(for: tool)
@@ -26,8 +42,11 @@ func runPhase5Tests() async {
     phase5Check(CLITool.codex.modelArgs("o3") == ["-m", "o3"], "AR-35: Codex modelArgs uses -m")
     phase5Check(CLITool.antigravity.binaryName == "agy", "AR-35: Antigravity binaryName is agy")
     phase5Check(CLITool.cline.usesACP && CLITool.copilot.usesACP && !CLITool.claude.usesACP, "AR-35: usesACP matches ACP providers")
+}
 
-    // The facts the old per-assistant switches held, now answered by the providers (behaviour preserved).
+// The facts the old per-assistant switches held, now answered by the providers (behaviour preserved).
+@MainActor
+private func assertDefaultModelsAndClaudeLogin() {
     phase5Check(AIAssistantPreferences.defaultXRayModel(for: .claude) == "sonnet" && AIAssistantPreferences.defaultXRayModel(for: .codex) == "gpt-5.6-luna"
           && CLITool.allCases.filter { $0 != .claude && $0 != .codex }.allSatisfy { AIAssistantPreferences.defaultXRayModel(for: $0).isEmpty },
           "AR-35: default X-Ray models")
@@ -36,21 +55,38 @@ func runPhase5Tests() async {
           && CLITool.claude.provider.loginState(stdout: "Logged in as someone", stderr: "") == true
           && CLITool.claude.provider.loginState(stdout: "", stderr: "") == nil,
           "AR-35: Claude login state reads the JSON flag, else the words")
+}
+
+@MainActor
+private func assertCodexLoginState() {
     phase5Check(CLITool.codex.provider.loginState(stdout: "Logged in using ChatGPT", stderr: "") == true
           && CLITool.codex.provider.loginState(stdout: "", stderr: "Not logged in") == false
           && CLITool.codex.provider.loginState(stdout: "unknown", stderr: "") == nil
           && CLITool.cline.provider.loginState(stdout: "Logged in", stderr: "") == nil,
           "AR-35: Codex login state reads the words; ACP assistants have none")
+}
+
+@MainActor
+private func assertOnlyClaudeTakesExtraFolders() {
     let folders = [URL(fileURLWithPath: "/a"), URL(fileURLWithPath: "/b")]
     phase5Check(CLITool.claude.additionalFolderArgs(folders) == ["--add-dir", "/a", "--add-dir", "/b"]
           && CLITool.allCases.filter { $0 != .claude }.allSatisfy { $0.additionalFolderArgs(folders).isEmpty },
           "AR-35: only Claude takes extra folders (--add-dir)")
-    let cline = CLITool.cline.provider.acp, copilot = CLITool.copilot.provider.acp
+}
+
+@MainActor
+private func assertClineACPProfile() {
+    let cline = CLITool.cline.provider.acp
     phase5Check(cline?.launchProfile(effort: nil).arguments == ["--acp"] && cline?.launchProfile(effort: nil).readOnlyMode == "plan"
           && cline?.launchProfile(effort: "high").arguments == ["--acp", "--thinking", "high"]
           && cline?.probe.minimumMajorVersion == 3 && cline?.probe.installCommand == "npm i -g cline@latest"
           && cline?.probe.silentExitMessage != nil && cline?.killedMessage?.contains("codesign") == true,
           "AR-35: Cline's ACP profile, probe and signature hint")
+}
+
+@MainActor
+private func assertCopilotACPProfile() {
+    let copilot = CLITool.copilot.provider.acp
     phase5Check(copilot?.launchProfile(effort: "low").arguments == ["--acp", "--no-auto-update", "--no-ask-user", "--disable-builtin-mcps",
                                                               "--no-custom-instructions", "--reasoning-effort", "low",
                                                               "--available-tools", "view", "grep", "glob"]
@@ -59,6 +95,10 @@ func runPhase5Tests() async {
           "AR-35: Copilot's ACP profile and probe")
     phase5Check(CLITool.claude.provider.acp == nil && CLITool.codex.provider.acp == nil && CLITool.antigravity.provider.acp == nil,
           "AR-35: only Cline and Copilot are ACP assistants")
+}
+
+@MainActor
+private func assertStableToolFacts() {
     phase5Check(CLITool.claude.authStatusArgs == ["auth", "status"] && CLITool.claude.loginCommand == "auth login"
           && CLITool.codex.authStatusArgs == ["login", "status"] && CLITool.codex.loginCommand == "login"
           && CLITool.cline.fullAccessArgs == ["--auto-approve", "true"] && CLITool.copilot.fullAccessArgs == ["--allow-all"]
@@ -68,8 +108,11 @@ func runPhase5Tests() async {
     phase5Check(CLITool.allCases.map(\.rawValue) == ["claude", "codex", "cline", "copilot", "antigravity"]
           && CLITool.allCases.map(\.displayName) == ["Claude Code", "Codex", "Cline", "Copilot", "Antigravity"],
           "AR-35: the persisted raw values and their order are unchanged")
+}
 
-    // 2. AR-26: AIJSONSalvage extracts fenced and brace-wrapped JSON
+// 2. AR-26: AIJSONSalvage extracts fenced and brace-wrapped JSON
+@MainActor
+private func assertJSONSalvage() {
     let fenced = """
     Here is your diagram:
     ```json
@@ -91,8 +134,11 @@ func runPhase5Tests() async {
           rawObj?.dictionary["ok"] as? Bool == true &&
           (rawParts?.first?["count"] as? Int) == 2,
           "AR-26: AIRawJSONObject decodes arbitrary JSON objects for BookAnnotator/X-Ray AIOperation calls")
+}
 
-    // 3. AR-26: AIOperation executes, validates, and repairs invalid output automatically
+// 3. AR-26: AIOperation executes, validates, and repairs invalid output automatically
+@MainActor
+private func assertOperationRepairsInvalidOutput() async {
     var attempts = 0
     let op = AIOperation<String, Phase5SampleDiagramPayload>(
         name: "generate-diagram",
@@ -131,8 +177,11 @@ func runPhase5Tests() async {
     let outcome = try? await op.execute("MarkView")
     phase5Check(attempts == 2, "AR-26: AIOperation retries once when first response fails validation")
     phase5Check(outcome?.output == Phase5SampleDiagramPayload(title: "Repaired Architecture", nodeCount: 5), "AR-26: AIOperation returns repaired valid output")
+}
 
-    // 4. FU-17: allowTextSalvage == false rejects raw prose/fenced JSON when structured output is missing
+// 4. FU-17: allowTextSalvage == false rejects raw prose/fenced JSON when structured output is missing
+@MainActor
+private func assertStrictOperationRejectsRawText() async {
     let strictOp = AIOperation<String, Phase5SampleDiagramPayload>(
         name: "strict-diagram",
         maxRepairAttempts: 0,
@@ -156,8 +205,6 @@ func runPhase5Tests() async {
         rejectedRawText = true
     } catch {}
     phase5Check(rejectedRawText, "FU-17: AIOperation with allowTextSalvage=false rejects raw text JSON when structured output is nil")
-
-    await runPipelineTests()
 }
 
 // MARK: - AR-26: the pipeline every feature runs through
@@ -204,8 +251,18 @@ final class Phase5Seen<T>: @unchecked Sendable {
 @MainActor
 func runPipelineTests() async {
     let base = CLICompletion.Request(project: nil, prompt: "Describe it")
+    await assertTextModeKeepsTheAnswerAndCallbacks(base)
+    await assertSingleRunIsNotRepaired(base)
+    await assertStructuredRepair(base)
+    await assertRepairsAreBounded(base)
+    await assertUnrepairableAndFailedRunsEndAtOnce(base)
+    await assertCancellationEndsTheOperation(base)
+    await assertRawModeHandsTheRunOver(base)
+}
 
-    // Plain text: the answer as written, the streaming callbacks of every attempt reach the caller, the label is the name.
+// Plain text: the answer as written, the streaming callbacks of every attempt reach the caller, the label is the name.
+@MainActor
+private func assertTextModeKeepsTheAnswerAndCallbacks(_ base: CLICompletion.Request) async {
     let textScript = Phase5ScriptedRunner([answer("  The text.  ", cost: 0.5)])
     let textOp = AIOperation<CLICompletion.Request, String>.text(name: "explain", runner: textScript.run)
     let deltas = Phase5Seen<String>(), activities = Phase5Seen<String>()
@@ -218,8 +275,11 @@ func runPipelineTests() async {
     let keepScript = Phase5ScriptedRunner([answer("x")])
     _ = try? await AIOperation<CLICompletion.Request, String>.text(name: "explain", runner: keepScript.run).execute(labelled)
     phase5Check(keepScript.requests.first?.label == "qa-step", "AR-26: a label the feature set is kept")
+}
 
-    // A single run is not repaired: a rejected answer is thrown at once, the run is not repeated.
+// A single run is not repaired: a rejected answer is thrown at once, the run is not repeated.
+@MainActor
+private func assertSingleRunIsNotRepaired(_ base: CLICompletion.Request) async {
     let singleScript = Phase5ScriptedRunner([answer("no"), answer("yes")])
     let single = AIOperation<CLICompletion.Request, String>(
         name: "single",
@@ -230,8 +290,11 @@ func runPipelineTests() async {
     var singleError: Error?
     do { _ = try await single.execute(base) } catch { singleError = error }
     phase5Check(singleScript.calls == 1 && (singleError as? Phase5Rejected)?.problems == ["not yes"], "AR-26: with no repair attempts a rejected answer is thrown after one run")
+}
 
-    // Structured answers: parse reads what the feature consumed; usage of every run is reported, also of the rejected one.
+// Structured answers: parse reads what the feature consumed; usage of every run is reported, also of the rejected one.
+@MainActor
+private func assertStructuredRepair(_ base: CLICompletion.Request) async {
     let usage = Phase5Seen<Int>()
     let repairScript = Phase5ScriptedRunner([answer(structured: ["items": [String]()]), answer(structured: ["items": ["a", "b"]])])
     let repairing = AIOperation<CLICompletion.Request, [String]>(
@@ -254,8 +317,11 @@ func runPipelineTests() async {
           && repairScript.requests.last?.prompt.contains(#"{"items":[]}"#) == true,
           "AR-26: the repair request carries the problems and the previous structured answer as JSON")
     phase5Check(usage.all == [10, 10], "AR-26: usage is reported for every run, the rejected one included")
+}
 
-    // Bounded: attempts end, the last problem is thrown, the validator is told which attempt is the last.
+// Bounded: attempts end, the last problem is thrown, the validator is told which attempt is the last.
+@MainActor
+private func assertRepairsAreBounded(_ base: CLICompletion.Request) async {
     let boundedScript = Phase5ScriptedRunner([answer("1"), answer("2"), answer("3"), answer("4")])
     let attemptsSeen = Phase5Seen<AIAttempt>()
     let bounded = AIOperation<CLICompletion.Request, String>(
@@ -275,8 +341,11 @@ func runPipelineTests() async {
     phase5Check(boundedScript.requests[2].prompt.components(separatedBy: "Previous response:").count == 2
           && boundedScript.requests[2].prompt.contains("rejected 2") && !boundedScript.requests[2].prompt.contains("rejected 1"),
           "AR-26: the default repair is built on the original prompt and the last answer, it does not stack")
+}
 
-    // A rejection that asking again cannot mend ends the operation at once.
+// A rejection that asking again cannot mend, and a failure of the run itself, end the operation at once.
+@MainActor
+private func assertUnrepairableAndFailedRunsEndAtOnce(_ base: CLICompletion.Request) async {
     struct Final: AIUnrepairable, LocalizedError { var errorDescription: String? { "final" } }
     let finalScript = Phase5ScriptedRunner([answer("1"), answer("2")])
     let finalOp = AIOperation<CLICompletion.Request, String>(name: "final", maxRepairAttempts: 3, parse: { _ in throw Final() }, runner: finalScript.run)
@@ -291,8 +360,11 @@ func runPipelineTests() async {
     do { _ = try await failing.execute(base) } catch { failure = error }
     phase5Check(failScript.calls == 1, "AR-26: a timed-out or failed run is not repeated")
     if case CLICompletion.Failure.timedOut? = failure { phase5Check(true, "AR-26: the run's own error reaches the caller unchanged") } else { phase5Check(false, "AR-26: the run's own error reaches the caller unchanged") }
+}
 
-    // Cancellation: before the first run nothing starts; during a run or its judging nothing is repaired.
+// Cancellation: before the first run nothing starts; during a run or its judging nothing is repaired.
+@MainActor
+private func assertCancellationEndsTheOperation(_ base: CLICompletion.Request) async {
     let idleScript = Phase5ScriptedRunner([answer("never")])
     let idle = AIOperation<CLICompletion.Request, String>.text(name: "idle", runner: idleScript.run)
     let beforeRun = Task { () -> Error? in
@@ -313,13 +385,15 @@ func runPipelineTests() async {
     var judgeError: Error?
     do { _ = try await judging.execute(base) } catch { judgeError = error }
     phase5Check(judgeError is CancellationError && judgeScript.calls == 1, "AR-26: cancellation while judging an answer is not repaired")
+}
 
-    // The raw mode hands the whole run over.
+// The raw mode hands the whole run over.
+@MainActor
+private func assertRawModeHandsTheRunOver(_ base: CLICompletion.Request) async {
     let rawScript = Phase5ScriptedRunner([answer("t", structured: ["k": 1], cost: 0.25)])
     let raw = try? await AIOperation<CLICompletion.Request, CLICompletion.Result>.run(name: "raw", runner: rawScript.run).execute(base)
     phase5Check(raw?.output.costUSD == 0.25 && (raw?.output.structured as? [String: Int])?["k"] == 1, "AR-26: raw mode returns the run with its structured answer and usage")
 }
-
 
 private extension CLITool {
     static var claude: CLITool { CLITool(rawValue: "claude")! }
@@ -328,7 +402,6 @@ private extension CLITool {
     static var copilot: CLITool { CLITool(rawValue: "copilot")! }
     static var antigravity: CLITool { CLITool(rawValue: "antigravity")! }
 }
-
 
 extension EditorHostTests {
     @MainActor func testAssistantProvidersAndOperationPipeline() async {

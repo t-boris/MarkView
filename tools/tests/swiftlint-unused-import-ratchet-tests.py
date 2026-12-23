@@ -13,13 +13,8 @@ CHECK = ROOT / "tools/lint/swiftlint-unused-import-ratchet.py"
 SOURCE = "Packages/MarkViewCore/Sources/MarkViewCore/AnyCodable.swift"
 sys.dont_write_bytecode = True
 
-
-class RatchetTests(unittest.TestCase):
-    def setUp(self):
-        self.folder = tempfile.TemporaryDirectory()
-        self.addCleanup(self.folder.cleanup)
-        fake = pathlib.Path(self.folder.name) / "swiftlint"
-        fake.write_text("""#!/usr/bin/env python3
+# A stand-in analyzer that fails in the way FAKE_ANALYZER names.
+FAKE_ANALYZER_SCRIPT = """#!/usr/bin/env python3
 import json, os, sys, time
 mode = os.environ['FAKE_ANALYZER']
 if mode == 'timeout': time.sleep(3)
@@ -27,7 +22,27 @@ count = {'ok': 1, 'extra': 2, 'slack': 0, 'wrong': 1}.get(mode, 0)
 rule = 'force_try' if mode == 'wrong' else 'unused_import'
 print(json.dumps([{'file': sys.argv[-1], 'rule_id': rule}] * count))
 print('Done analyzing! Found 0 violations in ' + ('0' if mode == 'zero' else '1') + ' files.', file=sys.stderr)
-""")
+"""
+
+# A stand-in analyzer that records what it was asked to analyze and warns about the file FAKE_WARNING names.
+FAKE_RECORDING_SCRIPT = '''#!/usr/bin/env python3
+import json, os, sys
+path = sys.argv[-1]
+with open(os.environ['FAKE_ANALYZED'], 'a') as analyzed:
+    analyzed.write(os.path.basename(path) + '\\n')
+warn = os.environ.get('FAKE_WARNING', '')
+diagnostics = [{'file': path, 'rule_id': 'unused_import'}] if warn and path.endswith(warn) else []
+print(json.dumps(diagnostics))
+print('Done analyzing! Found 0 violations in 1 file.', file=sys.stderr)
+'''
+
+
+class RatchetTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        fake = pathlib.Path(self.folder.name) / "swiftlint"
+        fake.write_text(FAKE_ANALYZER_SCRIPT)
         fake.chmod(0o755)
         self.env = dict(os.environ, PATH=self.folder.name + os.pathsep + os.environ["PATH"])
         self.log = pathlib.Path(self.folder.name) / "compiler.log"
@@ -36,9 +51,9 @@ print('Done analyzing! Found 0 violations in ' + ('0' if mode == 'zero' else '1'
         self.baseline.write_text(f"1 {SOURCE}\n")
 
     def run_check(self, mode):
-        return subprocess.run([str(CHECK), "--compiler-log", str(self.log), "--baseline", str(self.baseline),
-                               "--files", SOURCE, "--timeout", "1"],
-                              cwd=ROOT, env=dict(self.env, FAKE_ANALYZER=mode), capture_output=True, text=True)
+        command = [str(CHECK), "--compiler-log", str(self.log), "--baseline", str(self.baseline)]
+        command += ["--files", SOURCE, "--timeout", "1"]
+        return subprocess.run(command, cwd=ROOT, env=dict(self.env, FAKE_ANALYZER=mode), capture_output=True, text=True)
 
     def test_exact_baseline_passes(self):
         result = self.run_check("ok")
@@ -67,60 +82,86 @@ print('Done analyzing! Found 0 violations in ' + ('0' if mode == 'zero' else '1'
                 self.assertNotEqual(self.run_check("ok").returncode, 0)
 
 
+def git(root, env, *args):
+    subprocess.run(["git", *args], cwd=root, check=True, env=env)
+
+
+def commit(root, env, message):
+    git(root, env, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", message)
+
+
+def copy_wrapper(root):
+    """The real change selector and ratchet, with an empty allow-list."""
+    for relative in ("tools/ci/unused-import-changes.py", "tools/lint/swiftlint-unused-import-ratchet.py"):
+        destination = root / relative
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / relative, destination)
+    (root / "tools/lint/swiftlint-unused-import-allowlist.txt").write_text("")
+
+
+def make_changed_repository(root):
+    """A repository whose second commit changes one of two sources. Returns the first commit and both files."""
+    copy_wrapper(root)
+    app = root / "MarkView"
+    app.mkdir()
+    changed = app / "Changed.swift"
+    dependent = app / "Dependent.swift"
+    changed.write_text("let before = 1\n")
+    dependent.write_text("let dependent = 2\n")
+    git_env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+    subprocess.run(["git", "init", "-q", str(root)], check=True, env=git_env)
+    git(root, git_env, "add", ".")
+    commit(root, git_env, "baseline")
+    base = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True, env=git_env).strip()
+    changed.write_text("let after = 1\n")
+    git(root, git_env, "add", "MarkView/Changed.swift")
+    commit(root, git_env, "change")
+    return base, (changed, dependent)
+
+
+def write_build_log(root, sources):
+    log = root / "build.log"
+    compiled = "SwiftCompile normal arm64 %s (in target 'MarkView' from project 'MarkView')"
+    log.write_text("\n".join(compiled % path for path in sources))
+    return log
+
+
+def install_fake_swiftlint(root):
+    """Puts the fake analyzer first on PATH; returns the environment and the file it lists what it analyzed in."""
+    bindir = root / "bin"
+    bindir.mkdir()
+    fake = bindir / "swiftlint"
+    fake.write_text(FAKE_RECORDING_SCRIPT)
+    fake.chmod(0o755)
+    analyzed = root / "analyzed.txt"
+    env = dict(os.environ, PATH=str(bindir) + os.pathsep + os.environ["PATH"], FAKE_ANALYZED=str(analyzed))
+    return env, analyzed
+
+
 class ChangedSourcesTests(unittest.TestCase):
     def test_the_real_wrapper_analyzes_the_changed_files_only(self):
         with tempfile.TemporaryDirectory(prefix="unused-import-integration-") as folder:
             root = pathlib.Path(folder)
-            for relative in ("tools/ci/unused-import-changes.py", "tools/lint/swiftlint-unused-import-ratchet.py"):
-                destination = root / relative
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(ROOT / relative, destination)
-            (root / "tools/lint/swiftlint-unused-import-allowlist.txt").write_text("")
-            app = root / "MarkView"
-            app.mkdir()
-            changed = app / "Changed.swift"
-            dependent = app / "Dependent.swift"
-            changed.write_text("let before = 1\n")
-            dependent.write_text("let dependent = 2\n")
-            git_env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
-            subprocess.run(["git", "init", "-q", str(root)], check=True, env=git_env)
-            subprocess.run(["git", "add", "."], cwd=root, check=True, env=git_env)
-            subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
-                            "commit", "-qm", "baseline"], cwd=root, check=True, env=git_env)
-            base = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True, env=git_env).strip()
-            changed.write_text("let after = 1\n")
-            subprocess.run(["git", "add", "MarkView/Changed.swift"], cwd=root, check=True, env=git_env)
-            subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
-                            "commit", "-qm", "change"], cwd=root, check=True, env=git_env)
-            log = root / "build.log"
-            log.write_text("\n".join(f"SwiftCompile normal arm64 {path} (in target 'MarkView' from project 'MarkView')"
-                                     for path in (changed, dependent)))
-            bindir = root / "bin"
-            bindir.mkdir()
-            fake = bindir / "swiftlint"
-            fake.write_text('''#!/usr/bin/env python3
-import json, os, sys
-path = sys.argv[-1]
-with open(os.environ['FAKE_ANALYZED'], 'a') as analyzed:
-    analyzed.write(os.path.basename(path) + '\\n')
-warn = os.environ.get('FAKE_WARNING', '')
-diagnostics = [{'file': path, 'rule_id': 'unused_import'}] if warn and path.endswith(warn) else []
-print(json.dumps(diagnostics))
-print('Done analyzing! Found 0 violations in 1 file.', file=sys.stderr)
-''')
-            fake.chmod(0o755)
-            analyzed = root / "analyzed.txt"
-            env = dict(os.environ, PATH=str(bindir) + os.pathsep + os.environ["PATH"], FAKE_ANALYZED=str(analyzed))
-            cmd = ["python3", str(root / "tools/ci/unused-import-changes.py"), "--base", base, "--compiler-log", str(log)]
-            clean = subprocess.run(cmd, cwd=root, env=env, capture_output=True, text=True)
-            self.assertEqual(clean.returncode, 0, clean.stderr)
-            self.assertIn("Analyzing 1 changed app/package Swift files", clean.stdout)
-            self.assertEqual(analyzed.read_text().split(), ["Changed.swift"], "a recompiled dependant is not analyzed")
-            dependant = subprocess.run(cmd, cwd=root, env=dict(env, FAKE_WARNING="Dependent.swift"), capture_output=True, text=True)
-            self.assertEqual(dependant.returncode, 0, dependant.stderr)
-            changed_warning = subprocess.run(cmd, cwd=root, env=dict(env, FAKE_WARNING="Changed.swift"), capture_output=True, text=True)
-            self.assertNotEqual(changed_warning.returncode, 0)
-            self.assertIn("Changed.swift: unused_import: 1 exceeds 0", changed_warning.stderr)
+            base, sources = make_changed_repository(root)
+            log = write_build_log(root, sources)
+            env, analyzed = install_fake_swiftlint(root)
+            self.check_wrapper(root, ["--base", base, "--compiler-log", str(log)], env, analyzed)
+
+    def check_wrapper(self, root, arguments, env, analyzed):
+        cmd = ["python3", str(root / "tools/ci/unused-import-changes.py"), *arguments]
+
+        def analyze(**extra):
+            return subprocess.run(cmd, cwd=root, env=dict(env, **extra), capture_output=True, text=True)
+
+        clean = analyze()
+        self.assertEqual(clean.returncode, 0, clean.stderr)
+        self.assertIn("Analyzing 1 changed app/package Swift files", clean.stdout)
+        self.assertEqual(analyzed.read_text().split(), ["Changed.swift"], "a recompiled dependant is not analyzed")
+        dependant = analyze(FAKE_WARNING="Dependent.swift")
+        self.assertEqual(dependant.returncode, 0, dependant.stderr)
+        changed_warning = analyze(FAKE_WARNING="Changed.swift")
+        self.assertNotEqual(changed_warning.returncode, 0)
+        self.assertIn("Changed.swift: unused_import: 1 exceeds 0", changed_warning.stderr)
 
 
 if __name__ == "__main__":

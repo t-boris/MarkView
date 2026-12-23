@@ -38,15 +38,9 @@ func TestPrivateEphemeralIdentity(t *testing.T) {
 	}
 }
 
-func TestMutualTLSRejectsAnonymousClient(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.Chmod(dir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	files, err := Generate(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+// listenRequiringClientCert serves the generated identity and accepts only clients signed by its authority.
+func listenRequiringClientCert(t *testing.T, files Files) (net.Listener, *x509.CertPool) {
+	t.Helper()
 	pem, err := os.ReadFile(files.CA)
 	if err != nil {
 		t.Fatal(err)
@@ -61,7 +55,11 @@ func TestMutualTLSRejectsAnonymousClient(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
+	return listener, ca
+}
+
+// acceptHandshake accepts one connection and reports how its server-side handshake ended.
+func acceptHandshake(listener net.Listener) <-chan error {
 	done := make(chan error, 1)
 	go func() {
 		conn, err := listener.Accept()
@@ -72,6 +70,21 @@ func TestMutualTLSRejectsAnonymousClient(t *testing.T) {
 		defer conn.Close()
 		done <- conn.(*tls.Conn).Handshake()
 	}()
+	return done
+}
+
+func TestMutualTLSRejectsAnonymousClient(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	files, err := Generate(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener, ca := listenRequiringClientCert(t, files)
+	defer listener.Close()
+	done := acceptHandshake(listener)
 	conn, err := tls.DialWithDialer(&net.Dialer{Timeout: time.Second}, "tcp", listener.Addr().String(), &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: ca, ServerName: "localhost"})
 	if err == nil {
 		_ = conn.Close()
@@ -79,15 +92,7 @@ func TestMutualTLSRejectsAnonymousClient(t *testing.T) {
 	if serverErr := <-done; serverErr == nil {
 		t.Fatal("server accepted a client without a certificate")
 	}
-	go func() {
-		conn, err := listener.Accept()
-		if err != nil {
-			done <- err
-			return
-		}
-		defer conn.Close()
-		done <- conn.(*tls.Conn).Handshake()
-	}()
+	done = acceptHandshake(listener)
 	clientConfig, err := Client(files)
 	if err != nil {
 		t.Fatal(err)

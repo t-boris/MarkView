@@ -126,21 +126,21 @@ export class RedisRelayStore {
         const result = await this.evaluate(id, append, role, hash, message.id, message.hash, message.body, session);
         return { status: result[0], ...(result[1] === undefined ? {} : { seq: result[1] }) };
     }
-    async read(id, role, hash, after, consumer, session = '') {
-        const result = await this.evaluate(id, read, role, hash, after, consumer, session);
+    async read(id, { role, authHash, after, consumer, session = '' }) {
+        const result = await this.evaluate(id, read, role, authHash, after, consumer, session);
         return { status: result[0], ...(result[0] === 200 ? { messages: JSON.parse(result[1]) } : {}) };
     }
-    async receive(id, role, hash, after, consumer, signal, session = '') {
-        let result = await this.read(id, role, hash, after, consumer, session);
+    async receive(id, reader, signal) {
+        let result = await this.read(id, reader);
         if (result.status !== 200 || result.messages.length || signal?.aborted) return result;
-        const subscription = await this.redis.subscribe(this.key(id) + ':notify:' + role, this.pollTimeout, signal);
+        const subscription = await this.redis.subscribe(this.key(id) + ':notify:' + reader.role, this.pollTimeout, signal);
         try {
             // Subscribe before the second read: a publish between the first read and subscription
             // must be observed by the read, or by the subscription, without a lost wake-up.
-            result = await this.read(id, role, hash, after, consumer, session);
+            result = await this.read(id, reader);
             if (result.status !== 200 || result.messages.length) return result;
             await subscription.changed;
-            return await this.read(id, role, hash, after, consumer, session);
+            return await this.read(id, reader);
         } finally { subscription.close(); }
     }
     async revoke(id, hash) {

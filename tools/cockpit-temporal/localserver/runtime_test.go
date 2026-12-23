@@ -26,22 +26,33 @@ func runtimeDir(t *testing.T, parent, name string, age time.Duration) string {
 
 func exists(path string) bool { _, err := os.Lstat(path); return err == nil }
 
+// lockedRuntimeDir is a runtime directory whose server holds the lock until the test ends.
+func lockedRuntimeDir(t *testing.T, parent, name string, age time.Duration) string {
+	t.Helper()
+	dir := runtimeDir(t, parent, name, age)
+	lock, err := LockRuntime(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { UnlockRuntime(lock) })
+	return dir
+}
+
+func assertKept(t *testing.T, paths ...string) {
+	t.Helper()
+	for _, kept := range paths {
+		if !exists(kept) {
+			t.Fatalf("%s was removed", kept)
+		}
+	}
+}
+
 // A later launch removes the directories of servers that are gone and keeps every directory a server still uses.
 func TestSweepRemovesOnlyAbandonedRuntimeDirectories(t *testing.T) {
 	parent := t.TempDir()
-	self := runtimeDir(t, parent, "mvt-self", 48*time.Hour)
-	selfLock, err := LockRuntime(self)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer UnlockRuntime(selfLock)
+	self := lockedRuntimeDir(t, parent, "mvt-self", 48*time.Hour)
 
-	live := runtimeDir(t, parent, "mvt-live", 72*time.Hour)
-	liveLock, err := LockRuntime(live)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer UnlockRuntime(liveLock)
+	live := lockedRuntimeDir(t, parent, "mvt-live", 72*time.Hour)
 	_ = os.Chtimes(live, time.Now().Add(-72*time.Hour), time.Now().Add(-72*time.Hour))
 
 	// A server that ended without unlocking: its lock file stays, nobody holds the lock.
@@ -67,11 +78,7 @@ func TestSweepRemovesOnlyAbandonedRuntimeDirectories(t *testing.T) {
 	if len(removed) != 2 || exists(dead) || exists(unlocked) {
 		t.Fatalf("abandoned directories were not removed: removed %v", removed)
 	}
-	for _, kept := range []string{self, live, starting, other, outside, link} {
-		if !exists(kept) {
-			t.Fatalf("%s was removed", kept)
-		}
-	}
+	assertKept(t, self, live, starting, other, outside, link)
 	if !exists(filepath.Join(live, "ca.pem")) || !exists(filepath.Join(self, "ca.pem")) {
 		t.Fatal("a running server lost its TLS identity")
 	}

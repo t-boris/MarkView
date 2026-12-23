@@ -53,6 +53,9 @@ const ORIGINAL_TZ_ENV = 'MARKVIEW_STUDIO_ORIGINAL_TZ';
 const MAX_FILE_BYTES = 64 * 1024;
 const MAX_TIME = 8.64e15;
 
+// Set-Cookie dates (a file of its own, next to this one). It is loaded here, before Date is replaced.
+const cookies = require('./markview-ui-studio-node-cookies.cjs');
+
 // Captured before anything is replaced; Node's own internals use their own copies (primordials) anyway.
 const RealDate = Date;
 const realDateNow = Date.now;
@@ -81,8 +84,28 @@ function isDevServerRequest(request) {
     for (let i = 0; i < DEV_SERVER_PREFIXES.length; i++) {
       if (path.indexOf(DEV_SERVER_PREFIXES[i]) === 0) return true;
     }
-  } catch (error) {}
-  return false;
+    return false;
+  } catch (error) {
+    // A request whose address cannot be read is one of the application's.
+    return false;
+  }
+}
+
+// A step of the preload that failed: the server keeps its real behaviour for it, and its log says which step.
+function warn(what) {
+  console.warn('MarkView UI Studio: ' + what + '.');
+}
+
+// `emit` of a server: a 'request' of the application runs in the request scope, and so does everything it starts.
+function emitInRequestScope(context) {
+  return function (real) {
+    return function (event) {
+      if (event !== 'request' || isDevServerRequest(arguments[1])) return real.apply(this, arguments);
+      const self = this;
+      const args = arguments;
+      return context.run(true, function () { return real.apply(self, args); });
+    };
+  };
 }
 
 let contextInstalled = false;
@@ -93,104 +116,14 @@ function installRequestContext() {
     const AsyncLocalStorage = require('async_hooks').AsyncLocalStorage;
     const context = new AsyncLocalStorage();
     // http.Server, https.Server (through tls.Server) and the http2 servers all inherit emit from net.Server.
-    replaceMethod(require('net').Server.prototype, 'emit', function (real) {
-      return function (event) {
-        if (event !== 'request' || isDevServerRequest(arguments[1])) return real.apply(this, arguments);
-        const self = this;
-        const args = arguments;
-        return context.run(true, function () { return real.apply(self, args); });
-      };
-    });
+    replaceMethod(require('net').Server.prototype, 'emit', emitInRequestScope(context));
     requestContext = context;
-  } catch (error) {}
-}
-
-// MARK: Cookies
-
-function isSetCookie(name) {
-  return typeof name === 'string' && name.length === 10 && name.toLowerCase() === 'set-cookie';
-}
-
-function convertCookie(cookie, offsetMs) {
-  if (typeof cookie !== 'string') return cookie;
-  const parts = cookie.split(';');
-  let changed = false;
-  // parts[0] is name=value: a cookie called "expires" is not an attribute.
-  for (let i = 1; i < parts.length; i++) {
-    const match = /^(\s*expires\s*=\s*)(.*?)(\s*)$/i.exec(parts[i]);
-    if (!match) continue;
-    const testMs = RealDate.parse(match[2]);
-    if (!isFinite(testMs)) continue;
-    // Before 1970 the cookie is expired by both clocks; the epoch keeps a date every browser parses.
-    const realMs = Math.max(0, testMs - offsetMs);
-    const text = new RealDate(realMs).toUTCString();
-    if (text === 'Invalid Date') continue;
-    parts[i] = match[1] + text + match[3];
-    changed = true;
-  }
-  return changed ? parts.join(';') : cookie;
-}
-
-// Moves the Expires attribute of a Set-Cookie value (a string or an array of strings) from the test clock to the real
-// one: real = expires - offsetMs, where offsetMs = test now - real now. Returns the value itself when nothing changes
-// and never modifies the caller's array.
-function convertSetCookie(value, offsetMs) {
-  try {
-    if (typeof offsetMs !== 'number' || !isFinite(offsetMs) || offsetMs === 0) return value;
-    if (typeof value === 'string') return convertCookie(value, offsetMs);
-    if (!Array.isArray(value)) return value;
-    let changed = false;
-    const converted = value.map(function (cookie) {
-      const result = convertCookie(cookie, offsetMs);
-      if (result !== cookie) changed = true;
-      return result;
-    });
-    return changed ? converted : value;
   } catch (error) {
-    return value;
+    warn('requests cannot be told apart, so the test clock and locale stay off');
   }
 }
 
-// writeHead takes a headers object, an array of [name, value] pairs or a flat [name, value, name, value…] array.
-function convertHeaders(headers, offsetMs) {
-  try {
-    if (!headers || typeof headers !== 'object' || !offsetMs) return headers;
-    let copy = null;
-    if (Array.isArray(headers)) {
-      if (headers.length && Array.isArray(headers[0])) {
-        headers.forEach(function (entry, index) {
-          if (!Array.isArray(entry) || !isSetCookie(entry[0])) return;
-          const value = convertSetCookie(entry[1], offsetMs);
-          if (value === entry[1]) return;
-          copy = copy || headers.slice();
-          copy[index] = entry.slice();
-          copy[index][1] = value;
-        });
-      } else {
-        for (let i = 0; i + 1 < headers.length; i += 2) {
-          if (!isSetCookie(headers[i])) continue;
-          const value = convertSetCookie(headers[i + 1], offsetMs);
-          if (value === headers[i + 1]) continue;
-          copy = copy || headers.slice();
-          copy[i + 1] = value;
-        }
-      }
-      return copy || headers;
-    }
-    Object.keys(headers).forEach(function (name) {
-      if (!isSetCookie(name)) return;
-      const value = convertSetCookie(headers[name], offsetMs);
-      if (value === headers[name]) return;
-      copy = copy || Object.assign(Object.create(Object.getPrototypeOf(headers)), headers);
-      copy[name] = value;
-    });
-    return copy || headers;
-  } catch (error) {
-    return headers;
-  }
-}
-
-const api = { convertSetCookie: convertSetCookie };
+const api = { convertSetCookie: cookies.convertSetCookie };
 
 // MARK: Hooks
 
@@ -198,7 +131,10 @@ function sameShape(wrapper, real) {
   try {
     Object.defineProperty(wrapper, 'name', { value: real.name, configurable: true });
     Object.defineProperty(wrapper, 'length', { value: real.length, configurable: true });
-  } catch (error) {}
+  } catch (error) {
+    // The wrapper works all the same; only its name and length differ from the real one's.
+    return wrapper;
+  }
   return wrapper;
 }
 
@@ -207,12 +143,33 @@ function replaceMethod(owner, name, makeWrapper) {
     const real = owner && owner[name];
     if (typeof real !== 'function') return;
     owner[name] = sameShape(makeWrapper(real), real);
-  } catch (error) {}
+  } catch (error) {
+    warn(name + ' could not be replaced');
+  }
 }
 
 // Test now inside a request, real now everywhere else.
 function studioNow() {
   return state.offset && inRequest() ? Math.floor(realDateNow() + state.offset) : realDateNow();
+}
+
+// Date whose "now" is test now; everything else is the real Date's, its prototype included.
+function studioDate() {
+  const StudioDate = function Date(year, monthIndex, day, hours, minutes, seconds, ms) {
+    if (!new.target) return new RealDate(studioNow()).toString();
+    // Reflect.construct keeps the prototype of a subclass (`class D extends Date`).
+    if (arguments.length === 0) return Reflect.construct(RealDate, [studioNow()], new.target);
+    return Reflect.construct(RealDate, arguments, new.target);
+  };
+  Reflect.ownKeys(RealDate).forEach(function (key) {
+    if (key === 'length' || key === 'name' || key === 'prototype') return;
+    Object.defineProperty(StudioDate, key, Object.getOwnPropertyDescriptor(RealDate, key));
+  });
+  // A method is not a constructor, like the real Date.now.
+  Object.defineProperty(StudioDate, 'now', { value: { now() { return studioNow(); } }.now, writable: true, configurable: true });
+  // Shared with the real Date, so dates made anywhere (fs.Stats, structuredClone…) stay `instanceof Date`.
+  Object.defineProperty(StudioDate, 'prototype', { value: RealDate.prototype, writable: false });
+  return StudioDate;
 }
 
 let clockInstalled = false;
@@ -221,80 +178,18 @@ function installClock() {
   clockInstalled = true;
   installRequestContext();
   try {
-    const StudioDate = function Date(year, monthIndex, day, hours, minutes, seconds, ms) {
-      if (!new.target) return new RealDate(studioNow()).toString();
-      // Reflect.construct keeps the prototype of a subclass (`class D extends Date`).
-      if (arguments.length === 0) return Reflect.construct(RealDate, [studioNow()], new.target);
-      return Reflect.construct(RealDate, arguments, new.target);
-    };
-    Reflect.ownKeys(RealDate).forEach(function (key) {
-      if (key === 'length' || key === 'name' || key === 'prototype') return;
-      Object.defineProperty(StudioDate, key, Object.getOwnPropertyDescriptor(RealDate, key));
-    });
-    // A method is not a constructor, like the real Date.now.
-    Object.defineProperty(StudioDate, 'now', { value: { now() { return studioNow(); } }.now, writable: true, configurable: true });
-    // Shared with the real Date, so dates made anywhere (fs.Stats, structuredClone…) stay `instanceof Date`.
-    Object.defineProperty(StudioDate, 'prototype', { value: RealDate.prototype, writable: false });
+    const StudioDate = studioDate();
     globalThis.Date = StudioDate;
     RealDate.prototype.constructor = StudioDate;
-  } catch (error) {}
-  installCookieHooks();
-}
-
-// Node stores headers through its own methods: writeHead calls setHeader or appendHeader for its headers argument, and
-// appendHeader calls setHeader for a header that is not set yet. The value is converted once, by the outermost call.
-let hookDepth = 0;
-function callReal(real, self, args) {
-  hookDepth++;
-  try {
-    return real.apply(self, args);
-  } finally {
-    hookDepth--;
+  } catch (error) {
+    warn('the test clock could not be installed');
   }
+  cookies.installCookieHooks({ offset: cookieOffset, replaceMethod: replaceMethod, warn: warn });
 }
 
-// Only a header set inside a request carries a test-clock date; elsewhere the date came from the real clock.
+// The distance of the test clock from the real one where a header's date came from the test clock, else 0.
 function cookieOffset() {
-  return !hookDepth && state.offset && inRequest() ? state.offset : 0;
-}
-
-function hookResponse(proto) {
-  ['setHeader', 'appendHeader'].forEach(function (name) {
-    replaceMethod(proto, name, function (real) {
-      return function (headerName, value) {
-        let args = arguments;
-        const offset = cookieOffset();
-        if (offset && isSetCookie(headerName)) {
-          args = Array.prototype.slice.call(arguments);
-          args[1] = convertSetCookie(value, offset);
-        }
-        return callReal(real, this, args);
-      };
-    });
-  });
-  replaceMethod(proto, 'writeHead', function (real) {
-    return function (statusCode, reason, headers) {
-      let args = arguments;
-      const offset = cookieOffset();
-      if (offset) {
-        // writeHead(status, reasonPhrase, headers) or writeHead(status, headers). Node versions differ on which
-        // argument wins when both of the last two are objects; converting a copy of an ignored one is harmless.
-        for (let index = typeof reason === 'string' ? 2 : 1; index <= 2; index++) {
-          const converted = convertHeaders(args[index], offset);
-          if (converted === args[index]) continue;
-          if (args === arguments) args = Array.prototype.slice.call(arguments);
-          args[index] = converted;
-        }
-      }
-      return callReal(real, this, args);
-    };
-  });
-}
-
-function installCookieHooks() {
-  try { hookResponse(require('http').ServerResponse.prototype); } catch (error) {}
-  // The http2 compatibility API has a response class of its own (https development servers, Vite among them).
-  try { hookResponse(require('http2').Http2ServerResponse.prototype); } catch (error) {}
+  return state.offset && inRequest() ? state.offset : 0;
 }
 
 // The scenario locale inside a request, null (the process's own default) everywhere else.
@@ -306,61 +201,75 @@ function localeOr(locales) {
   return locales === undefined ? studioLocale() || undefined : locales;
 }
 
+// The Intl constructor `Real`, using the scenario locale when the caller passes none.
+function localisedIntl(Real) {
+  const Wrapped = function (locales, options) {
+    // Called without `new`, the real constructor decides: DateTimeFormat, NumberFormat and Collator return an
+    // instance, the others throw.
+    if (!new.target) return Real.call(this, localeOr(locales), options);
+    return Reflect.construct(Real, [localeOr(locales), options], new.target);
+  };
+  Reflect.ownKeys(Real).forEach(function (key) {
+    if (key === 'length' || key === 'name' || key === 'prototype') return;
+    Object.defineProperty(Wrapped, key, Object.getOwnPropertyDescriptor(Real, key));
+  });
+  Object.defineProperty(Wrapped, 'prototype', { value: Real.prototype, writable: false });
+  return sameShape(Wrapped, Real);
+}
+
+function installIntlLocale(name) {
+  try {
+    const Real = Intl[name];
+    if (typeof Real !== 'function') return;
+    const Wrapped = localisedIntl(Real);
+    Real.prototype.constructor = Wrapped;
+    Intl[name] = Wrapped;
+  } catch (error) {
+    warn('Intl.' + name + ' keeps the default locale');
+  }
+}
+
+// toLocaleString and its relatives: the locales are the first argument.
+function withLocale(real) {
+  return function (locales, options) { return real.call(this, localeOr(locales), options); };
+}
+
+// Node 21+ has navigator.language, read from the process's default locale.
+function installNavigatorLocale() {
+  try {
+    const navigator = globalThis.navigator;
+    const proto = navigator && Object.getPrototypeOf(navigator);
+    replaceGetter(proto, 'language', function (real) { return studioLocale() || real(); });
+    replaceGetter(proto, 'languages', function (real) { const locale = studioLocale(); return locale ? [locale] : real(); });
+  } catch (error) {
+    warn('navigator.language keeps the default locale');
+  }
+}
+
+// Replaces a configurable getter of `proto`; `read` is given the real value's reader.
+function replaceGetter(proto, name, read) {
+  const property = proto && Object.getOwnPropertyDescriptor(proto, name);
+  if (!property || !property.get || !property.configurable) return;
+  Object.defineProperty(proto, name, {
+    get: function () { return read(property.get.bind(this)); },
+    enumerable: property.enumerable, configurable: true
+  });
+}
+
 let localeInstalled = false;
 function installLocale() {
   if (localeInstalled) return;
   localeInstalled = true;
   installRequestContext();
-  ['DateTimeFormat', 'NumberFormat', 'Collator', 'PluralRules', 'RelativeTimeFormat', 'ListFormat'].forEach(function (name) {
-    try {
-      const Real = Intl[name];
-      if (typeof Real !== 'function') return;
-      const Wrapped = function (locales, options) {
-        // Called without `new`, the real constructor decides: DateTimeFormat, NumberFormat and Collator return an
-        // instance, the others throw.
-        if (!new.target) return Real.call(this, localeOr(locales), options);
-        return Reflect.construct(Real, [localeOr(locales), options], new.target);
-      };
-      Reflect.ownKeys(Real).forEach(function (key) {
-        if (key === 'length' || key === 'name' || key === 'prototype') return;
-        Object.defineProperty(Wrapped, key, Object.getOwnPropertyDescriptor(Real, key));
-      });
-      Object.defineProperty(Wrapped, 'prototype', { value: Real.prototype, writable: false });
-      sameShape(Wrapped, Real);
-      Real.prototype.constructor = Wrapped;
-      Intl[name] = Wrapped;
-    } catch (error) {}
-  });
+  ['DateTimeFormat', 'NumberFormat', 'Collator', 'PluralRules', 'RelativeTimeFormat', 'ListFormat'].forEach(installIntlLocale);
   ['toLocaleString', 'toLocaleDateString', 'toLocaleTimeString'].forEach(function (name) {
-    replaceMethod(RealDate.prototype, name, function (real) {
-      return function (locales, options) { return real.call(this, localeOr(locales), options); };
-    });
+    replaceMethod(RealDate.prototype, name, withLocale);
   });
-  replaceMethod(Number.prototype, 'toLocaleString', function (real) {
-    return function (locales, options) { return real.call(this, localeOr(locales), options); };
-  });
+  replaceMethod(Number.prototype, 'toLocaleString', withLocale);
   replaceMethod(String.prototype, 'localeCompare', function (real) {
     return function (that, locales, options) { return real.call(this, that, localeOr(locales), options); };
   });
-  try {
-    // Node 21+ has navigator.language, read from the process's default locale.
-    const navigator = globalThis.navigator;
-    const proto = navigator && Object.getPrototypeOf(navigator);
-    const language = proto && Object.getOwnPropertyDescriptor(proto, 'language');
-    const languages = proto && Object.getOwnPropertyDescriptor(proto, 'languages');
-    if (language && language.get && language.configurable) {
-      Object.defineProperty(proto, 'language', {
-        get: function () { return studioLocale() || language.get.call(this); },
-        enumerable: language.enumerable, configurable: true
-      });
-    }
-    if (languages && languages.get && languages.configurable) {
-      Object.defineProperty(proto, 'languages', {
-        get: function () { const locale = studioLocale(); return locale ? [locale] : languages.get.call(this); },
-        enumerable: languages.enumerable, configurable: true
-      });
-    }
-  } catch (error) {}
+  installNavigatorLocale();
 }
 
 // MARK: Time zone
@@ -368,16 +277,19 @@ function installLocale() {
 let originalZone;
 let zoneApplied = false;
 function readOriginalZone() {
-  if (Object.prototype.hasOwnProperty.call(process.env, ORIGINAL_TZ_ENV)) {
-    // A parent process applied a zone: the TZ this process inherited is that zone, not the server's own.
-    zoneApplied = true;
-    try {
-      const recorded = JSON.parse(process.env[ORIGINAL_TZ_ENV]);
-      originalZone = typeof recorded === 'string' ? recorded : undefined;
-      return;
-    } catch (error) {}
+  if (!Object.prototype.hasOwnProperty.call(process.env, ORIGINAL_TZ_ENV)) {
+    originalZone = process.env.TZ;
+    return;
   }
-  originalZone = process.env.TZ;
+  // A parent process applied a zone: the TZ this process inherited is that zone, not the server's own.
+  zoneApplied = true;
+  try {
+    const recorded = JSON.parse(process.env[ORIGINAL_TZ_ENV]);
+    originalZone = typeof recorded === 'string' ? recorded : undefined;
+  } catch (error) {
+    // A record that cannot be read leaves the inherited zone as the one to restore.
+    originalZone = process.env.TZ;
+  }
 }
 
 function applyZone(zone) {
@@ -439,7 +351,20 @@ function applyConfig(config) {
   state.offset = config.offset || 0;
   if (config.locale) installLocale();
   state.locale = config.locale;
-  try { applyZone(config.timeZone); } catch (error) {}
+  try { applyZone(config.timeZone); } catch (error) { warn('the time zone could not be applied'); }
+}
+
+// The clock file's text and configuration; null while it is missing, half-written or invalid, so the last good
+// configuration stays. Silent: the file is read again at its next change.
+function readClockFile(fs, file) {
+  try {
+    if (fs.statSync(file).size > MAX_FILE_BYTES) return null;
+    const text = fs.readFileSync(file, 'utf8');
+    const config = parseConfig(text);
+    return config ? { text: text, config: config } : null;
+  } catch (error) {
+    return null;
+  }
 }
 
 function start() {
@@ -447,20 +372,16 @@ function start() {
   // Absolute only: child processes of the server run in other folders.
   if (typeof file !== 'string' || !require('path').isAbsolute(file)) return;
   const fs = require('fs');
-  const statSync = fs.statSync;
-  const readFileSync = fs.readFileSync;
+  // Captured here, so that an application replacing them later does not change how the clock is read.
+  const reader = { statSync: fs.statSync, readFileSync: fs.readFileSync };
   let lastText = null;
   readOriginalZone();
   function load() {
-    try {
-      if (statSync(file).size > MAX_FILE_BYTES) return;
-      const text = readFileSync(file, 'utf8');
-      if (text === lastText) return;
-      const config = parseConfig(text);
-      if (!config) return;
-      lastText = text;
-      applyConfig(config);
-    } catch (error) {}
+    const read = readClockFile(reader, file);
+    if (!read || read.text === lastText) return;
+    lastText = read.text;
+    // A throw from this watcher would end the development server.
+    try { applyConfig(read.config); } catch (error) { warn('a change of the clock file could not be applied'); }
   }
   load();
   // Polling a stat never keeps the process alive (persistent: false) and survives the file being replaced.
@@ -474,6 +395,6 @@ module.exports = (function () {
   } catch (error) {
     return api;
   }
-  try { start(); } catch (error) {}
+  try { start(); } catch (error) { warn('the test clock could not be started'); }
   return api;
 })();

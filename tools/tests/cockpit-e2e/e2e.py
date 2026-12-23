@@ -14,6 +14,11 @@ sys.path.insert(0, HERE)
 BUNDLE_ID = "com.markview.CockpitE2E"
 
 
+# What e2eprobe.m includes, and how it is compiled.
+PROBE_HEADERS = ["../app-probe/probe-core.h", "../app-probe/probe-steps.h"]
+PROBE_FLAGS = ["-dynamiclib", "-fobjc-arc", "-arch", "arm64", "-framework", "AppKit", "-framework", "QuartzCore", "-w"]
+
+
 # Extra defaults for the app copy (`--app-args "-AppleInterfaceStyle Light -appFontScalePercent 150"`), to look at a screen in another
 # appearance or at a larger text size. Empty by default.
 EXTRA_APP_ARGS = []
@@ -101,7 +106,7 @@ class Context:
         return ok
 
 
-def prepare_app(app_src, work):
+def copy_app(app_src, work):
     app = os.path.join(work, "MarkViewE2E.app")
     # A fresh copy every time: a copy kept from an earlier run would test an older build without saying so.
     shutil.rmtree(app, ignore_errors=True)
@@ -113,12 +118,21 @@ def prepare_app(app_src, work):
     info["CFBundleIdentifier"] = BUNDLE_ID
     with open(plist_path, "wb") as f:
         plistlib.dump(info, f)
+    return app
+
+
+def build_probe(work):
+    """The probe library, rebuilt when the probe or a header it shares with the app probe is newer than the last build."""
     dylib = os.path.join(work, "e2eprobe.dylib")
     source = os.path.join(HERE, "e2eprobe.m")
-    if not os.path.exists(dylib) or os.path.getmtime(dylib) < os.path.getmtime(source):
-        subprocess.run(["clang", "-dynamiclib", "-fobjc-arc", "-arch", "arm64", "-framework", "AppKit", "-framework", "QuartzCore",
-                        "-w", "-o", dylib, source], check=True)
-    return app, dylib
+    newest = max(os.path.getmtime(path) for path in [source] + [os.path.join(HERE, header) for header in PROBE_HEADERS])
+    if not os.path.exists(dylib) or os.path.getmtime(dylib) < newest:
+        subprocess.run(["clang"] + PROBE_FLAGS + ["-o", dylib, source], check=True)
+    return dylib
+
+
+def prepare_app(app_src, work):
+    return copy_app(app_src, work), build_probe(work)
 
 
 def kill_strays(home):
@@ -133,8 +147,7 @@ def kill_strays(home):
     return pids
 
 
-def run_scenario(sc, app, dylib, work, keep):
-    ctx = Context(sc["name"], work)
+def fresh_folders(ctx):
     shutil.rmtree(ctx.dir, ignore_errors=True)
     # The app reopens the last project it had (`workspace.lastFolder` in its preferences): every scenario starts from none.
     subprocess.run(["defaults", "delete", BUNDLE_ID], capture_output=True)
@@ -143,19 +156,30 @@ def run_scenario(sc, app, dylib, work, keep):
     for d in (ctx.home, ctx.sock, ctx.e2e, ctx.out, os.path.join(ctx.dir, "bin")):
         os.makedirs(d)
     os.makedirs(os.path.join(ctx.home, "Library"))
+
+
+def write_json(path, value):
+    with open(path, "w") as f:
+        json.dump(value, f)
+
+
+def write_scenario(ctx, sc):
+    """The fixture project, the fake `claude` with its plans and decisions, and the probe script. Returns (claude, script)."""
     subprocess.run([os.path.join(HERE, "make-fixture.sh"), ctx.fx], check=True, capture_output=True)
     if sc.get("prepare"):
         sc["prepare"](ctx)
     claude = os.path.join(ctx.dir, "bin", "claude")
     os.symlink(os.path.join(HERE, "fake-claude.py"), claude)
-    with open(os.path.join(ctx.e2e, "plans.json"), "w") as f:
-        json.dump(sc["plans"], f)
+    write_json(os.path.join(ctx.e2e, "plans.json"), sc["plans"])
     if sc.get("decisions") is not None:
-        with open(os.path.join(ctx.e2e, "decisions.json"), "w") as f:
-            json.dump(sc["decisions"], f)
+        write_json(os.path.join(ctx.e2e, "decisions.json"), sc["decisions"])
     script = os.path.join(ctx.dir, "probe.txt")
     with open(script, "w") as f:
         f.write(sc["script"](ctx))
+    return claude, script
+
+
+def scenario_environment(ctx, sc, dylib, script):
     env = dict(os.environ, HOME=ctx.home, CFFIXED_USER_HOME=ctx.home, MARKVIEW_SOCKET_DIR=ctx.sock, DYLD_INSERT_LIBRARIES=dylib,
                MV_PROBE_SCRIPT=script, MV_PROBE_OUT=ctx.out, MV_PROBE_SECONDS=str(sc["seconds"]), E2E_DIR=ctx.e2e)
     for key in ("CLAUDECODE", "NO_COLOR"):
@@ -166,36 +190,59 @@ def run_scenario(sc, app, dylib, work, keep):
         if not real:
             raise SystemExit("S27 needs the real claude command on PATH")
         env.update(E2E_REAL_CLAUDE=os.path.realpath(real), E2E_REAL_HOME=os.environ["HOME"])
-    print("== %s: %s (up to %ds)" % (sc["name"], sc["title"], sc["seconds"]))
-    started = time.time()
-    ctx.app_binary = os.path.join(app, "Contents/MacOS/MarkView")
-    ctx.external = {}
+    return env
+
+
+def run_app(ctx, sc, claude, env):
+    """Runs the app until its probe ends it or the scenario's time is over, with the scenario's `during` hook beside it."""
     hook = threading.Thread(target=sc["during"], args=(ctx,), daemon=True) if sc.get("during") else None
     if hook:
         hook.start()
+    command = [ctx.app_binary, "-ApplePersistenceIgnoreState", "YES", "-settings.cli.claudePath", claude] + EXTRA_APP_ARGS
     with open(os.path.join(ctx.out, "stdout.txt"), "w") as out:
-        proc = subprocess.Popen([os.path.join(app, "Contents/MacOS/MarkView"), "-ApplePersistenceIgnoreState", "YES",
-                                 "-settings.cli.claudePath", claude] + EXTRA_APP_ARGS, env=env, stdout=out, stderr=subprocess.STDOUT, cwd=ctx.dir)
+        proc = subprocess.Popen(command, env=env, stdout=out, stderr=subprocess.STDOUT, cwd=ctx.dir)
         try:
             proc.wait(timeout=sc["seconds"] + 20)
         except subprocess.TimeoutExpired:
             proc.kill()
     if hook:
         hook.join(timeout=30)
-    time.sleep(1)
-    strays = kill_strays(ctx.home)
-    ctx.elapsed = round(time.time() - started)
-    print("  app ended after %ds, strays killed: %s" % (ctx.elapsed, strays or "none"))
-    ctx.check("probe script ran to its end", "script finished" in ctx.probe_log() or "terminate" in ctx.probe_log(), ctx.probe_log().strip().splitlines()[-1:])
-    ctx.check("no probe step failed (NOT FOUND / TIMEOUT)", "NOT FOUND" not in ctx.probe_log() and "TIMEOUT" not in ctx.probe_log(),
-              [l for l in ctx.probe_log().splitlines() if "NOT FOUND" in l or "TIMEOUT" in l])
-    sc["verify"](ctx)
-    with open(os.path.join(ctx.out, "result.json"), "w") as f:
-        json.dump(ctx.checks, f, indent=1)
+
+
+def check_probe_log(ctx):
+    log = ctx.probe_log()
+    ended = "script finished" in log or "terminate" in log
+    ctx.check("probe script ran to its end", ended, log.strip().splitlines()[-1:])
+    failed = [line for line in log.splitlines() if "NOT FOUND" in line or "TIMEOUT" in line]
+    ctx.check("no probe step failed (NOT FOUND / TIMEOUT)", not failed, failed)
+
+
+def clean_up(ctx, keep):
     shutil.rmtree(ctx.sock, ignore_errors=True)
     subprocess.run(["defaults", "delete", BUNDLE_ID], capture_output=True)
     if not keep and all(c["ok"] for c in ctx.checks):
         shutil.rmtree(os.path.join(ctx.dir, "home"), ignore_errors=True)
+
+
+def run_scenario(sc, app, dylib, work, keep):
+    ctx = Context(sc["name"], work)
+    fresh_folders(ctx)
+    claude, script = write_scenario(ctx, sc)
+    env = scenario_environment(ctx, sc, dylib, script)
+    print("== %s: %s (up to %ds)" % (sc["name"], sc["title"], sc["seconds"]))
+    started = time.time()
+    ctx.app_binary = os.path.join(app, "Contents/MacOS/MarkView")
+    ctx.external = {}
+    run_app(ctx, sc, claude, env)
+    time.sleep(1)
+    strays = kill_strays(ctx.home)
+    ctx.elapsed = round(time.time() - started)
+    print("  app ended after %ds, strays killed: %s" % (ctx.elapsed, strays or "none"))
+    check_probe_log(ctx)
+    sc["verify"](ctx)
+    with open(os.path.join(ctx.out, "result.json"), "w") as f:
+        json.dump(ctx.checks, f, indent=1)
+    clean_up(ctx, keep)
     return ctx
 
 

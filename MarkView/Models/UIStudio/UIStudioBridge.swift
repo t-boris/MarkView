@@ -5,7 +5,8 @@ import os
 /// `window.__markviewStudioParts` (the last one deletes it) and are injected as one user script, so a part that throws stops the
 /// parts after it, as the single file did before it was split by responsibility.
 enum StudioRuntime {
-    static let parts = ["core", "browser", "sdk", "diagnostics", "select", "api"].map { "markview-ui-studio-" + $0 + ".js" }
+    static let parts = ["core", "xhr", "channels", "browser", "sdk", "stripe", "maps", "diagnostics", "electron", "source", "select", "api"]
+        .map { "markview-ui-studio-" + $0 + ".js" }
 
     /// The runtime source from the folder that holds the parts (`Editor/js` in the app bundle); nil when a part cannot be read.
     static func source(in folder: URL) -> String? {
@@ -447,7 +448,7 @@ enum StudioIPC {
 
     /// The verb of a bridge method or an IPC channel, by the first word of its last part (after `:`, `/` or `.`): get,
     /// list, load, fetch, read, find, query, is, has, can → GET; delete, remove, clear → DELETE; update, patch → PATCH; save,
-    /// set, put, reset, import → PUT; any other → POST. The page runtime (`ipcVerb` in markview-ui-studio-diagnostics.js) uses the
+    /// set, put, reset, import → PUT; any other → POST. The page runtime (`ipcVerb` in markview-ui-studio-electron.js) uses the
     /// same rule.
     static func verb(of name: String) -> String {
         let action = name.split(omittingEmptySubsequences: false, whereSeparator: { ":/.".contains($0) }).last.map(String.init) ?? name

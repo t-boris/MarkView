@@ -36,97 +36,123 @@ import MarkViewCore
     }
     func run() async {
         do {
-            await pause(1500)
-            // Simulate xterm cell metrics arriving after the initial fit and the
-            // first ResizeObserver callback. No native resize should be needed.
-            let initialFit = try await js("testFit.proposeDimensions()") as! [String: Int]
-            check(readySize?.cols == initialFit["cols"] && readySize?.rows == initialFit["rows"],
-                  "initial ready waits for valid cell metrics and reports the fitted grid")
-            // WebKit being ready does not mean the login shell has finished starting.
-            // Wait for a command executed by the real shell before testing PTY resizing.
-            session.write("printf 'MV_LAYOUT_%s\\n' SHELL_READY\r")
-            var shellReady = false
-            for _ in 0..<150 {
-                if try await js("mvText().includes('MV_LAYOUT_SHELL_READY')") as? Bool == true {
-                    shellReady = true; break
-                }
-                await pause(100)
-            }
-            guard shellReady else { throw NSError(domain: "TerminalLayoutTests", code: 1, userInfo: [NSLocalizedDescriptionKey: "The shell did not become ready"]) }
+            try await awaitShell()
             for width in [300, 500, 699, 941, 1200, 2400, 3440] {
-                window.setContentSize(NSSize(width: width, height: 480))
-                await pause(250)
-                let cols = try await js("testTerm.cols") as! Int
-                // Capture $COLUMNS once so a late SIGWINCH between commands cannot split the ruler and SIZE output.
-                session.write("c=$COLUMNS; clear; printf '%*s\\n' \"$c\" | tr ' ' =; printf 'SIZE:%s:%s\\n' \"$c\" \"$(tput cols)\"\r")
-                var matched = false
-                for _ in 0..<40 {
-                    if try await js("mvText().includes('SIZE:\(cols):\(cols)')") as? Bool == true {
-                        matched = true; break
-                    }
-                    await pause(100)
-                }
-                if !matched {
-                    let sizes = try await js("mvText().match(/SIZE:[0-9]+:[0-9]+/g) || []") ?? []
-                    print("PTY size diagnostic: xterm=\(cols), reported=\(sizes), running=\(session.isRunning)")
-                }
-                check(matched, "\(width)px: live PTY COLUMNS/tput match xterm")
-                let rulerOk = try await js("""
-                    (() => {
-                        const lines = mvText().split('\\n');
-                        const idx = lines.lastIndexOf('SIZE:\(cols):\(cols)');
-                        const expected = '='.repeat(testTerm.cols);
-                        return idx > 0 ? lines[idx - 1] === expected : lines[0] === expected;
-                    })()
-                    """) as? Bool == true
-                if !rulerOk {
-                    let diag = try await js("mvText().split('\\n').slice(-4)") ?? []
-                    print("PTY ruler diagnostic (\(width)px, cols=\(cols)): \(diag)")
-                }
-                check(rulerOk, "\(width)px: shell prints every column")
-                for alternate in [false, true] {
-                    let prefix = alternate ? "\u{1b}[?1049h" : ""
-                    // A styled rightmost cell and a wide glyph exercise TUI output too.
-                    let output = prefix + "\u{1b}[2J\u{1b}[H漢" + String(repeating: "W", count: cols - 3)
-                        + "\u{1b}[1;31mX\u{1b}[0m"
-                    _ = try await js("mvReset(); mvWrite('\(Data(output.utf8).base64EncodedString())')")
-                    await pause()
-                    let metrics = try await js("""
-                        (() => {
-                            const host = document.querySelector('#term').getBoundingClientRect();
-                            const screen = document.querySelector('.xterm-screen').getBoundingClientRect();
-                            const row = document.querySelector('.xterm-rows > div:first-child');
-                            const last = row.lastElementChild.getBoundingClientRect();
-                            return {left: host.left, right: innerWidth - host.right,
-                                screenRight: screen.right, lastRight: last.right,
-                                rowRight: row.getBoundingClientRect().right,
-                                hostRight: host.right, screenBottom: screen.bottom, hostBottom: host.bottom};
-                        })()
-                        """) as! [String: Double]
-                    check(metrics["left"] == 8 && metrics["right"] == 4, "\(width)px: page insets, alt=\(alternate)")
-                    check(metrics["lastRight"]! <= metrics["rowRight"]! && metrics["lastRight"]! <= metrics["hostRight"]!,
-                          "\(width)px: final TUI cell fully visible, alt=\(alternate), metrics=\(metrics)")
-                    check(metrics["screenBottom"]! <= metrics["hostBottom"]!,
-                          "\(width)px: bottom TUI row fits, alt=\(alternate), metrics=\(metrics)")
-                }
-                _ = try await js("mvReset()")
+                try await checkWidth(width)
             }
-            // xterm 6 owns scrolling through its custom scrollbar, not the empty legacy viewport.
-            _ = try await js("testTerm.write(Array.from({length: 120}, (_, i) => 'row ' + i).join('\\r\\n'))")
-            await pause(250)
-            check(try await js("testTerm.buffer.active.baseY > 0") as? Bool == true, "scrollback is populated")
-            let bottom = try await js("testTerm.buffer.active.viewportY") as! Int
-            _ = try await js("document.querySelector('.xterm-screen').dispatchEvent(new WheelEvent('wheel', {deltaY: -160, bubbles: true, cancelable: true}))")
-            await pause(250)
-            check((try await js("testTerm.buffer.active.viewportY") as! Int) < bottom, "wheel scrolls through history")
-            _ = try await js("testTerm.scrollToBottom()")
-            await pause()
-            check(try await js("testTerm.buffer.active.viewportY === testTerm.buffer.active.baseY") as? Bool == true, "scroll returns to bottom")
-            check(try await js("document.querySelector('.xterm-scrollable-element > .scrollbar.vertical.visible') !== null") as? Bool == true,
-                  "xterm's custom scrollbar remains visible with scrollback")
+            try await checkScrollback()
             print("Terminal layout checks: \(checks), failures: \(failures), DPR: \(try await js("devicePixelRatio") ?? "unknown")")
             finish?(nil)
         } catch { finish?(error.localizedDescription) }
+    }
+
+    /// Checks the fitted grid of the first `ready`, then waits for a command to run in the real shell.
+    private func awaitShell() async throws {
+        await pause(1500)
+        // Simulate xterm cell metrics arriving after the initial fit and the
+        // first ResizeObserver callback. No native resize should be needed.
+        let initialFit = try await js("testFit.proposeDimensions()") as! [String: Int]
+        check(readySize?.cols == initialFit["cols"] && readySize?.rows == initialFit["rows"],
+              "initial ready waits for valid cell metrics and reports the fitted grid")
+        // WebKit being ready does not mean the login shell has finished starting.
+        // Wait for a command executed by the real shell before testing PTY resizing.
+        session.write("printf 'MV_LAYOUT_%s\\n' SHELL_READY\r")
+        var shellReady = false
+        for _ in 0..<150 {
+            if try await js("mvText().includes('MV_LAYOUT_SHELL_READY')") as? Bool == true {
+                shellReady = true; break
+            }
+            await pause(100)
+        }
+        guard shellReady else { throw NSError(domain: "TerminalLayoutTests", code: 1, userInfo: [NSLocalizedDescriptionKey: "The shell did not become ready"]) }
+    }
+
+    private func checkWidth(_ width: Int) async throws {
+        window.setContentSize(NSSize(width: width, height: 480))
+        await pause(250)
+        let cols = try await js("testTerm.cols") as! Int
+        try await checkColumns(width: width, cols: cols)
+        try await checkRuler(width: width, cols: cols)
+        for alternate in [false, true] {
+            try await checkLastCell(width: width, cols: cols, alternate: alternate)
+        }
+        _ = try await js("mvReset()")
+    }
+
+    private func checkColumns(width: Int, cols: Int) async throws {
+        // Capture $COLUMNS once so a late SIGWINCH between commands cannot split the ruler and SIZE output.
+        session.write("c=$COLUMNS; clear; printf '%*s\\n' \"$c\" | tr ' ' =; printf 'SIZE:%s:%s\\n' \"$c\" \"$(tput cols)\"\r")
+        var matched = false
+        for _ in 0..<40 {
+            if try await js("mvText().includes('SIZE:\(cols):\(cols)')") as? Bool == true {
+                matched = true; break
+            }
+            await pause(100)
+        }
+        if !matched {
+            let sizes = try await js("mvText().match(/SIZE:[0-9]+:[0-9]+/g) || []") ?? []
+            print("PTY size diagnostic: xterm=\(cols), reported=\(sizes), running=\(session.isRunning)")
+        }
+        check(matched, "\(width)px: live PTY COLUMNS/tput match xterm")
+    }
+
+    private func checkRuler(width: Int, cols: Int) async throws {
+        let rulerOk = try await js("""
+            (() => {
+                const lines = mvText().split('\\n');
+                const idx = lines.lastIndexOf('SIZE:\(cols):\(cols)');
+                const expected = '='.repeat(testTerm.cols);
+                return idx > 0 ? lines[idx - 1] === expected : lines[0] === expected;
+            })()
+            """) as? Bool == true
+        if !rulerOk {
+            let diag = try await js("mvText().split('\\n').slice(-4)") ?? []
+            print("PTY ruler diagnostic (\(width)px, cols=\(cols)): \(diag)")
+        }
+        check(rulerOk, "\(width)px: shell prints every column")
+    }
+
+    /// Writes a full row to the normal or the alternate screen and measures that its last cell is visible.
+    private func checkLastCell(width: Int, cols: Int, alternate: Bool) async throws {
+        let prefix = alternate ? "\u{1b}[?1049h" : ""
+        // A styled rightmost cell and a wide glyph exercise TUI output too.
+        let output = prefix + "\u{1b}[2J\u{1b}[H漢" + String(repeating: "W", count: cols - 3)
+            + "\u{1b}[1;31mX\u{1b}[0m"
+        _ = try await js("mvReset(); mvWrite('\(Data(output.utf8).base64EncodedString())')")
+        await pause()
+        let metrics = try await js("""
+            (() => {
+                const host = document.querySelector('#term').getBoundingClientRect();
+                const screen = document.querySelector('.xterm-screen').getBoundingClientRect();
+                const row = document.querySelector('.xterm-rows > div:first-child');
+                const last = row.lastElementChild.getBoundingClientRect();
+                return {left: host.left, right: innerWidth - host.right,
+                    screenRight: screen.right, lastRight: last.right,
+                    rowRight: row.getBoundingClientRect().right,
+                    hostRight: host.right, screenBottom: screen.bottom, hostBottom: host.bottom};
+            })()
+            """) as! [String: Double]
+        check(metrics["left"] == 8 && metrics["right"] == 4, "\(width)px: page insets, alt=\(alternate)")
+        check(metrics["lastRight"]! <= metrics["rowRight"]! && metrics["lastRight"]! <= metrics["hostRight"]!,
+              "\(width)px: final TUI cell fully visible, alt=\(alternate), metrics=\(metrics)")
+        check(metrics["screenBottom"]! <= metrics["hostBottom"]!,
+              "\(width)px: bottom TUI row fits, alt=\(alternate), metrics=\(metrics)")
+    }
+
+    private func checkScrollback() async throws {
+        // xterm 6 owns scrolling through its custom scrollbar, not the empty legacy viewport.
+        _ = try await js("testTerm.write(Array.from({length: 120}, (_, i) => 'row ' + i).join('\\r\\n'))")
+        await pause(250)
+        check(try await js("testTerm.buffer.active.baseY > 0") as? Bool == true, "scrollback is populated")
+        let bottom = try await js("testTerm.buffer.active.viewportY") as! Int
+        _ = try await js("document.querySelector('.xterm-screen').dispatchEvent(new WheelEvent('wheel', {deltaY: -160, bubbles: true, cancelable: true}))")
+        await pause(250)
+        check((try await js("testTerm.buffer.active.viewportY") as! Int) < bottom, "wheel scrolls through history")
+        _ = try await js("testTerm.scrollToBottom()")
+        await pause()
+        check(try await js("testTerm.buffer.active.viewportY === testTerm.buffer.active.baseY") as? Bool == true, "scroll returns to bottom")
+        check(try await js("document.querySelector('.xterm-scrollable-element > .scrollbar.vertical.visible') !== null") as? Bool == true,
+              "xterm's custom scrollbar remains visible with scrollback")
     }
     func start(entry: URL, directory: URL) {
         TerminalSession.pageURL = entry

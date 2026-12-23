@@ -31,7 +31,8 @@ case "$BUNDLE_ID" in
     com.markview.MarkView) echo "$APP has the installed app's bundle id; give the copy its own (README.md: com.markview.MarkViewProbe)" >&2; exit 2 ;;
 esac
 mkdir -p "$WORK"
-[ -f "$WORK/mvprobe.dylib" ] && [ "$WORK/mvprobe.dylib" -nt "$HERE/mvprobe.m" ] || \
+[ -f "$WORK/mvprobe.dylib" ] && [ "$WORK/mvprobe.dylib" -nt "$HERE/mvprobe.m" ] \
+    && [ "$WORK/mvprobe.dylib" -nt "$HERE/probe-core.h" ] && [ "$WORK/mvprobe.dylib" -nt "$HERE/probe-steps.h" ] || \
     clang -dynamiclib -fobjc-arc -arch arm64 -framework AppKit -framework QuartzCore -o "$WORK/mvprobe.dylib" "$HERE/mvprobe.m"
 H="$WORK/home-$NAME"; OUT="$WORK/out-$NAME"; SOCK="$WORK/sock-$NAME"
 SECONDS_LIMIT="${PROBE_SECONDS:-90}"

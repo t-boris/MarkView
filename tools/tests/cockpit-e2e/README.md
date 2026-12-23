@@ -31,7 +31,9 @@ running app, the network or a real agent CLI.
 | S26 | the supervisor gives no usable answer twice: the run waits for the owner, saying why, with "Ask the supervisor again" |
 | S27 | S25 with the real model deciding (the person's own `claude` sign-in; every other call stays scripted). Costs model calls: run it by name |
 
-Files: `e2e.py` (orchestrator), `scenarios.py` (plans, probe scripts, checks), `fake-claude.py` (`claude` stand-in: planner,
+Files: `e2e.py` (orchestrator), `scenarios.py` (the registry), `scenario_kit.py` (builders and evidence readers),
+`scenarios_screens.py`, `scenarios_supervisor.py`, `scenarios_panel.py`, `scenarios_agent.py`, `scenarios_decider.py` (plans, probe
+scripts, checks), `fake-claude.py` (`claude` stand-in: planner,
 step agent, supervisor and decider modes), `e2eprobe.m` (probe dylib with AX steps), `make-fixture.sh` (fixture git project).
 
 Evidence per run is kept under `<work>/<scenario>/` (`e2e/agent.log`, `e2e/supervisor.log`, `e2e/*-prompt-*.txt`, `out/dump-*.txt`,

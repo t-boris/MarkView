@@ -39,7 +39,7 @@ extension QARegressionStepCard {
             .frame(width: 52, alignment: .leading)
     }
 
-    private func textValueRow(_ label: String, placeholder: String, design: Font.Design = .default) -> some View {
+    private func textValueRow(_ label: String, placeholder: LocalizedStringKey, design: Font.Design = .default) -> some View {
         HStack(spacing: 8) {
             valueLabel(label)
             TextField(placeholder, text: stepValueBinding)

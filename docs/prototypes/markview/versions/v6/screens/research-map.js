@@ -18,6 +18,17 @@
     .mind-label{color:#788b8b;text-transform:uppercase;letter-spacing:.08em;font-size:11px;font-weight:700}.mind-selected{font-size:18px;font-weight:700;color:#273d40}.mind-links{padding-left:18px}.mind-links li{margin:10px 0;overflow-wrap:anywhere}.mind-links .btn{min-height:30px;padding:4px 8px}
     @media(max-width:760px){.mind-page{height:auto;min-height:calc(100vh - 64px)}.mind-heading{padding:14px 16px;align-items:flex-start;flex-direction:column;gap:6px}.mind-workspace{display:flex;flex-direction:column}.mind-left{height:58vh;min-height:400px;flex:none}.mind-divider{display:none}.mind-right{width:100%;max-width:none;min-width:0;min-height:240px;border-top:1px solid #dce3e8}.mind-toolbar{padding:10px}.mind-hint{max-width:80%}}
   `);
+  function nodeClass(node, root) {
+    if (!node.parentId) return 'mind-node root';
+    return node.parentId === (root && root.id) ? 'mind-node branch' : 'mind-node';
+  }
+  // How far an arrow key moves a node (further with Shift); null for any other key.
+  function arrowStep(event) {
+    var delta = event.shiftKey ? 40 : 10;
+    var dx = event.key === 'ArrowLeft' ? -delta : event.key === 'ArrowRight' ? delta : 0;
+    var dy = event.key === 'ArrowUp' ? -delta : event.key === 'ArrowDown' ? delta : 0;
+    return dx || dy ? { x: dx, y: dy } : null;
+  }
   App.register({ id: 'research-map', route: '/research/:id', title: 'Карта исследования', render: function (ctx) {
     return App.load(function () {
       var research = DB.get('Research', ctx.params.id);
@@ -30,30 +41,34 @@
       function find(id) { return nodes.filter(function (n) { return n.id === id; })[0]; }
       function name(id) { var n = find(id); return n ? n.title : 'Удалённый узел'; }
       function choose(id) { App.store('selected-node:' + research.id, id); App.refresh(); }
+      // Stores the node named in the "add child" dialog; false keeps the dialog open.
+      function saveChild(parent, input, error) {
+        if (!input.value.trim()) { error.textContent = 'Введите название узла.'; input.focus(); return false; }
+        var parentPosition = positions[parent.id] || { x: 0, y: 0 };
+        var count = nodes.filter(function (n) { return n.parentId === parent.id; }).length;
+        var node = DB.create('Node', { researchId: research.id, parentId: parent.id, title: input.value.trim(), x: parentPosition.x + (parentPosition.x < 0 ? -240 : 240), y: parentPosition.y + (count - 0.5) * 100 });
+        choose(node.id);
+      }
       function addChild(parent) {
         var input = h('input', { class: 'input', maxlength: '120', 'aria-label': 'Название дочернего узла' });
         var error = h('p', { class: 'field-error', role: 'alert' });
         App.modal({ title: 'Добавить дочерний узел', body: h('div', null, h('p', null, 'Родительский узел: ' + parent.title), input, error), actions: [
-          { label: 'Отмена', kind: 'ghost' }, { label: 'Добавить', kind: 'primary', onClick: function () {
-            if (!input.value.trim()) { error.textContent = 'Введите название узла.'; input.focus(); return false; }
-            var parentPosition = positions[parent.id] || { x: 0, y: 0 };
-            var count = nodes.filter(function (n) { return n.parentId === parent.id; }).length;
-            var node = DB.create('Node', { researchId: research.id, parentId: parent.id, title: input.value.trim(), x: parentPosition.x + (parentPosition.x < 0 ? -240 : 240), y: parentPosition.y + (count - 0.5) * 100 });
-            choose(node.id);
-          } }
+          { label: 'Отмена', kind: 'ghost' }, { label: 'Добавить', kind: 'primary', onClick: function () { return saveChild(parent, input, error); } }
         ] });
+      }
+      // Saves the new title, which the root shares with the research; false keeps the dialog open.
+      function renameNode(node, input, error) {
+        var value = input.value.trim();
+        if (!value) { error.textContent = 'Введите название узла.'; input.focus(); return false; }
+        DB.update('Node', node.id, { title: value });
+        if (!node.parentId) DB.update('Research', research.id, { title: value });
+        App.refresh();
       }
       function editNode(node) {
         var input = h('input', { class: 'input', maxlength: '120', value: node.title, 'aria-label': 'Название узла' });
         var error = h('p', { class: 'field-error', role: 'alert' });
         App.modal({ title: 'Редактировать узел', body: h('div', null, input, error), actions: [
-          { label: 'Отмена', kind: 'ghost' }, { label: 'Сохранить', kind: 'primary', onClick: function () {
-            var value = input.value.trim();
-            if (!value) { error.textContent = 'Введите название узла.'; input.focus(); return false; }
-            DB.update('Node', node.id, { title: value });
-            if (!node.parentId) DB.update('Research', research.id, { title: value });
-            App.refresh();
-          } }
+          { label: 'Отмена', kind: 'ghost' }, { label: 'Сохранить', kind: 'primary', onClick: function () { return renameNode(node, input, error); } }
         ] });
       }
       function removeNode(node) {
@@ -67,17 +82,19 @@
           choose(node.parentId);
         });
       }
+      // Links two different, not yet linked nodes; false keeps the dialog open.
+      function saveConnection(from, to, error) {
+        if (from.value === to.value) { error.textContent = 'Выберите два разных узла.'; return false; }
+        if (links.some(function (link) { return (link.fromId === from.value && link.toId === to.value) || (link.fromId === to.value && link.toId === from.value); })) { error.textContent = 'Такая связь уже существует.'; return false; }
+        DB.create('Connection', { researchId: research.id, fromId: from.value, toId: to.value }); App.refresh();
+      }
       function addConnection() {
         var from = h('select', { class: 'select', 'aria-label': 'Первый узел' }, nodes.map(function (n) { return h('option', { value: n.id }, n.title); }));
         var to = h('select', { class: 'select', 'aria-label': 'Второй узел' }, nodes.map(function (n) { return h('option', { value: n.id }, n.title); }));
         from.value = selected; if (nodes.length > 1) to.value = nodes.filter(function (n) { return n.id !== selected; })[0].id;
         var error = h('p', { class: 'field-error', role: 'alert' });
         App.modal({ title: 'Добавить логическую связь', body: h('div', { class: 'form' }, h('label', { class: 'field' }, 'Первый узел', from), h('label', { class: 'field' }, 'Второй узел', to), error), actions: [
-          { label: 'Отмена', kind: 'ghost' }, { label: 'Добавить', kind: 'primary', onClick: function () {
-            if (from.value === to.value) { error.textContent = 'Выберите два разных узла.'; return false; }
-            if (links.some(function (link) { return (link.fromId === from.value && link.toId === to.value) || (link.fromId === to.value && link.toId === from.value); })) { error.textContent = 'Такая связь уже существует.'; return false; }
-            DB.create('Connection', { researchId: research.id, fromId: from.value, toId: to.value }); App.refresh();
-          } }
+          { label: 'Отмена', kind: 'ghost' }, { label: 'Добавить', kind: 'primary', onClick: function () { return saveConnection(from, to, error); } }
         ] });
       }
       var positions = {}, palette = [ ['#548d9a','#eaf5f6'], ['#b08168','#fbf1eb'], ['#8584ad','#f0eff9'], ['#83a074','#eef7eb'], ['#b27787','#faeef1'], ['#b19a59','#faf6e8'] ];
@@ -117,9 +134,9 @@
       }
       nodes.forEach(function (node) {
         var p = positions[node.id]; if (!p) return;
-        var button = h('button', { type: 'button', class: 'mind-node' + (!node.parentId ? ' root' : node.parentId === (root && root.id) ? ' branch' : ''), 'aria-pressed': node.id === selected ? 'true' : 'false', 'aria-label': node.title + '. Выбрать узел; стрелки перемещают узел', onClick: function () { if (!button.dataset.dragged) choose(node.id); button.dataset.dragged = ''; }, onKeyDown: function (event) {
-          var delta = event.shiftKey ? 40 : 10, dx = event.key === 'ArrowLeft' ? -delta : event.key === 'ArrowRight' ? delta : 0, dy = event.key === 'ArrowUp' ? -delta : event.key === 'ArrowDown' ? delta : 0;
-          if (!dx && !dy) return; event.preventDefault(); p.x += dx; p.y += dy; DB.update('Node', node.id, { x: p.x, y: p.y }); draw();
+        var button = h('button', { type: 'button', class: nodeClass(node, root), 'aria-pressed': node.id === selected ? 'true' : 'false', 'aria-label': node.title + '. Выбрать узел; стрелки перемещают узел', onClick: function () { if (!button.dataset.dragged) choose(node.id); button.dataset.dragged = ''; }, onKeyDown: function (event) {
+          var step = arrowStep(event);
+          if (!step) return; event.preventDefault(); p.x += step.x; p.y += step.y; DB.update('Node', node.id, { x: p.x, y: p.y }); draw();
         } }, node.title);
         button.style.setProperty('--branch', p.color[0]); button.style.setProperty('--tint', p.color[1]);
         button.addEventListener('pointerdown', function (event) {
