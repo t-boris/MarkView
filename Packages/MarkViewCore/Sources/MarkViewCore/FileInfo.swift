@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 /// What the Contents panel says about a file: name, kind, size, dates and, by kind, text counts or
 /// the pixel size of an image. Foundation and ImageIO only; checked by the core package tests. Reading blocks: call `load` off the main thread.
 public struct FileInfo: Equatable, Sendable {
+    /// One labelled fact about the file.
     public struct Row: Equatable, Identifiable, Sendable {
         public var id: String { label }
         public let label: String
@@ -16,6 +17,8 @@ public struct FileInfo: Equatable, Sendable {
     /// Text beyond this is not counted.
     static let maximumCountedBytes = 5 * 1_048_576
 
+    /// Collects the facts about the file at `url`; a fact that cannot be read has no row. It reads the file, so call it off
+    /// the main thread.
     public static func load(_ url: URL) -> FileInfo {
         var rows: [Row] = []
         let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey, .creationDateKey, .contentTypeKey, .isDirectoryKey]

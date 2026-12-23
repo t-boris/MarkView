@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import os
 
 /// Where one of a child's output streams goes (`AR-25`).
 public enum SubprocessRouting: Sendable, Equatable {
@@ -23,6 +24,7 @@ public struct SubprocessExit: Sendable, Equatable {
     public let timedOut: Bool
     public let durationMs: Int
 
+    /// The result `Subprocess` reports once the leader has been reaped.
     public init(status: Int32, signaled: Bool, timedOut: Bool = false, durationMs: Int = 0) {
         self.status = status
         self.signaled = signaled
@@ -34,6 +36,7 @@ public struct SubprocessExit: Sendable, Equatable {
 /// The child could not be started.
 public struct SubprocessLaunchError: Error, LocalizedError, Equatable, Sendable {
     public let message: String
+    /// `message` is shown to the person as the error's description.
     public init(_ message: String) { self.message = message }
     public var errorDescription: String? { message }
 
@@ -50,7 +53,7 @@ public struct SubprocessLaunchError: Error, LocalizedError, Equatable, Sendable 
 /// child unless the caller passes one), so the callbacks arrive in order: all output first, then the exit. An exit is
 /// reported when the leader has ended and what it wrote is read; a descendant that still holds a pipe open does not
 /// delay it. A child is retained until it has ended: dropping the handle neither stops nor loses it.
-// unchecked Sendable: `lock` guards the exit state and the waiters; the rest is a `let` or touched only on `queue`, a serial queue.
+/// unchecked Sendable: `lock` guards the exit state and the waiters; the rest is a `let` or touched only on `queue`, a serial queue.
 public final class SubprocessChild: @unchecked Sendable {
     public let pid: pid_t
 
@@ -322,156 +325,36 @@ extension Subprocess {
         child.attach(output: spawned.output, error: spawned.error, onStdout: onStdout, onStderr: onStderr, onExit: onExit)
         if let data = spec.stdin {
             DispatchQueue.global(qos: .utility).async {
-                try? child.writeInput(data)
+                do {
+                    try child.writeInput(data)
+                } catch {
+                    // The child decides the outcome through its exit; a child may end without reading all of its input.
+                    AppLog.app.debug("Subprocess: the input of process \(child.pid) was not fully written: \(error.localizedDescription)")
+                }
                 child.closeInput()
             }
         }
         return child
     }
 
-    private struct Spawned {
-        var pid: pid_t
-        var input: Int32?
-        var output: Int32?
-        var error: Int32?
-    }
-
-    /// Both ends of a pipe, above the standard descriptors and close-on-exec, so that no other child inherits them.
-    private static func makePipe() throws -> (read: Int32, write: Int32) {
-        var fds: [Int32] = [0, 0]
-        guard pipe(&fds) == 0 else { throw SubprocessLaunchError.system(errno, while: "Could not create a pipe") }
-        let read = fcntl(fds[0], F_DUPFD_CLOEXEC, 3)
-        let write = read < 0 ? -1 : fcntl(fds[1], F_DUPFD_CLOEXEC, 3)
-        let code = errno
-        close(fds[0])
-        close(fds[1])
-        guard read >= 0, write >= 0 else {
-            if read >= 0 { close(read) }
-            throw SubprocessLaunchError.system(code, while: "Could not create a pipe")
-        }
-        return (read, write)
-    }
-
-    private static func spawn(path: String, spec: SubprocessSpec) throws -> Spawned {
-        var parentEnds: [Int32] = []   // closed again if the start fails
-        var childEnds: [Int32] = []    // closed in this process once the child has its copies
-        func abandon(_ error: SubprocessLaunchError) -> SubprocessLaunchError {
-            (parentEnds + childEnds).forEach { close($0) }
-            return error
-        }
-
-        var actions: posix_spawn_file_actions_t?
-        posix_spawn_file_actions_init(&actions)
-        defer { posix_spawn_file_actions_destroy(&actions) }
-        var attributes: posix_spawnattr_t?
-        posix_spawnattr_init(&attributes)
-        defer { posix_spawnattr_destroy(&attributes) }
-
-        // A group of its own (`FU-22`), no inherited descriptors, and the default signal handling of a fresh process:
-        // an ignored SIGPIPE of the app must not reach a shell pipeline.
-        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT
-                                                    | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK))
-        posix_spawnattr_setpgroup(&attributes, 0)
-        var defaults = sigset_t()
-        sigfillset(&defaults)
-        posix_spawnattr_setsigdefault(&attributes, &defaults)
-        var mask = sigset_t()
-        sigemptyset(&mask)
-        posix_spawnattr_setsigmask(&attributes, &mask)
-
-        if let cwd = spec.cwd {
-            let code = posix_spawn_file_actions_addchdir_np(&actions, cwd.path)
-            guard code == 0 else { throw abandon(.system(code, while: "Could not use the working folder")) }
-        }
-
-        do {
-            // Standard input.
-            var input: Int32?
-            if spec.stdin != nil || spec.keepsInputOpen {
-                let ends = try makePipe()
-                childEnds.append(ends.read)
-                parentEnds.append(ends.write)
-                _ = fcntl(ends.write, F_SETNOSIGPIPE, 1)
-                posix_spawn_file_actions_adddup2(&actions, ends.read, 0)
-                input = ends.write
-            } else {
-                posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
-            }
-
-            // Standard output.
-            var output: Int32?
-            var stdoutSource: Int32?   // the descriptor that becomes the child's standard output, for `.mergedWithStdout`
-            switch spec.stdoutRouting {
-            case .capture:
-                let ends = try makePipe()
-                childEnds.append(ends.write)
-                parentEnds.append(ends.read)
-                posix_spawn_file_actions_adddup2(&actions, ends.write, 1)
-                output = ends.read
-                stdoutSource = ends.write
-            case .discard:
-                posix_spawn_file_actions_addopen(&actions, 1, "/dev/null", O_WRONLY, 0)
-            case .descriptor(let fd):
-                posix_spawn_file_actions_adddup2(&actions, fd, 1)
-                stdoutSource = fd
-            case .mergedWithStdout:
-                throw SubprocessLaunchError("Standard output cannot be merged into itself.")
-            }
-
-            // Standard error.
-            var error: Int32?
-            switch spec.stderrRouting {
-            case .capture:
-                let ends = try makePipe()
-                childEnds.append(ends.write)
-                parentEnds.append(ends.read)
-                posix_spawn_file_actions_adddup2(&actions, ends.write, 2)
-                error = ends.read
-            case .discard:
-                posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0)
-            case .descriptor(let fd):
-                posix_spawn_file_actions_adddup2(&actions, fd, 2)
-            case .mergedWithStdout:
-                if let stdoutSource {
-                    posix_spawn_file_actions_adddup2(&actions, stdoutSource, 2)
-                } else {
-                    posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0)
-                }
-            }
-
-            var argv: [UnsafeMutablePointer<CChar>?] = ([path] + spec.arguments).map { strdup($0) } + [nil]
-            var environment = mergedEnvironment(overrides: spec.environment)
-            for key in spec.removedEnvironment { environment[key] = nil }
-            var envp: [UnsafeMutablePointer<CChar>?] = environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
-            defer {
-                argv.forEach { free($0) }
-                envp.forEach { free($0) }
-            }
-            var pid: pid_t = 0
-            let code = posix_spawn(&pid, path, &actions, &attributes, &argv, &envp)
-            guard code == 0 else { throw SubprocessLaunchError.system(code, while: "Could not start \(spec.executable)") }
-            childEnds.forEach { close($0) }
-            return Spawned(pid: pid, input: input, output: output, error: error)
-        } catch let failure as SubprocessLaunchError {
-            throw abandon(failure)
-        }
-    }
-
     /// Writes all of `data` to `fd`, retrying interrupted and would-block writes.
     static func writeAll(_ data: Data, to fd: Int32) throws {
-        try data.withUnsafeBytes { raw in
-            guard let base = raw.baseAddress else { return }
-            var offset = 0
-            while offset < raw.count {
-                let written = Darwin.write(fd, base + offset, raw.count - offset)
-                if written > 0 {
-                    offset += written
-                } else if written < 0, errno == EINTR || errno == EAGAIN {
-                    if errno == EAGAIN { usleep(1_000) }
-                } else {
-                    throw SubprocessLaunchError.system(errno, while: "Could not write to the process")
-                }
+        try data.withUnsafeBytes { try writeBytes($0, to: fd) }
+    }
+
+    private static func writeBytes(_ raw: UnsafeRawBufferPointer, to fd: Int32) throws {
+        guard let base = raw.baseAddress else { return }
+        var offset = 0
+        while offset < raw.count {
+            let written = Darwin.write(fd, base + offset, raw.count - offset)
+            if written > 0 {
+                offset += written
+                continue
             }
+            guard written < 0, errno == EINTR || errno == EAGAIN else {
+                throw SubprocessLaunchError.system(errno, while: "Could not write to the process")
+            }
+            if errno == EAGAIN { usleep(1_000) }
         }
     }
 }

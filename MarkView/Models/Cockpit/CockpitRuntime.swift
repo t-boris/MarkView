@@ -184,7 +184,8 @@ final class CockpitService {
         let data = try JSONEncoder().encode(request)
         let timeout = 30
         let result = await Subprocess.run(SubprocessSpec(
-            executable: bundled.appendingPathComponent("bin/control").path, stdin: data, timeout: TimeInterval(timeout), maxOutputBytes: 2 * 1024 * 1024))
+            executable: bundled.appendingPathComponent("bin/control").path, timeout: TimeInterval(timeout), maxOutputBytes: 2 * 1024 * 1024
+        ).with { $0.stdin = data })
         guard result.succeeded, !result.truncated, let output = result.stdout.data(using: .utf8) else {
             throw Failure.command(Failure.reason(of: result, timeout: timeout))
         }

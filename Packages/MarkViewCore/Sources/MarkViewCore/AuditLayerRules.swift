@@ -1,0 +1,138 @@
+import Foundation
+
+// MARK: - The rules file
+
+/// One layer of a project (Project Audit, REQ-004): a name, the folders that belong to it, and whether it is pure.
+public struct AuditLayer: Codable, Equatable, Sendable {
+    public var name: String
+    /// Folder patterns relative to the project: `App/UI/**`, `src/*/model/**`, or a plain folder (`App/UI`).
+    public var paths: [String]
+    /// A pure layer must not use UI, storage, network or process frameworks.
+    public var pure: Bool?
+
+    /// A layer as the rules file declares it.
+    public init(name: String, paths: [String], pure: Bool? = nil) {
+        self.name = name
+        self.paths = paths
+        self.pure = pure
+    }
+}
+
+/// The layers of a project, inner first: a layer must not depend on a layer below it in the list.
+public struct AuditRules: Codable, Equatable, Sendable {
+    /// The one rules file, in the project folder, so that it is read, edited and committed with the project.
+    public static let fileName = "audit-rules.json"
+
+    public var layers: [AuditLayer]
+
+    /// Rules that declare `layers`, inner first.
+    public init(layers: [AuditLayer]) {
+        self.layers = layers
+    }
+
+    /// Why a rules file cannot be used, in words for the person.
+    public struct Problem: Error, Equatable, Sendable {
+        public let message: String
+    }
+
+    /// Reads the file's content. A file that is not the expected JSON, or declares nothing to check, is a problem with
+    /// its reason, never an empty rule set.
+    public static func parse(_ data: Data) -> Result<AuditRules, Problem> {
+        let rules: AuditRules
+        do {
+            rules = try JSONDecoder().decode(AuditRules.self, from: data)
+        } catch let DecodingError.keyNotFound(key, context) {
+            let place = (context.codingPath.map(\.stringValue) + [key.stringValue]).joined(separator: ".")
+            return .failure(Problem(message: "\(fileName) has no \"\(place)\"."))
+        } catch let DecodingError.typeMismatch(_, context), let DecodingError.valueNotFound(_, context) {
+            return .failure(Problem(message: "\(fileName): \"\(context.codingPath.map(\.stringValue).joined(separator: "."))\" has the wrong type."))
+        } catch {
+            return .failure(Problem(message: "\(fileName) is not valid JSON."))
+        }
+        guard !rules.layers.isEmpty else { return .failure(Problem(message: "\(fileName) declares no layers.")) }
+        var names: Set<String> = []
+        for layer in rules.layers {
+            let name = layer.name.trimmingCharacters(in: .whitespaces)
+            guard !name.isEmpty else { return .failure(Problem(message: "\(fileName) has a layer without a name.")) }
+            guard names.insert(name).inserted else { return .failure(Problem(message: "\(fileName) names the layer \(name) twice.")) }
+            guard layer.paths.contains(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) else {
+                return .failure(Problem(message: "\(fileName): the layer \(name) has no paths."))
+            }
+        }
+        return .success(rules)
+    }
+
+    /// The file as MarkView writes it: one layer a line, so that the order reads top to bottom.
+    public func text() -> String {
+        func quoted(_ text: String) -> String {
+            let data = try? JSONSerialization.data(withJSONObject: text, options: [.fragmentsAllowed, .withoutEscapingSlashes])
+            return data.flatMap { String(data: $0, encoding: .utf8) } ?? "\"\""
+        }
+        let rows = layers.map { layer -> String in
+            var row = "    { \"name\": \(quoted(layer.name)), \"paths\": [\(layer.paths.map(quoted).joined(separator: ", "))]"
+            if layer.pure == true { row += ", \"pure\": true" }
+            return row + " }"
+        }
+        return "{\n  \"about\": \(quoted(Self.about)),\n  \"layers\": [\n\(rows.joined(separator: ",\n"))\n  ]\n}\n"
+    }
+
+    static let about = "Layers for MarkView's Audit, inner first: a layer must not depend on a layer below it in this list. "
+        + "A file belongs to the layer of the longest path pattern that matches it. "
+        + "A layer with \"pure\": true must not use UI, storage, network or process frameworks."
+}
+
+/// Matches paths against the layers' patterns. A file belongs to the layer of the longest pattern that matches it, so
+/// `App/**` in one layer and `App/UI/**` in another say "the UI folder, and the rest of App"; of two equal ones the
+/// layer that comes first takes it.
+struct AuditLayerMatcher {
+    private let patterns: [(layer: Int, length: Int, expression: NSRegularExpression)]
+
+    init(_ rules: AuditRules) {
+        patterns = rules.layers.enumerated().flatMap { index, layer in
+            layer.paths.compactMap { pattern in Self.expression(pattern).map { (index, pattern.count, $0) } }
+        }
+        .sorted { ($1.length, $0.layer) < ($0.length, $1.layer) }
+    }
+
+    func layer(of path: String) -> Int? {
+        let range = NSRange(path.startIndex..., in: path)
+        return patterns.first { $0.expression.firstMatch(in: path, options: [], range: range) != nil }?.layer
+    }
+
+    /// `**` is any number of folders, `*` and `?` stay inside one name; a pattern without them is a folder or a file.
+    static func expression(_ pattern: String) -> NSRegularExpression? {
+        guard let pattern = normalized(pattern) else { return nil }
+        var out = "^" + translation(of: pattern)
+        if !pattern.contains("*"), !pattern.contains("?") { out += "(?:/.*)?" }
+        return try? NSRegularExpression(pattern: out + "$")
+    }
+
+    /// The pattern relative to the project, a trailing slash meaning everything below; nil for an empty one.
+    private static func normalized(_ pattern: String) -> String? {
+        var pattern = pattern.trimmingCharacters(in: .whitespaces)
+        while pattern.hasPrefix("./") { pattern.removeFirst(2) }
+        while pattern.hasPrefix("/") { pattern.removeFirst() }
+        guard !pattern.isEmpty else { return nil }
+        if pattern.hasSuffix("/") { pattern += "**" }
+        return pattern
+    }
+
+    /// The pattern's wildcards and literals as a regular expression.
+    private static func translation(of pattern: String) -> String {
+        var out = ""
+        var rest = pattern[...]
+        while let character = rest.first {
+            if rest.hasPrefix("**/") {
+                out += "(?:.*/)?"
+                rest = rest.dropFirst(3)
+            } else if rest.hasPrefix("**") {
+                out += ".*"
+                rest = rest.dropFirst(2)
+            } else {
+                out += character == "*" ? "[^/]*" : character == "?" ? "[^/]" : NSRegularExpression.escapedPattern(for: String(character))
+                rest = rest.dropFirst()
+            }
+        }
+        return out
+    }
+}

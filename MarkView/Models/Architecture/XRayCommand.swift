@@ -312,8 +312,11 @@ enum XRayCommand: Equatable {
                   ids.allSatisfy({ !$0.isEmpty && $0.utf8.count <= 4096 }),
                   ["source", "target", "name", "ruleId"].allSatisfy({ p[$0] == nil || (p[$0] is String && text($0).utf8.count <= 4096) })
             else { return nil }
-            let edit = OrganismBoundaryRules.Edit(kind: kind, source: text("source"), target: text("target"),
-                                                   name: text("name"), members: ids, ruleId: text("ruleId"))
+            let edit = kind == .remove || kind == .repair
+                ? OrganismBoundaryRules.Edit(kind: kind, source: text("source"), target: text("target"),
+                                             ruleId: text("ruleId"))
+                : OrganismBoundaryRules.Edit(kind: kind, source: text("source"), target: text("target"),
+                                             name: text("name"), members: ids)
             guard kind == .remove || !edit.source.isEmpty else { return nil }
             switch kind {
             case .rename: guard !edit.name.isEmpty else { return nil }

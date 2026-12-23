@@ -3,6 +3,7 @@ import Foundation
 /// A rules document belongs to one source identity. Both production and all-files views
 /// of the working tree edit the same project rules. No historical lookup falls back to it.
 public struct OrganismBoundaryRules: Codable, Equatable, Sendable {
+    /// One saved change to the inferred grouping: a rename, or members assigned to a boundary.
     public struct Rule: Codable, Equatable, Sendable {
         public let id: String
         public let kind: Edit.Kind
@@ -15,16 +16,20 @@ public struct OrganismBoundaryRules: Codable, Equatable, Sendable {
     public let snapshotId: String
     public private(set) var rules: [Rule]
 
+    /// An empty document means the grouping is exactly the inferred one.
     public init(snapshotId: String, rules: [Rule] = []) {
         self.snapshotId = snapshotId
         self.rules = rules
     }
 
+    /// The source identity whose rules apply to `model`: the working tree's, or the snapshot's own.
     public static func key(for model: OrganismProgramModel) -> String {
         model.sourceKind == .liveWorkspace ? OrganismSnapshotIdentity.liveWorkspaceId() : model.snapshotId
     }
 
+    /// A change a person asks for, before it is turned into rules.
     public struct Edit: Equatable, Sendable {
+        /// What the change does to a boundary or to an existing rule.
         public enum Kind: String, Codable, Sendable {
             case rename, split, merge, move, share, remove, repair
         }
@@ -35,17 +40,29 @@ public struct OrganismBoundaryRules: Codable, Equatable, Sendable {
         public let members: [String]
         public let ruleId: String
 
+        /// A change to a boundary or to a selection of its members.
         public init(kind: Kind, source: String = "", target: String = "", name: String = "",
-                    members: [String] = [], ruleId: String = "") {
+                    members: [String] = []) {
             self.kind = kind
             self.source = source
             self.target = target
             self.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
             self.members = members
+            ruleId = ""
+        }
+
+        /// The removal or repair of an existing rule. A repair replaces the reference `source` with `target`.
+        public init(kind: Kind, source: String = "", target: String = "", ruleId: String) {
+            self.kind = kind
+            self.source = source
+            self.target = target
+            name = ""
+            members = []
             self.ruleId = ruleId
         }
     }
 
+    /// Why a change or a saved rules document cannot be applied.
     public enum Problem: LocalizedError {
         case stale, invalid, conflict
         public var errorDescription: String? {
@@ -62,47 +79,96 @@ public struct OrganismBoundaryRules: Codable, Equatable, Sendable {
     public func editing(_ edit: Edit, in model: OrganismProgramModel) throws -> Self {
         guard let state = model.boundaries, state.document == self,
               let groups = model.anatomy?.organGroups else { throw Problem.stale }
-        var result = self
-        if edit.kind == .remove || edit.kind == .repair {
-            guard let index = rules.firstIndex(where: { $0.id == edit.ruleId }) else { throw Problem.stale }
-            if edit.kind == .remove {
-                result.rules.remove(at: index)
-            } else {
-                guard let review = state.reviews.first(where: {
-                    $0.ruleId == edit.ruleId && $0.reference == edit.source
-                }) else { throw Problem.stale }
-                if review.isTarget {
-                    guard let group = groups.first(where: { $0.id == edit.target }) else { throw Problem.invalid }
-                    if rules[index].kind == .rename && rules.contains(where: { $0.kind == .rename && $0.target == edit.target }) {
-                        throw Problem.conflict
-                    }
-                    result.rules[index].target = group.id
-                    result.rules[index].shared = group.shared == true
-                } else {
-                    let isFunction = edit.source.hasPrefix("fn:")
-                    guard isFunction ? model.functions.contains(where: { $0.id == edit.target }) :
-                        model.modules.contains(where: { $0.id == edit.target }) else { throw Problem.invalid }
-                    guard !rules.contains(where: { $0.members.contains(edit.target) }) else { throw Problem.conflict }
-                    result.rules[index].members = rules[index].members.map { $0 == edit.source ? edit.target : $0 }
-                }
-            }
-            return result
-        }
+        if edit.kind == .remove { return try removing(edit.ruleId) }
+        if edit.kind == .repair { return try repairing(edit, reviews: state.reviews, groups: groups, in: model) }
 
         guard let source = groups.first(where: { $0.id == edit.source }) else { throw Problem.stale }
-        let newGroup = edit.kind == .split || edit.kind == .share
-        if newGroup || edit.kind == .rename {
-            guard !edit.name.isEmpty, edit.name.count <= 100,
-                  edit.name.rangeOfCharacter(from: .controlCharacters) == nil else { throw Problem.invalid }
-        }
-        let id = UUID().uuidString
-        if edit.kind == .rename {
-            guard edit.name != source.name else { throw Problem.invalid }
-            result.rules.removeAll { $0.kind == .rename && $0.target == source.id }
-            result.rules.append(Rule(id: id, kind: .rename, target: source.id, members: [], name: edit.name, shared: false))
-            return result
-        }
+        if [.split, .share, .rename].contains(edit.kind) { try Self.validate(name: edit.name) }
+        if edit.kind == .rename { return try renaming(source, to: edit.name) }
+        return try assigning(edit, from: source, among: groups, in: model)
+    }
 
+    private static func validate(name: String) throws {
+        guard !name.isEmpty, name.count <= 100,
+              name.rangeOfCharacter(from: .controlCharacters) == nil else { throw Problem.invalid }
+    }
+
+    private func index(ofRule ruleId: String) throws -> Int {
+        guard let index = rules.firstIndex(where: { $0.id == ruleId }) else { throw Problem.stale }
+        return index
+    }
+
+    private func removing(_ ruleId: String) throws -> Self {
+        var result = self
+        result.rules.remove(at: try index(ofRule: ruleId))
+        return result
+    }
+
+    private func repairing(
+        _ edit: Edit, reviews: [OrganismBoundaries.Review], groups: [OrganismOrganGroup], in model: OrganismProgramModel
+    ) throws -> Self {
+        let index = try self.index(ofRule: edit.ruleId)
+        guard let review = reviews.first(where: {
+            $0.ruleId == edit.ruleId && $0.reference == edit.source
+        }) else { throw Problem.stale }
+        if review.isTarget { return try retargeting(ruleAt: index, to: edit.target, among: groups) }
+        return try replacingMember(ofRuleAt: index, edit: edit, in: model)
+    }
+
+    private func retargeting(ruleAt index: Int, to target: String, among groups: [OrganismOrganGroup]) throws -> Self {
+        guard let group = groups.first(where: { $0.id == target }) else { throw Problem.invalid }
+        if rules[index].kind == .rename && rules.contains(where: { $0.kind == .rename && $0.target == target }) {
+            throw Problem.conflict
+        }
+        var result = self
+        result.rules[index].target = group.id
+        result.rules[index].shared = group.shared == true
+        return result
+    }
+
+    private func replacingMember(ofRuleAt index: Int, edit: Edit, in model: OrganismProgramModel) throws -> Self {
+        let exists = edit.source.hasPrefix("fn:")
+            ? model.functions.contains(where: { $0.id == edit.target })
+            : model.modules.contains(where: { $0.id == edit.target })
+        guard exists else { throw Problem.invalid }
+        guard !rules.contains(where: { $0.members.contains(edit.target) }) else { throw Problem.conflict }
+        var result = self
+        result.rules[index].members = rules[index].members.map { $0 == edit.source ? edit.target : $0 }
+        return result
+    }
+
+    private func renaming(_ source: OrganismOrganGroup, to name: String) throws -> Self {
+        guard name != source.name else { throw Problem.invalid }
+        var result = self
+        result.rules.removeAll { $0.kind == .rename && $0.target == source.id }
+        result.rules.append(Rule(id: UUID().uuidString, kind: .rename, target: source.id, members: [],
+                                 name: name, shared: false))
+        return result
+    }
+
+    /// Split, merge, move and share: the selected members leave their rules and get one new assignment.
+    private func assigning(
+        _ edit: Edit, from source: OrganismOrganGroup, among groups: [OrganismOrganGroup], in model: OrganismProgramModel
+    ) throws -> Self {
+        let selected = try selection(edit, from: source, among: groups, in: model)
+        let rule = try assignment(edit, of: selected.sorted(), from: source, among: groups)
+        // An organ needs a physical module for its shell. Merge transfers both
+        // its modules and its explicit cells, including ones from other files.
+        if Set(source.moduleIds).isSubset(of: selected), !Set(source.functionIds ?? []).isSubset(of: selected) {
+            throw Problem.invalid
+        }
+        var result = self
+        for index in result.rules.indices {
+            result.rules[index].members.removeAll { selected.contains($0) }
+        }
+        result.rules.removeAll { $0.kind != .rename && $0.members.isEmpty }
+        result.rules.append(rule)
+        return result
+    }
+
+    private func selection(
+        _ edit: Edit, from source: OrganismOrganGroup, among groups: [OrganismOrganGroup], in model: OrganismProgramModel
+    ) throws -> Set<String> {
         let members = edit.kind == .merge ? source.moduleIds + (source.functionIds ?? []) : edit.members
         let selected = Set(members)
         let modules = Set(source.moduleIds)
@@ -114,6 +180,14 @@ public struct OrganismBoundaryRules: Codable, Equatable, Sendable {
         }
         guard !selected.isEmpty, selected.count == members.count, selected.isSubset(of: allowed),
               edit.kind != .split || selected.count < modules.count else { throw Problem.invalid }
+        return selected
+    }
+
+    private func assignment(
+        _ edit: Edit, of members: [String], from source: OrganismOrganGroup, among groups: [OrganismOrganGroup]
+    ) throws -> Rule {
+        let id = UUID().uuidString
+        let newGroup = edit.kind == .split || edit.kind == .share
         let destination = groups.first { $0.id == edit.target && $0.id != source.id }
         guard newGroup || destination != nil else { throw Problem.invalid }
         let target = newGroup ? "project:" + id : edit.target
@@ -121,22 +195,13 @@ public struct OrganismBoundaryRules: Codable, Equatable, Sendable {
         let original = rules.first { $0.target == target && $0.kind != .rename }
         let name = newGroup ? edit.name : original?.name ?? destination?.name ?? ""
         let shared = newGroup ? edit.kind == .share : destination?.shared == true
-        // An organ needs a physical module for its shell. Merge transfers both
-        // its modules and its explicit cells, including ones from other files.
-        if modules.isSubset(of: selected), !Set(source.functionIds ?? []).isSubset(of: selected) {
-            throw Problem.invalid
-        }
-        for index in result.rules.indices {
-            result.rules[index].members.removeAll { selected.contains($0) }
-        }
-        result.rules.removeAll { $0.kind != .rename && $0.members.isEmpty }
-        result.rules.append(Rule(id: id, kind: edit.kind, target: target,
-                                 members: members.sorted(), name: name, shared: shared))
-        return result
+        return Rule(id: id, kind: edit.kind, target: target, members: members, name: name, shared: shared)
     }
 }
 
+/// The project's boundary rules as applied to one snapshot, and what in them needs a person's review.
 public struct OrganismBoundaries: Codable, Equatable, Sendable {
+    /// A rule reference that no longer resolves, with the names it could stand for now.
     public struct Review: Codable, Equatable, Sendable {
         public let ruleId: String
         public let reference: String
@@ -159,105 +224,13 @@ public struct OrganismBoundaries: Codable, Equatable, Sendable {
         guard var anatomy = model.anatomy, document.snapshotId == OrganismBoundaryRules.key(for: model) else {
             throw OrganismBoundaryRules.Problem.stale
         }
-        let inferred = OrganismOrganGrouping.group(modules: model.modules, files: model.files)
-        let functions = Dictionary(uniqueKeysWithValues: model.functions.map { ($0.id, $0) })
-        var pinned: [String: [String]] = [:]
-        var byID = Dictionary(uniqueKeysWithValues: inferred.map { ($0.id, $0) })
-        var homes: [String: String] = [:]
-        var proposals: [String: String] = [:]
-        for group in inferred {
-            for id in group.moduleIds {
-                homes[id] = group.id
-                proposals[id] = group.name
-            }
-        }
-        var reviews: [Review] = []
-        var touched = Set<String>()
-        var assigned = Set<String>()
-        var names: [String: String] = [:]
-        var ruleIDs = Set<String>()
+        var resolution = OrganismBoundaryResolution(model: model)
+        try resolution.declare(document.rules)
         for rule in document.rules {
-            guard UUID(uuidString: rule.id) != nil, !rule.target.isEmpty,
-                  rule.kind != .repair, rule.kind != .remove,
-                  (rule.kind == .rename) == rule.members.isEmpty else { throw OrganismBoundaryRules.Problem.invalid }
-            guard ruleIDs.insert(rule.id).inserted else { throw OrganismBoundaryRules.Problem.conflict }
-            if rule.kind != .rename && rule.target.hasPrefix("project:") && byID[rule.target] == nil {
-                var group = OrganismOrganGroup(id: rule.target, name: rule.name, paths: [], moduleIds: [], loc: 0)
-                group.shared = rule.shared
-                byID[group.id] = group
-            }
+            try resolution.apply(rule)
         }
-        for rule in document.rules {
-            if byID[rule.target] == nil {
-                let matches = byID.values.filter { $0.name == rule.name }.map(\.id).sorted()
-                reviews.append(Review(ruleId: rule.id, reference: rule.target, isTarget: true, candidates: matches))
-                continue
-            }
-            if rule.kind == .rename {
-                guard names[rule.target] == nil else { throw OrganismBoundaryRules.Problem.conflict }
-                names[rule.target] = rule.name
-                touched.insert(rule.target)
-            }
-            for id in rule.members {
-                guard assigned.insert(id).inserted else { throw OrganismBoundaryRules.Problem.conflict }
-                if id.hasPrefix("fn:") {
-                    guard let fn = functions[id] else {
-                        let name = id.split(separator: "|").last
-                        let matches = functions.keys.filter { $0.split(separator: "|").last == name }.sorted()
-                        reviews.append(Review(ruleId: rule.id, reference: id, isTarget: false, candidates: matches))
-                        continue
-                    }
-                    pinned[rule.target, default: []].append(id)
-                    proposals[id] = proposals[fn.moduleId]
-                    continue
-                }
-                guard let from = homes[id] else {
-                    let leaf = id.dropFirst(4).split(separator: "/").last
-                    let matches = homes.keys.filter { $0.dropFirst(4).split(separator: "/").last == leaf }.sorted()
-                    reviews.append(Review(ruleId: rule.id, reference: id, isTarget: false, candidates: matches))
-                    continue
-                }
-                touched.formUnion([from, rule.target])
-                homes[id] = rule.target
-            }
-        }
-        let files = Dictionary(grouping: model.files, by: \.moduleId)
-        let members = Dictionary(grouping: model.modules) { homes[$0.id] ?? "" }
-        for (key, ids) in pinned {
-            guard members[key] != nil else {
-                for rule in document.rules where rule.target == key && !rule.members.isEmpty {
-                    reviews.append(Review(ruleId: rule.id, reference: key, isTarget: true, candidates: []))
-                }
-                continue
-            }
-            touched.insert(key)
-            for id in ids {
-                if let fn = functions[id], let from = homes[fn.moduleId] { touched.insert(from) }
-                homes[id] = key
-            }
-        }
-        var groups: [OrganismOrganGroup] = []
-        for key in members.keys.sorted() {
-            guard var group = byID[key], let modules = members[key] else { throw OrganismBoundaryRules.Problem.invalid }
-            group.name = names[key] ?? group.name
-            group.projectDefined = touched.contains(key)
-            group.moduleIds = modules.map(\.id).sorted()
-            group.functionIds = pinned[key]?.sorted()
-            if group.projectDefined == true {
-                group.paths = modules.map(\.modulePath).sorted()
-                group.loc = modules.reduce(0) { $0 + $1.loc }
-            }
-            for id in group.moduleIds { anatomy.organs[id]?.groupId = key }
-            groups.append(group)
-        }
-        // Every organ that gained or lost a member is project-defined, so no other organ's entry points changed.
-        let entries = OrganismOrganGrouping.entryPoints(of: groups, modules: model.modules)
-        for index in groups.indices where groups[index].projectDefined == true {
-            groups[index].evidence = OrganismOrganGrouping.evidence(
-                entryPoints: entries[groups[index].id] ?? [],
-                files: groups[index].moduleIds.flatMap { files[$0] ?? [] }
-            )
-        }
+        let groups = try resolution.groups(rules: document.rules, anatomy: &anatomy)
+
         var result = input
         let reposition = anatomy.organGroups?.map(\.moduleIds) != groups.map(\.moduleIds)
         anatomy.organGroups = groups
@@ -270,8 +243,9 @@ public struct OrganismBoundaries: Codable, Equatable, Sendable {
             anatomy.organGroups = OrganismOrganGrouping.measure(groups, modulePositions: input.layout.modulePositions)
         }
         result.model.anatomy = anatomy
-        result.model.boundaries = Self(token: UUID().uuidString, document: document, reviews: reviews,
-                                       inferredHomes: proposals, assignedMembers: assigned.intersection(homes.keys))
+        result.model.boundaries = Self(token: UUID().uuidString, document: document, reviews: resolution.reviews,
+                                       inferredHomes: resolution.proposals,
+                                       assignedMembers: resolution.assigned.intersection(resolution.homes.keys))
         return result
     }
 }

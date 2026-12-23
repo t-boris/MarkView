@@ -200,9 +200,8 @@ private struct CodexMCPConfigAdapter: AssistantMCPConfigAdapter {
             executable: executable,
             arguments: ["mcp", "list", "--json"],
             cwd: home,
-            environment: ["CODEX_HOME": codexHome],
             timeout: 10
-        )
+        ).with { $0.environment = ["CODEX_HOME": codexHome] }
         let result = await Subprocess.run(spec)
         guard result.succeeded,
               let data = result.stdout.data(using: .utf8),

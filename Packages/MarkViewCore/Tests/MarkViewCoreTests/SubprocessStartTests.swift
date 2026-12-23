@@ -105,7 +105,7 @@ final class SubprocessStartTests: XCTestCase {
 
     func testStdinDataIsDeliveredAndClosed() async throws {
         let recorder = Recorder()
-        let child = try start(SubprocessSpec(executable: "/bin/cat", stdin: Data("the prompt".utf8), timeout: 10), recorder)
+        let child = try start(SubprocessSpec(executable: "/bin/cat", timeout: 10).with { $0.stdin = Data("the prompt".utf8) }, recorder)
         await child.waitForExit()
         XCTAssertEqual(recorder.stdoutText, "the prompt")
         XCTAssertEqual(recorder.result?.status, 0)
@@ -159,7 +159,8 @@ final class SubprocessStartTests: XCTestCase {
     func testRunEndsAChildThatPassesTheOutputCapWhenAsked() async {
         let result = await Subprocess.run(SubprocessSpec(
             executable: "/bin/sh", arguments: ["-c", "yes | head -c 50000000"], timeout: 20,
-            maxOutputBytes: 8192, terminateOnOverflow: true))
+            maxOutputBytes: 8192
+        ).with { $0.terminateOnOverflow = true })
         XCTAssertTrue(result.truncated)
         XCTAssertLessThan(result.durationMs, 10_000)
         XCTAssertLessThanOrEqual(result.stdout.utf8.count, 8192)
@@ -167,8 +168,8 @@ final class SubprocessStartTests: XCTestCase {
 
     func testRunBlockingReturnsTheSameResultAsRun() {
         let result = Subprocess.runBlocking(SubprocessSpec(
-            executable: "/bin/sh", arguments: ["-c", "echo kept; echo dropped >&2; exit 2"], timeout: 10,
-            stderrRouting: .discard))
+            executable: "/bin/sh", arguments: ["-c", "echo kept; echo dropped >&2; exit 2"], timeout: 10
+        ).with { $0.stderrRouting = .discard })
         XCTAssertEqual(result.exitCode, 2)
         XCTAssertEqual(result.stdout, "kept\n")
         XCTAssertEqual(result.stderr, "")
@@ -177,7 +178,8 @@ final class SubprocessStartTests: XCTestCase {
 
     func testRunBlockingOnATimeoutKillsTheChildAndReturns() {
         let result = Subprocess.runBlocking(SubprocessSpec(
-            executable: "/bin/sh", arguments: ["-c", "sleep 30"], timeout: 0.3, terminationGrace: 0.3))
+            executable: "/bin/sh", arguments: ["-c", "sleep 30"], timeout: 0.3
+        ).with { $0.terminationGrace = 0.3 })
         XCTAssertTrue(result.timedOut)
         XCTAssertFalse(result.succeeded)
         XCTAssertLessThan(result.durationMs, 5000)

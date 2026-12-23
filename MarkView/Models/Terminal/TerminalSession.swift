@@ -172,7 +172,7 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, TerminalC
     static var pageURL = Bundle.main.url(forResource: "terminal", withExtension: "html", subdirectory: "Editor")
 
     private func makeWebView() -> WKWebView {
-        let configuration = WebHost.makeConfiguration(
+        let configuration = WebHost.makeConfiguration(content: .init(
             handlers: [.message("terminal", messages)],
             userScripts: [
                 // `mvBridge.send` in the page validates every message against the contract (AR-28).
@@ -182,7 +182,7 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, TerminalC
                 WKUserScript(
                     source: "window.mvFontScale = \(Double(fontScale)); window.mvOperation = \(operationCommand != nil); \(themeFirstPaint)",
                     injectionTime: .atDocumentStart, forMainFrameOnly: true),
-            ])
+            ]))
         let view = WebHost.makeWebView(configuration: configuration)
         if let page = Self.pageURL {
             view.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())

@@ -270,10 +270,10 @@ final class BrowserSession: NSObject, ObservableObject, BrowserSaveDelegate {
         scripts.append(WKUserScript(source: BrowserPasswordScript.source, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient))
         let configuration = WebHost.makeConfiguration(
             dataStore: dataStore.map(WebHost.DataStore.store) ?? .default,
-            handlers: [agentFrames.webHostHandler, .message(BrowserPasswordScript.handlerName, passwords, in: .defaultClient)] + extraHandlers,
-            userScripts: scripts,
-            allowsPopups: true,
-            allowsElementFullscreen: true,
+            content: .init(
+                handlers: [agentFrames.webHostHandler, .message(BrowserPasswordScript.handlerName, passwords, in: .defaultClient)] + extraHandlers,
+                userScripts: scripts),
+            permissions: .init(popups: true, elementFullscreen: true),
             // Sign-in pages (Google) refuse an embedded browser that does not name itself a Safari.
             applicationName: "Version/17.0 Safari/605.1.15")
         let view = BrowserWebView(frame: NSRect(x: 0, y: 0, width: 1280, height: 800), configuration: configuration)

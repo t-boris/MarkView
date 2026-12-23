@@ -128,7 +128,7 @@ struct HTMLPreviewView: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> WKWebView {
-        let view = WebHost.makeWebView(configuration: WebHost.makeConfiguration(allowsJavaScript: false))
+        let view = WebHost.makeWebView(configuration: WebHost.makeConfiguration(permissions: .init(javaScript: false)))
         view.setValue(false, forKey: "drawsBackground")
         return view
     }

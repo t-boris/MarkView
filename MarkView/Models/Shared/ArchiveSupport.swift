@@ -231,8 +231,8 @@ enum Archive {
                             stdout: FileHandle? = nil) -> (status: Int32, output: String, error: String) {
         let result = Subprocess.runBlocking(SubprocessSpec(
             executable: executable, arguments: arguments, cwd: directory, timeout: 0,
-            maxOutputBytes: SubprocessSpec.unboundedOutput,
-            stdoutRouting: stdout.map { .descriptor($0.fileDescriptor) } ?? .capture))
+            maxOutputBytes: SubprocessSpec.unboundedOutput
+        ).with { $0.stdoutRouting = stdout.map { .descriptor($0.fileDescriptor) } ?? .capture })
         let message = result.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
         return (result.exitCode, result.stdout, String(message.suffix(600)))
     }

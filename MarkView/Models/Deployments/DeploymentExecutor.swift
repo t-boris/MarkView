@@ -102,8 +102,12 @@ struct LocalExecutor: DeploymentExecutor {
         // A login-like PATH: a GUI app does not inherit the shell's, so the CLIs (vercel, fly, aws) would not be found.
         let path = Self.searchPath(home: NSHomeDirectory())
         return CommandResult(await Subprocess.run(SubprocessSpec(
-            executable: "/bin/sh", arguments: ["-c", command], cwd: directory, environment: ["PATH": path],
-            stdin: stdin.map { Data($0.utf8) }, timeout: timeout, maxOutputBytes: CommandResult.outputCap)))
+            executable: "/bin/sh", arguments: ["-c", command], cwd: directory, timeout: timeout,
+            maxOutputBytes: CommandResult.outputCap
+        ).with {
+            $0.environment = ["PATH": path]
+            $0.stdin = stdin.map { Data($0.utf8) }
+        }))
     }
 }
 
@@ -175,8 +179,9 @@ struct SSHExecutor: DeploymentExecutor {
             return CommandResult(status: 255, stdout: "", stderr: "The environment definition is not valid: " + environment.problems.joined(separator: " "))
         }
         return CommandResult(await Subprocess.run(SubprocessSpec(
-            executable: "/usr/bin/ssh", arguments: args + [command], stdin: stdin.map { Data($0.utf8) }, timeout: timeout,
-            maxOutputBytes: CommandResult.outputCap)))
+            executable: "/usr/bin/ssh", arguments: args + [command], timeout: timeout,
+            maxOutputBytes: CommandResult.outputCap
+        ).with { $0.stdin = stdin.map { Data($0.utf8) } }))
     }
 }
 
@@ -200,8 +205,9 @@ enum HostKeys {
         let lines = scan.stdout.split(separator: "\n").map(String.init).filter { !$0.hasPrefix("#") && !$0.isEmpty }
         guard !lines.isEmpty else { return nil }
         let printed = CommandResult(await Subprocess.run(SubprocessSpec(
-            executable: "/usr/bin/ssh-keygen", arguments: ["-lf", "-"], stdin: Data((lines.joined(separator: "\n") + "\n").utf8), timeout: 10,
-            maxOutputBytes: CommandResult.outputCap)))
+            executable: "/usr/bin/ssh-keygen", arguments: ["-lf", "-"], timeout: 10,
+            maxOutputBytes: CommandResult.outputCap
+        ).with { $0.stdin = Data((lines.joined(separator: "\n") + "\n").utf8) }))
         let fingerprints = printed.stdout.split(separator: "\n").map(String.init)
         return (lines, fingerprints)
     }

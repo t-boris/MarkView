@@ -368,8 +368,11 @@ enum CLIToolLocator {
     /// exit code -2 with the elapsed time at the start of `stderr`.
     static func run(_ executable: String, _ arguments: [String], stdin: Data? = nil, timeout: TimeInterval) async -> RunResult {
         let result = await Subprocess.run(SubprocessSpec(
-            executable: executable, arguments: arguments, environment: ["PATH": subprocessPath(toolPath: executable)],
-            stdin: stdin, timeout: timeout))
+            executable: executable, arguments: arguments, timeout: timeout
+        ).with {
+            $0.environment = ["PATH": subprocessPath(toolPath: executable)]
+            $0.stdin = stdin
+        })
         if result.timedOut {
             return RunResult(exitCode: -2, stdout: result.stdout, stderr: "Timed out after \(Int(timeout))s. \(result.stderr)")
         }

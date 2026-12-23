@@ -68,11 +68,11 @@ private func check(_ condition: Bool, _ message: String, _ detail: String = "", 
     let mine = WKWebsiteDataStore.nonPersistent()
     check(WebHost.makeConfiguration(dataStore: .store(mine)).websiteDataStore === mine, ".store uses the caller's store as is (a QA player's own)")
 
-    let browser = WebHost.makeConfiguration(allowsPopups: true, allowsElementFullscreen: true, applicationName: "Version/17.0 Safari/605.1.15")
+    let browser = WebHost.makeConfiguration(permissions: .init(popups: true, elementFullscreen: true), applicationName: "Version/17.0 Safari/605.1.15")
     check(browser.preferences.javaScriptCanOpenWindowsAutomatically && browser.preferences.isElementFullscreenEnabled, "a browser tab can open popups and go full screen")
     check(browser.applicationNameForUserAgent == "Version/17.0 Safari/605.1.15", "and names itself in the user agent")
 
-    let off = WebHost.makeConfiguration(allowsJavaScript: false)
+    let off = WebHost.makeConfiguration(permissions: .init(javaScript: false))
     check(!off.defaultWebpagePreferences.allowsContentJavaScript, "a preview can turn the page's JavaScript off")
 
     let (web, window) = load("<html><body><script>document.body.setAttribute('data-ran', 'yes')</script></body></html>", configuration: off)
@@ -107,8 +107,9 @@ private func check(_ condition: Bool, _ message: String, _ detail: String = "", 
     }
     let scheme = Scheme()
     let configuration = WebHost.makeConfiguration(
-        userScripts: [script("window.__order = ['first'];"), script("window.__order.push('second');"), script("window.__order.push('end');", .atDocumentEnd)],
-        urlSchemeHandlers: [("host-test", scheme)])
+        content: .init(
+            userScripts: [script("window.__order = ['first'];"), script("window.__order.push('second');"), script("window.__order.push('end');", .atDocumentEnd)],
+            urlSchemeHandlers: [("host-test", scheme)]))
     let web = WebHost.makeWebView(frame: NSRect(x: 0, y: 0, width: 300, height: 200), configuration: configuration)
     let window = NSWindow(contentRect: web.frame, styleMask: [.titled], backing: .buffered, defer: false)
     window.alphaValue = 0
@@ -140,10 +141,10 @@ private func check(_ condition: Bool, _ message: String, _ detail: String = "", 
     let recorder = Recorder()
     let client = Recorder()
     let replies = Recorder()
-    let configuration = WebHost.makeConfiguration(
+    let configuration = WebHost.makeConfiguration(content: .init(
         handlers: [.message("alpha", recorder), .message("beta", client, in: .defaultClient), .reply("gamma", replies)],
         userScripts: [WKUserScript(source: "window.webkit.messageHandlers.beta.postMessage('from the client world')",
-                                   injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient)])
+                                   injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient)]))
     let (web, window) = load("<html><body></body></html>", configuration: configuration)
     _ = evaluate(web, "window.webkit.messageHandlers.alpha.postMessage('hello'); return 'sent'")
     spin(10) { !recorder.received.isEmpty && !client.received.isEmpty }
@@ -156,7 +157,7 @@ private func check(_ condition: Bool, _ message: String, _ detail: String = "", 
 
     // The host is gone: the page's promise is rejected with a reason, not left waiting.
     var gone: Recorder? = Recorder()
-    let configuration2 = WebHost.makeConfiguration(handlers: [.reply("gamma", gone!)])
+    let configuration2 = WebHost.makeConfiguration(content: .init(handlers: [.reply("gamma", gone!)]))
     let (web2, window2) = load("<html><body></body></html>", configuration: configuration2)
     gone = nil
     check(evaluate(web2, "try { return await window.webkit.messageHandlers.gamma.postMessage('ping') } catch (e) { return 'rejected: ' + e.message }") as? String
@@ -202,11 +203,11 @@ private func check(_ condition: Bool, _ message: String, _ detail: String = "", 
 
 @MainActor private func releaseChecks() {
 releaseTest("through WebHost a message handler that owns its web view is released with it",
-            register: { WebHost.makeConfiguration(handlers: [.message("host", $0)]) }, expectReleased: true)
+            register: { WebHost.makeConfiguration(content: .init(handlers: [.message("host", $0)])) }, expectReleased: true)
 releaseTest("through WebHost a handler with a reply that owns its web view is released with it",
-            register: { WebHost.makeConfiguration(handlers: [.reply("host", $0)]) }, expectReleased: true)
+            register: { WebHost.makeConfiguration(content: .init(handlers: [.reply("host", $0)])) }, expectReleased: true)
 releaseTest("through WebHost the same handler in the client world is released with its web view",
-            register: { WebHost.makeConfiguration(handlers: [.message("host", $0, in: .defaultClient)]) }, expectReleased: true)
+            register: { WebHost.makeConfiguration(content: .init(handlers: [.message("host", $0, in: .defaultClient)])) }, expectReleased: true)
 releaseTest("control: the same host registered with WebKit's own add(_:name:) is NOT released (the cycle the factory prevents)",
             register: { coordinator in
                 let configuration = WKWebViewConfiguration()

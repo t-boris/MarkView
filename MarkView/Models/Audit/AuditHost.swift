@@ -270,8 +270,8 @@ final class AuditHost: ObservableObject {
             let git = await AuditSource.readGit(root: root)
             guard !Task.isCancelled, let self, self.root?.standardizedFileURL == root.standardizedFileURL else { grouping.cancel(); return }
             // Whole seconds: the saved file keeps no fraction, and the run shown must equal the run read back.
-            let measuredRun = AuditRun(date: Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down)), commit: git.commit, uncommittedFiles: git.uncommittedFiles, history: git.history,
-                                       files: state.files, functions: [], types: [], skipped: files.skipped)
+            let measuredRun = AuditRun(date: Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down)), git: git,
+                                       contents: AuditRun.Contents(files: state.files, functions: [], types: [], skipped: files.skipped))
             self.stage = .components
             let components = await grouping.value
             guard !Task.isCancelled, self.root?.standardizedFileURL == root.standardizedFileURL else { return }

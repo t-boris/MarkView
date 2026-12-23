@@ -53,8 +53,11 @@ final class CockpitChild: @unchecked Sendable {
         // Standard input is the app-lifetime lease (closed by `stop`). Diagnostics go to the terminal's PTY when there is one and
         // are dropped otherwise: helper messages must not enter app logs.
         let spec = SubprocessSpec(
-            executable: executable.path, arguments: arguments, timeout: 0,
-            stderrRouting: ptyDescriptor.map { .descriptor($0) } ?? .discard, keepsInputOpen: true)
+            executable: executable.path, arguments: arguments, timeout: 0
+        ).with {
+            $0.stderrRouting = ptyDescriptor.map { .descriptor($0) } ?? .discard
+            $0.keepsInputOpen = true
+        }
         let started: SubprocessChild
         do {
             started = try Subprocess.start(spec, onStdout: { [weak self] data in self?.read(data) },

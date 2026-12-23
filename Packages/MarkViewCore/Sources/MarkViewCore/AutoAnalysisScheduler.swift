@@ -13,6 +13,7 @@ public struct AutoAnalysisScheduler: Equatable {
     /// Projects with more source files are left to the manual Refresh.
     public static let maximumSourceFiles = 5000
 
+    /// What to do now, as `decision(at:)` answers it.
     public enum Decision: Equatable {
         /// Nothing to do, and why (switch off, size cap, no change recorded).
         case nothing(reason: String)
@@ -39,13 +40,27 @@ public struct AutoAnalysisScheduler: Equatable {
     /// A scan or analysis is in progress.
     public var runActive = false
 
-    public init(enabled: Bool = true, sourceFileCount: Int? = nil, lastChange: Date? = nil,
-                lastRescan: Date? = nil, lastAIRun: Date? = nil, runActive: Bool = false) {
+    /// When the things the decision depends on last happened; nil for what has not happened yet.
+    public struct Times: Equatable {
+        public var lastChange: Date?
+        public var lastRescan: Date?
+        public var lastAIRun: Date?
+
+        /// A new project has none of them.
+        public init(lastChange: Date? = nil, lastRescan: Date? = nil, lastAIRun: Date? = nil) {
+            self.lastChange = lastChange
+            self.lastRescan = lastRescan
+            self.lastAIRun = lastAIRun
+        }
+    }
+
+    /// The state the next decision is made from.
+    public init(enabled: Bool = true, sourceFileCount: Int? = nil, times: Times = Times(), runActive: Bool = false) {
         self.enabled = enabled
         self.sourceFileCount = sourceFileCount
-        self.lastChange = lastChange
-        self.lastRescan = lastRescan
-        self.lastAIRun = lastAIRun
+        self.lastChange = times.lastChange
+        self.lastRescan = times.lastRescan
+        self.lastAIRun = times.lastAIRun
         self.runActive = runActive
     }
 
@@ -65,6 +80,7 @@ public struct AutoAnalysisScheduler: Equatable {
     /// Whether a project of `count` source files is analyzed automatically.
     public static func exceedsSizeCap(_ count: Int) -> Bool { count > maximumSourceFiles }
 
+    /// The decision at `now`, from the recorded changes and runs.
     public func decision(at now: Date) -> Decision {
         guard enabled else { return .nothing(reason: Self.switchOffReason) }
         if let count = sourceFileCount, Self.exceedsSizeCap(count) { return .nothing(reason: Self.sizeCapReason(count)) }

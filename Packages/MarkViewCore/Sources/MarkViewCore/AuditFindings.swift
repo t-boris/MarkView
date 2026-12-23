@@ -3,6 +3,7 @@ import Foundation
 // Project Audit, REQ-005 and REQ-006: what a finding is, how the files the assistant reads are grouped, which of its answers are
 // accepted, and how a finding keeps its decision from one pass to the next. No assistant and no file is touched here.
 
+/// How bad a finding is.
 public enum AuditSeverity: String, Codable, CaseIterable, Sendable {
     case critical, high, medium, low
 
@@ -10,6 +11,7 @@ public enum AuditSeverity: String, Codable, CaseIterable, Sendable {
     public var rank: Int { Self.allCases.firstIndex(of: self) ?? 0 }
 }
 
+/// How much work fixing a finding takes.
 public enum AuditEffort: String, Codable, CaseIterable, Sendable {
     case small = "S", medium = "M", large = "L"
 }
@@ -28,45 +30,40 @@ public enum AuditPrinciple: String, Codable, CaseIterable, Sendable {
     case complexity
     case size
 
+    /// The raw value as words, for example "Dependency rule".
     public var title: String {
-        switch self {
-        case .dependencyRule: return "Dependency rule"
-        case .singleResponsibility: return "Single responsibility"
-        case .hiddenCoupling: return "Hidden coupling"
-        case .duplication: return "Duplication"
-        case .errorHandling: return "Error handling"
-        case .boundaryValidation: return "Boundary validation"
-        case .naming: return "Naming"
-        case .deadCode: return "Dead code"
-        case .testability: return "Testability"
-        case .complexity: return "Complexity"
-        case .size: return "Size"
-        }
+        let words = rawValue.replacingOccurrences(of: "-", with: " ")
+        return words.prefix(1).uppercased() + words.dropFirst()
     }
 
     /// What the assistant is told to look for.
     public var question: String {
-        switch self {
-        case .dependencyRule: return "an inner layer (domain, model, core) that names an outer one (UI, framework, database, network), or a dependency that points against the project's own layering"
-        case .singleResponsibility: return "a type or function that changes for several unrelated reasons"
-        case .hiddenCoupling: return "shared mutable state, a global, an order of calls that must be known, or a type reaching through another one's internals"
-        case .duplication: return "the same rule or algorithm written in more than one place"
-        case .errorHandling: return "an error that is swallowed, turned into a default, or reported with no cause"
-        case .boundaryValidation: return "input from outside (file, network, user, another process) that is used without being checked"
-        case .naming: return "a name that says something other than what the code does"
-        case .deadCode: return "code that nothing calls, or a branch that cannot be reached"
-        case .testability: return "logic that cannot be tested without the UI, the network, the clock or the file system"
-        case .complexity: return "control flow that is hard to follow where a simpler form exists"
-        case .size: return "a file, type or function that grew too large to hold in mind"
-        }
+        guard let question = Self.questions[self] else { preconditionFailure("every AuditPrinciple has a question") }
+        return question
     }
+
+    private static let questions: [AuditPrinciple: String] = [
+        .dependencyRule: "an inner layer (domain, model, core) that names an outer one (UI, framework, database, network), or a dependency that points against the project's own layering",
+        .singleResponsibility: "a type or function that changes for several unrelated reasons",
+        .hiddenCoupling: "shared mutable state, a global, an order of calls that must be known, or a type reaching through another one's internals",
+        .duplication: "the same rule or algorithm written in more than one place",
+        .errorHandling: "an error that is swallowed, turned into a default, or reported with no cause",
+        .boundaryValidation: "input from outside (file, network, user, another process) that is used without being checked",
+        .naming: "a name that says something other than what the code does",
+        .deadCode: "code that nothing calls, or a branch that cannot be reached",
+        .testability: "logic that cannot be tested without the UI, the network, the clock or the file system",
+        .complexity: "control flow that is hard to follow where a simpler form exists",
+        .size: "a file, type or function that grew too large to hold in mind"
+    ]
 }
 
+/// The lines of a file that show a finding.
 public struct AuditEvidence: Codable, Equatable, Sendable {
     public let path: String
     public let startLine: Int
     public let endLine: Int
 
+    /// Lines are counted from 1 and both ends are included.
     public init(path: String, startLine: Int, endLine: Int) {
         self.path = path
         self.startLine = startLine
@@ -82,6 +79,7 @@ public enum AuditVerdict: String, Codable, Sendable {
     case confirmed, notConfirmed, notChecked
 }
 
+/// The kind of project record a finding was turned into.
 public enum AuditRecordKind: String, Codable, Sendable {
     case bug, feature
 }
@@ -95,6 +93,35 @@ public enum AuditDecision: Codable, Equatable, Sendable {
     case sent(assistant: String)
 }
 
+/// How a finding is classified.
+public struct AuditRating: Sendable {
+    let severity: AuditSeverity
+    let effort: AuditEffort
+    let principle: AuditPrinciple
+
+    /// The values are those of the finding's properties of the same names.
+    public init(severity: AuditSeverity, effort: AuditEffort, principle: AuditPrinciple) {
+        self.severity = severity
+        self.effort = effort
+        self.principle = principle
+    }
+}
+
+/// What a finding says: the problem, what to do about it and when it is done.
+public struct AuditAdvice: Sendable {
+    let title: String
+    let recommendation: String
+    let acceptance: String
+
+    /// The values are those of the finding's properties of the same names.
+    public init(title: String, recommendation: String, acceptance: String) {
+        self.title = title
+        self.recommendation = recommendation
+        self.acceptance = acceptance
+    }
+}
+
+/// One problem of the project, found by the assistant or made by the person from a measured item.
 public struct AuditFinding: Codable, Equatable, Sendable, Identifiable {
     /// The identity across passes: the principle, the file and the function or type the first evidence lies in.
     public let key: String
@@ -121,23 +148,22 @@ public struct AuditFinding: Codable, Equatable, Sendable, Identifiable {
     public var id: String { key }
     public var label: String { "F-" + String(format: "%03d", number) }
 
-    public init(key: String, number: Int = 0, title: String, severity: AuditSeverity, effort: AuditEffort, principle: AuditPrinciple,
-                evidence: [AuditEvidence], recommendation: String, acceptance: String, measured: Bool = false,
-                verdict: AuditVerdict = .notChecked, verdictReason: String = "", decision: AuditDecision = .undecided, gone: Bool = false) {
+    /// A finding with no number yet, not checked and not decided on.
+    public init(key: String, rating: AuditRating, advice: AuditAdvice, evidence: [AuditEvidence], measured: Bool = false) {
         self.key = key
-        self.number = number
-        self.title = title
-        self.severity = severity
-        self.effort = effort
-        self.principle = principle
+        number = 0
+        title = advice.title
+        severity = rating.severity
+        effort = rating.effort
+        principle = rating.principle
         self.evidence = evidence
-        self.recommendation = recommendation
-        self.acceptance = acceptance
+        recommendation = advice.recommendation
+        acceptance = advice.acceptance
         self.measured = measured
-        self.verdict = verdict
-        self.verdictReason = verdictReason
-        self.decision = decision
-        self.gone = gone
+        verdict = .notChecked
+        verdictReason = ""
+        decision = .undecided
+        gone = false
     }
 
     /// The finding as the text of a record or of a request to fix it: evidence, recommendation and the acceptance count.
@@ -161,6 +187,7 @@ public struct AuditFinding: Codable, Equatable, Sendable, Identifiable {
 
 /// A finding as the assistant returns it; nothing in it is trusted before `AuditFindings.accept`.
 public struct AuditFindingDraft: Codable, Equatable, Sendable {
+    /// The lines a draft cites, with the JSON names the assistant is asked to use.
     public struct Lines: Codable, Equatable, Sendable {
         public var path: String
         public var startLine: Int
@@ -170,6 +197,7 @@ public struct AuditFindingDraft: Codable, Equatable, Sendable {
             case path, startLine = "start_line", endLine = "end_line"
         }
 
+        /// Lines are counted from 1 and both ends are included.
         public init(path: String, startLine: Int, endLine: Int) {
             self.path = path
             self.startLine = startLine
@@ -187,16 +215,29 @@ public struct AuditFindingDraft: Codable, Equatable, Sendable {
     /// In the audit of a change: whether the reviewer says the change itself brought the problem.
     public var introduced: Bool?
 
-    public init(title: String, severity: String, effort: String, principle: String, evidence: [Lines], recommendation: String, acceptance: String,
-                introduced: Bool? = nil) {
-        self.introduced = introduced
-        self.title = title
-        self.severity = severity
-        self.effort = effort
-        self.principle = principle
+    /// The classification as the assistant wrote it, before it is matched against the known values.
+    public struct Rating: Sendable {
+        let severity: String
+        let effort: String
+        let principle: String
+
+        /// The values are those of the draft's properties of the same names.
+        public init(severity: String, effort: String, principle: String) {
+            self.severity = severity
+            self.effort = effort
+            self.principle = principle
+        }
+    }
+
+    /// A draft that does not say whether a change introduced the problem.
+    public init(rating: Rating, advice: AuditAdvice, evidence: [Lines]) {
+        title = advice.title
+        severity = rating.severity
+        effort = rating.effort
+        principle = rating.principle
         self.evidence = evidence
-        self.recommendation = recommendation
-        self.acceptance = acceptance
+        recommendation = advice.recommendation
+        acceptance = advice.acceptance
     }
 }
 
@@ -206,6 +247,7 @@ public struct AuditVerdictDraft: Codable, Equatable, Sendable {
     public var verdict: String
     public var reason: String
 
+    /// `index` counts from 1.
     public init(index: Int, verdict: String, reason: String) {
         self.index = index
         self.verdict = verdict
@@ -213,6 +255,7 @@ public struct AuditVerdictDraft: Codable, Equatable, Sendable {
     }
 }
 
+/// Whether a slice has been read by the assistant.
 public enum AuditSliceState: String, Codable, Sendable {
     case notRead, read, failed
 }
@@ -227,6 +270,7 @@ public struct AuditSlice: Codable, Equatable, Sendable, Identifiable {
     /// Why the slice failed.
     public var problem: String
 
+    /// A slice starts unread.
     public init(id: Int, folder: String, files: [String], state: AuditSliceState = .notRead, problem: String = "") {
         self.id = id
         self.folder = folder
@@ -236,28 +280,7 @@ public struct AuditSlice: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
-/// The findings of a project, saved beside its last run.
-public struct AuditFindingsFile: Codable, Equatable, Sendable {
-    /// When the last semantic pass ended; nil when there was none (the findings were all made by the person).
-    public var date: Date?
-    public var commit: String?
-    /// The assistant and model of the last pass, as shown before it started.
-    public var assistant: String
-    public var slices: [AuditSlice]
-    public var findings: [AuditFinding]
-    /// Findings of the last pass whose cited file or lines do not exist.
-    public var dropped: Int
-
-    public init(date: Date? = nil, commit: String? = nil, assistant: String = "", slices: [AuditSlice] = [], findings: [AuditFinding] = [], dropped: Int = 0) {
-        self.date = date
-        self.commit = commit
-        self.assistant = assistant
-        self.slices = slices
-        self.findings = findings
-        self.dropped = dropped
-    }
-}
-
+/// The rules of a semantic pass: what it reads, which answers are accepted, and the findings the person makes.
 public enum AuditFindings {
     public static let defaultFileCount = 30
     public static let filesPerSlice = 5
@@ -299,40 +322,69 @@ public enum AuditFindings {
         var findings: [AuditFinding] = []
         var dropped = 0
         for draft in drafts {
-            let evidence = draft.evidence.map { AuditEvidence(path: normalized($0.path), startLine: $0.startLine, endLine: $0.endLine) }
-            let title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard let severity = AuditSeverity(rawValue: draft.severity.lowercased()),
-                  let effort = AuditEffort(rawValue: draft.effort.uppercased()),
-                  let principle = AuditPrinciple(rawValue: draft.principle.lowercased()),
-                  !title.isEmpty, let first = evidence.first,
-                  evidence.allSatisfy({ item in
-                      guard let count = lines[item.path] else { return false }
-                      return item.startLine >= 1 && item.startLine <= item.endLine && item.endLine <= count
-                  })
-            else {
+            guard let cited = citation(of: draft, lines: lines) else {
                 dropped += 1
                 continue
             }
-            var key = [principle.rawValue, first.path, symbol(at: first, in: run)].joined(separator: "|")
-            // Two findings of one principle in one function are two findings.
-            var copy = 2
-            let base = key
-            while findings.contains(where: { $0.key == key }) {
-                key = "\(base)#\(copy)"
-                copy += 1
-            }
-            var finding = AuditFinding(key: key, title: title, severity: severity, effort: effort, principle: principle, evidence: evidence,
-                                       recommendation: draft.recommendation.trimmingCharacters(in: .whitespacesAndNewlines),
-                                       acceptance: draft.acceptance.trimmingCharacters(in: .whitespacesAndNewlines))
+            let key = uniqueKey([cited.rating.principle.rawValue, cited.first.path, symbol(at: cited.first, in: run)].joined(separator: "|"),
+                                among: findings)
+            var finding = AuditFinding(key: key, rating: cited.rating, advice: cited.advice, evidence: cited.evidence)
             if let changed {
-                let touches = evidence.contains { item in
-                    (changed[item.path] ?? []).contains { $0.overlaps(item.startLine...item.endLine) }
-                }
-                finding.preExisting = !(touches && draft.introduced != false)
+                finding.preExisting = !(touches(cited.evidence, changed: changed) && draft.introduced != false)
             }
             findings.append(finding)
         }
         return (findings, dropped)
+    }
+
+    /// A draft whose values are known and whose citations exist.
+    private struct Citation {
+        let rating: AuditRating
+        let advice: AuditAdvice
+        let evidence: [AuditEvidence]
+        let first: AuditEvidence
+    }
+
+    /// Nil when a value is unknown, the title is empty, nothing is cited, or a cited file or line does not exist.
+    private static func citation(of draft: AuditFindingDraft, lines: [String: Int]) -> Citation? {
+        let evidence = draft.evidence.map { AuditEvidence(path: normalized($0.path), startLine: $0.startLine, endLine: $0.endLine) }
+        let title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let rating = rating(of: draft), !title.isEmpty, let first = evidence.first,
+              evidence.allSatisfy({ exists($0, lines: lines) })
+        else { return nil }
+        let advice = AuditAdvice(title: title, recommendation: draft.recommendation.trimmingCharacters(in: .whitespacesAndNewlines),
+                                 acceptance: draft.acceptance.trimmingCharacters(in: .whitespacesAndNewlines))
+        return Citation(rating: rating, advice: advice, evidence: evidence, first: first)
+    }
+
+    private static func rating(of draft: AuditFindingDraft) -> AuditRating? {
+        guard let severity = AuditSeverity(rawValue: draft.severity.lowercased()),
+              let effort = AuditEffort(rawValue: draft.effort.uppercased()),
+              let principle = AuditPrinciple(rawValue: draft.principle.lowercased())
+        else { return nil }
+        return AuditRating(severity: severity, effort: effort, principle: principle)
+    }
+
+    private static func exists(_ item: AuditEvidence, lines: [String: Int]) -> Bool {
+        guard let count = lines[item.path] else { return false }
+        return item.startLine >= 1 && item.startLine <= item.endLine && item.endLine <= count
+    }
+
+    /// Two findings of one principle in one function are two findings.
+    private static func uniqueKey(_ base: String, among findings: [AuditFinding]) -> String {
+        var key = base
+        var copy = 2
+        while findings.contains(where: { $0.key == key }) {
+            key = "\(base)#\(copy)"
+            copy += 1
+        }
+        return key
+    }
+
+    private static func touches(_ evidence: [AuditEvidence], changed: [String: [ClosedRange<Int>]]) -> Bool {
+        evidence.contains { item in
+            (changed[item.path] ?? []).contains { $0.overlaps(item.startLine...item.endLine) }
+        }
     }
 
     private static func normalized(_ path: String) -> String {
@@ -374,97 +426,35 @@ public enum AuditFindings {
         if AuditThresholds.parameters.level(of: function.parameters) != .ok {
             goals.append("parameters of \(function.name) ≤ \(AuditThresholds.parameters.warning) (now \(function.parameters))")
         }
+        let advice = AuditAdvice(
+            title: "\(function.name): complexity \(function.complexity), \(function.length) lines, \(function.parameters) parameters",
+            recommendation: "Split \(function.name) into smaller functions with one purpose each, keeping its behaviour.",
+            acceptance: goals.isEmpty ? "\(function.name) is under every threshold" : goals.joined(separator: "; "))
         return AuditFinding(
             key: "measured|function|\(function.path)|\(function.name)",
-            title: "\(function.name): complexity \(function.complexity), \(function.length) lines, \(function.parameters) parameters",
-            severity: function.worstLevel == .high ? .high : .medium, effort: .medium,
-            principle: tooComplex || !tooLong ? .complexity : .size,
+            rating: AuditRating(severity: function.worstLevel == .high ? .high : .medium, effort: .medium,
+                                principle: tooComplex || !tooLong ? .complexity : .size),
+            advice: advice,
             evidence: [AuditEvidence(path: function.path, startLine: function.line, endLine: function.line)],
-            recommendation: "Split \(function.name) into smaller functions with one purpose each, keeping its behaviour.",
-            acceptance: goals.isEmpty ? "\(function.name) is under every threshold" : goals.joined(separator: "; "),
             measured: true)
     }
 
     /// A dependency-rule violation as a finding the person makes (REQ-006).
     public static func finding(for violation: AuditViolation) -> AuditFinding {
         let outward = violation.rule == .outward
-        return AuditFinding(
-            key: "measured|violation|\(violation.key)",
+        let advice = AuditAdvice(
             title: outward ? "\(violation.path) (\(violation.from)) \(violation.what), which is in \(violation.to ?? "")"
                 : "\(violation.path), in the pure layer \(violation.from), \(violation.what)",
-            severity: outward ? .high : .medium, effort: .medium, principle: .dependencyRule,
-            evidence: [AuditEvidence(path: violation.path, startLine: violation.line, endLine: violation.line)],
             recommendation: outward
                 ? "Make \(violation.from) depend on a protocol or a value it declares itself, and let \(violation.to ?? "the outer layer") provide it."
                 : "Move the framework work behind a protocol that \(violation.from) declares and an outer layer implements.",
             acceptance: outward ? "uses of \(violation.to ?? "the outer layer") in \(violation.path) = 0"
-                : "UI, storage, network or process framework uses in \(violation.path) = 0",
+                : "UI, storage, network or process framework uses in \(violation.path) = 0")
+        return AuditFinding(
+            key: "measured|violation|\(violation.key)",
+            rating: AuditRating(severity: outward ? .high : .medium, effort: .medium, principle: .dependencyRule),
+            advice: advice,
+            evidence: [AuditEvidence(path: violation.path, startLine: violation.line, endLine: violation.line)],
             measured: true)
-    }
-}
-
-extension AuditFindingsFile {
-    /// Adds a finding the person made; one that is already known is left as it is. Returns its key.
-    @discardableResult
-    public mutating func add(_ finding: AuditFinding) -> String {
-        if let index = findings.firstIndex(where: { $0.key == finding.key }) {
-            findings[index].gone = false
-            return finding.key
-        }
-        var finding = finding
-        finding.number = nextNumber
-        findings.append(finding)
-        return finding.key
-    }
-
-    private var nextNumber: Int { (findings.map(\.number).max() ?? 0) + 1 }
-
-    /// Takes the findings of a pass. A finding found again keeps its number and its decision; one that was known, lies in a file
-    /// the pass read and was not found again is shown as gone, and is forgotten by the next pass unless the person decided on it.
-    public mutating func take(_ found: [AuditFinding], readFiles: Set<String>) {
-        var seen: Set<String> = []
-        for var finding in found {
-            seen.insert(finding.key)
-            if let index = findings.firstIndex(where: { $0.key == finding.key }) {
-                finding.number = findings[index].number
-                finding.decision = findings[index].decision
-                findings[index] = finding
-            } else {
-                finding.number = nextNumber
-                findings.append(finding)
-            }
-        }
-        findings = findings.compactMap { finding in
-            guard !finding.measured, !seen.contains(finding.key), let path = finding.evidence.first?.path, readFiles.contains(path) else { return finding }
-            if finding.gone, finding.decision == .undecided { return nil }
-            var finding = finding
-            finding.gone = true
-            return finding
-        }
-    }
-
-    /// After a new measurement: a finding made from a measured item is gone when the item is no longer over a threshold
-    /// (a function), no longer in the project (a file), or no longer reported by the dependency rule (a violation).
-    public mutating func refreshMeasured(run: AuditRun) {
-        let over = Set(run.functions.filter { $0.worstLevel != .ok }.map { "measured|function|\($0.path)|\($0.name)" })
-        let files = Set(run.files.map { "measured|hotspot|\($0.path)" })
-        let violations = Set((run.layers?.violations ?? []).map { "measured|violation|\($0.key)" })
-        for index in findings.indices where findings[index].measured {
-            let key = findings[index].key
-            // A violation's finding is judged only by a run that checked the rule.
-            if key.hasPrefix("measured|violation|"), run.layers == nil { continue }
-            findings[index].gone = !(over.contains(key) || files.contains(key) || violations.contains(key))
-        }
-    }
-
-    public mutating func decide(_ keys: Set<String>, _ decision: AuditDecision) {
-        for index in findings.indices where keys.contains(findings[index].key) {
-            findings[index].decision = decision
-        }
-    }
-
-    /// Worst first; gone findings last.
-    public var ordered: [AuditFinding] {
-        findings.sorted { ($0.gone ? 1 : 0, $0.severity.rank, $0.number) < ($1.gone ? 1 : 0, $1.severity.rank, $1.number) }
     }
 }

@@ -3,6 +3,7 @@ import Foundation
 /// Search inside the source files of a Code Organism snapshot: the organism's search finds names by itself, and asks
 /// here for the files whose text holds the query.
 public enum OrganismContentSearch {
+    /// One file that holds the query.
     public struct Hit: Codable, Equatable, Sendable {
         public var filePath: String
         /// The first line that holds the query, 1-based.
@@ -11,6 +12,7 @@ public enum OrganismContentSearch {
         public var count: Int
         public var snippet: String
 
+        /// A hit as the search found it.
         public init(filePath: String, line: Int, count: Int, snippet: String) {
             self.filePath = filePath
             self.line = line
@@ -19,12 +21,14 @@ public enum OrganismContentSearch {
         }
     }
 
+    /// The files that answer one query.
     public struct Result: Codable, Equatable, Sendable {
         public var query: String
         public var hits: [Hit]
         /// True when more files matched than `hits` holds.
         public var truncated: Bool
 
+        /// The answer to `query`; `truncated` says the hit list was cut short.
         public init(query: String, hits: [Hit], truncated: Bool) {
             self.query = query
             self.hits = hits

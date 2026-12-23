@@ -543,7 +543,8 @@ final class ProjectContext: ObservableObject, ProjectProviding {
         structuralIndexProgress = "Indexing…"  // footer only; updated from child stderr
         // Stream the child's stderr live so its progress shows in the footer (the runner drains the pipe, so the
         // child never blocks on a full buffer).
-        let spec = SubprocessSpec(executable: exePath, arguments: ["--dde-index", url.path], timeout: 0, stdoutRouting: .discard)
+        let spec = SubprocessSpec(executable: exePath, arguments: ["--dde-index", url.path], timeout: 0)
+            .with { $0.stdoutRouting = .discard }
         do {
             let child = try Subprocess.start(spec, onStderr: { [weak self] data in
                 guard let chunk = String(data: data, encoding: .utf8) else { return }

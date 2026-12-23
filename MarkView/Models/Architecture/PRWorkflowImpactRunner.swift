@@ -29,26 +29,28 @@ enum PRWorkflowImpactRunner {
         root: URL,
         projectRoot: URL
     ) -> PRWorkflowImpactReport {
-        let qaLinks = WorkflowQALinkStore.links(root: projectRoot)
-        let qaScenarios = WorkflowQALinkStore.loadScenarios(root: projectRoot)
+        let qa = WorkflowQAContext(
+            links: WorkflowQALinkStore.links(root: projectRoot),
+            scenarios: WorkflowQALinkStore.loadScenarios(root: projectRoot)
+        )
         if scenarios.isEmpty {
-            return PRWorkflowImpactReport(coverageComplete: true, evaluatedWorkflowCount: 0)
+            return PRWorkflowImpactReport(coverage: .init(isComplete: true, evaluatedWorkflowCount: 0))
+        }
+
+        func report(_ revisions: PRRevisionFiles) -> PRWorkflowImpactReport {
+            PRWorkflowImpactAnalyzer.analyze(PRWorkflowImpactAnalyzer.Input(
+                diffText: diffText,
+                scenarios: scenarios,
+                revisions: revisions,
+                currentSignatures: currentSignatures,
+                qa: qa
+            ))
         }
 
         let parsedDiff = UnifiedDiffParser.parse(diffText)
         let revisionsAvailable = baseCommit.map(isSafeGitRev) ?? false
         guard revisionsAvailable, let baseCommit else {
-            return PRWorkflowImpactAnalyzer.analyze(PRWorkflowImpactAnalyzer.Input(
-                diffText: diffText,
-                scenarios: scenarios,
-                baseFiles: [:],
-                headFiles: [:],
-                originFilesByPathAndHash: [:],
-                currentSignatures: currentSignatures,
-                revisionsAvailable: false,
-                qaLinks: qaLinks,
-                qaScenarios: qaScenarios
-            ))
+            return report(PRRevisionFiles(available: false))
         }
 
         let allOldPaths = Set(parsedDiff.compactMap(\.oldPath).filter(isSafeRelativePath))
@@ -67,17 +69,7 @@ enum PRWorkflowImpactRunner {
 
         if let headCommit {
             guard isSafeGitRev(headCommit) else {
-                return PRWorkflowImpactAnalyzer.analyze(PRWorkflowImpactAnalyzer.Input(
-                    diffText: diffText,
-                    scenarios: scenarios,
-                    baseFiles: [:],
-                    headFiles: [:],
-                    originFilesByPathAndHash: [:],
-                    currentSignatures: currentSignatures,
-                    revisionsAvailable: false,
-                    qaLinks: qaLinks,
-                    qaScenarios: qaScenarios
-                ))
+                return report(PRRevisionFiles(available: false))
             }
             baseFiles = readGitFiles(paths: candidatePaths, commit: baseCommit, root: root)
             headFiles = readGitFiles(paths: candidatePaths, commit: headCommit, root: root)
@@ -113,17 +105,7 @@ enum PRWorkflowImpactRunner {
             root: root
         )
 
-        return PRWorkflowImpactAnalyzer.analyze(PRWorkflowImpactAnalyzer.Input(
-            diffText: diffText,
-            scenarios: scenarios,
-            baseFiles: baseFiles,
-            headFiles: headFiles,
-            originFilesByPathAndHash: originFilesByPathAndHash,
-            currentSignatures: currentSignatures,
-            revisionsAvailable: true,
-            qaLinks: qaLinks,
-            qaScenarios: qaScenarios
-        ))
+        return report(PRRevisionFiles(base: baseFiles, head: headFiles, originByPathAndHash: originFilesByPathAndHash))
     }
 
     /// Loads current QA links/scenarios for the web payload and refreshes `pr.workflowImpact` in place.
@@ -161,10 +143,11 @@ enum PRWorkflowImpactRunner {
             executable: "/usr/bin/env",
             arguments: ["git", "-C", root.path, "show", "\(commit):\(path)"],
             timeout: 10,
-            maxOutputBytes: maxFileBytes,
-            stderrRouting: .discard,
-            terminateOnOverflow: true
-        ))
+            maxOutputBytes: maxFileBytes
+        ).with {
+            $0.stderrRouting = .discard
+            $0.terminateOnOverflow = true
+        })
         guard result.succeeded, !result.truncated, !result.stdout.utf8.contains(0) else { return nil }
         return RevisionFileContent(path: path, text: result.stdout)
     }
@@ -285,11 +268,12 @@ enum PRWorkflowImpactRunner {
         let result = Subprocess.runBlocking(SubprocessSpec(
             executable: "/usr/bin/env",
             arguments: ["git", "-C", root.path, "cat-file", "--batch"],
-            stdin: Data(stdinText.utf8),
             timeout: 15,
-            maxOutputBytes: batchMaxOutputBytes,
-            stderrRouting: .discard
-        ))
+            maxOutputBytes: batchMaxOutputBytes
+        ).with {
+            $0.stdin = Data(stdinText.utf8)
+            $0.stderrRouting = .discard
+        })
         guard result.succeeded, !result.truncated else { return nil }
         return parseCatFileBatch(stdout: result.stdout, chunk: chunk)
     }
@@ -407,9 +391,8 @@ enum PRWorkflowImpactRunner {
             executable: "/usr/bin/env",
             arguments: ["git", "-C", root.path, "log", "-n", "\(maxOriginCommitsPerFile)", "--format=%H", "--", path],
             timeout: 10,
-            maxOutputBytes: 64 * 1024,
-            stderrRouting: .discard
-        ))
+            maxOutputBytes: 64 * 1024
+        ).with { $0.stderrRouting = .discard })
         guard result.succeeded else { return [] }
         var seen = Set<String>()
         var commits: [String] = []

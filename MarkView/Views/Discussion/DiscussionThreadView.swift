@@ -16,14 +16,14 @@ struct DiscussionThreadView: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> WKWebView {
-        let configuration = WebHost.makeConfiguration(
+        let configuration = WebHost.makeConfiguration(content: .init(
             handlers: [.message("discussion", context.coordinator.messages)],
             userScripts: [
                 // `mvBridge.send` in the page validates every message against the contract (AR-28).
                 context.coordinator.messages.contract.userScript,
                 // The first paint already has this window's theme; later changes arrive through `mvSetTheme`.
                 WKUserScript(source: theme.firstPaintScript, injectionTime: .atDocumentStart, forMainFrameOnly: true),
-            ])
+            ]))
         let view = WebHost.makeWebView(configuration: configuration)
         view.navigationDelegate = context.coordinator
         view.setValue(false, forKey: "drawsBackground")

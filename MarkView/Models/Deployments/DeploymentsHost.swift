@@ -62,7 +62,8 @@ final class DeploymentsHost {
     func askAssistant(_ id: String, question: String, logTitle: String? = nil, log: String? = nil) {
         guard let env = store.environment(id) else { return }
         guard !assistants.assistantIsBusy else { store.lastError = "The assistant is still working."; return }
-        let prompt = DeploymentPrompt.ask(environment: env.name, id: env.id, question: question, report: store.report(for: id), logTitle: logTitle, log: log)
+        let excerpt = log.map { DeploymentPrompt.LogExcerpt(title: logTitle, text: $0) }
+        let prompt = DeploymentPrompt.ask(environment: env.name, id: env.id, question: question, report: store.report(for: id), log: excerpt)
         assistants.sendToAssistant(prompt, submit: true, work: .parts)
     }
 }

@@ -16,8 +16,9 @@ enum StudioProcess {
     static func run(_ executable: String, _ arguments: [String], in directory: URL? = nil, input: Data? = nil,
                     timeout: TimeInterval? = nil) async -> Output {
         let result = await Subprocess.run(SubprocessSpec(
-            executable: executable, arguments: arguments, cwd: directory, stdin: input,
-            timeout: timeout ?? 0, maxOutputBytes: SubprocessSpec.unboundedOutput))
+            executable: executable, arguments: arguments, cwd: directory,
+            timeout: timeout ?? 0, maxOutputBytes: SubprocessSpec.unboundedOutput
+        ).with { $0.stdin = input })
         return Output(status: result.exitCode, stdout: result.stdout, stderr: result.stderr)
     }
 

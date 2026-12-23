@@ -59,7 +59,7 @@ private enum CollectorChecks {
         let env = ["GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1",
                    "GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_0": "core.hooksPath", "GIT_CONFIG_VALUE_0": "/dev/null",
                    "GIT_CONFIG_KEY_1": "commit.gpgsign", "GIT_CONFIG_VALUE_1": "false", "GIT_TERMINAL_PROMPT": "0"]
-        let result = Subprocess.runBlocking(SubprocessSpec(executable: "/usr/bin/git", arguments: args, cwd: root, environment: env))
+        let result = Subprocess.runBlocking(SubprocessSpec(executable: "/usr/bin/git", arguments: args, cwd: root).with { $0.environment = env })
         XCTAssertEqual(result.exitCode, 0, "git fixture failed")
         return result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
     }

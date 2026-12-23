@@ -23,8 +23,14 @@ final class RemoteCommand: @unchecked Sendable {
         // The agent that started MarkView must not leak its own markers into the command.
         let inherited = ProcessInfo.processInfo.environment.keys.filter { $0 == "CLAUDECODE" || $0.hasPrefix("CLAUDE_CODE_") }
         let spec = SubprocessSpec(
-            executable: "/bin/zsh", arguments: ["-l", "-c", command], cwd: directory, environment: environment,
-            removedEnvironment: Set(inherited), timeout: 0, stderrRouting: .mergedWithStdout, keepsInputOpen: true, terminationGrace: 2)
+            executable: "/bin/zsh", arguments: ["-l", "-c", command], cwd: directory, timeout: 0
+        ).with {
+            $0.environment = environment
+            $0.removedEnvironment = Set(inherited)
+            $0.stderrRouting = .mergedWithStdout
+            $0.keepsInputOpen = true
+            $0.terminationGrace = 2
+        }
         // Output arrives in chunks while the command runs, and the exit follows the last chunk: polling never waits for EOF,
         // so a background process that keeps the pipe open does not hold the command's answer back.
         let started = try Subprocess.start(spec, onStdout: { [weak self] data in

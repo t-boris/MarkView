@@ -25,6 +25,7 @@ public final class PTYWriter {
     /// Bytes still waiting for the program to read.
     public var pendingCount: Int { pending.count }
 
+    /// Queues `data` after any earlier bytes and sends as much as the PTY takes now; ignored after `cancel`.
     public func write(_ data: Data) {
         guard !closed, !data.isEmpty else { return }
         pending.append(data)

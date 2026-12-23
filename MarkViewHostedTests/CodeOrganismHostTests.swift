@@ -52,8 +52,7 @@ private enum OrganismHostFixture {
             executable: "/usr/bin/env",
             arguments: ["git", "-C", dir.path] + args,
             timeout: 15,
-            maxOutputBytes: 1024 * 1024,
-            stderrRouting: .capture
+            maxOutputBytes: 1024 * 1024
         ))
         guard result.succeeded else {
             throw NSError(
@@ -1242,13 +1241,13 @@ extension EditorHostTests {
             let site = ProcessGraph.Source(path: path, line: 4, endLine: 4)
             let nodes = ["start", "quote", "reserve", "wait"].map { id in
                 ProcessGraph.Node(id: id, kind: id == "start" ? .fork : id == "wait" ? .join : .action,
-                                  title: id, explanation: "Promise.all", input: "", output: "", sources: [site])
+                                  details: .init(title: id, explanation: "Promise.all", input: "", output: ""), sources: [site])
             }
             let edges = ["quote", "reserve"].flatMap { id in
-                [ProcessGraph.Edge(id: id, from: "start", to: id, kind: .parallel, label: "Start", sources: [site]),
-                 ProcessGraph.Edge(id: id + "-done", from: id, to: "wait", label: "Fulfilled", sources: [site])]
+                [ProcessGraph.Edge(id: id, ends: .init(from: "start", to: id), kind: .parallel, label: "Start", sources: [site]),
+                 ProcessGraph.Edge(id: id + "-done", ends: .init(from: id, to: "wait"), label: "Fulfilled", sources: [site])]
             }
-            let graph = ProcessGraph(title: "Saved check", question: "What can run together?", takeaway: "Both", nodes: nodes, edges: edges)
+            let graph = ProcessGraph(summary: .init(title: "Saved check", question: "What can run together?", takeaway: "Both"), nodes: nodes, edges: edges)
             let inspected = try ProcessGraphSource.inspect(graph, root: repo, allowedPaths: [path])
             return (try OrganismHostFixture.git(["rev-parse", "HEAD"], in: repo),
                     ProcessScenario(graph: graph, signatures: inspected.signatures, sourceHashes: inspected.hashes))

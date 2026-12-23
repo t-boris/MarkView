@@ -45,10 +45,10 @@ struct EditorView: NSViewRepresentable {
             }
         }
 
-        let config = WebHost.makeConfiguration(
+        let config = WebHost.makeConfiguration(content: .init(
             handlers: [.message("bridge", context.coordinator.bridge.messages)],
             urlSchemeHandlers: [(DataFileSchemeHandler.scheme, dataFiles), (DocumentFileSchemeHandler.scheme, documentFiles),
-                                (PrototypeSchemeHandler.scheme, EditorPage.resourceHandler(root: context.coordinator.editorResourceBaseURL))])
+                                (PrototypeSchemeHandler.scheme, EditorPage.resourceHandler(root: context.coordinator.editorResourceBaseURL))]))
         let webView = WebHost.makeWebView(configuration: config)
         webView.setValue(false, forKey: "drawsBackground")
         webView.navigationDelegate = context.coordinator

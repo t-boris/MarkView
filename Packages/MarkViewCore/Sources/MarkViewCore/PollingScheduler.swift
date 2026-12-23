@@ -40,6 +40,7 @@ public final class PollingScheduler {
         return scheduler
     }()
 
+    /// A scheduler with no jobs; `isAppActive` is what holds until `followApp` or `setAppActive` says otherwise.
     public init(isAppActive: Bool = true,
                 sleep: @escaping Sleep = { seconds in try await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000)) },
                 now: @escaping Now = { Date() }) {
@@ -118,12 +119,17 @@ public final class PollingScheduler {
         job.task = Task { [weak self] in
             var wait = delay
             while !Task.isCancelled {
-                if wait > 0 { do { try await sleep(wait) } catch { return } }
-                guard !Task.isCancelled, let self, let interval = await self.run(key) else { return }
+                guard await Self.pause(wait, using: sleep), let interval = await self?.run(key) else { return }
                 wait = interval
             }
         }
         jobs[key] = job
+    }
+
+    /// Waits for the next run; false when the job was cancelled meanwhile.
+    private static func pause(_ seconds: TimeInterval, using sleep: Sleep) async -> Bool {
+        if seconds > 0 { do { try await sleep(seconds) } catch { return false } }
+        return !Task.isCancelled
     }
 
     /// One run of the job of `key`; its interval for the next one, or nil when the job ended or paused meanwhile.

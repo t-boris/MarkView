@@ -248,8 +248,8 @@ final class StudioSession: NSObject, ObservableObject, Identifiable, WKNavigatio
 
         let configuration = WebHost.makeConfiguration(
             dataStore: .nonPersistent,
-            handlers: [.reply(StudioBridge.handlerName, handler)],
-            allowsPopups: true,
+            content: .init(handlers: [.reply(StudioBridge.handlerName, handler)]),
+            permissions: .init(popups: true),
             applicationName: "Version/17.0 Safari/605.1.15 MarkViewUIStudio")
         webView = WebHost.makeWebView(frame: CGRect(x: 0, y: 0, width: first.viewport.width, height: first.viewport.height),
                                       configuration: configuration)

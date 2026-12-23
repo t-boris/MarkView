@@ -17,6 +17,7 @@ public final class TaskBag {
     private var entries: [String: Entry] = [:]
     private var serial: UInt64 = 0
 
+    /// An empty bag; its owner keeps it for as long as the work may run.
     public init() {}
 
     /// The owner is gone: whatever it still tracks stops with it.
@@ -49,6 +50,8 @@ public final class TaskBag {
 
     /// The tasks that are tracked and have not ended.
     public var activeCount: Int { entries.count }
+
+    /// Whether work is still running under `key`, so a caller can avoid starting it twice.
     public func contains(key: String) -> Bool { entries[key] != nil }
 
     /// A task that ended leaves the bag, unless a newer task already took its key.

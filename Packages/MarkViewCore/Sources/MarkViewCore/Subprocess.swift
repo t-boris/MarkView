@@ -7,53 +7,45 @@ public struct SubprocessSpec: Sendable {
     public var arguments: [String]
     public var cwd: URL?
     /// Extra environment variables merged into the inherited process environment (and `settings.cli.extraPATH`).
-    public var environment: [String: String]?
+    public var environment: [String: String]? = nil
     /// Inherited variables the child must not see (a token of another account, a parent agent's markers); applied after the merge.
-    public var removedEnvironment: Set<String>
+    public var removedEnvironment: Set<String> = []
     /// Written to the child's standard input, which is then closed. nil leaves the child `/dev/null`.
-    public var stdin: Data?
+    public var stdin: Data? = nil
     /// Seconds before the child's group is terminated; `<= 0` means no limit.
     public var timeout: TimeInterval
     /// Cap on what `run` keeps of each captured stream (the rest is read and dropped).
     public var maxOutputBytes: Int
     /// Where standard output and standard error go (`.capture`: read by the parent).
-    public var stdoutRouting: SubprocessRouting
-    public var stderrRouting: SubprocessRouting
+    public var stdoutRouting: SubprocessRouting = .capture
+    public var stderrRouting: SubprocessRouting = .capture
     /// Gives the child an input pipe that stays open for `SubprocessChild.writeInput` (`Subprocess.start` only).
-    public var keepsInputOpen: Bool
+    public var keepsInputOpen: Bool = false
     /// Seconds between SIGTERM and SIGKILL when the child's group is terminated.
-    public var terminationGrace: TimeInterval
+    public var terminationGrace: TimeInterval = 0.5
     /// `run` ends the child as soon as a captured stream passes `maxOutputBytes` (`SubprocessResult.truncated`).
-    public var terminateOnOverflow: Bool
+    public var terminateOnOverflow: Bool = false
 
+    /// A command with what nearly every caller decides; the rarer settings keep their defaults and are set with `with`.
     public init(
         executable: String,
         arguments: [String] = [],
         cwd: URL? = nil,
-        environment: [String: String]? = nil,
-        removedEnvironment: Set<String> = [],
-        stdin: Data? = nil,
         timeout: TimeInterval = 30,
-        maxOutputBytes: Int = 4 * 1024 * 1024,
-        stdoutRouting: SubprocessRouting = .capture,
-        stderrRouting: SubprocessRouting = .capture,
-        keepsInputOpen: Bool = false,
-        terminationGrace: TimeInterval = 0.5,
-        terminateOnOverflow: Bool = false
+        maxOutputBytes: Int = 4 * 1024 * 1024
     ) {
         self.executable = executable
         self.arguments = arguments
         self.cwd = cwd
-        self.environment = environment
-        self.removedEnvironment = removedEnvironment
-        self.stdin = stdin
         self.timeout = timeout
         self.maxOutputBytes = maxOutputBytes
-        self.stdoutRouting = stdoutRouting
-        self.stderrRouting = stderrRouting
-        self.keepsInputOpen = keepsInputOpen
-        self.terminationGrace = terminationGrace
-        self.terminateOnOverflow = terminateOnOverflow
+    }
+
+    /// This spec with `change` applied: `SubprocessSpec(executable: path).with { $0.stdin = data }`.
+    public func with(_ change: (inout SubprocessSpec) -> Void) -> SubprocessSpec {
+        var spec = self
+        change(&spec)
+        return spec
     }
 
     /// For a command whose whole output is the answer (`git diff`, `git log`): nothing is cut.
@@ -71,20 +63,28 @@ public struct SubprocessResult: Sendable, Equatable {
 
     public var succeeded: Bool { !timedOut && exitCode == 0 }
 
-    public init(
-        exitCode: Int32,
-        stdout: String,
-        stderr: String,
-        timedOut: Bool = false,
-        truncated: Bool = false,
-        durationMs: Int = 0
-    ) {
+    /// How the child ended, apart from its status and output.
+    public struct Ending: Sendable, Equatable {
+        let timedOut: Bool
+        let truncated: Bool
+        let durationMs: Int
+
+        /// By default an ending in time, with nothing cut.
+        public init(timedOut: Bool = false, truncated: Bool = false, durationMs: Int = 0) {
+            self.timedOut = timedOut
+            self.truncated = truncated
+            self.durationMs = durationMs
+        }
+    }
+
+    /// The outcome of one child.
+    public init(exitCode: Int32, stdout: String, stderr: String, ending: Ending = Ending()) {
         self.exitCode = exitCode
         self.stdout = stdout
         self.stderr = stderr
-        self.timedOut = timedOut
-        self.truncated = truncated
-        self.durationMs = durationMs
+        self.timedOut = ending.timedOut
+        self.truncated = ending.truncated
+        self.durationMs = ending.durationMs
     }
 }
 
@@ -226,9 +226,7 @@ public enum Subprocess {
                     exitCode: exit.timedOut ? -1 : exit.status,
                     stdout: stdout,
                     stderr: stderr,
-                    timedOut: exit.timedOut,
-                    truncated: outTruncated || errTruncated,
-                    durationMs: exit.durationMs
+                    ending: .init(timedOut: exit.timedOut, truncated: outTruncated || errTruncated, durationMs: exit.durationMs)
                 ))
             })
         } catch {

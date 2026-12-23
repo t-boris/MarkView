@@ -70,7 +70,8 @@ enum StudioStore {
 
     static func save<T: Codable>(_ value: T, to url: URL, version: PlainJSONFile.VersionField? = nil) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try PlainJSONFile.write(encoder.encode(value), replacing: T.self, at: url, using: decoder, version: version, owner: "UIStudio")
+        try PlainJSONFile.write(encoder.encode(value), replacing: T.self, at: url,
+                                checking: .init(decoder: decoder, version: version), owner: "UIStudio")
     }
 
     private static let screenBookVersion = PlainJSONFile.VersionField("version", supported: StudioScreenBook.currentVersion)

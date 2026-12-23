@@ -37,6 +37,7 @@ public enum DictationLanguage {
 /// the final result drops everything before it (a 207 s recording came back as its last 27 s). Pure,
 /// so it is testable on its own.
 public struct TranscriptWindows {
+    /// Starts with no window recorded.
     public init() {}
     private var texts: [Int: String] = [:]
 

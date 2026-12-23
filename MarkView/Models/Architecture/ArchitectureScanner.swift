@@ -245,8 +245,8 @@ struct ArchitectureScanner {
     /// no time limit). Blocks the calling thread: the scanner and its callers run on background threads, never the main thread.
     static func runTool(_ executable: String, _ arguments: [String]) -> String? {
         let result = Subprocess.runBlocking(SubprocessSpec(
-            executable: executable, arguments: arguments, timeout: 0, maxOutputBytes: SubprocessSpec.unboundedOutput,
-            stderrRouting: .discard))
+            executable: executable, arguments: arguments, timeout: 0, maxOutputBytes: SubprocessSpec.unboundedOutput
+        ).with { $0.stderrRouting = .discard })
         return result.succeeded ? result.stdout : nil
     }
 

@@ -16,15 +16,22 @@ final class AuditReportTests: XCTestCase {
         var history = AuditHistory.unavailable(.available)
         history.churn = ["Sync/Engine.swift": AuditChurn(commits: [3, 5, 8, 9], bugFixes: [1, 2, 2, 2])]
         history.commits = [3, 5, 8, 9]
-        return AuditRun(date: Date(timeIntervalSince1970: date), commit: "4f2a91c0", uncommittedFiles: 2, history: history,
-                        files: measured.map(\.file), functions: measured.flatMap(\.functions), types: measured.flatMap(\.types),
-                        skipped: [.notSource: 3])
+        return AuditRun(date: Date(timeIntervalSince1970: date),
+                        git: AuditSource.GitFacts(commit: "4f2a91c0", uncommittedFiles: 2, history: history),
+                        contents: AuditRun.Contents(files: measured.map(\.file), functions: measured.flatMap(\.functions),
+                                                    types: measured.flatMap(\.types), skipped: [.notSource: 3]))
     }
 
     private func finding(_ key: String, _ severity: AuditSeverity, path: String, gone: Bool = false) -> AuditFinding {
-        AuditFinding(key: key, number: 1, title: "Engine decides and stores", severity: severity, effort: .medium, principle: .singleResponsibility,
-                     evidence: [AuditEvidence(path: path, startLine: 2, endLine: 9)], recommendation: "Split the decision from the storage.",
-                     acceptance: "storage calls in Engine = 0", verdict: .confirmed, gone: gone)
+        var finding = AuditFinding(
+            key: key, rating: AuditRating(severity: severity, effort: .medium, principle: .singleResponsibility),
+            advice: AuditAdvice(title: "Engine decides and stores", recommendation: "Split the decision from the storage.",
+                                acceptance: "storage calls in Engine = 0"),
+            evidence: [AuditEvidence(path: path, startLine: 2, endLine: 9)])
+        finding.number = 1
+        finding.verdict = .confirmed
+        finding.gone = gone
+        return finding
     }
 
     func testControlNumbersAreForProductionCodeAndForModules() {
@@ -70,7 +77,8 @@ final class AuditReportTests: XCTestCase {
         XCTAssertEqual(data.flatMap { try? JSONDecoder().decode(AuditRun.self, from: $0) }, now)
     }
 
-    func testReportSaysHowItWasMeasuredWhatWasNotCoveredAndWhatWasFound() {
+    /// A run with a previous one, a layer violation and two external tools, one of which failed.
+    private func reportedRun() -> AuditRun {
         var now = run(branches: 12)
         now.previous = AuditSnapshot(run: run(branches: 30, date: 1_799_000_000), findings: [])
         now.layers = AuditLayerCheck(layers: ["Domain", "UI"], violations: [
@@ -79,55 +87,69 @@ final class AuditReportTests: XCTestCase {
         now.tools = [AuditToolResult(tool: .jscpd, state: .ran, summary: "8.3 % duplicated · 1 clone",
                                      rows: [AuditToolRow(path: "Cart/Store.swift", line: 6, what: "11 lines also in Sync/Engine.swift:4")]),
                      AuditToolResult(tool: .eslint, state: .failed, summary: "exit 2: no configuration")]
+        return now
+    }
+
+    /// A semantic pass with one slice unread, one finding recorded as a bug and one dropped.
+    private func reportedFindings() -> AuditFindingsFile {
         var recorded = finding("b", .medium, path: "Cart/Store.swift")
         recorded.number = 2
         recorded.decision = .recorded(kind: .bug, id: "BUG-012", path: "docs/bugs/BUG-012.md")
         recorded.verdict = .notConfirmed
         recorded.verdictReason = "the lines do not show it"
-        let findings = AuditFindingsFile(date: Date(timeIntervalSince1970: 1_800_000_100), commit: "4f2a91c0", assistant: "Claude Code · default model",
-                                         slices: [AuditSlice(id: 1, folder: "Sync", files: ["Sync/Engine.swift"], state: .read),
-                                                  AuditSlice(id: 2, folder: "Cart", files: ["Cart/Store.swift"], state: .failed)],
-                                         findings: [finding("a", .high, path: "Sync/Engine.swift"), recorded], dropped: 1)
-        let report = AuditReport.markdown(project: "storefront", run: now, findings: findings, period: .sixMonths)
-        for expected in [
-            "# Audit report: storefront",
-            "commit 4f2a91c0 · 2 uncommitted files",
-            "## How it was measured",
-            "- MarkView read 2 production source files and 1 test file; the numbers below are for production code.",
-            "- The dependency rule was checked against `audit-rules.json`: layers, inner first, Domain → UI.",
-            "- Semantic pass: Claude Code · default model,",
-            "1 of 2 slices read.",
-            "- jscpd (duplicated code) ran as the project has it set up.",
-            "## What was not covered",
-            "- Skipped: 3 files, configuration, data and documents.",
-            "- Dependency rule, imports not resolved: Go.",
-            "- 1 file in no layer.",
-            "- 1 slice of the semantic pass not read.",
-            "- 1 finding dropped: the cited file or lines do not exist.",
-            "- ESLint: failed: exit 2: no configuration.",
-            "| Control number | Now | Before | Change |",
-            "| Functions over complexity 10 | 1 | 1 | no change |",
-            "| Functions over complexity 25 | 0 | 1 | −1 better |",
-            "| Layer violations | 1 | not checked |  |",
-            "| Open findings: high | 1 | 0 | +1 worse |",
-            "| `Sync/Engine.swift` | 5 | 2 | 13 | 65 |",
-            "1 violation, 1 cycle between layers: Domain ↔ UI.",
-            "| `Cart/Store.swift` | 2 | Domain → UI | depends outward | uses Screen\\|View |",
-            "### F-001 Engine decides and stores",
-            "- Severity: high · effort M · Single responsibility",
-            "- Check: confirmed by the second call",
-            "- Decision: undecided",
-            "- Evidence: `Sync/Engine.swift:2-9`",
-            "- Done when: storage calls in Engine = 0",
-            "- Check: not confirmed: the lines do not show it",
-            "- Decision: recorded as bug BUG-012 (`docs/bugs/BUG-012.md`)",
-            "### jscpd: 8.3 % duplicated · 1 clone",
-            "| `Cart/Store.swift` | 6 | 11 lines also in Sync/Engine.swift:4 |",
-        ] {
+        return AuditFindingsFile(pass: .init(date: Date(timeIntervalSince1970: 1_800_000_100), commit: "4f2a91c0",
+                                              assistant: "Claude Code · default model"),
+                                  slices: [AuditSlice(id: 1, folder: "Sync", files: ["Sync/Engine.swift"], state: .read),
+                                           AuditSlice(id: 2, folder: "Cart", files: ["Cart/Store.swift"], state: .failed)],
+                                  findings: [finding("a", .high, path: "Sync/Engine.swift"), recorded], dropped: 1)
+    }
+
+    /// Lines the report of `reportedRun` and `reportedFindings` must contain.
+    private static let reportLines = [
+        "# Audit report: storefront",
+        "commit 4f2a91c0 · 2 uncommitted files",
+        "## How it was measured",
+        "- MarkView read 2 production source files and 1 test file; the numbers below are for production code.",
+        "- The dependency rule was checked against `audit-rules.json`: layers, inner first, Domain → UI.",
+        "- Semantic pass: Claude Code · default model,",
+        "1 of 2 slices read.",
+        "- jscpd (duplicated code) ran as the project has it set up.",
+        "## What was not covered",
+        "- Skipped: 3 files, configuration, data and documents.",
+        "- Dependency rule, imports not resolved: Go.",
+        "- 1 file in no layer.",
+        "- 1 slice of the semantic pass not read.",
+        "- 1 finding dropped: the cited file or lines do not exist.",
+        "- ESLint: failed: exit 2: no configuration.",
+        "| Control number | Now | Before | Change |",
+        "| Functions over complexity 10 | 1 | 1 | no change |",
+        "| Functions over complexity 25 | 0 | 1 | −1 better |",
+        "| Layer violations | 1 | not checked |  |",
+        "| Open findings: high | 1 | 0 | +1 worse |",
+        "| `Sync/Engine.swift` | 5 | 2 | 13 | 65 |",
+        "1 violation, 1 cycle between layers: Domain ↔ UI.",
+        "| `Cart/Store.swift` | 2 | Domain → UI | depends outward | uses Screen\\|View |",
+        "### F-001 Engine decides and stores",
+        "- Severity: high · effort M · Single responsibility",
+        "- Check: confirmed by the second call",
+        "- Decision: undecided",
+        "- Evidence: `Sync/Engine.swift:2-9`",
+        "- Done when: storage calls in Engine = 0",
+        "- Check: not confirmed: the lines do not show it",
+        "- Decision: recorded as bug BUG-012 (`docs/bugs/BUG-012.md`)",
+        "### jscpd: 8.3 % duplicated · 1 clone",
+        "| `Cart/Store.swift` | 6 | 11 lines also in Sync/Engine.swift:4 |",
+    ]
+
+    func testReportSaysHowItWasMeasuredWhatWasNotCoveredAndWhatWasFound() {
+        let report = AuditReport.markdown(project: "storefront", run: reportedRun(), findings: reportedFindings(), period: .sixMonths)
+        for expected in Self.reportLines {
             XCTAssertTrue(report.contains(expected), "missing: \(expected)\n\(report)")
         }
         XCTAssertFalse(report.contains("### ESLint"), "a tool that did not run has no results section")
+    }
 
+    func testFirstReportSaysWhatWasNotDone() {
         let first = AuditReport.markdown(project: "storefront", run: run(branches: 12), findings: AuditFindingsFile(), period: .sixMonths)
         XCTAssertTrue(first.contains("| Control number | Now |\n|---|---:|\n"), "a first run has no change column")
         XCTAssertTrue(first.contains("- The dependency rule was not checked: no layers are declared (`audit-rules.json`)."))
@@ -157,7 +179,7 @@ final class AuditReportTests: XCTestCase {
                 "severity" : "Error", "type" : "Function Parameter Count" }
             ]
             """
-        let result = AuditTools.result(of: .swiftlint, exitCode: 2, stdout: stdout, stderr: "", timedOut: false, root: "/private/tmp/work/storefront")
+        let result = AuditTools.result(of: .swiftlint, run: SubprocessResult(exitCode: 2, stdout: stdout, stderr: ""), root: "/private/tmp/work/storefront")
         XCTAssertEqual(result.state, .ran)
         XCTAssertEqual(result.summary, "1 error · 1 warning")
         XCTAssertEqual(result.rows, [
@@ -168,14 +190,13 @@ final class AuditReportTests: XCTestCase {
 
     func testESLintOutputAndItsFailureWithoutAConfiguration() {
         let stdout = #"[{"filePath":"/work/app/src/cart.ts","messages":[{"ruleId":"no-unused-vars","severity":2,"message":"'x' is defined but never used.","line":3,"column":7},{"ruleId":null,"severity":1,"message":"Unused eslint-disable directive","line":9,"column":1}],"errorCount":1,"warningCount":1},{"filePath":"/work/app/src/ok.ts","messages":[]}]"#
-        let result = AuditTools.result(of: .eslint, exitCode: 1, stdout: stdout, stderr: "", timedOut: false, root: "/work/app")
+        let result = AuditTools.result(of: .eslint, run: SubprocessResult(exitCode: 1, stdout: stdout, stderr: ""), root: "/work/app")
         XCTAssertEqual(result.line, "1 error · 1 warning")
         XCTAssertEqual(result.rows.map { "\($0.path):\($0.line) \($0.what)" },
                        ["src/cart.ts:3 'x' is defined but never used. (no-unused-vars)", "src/cart.ts:9 Unused eslint-disable directive"])
 
-        let failed = AuditTools.result(of: .eslint, exitCode: 2, stdout: "",
-                                       stderr: "\nOops! Something went wrong! :(\n\nESLint: 9.24.0\n\nESLint couldn't find an eslint.config.(js|mjs|cjs) file.\n\nFrom ESLint v9.0.0\n",
-                                       timedOut: false, root: "/work/app")
+        let failed = AuditTools.result(of: .eslint, run: SubprocessResult(exitCode: 2, stdout: "",
+                                       stderr: "\nOops! Something went wrong! :(\n\nESLint: 9.24.0\n\nESLint couldn't find an eslint.config.(js|mjs|cjs) file.\n\nFrom ESLint v9.0.0\n"), root: "/work/app")
         XCTAssertEqual(failed.state, .failed)
         XCTAssertEqual(failed.line, "failed: exit 2: Oops! Something went wrong! :( ESLint: 9.24.0 ESLint couldn't find an eslint.config.(js|mjs|cjs) file.")
         XCTAssertTrue(failed.rows.isEmpty)
@@ -183,24 +204,23 @@ final class AuditReportTests: XCTestCase {
 
     func testJscpdReportPeripheryOutputAndTheWaysATooldoesNotRun() {
         let report = #"{"statistics":{"total":{"lines":1157,"sources":21,"clones":2,"duplicatedLines":96,"percentage":8.3}},"duplicates":[{"format":"swift","lines":5,"firstFile":{"name":"App/A.swift","start":20,"end":24},"secondFile":{"name":"App/B.swift","start":1,"end":5}},{"format":"swift","lines":11,"firstFile":{"name":"Cart/CartStore.swift","start":6,"end":16},"secondFile":{"name":"Sync/SyncEngine.swift","start":4,"end":14}}]}"#
-        let clones = AuditTools.result(of: .jscpd, exitCode: 0, stdout: "", stderr: "", timedOut: false, report: Data(report.utf8), root: "/work/app")
+        let clones = AuditTools.result(of: .jscpd, run: SubprocessResult(exitCode: 0, stdout: "", stderr: ""), report: Data(report.utf8), root: "/work/app")
         XCTAssertEqual(clones.line, "8.3 % duplicated · 2 clones")
         XCTAssertEqual(clones.rows.map { "\($0.path):\($0.line) \($0.what)" },
                        ["Cart/CartStore.swift:6 11 lines also in Sync/SyncEngine.swift:4", "App/A.swift:20 5 lines also in App/B.swift:1"],
                        "the longest clone first")
-        XCTAssertEqual(AuditTools.result(of: .jscpd, exitCode: 0, stdout: "", stderr: "", timedOut: false, root: "/work/app").line, "failed: exit 0",
+        XCTAssertEqual(AuditTools.result(of: .jscpd, run: SubprocessResult(exitCode: 0, stdout: "", stderr: ""), root: "/work/app").line, "failed: exit 0",
                        "no report file is a failure")
 
         let unused = #"[{"kind":"function.free","name":"neverCalled()","modules":["tiny"],"location":"/work/app/Sources/tiny/main.swift:2:6","hints":["unused"],"accessibility":"internal"}]"#
-        let periphery = AuditTools.result(of: .periphery, exitCode: 0, stdout: unused, stderr: "", timedOut: false, root: "/work/app")
+        let periphery = AuditTools.result(of: .periphery, run: SubprocessResult(exitCode: 0, stdout: unused, stderr: ""), root: "/work/app")
         XCTAssertEqual(periphery.line, "1 unused declaration")
         XCTAssertEqual(periphery.rows, [AuditToolRow(path: "Sources/tiny/main.swift", line: 2, what: "unused: function free neverCalled()")])
-        let broken = AuditTools.result(of: .periphery, exitCode: 1, stdout: "", stderr: "Error: index store path does not exist: /work/app/.build/debug/index/store\n",
-                                       timedOut: false, root: "/work/app")
+        let broken = AuditTools.result(of: .periphery, run: SubprocessResult(exitCode: 1, stdout: "", stderr: "Error: index store path does not exist: /work/app/.build/debug/index/store\n"), root: "/work/app")
         XCTAssertEqual(broken.line, "failed: exit 1: Error: index store path does not exist: /work/app/.build/debug/index/store")
 
-        XCTAssertEqual(AuditTools.result(of: .periphery, exitCode: 15, stdout: "", stderr: "", timedOut: true, root: "/work/app").line, "timed out after 15 minutes")
-        XCTAssertEqual(AuditTools.result(of: .swiftlint, exitCode: 0, stdout: "[", stderr: "", timedOut: false, truncated: true, root: "/work/app").line,
+        XCTAssertEqual(AuditTools.result(of: .periphery, run: SubprocessResult(exitCode: 15, stdout: "", stderr: "", ending: .init(timedOut: true)), root: "/work/app").line, "timed out after 15 minutes")
+        XCTAssertEqual(AuditTools.result(of: .swiftlint, run: SubprocessResult(exitCode: 0, stdout: "[", stderr: "", ending: .init(truncated: true)), root: "/work/app").line,
                        "failed: its output is too large to read")
         XCTAssertEqual(AuditToolResult(tool: .eslint, state: .missing, summary: "").line, "not installed")
         let many = AuditToolResult(tool: .swiftlint, state: .ran, summary: "", rows: (0..<600).map { AuditToolRow(path: "a.swift", line: $0, what: "x") })

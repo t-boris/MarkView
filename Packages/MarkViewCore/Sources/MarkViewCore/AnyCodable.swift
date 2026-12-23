@@ -10,6 +10,7 @@ public enum AnyCodable: Codable, Sendable {
     case array([AnyCodable])
     case object([String: AnyCodable])
 
+    /// Reads any JSON value; a number that fits an `Int` becomes `.int`, before `.double` is tried.
     public init(from decoder: Decoder) throws {
         let container = try decoder.singleValueContainer()
 
@@ -32,6 +33,7 @@ public enum AnyCodable: Codable, Sendable {
         }
     }
 
+    /// Writes the wrapped value as the plain JSON it stands for, with no case names.
     public func encode(to encoder: Encoder) throws {
         var container = encoder.singleValueContainer()
 

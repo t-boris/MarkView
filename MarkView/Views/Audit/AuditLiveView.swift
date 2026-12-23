@@ -132,9 +132,7 @@ struct AuditLiveView: View {
     /// A fixed problem is drawn with the colour of "good", whatever its level was.
     private func marked(_ event: AuditFeedEvent) -> AuditProblem {
         guard event.kind == .fixed else { return event.problem }
-        let problem = event.problem
-        return AuditProblem(rule: problem.rule, path: problem.path, line: problem.line, symbol: problem.symbol, level: .ok, value: problem.value,
-                            detail: problem.detail, snippet: "", ordinal: problem.ordinal)
+        return event.problem.asFixed()
     }
 
     private var today: some View {

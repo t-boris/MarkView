@@ -6,6 +6,7 @@ import Foundation
 public enum AuditLevel: Int, Codable, Comparable, Sendable {
     case ok, warning, high
 
+    /// Levels order by severity, so the worst of several is their maximum.
     public static func < (lhs: AuditLevel, rhs: AuditLevel) -> Bool { lhs.rawValue < rhs.rawValue }
 }
 
@@ -14,6 +15,7 @@ public struct AuditLimit: Equatable, Sendable {
     public let warning: Int
     public let high: Int
 
+    /// Where a measured value falls; a value equal to a limit is not over it.
     public func level(of value: Int) -> AuditLevel {
         value > high ? .high : value > warning ? .warning : .ok
     }
@@ -30,6 +32,20 @@ public enum AuditThresholds {
 
 // MARK: - Measured items
 
+/// What is measured of one function.
+public struct AuditFunctionMeasures: Equatable, Sendable {
+    public let length: Int
+    public let complexity: Int
+    public let parameters: Int
+
+    /// The numbers as the measurement of one function found them.
+    public init(length: Int, complexity: Int, parameters: Int) {
+        self.length = length
+        self.complexity = complexity
+        self.parameters = parameters
+    }
+}
+
 /// One function, method or computed property with a body.
 public struct AuditFunction: Codable, Equatable, Hashable, Sendable {
     public let path: String
@@ -42,15 +58,17 @@ public struct AuditFunction: Codable, Equatable, Hashable, Sendable {
     public let complexity: Int
     public let parameters: Int
 
-    public init(path: String, name: String, line: Int, length: Int, complexity: Int, parameters: Int) {
+    /// The function declared at `line` of `path`, with its measures.
+    public init(path: String, name: String, line: Int, measures: AuditFunctionMeasures) {
         self.path = path
         self.name = name
         self.line = line
-        self.length = length
-        self.complexity = complexity
-        self.parameters = parameters
+        self.length = measures.length
+        self.complexity = measures.complexity
+        self.parameters = measures.parameters
     }
 
+    /// The worst of the three measures: what the function is ranked and coloured by.
     public var worstLevel: AuditLevel {
         max(AuditThresholds.complexity.level(of: complexity), AuditThresholds.functionLength.level(of: length),
             AuditThresholds.parameters.level(of: parameters))
@@ -64,11 +82,24 @@ public struct AuditType: Codable, Equatable, Hashable, Sendable {
     public let line: Int
     public let length: Int
 
+    /// The type declared at `line` of `path`, `length` code lines long.
     public init(path: String, name: String, line: Int, length: Int) {
         self.path = path
         self.name = name
         self.line = line
         self.length = length
+    }
+}
+
+/// What a language's function reader found in one file, summed.
+public struct AuditFunctionTotals: Equatable, Sendable {
+    public let count: Int
+    public let complexity: Int
+
+    /// The totals of a file; both are zero for a file with no function.
+    public init(count: Int = 0, complexity: Int = 0) {
+        self.count = count
+        self.complexity = complexity
     }
 }
 
@@ -86,14 +117,15 @@ public struct AuditFile: Codable, Equatable, Hashable, Sendable {
     /// The summed complexity of the file's functions.
     public let complexity: Int
 
-    public init(path: String, language: String, lines: Int, isTest: Bool, hasFunctionReader: Bool, functions: Int, complexity: Int) {
+    /// A measured file. `functionTotals` is nil for a language with no function reader.
+    public init(path: String, language: String, lines: Int, isTest: Bool, functionTotals: AuditFunctionTotals?) {
         self.path = path
         self.language = language
         self.lines = lines
         self.isTest = isTest
-        self.hasFunctionReader = hasFunctionReader
-        self.functions = functions
-        self.complexity = complexity
+        self.hasFunctionReader = functionTotals != nil
+        self.functions = functionTotals?.count ?? 0
+        self.complexity = functionTotals?.complexity ?? 0
     }
 }
 
@@ -147,8 +179,7 @@ public enum CodeAudit {
         // As `wc -l` counts, plus a last line that has no newline.
         let lineCount = text.utf8.reduce(0) { $1 == 0x0A ? $0 + 1 : $0 } + (text.isEmpty || text.hasSuffix("\n") ? 0 : 1)
         guard described.hasFunctionReader else {
-            let file = AuditFile(path: path, language: described.name, lines: lineCount, isTest: isTest, hasFunctionReader: false,
-                                 functions: 0, complexity: 0)
+            let file = AuditFile(path: path, language: described.name, lines: lineCount, isTest: isTest, functionTotals: nil)
             return AuditFileMeasurement(file: file, functions: [], types: [], lastLines: [])
         }
         let language = StaticCodeLanguage.detect(path: path)
@@ -167,19 +198,19 @@ public enum CodeAudit {
             if symbol.endLine <= coveredUntil { continue }
             coveredUntil = symbol.endLine
             lastLines.append(symbol.endLine)
-            functions.append(AuditFunction(
-                path: path, name: symbol.qualifiedName, line: symbol.startLine,
+            let measures = AuditFunctionMeasures(
                 length: codeLineCount(codeLines, from: symbol.startLine, to: symbol.endLine),
                 complexity: 1 + decisions(stripped, from: symbol.startLine, to: symbol.endLine, language: language),
                 parameters: parameterCount(of: symbol, stripped: stripped, language: language)
-            ))
+            )
+            functions.append(AuditFunction(path: path, name: symbol.qualifiedName, line: symbol.startLine, measures: measures))
         }
         let types = symbols.filter { $0.kind == .type }.map {
             AuditType(path: path, name: $0.qualifiedName, line: $0.startLine,
                       length: codeLineCount(codeLines, from: $0.startLine, to: $0.endLine))
         }
-        let file = AuditFile(path: path, language: described.name, lines: lineCount, isTest: isTest, hasFunctionReader: true,
-                             functions: functions.count, complexity: functions.reduce(0) { $0 + $1.complexity })
+        let totals = AuditFunctionTotals(count: functions.count, complexity: functions.reduce(0) { $0 + $1.complexity })
+        let file = AuditFile(path: path, language: described.name, lines: lineCount, isTest: isTest, functionTotals: totals)
         return AuditFileMeasurement(file: file, functions: functions, types: types, lastLines: lastLines)
     }
 
@@ -211,129 +242,8 @@ public enum CodeAudit {
         }
     }
 
-    private static func text(_ lines: [String], from start: Int, to end: Int) -> String {
+    static func text(_ lines: [String], from start: Int, to end: Int) -> String {
         guard start >= 1, start <= lines.count else { return "" }
         return lines[(start - 1)..<min(max(start, end), lines.count)].joined(separator: " ")
-    }
-
-    // MARK: Complexity
-
-    private static func decisionWords(_ language: StaticCodeLanguage) -> Set<String> {
-        switch language {
-        case .swift: return ["if", "guard", "for", "while", "case", "catch"]
-        case .javascript, .typescript, .cFamily: return ["if", "for", "while", "case", "catch"]
-        case .python: return ["if", "elif", "for", "while", "except", "and", "or"]
-        case .go: return ["if", "for", "case"]
-        case .rust: return ["if", "for", "while"]
-        case .other: return []
-        }
-    }
-
-    /// The decision points on the lines `start...end` (1-based) of comment- and string-stripped source.
-    static func decisions(_ stripped: [String], from start: Int, to end: Int, language: StaticCodeLanguage) -> Int {
-        guard start >= 1, start <= stripped.count else { return 0 }
-        let words = decisionWords(language)
-        // `cond ? a : b`; a `?` glued to a name is an optional, not a branch.
-        let countsTernary = language == .swift || language == .javascript || language == .typescript || language == .cFamily
-        let countsMatchArms = language == .rust
-        var total = 0
-        for line in stripped[(start - 1)..<min(end, stripped.count)] {
-            let bytes = Array(line.utf8)
-            var index = 0
-            var previousWord = ""
-            while index < bytes.count {
-                let byte = bytes[index]
-                if isIdentifierByte(byte) {
-                    let wordStart = index
-                    while index < bytes.count, isIdentifierByte(bytes[index]) { index += 1 }
-                    let word = String(decoding: bytes[wordStart..<index], as: UTF8.self)
-                    let isDirective = wordStart > 0 && bytes[wordStart - 1] == 0x23 // #if
-                    // `if case`, `guard case`, `for case`, `while case` are one decision, not two.
-                    let isPatternOfDecision = word == "case" && ["if", "guard", "for", "while"].contains(previousWord)
-                    if words.contains(word), !isDirective, !isPatternOfDecision { total += 1 }
-                    previousWord = word
-                    continue
-                }
-                let next: UInt8? = index + 1 < bytes.count ? bytes[index + 1] : nil
-                let previous: UInt8? = index > 0 ? bytes[index - 1] : nil
-                if (byte == 0x26 && next == 0x26) || (byte == 0x7C && next == 0x7C) { // && ||
-                    if language != .python { total += 1 }
-                    index += 2
-                    continue
-                }
-                if countsTernary, byte == 0x3F, isSpace(previous), isSpace(next) { total += 1 } // ?
-                if countsMatchArms, byte == 0x3D, next == 0x3E { total += 1; index += 2; continue } // =>
-                index += 1
-            }
-        }
-        return total
-    }
-
-    private static func isIdentifierByte(_ byte: UInt8) -> Bool {
-        (byte >= 0x30 && byte <= 0x39) || (byte >= 0x41 && byte <= 0x5A) || (byte >= 0x61 && byte <= 0x7A) || byte == 0x5F || byte >= 0x80
-    }
-
-    private static func isSpace(_ byte: UInt8?) -> Bool { byte == 0x20 || byte == 0x09 }
-
-    // MARK: Parameters
-
-    /// The parameters between the first parentheses after the symbol's name. Python's `self` and `cls` are not counted.
-    static func parameterCount(of symbol: StaticSymbol, stripped: [String], language: StaticCodeLanguage) -> Int {
-        guard symbol.kind != .property || language == .javascript || language == .typescript else { return 0 }
-        let signature = Array(text(stripped, from: symbol.startLine, to: symbol.signatureEndLine).utf8)
-        let name = Array(symbol.name.utf8)
-        var index = firstIndex(of: name, in: signature).map { $0 + name.count } ?? 0
-        while index < signature.count, signature[index] != 0x28 { // (
-            // A body or an arrow before any parenthesis: `x => x`, `var body: some View {`.
-            if signature[index] == 0x7B { return 0 }
-            if signature[index] == 0x3D, index + 1 < signature.count, signature[index + 1] == 0x3E {
-                return language == .javascript || language == .typescript ? 1 : 0
-            }
-            index += 1
-        }
-        guard index < signature.count else { return 0 }
-        index += 1
-        var depth = 0, angles = 0, commas = 0
-        var hasContent = false
-        var first: [UInt8] = []
-        while index < signature.count {
-            let byte = signature[index]
-            let previous = signature[index - 1]
-            switch byte {
-            case 0x28, 0x5B, 0x7B: depth += 1 // ( [ {
-            case 0x29, 0x5D, 0x7D: // ) ] }
-                if depth == 0 { index = signature.count; continue }
-                depth -= 1
-            case 0x3C where isIdentifierByte(previous): angles += 1 // generic <
-            case 0x3E where angles > 0 && previous != 0x2D && previous != 0x3D: angles -= 1 // generic >, not -> or =>
-            case 0x2C where depth == 0 && angles == 0: commas += 1
-            default: break
-            }
-            if byte != 0x20, byte != 0x09 {
-                hasContent = true
-                if commas == 0, depth == 0 { first.append(byte) }
-            }
-            index += 1
-        }
-        guard hasContent else { return 0 }
-        var count = commas + 1
-        // A trailing comma adds no parameter.
-        if let last = signature[..<min(index, signature.count)].last(where: { $0 != 0x20 && $0 != 0x09 && $0 != 0x29 }), last == 0x2C { count -= 1 }
-        if language == .python {
-            let firstName = String(decoding: first, as: UTF8.self).split(whereSeparator: { ":=,".contains($0) }).first.map(String.init)
-            if firstName == "self" || firstName == "cls" { count -= 1 }
-        }
-        return max(0, count)
-    }
-
-    private static func firstIndex(of needle: [UInt8], in haystack: [UInt8]) -> Int? {
-        guard !needle.isEmpty, needle.count <= haystack.count else { return nil }
-        for start in 0...(haystack.count - needle.count) where Array(haystack[start..<(start + needle.count)]) == needle {
-            let before = start > 0 ? haystack[start - 1] : 0x20
-            let afterIndex = start + needle.count
-            let after = afterIndex < haystack.count ? haystack[afterIndex] : 0x20
-            if !isIdentifierByte(before), !isIdentifierByte(after) { return start }
-        }
-        return nil
     }
 }

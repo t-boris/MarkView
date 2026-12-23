@@ -11,14 +11,14 @@ enum ProcessGraphWebFixture {
         let first = ProcessGraph.Source(path: "flow.py", line: 2, endLine: 4, note: "The operation performed by this excerpt.")
         let second = ProcessGraph.Source(path: "rules.py", line: 10, endLine: 12, note: "The rule that guards this operation.")
         func node(_ id: String, title: String, parent: String? = nil, kind: ProcessGraph.Node.Kind = .action) -> ProcessGraph.Node {
-            ProcessGraph.Node(id: id, parent: parent, kind: kind, title: title, symbol: "stage_" + id.replacingOccurrences(of: ".", with: "_"),
+            ProcessGraph.Node(id: id, parent: parent, kind: kind, details: .init(title: title, symbol: "stage_" + id.replacingOccurrences(of: ".", with: "_"),
                               explanation: "Performs the work of " + title + ".", input: "Input for " + id,
-                              output: "Result of " + id, sources: [first, second])
+                              output: "Result of " + id), sources: [first, second])
         }
         var nodes = names.enumerated().map { node(String($0.offset + 1), title: $0.element, kind: $0.offset == 0 ? .entry : .group) }
         var edges: [ProcessGraph.Edge] = []
         func connect(_ from: String, _ to: String, _ kind: ProcessGraph.Edge.Kind = .next, _ label: String = "Pass result") {
-            edges.append(.init(id: "e" + String(edges.count), from: from, to: to, kind: kind, label: label, sources: [first]))
+            edges.append(.init(id: "e" + String(edges.count), ends: .init(from: from, to: to), kind: kind, label: label, sources: [first]))
         }
         for target in ["2", "3", "4"] { connect("1", target, .parallel, "Start independent checks") }
         for pair in [("2", "5"), ("3", "5"), ("3", "6"), ("4", "6"), ("5", "7"), ("6", "7")] { connect(pair.0, pair.1) }
@@ -42,8 +42,8 @@ enum ProcessGraphWebFixture {
         connect("11.2.1", "11.2.2", .parallel, "Direct dependencies")
         connect("11.2.1", "11.2.3", .parallel, "Transitive dependencies")
         connect("11.2.2", "11.2.4"); connect("11.2.3", "11.2.4")
-        let graph = ProcessGraph(title: "Complex request process", question: "How does this process branch, join and recover?",
-                                 takeaway: "Parallel checks join before a conditional decision; recovery returns to earlier stages.",
+        let graph = ProcessGraph(summary: .init(title: "Complex request process", question: "How does this process branch, join and recover?",
+                                 takeaway: "Parallel checks join before a conditional decision; recovery returns to earlier stages."),
                                  nodes: nodes, edges: edges)
         try graph.validate(lineCounts: ["flow.py": 200, "rules.py": 200])
         let scenario = ProcessScenario(id: "process-fixture", graph: graph, createdAt: Date(timeIntervalSince1970: 0),

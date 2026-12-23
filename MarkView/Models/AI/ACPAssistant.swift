@@ -504,9 +504,12 @@ private final class ACPConnection: @unchecked Sendable {
         self.onUpdate = onUpdate
         // Standard input stays open for the JSON-RPC requests; a stop ends the child's whole group two seconds after the request.
         self.spec = SubprocessSpec(
-            executable: executable, arguments: arguments, cwd: workDir,
-            environment: ["PATH": CLIToolLocator.subprocessPath(toolPath: executable)],
-            timeout: 0, keepsInputOpen: true, terminationGrace: 2)
+            executable: executable, arguments: arguments, cwd: workDir, timeout: 0
+        ).with {
+            $0.environment = ["PATH": CLIToolLocator.subprocessPath(toolPath: executable)]
+            $0.keepsInputOpen = true
+            $0.terminationGrace = 2
+        }
     }
 
     func start() async throws {

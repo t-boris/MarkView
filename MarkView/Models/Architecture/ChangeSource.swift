@@ -13,7 +13,8 @@ enum ChangeSource {
     static func git(_ arguments: [String], in root: URL, prompt: Bool = true) -> String? {
         let result = Subprocess.runBlocking(SubprocessSpec(
             executable: "/usr/bin/env", arguments: (prompt ? [] : ["GIT_TERMINAL_PROMPT=0"]) + ["git", "-C", root.path] + arguments,
-            timeout: 0, maxOutputBytes: SubprocessSpec.unboundedOutput, stderrRouting: .discard))
+            timeout: 0, maxOutputBytes: SubprocessSpec.unboundedOutput
+        ).with { $0.stderrRouting = .discard })
         return result.succeeded ? result.stdout : nil
     }
 

@@ -3,6 +3,7 @@ import Foundation
 /// What the Architecture screen draws (REQ-013): the project's components in their layers and what depends on what.
 /// A component whose files lie in two layers (the model and the views of one feature) is one node in each.
 public struct AuditArchitecture: Codable, Equatable, Sendable {
+    /// One component's production code in one layer.
     public struct Node: Codable, Equatable, Hashable, Sendable, Identifiable {
         public let component: String
         public let name: String
@@ -13,6 +14,7 @@ public struct AuditArchitecture: Codable, Equatable, Sendable {
         public var id: String { "\(component)|\(layer ?? "")" }
     }
 
+    /// What one node uses of another, with the number of places that break the layer rule.
     public struct Edge: Codable, Equatable, Hashable, Sendable, Identifiable {
         public let from: String
         public let to: String
@@ -39,6 +41,7 @@ public struct AuditArchitecture: Codable, Equatable, Sendable {
         return forbidden > 0 ? min(99, Int(share.rounded(.down))) : 100
     }
 
+    /// Builds the graph from the measured production files; uses inside one node and uses of test files are left out.
     public static func make(files: [AuditFile], dependencies: AuditDependencies, rules: AuditRules?, components: AuditComponents.Index) -> AuditArchitecture {
         let matcher = rules.map(AuditLayerMatcher.init)
         let names = rules?.layers.map(\.name) ?? []

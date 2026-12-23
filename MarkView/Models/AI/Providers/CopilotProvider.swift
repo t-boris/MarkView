@@ -117,9 +117,8 @@ private struct CopilotMCPConfigAdapter: AssistantMCPConfigAdapter {
             executable: executable,
             arguments: ["mcp", "list", "--json"],
             cwd: home,
-            environment: ["COPILOT_HOME": copilotHome],
             timeout: 10
-        )
+        ).with { $0.environment = ["COPILOT_HOME": copilotHome] }
         let result = await Subprocess.run(spec)
         guard result.succeeded,
               let data = result.stdout.data(using: .utf8),

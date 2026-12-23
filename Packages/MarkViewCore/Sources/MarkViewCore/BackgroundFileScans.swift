@@ -55,11 +55,17 @@ public enum BackgroundFileScans {
     /// When the file was last changed, read from the disk now. A `URL` caches resource values, so a date taken through one can
     /// be older than the file; the attributes of the path are always current.
     public static func modificationDate(of url: URL) -> Date? {
-        try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date
+        do {
+            return try FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date
+        } catch {
+            // A file that is gone or unreadable has no date; `read` leaves it out. Not logged: this is polled.
+            return nil
+        }
     }
 
     /// An open tab the watcher looks at, as the window knows it when a check starts.
     public struct OpenFile: Sendable {
+        /// How the tab shows the file, which decides what a check reads.
         public enum Kind: Sendable { case data, text }
         public let url: URL
         public let kind: Kind
@@ -68,6 +74,7 @@ public enum BackgroundFileScans {
         /// The text the tab holds (text tabs): a file whose text is the same is not a change.
         public let loaded: String
 
+        /// The state of a tab when a check starts.
         public init(url: URL, kind: Kind, seen: Date?, loaded: String) {
             self.url = url
             self.kind = kind

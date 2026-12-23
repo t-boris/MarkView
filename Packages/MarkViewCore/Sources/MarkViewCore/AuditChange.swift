@@ -2,6 +2,7 @@ import Foundation
 
 // MARK: - What a change did to a measured item
 
+/// What the change did to a file.
 public enum AuditChangeStatus: String, Codable, Sendable {
     case added, modified, deleted
 }
@@ -17,6 +18,7 @@ public enum AuditChangeOrigin: Int, Sendable, Comparable {
     /// Under every threshold before and after.
     case unchanged
 
+    /// Origins sort in the order of the cases, what the change introduced first.
     public static func < (lhs: AuditChangeOrigin, rhs: AuditChangeOrigin) -> Bool { lhs.rawValue < rhs.rawValue }
 
     /// Compares the levels of the same measures before and after.
@@ -54,6 +56,8 @@ public struct AuditChangedFunction: Codable, Equatable, Sendable, Identifiable {
     public var path: String { after?.path ?? before?.path ?? "" }
     public var name: String { after?.name ?? before?.name ?? "" }
     public var id: String { "\(path)|\(name)|\(after?.line ?? -(before?.line ?? 0))" }
+    /// The complexity after the change, or before it for a removed function.
+    var complexity: Int { after?.complexity ?? before?.complexity ?? 0 }
 
     public var origin: AuditChangeOrigin {
         .of(before: Self.levels(before), after: after.map { Self.levels($0) })
@@ -63,6 +67,50 @@ public struct AuditChangedFunction: Codable, Equatable, Sendable, Identifiable {
         guard let function else { return [.ok, .ok, .ok] }
         return [AuditThresholds.complexity.level(of: function.complexity), AuditThresholds.functionLength.level(of: function.length),
                 AuditThresholds.parameters.level(of: function.parameters)]
+    }
+}
+
+/// The two revisions a change audit compares, as `AuditChangeRun` keeps them.
+public struct AuditChangeRevision: Sendable {
+    let title: String
+    let baseName: String
+    let base: String
+    let head: String?
+
+    /// The values are those of the run's properties of the same names.
+    public init(title: String, baseName: String, base: String, head: String?) {
+        self.title = title
+        self.baseName = baseName
+        self.base = base
+        self.head = head
+    }
+}
+
+/// The numbers of the changed files, as `AuditChangeRun` keeps them.
+public struct AuditChangeMeasurement: Sendable {
+    let files: [AuditChangedFile]
+    let functions: [AuditChangedFunction]
+    let after: AuditRun
+    let ranges: [String: [[Int]]]
+
+    /// The values are those of the run's properties of the same names.
+    public init(files: [AuditChangedFile], functions: [AuditChangedFunction], after: AuditRun, ranges: [String: [[Int]]]) {
+        self.files = files
+        self.functions = functions
+        self.after = after
+        self.ranges = ranges
+    }
+}
+
+/// How many changed files the audit did not measure, and why.
+public struct AuditChangeCoverage: Sendable {
+    let notMeasured: Int
+    let overLimit: Int
+
+    /// The values are those of the run's properties of the same names.
+    public init(notMeasured: Int, overLimit: Int) {
+        self.notMeasured = notMeasured
+        self.overLimit = overLimit
     }
 }
 
@@ -90,21 +138,22 @@ public struct AuditChangeRun: Codable, Equatable, Sendable {
     /// Changed source files left out because the change has more than `AuditChange.fileLimit` of them.
     public var overLimit: Int
 
-    public init(date: Date, title: String, baseName: String, base: String, head: String?, files: [AuditChangedFile],
-                functions: [AuditChangedFunction], after: AuditRun, ranges: [String: [[Int]]], notMeasured: Int, overLimit: Int) {
+    /// Puts the revisions that were compared together with what measuring them found.
+    public init(date: Date, revision: AuditChangeRevision, measurement: AuditChangeMeasurement, coverage: AuditChangeCoverage) {
         self.date = date
-        self.title = title
-        self.baseName = baseName
-        self.base = base
-        self.head = head
-        self.files = files
-        self.functions = functions
-        self.after = after
-        self.ranges = ranges
-        self.notMeasured = notMeasured
-        self.overLimit = overLimit
+        title = revision.title
+        baseName = revision.baseName
+        base = revision.base
+        head = revision.head
+        files = measurement.files
+        functions = measurement.functions
+        after = measurement.after
+        ranges = measurement.ranges
+        notMeasured = coverage.notMeasured
+        overLimit = coverage.overLimit
     }
 
+    /// How many functions and files of the change have this origin.
     public func count(_ origin: AuditChangeOrigin) -> (functions: Int, files: Int) {
         (functions.filter { $0.origin == origin }.count, files.filter { $0.origin == origin }.count)
     }
@@ -112,8 +161,8 @@ public struct AuditChangeRun: Codable, Equatable, Sendable {
     /// Worst first: what the change introduced, then what was there, then what it improved.
     public var orderedFunctions: [AuditChangedFunction] {
         functions.sorted {
-            ($0.origin, -($0.after ?? $0.before)!.complexity, $0.path, $0.after?.line ?? 0)
-                < ($1.origin, -($1.after ?? $1.before)!.complexity, $1.path, $1.after?.line ?? 0)
+            ($0.origin, -$0.complexity, $0.path, $0.after?.line ?? 0)
+                < ($1.origin, -$1.complexity, $1.path, $1.after?.line ?? 0)
         }
     }
 
@@ -133,6 +182,7 @@ public struct AuditChangedViolation: Codable, Equatable, Sendable, Identifiable 
 
 // MARK: - Reading a change
 
+/// Reads a change as a diff, measures both of its sides and formats it for the assistant.
 public enum AuditChange {
     /// The most source files of one change that are read and measured.
     public static let fileLimit = 300
@@ -150,65 +200,9 @@ public enum AuditChange {
     /// Reads `git diff -U0 --no-renames` output (paths not quoted). The lines of a hunk are counted, so a removed line
     /// that starts with `-- ` is not taken for a file header.
     public static func parse(diff: String) -> [DiffFile] {
-        var files: [DiffFile] = []
-        var current: DiffFile?
-        var oldPath = ""
-        var pendingOld = 0, pendingNew = 0
-        func close() {
-            if let file = current, !file.path.isEmpty { files.append(file) }
-            current = nil
-        }
-        for line in diff.split(separator: "\n", omittingEmptySubsequences: false) {
-            if pendingOld > 0, line.hasPrefix("-") { pendingOld -= 1; continue }
-            if pendingNew > 0, line.hasPrefix("+") { pendingNew -= 1; continue }
-            if line.hasPrefix("\\") { continue } // "\ No newline at end of file"
-            pendingOld = 0
-            pendingNew = 0
-            if line.hasPrefix("diff --git ") {
-                close()
-                current = DiffFile(path: "", status: .modified, ranges: [], added: 0, removed: 0)
-                oldPath = ""
-            } else if line.hasPrefix("new file mode") {
-                current?.status = .added
-            } else if line.hasPrefix("deleted file mode") {
-                current?.status = .deleted
-            } else if line.hasPrefix("--- ") {
-                oldPath = path(String(line.dropFirst(4)), prefix: "a/")
-            } else if line.hasPrefix("+++ ") {
-                let new = path(String(line.dropFirst(4)), prefix: "b/")
-                current?.path = new.isEmpty ? oldPath : new
-            } else if line.hasPrefix("@@ "), let hunk = hunk(line) {
-                pendingOld = hunk.oldCount
-                pendingNew = hunk.newCount
-                current?.added += hunk.newCount
-                current?.removed += hunk.oldCount
-                let first = max(1, hunk.newStart)
-                current?.ranges.append(first...(hunk.newCount > 0 ? hunk.newStart + hunk.newCount - 1 : first))
-            }
-        }
-        close()
-        return files
-    }
-
-    /// The path of a `---` or `+++` line, or "" for `/dev/null`. git ends a path that holds a space with a tab.
-    private static func path(_ text: String, prefix: String) -> String {
-        var text = text
-        if text.hasSuffix("\t") { text.removeLast() }
-        if text == "/dev/null" { return "" }
-        return text.hasPrefix(prefix) ? String(text.dropFirst(prefix.count)) : text
-    }
-
-    /// `@@ -12,3 +14,5 @@`; a count left out is 1.
-    private static func hunk(_ line: Substring) -> (oldCount: Int, newStart: Int, newCount: Int)? {
-        let parts = line.split(separator: " ")
-        guard parts.count >= 3, parts[1].hasPrefix("-"), parts[2].hasPrefix("+") else { return nil }
-        func numbers(_ part: Substring) -> (start: Int, count: Int)? {
-            let values = part.dropFirst().split(separator: ",")
-            guard let first = values.first, let start = Int(first) else { return nil }
-            return (start, values.count > 1 ? Int(values[1]) ?? 1 : 1)
-        }
-        guard let old = numbers(parts[1]), let new = numbers(parts[2]) else { return nil }
-        return (old.count, new.start, new.count)
+        var reader = DiffReader()
+        for line in diff.split(separator: "\n", omittingEmptySubsequences: false) { reader.read(line) }
+        return reader.finish()
     }
 
     /// One changed source file with its text on both sides (nil where it does not exist).
@@ -217,6 +211,7 @@ public enum AuditChange {
         public var before: String?
         public var after: String?
 
+        /// The diff entry and the file's text on both sides.
         public init(file: DiffFile, before: String?, after: String?) {
             self.file = file
             self.before = before
@@ -224,6 +219,7 @@ public enum AuditChange {
         }
     }
 
+    /// What measuring both sides of a change found.
     public struct Comparison: Sendable {
         public var files: [AuditChangedFile]
         public var functions: [AuditChangedFunction]
@@ -244,20 +240,28 @@ public enum AuditChange {
                                                  addedLines: input.file.added, removedLines: input.file.removed))
             if let after { result.after.append(after) }
 
-            var earlier: [String: [AuditFunction]] = [:]
-            for function in before?.functions ?? [] { earlier[function.name, default: []].append(function) }
-            for (index, function) in (after?.functions ?? []).enumerated() {
-                let old = earlier[function.name]?.isEmpty == false ? earlier[function.name]?.removeFirst() : nil
-                let span = function.line...max(function.line, after?.lastLines[index] ?? function.line)
-                if old == nil || input.file.ranges.contains(where: { $0.overlaps(span) }) {
-                    result.functions.append(AuditChangedFunction(before: old, after: function))
-                }
-            }
-            for gone in earlier.values.joined() where gone.worstLevel > .ok {
-                result.functions.append(AuditChangedFunction(before: gone, after: nil))
-            }
+            result.functions += changedFunctions(before: before, after: after, ranges: input.file.ranges)
         }
         return result
+    }
+
+    /// The functions of one file that are part of its change, the removed ones last.
+    private static func changedFunctions(before: AuditFileMeasurement?, after: AuditFileMeasurement?,
+                                         ranges: [ClosedRange<Int>]) -> [AuditChangedFunction] {
+        var changed: [AuditChangedFunction] = []
+        var earlier: [String: [AuditFunction]] = [:]
+        for function in before?.functions ?? [] { earlier[function.name, default: []].append(function) }
+        for (index, function) in (after?.functions ?? []).enumerated() {
+            let old = earlier[function.name]?.isEmpty == false ? earlier[function.name]?.removeFirst() : nil
+            let span = function.line...max(function.line, after?.lastLines[index] ?? function.line)
+            if old == nil || ranges.contains(where: { $0.overlaps(span) }) {
+                changed.append(AuditChangedFunction(before: old, after: function))
+            }
+        }
+        for gone in earlier.values.joined() where gone.worstLevel > .ok {
+            changed.append(AuditChangedFunction(before: gone, after: nil))
+        }
+        return changed
     }
 
     // MARK: The dependency rule of a change
@@ -283,7 +287,7 @@ public enum AuditChange {
             let others = project.keys.filter { !changed.contains($0) }.compactMap { path -> AuditFile? in
                 AuditLanguage.describe(path: path).map {
                     AuditFile(path: path, language: $0.name, lines: 0, isTest: OrganismAnatomyAnalyzer.isTestPath(path),
-                              hasFunctionReader: $0.hasFunctionReader, functions: 0, complexity: 0)
+                              functionTotals: $0.hasFunctionReader ? AuditFunctionTotals() : nil)
                 }
             }
             let dependencies = AuditLayers.read(texts: texts, types: types, only: changed)

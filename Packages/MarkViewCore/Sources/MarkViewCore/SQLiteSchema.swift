@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 import SQLite3
 
 /// One forward step of a SQLite schema (`AR-38`). Applying the step with `version` N moves `PRAGMA user_version` to N.
@@ -8,6 +9,7 @@ public struct SQLiteMigration: Sendable {
     /// Runs inside the transaction that also writes `user_version`; throwing rolls the whole step back.
     public let apply: @Sendable (OpaquePointer) throws -> Void
 
+    /// A step that moves a database to `version`; versions in a list must ascend from 1 or higher.
     public init(version: Int32, name: String, apply: @escaping @Sendable (OpaquePointer) throws -> Void) {
         self.version = version
         self.name = name
@@ -15,6 +17,7 @@ public struct SQLiteMigration: Sendable {
     }
 }
 
+/// Why a database could not be opened or brought up to date.
 public enum SQLiteSchemaError: Error, LocalizedError, Equatable {
     /// The file could not be opened or moved aside; nothing else was changed.
     case openFailed(String)
@@ -60,50 +63,66 @@ public struct SQLiteOpened {
 /// - A file SQLite cannot read (not a database, malformed header or schema) is moved aside to a dated backup, with its
 ///   `-wal` and `-shm`, and a new file is created. The caller decides whether the content is derived data worth that.
 public enum SQLiteSchema {
+    /// Opens the file at `path`, creating it if needed, and applies the migrations it lacks.
     public static func open(path: String, migrations: [SQLiteMigration], pragmas: [String] = [],
                             busyTimeoutMilliseconds: Int32 = 5000) throws -> SQLiteOpened {
         let latest = try validate(migrations)
         var backup: URL?
         for attempt in 0..<3 {
             let identity = fileIdentity(path)
-            var unreadable = foreignHeader(path)
-            var opened: (handle: OpaquePointer, version: Int32)?
-            if unreadable == nil {
-                let handle = try openHandle(path: path, flags: SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE)
-                sqlite3_busy_timeout(handle, busyTimeoutMilliseconds)
-                switch inspect(handle, waitMilliseconds: busyTimeoutMilliseconds) {
-                case .version(let found):
-                    opened = (handle, found)
-                case .unreadable(let message):
-                    sqlite3_close(handle)
-                    unreadable = message
-                case .failed(let error):
-                    sqlite3_close(handle)
-                    throw error
-                }
-            }
-            guard let (handle, startVersion) = opened else {
-                guard attempt < 2 else { throw SQLiteSchemaError.openFailed(unreadable ?? "unreadable") }
+            switch try openInspected(path: path, busyTimeoutMilliseconds: busyTimeoutMilliseconds) {
+            case .unreadable(let message):
+                guard attempt < 2 else { throw SQLiteSchemaError.openFailed(message) }
                 // Another process may have replaced the file since it was inspected: only move aside what was inspected.
                 guard fileIdentity(path) == identity else { continue }
                 backup = try quarantine(path: path)
-                continue
-            }
-
-            if startVersion > latest {
-                sqlite3_close(handle)
-                throw SQLiteSchemaError.newerSchema(found: startVersion, supported: latest)
-            }
-            do {
-                for pragma in pragmas { try executeWaiting(handle, pragma, milliseconds: busyTimeoutMilliseconds) }
-                let endVersion = try migrate(handle, migrations: migrations)
+            case .readable(let handle, let startVersion):
+                guard startVersion <= latest else {
+                    sqlite3_close(handle)
+                    throw SQLiteSchemaError.newerSchema(found: startVersion, supported: latest)
+                }
+                let endVersion = try upgrade(handle, migrations: migrations, pragmas: pragmas,
+                                             busyTimeoutMilliseconds: busyTimeoutMilliseconds)
                 return SQLiteOpened(handle: handle, startVersion: startVersion, endVersion: endVersion, backup: backup)
-            } catch {
-                sqlite3_close(handle)
-                throw error
             }
         }
         throw SQLiteSchemaError.openFailed("the database kept changing while it was opened")
+    }
+
+    /// What one look at the file found.
+    private enum Candidate {
+        /// Open; the caller owns the handle.
+        case readable(OpaquePointer, version: Int32)
+        /// Not a database SQLite can read; nothing is left open.
+        case unreadable(String)
+    }
+
+    private static func openInspected(path: String, busyTimeoutMilliseconds: Int32) throws -> Candidate {
+        if let foreign = foreignHeader(path) { return .unreadable(foreign) }
+        let handle = try openHandle(path: path, flags: SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE)
+        sqlite3_busy_timeout(handle, busyTimeoutMilliseconds)
+        switch inspect(handle, waitMilliseconds: busyTimeoutMilliseconds) {
+        case .version(let found):
+            return .readable(handle, version: found)
+        case .unreadable(let message):
+            sqlite3_close(handle)
+            return .unreadable(message)
+        case .failed(let error):
+            sqlite3_close(handle)
+            throw error
+        }
+    }
+
+    /// Applies the pragmas and the missing steps; closes the handle when either fails.
+    private static func upgrade(_ handle: OpaquePointer, migrations: [SQLiteMigration], pragmas: [String],
+                                busyTimeoutMilliseconds: Int32) throws -> Int32 {
+        do {
+            for pragma in pragmas { try executeWaiting(handle, pragma, milliseconds: busyTimeoutMilliseconds) }
+            return try migrate(handle, migrations: migrations)
+        } catch {
+            sqlite3_close(handle)
+            throw error
+        }
     }
 
     /// A private in-memory database with every migration applied: what the app uses when the file must be left alone.
@@ -129,6 +148,7 @@ public enum SQLiteSchema {
         }
     }
 
+    /// Whether the database has a table of this name; false also when the question cannot be asked.
     public static func tableExists(_ db: OpaquePointer, _ name: String) -> Bool {
         var statement: OpaquePointer?
         defer { sqlite3_finalize(statement) }
@@ -138,6 +158,7 @@ public enum SQLiteSchema {
         return sqlite3_step(statement) == SQLITE_ROW
     }
 
+    /// The columns of `table`, empty when there is no such table. `table` is put into the SQL text: pass only a constant.
     public static func columnNames(_ db: OpaquePointer, table: String) -> Set<String> {
         var statement: OpaquePointer?
         defer { sqlite3_finalize(statement) }
@@ -157,6 +178,7 @@ public enum SQLiteSchema {
         }
     }
 
+    /// `PRAGMA user_version`, or 0 when it cannot be read.
     public static func userVersion(_ db: OpaquePointer) -> Int32 {
         var statement: OpaquePointer?
         defer { sqlite3_finalize(statement) }
@@ -252,13 +274,23 @@ public enum SQLiteSchema {
                 }
                 try execute(handle, "COMMIT")
             } catch {
-                _ = try? execute(handle, "ROLLBACK")
+                rollBack(handle)
                 throw SQLiteSchemaError.migrationFailed(version: migration.version, name: migration.name,
                                                         message: (error as? SQLiteSchemaError)?.errorDescription
                                                             ?? error.localizedDescription)
             }
         }
         return userVersion(handle)
+    }
+
+    /// The caller reports the step's own failure, so a rollback that fails too is only logged; closing the handle
+    /// discards an unfinished transaction.
+    private static func rollBack(_ handle: OpaquePointer) {
+        do {
+            try execute(handle, "ROLLBACK")
+        } catch {
+            AppLog.store.error("SQLite rollback after a failed migration failed: \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     private struct FileIdentity: Equatable { let device: dev_t; let inode: ino_t }

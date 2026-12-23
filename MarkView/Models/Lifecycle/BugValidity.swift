@@ -174,8 +174,11 @@ enum BugValidity {
     /// `tar -x` through `Subprocess` (never the main thread); its output goes nowhere, so no pipe can fill up.
     private static func extract(tar: URL, into folder: URL) async -> Bool {
         await Subprocess.run(SubprocessSpec(
-            executable: "/usr/bin/tar", arguments: ["-xf", tar.path, "-C", folder.path], timeout: 240,
-            stdoutRouting: .discard, stderrRouting: .discard)).succeeded
+            executable: "/usr/bin/tar", arguments: ["-xf", tar.path, "-C", folder.path], timeout: 240
+        ).with {
+            $0.stdoutRouting = .discard
+            $0.stderrRouting = .discard
+        }).succeeded
     }
 
     // MARK: - The verification request

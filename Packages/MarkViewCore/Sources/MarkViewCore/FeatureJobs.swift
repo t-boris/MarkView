@@ -4,6 +4,7 @@
 /// `FeatureStore.reset`) ends every job that still runs.
 @MainActor
 public final class FeatureJobs {
+    /// Starts with no job running.
     public init() {}
     private let tasks = TaskBag()
 

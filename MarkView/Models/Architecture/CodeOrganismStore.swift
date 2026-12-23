@@ -771,12 +771,12 @@ final class CodeOrganismStore {
                             id: request.id ?? UUID().uuidString.lowercased(),
                             service: request.service,
                             operation: request.operation ?? "",
-                            targetKind: request.targetKind ?? "module",
-                            modulePath: request.modulePath,
-                            filePath: request.filePath,
-                            enclosingType: request.enclosingType,
-                            functionName: request.functionName,
-                            line: request.line
+                            target: OrganismMappingTarget(
+                                kind: request.targetKind ?? "module",
+                                modulePath: request.modulePath,
+                                filePath: request.filePath,
+                                symbol: .init(enclosingType: request.enclosingType, functionName: request.functionName, line: request.line)
+                            )
                         )
                         if let idx = table.serviceOperations.firstIndex(where: { $0.id == entry.id }) {
                             table.serviceOperations[idx] = entry
@@ -1347,13 +1347,9 @@ final class CodeOrganismStore {
 
             let baseLabel = formatRefLabel(baseRevision, sha: resolvedBase)
             let diff = OrganismRevisionDiffAnalyzer.diff(
-                baseModel: baseBuilt.model,
+                base: OrganismDiffSnapshot(model: baseBuilt.model, files: baseBuilt.files, label: baseLabel),
                 baseLayout: baseBuilt.layout,
-                baseFiles: baseBuilt.files,
-                baseLabel: baseLabel,
-                targetModel: targetModel,
-                targetFiles: targetFiles,
-                targetLabel: targetLabel,
+                target: OrganismDiffSnapshot(model: targetModel, files: targetFiles, label: targetLabel),
                 includeTestsAndDocs: includeTestsAndDocs
             )
             let artifact = OrganismSnapshotArtifact(
@@ -1690,9 +1686,8 @@ final class CodeOrganismStore {
             executable: "/usr/bin/env",
             arguments: ["git", "-C", repoRoot.path, "rev-parse", "--verify", "\(rev)^{commit}"],
             timeout: 10,
-            maxOutputBytes: 4096,
-            stderrRouting: .discard
-        ))
+            maxOutputBytes: 4096
+        ).with { $0.stderrRouting = .discard })
         guard result.succeeded else { return nil }
         let sha = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
         return OrganismSnapshotIdentity.isValidCommitHash(sha) ? sha : nil
@@ -1708,9 +1703,8 @@ final class CodeOrganismStore {
                 "refs/heads", "refs/remotes/origin"
             ],
             timeout: 10,
-            maxOutputBytes: 64 * 1024,
-            stderrRouting: .discard
-        ))
+            maxOutputBytes: 64 * 1024
+        ).with { $0.stderrRouting = .discard })
         guard result.succeeded else { return [] }
         var seenNames = Set<String>()
         var parsed: [BranchSummary] = []
@@ -1751,9 +1745,8 @@ final class CodeOrganismStore {
             executable: "/usr/bin/env",
             arguments: ["git", "-C", repoRoot.path, "log", "-n", "30", "--no-color", "--format=%H%x1f%ct%x1f%s"],
             timeout: 10,
-            maxOutputBytes: 64 * 1024,
-            stderrRouting: .discard
-        ))
+            maxOutputBytes: 64 * 1024
+        ).with { $0.stderrRouting = .discard })
         guard result.succeeded else { return [] }
         return result.stdout.split(separator: "\n", omittingEmptySubsequences: true).compactMap { line in
             let parts = line.split(separator: "\u{1F}", maxSplits: 2, omittingEmptySubsequences: false)

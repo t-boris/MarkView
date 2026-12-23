@@ -39,6 +39,7 @@ public enum AuditMove: Equatable, Sendable {
     /// One of the two runs does not have the number (the first run, or the dependency rule was not checked in one of them).
     case unknown
 
+    /// Compares a number with the one of the previous run; fewer is better.
     public init(now: Int?, before: Int?) {
         guard let now, let before else { self = .unknown; return }
         self = now < before ? .better(before - now) : now > before ? .worse(now - before) : .same
@@ -68,6 +69,7 @@ public struct AuditSnapshot: Codable, Equatable, Sendable {
     /// Severity and first cited file of every open finding.
     public var findings: [[String]]
 
+    /// Takes from a run and its findings what the next run compares with.
     public init(run: AuditRun, findings: [AuditFinding]) {
         date = run.date
         commit = run.commit
@@ -102,24 +104,33 @@ public struct AuditSnapshot: Codable, Equatable, Sendable {
     public func numbers(inScope: ((String) -> Bool)? = nil) -> AuditControlNumbers {
         var numbers = AuditControlNumbers()
         for (path, counts) in files where counts.count == 10 && inScope?(path) != false {
-            numbers.totals.complexityWarning += counts[0]
-            numbers.totals.complexityHigh += counts[1]
-            numbers.totals.lengthWarning += counts[2]
-            numbers.totals.lengthHigh += counts[3]
-            numbers.totals.parametersWarning += counts[4]
-            numbers.totals.parametersHigh += counts[5]
-            numbers.totals.filesWarning += counts[6]
-            numbers.totals.filesHigh += counts[7]
-            numbers.totals.typesWarning += counts[8]
-            numbers.totals.typesHigh += counts[9]
+            add(counts, to: &numbers.totals)
         }
-        numbers.violations = violations.map { list in
-            list.filter { pair in inScope.map { accepts in pair.contains { !$0.isEmpty && accepts($0) } } ?? true }.count
-        }
+        numbers.violations = violations.map { violationCount($0, inScope: inScope) }
         for pair in findings where pair.count == 2 && (inScope?(pair[1]) != false || pair[1].isEmpty) {
             if let severity = AuditSeverity(rawValue: pair[0]) { numbers.findings[severity, default: 0] += 1 }
         }
         return numbers
+    }
+
+    /// Adds one file's counts, in the order of `files`.
+    private func add(_ counts: [Int], to totals: inout AuditTotals) {
+        totals.complexityWarning += counts[0]
+        totals.complexityHigh += counts[1]
+        totals.lengthWarning += counts[2]
+        totals.lengthHigh += counts[3]
+        totals.parametersWarning += counts[4]
+        totals.parametersHigh += counts[5]
+        totals.filesWarning += counts[6]
+        totals.filesHigh += counts[7]
+        totals.typesWarning += counts[8]
+        totals.typesHigh += counts[9]
+    }
+
+    /// A violation is in scope when its file or its target is.
+    private func violationCount(_ list: [[String]], inScope: ((String) -> Bool)?) -> Int {
+        guard let accepts = inScope else { return list.count }
+        return list.filter { pair in pair.contains { !$0.isEmpty && accepts($0) } }.count
     }
 }
 

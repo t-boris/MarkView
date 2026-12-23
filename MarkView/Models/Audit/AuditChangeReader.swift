@@ -111,15 +111,18 @@ enum AuditChangeReader {
             return AuditChange.Input(file: file, before: before, after: after)
         }
         let compared = AuditChange.compare(inputs)
-        let after = AuditRun(date: now, commit: head.map { String($0.prefix(8)) }, uncommittedFiles: 0, history: .unavailable(.available),
-                             files: compared.after.map(\.file), functions: compared.after.flatMap(\.functions),
-                             types: compared.after.flatMap(\.types), skipped: [:])
+        let after = AuditRun(date: now, git: AuditSource.GitFacts(commit: head.map { String($0.prefix(8)) }, history: .unavailable(.available)),
+                             contents: AuditRun.Contents(files: compared.after.map(\.file), functions: compared.after.flatMap(\.functions),
+                                                         types: compared.after.flatMap(\.types)))
         let ranges = Dictionary(uniqueKeysWithValues: measured.filter { texts[$0.path] != nil }.map { file in
             (file.path, file.ranges.map { [$0.lowerBound, $0.upperBound] })
         })
-        let run = AuditChangeRun(date: now, title: source.title, baseName: baseName, base: String(base.prefix(8)),
-                                 head: head.map { String($0.prefix(8)) }, files: compared.files, functions: compared.functions, after: after,
-                                 ranges: ranges, notMeasured: changed.count - sourceFiles.count, overLimit: sourceFiles.count - measured.count)
+        let run = AuditChangeRun(
+            date: now,
+            revision: AuditChangeRevision(title: source.title, baseName: baseName, base: String(base.prefix(8)),
+                                          head: head.map { String($0.prefix(8)) }),
+            measurement: AuditChangeMeasurement(files: compared.files, functions: compared.functions, after: after, ranges: ranges),
+            coverage: AuditChangeCoverage(notMeasured: changed.count - sourceFiles.count, overLimit: sourceFiles.count - measured.count))
         let folderIsHead = head == nil || head == trimmed(git(["rev-parse", "HEAD"]))
         return .success(Audited(run: run, inputs: inputs, texts: texts, folderIsHead: folderIsHead))
     }

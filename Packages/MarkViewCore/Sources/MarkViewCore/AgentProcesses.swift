@@ -11,6 +11,7 @@ public enum AgentProcesses {
     }
     private static let state = OSAllocatedUnfairLock(initialState: State())
 
+    /// Tracks a running child until it is removed; `stop`, when given, replaces the plain termination on quit.
     public static func add(_ child: SubprocessChild, stop: (@Sendable () -> Void)? = nil) {
         state.withLock {
             $0.running[ObjectIdentifier(child)] = child
@@ -18,6 +19,7 @@ public enum AgentProcesses {
         }
     }
 
+    /// Forgets a child that has ended, so quitting does not try to stop it.
     public static func remove(_ child: SubprocessChild) {
         state.withLock {
             $0.running[ObjectIdentifier(child)] = nil

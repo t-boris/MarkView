@@ -22,6 +22,148 @@ public enum OrganismOrganGrouping {
         var modules: [OrganismModule]
     }
 
+    /// One folder under division: the modules it holds itself, those in each sub-folder and what kind of folder it is.
+    private struct Folder {
+        let draft: Draft
+        var direct: [OrganismModule] = []
+        var children: [String: [OrganismModule]] = [:]
+        /// The folder is one component of a folder of components.
+        let isComponent: Bool
+        /// Every sub-folder of this folder is a component.
+        let holdsComponents: Bool
+        /// The sub-folders that are layers repeating the same feature names.
+        var layers: [String] = []
+
+        var depth: Int { draft.prefix.count }
+
+        init(_ draft: Draft) {
+            self.draft = draft
+            let depth = draft.prefix.count
+            for module in draft.modules {
+                let segs = OrganismOrganGrouping.segments(module)
+                if segs.count > depth { children[segs[depth], default: []].append(module) } else { direct.append(module) }
+            }
+            isComponent = depth >= 2 && componentContainers.contains(draft.prefix[depth - 2].lowercased())
+            holdsComponents = componentContainers.contains((draft.prefix.last ?? "").lowercased())
+            if !holdsComponents { layers = OrganismOrganGrouping.mirroredLayers(children: children, depth: depth) }
+        }
+    }
+
+    /// Divides the module tree into organs, folder by folder from the top.
+    private struct Partition {
+        let filesByModule: [String: [OrganismFile]]
+        /// Modules with entry points or a manifest of their own.
+        let independent: Set<String>
+        /// The largest folder that stays one organ without another reason to divide it.
+        let maxSize: Int
+        private var organs: [Organ] = []
+        private var pending: [Draft]
+
+        init(modules: [OrganismModule], filesByModule: [String: [OrganismFile]]) {
+            self.filesByModule = filesByModule
+            independent = Set(modules.filter { module in
+                !module.entryPoints.isEmpty || (filesByModule[module.id] ?? []).contains(where: isManifest)
+            }.map(\.id))
+            maxSize = max(6, Int((Double(modules.count) * 0.12).rounded(.up)))
+            pending = [Draft(prefix: [], modules: modules)]
+        }
+
+        mutating func divided() -> [Organ] {
+            while let draft = pending.popLast() { divide(Folder(draft)) }
+            return organs
+        }
+
+        private mutating func divide(_ folder: Folder) {
+            let prefix = folder.draft.prefix
+            // A folder with a single sub-folder and nothing of its own is a path, not an organ: follow it.
+            if !folder.isComponent, folder.direct.isEmpty, folder.children.count == 1,
+               let only = folder.children.first, folder.depth < 12 {
+                pending.append(Draft(prefix: prefix + [only.key], modules: only.value))
+                return
+            }
+            guard mustDivide(folder) else {
+                organs.append(Organ(prefixes: [prefix], modules: folder.draft.modules))
+                return
+            }
+
+            var rest = folder.direct
+            var remaining = folder.children
+            // Layer folders that repeat each other's sub-folder names: one organ per repeated name.
+            if folder.layers.count >= 2 {
+                addFeatureOrgans(of: folder, remaining: &remaining, rest: &rest)
+            }
+            addSubfolders(remaining, of: folder, rest: &rest)
+            if !rest.isEmpty { organs.append(Organ(prefixes: [prefix], modules: rest)) }
+        }
+
+        private func mustDivide(_ folder: Folder) -> Bool {
+            guard !folder.children.isEmpty, folder.depth < 12 else { return false }
+            return folder.draft.prefix.isEmpty || folder.holdsComponents || folder.layers.count >= 2
+                || hasNestedBoundary(folder) || folder.draft.modules.count > maxSize
+        }
+
+        private func hasManifest(_ module: OrganismModule) -> Bool {
+            (filesByModule[module.id] ?? []).contains(where: isManifest)
+        }
+
+        /// A nested manifest owns its subtree even in a small monorepo. Keep a service's
+        /// non-deployable helper packages with it, including packages with public handlers.
+        private func hasNestedBoundary(_ folder: Folder) -> Bool {
+            let ownsManifest = folder.direct.contains(where: hasManifest)
+            let handlersSeparate = !folder.isComponent && !ownsManifest
+            return folder.children.values.joined().contains { module in
+                (handlersSeparate && independent.contains(module.id)) || hasManifest(module)
+            }
+        }
+
+        private mutating func addFeatureOrgans(
+            of folder: Folder,
+            remaining: inout [String: [OrganismModule]],
+            rest: inout [OrganismModule]
+        ) {
+            var byFeature: [String: [(layer: String, module: OrganismModule)]] = [:]
+            for layer in folder.layers {
+                for module in folder.children[layer] ?? [] {
+                    let segs = OrganismOrganGrouping.segments(module)
+                    if segs.count > folder.depth + 1 {
+                        byFeature[segs[folder.depth + 1], default: []].append((layer, module))
+                    } else {
+                        rest.append(module)
+                    }
+                }
+                remaining[layer] = nil
+            }
+            for feature in byFeature.keys.sorted() {
+                let members = byFeature[feature] ?? []
+                guard members.count >= 2 else {
+                    rest.append(contentsOf: members.map(\.module))
+                    continue
+                }
+                let usedLayers = Set(members.map(\.layer)).sorted()
+                organs.append(Organ(
+                    prefixes: usedLayers.map { folder.draft.prefix + [$0, feature] },
+                    modules: members.map(\.module)
+                ))
+            }
+        }
+
+        /// Queues the sub-folders that become organs of their own; the others stay with the folder.
+        private mutating func addSubfolders(
+            _ subfolders: [String: [OrganismModule]],
+            of folder: Folder,
+            rest: inout [OrganismModule]
+        ) {
+            for key in subfolders.keys.sorted() {
+                let members = subfolders[key] ?? []
+                if folder.holdsComponents || members.count >= 2 || members.contains(where: { independent.contains($0.id) }) {
+                    pending.append(Draft(prefix: folder.draft.prefix + [key], modules: members))
+                } else {
+                    rest.append(contentsOf: members)
+                }
+            }
+        }
+    }
+
     /// Returns the organs of `modules`, ordered by id. Every module belongs to exactly one organ.
     ///
     /// A folder is one organ while it is small. A larger folder is divided along its sub-folders: a sub-folder with
@@ -35,109 +177,23 @@ public enum OrganismOrganGrouping {
     ) -> [OrganismOrganGroup] {
         guard !modules.isEmpty else { return [] }
         let filesByModule = Dictionary(grouping: files, by: \.moduleId)
-        let independent = Set(modules.filter { module in
-            !module.entryPoints.isEmpty || (filesByModule[module.id] ?? []).contains(where: isManifest)
-        }.map(\.id))
-        let maxSize = max(6, Int((Double(modules.count) * 0.12).rounded(.up)))
+        var partition = Partition(modules: modules, filesByModule: filesByModule)
+        let organs = partition.divided()
+        return zip(organs, displayNames(of: organs))
+            .map { makeGroup($0, name: $1, filesByModule: filesByModule) }
+            .sorted { $0.id < $1.id }
+    }
 
-        func segments(_ module: OrganismModule) -> [String] {
-            module.modulePath == "." || module.modulePath.isEmpty
-                ? []
-                : module.modulePath.split(separator: "/").map(String.init)
-        }
+    private static func segments(_ module: OrganismModule) -> [String] {
+        module.modulePath == "." || module.modulePath.isEmpty
+            ? []
+            : module.modulePath.split(separator: "/").map(String.init)
+    }
 
-        var organs: [Organ] = []
-        var pending: [Draft] = [Draft(prefix: [], modules: modules)]
-
-        while let draft = pending.popLast() {
-            let depth = draft.prefix.count
-            var direct: [OrganismModule] = []
-            var children: [String: [OrganismModule]] = [:]
-            for module in draft.modules {
-                let segs = segments(module)
-                if segs.count > depth { children[segs[depth], default: []].append(module) } else { direct.append(module) }
-            }
-            // A folder with a single sub-folder and nothing of its own is a path, not an organ: follow it.
-            let isComponent = depth >= 2 && componentContainers.contains(draft.prefix[depth - 2].lowercased())
-            if !isComponent, direct.isEmpty, children.count == 1, let only = children.first, depth < 12 {
-                pending.append(Draft(prefix: draft.prefix + [only.key], modules: only.value))
-                continue
-            }
-            let holdsComponents = componentContainers.contains((draft.prefix.last ?? "").lowercased())
-            let layers = holdsComponents ? [] : mirroredLayers(children: children, depth: depth, segments: segments)
-            // A nested manifest owns its subtree even in a small monorepo. Keep a service's
-            // non-deployable helper packages with it, including packages with public handlers.
-            let ownsManifest = direct.contains { (filesByModule[$0.id] ?? []).contains(where: isManifest) }
-            let hasNestedBoundary = children.values.contains { members in
-                members.contains { module in
-                    (!isComponent && !ownsManifest && independent.contains(module.id)) ||
-                        (filesByModule[module.id] ?? []).contains(where: isManifest)
-                }
-            }
-            let mustDivide = !children.isEmpty && depth < 12
-                && (draft.prefix.isEmpty || holdsComponents || layers.count >= 2 || hasNestedBoundary || draft.modules.count > maxSize)
-            guard mustDivide else {
-                organs.append(Organ(prefixes: [draft.prefix], modules: draft.modules))
-                continue
-            }
-
-            var rest = direct
-            var remaining = children
-
-            // Layer folders that repeat each other's sub-folder names: one organ per repeated name.
-            if layers.count >= 2 {
-                var byFeature: [String: [(layer: String, module: OrganismModule)]] = [:]
-                for layer in layers {
-                    for module in children[layer] ?? [] {
-                        let segs = segments(module)
-                        if segs.count > depth + 1 {
-                            byFeature[segs[depth + 1], default: []].append((layer, module))
-                        } else {
-                            rest.append(module)
-                        }
-                    }
-                    remaining[layer] = nil
-                }
-                for feature in byFeature.keys.sorted() {
-                    let members = byFeature[feature] ?? []
-                    guard members.count >= 2 else {
-                        rest.append(contentsOf: members.map(\.module))
-                        continue
-                    }
-                    let usedLayers = Set(members.map(\.layer)).sorted()
-                    organs.append(Organ(
-                        prefixes: usedLayers.map { draft.prefix + [$0, feature] },
-                        modules: members.map(\.module)
-                    ))
-                }
-            }
-
-            for key in remaining.keys.sorted() {
-                let members = remaining[key] ?? []
-                if holdsComponents || members.count >= 2 || members.contains(where: { independent.contains($0.id) }) {
-                    pending.append(Draft(prefix: draft.prefix + [key], modules: members))
-                } else {
-                    rest.append(contentsOf: members)
-                }
-            }
-            if !rest.isEmpty { organs.append(Organ(prefixes: [draft.prefix], modules: rest)) }
-        }
-
-        // Name each organ by its folder. A bare container folder ("renderer/src") says nothing, so the organ takes
-        // the folder above it ("renderer"); the organ of the top folder is the "app root". Organs that would share a
-        // name take one more folder of their path each, until the names differ or the paths end.
-        func segmentCount(_ organ: Organ) -> Int {
-            let prefix = organ.prefixes.first ?? []
-            guard let leaf = prefix.last else { return 0 }
-            return prefix.count >= 2 && bareContainers.contains(leaf.lowercased()) ? 2 : 1
-        }
-        func displayName(_ organ: Organ, taking count: Int) -> String {
-            let prefix = organ.prefixes.first ?? []
-            guard let leaf = prefix.last else { return "app root" }
-            let bare = prefix.count >= 2 && bareContainers.contains(leaf.lowercased())
-            let used = prefix.suffix(min(count, prefix.count)).dropLast(bare ? 1 : 0)
-            return used.joined(separator: "/")
-        }
+    /// Names each organ by its folder. A bare container folder ("renderer/src") says nothing, so the organ takes
+    /// the folder above it ("renderer"); the organ of the top folder is the "app root". Organs that would share a
+    /// name take one more folder of their path each, until the names differ or the paths end.
+    private static func displayNames(of organs: [Organ]) -> [String] {
         var taken = organs.map(segmentCount)
         var names = organs.indices.map { displayName(organs[$0], taking: taken[$0]) }
         while true {
@@ -150,28 +206,43 @@ public enum OrganismOrganGrouping {
                 names[index] = displayName(organs[index], taking: taken[index])
                 grew = true
             }
-            if !grew { break }
+            if !grew { return names }
         }
+    }
 
-        var groups: [OrganismOrganGroup] = []
-        for (index, organ) in organs.enumerated() {
-            let name = names[index]
-            let paths = organ.prefixes.map { $0.isEmpty ? "." : $0.joined(separator: "/") }
-            // Escape the separator so a literal "+" in a folder cannot alias two joined layers.
-            let key = paths.map { $0.replacingOccurrences(of: "%", with: "%25").replacingOccurrences(of: "+", with: "%2B") }
-            var group = OrganismOrganGroup(
-                id: "organ:\(key.joined(separator: "+"))",
-                name: name,
-                paths: paths,
-                moduleIds: organ.modules.map(\.id).sorted(),
-                loc: organ.modules.reduce(0) { $0 + $1.loc }
-            )
-            group.evidence = evidence(
-                entryPoints: organ.modules.flatMap(\.entryPoints), files: organ.modules.flatMap { filesByModule[$0.id] ?? [] }
-            )
-            groups.append(group)
-        }
-        return groups.sorted { $0.id < $1.id }
+    private static func segmentCount(_ organ: Organ) -> Int {
+        let prefix = organ.prefixes.first ?? []
+        guard let leaf = prefix.last else { return 0 }
+        return prefix.count >= 2 && bareContainers.contains(leaf.lowercased()) ? 2 : 1
+    }
+
+    private static func displayName(_ organ: Organ, taking count: Int) -> String {
+        let prefix = organ.prefixes.first ?? []
+        guard let leaf = prefix.last else { return "app root" }
+        let bare = prefix.count >= 2 && bareContainers.contains(leaf.lowercased())
+        let used = prefix.suffix(min(count, prefix.count)).dropLast(bare ? 1 : 0)
+        return used.joined(separator: "/")
+    }
+
+    private static func makeGroup(
+        _ organ: Organ,
+        name: String,
+        filesByModule: [String: [OrganismFile]]
+    ) -> OrganismOrganGroup {
+        let paths = organ.prefixes.map { $0.isEmpty ? "." : $0.joined(separator: "/") }
+        // Escape the separator so a literal "+" in a folder cannot alias two joined layers.
+        let key = paths.map { $0.replacingOccurrences(of: "%", with: "%25").replacingOccurrences(of: "+", with: "%2B") }
+        var group = OrganismOrganGroup(
+            id: "organ:\(key.joined(separator: "+"))",
+            name: name,
+            paths: paths,
+            moduleIds: organ.modules.map(\.id).sorted(),
+            loc: organ.modules.reduce(0) { $0 + $1.loc }
+        )
+        group.evidence = evidence(
+            entryPoints: organ.modules.flatMap(\.entryPoints), files: organ.modules.flatMap { filesByModule[$0.id] ?? [] }
+        )
+        return group
     }
 
     static let manifestNames: Set<String> = [
@@ -218,32 +289,30 @@ public enum OrganismOrganGrouping {
 
     /// The sub-folders of one folder that are layers of the same features: each shares at least three sub-folder
     /// names and at least half of its own with another. Models and Views need just one match.
-    private static func mirroredLayers(
-        children: [String: [OrganismModule]],
-        depth: Int,
-        segments: (OrganismModule) -> [String]
-    ) -> [String] {
+    private static func mirroredLayers(children: [String: [OrganismModule]], depth: Int) -> [String] {
         var names: [String: Set<String>] = [:]
         for (key, members) in children {
-            for module in members {
-                let segs = segments(module)
-                if segs.count > depth + 1 { names[key, default: []].insert(segs[depth + 1]) }
-            }
+            let features = members.map(segments).filter { $0.count > depth + 1 }.map { $0[depth + 1] }
+            if !features.isEmpty { names[key] = Set(features) }
         }
         let keys = names.keys.sorted()
         var layers = Set<String>()
         for (i, a) in keys.enumerated() {
-            for b in keys[(i + 1)...] {
-                guard let left = names[a], let right = names[b] else { continue }
-                let common = left.intersection(right).count
-                let isModelView = Set([a.lowercased(), b.lowercased()]) == ["models", "views"]
-                if (isModelView && common > 0) || (common >= 3 && Double(common) >= Double(min(left.count, right.count)) * 0.5) {
-                    layers.insert(a)
-                    layers.insert(b)
-                }
+            for b in keys[(i + 1)...] where areMirrored((a, names[a] ?? []), (b, names[b] ?? [])) {
+                layers.insert(a)
+                layers.insert(b)
             }
         }
         return layers.sorted()
+    }
+
+    private static func areMirrored(
+        _ a: (folder: String, features: Set<String>),
+        _ b: (folder: String, features: Set<String>)
+    ) -> Bool {
+        let common = a.features.intersection(b.features).count
+        if common > 0, Set([a.folder.lowercased(), b.folder.lowercased()]) == ["models", "views"] { return true }
+        return common >= 3 && Double(common) >= Double(min(a.features.count, b.features.count)) * 0.5
     }
 
     /// Sets each organ's `center` and `radius` to the sphere that holds its modules at `modulePositions`.

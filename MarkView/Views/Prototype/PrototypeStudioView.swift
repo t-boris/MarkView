@@ -866,11 +866,11 @@ private struct PrototypePreview: NSViewRepresentable {
 
     func makeNSView(context: Context) -> WKWebView {
         context.coordinator.theme = Coordinator.ThemeKey(session.manifest.themes)
-        let configuration = WebHost.makeConfiguration(
+        let configuration = WebHost.makeConfiguration(content: .init(
             handlers: ["mvPick", "mvError", "mvAudit"].map { .message($0, context.coordinator) },
             userScripts: context.coordinator.scripts(pickScript: Self.pickScript),
             // One origin for all files of the site: errors in app.js and screens/*.js keep their text (BUG-047).
-            urlSchemeHandlers: [(PrototypeSchemeHandler.scheme, context.coordinator.files)])
+            urlSchemeHandlers: [(PrototypeSchemeHandler.scheme, context.coordinator.files)]))
         let webView = WebHost.makeWebView(configuration: configuration)
         webView.navigationDelegate = context.coordinator
         context.coordinator.webView = webView

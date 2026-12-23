@@ -56,10 +56,8 @@ struct QASubprocessCommandRunner: QARegressionCommandRunner {
             executable: "/bin/sh",
             arguments: ["-lc", command],
             cwd: workingDirectory,
-            environment: environment.isEmpty ? nil : environment,
-            stdin: nil,
             timeout: max(1, timeout)
-        )
+        ).with { $0.environment = environment.isEmpty ? nil : environment }
         let result = await Subprocess.run(spec)
         return QARegressionCommandResult(
             exitCode: result.exitCode,

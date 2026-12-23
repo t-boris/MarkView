@@ -3,31 +3,46 @@ import Foundation
 /// What a run reads from the project folder: the source files to measure and what was left out, and the git facts
 /// (measured commit, uncommitted files, change history). Reads only; nothing under the project is written (REQ-009).
 public enum AuditSource {
+    /// What was read from the project folder, and what was left out.
     public struct Files: Sendable {
         /// Project-relative path -> text of every source file to measure.
         public var texts: [String: String] = [:]
         public var skipped: [AuditSkipReason: Int] = [:]
     }
 
+    /// The git state a run is measured at.
     public struct GitFacts: Sendable {
         public var commit: String?
-        public var uncommittedFiles = 0
+        public var uncommittedFiles: Int
         public var history: AuditHistory
+
+        /// The measured commit (nil outside a repository or before the first commit), the changes not in it, and the history.
+        public init(commit: String? = nil, uncommittedFiles: Int = 0, history: AuditHistory) {
+            self.commit = commit
+            self.uncommittedFiles = uncommittedFiles
+            self.history = history
+        }
     }
 
     /// Why a listed path is not measured, or nil when it is a source file to read.
     public static func skipReason(for path: String) -> AuditSkipReason? {
         let components = path.split(separator: "/").map(String.init)
         guard let name = components.last?.lowercased() else { return .notSource }
-        if components.dropLast().contains(where: { OrganismModelBuilder.skippedDirectories.contains($0) || $0 == "third_party" || $0 == "third-party" }) {
-            return .dependenciesAndBuild
-        }
-        if name.contains(".min.") || name.contains(".bundle.") || name.contains(".bundled.") || name.contains(".chunk.")
-            || name.contains(".generated.") || name.contains(".pb.") || name.hasSuffix(".g.dart")
-            || components.dropLast().contains(where: { ["generated", "__generated__", "gen"].contains($0.lowercased()) }) {
-            return .generatedOrMinified
-        }
+        let folders = components.dropLast()
+        if folders.contains(where: isDependencyFolder) { return .dependenciesAndBuild }
+        if isGenerated(name: name, folders: folders) { return .generatedOrMinified }
         return AuditLanguage.describe(path: path) == nil ? .notSource : nil
+    }
+
+    private static func isDependencyFolder(_ folder: String) -> Bool {
+        OrganismModelBuilder.skippedDirectories.contains(folder) || folder == "third_party" || folder == "third-party"
+    }
+
+    /// Whether a file's lowercased name or one of its folders says a tool wrote it.
+    private static func isGenerated(name: String, folders: ArraySlice<String>) -> Bool {
+        let markers = [".min.", ".bundle.", ".bundled.", ".chunk.", ".generated.", ".pb."]
+        return markers.contains(where: { name.contains($0) }) || name.hasSuffix(".g.dart")
+            || folders.contains(where: { ["generated", "__generated__", "gen"].contains($0.lowercased()) })
     }
 
     /// Lists the project the way git does (tracked and untracked, ignored files excluded), or walks the folder when it is
@@ -139,12 +154,14 @@ public enum AuditSource {
         await withTaskGroup(of: [AuditFileMeasurement].self) { group in
             for start in stride(from: 0, to: paths.count, by: chunkSize) {
                 let chunk = Array(paths[start..<min(start + chunkSize, paths.count)])
-                group.addTask {
-                    chunk.compactMap { path in Task.isCancelled ? nil : texts[path].flatMap { CodeAudit.measure(path: path, text: $0) } }
-                }
+                group.addTask { measureChunk(chunk, texts: texts) }
             }
             for await part in group { measured.append(contentsOf: part) }
         }
         return measured.sorted { $0.file.path < $1.file.path }
+    }
+
+    private static func measureChunk(_ paths: [String], texts: [String: String]) -> [AuditFileMeasurement] {
+        paths.compactMap { path in Task.isCancelled ? nil : texts[path].flatMap { CodeAudit.measure(path: path, text: $0) } }
     }
 }

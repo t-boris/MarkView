@@ -136,8 +136,10 @@ final class PrototypeScreenshots {
                           injectionTime: .atDocumentStart, forMainFrameOnly: true)]
         } ?? []
         let configuration = WebHost.makeConfiguration(
-            dataStore: .nonPersistent, userScripts: themeScripts,
-            urlSchemeHandlers: [(PrototypeSchemeHandler.scheme, PrototypeSchemeHandler(root: target.site))])
+            dataStore: .nonPersistent,
+            content: .init(
+                userScripts: themeScripts,
+                urlSchemeHandlers: [(PrototypeSchemeHandler.scheme, PrototypeSchemeHandler(root: target.site))]))
         let size = Self.viewport
         let web = WebHost.makeWebView(frame: NSRect(origin: .zero, size: size), configuration: configuration)
         let window = NSWindow(contentRect: NSRect(x: -30000, y: -30000, width: size.width, height: size.height),

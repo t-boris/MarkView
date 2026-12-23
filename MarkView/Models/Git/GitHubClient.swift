@@ -586,9 +586,13 @@ struct GitHubClient: Sendable {
         }
         #endif
         return SubprocessSpec(
-            executable: executable, arguments: arguments, cwd: root, environment: env,
-            removedEnvironment: Set(inherited.keys).subtracting(env.keys),
-            timeout: max(0.05, timeout), maxOutputBytes: responseLimit, terminateOnOverflow: true)
+            executable: executable, arguments: arguments, cwd: root,
+            timeout: max(0.05, timeout), maxOutputBytes: responseLimit
+        ).with {
+            $0.environment = env
+            $0.removedEnvironment = Set(inherited.keys).subtracting(env.keys)
+            $0.terminateOnOverflow = true
+        }
     }
 
     private static func output(of result: SubprocessResult, timeout: TimeInterval) -> Output {

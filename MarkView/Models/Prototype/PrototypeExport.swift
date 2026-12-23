@@ -80,7 +80,8 @@ enum PrototypeExport {
         let zip = Subprocess.runBlocking(SubprocessSpec(
             executable: "/usr/bin/ditto",
             arguments: ["-c", "-k", "--norsrc", "--noextattr", "--noqtn", "--keepParent", staging.path, archive.path],
-            timeout: 0, stdoutRouting: .discard))
+            timeout: 0
+        ).with { $0.stdoutRouting = .discard })
         guard zip.succeeded else { throw ExportFailure.zip(zip.stderr) }
         return archive
     }

@@ -1460,7 +1460,8 @@ struct GitHubHTMLView: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> WKWebView {
-        let view = WebHost.makeWebView(configuration: WebHost.makeConfiguration(dataStore: .nonPersistent, allowsJavaScript: false))
+        let view = WebHost.makeWebView(configuration: WebHost.makeConfiguration(
+            dataStore: .nonPersistent, permissions: .init(javaScript: false)))
         view.navigationDelegate = context.coordinator
         view.setValue(false, forKey: "drawsBackground")
         return view

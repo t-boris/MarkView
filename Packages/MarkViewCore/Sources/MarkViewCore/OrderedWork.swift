@@ -11,6 +11,7 @@ public final class OrderedWork {
     /// The last piece asked for. Each piece waits for the one before it, so the chain is the queue; a piece that has ended is released.
     private var last: Task<Void, Never>?
 
+    /// Starts with an empty queue.
     public init() {}
 
     /// Runs `work` once every piece asked for before it has ended. The pieces never overlap, even where they suspend.

@@ -347,7 +347,8 @@ enum KeptSessions {
         guard let completion = tool.provider.completion, let arguments = completion.deleteSessionArguments(id) else { return }
         let result = await Subprocess.run(SubprocessSpec(
             executable: executable, arguments: arguments, cwd: URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true),
-            environment: ["PATH": CLIToolLocator.subprocessPath(toolPath: executable)], timeout: 30))
+            timeout: 30
+        ).with { $0.environment = ["PATH": CLIToolLocator.subprocessPath(toolPath: executable)] })
         if result.succeeded || !completion.storesSession(id) {
             try? FileManager.default.removeItem(at: file(id, tool: tool))
         } else {
@@ -410,9 +411,12 @@ private final class Invocation: @unchecked Sendable {
         // The prompt goes to the child's standard input, which is then closed. The timeout ends the child's whole group
         // (a CLI's own helpers included), with two seconds between the request and the kill.
         self.spec = SubprocessSpec(
-            executable: executable, arguments: arguments, cwd: workDir,
-            environment: ["PATH": CLIToolLocator.subprocessPath(toolPath: executable)],
-            stdin: Data(input.utf8), timeout: timeout ?? 0, terminationGrace: 2)
+            executable: executable, arguments: arguments, cwd: workDir, timeout: timeout ?? 0
+        ).with {
+            $0.environment = ["PATH": CLIToolLocator.subprocessPath(toolPath: executable)]
+            $0.stdin = Data(input.utf8)
+            $0.terminationGrace = 2
+        }
     }
 
     func start() async throws -> CompletionOutput {
