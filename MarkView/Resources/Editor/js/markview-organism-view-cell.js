@@ -22,71 +22,98 @@
         const st = V.currentState(), full = st.model;
         if (!full) return;
         const filtered = V.isFolderFiltered || !V.isAllLayersEnabled() || V.atlasFocus || V.neighborFocus;
-        let visibility = null;
-        if (filtered) {
-            const layers = M.evaluateLayerVisibility(V.visibleModel, V.currentLayerFilterArg());
-            const focus = M.evaluateFocusVisibility(V.visibleModel, layers, V.atlasFocus);
-            visibility = M.combineVisibility(focus, M.evaluateNeighborIsolation(V.visibleModel, V.neighborFocus));
-            visibility.focus = V.atlasFocus;
-        }
         const snap = full.snapshotId;
-        const selectedRecording = st.comparison ? V.scenarioRecord : st.activeRecording;
-        const recording = selectedRecording?.snapshotId === snap ? selectedRecording : null;
-        const metrics = M.atlasCounts(full, groupId, visibility, recording);
-        const profile = full.anatomy?.profile || {};
-        const inclusion = profile.includesTestsAndDocs || profile.excludedSummary?.startsWith('Showing all') ?
-            'Tests and docs included' : profile.includesTestsAndDocs === false ? 'Tests and docs excluded' : 'Test and doc coverage unknown';
+        const recording = countedRecording(st, snap);
+        const metrics = M.atlasCounts(full, groupId, filtered ? filteredVisibility() : null, recording);
+        const scope = { snap, recording, filtered };
         const summary = V.mkEl('div', 'organism-count-summary');
         summary.append(V.mkEl('strong', '', 'Size and coupling'),
-            V.mkEl('div', 'arch-path', snap + ' · ' + inclusion),
+            V.mkEl('div', 'arch-path', snap + ' · ' + inclusionLabel(full.anatomy?.profile || {})),
             V.mkEl('div', 'organism-hit-sub', (filtered ? 'Visible / snapshot total · ' : '') +
                 'Source structure · + means the full count is unknown.'));
         const grid = V.mkEl('div', 'organism-kpi-grid');
         const disclosure = V.mkEl('div', 'organism-count-disclosure');
         const list = V.mkSection('Boundaries and dependencies', '', false);
-        function count(metric) {
-            if (metric.name === 'Recorded message events' && !recording) return 'Unknown';
-            return (filtered ? metric.visible + ' / ' : '') + metric.total + (metric.unknown ? '+' : '');
-        }
-        function rows(body, metric) {
-            if (metric.name === 'Recorded message events') {
-                body.append(V.mkEl('p', 'arch-muted', recording ?
-                    'Recorded observation · ' + (recording.id || recording.name || snap) + ' · sends and receives counted separately.'
-                    : 'No recording bound to this snapshot.'));
-            }
-            if (!metric.rows.length) body.append(V.mkEl('p', 'arch-muted', 'None identified in this scope.'));
-            for (const row of metric.rows) {
-                const details = V.deferredSection(row.title, filtered ? row.visible ? 'Visible' : 'Filtered' : '',
-                    el => V.evidenceRows(el, row.facts, snap));
-                details.dataset.participant = row.id;
-                body.append(details);
-            }
-        }
-        for (const [i, metric] of metrics.entries()) {
-            if (i < 4) {
-                const tile = V.mkButton('', () => {
-                    const wasOpen = tile.getAttribute('aria-expanded') === 'true';
-                    grid.querySelectorAll('button').forEach(b => b.setAttribute('aria-expanded', 'false'));
-                    disclosure.replaceChildren();
-                    if (wasOpen) return;
-                    tile.setAttribute('aria-expanded', 'true');
-                    rows(disclosure, metric);
-                }, 'organism-kpi-tile');
-                tile.append(V.mkEl('span', 'organism-kpi-val', count(metric)), V.mkEl('span', 'organism-kpi-lbl', metric.name));
-                tile.setAttribute('aria-expanded', 'false');
-                tile.dataset.metric = metric.name;
-                grid.append(tile);
-            } else {
-                const details = V.deferredSection(metric.name, count(metric), body => rows(body, metric));
-                details.dataset.metric = metric.name;
-                list.body.append(details);
-            }
-        }
+        appendMetrics({ grid, disclosure, list }, metrics, scope);
         const partial = metrics.find(m => m.name === 'Files with limited analysis');
         if (partial?.total) summary.append(V.mkEl('div', 'organism-hit-sub',
             'Partial analysis · file only for ' + partial.total + '. Unrecognized functions are unknown.'));
         summary.append(grid, disclosure, list.details);
         V.inspectorBody.append(summary);
+    }
+
+    /** The first four counts are headline tiles; the others are sections of the list. */
+    function appendMetrics({ grid, disclosure, list }, metrics, scope) {
+        for (const [i, metric] of metrics.entries()) {
+            if (i < 4) {
+                grid.append(metricTile(metric, grid, disclosure, scope));
+            } else {
+                const details = V.deferredSection(metric.name, metricCount(metric, scope), body => metricRows(body, metric, scope));
+                details.dataset.metric = metric.name;
+                list.body.append(details);
+            }
+        }
+    }
+
+    /** What the folder, layer and focus filters leave visible. */
+    function filteredVisibility() {
+        const layers = M.evaluateLayerVisibility(V.visibleModel, V.currentLayerFilterArg());
+        const focus = M.evaluateFocusVisibility(V.visibleModel, layers, V.atlasFocus);
+        const visibility = M.combineVisibility(focus, M.evaluateNeighborIsolation(V.visibleModel, V.neighborFocus));
+        visibility.focus = V.atlasFocus;
+        return visibility;
+    }
+
+    /** The shown recording, when it was made on this snapshot. */
+    function countedRecording(st, snap) {
+        const selectedRecording = st.comparison ? V.scenarioRecord : st.activeRecording;
+        return selectedRecording?.snapshotId === snap ? selectedRecording : null;
+    }
+
+    function inclusionLabel(profile) {
+        if (profile.includesTestsAndDocs || profile.excludedSummary?.startsWith('Showing all')) return 'Tests and docs included';
+        return profile.includesTestsAndDocs === false ? 'Tests and docs excluded' : 'Test and doc coverage unknown';
+    }
+
+    function metricCount(metric, { recording, filtered }) {
+        if (metric.name === 'Recorded message events' && !recording) return 'Unknown';
+        return (filtered ? metric.visible + ' / ' : '') + metric.total + (metric.unknown ? '+' : '');
+    }
+
+    function visibilityNote(row, filtered) {
+        if (!filtered) return '';
+        return row.visible ? 'Visible' : 'Filtered';
+    }
+
+    function metricRows(body, metric, { snap, recording, filtered }) {
+        if (metric.name === 'Recorded message events') {
+            body.append(V.mkEl('p', 'arch-muted', recording ?
+                'Recorded observation · ' + (recording.id || recording.name || snap) + ' · sends and receives counted separately.'
+                : 'No recording bound to this snapshot.'));
+        }
+        if (!metric.rows.length) body.append(V.mkEl('p', 'arch-muted', 'None identified in this scope.'));
+        for (const row of metric.rows) {
+            const details = V.deferredSection(row.title, visibilityNote(row, filtered),
+                el => V.evidenceRows(el, row.facts, snap));
+            details.dataset.participant = row.id;
+            body.append(details);
+        }
+    }
+
+    /** A headline count; pressing it opens its rows below the grid, one tile at a time. */
+    function metricTile(metric, grid, disclosure, scope) {
+        const tile = V.mkButton('', () => {
+            const wasOpen = tile.getAttribute('aria-expanded') === 'true';
+            grid.querySelectorAll('button').forEach(b => b.setAttribute('aria-expanded', 'false'));
+            disclosure.replaceChildren();
+            if (wasOpen) return;
+            tile.setAttribute('aria-expanded', 'true');
+            metricRows(disclosure, metric, scope);
+        }, 'organism-kpi-tile');
+        tile.append(V.mkEl('span', 'organism-kpi-val', metricCount(metric, scope)), V.mkEl('span', 'organism-kpi-lbl', metric.name));
+        tile.setAttribute('aria-expanded', 'false');
+        tile.dataset.metric = metric.name;
+        return tile;
     }
 
     function roleRows(parent, roles, groupId) {
@@ -106,12 +133,24 @@
         return row;
     }
 
+    function cellScope(cell) {
+        if (cell.functions.some(fn => fn.sourceLocation)) {
+            return cell.functions.length === 1 ? 'Function' : 'Cooperating functions';
+        }
+        return cell.files.length ? 'File' : 'Module';
+    }
+
+    function appendRoleSection(title, sites, groupId) {
+        const section = V.mkSection(title, sites.length, true);
+        roleRows(section.body, sites, groupId);
+        if (!sites.length) section.body.append(V.mkEl('p', 'arch-muted', 'Unknown · no supported site.'));
+        V.inspectorBody.append(section.details);
+    }
+
     function renderCell(cell, group) {
         const hero = V.mkEl('div', 'organism-hero-card');
         hero.dataset.atlasCell = cell.id;
-        const scope = cell.functions.some(fn => fn.sourceLocation) ?
-            cell.functions.length === 1 ? 'Function' : 'Cooperating functions' : cell.files.length ? 'File' : 'Module';
-        hero.append(V.mkEl('span', 'organism-kind-pill', 'Suggested cell · ' + scope),
+        hero.append(V.mkEl('span', 'organism-kind-pill', 'Suggested cell · ' + cellScope(cell)),
             V.mkEl('h4', '', cell.name), V.mkEl('p', 'organism-hero-summary', cell.responsibility),
             V.mkEl('div', 'arch-path', group.name + ' · ' + (cell.files.map(f => f.filePath).join(' + ') || 'Module only')));
         V.inspectorBody.append(hero);
@@ -125,18 +164,12 @@
             for (const job of cell.jobs) jobs.body.append(jobRow(job, group.id));
             V.inspectorBody.append(jobs.details);
         }
-        function roles(title, sites, open = true) {
-            const section = V.mkSection(title, sites.length, open);
-            roleRows(section.body, sites, group.id);
-            if (!sites.length) section.body.append(V.mkEl('p', 'arch-muted', 'Unknown · no supported site.'));
-            V.inspectorBody.append(section.details);
-        }
         for (const [label, direction] of [['Inbound receptors', 'inbound'], ['Outbound ports', 'outbound'],
             ['Bidirectional requests and replies', 'bidirectional']]) {
-            roles(label, cell.roles.filter(r => r.direction === direction));
+            appendRoleSection(label, cell.roles.filter(r => r.direction === direction), group.id);
         }
-        roles('Operations and roles', cell.roles.filter(r => !r.direction && r.name !== 'Owned state'));
-        roles('Owned state', cell.roles.filter(r => r.name === 'Owned state'));
+        appendRoleSection('Operations and roles', cell.roles.filter(r => !r.direction && r.name !== 'Owned state'), group.id);
+        appendRoleSection('Owned state', cell.roles.filter(r => r.name === 'Owned state'), group.id);
         V.renderMessageLinks(site => cell.roles.some(r => r.site.filePath === site.filePath && r.site.line === site.line));
         for (const file of cell.files) {
             V.inspectorBody.append(V.hitRow(file.name, 'Source file', file.filePath, '', () => inspectMember(group.id, 'file', file)));
@@ -149,27 +182,35 @@
         const cell = detail.cells.find(c => c.id === item.cellId);
         if (cell) V.inspectorBody.append(V.mkButton('← Cell · ' + cell.name, () => inspectMember(group.id, 'atlasCell', cell),
             'arch-btn organism-cell-back'));
+        if (hit.kind === 'atlasRole') renderRolePart(item, { group, detail, cell }, snapId);
+        else renderJobPart(item, snapId);
+    }
+
+    /** One role of a cell: its site, operations and the other roles there. */
+    function renderRolePart(item, { group, detail, cell }, snapId) {
         const hero = V.mkEl('div', 'organism-hero-card');
-        if (hit.kind === 'atlasRole') {
-            hero.dataset.selectedRole = item.name;
-            hero.append(V.mkEl('span', 'organism-kind-pill', item.name + (item.direction ? ' · ' + item.direction : '')),
-                V.mkEl('h4', '', item.label), V.factButton(item.site, snapId));
-            V.inspectorBody.append(hero);
-            hero.append(V.exploreButton({ label: item.label, source: item.site }));
-            V.whyHere(item.facts);
-            for (const { entry, point } of V.participation().bySite.get(M.siteKey(item.site)) || []) {
-                V.inspectorBody.append(V.siteRow(entry, point));
-            }
-            const same = detail.roles.filter(r => r.sourceId === item.sourceId && r.id !== item.id);
-            if (same.length) {
-                V.inspectorBody.append(V.mkEl('h5', '', 'Other roles at this site'));
-                roleRows(V.inspectorBody, same, group.id);
-            }
-            const file = detail.files.find(f => f.filePath === item.site.filePath);
-            if (file) V.inspectorBody.append(V.mkButton('All roles in ' + file.name, () => inspectMember(group.id, 'file', file)));
-            if (cell) for (const job of cell.jobs) V.inspectorBody.append(jobRow(job, group.id));
-            return;
+        hero.dataset.selectedRole = item.name;
+        hero.append(V.mkEl('span', 'organism-kind-pill', item.name + (item.direction ? ' · ' + item.direction : '')),
+            V.mkEl('h4', '', item.label), V.factButton(item.site, snapId));
+        V.inspectorBody.append(hero);
+        hero.append(V.exploreButton({ label: item.label, source: item.site }));
+        V.whyHere(item.facts);
+        for (const { entry, point } of V.participation().bySite.get(M.siteKey(item.site)) || []) {
+            V.inspectorBody.append(V.siteRow(entry, point));
         }
+        const same = detail.roles.filter(r => r.sourceId === item.sourceId && r.id !== item.id);
+        if (same.length) {
+            V.inspectorBody.append(V.mkEl('h5', '', 'Other roles at this site'));
+            roleRows(V.inspectorBody, same, group.id);
+        }
+        const file = detail.files.find(f => f.filePath === item.site.filePath);
+        if (file) V.inspectorBody.append(V.mkButton('All roles in ' + file.name, () => inspectMember(group.id, 'file', file)));
+        if (cell) for (const job of cell.jobs) V.inspectorBody.append(jobRow(job, group.id));
+    }
+
+    /** A suggested group of operations: its order of direct calls and the state it writes. */
+    function renderJobPart(item, snapId) {
+        const hero = V.mkEl('div', 'organism-hero-card');
         hero.dataset.selectedJob = item.name;
         hero.append(V.mkEl('span', 'organism-kind-pill', 'Suggested group · Heuristic'), V.mkEl('h4', '', item.name),
             V.mkEl('p', 'organism-hero-summary', item.reason));
@@ -231,64 +272,82 @@
     function openCutaway(group, rebuilding = false) {
         const detail = M.atlasAnatomy(V.visibleModel, V.visibleIdx, group);
         V.cutawayId = group.id;
-        const header = V.mkEl('header', 'organism-section-head');
-        const close = V.mkButton('Close cutaway', closeCutaway, 'arch-btn', 'Restore the selected organ (Esc)');
-        close.dataset.organismControl = 'close-cutaway';
-        header.append(V.mkButton(group.name, () => selectOrgan(group.id), 'organism-crumb-btn'), close);
+        const { header, close } = cutawayHeader(group);
         const membrane = V.mkEl('div', 'organism-membrane');
-        function pick(kind, item, label, className, title) {
-            const button = V.mkButton(label, () => inspectMember(group.id, kind, item), className, title);
-            button.dataset.pickId = item.id;
-            button.dataset.pickKind = kind;
-            return button;
-        }
-        function rim(ports, name) {
-            if (!ports.length) return;
-            const edge = V.mkEl('div', 'organism-rim');
-            edge.setAttribute('aria-label', name);
-            ports.forEach(port => {
-                const label = directionLabel(port.direction) + ' · ' + port.title;
-                edge.append(pick('organPort', port, label, 'organism-rim-port', label));
-            });
-            membrane.append(edge);
-        }
-        rim(detail.ports.filter(p => p.direction !== 'outbound'), 'Inputs and bidirectional ports');
-        const tissue = V.mkEl('div', 'organism-tissue');
-        detail.modules.forEach(mod => {
-            const cluster = V.mkEl('div', 'organism-cell-cluster');
-            cluster.append(pick('module', mod, mod.modulePath, 'organism-module-name', mod.modulePath));
-            const cells = V.mkEl('div', 'organism-cell-grid');
-            (V.visibleIdx.filesByModule.get(mod.id) || []).forEach(file => {
-                cells.append(pick('file', file, file.name, 'organism-cut-cell', file.filePath));
-            });
-            cluster.append(cells);
-            tissue.append(cluster);
-        });
-        membrane.append(tissue);
-        const units = V.mkEl('div', 'organism-internal-links organism-behavior-list');
-        units.append(V.mkEl('strong', '', 'Behavioral cells'));
-        for (const cell of detail.cells) {
-            const button = pick('atlasCell', cell, cell.name, 'organism-cut-link', cell.responsibility);
-            button.dataset.cellSystems = V.cellSystems(cell).join(' ');
-            units.append(button);
-        }
-        membrane.append(units);
-        if (detail.links.length) {
-            const links = V.mkEl('div', 'organism-internal-links');
-            links.append(V.mkEl('strong', '', 'Internal connections'));
-            detail.links.forEach(link => {
-                const kind = link.kind === 'vessel' ? 'Modules' : 'Files';
-                links.append(pick(link.kind, link.item, kind + ' · ' + link.title, 'organism-cut-link', link.title));
-            });
-            membrane.append(links);
-        }
-        rim(detail.ports.filter(p => p.direction === 'outbound'), 'Outputs');
+        appendRim(membrane, group, detail.ports.filter(p => p.direction !== 'outbound'), 'Inputs and bidirectional ports');
+        membrane.append(cutawayTissue(group, detail.modules), behaviorCells(group, detail.cells));
+        if (detail.links.length) membrane.append(internalLinks(group, detail.links));
+        appendRim(membrane, group, detail.ports.filter(p => p.direction === 'outbound'), 'Outputs');
         V.cutaway.replaceChildren(header, membrane);
         V.cutaway.hidden = false;
         V.cutaway.scrollTop = 0;
         if (rebuilding) return;
         selectOrgan(group.id);
         close.focus();
+    }
+
+    function cutawayHeader(group) {
+        const header = V.mkEl('header', 'organism-section-head');
+        const close = V.mkButton('Close cutaway', closeCutaway, 'arch-btn', 'Restore the selected organ (Esc)');
+        close.dataset.organismControl = 'close-cutaway';
+        header.append(V.mkButton(group.name, () => selectOrgan(group.id), 'organism-crumb-btn'), close);
+        return { header, close };
+    }
+
+    /** A button of the cutaway that inspects one element of the model. */
+    function pickButton(group, { kind, item }, label, className, title) {
+        const button = V.mkButton(label, () => inspectMember(group.id, kind, item), className, title);
+        button.dataset.pickId = item.id;
+        button.dataset.pickKind = kind;
+        return button;
+    }
+
+    function appendRim(membrane, group, ports, name) {
+        if (!ports.length) return;
+        const edge = V.mkEl('div', 'organism-rim');
+        edge.setAttribute('aria-label', name);
+        ports.forEach(port => {
+            const label = directionLabel(port.direction) + ' · ' + port.title;
+            edge.append(pickButton(group, { kind: 'organPort', item: port }, label, 'organism-rim-port', label));
+        });
+        membrane.append(edge);
+    }
+
+    function cutawayTissue(group, modules) {
+        const tissue = V.mkEl('div', 'organism-tissue');
+        modules.forEach(mod => {
+            const cluster = V.mkEl('div', 'organism-cell-cluster');
+            cluster.append(pickButton(group, { kind: 'module', item: mod }, mod.modulePath, 'organism-module-name', mod.modulePath));
+            const cells = V.mkEl('div', 'organism-cell-grid');
+            (V.visibleIdx.filesByModule.get(mod.id) || []).forEach(file => {
+                cells.append(pickButton(group, { kind: 'file', item: file }, file.name, 'organism-cut-cell', file.filePath));
+            });
+            cluster.append(cells);
+            tissue.append(cluster);
+        });
+        return tissue;
+    }
+
+    function behaviorCells(group, behaviors) {
+        const units = V.mkEl('div', 'organism-internal-links organism-behavior-list');
+        units.append(V.mkEl('strong', '', 'Behavioral cells'));
+        for (const cell of behaviors) {
+            const button = pickButton(group, { kind: 'atlasCell', item: cell }, cell.name, 'organism-cut-link', cell.responsibility);
+            button.dataset.cellSystems = V.cellSystems(cell).join(' ');
+            units.append(button);
+        }
+        return units;
+    }
+
+    function internalLinks(group, connections) {
+        const links = V.mkEl('div', 'organism-internal-links');
+        links.append(V.mkEl('strong', '', 'Internal connections'));
+        connections.forEach(link => {
+            const kind = link.kind === 'vessel' ? 'Modules' : 'Files';
+            links.append(pickButton(group, { kind: link.kind, item: link.item }, kind + ' · ' + link.title,
+                'organism-cut-link', link.title));
+        });
+        return links;
     }
 
     function renderOrganPort(port, snapId) {

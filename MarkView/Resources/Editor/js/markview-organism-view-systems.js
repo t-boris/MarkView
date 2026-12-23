@@ -17,6 +17,7 @@
     V.renderSubjectLinks = renderSubjectLinks;
     V.followOperation = followOperation;
     V.renderOccurrences = renderOccurrences;
+    V.appendNote = note;
 
     V.overlays = new Set();
     V.layerNames = { transport: '→ Transport', control: '⇢ Control', foundation: '⊥ Foundation',
@@ -35,14 +36,23 @@
         const state = V.currentState();
         V.renderLegend(!!state?.comparison, !!state?.activeRecording);
         const focused = V.atlasFocus && ['active', 'search', 'pinned'].includes(V.currentFocusLayer());
+        const bundles = visibleBundles(focused);
+        const beyond = b => focused && reachesBeyondFocus(b);
+        V.continuations = bundles.filter(beyond);
+        V.sceneApi.setSystems(V.selection?.kind === 'messageRoute' ? [] : bundles.filter(b => V.overlays.has(b.layer) || beyond(b)));
+    }
+
+    // The bundles of the overlaid layers; a focus also needs the transport and external ones.
+    function visibleBundles(focused) {
         const selected = V.selection?.kind === 'systemSite' ? V.selection.item : null;
         const layers = new Set(V.overlays);
         if (focused) { layers.add('transport'); layers.add('exchange'); }
-        const bundles = V.visibleModel && layers.size ? M.systemBundles(V.participation(), layers, selected,
+        return V.visibleModel && layers.size ? M.systemBundles(V.participation(), layers, selected,
             systemVisibility(), V.overlays.has('protection') ? V.reachedChecks() : null) : [];
-        const beyond = b => focused && (b.hidden || (!b.from || !b.to) && ['transport', 'exchange'].includes(b.layer));
-        V.continuations = bundles.filter(beyond);
-        V.sceneApi.setSystems(V.selection?.kind === 'messageRoute' ? [] : bundles.filter(b => V.overlays.has(b.layer) || beyond(b)));
+    }
+
+    function reachesBeyondFocus(b) {
+        return b.hidden || (!b.from || !b.to) && ['transport', 'exchange'].includes(b.layer);
     }
 
     function fullAnatomy() {
@@ -175,6 +185,20 @@
     }
 
     function renderSystem(view) {
+        V.inspectorBody.append(systemSummary(view));
+        if (view.id === 'control') {
+            controlLegend();
+            renderOccurrences(V.currentState()?.activeRecording);
+        }
+        const section = V.mkSection('Participating organs', view.groups.length, true);
+        for (const group of view.groups) section.body.append(V.hitRow(group.name, 'Organ',
+            (group.paths || []).join(', '), '', () => V.selectOrgan(group.id)));
+        V.inspectorBody.append(section.details);
+        for (const layer of view.layers) systemRows(V.layerNames[layer], view.entries.filter(e => e.layer === layer));
+        if (view.gaps.length) systemRows('Unresolved ends', view.gaps, false);
+    }
+
+    function systemSummary(view) {
         const summary = V.mkEl('div', 'organism-hero-card organism-system-card');
         summary.dataset.systemOverview = view.id;
         summary.append(V.mkEl('h4', '', view.title), V.mkEl('p', 'organism-hero-summary', view.question),
@@ -188,55 +212,56 @@
         for (const [role, points] of view.roles) summary.append(V.factRow(role, String(points.length)));
         summary.append(V.factRow('External endpoints', view.external.map(e => e.peer).join(', ') || 'None resolved'),
             V.factRow('Gaps', String(view.gaps.length) + ' known · static coverage is partial'));
-        if (view.id === 'protection') {
-            const reached = V.reachedChecks();
-            summary.append(V.mkEl('p', 'arch-muted', 'Checks require a recognized predicate and an explicit exit in the local body. Select a port for its coverage.'));
-            if (reached) summary.append(V.factRow('Reached in this recording', reached.size + ' of ' + view.entries.length +
-                ' sites · other checks are code context'));
-        }
-        if (view.id === 'structure') {
-            const spine = V.mkButton('Foundation Backbone', () => V.inspectMember(null, 'backbone', { id: 'backbone:spine' }), 'arch-btn');
-            spine.dataset.systemBackbone = '';
-            summary.append(spine);
-        }
-        V.inspectorBody.append(summary);
-        if (view.id === 'control') {
-            controlLegend();
-            renderOccurrences(V.currentState()?.activeRecording);
-        }
-        const section = V.mkSection('Participating organs', view.groups.length, true);
-        for (const group of view.groups) section.body.append(V.hitRow(group.name, 'Organ',
-            (group.paths || []).join(', '), '', () => V.selectOrgan(group.id)));
-        V.inspectorBody.append(section.details);
-        for (const layer of view.layers) systemRows(V.layerNames[layer], view.entries.filter(e => e.layer === layer));
-        if (view.gaps.length) systemRows('Unresolved ends', view.gaps, false);
+        if (view.id === 'protection') appendProtectionCoverage(summary, view);
+        if (view.id === 'structure') summary.append(backboneButton());
+        return summary;
+    }
+
+    function appendProtectionCoverage(summary, view) {
+        const reached = V.reachedChecks();
+        summary.append(V.mkEl('p', 'arch-muted', 'Checks require a recognized predicate and an explicit exit in the local body. Select a port for its coverage.'));
+        if (reached) summary.append(V.factRow('Reached in this recording', reached.size + ' of ' + view.entries.length +
+            ' sites · other checks are code context'));
+    }
+
+    function backboneButton() {
+        const spine = V.mkButton('Foundation Backbone', () => V.inspectMember(null, 'backbone', { id: 'backbone:spine' }), 'arch-btn');
+        spine.dataset.systemBackbone = '';
+        return spine;
     }
 
     function renderSubjectLinks(bus, topic, snapId) {
         const branches = V.participation().rows.filter(e => e.layer === 'transport' && e.bus?.id === bus.id &&
             (e.subject.id === topic.id || e.listener?.id === topic.id));
-        const note = (body, text) => body.append(V.mkEl('p', 'organism-hero-summary', text));
         const section = V.mkSection('Routing evidence', branches.length, true);
         section.details.dataset.routing = topic.subject;
         note(section.body, 'Source candidates only. Observed receipt requires linked delivery evidence in a recording.');
-        for (const branch of branches) {
-            const { sender, subject, site, listener } = branch;
-            const block = V.mkEl('div', 'organism-hero-card organism-system-card');
-            if (sender) block.append(V.factButton(M.fact('Publisher · ' + (sender.code?.subjectExpression || subject.subject) +
-                ' → ' + subject.subject, sender), snapId));
-            if (listener) note(block, M.matchReason(subject, listener));
-            if (branch.gap) note(block, branch.gap);
-            if (site) {
-                block.append(V.factButton(M.fact('Registration · ' + (site.code?.subjectExpression || (listener || subject).subject), site), snapId));
-                note(block, M.deliveryRule(bus, site));
-                const fn = V.visibleIdx.functionsById.get(site.code?.handlerId);
-                if (fn) block.append(V.factButton(M.fact('Handler · ' + fn.name, fn.sourceLocation, 'function'), snapId));
-                else note(block, 'Handler unresolved · ' + (site.code?.callback || 'unknown'));
-            }
-            block.append(siteRow(branch));
-            section.body.append(block);
-        }
+        for (const branch of branches) section.body.append(routingBlock(bus, branch, snapId));
         V.inspectorBody.append(section.details);
+    }
+
+    function note(body, text) {
+        body.append(V.mkEl('p', 'organism-hero-summary', text));
+    }
+
+    function routingBlock(bus, branch, snapId) {
+        const { sender, subject, site, listener } = branch;
+        const block = V.mkEl('div', 'organism-hero-card organism-system-card');
+        if (sender) block.append(V.factButton(M.fact('Publisher · ' + (sender.code?.subjectExpression || subject.subject) +
+            ' → ' + subject.subject, sender), snapId));
+        if (listener) note(block, M.matchReason(subject, listener));
+        if (branch.gap) note(block, branch.gap);
+        if (site) appendRegistrationEvidence(block, bus, branch, snapId);
+        block.append(siteRow(branch));
+        return block;
+    }
+
+    function appendRegistrationEvidence(block, bus, { site, listener, subject }, snapId) {
+        block.append(V.factButton(M.fact('Registration · ' + (site.code?.subjectExpression || (listener || subject).subject), site), snapId));
+        note(block, M.deliveryRule(bus, site));
+        const fn = V.visibleIdx.functionsById.get(site.code?.handlerId);
+        if (fn) block.append(V.factButton(M.fact('Handler · ' + fn.name, fn.sourceLocation, 'function'), snapId));
+        else note(block, 'Handler unresolved · ' + (site.code?.callback || 'unknown'));
     }
 
     function controlLegend() {
@@ -264,28 +289,33 @@
         if (!spans.length) return;
         const section = V.mkSection('Recorded occurrences · ' + recording.name, spans.length, true);
         section.body.append(V.mkEl('p', 'arch-muted', 'Each span is a separate occurrence. Siblings have no implied order.'));
+        appendOccurrencePages(section.body, spans);
+        V.inspectorBody.append(section.details);
+    }
+
+    function appendOccurrencePages(body, spans) {
         let cursor = 0;
         function page() {
             const limit = Math.min(spans.length, cursor + 40);
-            while (cursor < limit) {
-                const span = spans[cursor++];
-                const parent = span.parentSpanId ? span.traceId + ':' + span.parentSpanId : 'unknown';
-                const row = V.hitRow(span.name, span.isRetryAttempt ? 'Retry ' + (span.attemptNumber || '') :
-                    span.isWaitingInterval ? 'Wait' : 'Span', span.spanKey + ' · ↳ Parent ' + parent, '', () => {
-                        V.pausePlayback();
-                        V.seekTo(span.startOffsetMs);
-                        V.inspectMember(null, 'span', { ...span, id: span.spanKey });
-                    });
-                row.dataset.occurrence = span.spanKey;
-                row.classList.add('organism-flow-lane');
-                section.body.append(row);
-            }
+            while (cursor < limit) body.append(occurrenceRow(spans[cursor++]));
             if (cursor < spans.length) {
                 const button = V.mkButton('More occurrences', () => { button.remove(); page(); });
-                section.body.append(button);
+                body.append(button);
             }
         }
         page();
-        V.inspectorBody.append(section.details);
+    }
+
+    function occurrenceRow(span) {
+        const parent = span.parentSpanId ? span.traceId + ':' + span.parentSpanId : 'unknown';
+        const row = V.hitRow(span.name, span.isRetryAttempt ? 'Retry ' + (span.attemptNumber || '') :
+            span.isWaitingInterval ? 'Wait' : 'Span', span.spanKey + ' · ↳ Parent ' + parent, '', () => {
+                V.pausePlayback();
+                V.seekTo(span.startOffsetMs);
+                V.inspectMember(null, 'span', { ...span, id: span.spanKey });
+            });
+        row.dataset.occurrence = span.spanKey;
+        row.classList.add('organism-flow-lane');
+        return row;
     }
 })(window['MVOrganismView'], window['MVOrganism'], window['MVArchitecture']);

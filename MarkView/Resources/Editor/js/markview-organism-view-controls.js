@@ -1,319 +1,365 @@
-// Code Organism view: the toolbar controls and the legend.
-(function (V, M, A) {
+// Code Organism view: the toolbar controls.
+(function (V, M) {
     'use strict';
 
     if (!V) return;
 
     V.renderControls = renderControls;
-    V.renderLegend = renderLegend;
 
-    // ------------------------------------------------------------------ Controls & Legend
+    // ------------------------------------------------------------------ Controls
 
     function renderControls() {
         const st = V.currentState() || {};
-        const snapId = V.currentSnapshotId() || '';
-        const busy = Boolean(st.loading || st.building || st.importing);
-        const live = V.isCurrentlyLive(st);
-        const dark = V.isDark();
+        const view = controlsView(st);
 
+        syncTestsAndDocsToggle(st);
+        syncCompareBaseRef(view.revDiff);
+        renderSourcePill(view);
+        renderRevisionSelect(view);
+        renderCompareRevisionSelect(view);
+        V.revisionSelect.disabled = view.busy;
+        renderDiffBanner(view.revDiff);
+        syncSourceButtons(view);
+
+        // Refresh Atlas Layer filter dot & active pill colors for theme
+        V.syncAtlasButtonsUI();
+
+        renderFlowSelect();
+        V.clearStimBtn.hidden = !V.stimulatedTargetId;
+        renderSnapshotSelect(view);
+        syncBuildButtons(view);
+        renderRecordingSelect(view);
+        renderCompareRecordingSelect(view);
+        V.syncSecondaryBarVisibility();
+        renderFolderBanner();
+        renderPrecisionBadges(view.dark);
+        renderStatusPill(st);
+
+        V.renderIdentityCard();
+        V.renderLegend(Boolean(st.comparison), Boolean(st.activeRecording));
+    }
+
+    /** What the toolbar controls read from the app state. */
+    function controlsView(st) {
+        return {
+            st,
+            snapId: V.currentSnapshotId() || '',
+            busy: Boolean(st.loading || st.building || st.importing),
+            live: V.isCurrentlyLive(st),
+            dark: V.isDark(),
+            branches: st.branches || [],
+            commits: st.recentCommits || [],
+            revDiff: st.revisionDiff || null,
+            recordings: st.recordings || [],
+            activeRecId: st.activeRecording ? st.activeRecording.recordingId : ''
+        };
+    }
+
+    function syncSourceButtons({ st, live, busy, revDiff }) {
+        V.returnLiveBtn.hidden = live && !st.activeRecording && !st.comparison && !revDiff;
+        V.refreshBtn.disabled = busy;
+        V.testsDocsBtn.disabled = busy;
+    }
+
+    function syncBuildButtons({ busy }) {
+        V.buildBtn.disabled = busy;
+        V.captureLocalBtn.disabled = busy;
+        V.importTraceBtn.disabled = busy || !V.visibleModel;
+    }
+
+    // ---- Options shared by the selectors
+
+    /** @param {string} value @param {string} text @param {boolean=} selected */
+    function makeOption(value, text, selected) {
+        const opt = /** @type {HTMLOptionElement} */ (document.createElement('option'));
+        opt.value = value;
+        opt.textContent = text;
+        if (selected) opt.selected = true;
+        return opt;
+    }
+
+    /**
+     * @param {HTMLSelectElement} select
+     * @param {string} label
+     * @param {any[]} items
+     * @param {(item: any) => HTMLOptionElement} toOption
+     */
+    function appendOptionGroup(select, label, items, toOption) {
+        if (!items.length) return;
+        const group = document.createElement('optgroup');
+        group.label = label;
+        items.forEach(function (item) { group.append(toOption(item)); });
+        select.append(group);
+    }
+
+    /** Selects only the first option that matches. `found` starts true when nothing is to be matched. */
+    function singleSelection(found) {
+        const selection = {
+            found: found,
+            /** @param {HTMLOptionElement} opt @param {() => any} matches */
+            offer: function (opt, matches) {
+                if (!selection.found && matches()) {
+                    opt.selected = true;
+                    selection.found = true;
+                }
+                return opt;
+            }
+        };
+        return selection;
+    }
+
+    function commitShortSha(c) {
+        return c.shortSha || c.sha.slice(0, 7);
+    }
+
+    /** @param {any} c @param {number} subjectLength */
+    function commitTitle(c, subjectLength) {
+        return commitShortSha(c) + ' — ' + (c.subject || '').slice(0, subjectLength);
+    }
+
+    // ---- Source, revision and comparison (DEC-020)
+
+    function syncTestsAndDocsToggle(st) {
         if (typeof st.includeTestsAndDocs === 'boolean') {
             V.includeTestsAndDocs = st.includeTestsAndDocs;
         }
         V.testsDocsBtn.setAttribute('aria-pressed', String(V.includeTestsAndDocs));
         V.testsDocsBtn.classList.toggle('on', V.includeTestsAndDocs);
+    }
 
-        // Live Source & Revision / Branch / Compare Selectors (DEC-020)
-        const branches = st.branches || [];
-        const commits = st.recentCommits || [];
-        const revDiff = st.revisionDiff || null;
-        if (revDiff && !V.selectedCompareBaseRef) {
-            V.selectedCompareBaseRef = revDiff.baseLabel || revDiff.baseRevision || '';
-        } else if (!revDiff) {
+    function syncCompareBaseRef(revDiff) {
+        if (!revDiff) {
             V.selectedCompareBaseRef = '';
+        } else if (!V.selectedCompareBaseRef) {
+            V.selectedCompareBaseRef = revDiff.baseLabel || revDiff.baseRevision || '';
         }
+    }
 
+    function sourcePillContent({ st, live, revDiff }) {
         if (revDiff) {
-            V.sourcePill.className = 'organism-source-pill is-diff';
-            V.sourcePill.title = 'Comparing ' + revDiff.baseLabel + ' → ' + revDiff.targetLabel;
-        } else if (live) {
-            V.sourcePill.className = 'organism-source-pill is-live';
-            V.sourcePill.title = 'Analyzing live local working-tree production files directly without snapshot overhead';
-        } else if (st.model && st.model.sourceKind === 'localEdits') {
-            V.sourcePill.className = 'organism-source-pill is-local-snap';
-            V.sourcePill.title = 'Viewing immutable captured working-tree snapshot';
-        } else {
-            V.sourcePill.className = 'organism-source-pill is-commit';
-            V.sourcePill.title = 'Viewing Git branch or commit architecture with full anatomy & production filtering';
+            return ['is-diff', 'Comparing ' + revDiff.baseLabel + ' → ' + revDiff.targetLabel];
         }
+        if (live) {
+            return ['is-live', 'Analyzing live local working-tree production files directly without snapshot overhead'];
+        }
+        if (st.model && st.model.sourceKind === 'localEdits') {
+            return ['is-local-snap', 'Viewing immutable captured working-tree snapshot'];
+        }
+        return ['is-commit', 'Viewing Git branch or commit architecture with full anatomy & production filtering'];
+    }
 
-        const activeRefValue = live
-            ? 'live'
-            : ('ref:' + (st.activeGitRef || (st.model && st.model.gitRevision) || ''));
+    function renderSourcePill(view) {
+        const [state, title] = sourcePillContent(view);
+        V.sourcePill.className = 'organism-source-pill ' + state;
+        V.sourcePill.title = title;
+    }
+
+    function activeRevisionValue(st, live) {
+        return live ? 'live' : ('ref:' + (st.activeGitRef || (st.model && st.model.gitRevision) || ''));
+    }
+
+    function renderRevisionSelect({ st, live, branches, commits }) {
+        const activeRefValue = activeRevisionValue(st, live);
+        const revision = st.model && st.model.gitRevision;
 
         V.revisionSelect.textContent = '';
-        const liveOpt = /** @type {HTMLOptionElement} */ (document.createElement('option'));
-        liveOpt.value = 'live';
-        liveOpt.textContent = 'Live Local Code';
-        if (live) liveOpt.selected = true;
-        V.revisionSelect.append(liveOpt);
+        V.revisionSelect.append(makeOption('live', 'Live Local Code', live));
 
-        let matchedActiveRef = live;
-        if (branches.length) {
-            const ogBr = document.createElement('optgroup');
-            ogBr.label = 'Git Branches';
-            branches.forEach(function (b) {
-                const opt = /** @type {HTMLOptionElement} */ (document.createElement('option'));
-                opt.value = 'ref:' + b.name;
-                opt.textContent = '⎇ ' + b.name + (b.isCurrent ? ' ★' : '') + ' (' + b.shortSha + ')';
-                if (!matchedActiveRef && (activeRefValue === opt.value || (st.model && st.model.gitRevision === b.sha && st.activeGitRef === b.name))) {
-                    opt.selected = true;
-                    matchedActiveRef = true;
-                }
-                ogBr.append(opt);
+        const selection = singleSelection(live);
+        appendOptionGroup(V.revisionSelect, 'Git Branches', branches, function (b) {
+            const opt = makeOption('ref:' + b.name,
+                '⎇ ' + b.name + (b.isCurrent ? ' ★' : '') + ' (' + b.shortSha + ')');
+            return selection.offer(opt, function () {
+                return activeRefValue === opt.value || (st.model && revision === b.sha && st.activeGitRef === b.name);
             });
-            V.revisionSelect.append(ogBr);
-        }
-        if (commits.length) {
-            const ogCm = document.createElement('optgroup');
-            ogCm.label = 'Recent Commits';
-            commits.forEach(function (c) {
-                const opt = /** @type {HTMLOptionElement} */ (document.createElement('option'));
-                opt.value = 'ref:' + c.sha;
-                const subj = (c.subject || '').slice(0, 34);
-                opt.textContent = (c.shortSha || c.sha.slice(0, 7)) + ' — ' + subj;
-                if (!matchedActiveRef && (activeRefValue === opt.value || (st.model && st.model.gitRevision === c.sha))) {
-                    opt.selected = true;
-                    matchedActiveRef = true;
-                }
-                ogCm.append(opt);
+        });
+        appendOptionGroup(V.revisionSelect, 'Recent Commits', commits, function (c) {
+            const opt = makeOption('ref:' + c.sha, commitTitle(c, 34));
+            return selection.offer(opt, function () {
+                return activeRefValue === opt.value || (st.model && revision === c.sha);
             });
-            V.revisionSelect.append(ogCm);
+        });
+        if (!selection.found && !live) {
+            V.revisionSelect.append(makeOption(activeRefValue, unlistedRevisionLabel(st), true));
         }
-        if (!matchedActiveRef && !live) {
-            const curOpt = /** @type {HTMLOptionElement} */ (document.createElement('option'));
-            curOpt.value = activeRefValue;
-            const lbl = st.activeGitRef || (st.model && st.model.gitRevision ? st.model.gitRevision.slice(0, 8) : 'Snapshot');
-            curOpt.textContent = st.model && st.model.sourceKind === 'localEdits' ? ('Snapshot · ' + lbl) : ('Commit ' + lbl);
-            curOpt.selected = true;
-            V.revisionSelect.append(curOpt);
-        }
+    }
 
-        // Compare vs Branch / PR / Commit selector
+    /** The label of the shown revision when neither the branches nor the recent commits list it. */
+    function unlistedRevisionLabel(st) {
+        const lbl = st.activeGitRef || (st.model && st.model.gitRevision ? st.model.gitRevision.slice(0, 8) : 'Snapshot');
+        return st.model && st.model.sourceKind === 'localEdits' ? ('Snapshot · ' + lbl) : ('Commit ' + lbl);
+    }
+
+    /** Compare vs Branch / PR / Commit selector. */
+    function renderCompareRevisionSelect({ busy, branches, commits, revDiff }) {
         V.compareRevSelect.textContent = '';
-        const noCmpOpt = /** @type {HTMLOptionElement} */ (document.createElement('option'));
-        noCmpOpt.value = '';
-        noCmpOpt.textContent = revDiff ? '✕ Clear Compare' : '⇄ Compare vs…';
-        if (!revDiff) noCmpOpt.selected = true;
-        V.compareRevSelect.append(noCmpOpt);
+        V.compareRevSelect.append(makeOption('', revDiff ? '✕ Clear Compare' : '⇄ Compare vs…', !revDiff));
 
-        let matchedCmpRef = !revDiff;
-        if (branches.length) {
-            const ogCmpBr = document.createElement('optgroup');
-            ogCmpBr.label = 'Compare vs Branch / PR';
-            branches.forEach(function (b) {
-                const opt = /** @type {HTMLOptionElement} */ (document.createElement('option'));
-                opt.value = b.name;
-                opt.textContent = 'vs ⎇ ' + b.name + ' (' + b.shortSha + ')';
-                if (!matchedCmpRef && (V.selectedCompareBaseRef === b.name || (revDiff && revDiff.baseLabel === b.name))) {
-                    opt.selected = true;
-                    matchedCmpRef = true;
-                }
-                ogCmpBr.append(opt);
+        const selection = singleSelection(!revDiff);
+        appendOptionGroup(V.compareRevSelect, 'Compare vs Branch / PR', branches, function (b) {
+            const opt = makeOption(b.name, 'vs ⎇ ' + b.name + ' (' + b.shortSha + ')');
+            return selection.offer(opt, function () {
+                return V.selectedCompareBaseRef === b.name || (revDiff && revDiff.baseLabel === b.name);
             });
-            V.compareRevSelect.append(ogCmpBr);
-        }
-        if (commits.length) {
-            const ogCmpCm = document.createElement('optgroup');
-            ogCmpCm.label = 'Compare vs Commit';
-            commits.forEach(function (c) {
-                const opt = /** @type {HTMLOptionElement} */ (document.createElement('option'));
-                opt.value = c.sha;
-                const subj = (c.subject || '').slice(0, 32);
-                opt.textContent = 'vs ' + (c.shortSha || c.sha.slice(0, 7)) + ' — ' + subj;
-                if (!matchedCmpRef && (V.selectedCompareBaseRef === c.sha || (revDiff && revDiff.baseRevision === c.sha))) {
-                    opt.selected = true;
-                    matchedCmpRef = true;
-                }
-                ogCmpCm.append(opt);
+        });
+        appendOptionGroup(V.compareRevSelect, 'Compare vs Commit', commits, function (c) {
+            const opt = makeOption(c.sha, 'vs ' + commitTitle(c, 32));
+            return selection.offer(opt, function () {
+                return V.selectedCompareBaseRef === c.sha || (revDiff && revDiff.baseRevision === c.sha);
             });
-            V.compareRevSelect.append(ogCmpCm);
-        }
-        if (!matchedCmpRef && revDiff) {
-            const customCmp = /** @type {HTMLOptionElement} */ (document.createElement('option'));
-            customCmp.value = revDiff.baseRevision || revDiff.baseLabel;
-            customCmp.textContent = 'vs ' + revDiff.baseLabel;
-            customCmp.selected = true;
-            V.compareRevSelect.append(customCmp);
-        }
+        });
+        if (!selection.found && revDiff) appendUnlistedBaseOption(revDiff);
         V.compareRevSelect.classList.toggle('is-active', Boolean(revDiff));
         V.compareRevSelect.disabled = busy || (!branches.length && !commits.length);
-        V.revisionSelect.disabled = busy;
+    }
 
-        // Floating Diff Banner (top-right of stage)
-        if (revDiff && V.shellMode !== 'inside') {
-            V.diffBanner.hidden = false;
-            V.diffTitle.textContent = '⇄ ' + revDiff.baseLabel + ' → ' + revDiff.targetLabel;
-            V.diffStats.textContent = '';
-            if (revDiff.addedModuleCount) V.diffStats.append(V.mkEl('span', 'organism-diff-pill is-added', '+' + revDiff.addedModuleCount + ' new'));
-            if (revDiff.modifiedModuleCount) V.diffStats.append(V.mkEl('span', 'organism-diff-pill is-modified', '~' + revDiff.modifiedModuleCount + ' mod'));
-            if (revDiff.removedModuleCount) V.diffStats.append(V.mkEl('span', 'organism-diff-pill is-removed', '−' + revDiff.removedModuleCount + ' rem'));
-            if (!revDiff.addedModuleCount && !revDiff.modifiedModuleCount && !revDiff.removedModuleCount) {
-                V.diffStats.append(V.mkEl('span', 'organism-diff-pill is-neutral', 'No differences'));
-            }
-            if (revDiff.locDelta) {
-                const sign = revDiff.locDelta > 0 ? '+' : '';
-                V.diffStats.append(V.mkEl('span', 'organism-diff-pill ' + (revDiff.locDelta > 0 ? 'is-added' : 'is-removed'), sign + revDiff.locDelta + ' LOC'));
-            }
-            V.diffChangedOnlyBtn.classList.toggle('on', V.diffChangedOnly);
-            V.diffChangedOnlyBtn.setAttribute('aria-pressed', String(V.diffChangedOnly));
-            V.diffChangedOnlyBtn.textContent = V.diffChangedOnly ? '◉ Changes Only' : '◯ Changes Only';
-        } else {
+    function appendUnlistedBaseOption(revDiff) {
+        V.compareRevSelect.append(
+            makeOption(revDiff.baseRevision || revDiff.baseLabel, 'vs ' + revDiff.baseLabel, true));
+    }
+
+    // ---- Floating Diff Banner (top-right of stage)
+
+    function renderDiffBanner(revDiff) {
+        if (!revDiff || V.shellMode === 'inside') {
             V.diffBanner.hidden = true;
+            return;
         }
+        V.diffBanner.hidden = false;
+        V.diffTitle.textContent = '⇄ ' + revDiff.baseLabel + ' → ' + revDiff.targetLabel;
+        renderDiffStats(revDiff);
+        V.diffChangedOnlyBtn.classList.toggle('on', V.diffChangedOnly);
+        V.diffChangedOnlyBtn.setAttribute('aria-pressed', String(V.diffChangedOnly));
+        V.diffChangedOnlyBtn.textContent = V.diffChangedOnly ? '◉ Changes Only' : '◯ Changes Only';
+    }
 
-        V.returnLiveBtn.hidden = live && !st.activeRecording && !st.comparison && !revDiff;
-        V.refreshBtn.disabled = busy;
-        V.testsDocsBtn.disabled = busy;
+    /** @param {string} state @param {string} text */
+    function appendDiffPill(state, text) {
+        V.diffStats.append(V.mkEl('span', 'organism-diff-pill ' + state, text));
+    }
 
-        // Refresh Atlas Layer filter dot & active pill colors for theme
-        V.syncAtlasButtonsUI();
+    function renderDiffStats(revDiff) {
+        const { addedModuleCount: added, modifiedModuleCount: modified, removedModuleCount: removed, locDelta } = revDiff;
+        V.diffStats.textContent = '';
+        if (added) appendDiffPill('is-added', '+' + added + ' new');
+        if (modified) appendDiffPill('is-modified', '~' + modified + ' mod');
+        if (removed) appendDiffPill('is-removed', '−' + removed + ' rem');
+        if (!added && !modified && !removed) appendDiffPill('is-neutral', 'No differences');
+        if (!locDelta) return;
+        const grew = locDelta > 0;
+        appendDiffPill(grew ? 'is-added' : 'is-removed', (grew ? '+' : '') + locDelta + ' LOC');
+    }
 
-        // Live Flows dropdown
+    // ---- Live flows and snapshots
+
+    function renderFlowSelect() {
         const vitalFlows = (V.visibleModel && V.visibleModel.anatomy && V.visibleModel.anatomy.vitalFlows) || [];
         V.flowSelect.textContent = '';
-        const allFlowOpt = /** @type {HTMLOptionElement} */ (document.createElement('option'));
-        allFlowOpt.value = 'all';
-        allFlowOpt.textContent = vitalFlows.length ? ('All Live Flows (' + vitalFlows.length + ')') : 'All Live Signals';
+        const allFlowOpt = makeOption('all',
+            vitalFlows.length ? ('All Live Flows (' + vitalFlows.length + ')') : 'All Live Signals');
         V.flowSelect.append(allFlowOpt);
         let foundCurrentFlow = V.activeFlowId === 'all';
         vitalFlows.forEach(function (fl) {
-            const opt = /** @type {HTMLOptionElement} */ (document.createElement('option'));
-            opt.value = fl.id;
-            opt.textContent = fl.title || fl.entryPointName || fl.id;
-            if (fl.id === V.activeFlowId) {
-                opt.selected = true;
-                foundCurrentFlow = true;
-            }
-            V.flowSelect.append(opt);
+            const current = fl.id === V.activeFlowId;
+            V.flowSelect.append(makeOption(fl.id, fl.title || fl.entryPointName || fl.id, current));
+            if (current) foundCurrentFlow = true;
         });
-        if (!foundCurrentFlow) {
-            V.activeFlowId = 'all';
-            allFlowOpt.selected = true;
-            if (V.sceneApi) V.sceneApi.setVitalFlow('all', V.stimulatedTargetId, V.vitalFlowPlaying);
-        }
-        V.clearStimBtn.hidden = !V.stimulatedTargetId;
+        if (foundCurrentFlow) return;
+        V.activeFlowId = 'all';
+        allFlowOpt.selected = true;
+        if (V.sceneApi) V.sceneApi.setVitalFlow('all', V.stimulatedTargetId, V.vitalFlowPlaying);
+    }
 
-        // Secondary bar: Snapshot & commit selector
+    /** Secondary bar: Snapshot & commit selector. */
+    function renderSnapshotSelect({ st, snapId, live, commits }) {
         V.snapSelect.textContent = '';
-        const snapshots = st.snapshots || [];
-        let matchedSnapOpt = false;
-        if (snapshots.length) {
-            const ogSnap = document.createElement('optgroup');
-            ogSnap.label = 'Saved Snapshots';
-            snapshots.forEach(function (s) {
-                const opt = /** @type {HTMLOptionElement} */ (document.createElement('option'));
-                opt.value = 'snap:' + s.snapshotId;
-                const kindBadge = s.sourceKind === 'localEdits' ? '[Local edits] ' : '';
-                const rev = s.gitRevision ? s.gitRevision.slice(0, 7) : 'snapshot';
-                opt.textContent = kindBadge + rev + ' · ' + (s.moduleCount || 0) + ' modules, ' + (s.fileCount || 0) + ' files';
-                if (!live && s.snapshotId === snapId) {
-                    opt.selected = true;
-                    matchedSnapOpt = true;
-                }
-                ogSnap.append(opt);
-            });
-            V.snapSelect.append(ogSnap);
-        }
-        if (commits.length) {
-            const ogCommit = document.createElement('optgroup');
-            ogCommit.label = 'Git Commits';
-            commits.forEach(function (c) {
-                const opt = /** @type {HTMLOptionElement} */ (document.createElement('option'));
-                opt.value = 'commit:' + c.sha;
-                const subj = (c.subject || '').slice(0, 42);
-                opt.textContent = (c.shortSha || c.sha.slice(0, 7)) + ' — ' + subj;
-                if (!live && !matchedSnapOpt && st.model && st.model.gitRevision === c.sha) {
-                    opt.selected = true;
-                    matchedSnapOpt = true;
-                }
-                ogCommit.append(opt);
-            });
-            V.snapSelect.append(ogCommit);
-        }
+        const selection = singleSelection(false);
+        appendOptionGroup(V.snapSelect, 'Saved Snapshots', st.snapshots || [], function (s) {
+            const current = !live && s.snapshotId === snapId;
+            if (current) selection.found = true;
+            return makeOption('snap:' + s.snapshotId, snapshotTitle(s), current);
+        });
+        appendOptionGroup(V.snapSelect, 'Git Commits', commits, function (c) {
+            const opt = makeOption('commit:' + c.sha, commitTitle(c, 42));
+            return selection.offer(opt, function () { return !live && st.model && st.model.gitRevision === c.sha; });
+        });
         if (!V.snapSelect.options.length) {
-            const opt = /** @type {HTMLOptionElement} */ (document.createElement('option'));
-            opt.value = '';
-            opt.textContent = 'Current repository';
-            V.snapSelect.append(opt);
+            V.snapSelect.append(makeOption('', 'Current repository'));
         }
+    }
 
-        V.buildBtn.disabled = busy;
-        V.captureLocalBtn.disabled = busy;
-        V.importTraceBtn.disabled = busy || !V.visibleModel;
+    function snapshotTitle(s) {
+        const kindBadge = s.sourceKind === 'localEdits' ? '[Local edits] ' : '';
+        const rev = s.gitRevision ? s.gitRevision.slice(0, 7) : 'snapshot';
+        return kindBadge + rev + ' · ' + (s.moduleCount || 0) + ' modules, ' + (s.fileCount || 0) + ' files';
+    }
 
-        // Recording selector
-        const recordings = st.recordings || [];
-        const activeRecId = st.activeRecording ? st.activeRecording.recordingId : '';
+    // ---- Recordings
+
+    function renderRecordingSelect({ busy, snapId, recordings, activeRecId }) {
         V.recSelect.textContent = '';
-        const noneOpt = /** @type {HTMLOptionElement} */ (document.createElement('option'));
-        noneOpt.value = '';
-        noneOpt.textContent = recordings.length ? 'Live flow (no trace)' : 'No imported traces';
-        V.recSelect.append(noneOpt);
+        V.recSelect.append(makeOption('', recordings.length ? 'Live flow (no trace)' : 'No imported traces'));
         recordings.forEach(function (r) {
-            const opt = /** @type {HTMLOptionElement} */ (document.createElement('option'));
-            opt.value = r.recordingId;
-            const errNote = r.errorCount ? ' · ' + r.errorCount + ' err' : '';
-            const retryNote = r.retryCount ? ' · ' + r.retryCount + ' retry' : '';
-            const sameSnap = r.snapshotId === snapId ? '' : ' [other snapshot]';
-            opt.textContent = r.name + ' (' + M.formatMs(r.durationMs) + errNote + retryNote + ')' + sameSnap;
-            if (r.recordingId === activeRecId) opt.selected = true;
-            V.recSelect.append(opt);
+            V.recSelect.append(
+                makeOption(r.recordingId, recordingTitle(r, snapId), r.recordingId === activeRecId));
         });
         V.recSelect.disabled = busy || !recordings.length;
         V.deleteRecBtn.hidden = !activeRecId;
         V.deleteRecBtn.disabled = busy;
+    }
 
+    function recordingTitle(r, snapId) {
+        const errNote = r.errorCount ? ' · ' + r.errorCount + ' err' : '';
+        const retryNote = r.retryCount ? ' · ' + r.retryCount + ' retry' : '';
+        const sameSnap = r.snapshotId === snapId ? '' : ' [other snapshot]';
+        return r.name + ' (' + M.formatMs(r.durationMs) + errNote + retryNote + ')' + sameSnap;
+    }
+
+    function compareRecordingPrompt(activeRecId, otherCount) {
+        if (!activeRecId) {
+            return ['Select a trace first', 'Choose an active recording first to compare two traces on this snapshot'];
+        }
+        if (!otherCount) {
+            return ['No second recording', 'Import another recording to compare'];
+        }
+        return ['Single trace (no compare)', 'Compare with another recording on this exact source snapshot'];
+    }
+
+    function renderCompareRecordingSelect({ st, busy, recordings, activeRecId }) {
         const otherRecordings = recordings.filter(r => r.recordingId !== activeRecId);
         const cmpBId = st.comparison && st.comparison.recordingB ? st.comparison.recordingB.recordingId : '';
         V.cmpSelect.textContent = '';
-        const cmpNone = /** @type {HTMLOptionElement} */ (document.createElement('option'));
-        cmpNone.value = '';
-        if (!activeRecId) {
-            cmpNone.textContent = 'Select a trace first';
-            V.cmpSelect.title = 'Choose an active recording first to compare two traces on this snapshot';
-        } else if (!otherRecordings.length) {
-            cmpNone.textContent = 'No second recording';
-            V.cmpSelect.title = 'Import another recording to compare';
-        } else {
-            cmpNone.textContent = 'Single trace (no compare)';
-            V.cmpSelect.title = 'Compare with another recording on this exact source snapshot';
-        }
+        const [text, title] = compareRecordingPrompt(activeRecId, otherRecordings.length);
+        const cmpNone = makeOption('', text);
+        V.cmpSelect.title = title;
         V.cmpSelect.append(cmpNone);
         otherRecordings.forEach(function (r) {
-            const opt = /** @type {HTMLOptionElement} */ (document.createElement('option'));
-            opt.value = r.recordingId;
-            opt.textContent = r.name + ' (' + M.formatMs(r.durationMs) + ')' +
-                (r.snapshotId !== st.activeRecording?.snapshotId ? ' [different source snapshot]' : '');
-            if (r.recordingId === cmpBId) opt.selected = true;
-            V.cmpSelect.append(opt);
+            const otherSource = r.snapshotId !== st.activeRecording?.snapshotId ? ' [different source snapshot]' : '';
+            V.cmpSelect.append(makeOption(r.recordingId,
+                r.name + ' (' + M.formatMs(r.durationMs) + ')' + otherSource, r.recordingId === cmpBId));
         });
         V.cmpSelect.disabled = busy || !activeRecId || !otherRecordings.length;
+    }
 
-        V.syncSecondaryBarVisibility();
+    // ---- Banners, badges and status
 
-        // Folder scope banner (DEC-011)
-        if (V.isFolderFiltered && V.activeFolderScope) {
-            V.folderBanner.hidden = false;
-            const modCount = V.visibleModel ? (V.visibleModel.modules || []).length : 0;
-            const fileCount = V.visibleModel ? (V.visibleModel.files || []).length : 0;
-            const vesCount = V.visibleModel ? (V.visibleModel.moduleVessels || []).length : 0;
-            V.folderBanner.textContent = 'Filtered to folder "' + V.activeFolderScope + '" — repository coordinates preserved (' +
-                modCount + ' modules, ' + fileCount + ' files, ' + vesCount + ' internal channels)';
-        } else {
+    /** Folder scope banner (DEC-011). */
+    function renderFolderBanner() {
+        if (!V.isFolderFiltered || !V.activeFolderScope) {
             V.folderBanner.hidden = true;
+            return;
         }
+        V.folderBanner.hidden = false;
+        const model = V.visibleModel || {};
+        const modCount = (model.modules || []).length;
+        const fileCount = (model.files || []).length;
+        const vesCount = (model.moduleVessels || []).length;
+        V.folderBanner.textContent = 'Filtered to folder "' + V.activeFolderScope + '" — repository coordinates preserved (' +
+            modCount + ' modules, ' + fileCount + ' files, ' + vesCount + ' internal channels)';
+    }
 
-        // Precision badges per language (REQ-001, REQ-002 — selector `.organism-precision-badge` preserved!)
+    /** Precision badges per language (REQ-001, REQ-002 — selector `.organism-precision-badge` preserved!). */
+    function renderPrecisionBadges(dark) {
         V.precisionStrip.textContent = '';
         const reports = (V.visibleModel && V.visibleModel.languageReports) || [];
         reports.forEach(function (rep) {
@@ -326,122 +372,27 @@
                 (rep.functionCount ? '/' + rep.functionCount + 'fn' : '') + ')'));
             V.precisionStrip.append(badge);
         });
+    }
 
-        // Status / error readout
+    /** The states that keep the pill working, in the order they win, with the text shown when the app sends none. */
+    const WORKING_STATES = [
+        ['building', 'Analyzing live architecture…'],
+        ['importing', 'Importing OpenTelemetry trace…'],
+        ['loading', 'Loading organism…']
+    ];
+
+    function statusContent(st) {
+        if (st.error) return [st.error, 'organism-status is-error'];
+        const working = WORKING_STATES.find(([flag]) => st[flag]);
+        if (working) return [st.status || working[1], 'organism-status is-working'];
+        return [st.status || '', 'organism-status'];
+    }
+
+    /** Status / error readout. */
+    function renderStatusPill(st) {
         V.statusPill.title = st.error || '';
-        if (st.error) {
-            V.statusPill.textContent = st.error;
-            V.statusPill.className = 'organism-status is-error';
-        } else if (st.building) {
-            V.statusPill.textContent = st.status || 'Analyzing live architecture…';
-            V.statusPill.className = 'organism-status is-working';
-        } else if (st.importing) {
-            V.statusPill.textContent = st.status || 'Importing OpenTelemetry trace…';
-            V.statusPill.className = 'organism-status is-working';
-        } else if (st.loading) {
-            V.statusPill.textContent = st.status || 'Loading organism…';
-            V.statusPill.className = 'organism-status is-working';
-        } else {
-            V.statusPill.textContent = st.status || '';
-            V.statusPill.className = 'organism-status';
-        }
-
-        V.renderIdentityCard();
-        renderLegend(Boolean(st.comparison), Boolean(st.activeRecording));
+        const [text, className] = statusContent(st);
+        V.statusPill.textContent = text;
+        V.statusPill.className = className;
     }
-
-    /**
-     * Render compact biological legend adapting cleanly to Living Anatomy vs Single Trace vs Trace Comparison.
-     * @param {boolean} isComparison
-     * @param {boolean} hasRecording
-     */
-    function renderLegend(isComparison, hasRecording) {
-        V.legendBar.textContent = '';
-        const dark = V.isDark();
-
-        /**
-         * @param {string} cls
-         * @param {string} sym
-         * @param {string} text
-         * @param {string=} color
-         */
-        function addItem(cls, sym, text, color) {
-            const item = V.mkEl('span', 'organism-legend-item');
-            const icon = V.mkEl('span', 'organism-legend-sym' + (cls ? ' ' + cls : ''), sym);
-            if (color) icon.style.color = color;
-            item.append(icon, document.createTextNode(text));
-            V.legendBar.append(item);
-        }
-
-        if (V.overlays.size && V.selection?.kind !== 'messageRoute' && V.visibleModel) {
-            for (const view of V.participation().views) {
-                const active = view.layers.filter(layer => V.overlays.has(layer));
-                if (!active.length) continue;
-                const btn = V.mkButton(active.map(layer => V.layerNames[layer]).join(' · '),
-                    () => V.inspectMember(null, 'systemView', view), 'arch-btn organism-btn-xs');
-                btn.dataset.mapSystem = view.id;
-                V.legendBar.append(btn);
-            }
-            addItem('', '···', 'Static support');
-            addItem('', '→', 'Possible route');
-            return;
-        }
-        const stLegend = V.currentState();
-        if (stLegend && stLegend.revisionDiff) {
-            addItem('', '+', 'Added', dark ? M.DIFF_STATUS_META.added.colorDark : M.DIFF_STATUS_META.added.colorLight);
-            addItem('', '~', 'Modified', dark ? M.DIFF_STATUS_META.modified.colorDark : M.DIFF_STATUS_META.modified.colorLight);
-            addItem('', '−', 'Removed', dark ? M.DIFF_STATUS_META.removed.colorDark : M.DIFF_STATUS_META.removed.colorLight);
-            addItem('', '○', 'Unchanged (dimmed)', dark ? M.DIFF_STATUS_META.unchanged.colorDark : M.DIFF_STATUS_META.unchanged.colorLight);
-            return;
-        }
-
-        if (isComparison) {
-            addItem('is-run-a', '●━', 'Run A (sphere / solid)');
-            addItem('is-run-b', '◆╌', 'Run B (diamond / dashed)');
-            addItem('is-shared', '◉', 'Shared step');
-            addItem('is-divergence', '✦', 'Divergence');
-            addItem('is-wait', '◌', 'Wait stasis');
-            addItem('is-error', '✸', 'Error spore');
-            return;
-        }
-
-        if (hasRecording) {
-            addItem('is-pulse', '●', 'Active pulse');
-            addItem('is-retry', '◎', 'Retry ripple');
-            addItem('is-wait', '◌', 'Wait stasis');
-            addItem('is-error', '✸', 'Error spore');
-            addItem('is-confirmed', '━', 'Confirmed vessel');
-            addItem('is-inferred', '╌', 'Inferred capillary');
-            return;
-        }
-
-        // Living Biological Anatomy Legend: 6 physiological systems + 6 transport protocols + boundary
-        // A system of the legend is a button: it picks that system alone (the toolbar filter set to it), so its
-        // modules show through the organ shells; pressing it again, or Escape, shows every system.
-        const picked = V.soloLayerId();
-        const shares = M.organComposition({ moduleIds: (V.visibleModel?.modules || []).map(m => m.id) }, V.visibleModel?.anatomy).systems;
-        Object.keys(M.SYSTEM_PALETTE).forEach(function (sysId) {
-            const pal = M.systemPalette(sysId, dark);
-            const share = shares.find(part => part.system === sysId);
-            const layer = M.normalizeLayerId(sysId);
-            const item = V.mkButton('', function () { V.soloAtlasLayer(layer, { toggleBackToAll: true }); },
-                'organism-legend-item organism-legend-system');
-            const icon = V.mkEl('span', 'organism-legend-sym', pal.icon);
-            icon.style.color = pal.membrane;
-            item.append(icon, document.createTextNode(pal.label), V.mkEl('span', 'organism-legend-count', String(share ? share.count : 0)));
-            item.dataset.legendSystem = sysId;
-            // A system with no module in this project stays in the legend, quiet, and is not a filter.
-            item.disabled = !share;
-            item.setAttribute('aria-pressed', String(picked === layer));
-            item.title = picked === layer ? 'Show every system' : 'Show only ' + pal.label;
-            V.legendBar.append(item);
-        });
-        V.legendBar.append(V.mkEl('span', 'organism-legend-sep', '|'));
-        ['inProcess', 'messageBus', 'bridge', 'httpRpc', 'grpc', 'ipcQueue', 'storage', 'staticImport'].forEach(function (protoId) {
-            const ps = M.protocolStyle(protoId, dark);
-            addItem('', ps.symbol, ps.label, ps.color);
-        });
-        V.legendBar.append(V.mkEl('span', 'organism-legend-sep', '|'));
-        addItem('is-port', '↘/↗', 'External I/O');
-    }
-})(window['MVOrganismView'], window['MVOrganism'], window['MVArchitecture']);
+})(window['MVOrganismView'], window['MVOrganism']);

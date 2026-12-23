@@ -131,13 +131,18 @@
      */
     function ensureModuleLayerVisible(moduleId) {
         if (!moduleId || !V.visibleModel || V.isAllLayersEnabled()) return;
-        const oa = V.visibleModel.anatomy && V.visibleModel.anatomy.organs && V.visibleModel.anatomy.organs[moduleId];
-        const layerId = M.systemToLayerId ? M.systemToLayerId(oa && oa.system) : 'core';
+        const layerId = moduleLayerId(moduleId);
         if (layerId && !V.activeLayers.has(layerId)) {
             V.activeLayers.add(layerId);
             syncAtlasButtonsUI();
             if (V.sceneApi) V.sceneApi.setAtlasLayer(currentLayerFilterArg(), { autoZoom: false });
         }
+    }
+
+    /** @param {string} moduleId */
+    function moduleLayerId(moduleId) {
+        const oa = V.visibleModel.anatomy && V.visibleModel.anatomy.organs && V.visibleModel.anatomy.organs[moduleId];
+        return M.systemToLayerId ? M.systemToLayerId(oa && oa.system) : 'core';
     }
 
     /**
@@ -203,16 +208,23 @@
      */
     function resolveTargetModuleForInside() {
         if (!V.visibleModel || !V.visibleIdx) return null;
-        if (V.selection && V.selection.kind === 'module' && V.selection.item) {
-            return V.visibleIdx.modulesById.get(V.selection.id) || V.selection.item;
-        }
-        if (V.selection && V.selection.item && V.selection.item.moduleId) {
-            const parent = V.visibleIdx.modulesById.get(V.selection.item.moduleId);
-            if (parent) return parent;
-        }
-        if (V.insideModuleId && V.visibleIdx.modulesById.has(V.insideModuleId)) {
-            return V.visibleIdx.modulesById.get(V.insideModuleId);
-        }
+        return selectedModule() || currentInsideModule() || largestModule();
+    }
+
+    /** The selected module, or the module the selection belongs to. */
+    function selectedModule() {
+        const selection = V.selection;
+        if (!selection || !selection.item) return null;
+        if (selection.kind === 'module') return V.visibleIdx.modulesById.get(selection.id) || selection.item;
+        return selection.item.moduleId ? V.visibleIdx.modulesById.get(selection.item.moduleId) || null : null;
+    }
+
+    function currentInsideModule() {
+        if (!V.insideModuleId || !V.visibleIdx.modulesById.has(V.insideModuleId)) return null;
+        return V.visibleIdx.modulesById.get(V.insideModuleId);
+    }
+
+    function largestModule() {
         const mods = (V.visibleModel.modules || []).slice();
         if (!mods.length) return null;
         mods.sort(function (a, b) { return (b.loc || 0) - (a.loc || 0); });
@@ -240,75 +252,117 @@
             if (i > 0) container.append(V.mkEl('span', 'organism-crumb-sep', '›'));
             const isLast = i === crumbs.length - 1;
             const btn = V.mkButton(c.icon + ' ' + c.label, function () {
-                if (c.level === 'system') {
-                    V.setShellMode('shell', { fitAfterExit: true });
-                } else if (c.level === 'module' && c.id) {
-                    enterDrillLevel('module', { moduleId: c.id });
-                } else if (c.level === 'file' && c.id) {
-                    const f = V.visibleIdx && V.visibleIdx.filesById.get(c.id);
-                    if (f) enterDrillLevel('file', { moduleId: f.moduleId, fileId: f.id });
-                } else if (c.level === 'function' && c.id) {
-                    const fn = V.visibleIdx && V.visibleIdx.functionsById.get(c.id);
-                    if (fn) enterDrillLevel('function', { moduleId: fn.moduleId, fileId: fn.fileId, functionId: fn.id });
-                }
+                openCrumb(c);
             }, 'organism-crumb-btn' + (isLast ? ' is-current' : ''), 'Jump to ' + (c.sub || 'System') + ': ' + c.label);
             btn.dataset.organismCrumb = c.level;
             container.append(btn);
         });
     }
 
+    /** How a crumb below the system one enters its level, by level. */
+    const CRUMB_OPENERS = new Map([
+        ['module', id => enterDrillLevel('module', { moduleId: id })],
+        ['file', openFileCrumb],
+        ['function', openFunctionCrumb]
+    ]);
+
+    /** @param {{ level: string, id?: string|null }} crumb */
+    function openCrumb(crumb) {
+        if (crumb.level === 'system') {
+            V.setShellMode('shell', { fitAfterExit: true });
+            return;
+        }
+        const open = CRUMB_OPENERS.get(crumb.level);
+        if (open && crumb.id) open(crumb.id);
+    }
+
+    function openFileCrumb(id) {
+        const f = V.visibleIdx && V.visibleIdx.filesById.get(id);
+        if (f) enterDrillLevel('file', { moduleId: f.moduleId, fileId: f.id });
+    }
+
+    function openFunctionCrumb(id) {
+        const fn = V.visibleIdx && V.visibleIdx.functionsById.get(id);
+        if (fn) enterDrillLevel('function', { moduleId: fn.moduleId, fileId: fn.fileId, functionId: fn.id });
+    }
+
+    function setPressed(button, on) {
+        button.classList.toggle('on', on);
+        button.setAttribute('aria-pressed', String(on));
+    }
+
     function syncShellModeUI() {
-        V.shellModeBtn.classList.toggle('on', V.shellMode === 'shell');
-        V.shellModeBtn.setAttribute('aria-pressed', String(V.shellMode === 'shell'));
-        V.peelModeBtn.classList.toggle('on', V.shellMode === 'peel');
-        V.peelModeBtn.setAttribute('aria-pressed', String(V.shellMode === 'peel'));
-        V.insideModeBtn.classList.toggle('on', V.shellMode === 'inside');
-        V.insideModeBtn.setAttribute('aria-pressed', String(V.shellMode === 'inside'));
-        if (V.shellMode === 'inside' && V.drillLevel === 'module' && V.selection && V.selection.kind === 'file') {
-            V.insideModeBtn.textContent = '◎ Inside File';
-        } else if (V.shellMode === 'inside' && (V.drillLevel === 'module' || V.drillLevel === 'file') && V.selection && V.selection.kind === 'function') {
-            V.insideModeBtn.textContent = '◎ Inside Fn';
-        } else {
-            V.insideModeBtn.textContent = '◎ Inside';
-        }
+        setPressed(V.shellModeBtn, V.shellMode === 'shell');
+        setPressed(V.peelModeBtn, V.shellMode === 'peel');
+        setPressed(V.insideModeBtn, V.shellMode === 'inside');
+        V.insideModeBtn.textContent = insideModeLabel();
+        syncInsideBanner();
+    }
 
-        const insideMod = (V.shellMode === 'inside' && V.insideModuleId && V.visibleIdx)
-            ? V.visibleIdx.modulesById.get(V.insideModuleId)
-            : null;
-        const insideFile = (V.shellMode === 'inside' && V.insideFileId && V.visibleIdx)
-            ? V.visibleIdx.filesById.get(V.insideFileId)
-            : null;
-        const insideFn = (V.shellMode === 'inside' && V.insideFunctionId && V.visibleIdx)
-            ? V.visibleIdx.functionsById.get(V.insideFunctionId)
-            : null;
+    /** What the Inside button would enter next, given the level and the selection. */
+    function insideModeLabel() {
+        const kind = V.shellMode === 'inside' && V.selection ? V.selection.kind : null;
+        if (V.drillLevel === 'module' && kind === 'file') return '◎ Inside File';
+        if ((V.drillLevel === 'module' || V.drillLevel === 'file') && kind === 'function') return '◎ Inside Fn';
+        return '◎ Inside';
+    }
 
-        if (insideMod) {
-            if (V.drillLevel === 'function' && insideFn && insideFile) {
-                V.insideTitle.textContent = '◎ Inside: ' + (insideFn.qualifiedName || insideFn.name);
-                const ln = insideFn.sourceLocation && insideFn.sourceLocation.line;
-                V.insideMeta.textContent = insideFile.name + (ln ? (':' + ln) : '') + ' · ' + (insideFn.loc || 0) + ' LOC · dbl-click for code';
-            } else if (V.drillLevel === 'file' && insideFile) {
-                const fileFns = V.visibleIdx.functionsByFile.get(insideFile.id) || [];
-                const ifCount = M.collectUnitInterfaces(V.visibleModel, V.visibleIdx, 'file', insideFile.id, V.isDark()).length;
-                V.insideTitle.textContent = '◎ Inside: ' + insideFile.name;
-                V.insideMeta.textContent = fileFns.length + (fileFns.length === 1 ? ' fn' : ' fns') +
-                    ' · ' + ifCount + (ifCount === 1 ? ' interface' : ' interfaces') + ' · dbl-click fn';
-            } else {
-                const modFiles = V.visibleIdx.filesByModule.get(insideMod.id) || [];
-                const modFns = V.visibleIdx.functionsByModule.get(insideMod.id) || [];
-                const ifCount = M.collectUnitInterfaces(V.visibleModel, V.visibleIdx, 'module', insideMod.id, V.isDark()).length;
-                V.insideTitle.textContent = '◎ Inside: ' + insideMod.name;
-                V.insideMeta.textContent = modFiles.length + (modFiles.length === 1 ? ' file' : ' files') +
-                    ' · ' + modFns.length + ' fns · ' + ifCount + ' interfaces · dbl-click file';
-            }
-            populateBreadcrumbs(V.insideBreadcrumbs, currentDrillTarget());
-            V.soloShellToggleBtn.classList.toggle('on', V.showSoloShell);
-            V.soloShellToggleBtn.setAttribute('aria-pressed', String(V.showSoloShell));
-            V.soloShellToggleBtn.textContent = V.showSoloShell ? '◉ Shell Outline' : '◯ Shell Outline';
-            V.insideBanner.hidden = false;
-        } else {
+    /** The module, file or function the view is inside of, if it is inside one. */
+    function insideUnit(id, table) {
+        return V.shellMode === 'inside' && id && V.visibleIdx ? V.visibleIdx[table].get(id) : null;
+    }
+
+    function syncInsideBanner() {
+        const insideMod = insideUnit(V.insideModuleId, 'modulesById');
+        if (!insideMod) {
             V.insideBanner.hidden = true;
+            return;
         }
+        describeInside(insideMod, insideUnit(V.insideFileId, 'filesById'), insideUnit(V.insideFunctionId, 'functionsById'));
+        populateBreadcrumbs(V.insideBreadcrumbs, currentDrillTarget());
+        setPressed(V.soloShellToggleBtn, V.showSoloShell);
+        V.soloShellToggleBtn.textContent = V.showSoloShell ? '◉ Shell Outline' : '◯ Shell Outline';
+        V.insideBanner.hidden = false;
+    }
+
+    function describeInside(mod, file, fn) {
+        if (V.drillLevel === 'function' && fn && file) {
+            describeInsideFunction(file, fn);
+        } else if (V.drillLevel === 'file' && file) {
+            describeInsideFile(file);
+        } else {
+            describeInsideModule(mod);
+        }
+    }
+
+    function setInsideText(name, meta) {
+        V.insideTitle.textContent = '◎ Inside: ' + name;
+        V.insideMeta.textContent = meta;
+    }
+
+    function interfaceCount(kind, id) {
+        return M.collectUnitInterfaces(V.visibleModel, V.visibleIdx, kind, id, V.isDark()).length;
+    }
+
+    function describeInsideFunction(file, fn) {
+        const ln = fn.sourceLocation && fn.sourceLocation.line;
+        setInsideText(fn.qualifiedName || fn.name,
+            file.name + (ln ? (':' + ln) : '') + ' · ' + (fn.loc || 0) + ' LOC · dbl-click for code');
+    }
+
+    function describeInsideFile(file) {
+        const fileFns = V.visibleIdx.functionsByFile.get(file.id) || [];
+        const ifCount = interfaceCount('file', file.id);
+        setInsideText(file.name, fileFns.length + (fileFns.length === 1 ? ' fn' : ' fns') +
+            ' · ' + ifCount + (ifCount === 1 ? ' interface' : ' interfaces') + ' · dbl-click fn');
+    }
+
+    function describeInsideModule(mod) {
+        const modFiles = V.visibleIdx.filesByModule.get(mod.id) || [];
+        const modFns = V.visibleIdx.functionsByModule.get(mod.id) || [];
+        const ifCount = interfaceCount('module', mod.id);
+        setInsideText(mod.name, modFiles.length + (modFiles.length === 1 ? ' file' : ' files') +
+            ' · ' + modFns.length + ' fns · ' + ifCount + ' interfaces · dbl-click file');
     }
 
     /**
@@ -320,68 +374,82 @@
      */
     function enterDrillLevel(level, ids, opts) {
         V.dismissCutaway();
-        if (!V.visibleModel || !V.visibleIdx || level === 'system') {
+        const target = V.visibleModel && V.visibleIdx && level !== 'system' ? resolveDrill(level, ids) : null;
+        if (!target) {
             V.setShellMode('shell', { fitAfterExit: true });
             return;
         }
-        let modId = (ids && ids.moduleId) || V.insideModuleId;
-        let fileId = (ids && ids.fileId) || null;
-        let fnId = (ids && ids.functionId) || null;
+        applyDrill(target, opts);
+        showDrillInScene();
+        syncShellModeUI();
+        V.renderControls();
+        V.syncInspectorHeader();
+        V.renderInspector();
+    }
 
-        if (level === 'function' && fnId && V.visibleIdx.functionsById.has(fnId)) {
-            const fnObj = V.visibleIdx.functionsById.get(fnId);
-            fileId = fnObj.fileId;
-            modId = fnObj.moduleId;
-            V.selection = { kind: 'function', id: fnObj.id, item: fnObj };
-        } else if (level === 'file' && fileId && V.visibleIdx.filesById.has(fileId)) {
-            const fileObj = V.visibleIdx.filesById.get(fileId);
-            modId = fileObj.moduleId;
-            fnId = null;
-            V.selection = { kind: 'file', id: fileObj.id, item: fileObj };
-        } else {
-            level = 'module';
-            fileId = null;
-            fnId = null;
-            const modObj = (modId && V.visibleIdx.modulesById.get(modId)) || resolveTargetModuleForInside();
-            if (!modObj) {
-                V.setShellMode('shell', { fitAfterExit: true });
-                return;
-            }
-            modId = modObj.id;
-            V.selection = { kind: 'module', id: modObj.id, item: modObj };
-        }
+    /**
+     * The level that can really be entered: the asked function or file when the model has it, else a module.
+     * Null when there is no module at all.
+     */
+    function resolveDrill(level, ids) {
+        const asked = level === 'function' ? resolveFunctionDrill(ids && ids.functionId)
+            : level === 'file' ? resolveFileDrill(ids && ids.fileId) : null;
+        return asked || resolveModuleDrill((ids && ids.moduleId) || V.insideModuleId);
+    }
 
+    function resolveFunctionDrill(functionId) {
+        if (!functionId || !V.visibleIdx.functionsById.has(functionId)) return null;
+        const fnObj = V.visibleIdx.functionsById.get(functionId);
+        return {
+            level: 'function', moduleId: fnObj.moduleId, fileId: fnObj.fileId, functionId,
+            selection: { kind: 'function', id: fnObj.id, item: fnObj }
+        };
+    }
+
+    function resolveFileDrill(fileId) {
+        if (!fileId || !V.visibleIdx.filesById.has(fileId)) return null;
+        const fileObj = V.visibleIdx.filesById.get(fileId);
+        return {
+            level: 'file', moduleId: fileObj.moduleId, fileId, functionId: null,
+            selection: { kind: 'file', id: fileObj.id, item: fileObj }
+        };
+    }
+
+    function resolveModuleDrill(moduleId) {
+        const modObj = (moduleId && V.visibleIdx.modulesById.get(moduleId)) || resolveTargetModuleForInside();
+        if (!modObj) return null;
+        return {
+            level: 'module', moduleId: modObj.id, fileId: null, functionId: null,
+            selection: { kind: 'module', id: modObj.id, item: modObj }
+        };
+    }
+
+    function applyDrill(target, opts) {
+        V.selection = target.selection;
         V.shellMode = 'inside';
-        V.drillLevel = level;
-        V.insideModuleId = modId;
-        V.insideFileId = fileId;
-        V.insideFunctionId = fnId;
-        if (opts && typeof opts.showSoloShell === 'boolean') {
-            V.showSoloShell = opts.showSoloShell;
-        } else {
-            V.showSoloShell = true;
-        }
+        V.drillLevel = target.level;
+        V.insideModuleId = target.moduleId;
+        V.insideFileId = target.fileId;
+        V.insideFunctionId = target.functionId;
+        V.showSoloShell = opts && typeof opts.showSoloShell === 'boolean' ? opts.showSoloShell : true;
         V.moduleFileFilter = '';
         if (V.inspectorMode === 'mappings') V.inspectorMode = 'inspect';
         if (V.inspectorCollapsed && (!opts || opts.openInspector !== false)) {
             V.setInspectorCollapsed(false);
         }
+    }
 
-        if (V.sceneApi) {
-            V.sceneApi.setSelection(V.selection);
-            if (typeof V.sceneApi.setShellMode === 'function') {
-                V.sceneApi.setShellMode('inside', V.insideModuleId, V.showSoloShell, currentDrillTarget());
-            }
-            if (typeof V.sceneApi.focusDrillTarget === 'function') {
-                V.sceneApi.focusDrillTarget();
-            } else if (V.insideModuleId && typeof V.sceneApi.focusInsideModule === 'function') {
-                V.sceneApi.focusInsideModule(V.insideModuleId);
-            }
+    function showDrillInScene() {
+        if (!V.sceneApi) return;
+        V.sceneApi.setSelection(V.selection);
+        if (typeof V.sceneApi.setShellMode === 'function') {
+            V.sceneApi.setShellMode('inside', V.insideModuleId, V.showSoloShell, currentDrillTarget());
         }
-        syncShellModeUI();
-        V.renderControls();
-        V.syncInspectorHeader();
-        V.renderInspector();
+        if (typeof V.sceneApi.focusDrillTarget === 'function') {
+            V.sceneApi.focusDrillTarget();
+        } else if (V.insideModuleId && typeof V.sceneApi.focusInsideModule === 'function') {
+            V.sceneApi.focusInsideModule(V.insideModuleId);
+        }
     }
 
     /**

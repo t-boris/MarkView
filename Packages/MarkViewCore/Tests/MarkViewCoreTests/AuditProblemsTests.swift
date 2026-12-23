@@ -51,6 +51,11 @@ final class AuditProblemsTests: XCTestCase {
                        ["busy.swift:3", "busy.swift:4", "quiet.swift:2", "a.swift:1"])
     }
 
+    func testAContinuedPythonLineIsNotABlock() {
+        let text = "def save(self):\n    cursor = self.run(\n        \"INSERT INTO orders (product, quantity, total) VALUES (?, ?, ?)\",\n        (1, 2),\n    )\n    return cursor\n"
+        XCTAssertEqual(problems("store.py", text).filter { $0.rule == .deepNesting }, [])
+    }
+
     func testNestingLimitsAndSwitchedOffRules() {
         let text = """
         func route(_ a: Int) {

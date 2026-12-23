@@ -58,42 +58,54 @@
 
     function restoreView(saved, keepNewSelection = false) {
         const same = saved.snapshot === V.visibleModel?.snapshotId;
-        if (same && (!saved.insideModuleId || V.visibleIdx.modulesById.has(saved.insideModuleId)) &&
-            (!saved.insideFileId || V.visibleIdx.filesById.has(saved.insideFileId)) &&
-            (!saved.insideFunctionId || V.visibleIdx.functionsById.has(saved.insideFunctionId))) {
-            ({ shellMode: V.shellMode, drillLevel: V.drillLevel, insideModuleId: V.insideModuleId, insideFileId: V.insideFileId, insideFunctionId: V.insideFunctionId, showSoloShell: V.showSoloShell } = saved);
-            V.sceneApi?.setShellMode(V.shellMode, V.insideModuleId, V.showSoloShell, V.currentDrillTarget());
-            V.syncShellModeUI();
-        }
+        if (same && drillTargetsExist(saved)) restoreDrill(saved);
         V.activeLayers = saved.layers;
         V.syncAtlasButtonsUI();
         V.sceneApi?.setAtlasLayer(V.currentLayerFilterArg(), { autoZoom: false });
         V.overlays.clear();
         saved.overlays.forEach(layer => V.overlays.add(layer));
-        if (!keepNewSelection || saved.address) {
-            V.revealed = same ? saved.revealed : new Map();
-            V.dismissCutaway();
-            V.selection = M.resolveSelection(V.visibleModel, V.visibleIdx, saved.address,
-                saved.address?.kind === 'systemBundle' ? V.systemVisibility() : null);
-            V.missingSelection = !V.selection && saved.address ? { address: saved.address, name: saved.name, cut: saved.cut } : null;
-            if (V.selection && V.findOrgan(saved.cut)) V.openCutaway(V.findOrgan(saved.cut), true);
-        }
-        if (same && V.scenario?.byId.has(saved.step) && saved.recording === V.scenarioRecord?.recordingId) {
-            const row = V.scenario.byId.get(saved.step);
-            if (['span', 'error', 'scenarioStep'].includes(saved.address?.kind)) {
-                V.selection = V.stepHit(row);
-                V.missingSelection = null;
-            }
-            V.pauseScenario();
-            V.scenarioStep = saved.step;
-            V.stepSelected = saved.stepSelected;
-            if (row.span || row.gap) V.seekTo(row.offsetMs);
-            V.updateScenarioControls();
-        }
+        if (!keepNewSelection || saved.address) restoreSelection(saved, same);
+        if (same) restoreScenarioStep(saved);
         V.searchListOpen = !!V.searchQuery && saved.list;
         V.sceneApi?.setSelection(V.selection);
         if (same && saved.arrangement === V.arrangeMode && saved.camera) V.sceneApi?.setCamera(saved.camera);
         V.syncInspectorHeader();
+    }
+
+    function drillTargetsExist(saved) {
+        return (!saved.insideModuleId || V.visibleIdx.modulesById.has(saved.insideModuleId)) &&
+            (!saved.insideFileId || V.visibleIdx.filesById.has(saved.insideFileId)) &&
+            (!saved.insideFunctionId || V.visibleIdx.functionsById.has(saved.insideFunctionId));
+    }
+
+    function restoreDrill(saved) {
+        ({ shellMode: V.shellMode, drillLevel: V.drillLevel, insideModuleId: V.insideModuleId, insideFileId: V.insideFileId, insideFunctionId: V.insideFunctionId, showSoloShell: V.showSoloShell } = saved);
+        V.sceneApi?.setShellMode(V.shellMode, V.insideModuleId, V.showSoloShell, V.currentDrillTarget());
+        V.syncShellModeUI();
+    }
+
+    function restoreSelection(saved, same) {
+        V.revealed = same ? saved.revealed : new Map();
+        V.dismissCutaway();
+        V.selection = M.resolveSelection(V.visibleModel, V.visibleIdx, saved.address,
+            saved.address?.kind === 'systemBundle' ? V.systemVisibility() : null);
+        V.missingSelection = !V.selection && saved.address ? { address: saved.address, name: saved.name, cut: saved.cut } : null;
+        if (V.selection && V.findOrgan(saved.cut)) V.openCutaway(V.findOrgan(saved.cut), true);
+    }
+
+    /** Put the timeline back on its step, when it is still the same recording. */
+    function restoreScenarioStep(saved) {
+        if (!V.scenario?.byId.has(saved.step) || saved.recording !== V.scenarioRecord?.recordingId) return;
+        const row = V.scenario.byId.get(saved.step);
+        if (['span', 'error', 'scenarioStep'].includes(saved.address?.kind)) {
+            V.selection = V.stepHit(row);
+            V.missingSelection = null;
+        }
+        V.pauseScenario();
+        V.scenarioStep = saved.step;
+        V.stepSelected = saved.stepSelected;
+        if (row.span || row.gap) V.seekTo(row.offsetMs);
+        V.updateScenarioControls();
     }
 
     function enterFocus() {
@@ -105,22 +117,36 @@
     }
 
     function syncNavigationNote() {
-        let text = '';
-        if (V.missingSelection) {
-            const scope = V.isFolderFiltered ? 'folder “' + V.activeFolderScope + '”' : 'this snapshot';
-            text = 'Selection unavailable in ' + scope + ' · ' + V.missingSelection.name +
-                '. No matching ID. Restore the previous scope or choose another item.';
-        } else if (V.selection && V.visibleModel && (!V.isAllLayersEnabled() || V.atlasFocus || V.neighborFocus)) {
-            const item = V.selection.item;
-            const ids = V.selection.kind === 'organ' ? item.moduleIds :
-                V.selection.kind === 'module' ? [V.selection.id] : item?.points?.map(p => p.moduleId) ||
-                [item?.moduleId || item?.sender?.moduleId || item?.target?.item?.moduleId].filter(Boolean);
-            const shown = ids.length && V.systemVisibility();
-            if (shown && !ids.some(id => shown[id])) text = 'Selection outside the current filter · ' + selectionName() +
-                '. Clear the filter to see it on the map.';
-        }
+        const text = V.missingSelection ? missingSelectionNote() : filteredSelectionNote();
         V.navigationNote.hidden = !text;
         V.navigationNote.textContent = text;
+    }
+
+    function missingSelectionNote() {
+        const scope = V.isFolderFiltered ? 'folder “' + V.activeFolderScope + '”' : 'this snapshot';
+        return 'Selection unavailable in ' + scope + ' · ' + V.missingSelection.name +
+            '. No matching ID. Restore the previous scope or choose another item.';
+    }
+
+    /** A warning when the layers or a focus hide every module of the selection; otherwise empty. */
+    function filteredSelectionNote() {
+        const filtering = !V.isAllLayersEnabled() || V.atlasFocus || V.neighborFocus;
+        if (!V.selection || !V.visibleModel || !filtering) return '';
+        const ids = selectionModuleIds(V.selection);
+        const shown = ids.length && V.systemVisibility();
+        if (!shown || ids.some(id => shown[id])) return '';
+        return 'Selection outside the current filter · ' + selectionName() + '. Clear the filter to see it on the map.';
+    }
+
+    function selectionModuleIds(selection) {
+        const item = selection.item;
+        if (selection.kind === 'organ') return item.moduleIds;
+        if (selection.kind === 'module') return [selection.id];
+        return item?.points?.map(p => p.moduleId) || [ownerModuleId(item)].filter(Boolean);
+    }
+
+    function ownerModuleId(item) {
+        return item?.moduleId || item?.sender?.moduleId || item?.target?.item?.moduleId;
     }
 
     // The outline is an alternative to picking a projected label. Its counts use
@@ -220,53 +246,82 @@
         return true;
     }
 
+    const PANEL_KEYS = ['Home', 'End', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
+
     // Keep arrow keys inside the current panel. Enter on a button must never
     // fall through to the scene's Enter-to-drill handler.
     function navigateKey(ev, target) {
         const panel = [V.inspectorBody, V.cutaway, V.scenarioPane].find(el => el.contains(target));
-        if (ev.key === 'Escape') {
-            if (goBack()) return true;
-            if (V.searchQuery) { V.clearSearch(); V.searchInput.focus(); return true; }
-            if (V.signal || V.neighborFocus) return false;
-            if (V.activeOnly) { V.setActiveOnly(false); V.activeOnlyBtn.focus(); return true; }
-            if (V.cutawayId) { V.closeCutaway(); return true; }
-            if (V.selection && V.shellMode !== 'inside') {
-                V.inspectorBackBtn.click();
-                V.outlineBtn.focus();
-                return true;
-            }
-            return false;
-        }
+        if (ev.key === 'Escape') return stepBack();
         if (ev.key === '/') {
-            if (V.inspectorMode === 'mappings') {
-                V.inspectorMode = 'inspect';
-                V.syncInspectorHeader();
-                V.renderInspector();
-            }
-            if (V.inspectorCollapsed) V.setInspectorCollapsed(false);
-            V.searchInput.focus();
+            focusSearch();
             return true;
         }
         if (ev.key.toLowerCase() === 't' && V.scenario) { focusTimeline(); return true; }
-        const outline = ev.key.toLowerCase() === 'o';
-        const activate = ev.key === 'Enter' || ev.key === ' ';
-        if (panel && ['Home', 'End', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(ev.key)) {
-            const controls = controlsIn(panel);
-            const index = controls.indexOf(target);
-            const details = target.closest('details');
-            if (ev.key === 'ArrowLeft' && details) {
-                details.open = false;
-                details.querySelector('summary')?.focus();
-            } else if (ev.key === 'ArrowRight' && target.tagName === 'SUMMARY' && !details?.open) {
-                details.open = true;
-            } else {
-                const delta = ev.key === 'ArrowDown' || ev.key === 'ArrowRight' ? 1 : -1;
-                const next = ev.key === 'Home' ? 0 : ev.key === 'End' ? controls.length - 1 : index + delta;
-                controls[next]?.focus();
-            }
+        if (panel && PANEL_KEYS.includes(ev.key)) {
+            moveInPanel(ev.key, panel, target);
             return true;
         }
-        if (!outline && !(activate && (panel || target === V.outlineBtn) && target?.matches('button, summary'))) return false;
+        const outline = ev.key.toLowerCase() === 'o';
+        if (!outline && !activatesControl(ev.key, panel, target)) return false;
+        activateWithHistory(panel, target, outline);
+        return true;
+    }
+
+    /** Escape undoes the innermost thing that is open; false leaves the key to the scene. */
+    function stepBack() {
+        if (goBack()) return true;
+        if (V.searchQuery) { V.clearSearch(); V.searchInput.focus(); return true; }
+        if (V.signal || V.neighborFocus) return false;
+        if (V.activeOnly) { V.setActiveOnly(false); V.activeOnlyBtn.focus(); return true; }
+        if (V.cutawayId) { V.closeCutaway(); return true; }
+        return leaveSelection();
+    }
+
+    function leaveSelection() {
+        if (!V.selection || V.shellMode === 'inside') return false;
+        V.inspectorBackBtn.click();
+        V.outlineBtn.focus();
+        return true;
+    }
+
+    function focusSearch() {
+        if (V.inspectorMode === 'mappings') {
+            V.inspectorMode = 'inspect';
+            V.syncInspectorHeader();
+            V.renderInspector();
+        }
+        if (V.inspectorCollapsed) V.setInspectorCollapsed(false);
+        V.searchInput.focus();
+    }
+
+    function moveInPanel(key, panel, target) {
+        const controls = controlsIn(panel);
+        const index = controls.indexOf(target);
+        const details = target.closest('details');
+        if (key === 'ArrowLeft' && details) {
+            details.open = false;
+            details.querySelector('summary')?.focus();
+        } else if (key === 'ArrowRight' && target.tagName === 'SUMMARY' && !details?.open) {
+            details.open = true;
+        } else {
+            controls[nextControlIndex(key, index, controls.length)]?.focus();
+        }
+    }
+
+    function nextControlIndex(key, index, count) {
+        if (key === 'Home') return 0;
+        if (key === 'End') return count - 1;
+        return index + (key === 'ArrowDown' || key === 'ArrowRight' ? 1 : -1);
+    }
+
+    function activatesControl(key, panel, target) {
+        if (key !== 'Enter' && key !== ' ') return false;
+        return Boolean((panel || target === V.outlineBtn) && target?.matches('button, summary'));
+    }
+
+    /** Press the control, or open the outline, and remember where that was done from if the view moved. */
+    function activateWithHistory(panel, target, outline) {
         const source = panel || V.inspectorBody;
         const saved = {
             ...bookmark(), origin: panel ? null : target, panel: source,
@@ -275,7 +330,7 @@
         const before = V.selection;
         if (outline) openOutline();
         else target.click();
-        if (V.selection !== before || V.cutawayId !== saved.cut || V.scenarioStep !== saved.step || saved.list !== V.searchListOpen) {
+        if (viewMoved(before, saved)) {
             V.navigation.push(saved);
             if (V.navigation.length > 48) V.navigation.shift();
             if (!V.cutawayId || V.cutawayId === saved.cut) focusFirst(V.inspectorBody);
@@ -283,6 +338,10 @@
             const replacement = controlsIn(source)[saved.index];
             replacement?.focus();
         }
-        return true;
+    }
+
+    function viewMoved(before, saved) {
+        return V.selection !== before || V.cutawayId !== saved.cut || V.scenarioStep !== saved.step ||
+            saved.list !== V.searchListOpen;
     }
 })(window['MVOrganismView'], window['MVOrganism']);

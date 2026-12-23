@@ -8,6 +8,49 @@
     V.renderSecurityBoundaryInspector = renderSecurityBoundaryInspector;
     V.renderSecurityControlInspector = renderSecurityControlInspector;
 
+    /** Boundary protection levels, in the colours each takes on the dark and the light theme. */
+    const PROTECTED_COLORS = { dark: '#2ee89a', light: '#0b8a57' };
+    const PARTIAL_COLORS = { dark: '#f5b856', light: '#b56d0b' };
+    const EXPOSED_COLORS = { dark: '#ff4d6d', light: '#c81d46' };
+    const CONTROL_COLORS = { dark: '#38e8d8', light: '#0b8f82' };
+
+    function themed(colors, dark) {
+        return dark ? colors.dark : colors.light;
+    }
+
+    function categoryMeta(ctrl) {
+        return M.SECURITY_CATEGORY_META[ctrl.category] || M.SECURITY_CATEGORY_META.perimeterIsolation;
+    }
+
+    function statusMeta(assessment) {
+        return M.SECURITY_STATUS_META[assessment.status] || M.SECURITY_STATUS_META.partial;
+    }
+
+    /** The category or status colour of an entry of the security tables. */
+    function metaColor(meta, dark) {
+        return dark ? meta.colorDark : meta.colorLight;
+    }
+
+    function tinted(element, color) {
+        element.style.borderColor = color;
+        element.style.color = color;
+        return element;
+    }
+
+    function controlsById(controls) {
+        const byId = new Map();
+        controls.forEach(function (c) { byId.set(c.id, c); });
+        return byId;
+    }
+
+    function appendSection(title, count, fill) {
+        const section = V.mkSection(title, count, true);
+        const list = V.mkEl('div', 'organism-card-list');
+        fill(list);
+        section.body.append(list);
+        V.inspectorBody.append(section.details);
+    }
+
     /**
      * Security Layer Overview Inspector (DEC-019):
      * Shows security posture, protected/partial/exposed external boundaries, and active controls grouped by category.
@@ -18,121 +61,168 @@
         const dark = V.isDark();
         const controls = sec.controls || [];
         const assessments = sec.boundaryAssessments || [];
-        const totalB = Math.max(1, assessments.length);
-        const protPct = Math.round(((sec.protectedBoundaryCount || 0) / totalB) * 100);
-        const partPct = Math.round(((sec.partialBoundaryCount || 0) / totalB) * 100);
-        const expPct = Math.max(0, 100 - protPct - partPct);
+        V.inspectorBody.append(overviewHero(sec, controls, assessments, dark));
+        V.inspectorBody.append(overviewKpis(sec, controls, dark));
+        appendBoundaryShields(assessments, controls, dark);
+        appendDetectedControls(controls, dark);
+        void snapId;
+    }
 
+    function overviewHero(sec, controls, assessments, dark) {
         const hero = V.mkEl('div', 'organism-hero-card');
-        hero.style.borderLeftColor = (sec.exposedBoundaryCount || 0) > 0
-            ? (dark ? '#ff4d6d' : '#c81d46')
-            : (dark ? '#2ee89a' : '#0b8a57');
+        hero.style.borderLeftColor = themed((sec.exposedBoundaryCount || 0) > 0 ? EXPOSED_COLORS : PROTECTED_COLORS, dark);
         const head = V.mkEl('div', 'organism-sel-head');
         head.append(V.mkEl('span', 'organism-kind-pill is-runtime-pill', '🛡 Security Architecture'));
         head.append(V.mkEl('span', 'organism-mini-badge', controls.length + ' controls'));
         hero.append(head);
         hero.append(V.mkEl('h4', '', 'Security & Trust Boundaries'));
         hero.append(V.mkEl('p', 'organism-hero-summary', sec.summary || 'Static inventory of security barriers protecting external access boundaries.'));
+        if (assessments.length) hero.append(postureBar(sec, assessments.length, dark));
+        return hero;
+    }
 
-        if (assessments.length) {
-            const bar = V.mkEl('div', 'organism-comp-bar');
-            if ((sec.protectedBoundaryCount || 0) > 0) {
-                const s1 = V.mkEl('div', 'organism-comp-seg');
-                s1.style.width = Math.max(4, protPct) + '%';
-                s1.style.background = dark ? '#2ee89a' : '#0b8a57';
-                bar.append(s1);
-            }
-            if ((sec.partialBoundaryCount || 0) > 0) {
-                const s2 = V.mkEl('div', 'organism-comp-seg');
-                s2.style.width = Math.max(4, partPct) + '%';
-                s2.style.background = dark ? '#f5b856' : '#b56d0b';
-                bar.append(s2);
-            }
-            if ((sec.exposedBoundaryCount || 0) > 0) {
-                const s3 = V.mkEl('div', 'organism-comp-seg');
-                s3.style.width = Math.max(4, expPct) + '%';
-                s3.style.background = dark ? '#ff4d6d' : '#c81d46';
-                bar.append(s3);
-            }
-            hero.append(bar);
-        }
-        V.inspectorBody.append(hero);
+    /** The share of protected, partly protected and exposed boundaries as one stacked bar. */
+    function postureBar(sec, boundaryCount, dark) {
+        const totalB = Math.max(1, boundaryCount);
+        const protPct = Math.round(((sec.protectedBoundaryCount || 0) / totalB) * 100);
+        const partPct = Math.round(((sec.partialBoundaryCount || 0) / totalB) * 100);
+        const expPct = Math.max(0, 100 - protPct - partPct);
+        const bar = V.mkEl('div', 'organism-comp-bar');
+        [
+            { count: sec.protectedBoundaryCount, pct: protPct, colors: PROTECTED_COLORS },
+            { count: sec.partialBoundaryCount, pct: partPct, colors: PARTIAL_COLORS },
+            { count: sec.exposedBoundaryCount, pct: expPct, colors: EXPOSED_COLORS }
+        ].forEach(function (share) {
+            if ((share.count || 0) <= 0) return;
+            const segment = V.mkEl('div', 'organism-comp-seg');
+            segment.style.width = Math.max(4, share.pct) + '%';
+            segment.style.background = themed(share.colors, dark);
+            bar.append(segment);
+        });
+        return bar;
+    }
 
-        V.inspectorBody.append(V.kpiGrid([
-            { label: 'Controls', value: String(controls.length), sub: (sec.guardedModuleIds || []).length + ' modules', color: dark ? '#38e8d8' : '#0b8f82' },
-            { label: 'Protected', value: String(sec.protectedBoundaryCount || 0), sub: 'boundaries', color: dark ? '#2ee89a' : '#0b8a57' },
-            { label: 'Partial', value: String(sec.partialBoundaryCount || 0), sub: 'needs layer', color: dark ? '#f5b856' : '#b56d0b' },
-            { label: 'Exposed', value: String(sec.exposedBoundaryCount || 0), sub: 'no guard', color: dark ? '#ff4d6d' : '#c81d46' }
-        ]));
+    function overviewKpis(sec, controls, dark) {
+        return V.kpiGrid([
+            { label: 'Controls', value: String(controls.length), sub: (sec.guardedModuleIds || []).length + ' modules', color: themed(CONTROL_COLORS, dark) },
+            { label: 'Protected', value: String(sec.protectedBoundaryCount || 0), sub: 'boundaries', color: themed(PROTECTED_COLORS, dark) },
+            { label: 'Partial', value: String(sec.partialBoundaryCount || 0), sub: 'needs layer', color: themed(PARTIAL_COLORS, dark) },
+            { label: 'Exposed', value: String(sec.exposedBoundaryCount || 0), sub: 'no guard', color: themed(EXPOSED_COLORS, dark) }
+        ]);
+    }
 
-        // 1. External Boundary Shields & Gaps (Exposed -> Partial -> Protected)
-        if (assessments.length) {
-            const secB = V.mkSection('Boundary Shields & Exposure Gaps', assessments.length, true);
-            const list = V.mkEl('div', 'organism-card-list');
-            const ctrlById = new Map();
-            controls.forEach(function (c) { ctrlById.set(c.id, c); });
+    /** External Boundary Shields & Gaps (Exposed -> Partial -> Protected). */
+    function appendBoundaryShields(assessments, controls, dark) {
+        if (!assessments.length) return;
+        appendSection('Boundary Shields & Exposure Gaps', assessments.length, function (list) {
+            const ctrlById = controlsById(controls);
             assessments.forEach(function (a) {
-                const stMeta = M.SECURITY_STATUS_META[a.status] || M.SECURITY_STATUS_META.partial;
-                const col = dark ? stMeta.colorDark : stMeta.colorLight;
-                const dirGlyph = a.direction === 'inbound' ? '↘ IN' : (a.direction === 'outbound' ? '↗ OUT' : '⇄ I/O');
-                const btn = V.mkButton('', function () {
-                    V.selectAndInspect({ kind: 'securityBoundary', id: a.exchangeId, item: a }, { focusCamera: true });
-                }, 'organism-io-card');
-                btn.style.borderLeftColor = col;
-                const top = V.mkEl('div', 'organism-hit-top');
-                top.append(V.mkEl('span', 'organism-hit-title', stMeta.icon + ' ' + a.peerName));
-                const badge = V.mkEl('span', 'organism-mini-badge', stMeta.label + ' · ' + dirGlyph);
-                badge.style.borderColor = col;
-                badge.style.color = col;
-                top.append(badge);
-                btn.append(top);
-                const guardNames = (a.controlIds || []).map(function (cid) {
-                    const c = ctrlById.get(cid);
-                    return c ? c.title : cid;
-                });
-                if (guardNames.length) {
-                    btn.append(V.mkEl('div', 'organism-hit-sub', 'Guards: ' + guardNames.join(', ')));
-                }
-                if (a.gapSummary) {
-                    btn.append(V.mkEl('div', 'organism-sec-gap-line', a.gapSummary));
-                }
-                list.append(btn);
+                list.append(boundaryCard(a, ctrlById, dark));
             });
-            secB.body.append(list);
-            V.inspectorBody.append(secB.details);
-        }
+        });
+    }
 
-        // 2. Detected Security Controls grouped by engineering category
-        if (controls.length) {
-            const secC = V.mkSection('Detected Security Controls', controls.length, true);
-            const list = V.mkEl('div', 'organism-card-list');
-            controls.forEach(function (ctrl) {
-                const cMeta = M.SECURITY_CATEGORY_META[ctrl.category] || M.SECURITY_CATEGORY_META.perimeterIsolation;
-                const col = dark ? cMeta.colorDark : cMeta.colorLight;
-                const btn = V.mkButton('', function () {
-                    V.selectAndInspect({ kind: 'securityControl', id: ctrl.id, item: ctrl }, { focusCamera: false });
-                }, 'organism-hotspot-row');
-                btn.style.borderLeftColor = col;
-                const top = V.mkEl('div', 'organism-hit-top');
-                top.append(V.mkEl('span', 'organism-hit-title', cMeta.icon + ' ' + ctrl.title));
-                const b = V.mkEl('span', 'organism-mini-badge', cMeta.label);
-                b.style.borderColor = col;
-                b.style.color = col;
-                top.append(b);
-                btn.append(top);
-                btn.append(V.mkEl('div', 'organism-hit-sub', 'Mitigates: ' + ctrl.threatMitigated));
-                const foot = V.mkEl('div', 'organism-hit-sub',
-                    (ctrl.moduleIds || []).length + ' modules · ' + (ctrl.evidence || []).length + ' code sites');
-                btn.append(foot);
-                list.append(btn);
-            });
-            secC.body.append(list);
-            V.inspectorBody.append(secC.details);
-        } else {
+    function directionGlyph(direction) {
+        if (direction === 'inbound') return '↘ IN';
+        return direction === 'outbound' ? '↗ OUT' : '⇄ I/O';
+    }
+
+    function boundaryCard(a, ctrlById, dark) {
+        const stMeta = statusMeta(a);
+        const col = metaColor(stMeta, dark);
+        const btn = V.mkButton('', function () {
+            V.selectAndInspect({ kind: 'securityBoundary', id: a.exchangeId, item: a }, { focusCamera: true });
+        }, 'organism-io-card');
+        btn.style.borderLeftColor = col;
+        const top = V.mkEl('div', 'organism-hit-top');
+        top.append(V.mkEl('span', 'organism-hit-title', stMeta.icon + ' ' + a.peerName));
+        top.append(tinted(V.mkEl('span', 'organism-mini-badge', stMeta.label + ' · ' + directionGlyph(a.direction)), col));
+        btn.append(top);
+        appendGuardsAndGap(btn, a, ctrlById);
+        return btn;
+    }
+
+    function appendGuardsAndGap(card, assessment, ctrlById) {
+        const guardNames = (assessment.controlIds || []).map(function (cid) {
+            const c = ctrlById.get(cid);
+            return c ? c.title : cid;
+        });
+        if (guardNames.length) {
+            card.append(V.mkEl('div', 'organism-hit-sub', 'Guards: ' + guardNames.join(', ')));
+        }
+        if (assessment.gapSummary) {
+            card.append(V.mkEl('div', 'organism-sec-gap-line', assessment.gapSummary));
+        }
+    }
+
+    /** Detected Security Controls grouped by engineering category. */
+    function appendDetectedControls(controls, dark) {
+        if (!controls.length) {
             V.inspectorBody.append(V.mkEl('p', 'arch-muted organism-tip',
                 'No standard security guards (CSP, auth middleware, sanitization, path containment, or secret storage) were detected statically in production files.'));
+            return;
         }
-        void snapId;
+        appendSection('Detected Security Controls', controls.length, function (list) {
+            controls.forEach(function (ctrl) {
+                list.append(detectedControlRow(ctrl, dark));
+            });
+        });
+    }
+
+    function detectedControlRow(ctrl, dark) {
+        const cMeta = categoryMeta(ctrl);
+        const col = metaColor(cMeta, dark);
+        const btn = V.mkButton('', function () {
+            V.selectAndInspect({ kind: 'securityControl', id: ctrl.id, item: ctrl }, { focusCamera: false });
+        }, 'organism-hotspot-row');
+        btn.style.borderLeftColor = col;
+        const top = V.mkEl('div', 'organism-hit-top');
+        top.append(V.mkEl('span', 'organism-hit-title', cMeta.icon + ' ' + ctrl.title));
+        top.append(tinted(V.mkEl('span', 'organism-mini-badge', cMeta.label), col));
+        btn.append(top);
+        btn.append(V.mkEl('div', 'organism-hit-sub', 'Mitigates: ' + ctrl.threatMitigated));
+        const foot = V.mkEl('div', 'organism-hit-sub',
+            (ctrl.moduleIds || []).length + ' modules · ' + (ctrl.evidence || []).length + ' code sites');
+        btn.append(foot);
+        return btn;
+    }
+
+    /** The hero card of one boundary or control: a tinted kind pill over its title. */
+    function pillHero(pillText, color, title) {
+        const hero = V.mkEl('div', 'organism-hero-card');
+        hero.style.borderLeftColor = color;
+        const head = V.mkEl('div', 'organism-sel-head');
+        head.append(tinted(V.mkEl('span', 'organism-kind-pill', pillText), color));
+        hero.append(head);
+        hero.append(V.mkEl('h4', '', title));
+        return hero;
+    }
+
+    function backToSecurityButton(label) {
+        return V.mkButton(label, function () {
+            V.selection = null;
+            V.setAtlasLayer('security');
+        }, 'arch-btn');
+    }
+
+    /** The listed modules that the visible map holds, each one a jump to it. */
+    function appendModuleRows(title, moduleIds, color) {
+        if (!moduleIds.length) return;
+        appendSection(title, moduleIds.length, function (list) {
+            moduleIds.forEach(function (mid) {
+                const mod = V.visibleIdx.modulesById.get(mid);
+                if (mod) list.append(moduleRow(mod, color));
+            });
+        });
+    }
+
+    function moduleRow(mod, color) {
+        const btn = V.mkButton('', function () {
+            V.selectAndInspect({ kind: 'module', id: mod.id, item: mod }, { focusCamera: true });
+        }, 'organism-hotspot-row');
+        if (color) btn.style.borderLeftColor = color;
+        btn.append(V.mkEl('span', 'organism-hit-title', mod.name), V.mkEl('div', 'organism-hit-sub', mod.modulePath || mod.id));
+        return btn;
     }
 
     /**
@@ -144,25 +234,24 @@
         if (!assessment || !V.visibleModel || !V.visibleIdx) return;
         const dark = V.isDark();
         const sec = V.visibleModel.anatomy && V.visibleModel.anatomy.security;
-        const stMeta = M.SECURITY_STATUS_META[assessment.status] || M.SECURITY_STATUS_META.partial;
-        const col = dark ? stMeta.colorDark : stMeta.colorLight;
+        V.inspectorBody.append(boundaryHero(assessment, dark));
+        V.inspectorBody.append(boundaryActions(assessment));
+        appendActiveGuards(assessment, (sec && sec.controls) || [], dark, snapId);
+        appendModuleRows('Connected Modules at Boundary', assessment.connectedModuleIds || []);
+    }
 
-        const hero = V.mkEl('div', 'organism-hero-card');
-        hero.style.borderLeftColor = col;
-        const head = V.mkEl('div', 'organism-sel-head');
-        const pill = V.mkEl('span', 'organism-kind-pill', stMeta.icon + ' Boundary Shield · ' + stMeta.label);
-        pill.style.borderColor = col;
-        pill.style.color = col;
-        head.append(pill);
-        hero.append(head);
-        hero.append(V.mkEl('h4', '', assessment.peerName));
+    function boundaryHero(assessment, dark) {
+        const stMeta = statusMeta(assessment);
+        const hero = pillHero(stMeta.icon + ' Boundary Shield · ' + stMeta.label, metaColor(stMeta, dark), assessment.peerName);
         if (assessment.gapSummary) {
             hero.append(V.mkEl('p', 'organism-sec-gap-line', assessment.gapSummary));
         } else {
             hero.append(V.mkEl('p', 'organism-hero-summary', 'Module-level hints only. Check the specific port for evidence in its handler.'));
         }
-        V.inspectorBody.append(hero);
+        return hero;
+    }
 
+    function boundaryActions(assessment) {
         const actions = V.mkEl('div', 'organism-action-row');
         actions.append(V.mkButton('⌖ Center Shield', function () {
             if (V.sceneApi && V.sceneApi.focusSecurityBoundary) V.sceneApi.focusSecurityBoundary(assessment.exchangeId);
@@ -175,56 +264,43 @@
                 V.selectAndInspect({ kind: 'externalExchange', id: matchingEx.id, item: matchingEx }, { focusCamera: true });
             }, 'arch-btn'));
         }
-        actions.append(V.mkButton('← All Security', function () {
-            V.selection = null;
-            V.setAtlasLayer('security');
-        }, 'arch-btn'));
-        V.inspectorBody.append(actions);
+        actions.append(backToSecurityButton('← All Security'));
+        return actions;
+    }
 
-        const ctrlMap = new Map();
-        ((sec && sec.controls) || []).forEach(function (c) { ctrlMap.set(c.id, c); });
+    function appendActiveGuards(assessment, controls, dark, snapId) {
+        const ctrlMap = controlsById(controls);
         const activeControls = (assessment.controlIds || []).map(function (id) { return ctrlMap.get(id); }).filter(Boolean);
+        if (!activeControls.length) return;
+        const section = V.mkSection('Active Guards on This Boundary', activeControls.length, true);
+        activeControls.forEach(function (ctrl) {
+            section.body.append(guardCard(ctrl, dark, snapId));
+        });
+        V.inspectorBody.append(section.details);
+    }
 
-        if (activeControls.length) {
-            const secCtrl = V.mkSection('Active Guards on This Boundary', activeControls.length, true);
-            activeControls.forEach(function (ctrl) {
-                const cMeta = M.SECURITY_CATEGORY_META[ctrl.category] || M.SECURITY_CATEGORY_META.perimeterIsolation;
-                const cCol = dark ? cMeta.colorDark : cMeta.colorLight;
-                const card = V.mkEl('div', 'organism-evidence-card');
-                card.style.borderLeft = '3px solid ' + cCol;
-                const top = V.mkEl('div', 'organism-hit-top');
-                top.append(V.mkButton(cMeta.icon + ' ' + ctrl.title, function () {
-                    V.selectAndInspect({ kind: 'securityControl', id: ctrl.id, item: ctrl }, { focusCamera: false });
-                }, 'arch-link organism-file-name'));
-                top.append(V.mkEl('span', 'organism-mini-badge', cMeta.label));
-                card.append(top, V.mkEl('div', 'organism-hit-sub', 'Blocks: ' + ctrl.threatMitigated));
-                const firstEv = ctrl.evidence && ctrl.evidence[0];
-                if (firstEv) {
-                    card.append(V.mkButton(firstEv.filePath + ':' + (firstEv.line || 1), function () {
-                        V.openSource(firstEv.filePath, firstEv.line || 1, undefined, snapId);
-                    }, 'arch-link organism-evidence-link'));
-                }
-                secCtrl.body.append(card);
-            });
-            V.inspectorBody.append(secCtrl.details);
+    function guardCard(ctrl, dark, snapId) {
+        const cMeta = categoryMeta(ctrl);
+        const card = V.mkEl('div', 'organism-evidence-card');
+        card.style.borderLeft = '3px solid ' + metaColor(cMeta, dark);
+        const top = V.mkEl('div', 'organism-hit-top');
+        top.append(V.mkButton(cMeta.icon + ' ' + ctrl.title, function () {
+            V.selectAndInspect({ kind: 'securityControl', id: ctrl.id, item: ctrl }, { focusCamera: false });
+        }, 'arch-link organism-file-name'));
+        top.append(V.mkEl('span', 'organism-mini-badge', cMeta.label));
+        card.append(top, V.mkEl('div', 'organism-hit-sub', 'Blocks: ' + ctrl.threatMitigated));
+        const firstEv = ctrl.evidence && ctrl.evidence[0];
+        if (firstEv) {
+            card.append(evidenceLink(firstEv, firstEv.filePath, snapId));
         }
+        return card;
+    }
 
-        const connectedIds = assessment.connectedModuleIds || [];
-        if (connectedIds.length) {
-            const secM = V.mkSection('Connected Modules at Boundary', connectedIds.length, true);
-            const list = V.mkEl('div', 'organism-card-list');
-            connectedIds.forEach(function (mid) {
-                const mod = V.visibleIdx.modulesById.get(mid);
-                if (!mod) return;
-                const btn = V.mkButton('', function () {
-                    V.selectAndInspect({ kind: 'module', id: mod.id, item: mod }, { focusCamera: true });
-                }, 'organism-hotspot-row');
-                btn.append(V.mkEl('span', 'organism-hit-title', mod.name), V.mkEl('div', 'organism-hit-sub', mod.modulePath || mod.id));
-                list.append(btn);
-            });
-            secM.body.append(list);
-            V.inspectorBody.append(secM.details);
-        }
+    /** A link to the line of a piece of evidence, under the given path label. */
+    function evidenceLink(ev, pathLabel, snapId) {
+        return V.mkButton(pathLabel + ':' + (ev.line || 1), function () {
+            V.openSource(ev.filePath, ev.line || 1, undefined, snapId);
+        }, 'arch-link organism-evidence-link');
     }
 
     /**
@@ -236,65 +312,40 @@
     function renderSecurityControlInspector(ctrl, snapId) {
         if (!ctrl || !V.visibleModel || !V.visibleIdx) return;
         const dark = V.isDark();
-        const cMeta = M.SECURITY_CATEGORY_META[ctrl.category] || M.SECURITY_CATEGORY_META.perimeterIsolation;
-        const col = dark ? cMeta.colorDark : cMeta.colorLight;
+        const cMeta = categoryMeta(ctrl);
+        const col = metaColor(cMeta, dark);
 
-        const hero = V.mkEl('div', 'organism-hero-card');
-        hero.style.borderLeftColor = col;
-        const head = V.mkEl('div', 'organism-sel-head');
-        const pill = V.mkEl('span', 'organism-kind-pill', cMeta.icon + ' ' + cMeta.label);
-        pill.style.borderColor = col;
-        pill.style.color = col;
-        head.append(pill);
-        hero.append(head);
-        hero.append(V.mkEl('h4', '', ctrl.title));
+        const hero = pillHero(cMeta.icon + ' ' + cMeta.label, col, ctrl.title);
         hero.append(V.mkEl('p', 'organism-hero-summary', ctrl.summary || ''));
         V.inspectorBody.append(hero);
         V.whyHere(M.edgeFacts(ctrl, V.visibleIdx));
 
-        const threatBox = V.mkEl('div', 'organism-format-box');
-        threatBox.style.borderColor = col;
-        threatBox.append(V.mkEl('span', 'organism-format-label', 'Threat Mitigated'));
-        threatBox.append(V.mkEl('div', 'organism-format-value', ctrl.threatMitigated || 'External access protection'));
-        V.inspectorBody.append(threatBox);
-
+        V.inspectorBody.append(threatBox(ctrl, col));
         const actions = V.mkEl('div', 'organism-action-row');
-        actions.append(V.mkButton('← Security Overview', function () {
-            V.selection = null;
-            V.setAtlasLayer('security');
-        }, 'arch-btn'));
+        actions.append(backToSecurityButton('← Security Overview'));
         V.inspectorBody.append(actions);
 
-        const modIds = ctrl.moduleIds || [];
-        if (modIds.length) {
-            const secM = V.mkSection('Enforcing Modules', modIds.length, true);
-            const list = V.mkEl('div', 'organism-card-list');
-            modIds.forEach(function (mid) {
-                const mod = V.visibleIdx.modulesById.get(mid);
-                if (!mod) return;
-                const btn = V.mkButton('', function () {
-                    V.selectAndInspect({ kind: 'module', id: mod.id, item: mod }, { focusCamera: true });
-                }, 'organism-hotspot-row');
-                btn.style.borderLeftColor = col;
-                btn.append(V.mkEl('span', 'organism-hit-title', mod.name), V.mkEl('div', 'organism-hit-sub', mod.modulePath || mod.id));
-                list.append(btn);
-            });
-            secM.body.append(list);
-            V.inspectorBody.append(secM.details);
-        }
+        appendModuleRows('Enforcing Modules', ctrl.moduleIds || [], col);
+        appendEvidence(ctrl.evidence || [], snapId);
+    }
 
-        const evidence = ctrl.evidence || [];
-        if (evidence.length) {
-            const secE = V.mkSection('Source Code Evidence', evidence.length, true);
-            evidence.forEach(function (ev) {
-                const card = V.mkEl('div', 'organism-evidence-card');
-                card.append(V.mkButton((ev.filePath || '') + ':' + (ev.line || 1), function () {
-                    V.openSource(ev.filePath, ev.line || 1, undefined, snapId);
-                }, 'arch-link organism-evidence-link'));
-                if (ev.snippet) card.append(V.mkEl('code', 'organism-snippet', ev.snippet));
-                secE.body.append(card);
-            });
-            V.inspectorBody.append(secE.details);
-        }
+    function threatBox(ctrl, color) {
+        const box = V.mkEl('div', 'organism-format-box');
+        box.style.borderColor = color;
+        box.append(V.mkEl('span', 'organism-format-label', 'Threat Mitigated'));
+        box.append(V.mkEl('div', 'organism-format-value', ctrl.threatMitigated || 'External access protection'));
+        return box;
+    }
+
+    function appendEvidence(evidence, snapId) {
+        if (!evidence.length) return;
+        const section = V.mkSection('Source Code Evidence', evidence.length, true);
+        evidence.forEach(function (ev) {
+            const card = V.mkEl('div', 'organism-evidence-card');
+            card.append(evidenceLink(ev, ev.filePath || '', snapId));
+            if (ev.snippet) card.append(V.mkEl('code', 'organism-snippet', ev.snippet));
+            section.body.append(card);
+        });
+        V.inspectorBody.append(section.details);
     }
 })(window['MVOrganismView'], window['MVOrganism']);

@@ -40,48 +40,60 @@
         return { kind: String(V.selection.kind), id: String(V.selection.id) };
     }
 
+    /** The title of each kind that can be marked Active. */
+    const ENTRY_TITLES = new Map([
+        ['module', (/** @type {any} */ mod) => mod.name],
+        ['file', (/** @type {any} */ file) => file.name],
+        ['function', (/** @type {any} */ fn) => fn.qualifiedName || fn.name],
+        ['externalExchange', (/** @type {any} */ ex) => ex.peerName || ex.id],
+        ['messageBus', (/** @type {any} */ bus) => bus.displayName]
+    ]);
+    /** The kinds found by id in the index; the others are searched for in the anatomy. */
+    const INDEXED_KINDS = new Map([
+        ['module', () => V.visibleIdx.modulesById],
+        ['file', () => V.visibleIdx.filesById],
+        ['function', () => V.visibleIdx.functionsById]
+    ]);
+
     /** @param {{ kind: string, id: string }} entry */
     function entryName(entry) {
         if (!entry || !V.visibleModel || !V.visibleIdx) return entry ? entry.id : '';
-        if (entry.kind === 'module') {
-            const mod = V.visibleIdx.modulesById.get(entry.id);
-            return mod ? mod.name : entry.id;
-        }
-        if (entry.kind === 'file') {
-            const file = V.visibleIdx.filesById.get(entry.id);
-            return file ? file.name : entry.id;
-        }
-        if (entry.kind === 'function') {
-            const fn = V.visibleIdx.functionsById.get(entry.id);
-            return fn ? (fn.qualifiedName || fn.name) : entry.id;
-        }
+        const title = ENTRY_TITLES.get(entry.kind);
+        if (!title) return entry.id;
+        const item = entryItem(entry);
+        return item ? title(item) : entry.id;
+    }
+
+    /** @param {string} kind */
+    function anatomyEntries(kind) {
         const anatomy = V.visibleModel.anatomy || {};
-        if (entry.kind === 'externalExchange') {
-            const ex = (anatomy.externalExchanges || []).find(function (/** @type {any} */ e) { return e.id === entry.id; });
-            return ex ? (ex.peerName || ex.id) : entry.id;
-        }
-        if (entry.kind === 'messageBus') {
-            const bus = (anatomy.messageBuses || []).find(function (/** @type {any} */ b) { return b.id === entry.id; });
-            return bus ? bus.displayName : entry.id;
-        }
-        return entry.id;
+        return (kind === 'externalExchange' ? anatomy.externalExchanges : anatomy.messageBuses) || [];
     }
 
     /** @param {{ kind: string, id: string }} entry */
     function entryItem(entry) {
         if (!entry || !V.visibleModel || !V.visibleIdx) return null;
-        if (entry.kind === 'module') return V.visibleIdx.modulesById.get(entry.id) || null;
-        if (entry.kind === 'file') return V.visibleIdx.filesById.get(entry.id) || null;
-        if (entry.kind === 'function') return V.visibleIdx.functionsById.get(entry.id) || null;
-        const anatomy = V.visibleModel.anatomy || {};
-        const list = entry.kind === 'externalExchange' ? (anatomy.externalExchanges || []) : (anatomy.messageBuses || []);
-        return list.find(function (/** @type {any} */ e) { return e.id === entry.id; }) || null;
+        const index = INDEXED_KINDS.get(entry.kind);
+        if (index) return index().get(entry.id) || null;
+        return anatomyEntries(entry.kind).find(function (/** @type {any} */ e) { return e.id === entry.id; }) || null;
     }
 
     // ---- Active set (kept per project)
 
     function activeStorageKey() {
         return 'markview-organism-active:' + V.normRoot(V.payload && V.payload.root);
+    }
+
+    /** @param {any} e */
+    function restoreEntry(e) {
+        if (e && typeof e.kind === 'string' && typeof e.id === 'string' && ACTIVE_KINDS.indexOf(e.kind) >= 0) {
+            V.activeEntries.set(M.activeKey(e.kind, e.id), { kind: e.kind, id: e.id });
+        }
+    }
+
+    /** @param {any} stored */
+    function restoreEntries(stored) {
+        if (Array.isArray(stored)) stored.forEach(restoreEntry);
     }
 
     function loadActiveEntries() {
@@ -91,14 +103,7 @@
         V.activeEntries.clear();
         V.activeOnly = false;
         try {
-            const raw = JSON.parse(localStorage.getItem(key) || '[]');
-            if (Array.isArray(raw)) {
-                raw.forEach(function (/** @type {any} */ e) {
-                    if (e && typeof e.kind === 'string' && typeof e.id === 'string' && ACTIVE_KINDS.indexOf(e.kind) >= 0) {
-                        V.activeEntries.set(M.activeKey(e.kind, e.id), { kind: e.kind, id: e.id });
-                    }
-                });
-            }
+            restoreEntries(JSON.parse(localStorage.getItem(key) || '[]'));
         } catch (e) {
             // A damaged list starts empty. The error is not logged: a parse error quotes the stored text.
             console.warn('The stored Active set could not be read; it starts empty.');
@@ -241,24 +246,35 @@
      */
     function setContentSearch(rootPath, result) {
         if (V.normRoot(rootPath) !== V.normRoot(V.payload && V.payload.root)) return;
-        if (result?.snapshotId && result.snapshotId !== V.currentSnapshotId()) return;
-        if (result?.query && result.query.toLowerCase() !== V.searchQuery.trim().toLowerCase()) return;
-        V.contentSearch = result
-            ? {
-                query: String(result.query || ''),
-                hits: Array.isArray(result.hits) ? result.hits : [],
-                truncated: Boolean(result.truncated),
-                error: result.error ? String(result.error) : null
-            }
-            : null;
+        if (isOutdatedSearch(result)) return;
+        V.contentSearch = result ? contentSearchFrom(result) : null;
         if (V.contentSearch && V.contentSearchPending.toLowerCase() === V.contentSearch.query.toLowerCase()) V.contentSearchPending = '';
-        if (V.searchQuery.trim()) {
-            const focused = document.activeElement;
-            const inResults = V.inspectorBody.contains(focused);
-            const index = inResults && V.controlsIn(V.inspectorBody).indexOf(focused);
-            recomputeSearch(V.searchListOpen);
-            if (inResults) V.controlsIn(V.inspectorBody)[index]?.focus();
-        }
+        if (V.searchQuery.trim()) refreshSearchResults();
+    }
+
+    /** A result for another snapshot or for a query the field no longer holds. @param {any} result */
+    function isOutdatedSearch(result) {
+        if (result?.snapshotId && result.snapshotId !== V.currentSnapshotId()) return true;
+        return Boolean(result?.query && result.query.toLowerCase() !== V.searchQuery.trim().toLowerCase());
+    }
+
+    /** @param {any} result */
+    function contentSearchFrom(result) {
+        return {
+            query: String(result.query || ''),
+            hits: Array.isArray(result.hits) ? result.hits : [],
+            truncated: Boolean(result.truncated),
+            error: result.error ? String(result.error) : null
+        };
+    }
+
+    /** Recomputes the search and keeps the focus on the same result row. */
+    function refreshSearchResults() {
+        const focused = document.activeElement;
+        const inResults = V.inspectorBody.contains(focused);
+        const index = inResults && V.controlsIn(V.inspectorBody).indexOf(focused);
+        recomputeSearch(V.searchListOpen);
+        if (inResults) V.controlsIn(V.inspectorBody)[index]?.focus();
     }
 
     // ---- Signal: what an element reaches, one step after another

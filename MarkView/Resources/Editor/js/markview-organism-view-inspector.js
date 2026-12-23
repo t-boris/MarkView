@@ -100,25 +100,8 @@
         const q = V.searchQuery.trim();
         const hits = M.searchOrganism(V.visibleModel, V.searchQuery, 32);
         const contentHits = V.contentSearch && V.contentSearch.query.toLowerCase() === q.toLowerCase() ? V.contentSearch.hits : [];
-        const header = V.mkEl('div', 'organism-search-meta');
-        header.append(V.mkEl('span', '', hits.length + (hits.length === 1 ? ' name' : ' names') + ' and ' +
-            V.countLabel(contentHits.length, 'file', 'files') + ' by text for "' + q + '"'));
-        V.inspectorBody.append(header);
-        if (q.length >= 2) {
-            V.inspectorBody.append(V.mkEl('p', 'arch-muted organism-tip',
-                'The organism shows only what matches, with the files and modules that hold it. Clear the search to see everything again.'));
-        }
-
-        const anatomy = (V.visibleModel && V.visibleModel.anatomy) || {};
-        /** @type {any[]} */ const subjectHits = [];
-        (anatomy.messageBuses || []).forEach(function (/** @type {any} */ bus) {
-            (bus.subjects || []).forEach(function (/** @type {any} */ sub) {
-                const lower = q.toLowerCase();
-                if (String(sub.subject).toLowerCase().indexOf(lower) >= 0 || String(sub.symbol || '').toLowerCase().indexOf(lower) >= 0) {
-                    subjectHits.push({ bus: bus, subject: sub });
-                }
-            });
-        });
+        appendSearchSummary(q, hits.length, contentHits.length);
+        const subjectHits = matchingBusSubjects(q);
 
         if (!hits.length && !contentHits.length && !subjectHits.length) {
             V.inspectorBody.append(V.mkEl('p', 'arch-muted organism-tip', V.contentSearchPending
@@ -127,84 +110,151 @@
             return;
         }
 
-        if (hits.length) {
-            const list = V.mkEl('div', 'organism-card-list');
-            hits.forEach(function (/** @type {any} */ hit) {
-                list.append(V.hitRow(hit.title, hit.badge, hit.subtitle || '', dark ? hit.colorDark : hit.colorLight, function () {
-                    V.selectAndInspect({ kind: hit.kind, id: hit.id, item: hit.item }, {
-                        focusCamera: true,
-                        stimulate: hit.kind === 'externalExchange'
-                    });
-                }));
-            });
-            V.inspectorBody.append(list);
-        }
+        if (hits.length) appendNameHits(hits, dark);
+        if (subjectHits.length) appendSubjectHits(subjectHits, dark);
+        appendContentSearchStatus();
+        if (contentHits.length) appendContentHits(contentHits);
+    }
 
-        if (subjectHits.length) {
-            const ps = M.protocolStyle('messageBus', dark);
-            const sec = mkSection('Subjects', subjectHits.length, true);
-            const list = V.mkEl('div', 'organism-card-list');
-            subjectHits.slice(0, 40).forEach(function (entry) {
-                const sub = entry.subject;
-                list.append(V.hitRow(sub.subject, '↑' + (sub.publishers || []).length + ' ↓' + (sub.subscribers || []).length,
-                    entry.bus.displayName || '', ps.color, function () {
-                        V.selectAndInspect({
-                            kind: 'messageSubject', id: sub.id,
-                            item: Object.assign({}, sub, { busId: entry.bus.id, busName: entry.bus.displayName })
-                        }, { focusCamera: false });
-                    }));
-            });
-            sec.body.append(list);
-            V.inspectorBody.append(sec.details);
+    /** @param {string} q @param {number} names @param {number} files */
+    function appendSearchSummary(q, names, files) {
+        const header = V.mkEl('div', 'organism-search-meta');
+        header.append(V.mkEl('span', '', names + (names === 1 ? ' name' : ' names') + ' and ' +
+            V.countLabel(files, 'file', 'files') + ' by text for "' + q + '"'));
+        V.inspectorBody.append(header);
+        if (q.length >= 2) {
+            V.inspectorBody.append(V.mkEl('p', 'arch-muted organism-tip',
+                'The organism shows only what matches, with the files and modules that hold it. Clear the search to see everything again.'));
         }
+    }
 
+    /**
+     * Bus subjects whose name or symbol contains the query.
+     * @param {string} q
+     * @returns {any[]}
+     */
+    function matchingBusSubjects(q) {
+        const anatomy = (V.visibleModel && V.visibleModel.anatomy) || {};
+        const lower = q.toLowerCase();
+        return (anatomy.messageBuses || []).flatMap(function (/** @type {any} */ bus) {
+            return (bus.subjects || []).filter(function (/** @type {any} */ sub) {
+                return String(sub.subject).toLowerCase().indexOf(lower) >= 0 || String(sub.symbol || '').toLowerCase().indexOf(lower) >= 0;
+            }).map(function (/** @type {any} */ sub) {
+                return { bus: bus, subject: sub };
+            });
+        });
+    }
+
+    /** @param {any[]} hits @param {boolean} dark */
+    function appendNameHits(hits, dark) {
+        const list = V.mkEl('div', 'organism-card-list');
+        hits.forEach(function (/** @type {any} */ hit) {
+            list.append(V.hitRow(hit.title, hit.badge, hit.subtitle || '', dark ? hit.colorDark : hit.colorLight, function () {
+                V.selectAndInspect({ kind: hit.kind, id: hit.id, item: hit.item }, {
+                    focusCamera: true,
+                    stimulate: hit.kind === 'externalExchange'
+                });
+            }));
+        });
+        V.inspectorBody.append(list);
+    }
+
+    /** @param {any[]} subjectHits @param {boolean} dark */
+    function appendSubjectHits(subjectHits, dark) {
+        const ps = M.protocolStyle('messageBus', dark);
+        const sec = mkSection('Subjects', subjectHits.length, true);
+        const list = V.mkEl('div', 'organism-card-list');
+        subjectHits.slice(0, 40).forEach(function (entry) {
+            list.append(subjectHitRow(entry, ps.color));
+        });
+        sec.body.append(list);
+        V.inspectorBody.append(sec.details);
+    }
+
+    /** @param {{ bus: any, subject: any }} entry @param {string} color */
+    function subjectHitRow(entry, color) {
+        const sub = entry.subject;
+        return V.hitRow(sub.subject, '↑' + (sub.publishers || []).length + ' ↓' + (sub.subscribers || []).length,
+            entry.bus.displayName || '', color, function () {
+                V.selectAndInspect({
+                    kind: 'messageSubject', id: sub.id,
+                    item: Object.assign({}, sub, { busId: entry.bus.id, busName: entry.bus.displayName })
+                }, { focusCamera: false });
+            });
+    }
+
+    /** Whether the search inside files is still running or failed. */
+    function appendContentSearchStatus() {
         if (V.contentSearchPending) {
             V.inspectorBody.append(V.mkEl('p', 'arch-muted organism-tip', 'Searching inside files…'));
         } else if (V.contentSearch && V.contentSearch.error) {
             V.inspectorBody.append(V.mkEl('p', 'organism-error-text', V.contentSearch.error));
         }
-        if (contentHits.length) {
-            const snapId = V.currentSnapshotId();
-            const sec = mkSection('Inside files', contentHits.length + (V.contentSearch && V.contentSearch.truncated ? '+' : ''), true);
-            const list = V.mkEl('div', 'organism-card-list');
-            /** @type {Map<string, any>} */ const filesByPath = new Map();
-            (V.visibleModel.files || []).forEach(function (/** @type {any} */ f) { filesByPath.set(f.filePath, f); });
-            contentHits.slice(0, 80).forEach(function (/** @type {any} */ hit) {
-                const file = filesByPath.get(hit.filePath);
-                if (!file) return;
-                const wrap = V.mkEl('div', 'organism-content-hit');
-                wrap.append(V.hitRow(file.name, hit.count + '×', hit.filePath + ':' + hit.line + '  ' + (hit.snippet || ''), '', function () {
-                    V.selectAndInspect({ kind: 'file', id: file.id, item: file }, { focusCamera: true });
-                }));
-                wrap.append(V.mkButton('↗', function () {
-                    V.openSource(hit.filePath, hit.line || 1, undefined, snapId);
-                }, 'arch-btn organism-btn-xs', 'Open the first matching line in the editor'));
-                list.append(wrap);
-            });
-            sec.body.append(list);
-            if (contentHits.length > 80 || (V.contentSearch && V.contentSearch.truncated)) {
-                sec.body.append(V.mkEl('p', 'arch-muted organism-tip', 'More files match; all of them are shown in the organism. Narrow the query to list them here.'));
-            }
-            V.inspectorBody.append(sec.details);
-        }
     }
 
+    /** @param {any[]} contentHits */
+    function appendContentHits(contentHits) {
+        const snapId = V.currentSnapshotId();
+        const truncated = V.contentSearch && V.contentSearch.truncated;
+        const sec = mkSection('Inside files', contentHits.length + (truncated ? '+' : ''), true);
+        const list = V.mkEl('div', 'organism-card-list');
+        /** @type {Map<string, any>} */ const filesByPath = new Map();
+        (V.visibleModel.files || []).forEach(function (/** @type {any} */ f) { filesByPath.set(f.filePath, f); });
+        contentHits.slice(0, 80).forEach(function (/** @type {any} */ hit) {
+            const file = filesByPath.get(hit.filePath);
+            if (file) list.append(contentHitRow(file, hit, snapId));
+        });
+        sec.body.append(list);
+        if (contentHits.length > 80 || truncated) {
+            sec.body.append(V.mkEl('p', 'arch-muted organism-tip', 'More files match; all of them are shown in the organism. Narrow the query to list them here.'));
+        }
+        V.inspectorBody.append(sec.details);
+    }
+
+    /** @param {any} file @param {any} hit @param {string|null} snapId */
+    function contentHitRow(file, hit, snapId) {
+        const wrap = V.mkEl('div', 'organism-content-hit');
+        wrap.append(V.hitRow(file.name, hit.count + '×', hit.filePath + ':' + hit.line + '  ' + (hit.snippet || ''), '', function () {
+            V.selectAndInspect({ kind: 'file', id: file.id, item: file }, { focusCamera: true });
+        }));
+        wrap.append(V.mkButton('↗', function () {
+            V.openSource(hit.filePath, hit.line || 1, undefined, snapId);
+        }, 'arch-btn organism-btn-xs', 'Open the first matching line in the editor'));
+        return wrap;
+    }
+
+    /** Where the focused elements live, and what reaches beyond them. */
     function renderFocusContext() {
         if (!V.atlasFocus || !V.visibleModel || !['active', 'search', 'pinned'].includes(V.currentFocusLayer())) return;
         const homes = V.participation().homes;
+        appendFocusHomes(homes);
+        if (V.currentFocusLayer() === 'active') appendActiveElements();
+        appendBeyondFocus(homes);
+    }
+
+    /** @param {Map<string, any>} homes home organ of each module */
+    function appendFocusHomes(homes) {
         const groups = new Set(Array.from(V.atlasFocus.moduleIds, id => homes.get(id)).filter(Boolean));
         const label = Array.from(groups, group => group.name).join(', ');
         if (label) V.inspectorBody.append(V.mkEl('div', 'organism-hit-sub organism-focus-homes', 'Within · ' + label));
-        if (V.currentFocusLayer() === 'active') {
-            const active = mkSection('Active elements', V.activeEntries.size, !V.selection);
-            for (const entry of V.activeEntries.values()) {
-                const item = V.entryItem(entry);
-                if (item) active.body.append(V.hitRow(V.entryName(entry), entry.kind, item.filePath || item.modulePath || '', '',
-                    () => V.selectAndInspect({ ...entry, item }, { focusCamera: true })));
-                else active.body.append(V.mkEl('p', 'arch-muted', entry.id + ' · unavailable in this scope'));
-            }
-            V.inspectorBody.append(active.details);
-        }
+    }
+
+    function appendActiveElements() {
+        const active = mkSection('Active elements', V.activeEntries.size, !V.selection);
+        for (const entry of V.activeEntries.values()) active.body.append(activeElementRow(entry));
+        V.inspectorBody.append(active.details);
+    }
+
+    /** @param {any} entry */
+    function activeElementRow(entry) {
+        const item = V.entryItem(entry);
+        if (!item) return V.mkEl('p', 'arch-muted', entry.id + ' · unavailable in this scope');
+        return V.hitRow(V.entryName(entry), entry.kind, item.filePath || item.modulePath || '', '',
+            () => V.selectAndInspect({ ...entry, item }, { focusCamera: true }));
+    }
+
+    /** @param {Map<string, any>} homes home organ of each module */
+    function appendBeyondFocus(homes) {
         const links = (V.visibleModel.moduleVessels || []).filter(v =>
             V.atlasFocus.moduleIds.has(v.sourceModuleId) !== V.atlasFocus.moduleIds.has(v.targetModuleId));
         if (!V.continuations.length && !links.length) return;
@@ -220,148 +270,215 @@
     function renderInspector() {
         V.syncNavigationNote();
         V.projectSystems();
-        if (!V.selection && V.cutawayId) V.dismissCutaway();
-        if (V.cutawayId) {
-            V.cutaway.querySelectorAll('[data-pick-id]').forEach(button => {
-                button.setAttribute('aria-pressed', String(button.getAttribute('data-pick-id') === V.selection.id));
-                if (button instanceof HTMLElement && button.dataset.cellSystems) {
-                    button.dataset.participating = button.dataset.cellSystems.split(' ').filter(id => V.overlays.has(id))
-                        .map(id => V.layerNames[id]).join(' · ');
-                }
-            });
-        }
+        syncCutaway();
         V.inspectorBody.textContent = '';
         V.callBoundary.hidden = true;
-        if (V.boundaryEditor) {
-            const st = V.currentState();
-            if (V.selection?.kind === 'organ' && V.selection.id === V.boundaryEditor.group && V.inspectorMode === 'inspect' &&
-                !st?.activeRecording && !st?.comparison && V.boundaryEditor.token === st?.model?.boundaries?.token) {
-                V.inspectorBody.append(V.boundaryEditor.panel);
-                V.boundaryEditor.update();
-                return;
-            }
-            V.boundaryEditor = null;
-        }
+        if (showBoundaryEditor()) return;
         if (V.inspectorMode === 'mappings') {
             V.renderMappingsEditor();
-            return;
-        }
-        if (V.searchQuery.trim() && V.visibleModel && (V.searchListOpen || !V.selection)) {
+        } else if (listsSearchResults()) {
             renderSearchResults();
             renderFocusContext();
-            return;
+        } else {
+            renderFocusContext();
+            renderInspected();
         }
-        renderFocusContext();
+    }
+
+    function listsSearchResults() {
+        return V.searchQuery.trim() && V.visibleModel && (V.searchListOpen || !V.selection);
+    }
+
+    /** The outline, or the page of the selection; with nothing selected, the overview. */
+    function renderInspected() {
         if (V.selection?.kind === 'outline' && V.visibleModel) {
             V.renderOutline();
             return;
         }
-        if (V.visibleModel?.anatomy && (V.overlays.size || V.selection?.kind?.startsWith('system')) && V.selection?.kind !== 'messageRoute') {
-            V.systemLegend();
+        if (showsSystemLegend()) V.systemLegend();
+        if (V.selection) renderSelectionInspector();
+        else V.renderOverviewInspector();
+    }
+
+    /** Closes the cutaway once nothing is selected, and marks the selected and participating parts of an open one. */
+    function syncCutaway() {
+        if (!V.selection && V.cutawayId) V.dismissCutaway();
+        if (V.cutawayId) V.cutaway.querySelectorAll('[data-pick-id]').forEach(markCutawayPart);
+    }
+
+    /** @param {Element} button */
+    function markCutawayPart(button) {
+        button.setAttribute('aria-pressed', String(button.getAttribute('data-pick-id') === V.selection.id));
+        if (button instanceof HTMLElement && button.dataset.cellSystems) {
+            button.dataset.participating = button.dataset.cellSystems.split(' ').filter(id => V.overlays.has(id))
+                .map(id => V.layerNames[id]).join(' · ');
         }
-        if (!V.selection) {
-            V.renderOverviewInspector();
-            return;
+    }
+
+    /** Shows the open boundary editor while it still fits what is inspected; otherwise it is closed. */
+    function showBoundaryEditor() {
+        if (!V.boundaryEditor) return false;
+        const st = V.currentState();
+        if (editsSelectedOrgan() && boundaryEditorIsCurrent(st)) {
+            V.inspectorBody.append(V.boundaryEditor.panel);
+            V.boundaryEditor.update();
+            return true;
         }
-        if (V.searchQuery.trim() && V.visibleModel) {
-            V.inspectorBody.append(V.mkButton('← Search results for "' + V.searchQuery.trim() + '"', function () {
-                V.searchListOpen = true;
-                renderInspector();
-            }, 'arch-btn organism-btn-xs organism-back-to-search', 'Return to the list of search results'));
-        }
+        V.boundaryEditor = null;
+        return false;
+    }
+
+    function editsSelectedOrgan() {
+        return V.selection?.kind === 'organ' && V.selection.id === V.boundaryEditor.group && V.inspectorMode === 'inspect';
+    }
+
+    /** @param {any} st */
+    function boundaryEditorIsCurrent(st) {
+        return !st?.activeRecording && !st?.comparison && V.boundaryEditor.token === st?.model?.boundaries?.token;
+    }
+
+    function showsSystemLegend() {
+        const kind = V.selection?.kind;
+        return V.visibleModel?.anatomy && (V.overlays.size || kind?.startsWith('system')) && kind !== 'messageRoute';
+    }
+
+    /** The page of the selection, under its navigation, focus actions and scenario step. */
+    function renderSelectionInspector() {
+        if (V.searchQuery.trim() && V.visibleModel) appendBackToSearch();
 
         const snapId = V.currentSnapshotId();
         const parent = V.findOrgan(V.cutawayId || V.selection.organId);
-        if (parent && (V.selection.kind !== 'organ' || V.selection.id !== parent.id)) {
-            V.inspectorBody.append(V.mkButton('← ' + parent.name, () => V.selectOrgan(parent.id), 'arch-btn organism-organ-back'));
-        }
-        // Persistent hierarchical Breadcrumbs at the top of Inspector when drilled in or inspecting Module/File/Function/Interface
-        if (V.shellMode === 'inside' || V.selection.kind === 'module' || V.selection.kind === 'file' || V.selection.kind === 'function' || V.selection.kind === 'shellInterface') {
-            let inspDrill = V.currentDrillTarget();
-            if (V.shellMode !== 'inside') {
-                if (V.selection.kind === 'module') inspDrill = { level: 'module', moduleId: V.selection.id, fileId: null, functionId: null };
-                else if (V.selection.kind === 'file' && V.selection.item) inspDrill = { level: 'file', moduleId: V.selection.item.moduleId, fileId: V.selection.id, functionId: null };
-                else if (V.selection.kind === 'function' && V.selection.item) inspDrill = { level: 'function', moduleId: V.selection.item.moduleId, fileId: V.selection.item.fileId, functionId: V.selection.id };
-            }
-            if (inspDrill.level !== 'system') {
-                const crumbBar = V.mkEl('nav', 'organism-inspector-crumbs');
-                crumbBar.setAttribute('aria-label', 'Hierarchy breadcrumbs');
-                V.populateBreadcrumbs(crumbBar, inspDrill);
-                V.inspectorBody.append(crumbBar);
-            }
-        }
+        appendOrganBack(parent);
+        appendHierarchyCrumbs();
         const focusEntry = V.selectionEntry();
         if (focusEntry) V.inspectorBody.append(V.focusActionRow(focusEntry));
         const activeRow = V.scenario?.byId.get(V.scenarioStep);
-        if (activeRow && V.scenario.snapshot === snapId) {
-            const frame = V.stepHit(activeRow);
-            if (V.selection.id === frame.id || V.selection.kind === 'organPort' &&
-                V.selection.item.target.item.id === frame.id || V.selection.kind === 'atlasRole' &&
-                activeRow.source && M.siteKey(V.selection.item.site) === M.siteKey(activeRow.source) ||
-                V.selection.kind === 'messageRoute' && activeRow.source &&
-                M.siteKey(V.selection.item.sender) === M.siteKey(activeRow.source)) V.renderScenarioStep(activeRow);
-            else if (activeRow.source || activeRow.span) V.inspectorBody.append(V.mkButton('↩ Selected scenario step',
-                () => V.chooseScenarioRow(activeRow.id), 'arch-btn'));
+        if (activeRow && V.scenario.snapshot === snapId) appendScenarioStep(activeRow);
+
+        const renderPage = selectionPages.get(V.selection.kind);
+        if (renderPage) renderPage({ snapId, parent, activeRow });
+        else V.renderOverviewInspector();
+    }
+
+    function appendBackToSearch() {
+        V.inspectorBody.append(V.mkButton('← Search results for "' + V.searchQuery.trim() + '"', function () {
+            V.searchListOpen = true;
+            renderInspector();
+        }, 'arch-btn organism-btn-xs organism-back-to-search', 'Return to the list of search results'));
+    }
+
+    /** @param {any} parent the organ that holds the selection, if any */
+    function appendOrganBack(parent) {
+        if (!parent || (V.selection.kind === 'organ' && V.selection.id === parent.id)) return;
+        V.inspectorBody.append(V.mkButton('← ' + parent.name, () => V.selectOrgan(parent.id), 'arch-btn organism-organ-back'));
+    }
+
+    /** Persistent hierarchical Breadcrumbs at the top of Inspector when drilled in or inspecting Module/File/Function/Interface. */
+    function appendHierarchyCrumbs() {
+        const inside = V.shellMode === 'inside';
+        if (!inside && !['module', 'file', 'function', 'shellInterface'].includes(V.selection.kind)) return;
+        const current = V.currentDrillTarget();
+        const drill = (inside ? null : selectionDrillTarget()) || current;
+        if (drill.level === 'system') return;
+        const crumbBar = V.mkEl('nav', 'organism-inspector-crumbs');
+        crumbBar.setAttribute('aria-label', 'Hierarchy breadcrumbs');
+        V.populateBreadcrumbs(crumbBar, drill);
+        V.inspectorBody.append(crumbBar);
+    }
+
+    /** Where a selected module, file or function sits in the hierarchy. */
+    function selectionDrillTarget() {
+        const { kind, id, item } = V.selection;
+        if (kind === 'module') return { level: 'module', moduleId: id, fileId: null, functionId: null };
+        if (kind === 'file' && item) return { level: 'file', moduleId: item.moduleId, fileId: id, functionId: null };
+        if (kind === 'function' && item) return { level: 'function', moduleId: item.moduleId, fileId: item.fileId, functionId: id };
+        return null;
+    }
+
+    /** The selected scenario step: in full when the selection is what it touches, otherwise a way back to it. @param {any} row */
+    function appendScenarioStep(row) {
+        if (selectionShowsStep(row)) V.renderScenarioStep(row);
+        else if (row.source || row.span) {
+            V.inspectorBody.append(V.mkButton('↩ Selected scenario step', () => V.chooseScenarioRow(row.id), 'arch-btn'));
         }
-        if (V.selection.kind === 'systemIndex') {
-            V.systemList();
-        } else if (V.selection.kind === 'systemView') {
-            V.renderSystem(V.selection.item);
-        } else if (V.selection.kind === 'systemBundle') {
-            const bundle = V.selection.item;
-            V.systemRows(bundle.start + ' → ' + bundle.end, bundle.entries);
-        } else if (V.selection.kind === 'systemSite') {
-            V.renderSite(V.selection.item, snapId);
-        } else if (V.selection.kind === 'organ') {
-            V.renderOrganInspector(V.selection.item);
-        } else if (V.selection.kind === 'atlasCell' && parent) {
-            V.renderCell(V.selection.item, parent);
-        } else if ((V.selection.kind === 'atlasRole' || V.selection.kind === 'atlasJob') && parent) {
-            V.renderCellPart(V.selection, parent, snapId);
-        } else if (V.selection.kind === 'organPort') {
-            V.renderOrganPort(V.selection.item, snapId);
-        } else if (V.selection.kind === 'messageRoute') {
-            V.renderMessageRoute(V.selection, snapId);
-        } else if (V.selection.kind === 'module') {
-            V.renderModuleInspector(V.selection.item, snapId);
-        } else if (V.selection.kind === 'messageBus') {
-            V.renderMessageBusInspector(V.selection.item);
-        } else if (V.selection.kind === 'messageSubject') {
-            V.renderMessageSubjectInspector(V.selection.item, snapId);
-        } else if (V.selection.kind === 'shellInterface') {
-            V.renderShellInterfaceInspector(V.selection.item, snapId);
-        } else if (V.selection.kind === 'removedModule') {
-            V.renderRemovedModuleInspector(V.selection.item, V.currentState() && V.currentState().revisionDiff);
-        } else if (V.selection.kind === 'removedFile') {
-            V.renderRemovedFileInspector(V.selection.item, V.currentState() && V.currentState().revisionDiff);
-        } else if (V.selection.kind === 'removedFunction') {
-            V.renderRemovedFunctionInspector(V.selection.item, V.currentState() && V.currentState().revisionDiff);
-        } else if (V.selection.kind === 'backbone') {
-            V.renderBackboneInspector();
-        } else if (V.selection.kind === 'securityBoundary') {
-            V.renderSecurityBoundaryInspector(V.selection.item, snapId);
-        } else if (V.selection.kind === 'securityControl') {
-            V.renderSecurityControlInspector(V.selection.item, snapId);
-        } else if (V.selection.kind === 'externalExchange') {
-            V.renderExternalExchangeInspector(V.selection.item, snapId);
-        } else if (V.selection.kind === 'file') {
-            V.renderFileInspector(V.selection.item, snapId);
-        } else if (V.selection.kind === 'function') {
-            V.renderFunctionInspector(V.selection.item, snapId);
-        } else if (V.selection.kind === 'entryPoint') {
-            V.renderEntryPointInspector(V.selection.item, snapId);
-        } else if (V.selection.kind === 'vessel' || V.selection.kind === 'fileDependency') {
-            V.renderVesselInspector(V.selection.item, V.selection.kind, snapId);
-        } else if (V.selection.kind === 'span' || V.selection.kind === 'error') {
-            V.renderSpanInspector(V.selection.item, V.selection.side, snapId);
-        } else if (V.selection.kind === 'scenarioStep' && activeRow?.gap) {
-            return;
-        } else if (V.selection.kind === 'divergence') {
-            V.renderDivergenceInspector(V.selection.item, snapId);
-        } else if (V.selection.kind === 'unpaired' && V.currentState()?.comparison) {
-            V.renderUnpairedOccurrences(V.currentState().comparison);
-        } else {
-            V.renderOverviewInspector();
-        }
+    }
+
+    /** @param {any} row */
+    function selectionShowsStep(row) {
+        const frame = V.stepHit(row);
+        const selection = V.selection;
+        if (selection.id === frame.id) return true;
+        if (selection.kind === 'organPort') return selection.item.target.item.id === frame.id;
+        if (!row.source) return false;
+        if (selection.kind === 'atlasRole') return M.siteKey(selection.item.site) === M.siteKey(row.source);
+        return selection.kind === 'messageRoute' && M.siteKey(selection.item.sender) === M.siteKey(row.source);
+    }
+
+    /** The revision diff being compared, if any. */
+    function currentRevisionDiff() {
+        return V.currentState() && V.currentState().revisionDiff;
+    }
+
+    /**
+     * The inspector page of each kind of selection; a kind that is not listed shows the overview.
+     * `parent` is the organ that holds the selection and `activeRow` the selected scenario step.
+     * @typedef {{ snapId: string|null, parent: any, activeRow: any }} SelectionContext
+     * @type {Map<string, (context: SelectionContext) => void>}
+     */
+    const selectionPages = new Map([
+        ['systemIndex', () => V.systemList()],
+        ['systemView', () => V.renderSystem(V.selection.item)],
+        ['systemBundle', () => V.systemRows(V.selection.item.start + ' → ' + V.selection.item.end, V.selection.item.entries)],
+        ['systemSite', ({ snapId }) => V.renderSite(V.selection.item, snapId)],
+        ['organ', () => V.renderOrganInspector(V.selection.item)],
+        ['atlasCell', ({ parent }) => parent ? V.renderCell(V.selection.item, parent) : V.renderOverviewInspector()],
+        ['atlasRole', renderCellPartPage],
+        ['atlasJob', renderCellPartPage],
+        ['organPort', ({ snapId }) => V.renderOrganPort(V.selection.item, snapId)],
+        ['messageRoute', ({ snapId }) => V.renderMessageRoute(V.selection, snapId)],
+        ['module', ({ snapId }) => V.renderModuleInspector(V.selection.item, snapId)],
+        ['messageBus', () => V.renderMessageBusInspector(V.selection.item)],
+        ['messageSubject', ({ snapId }) => V.renderMessageSubjectInspector(V.selection.item, snapId)],
+        ['shellInterface', ({ snapId }) => V.renderShellInterfaceInspector(V.selection.item, snapId)],
+        ['removedModule', () => V.renderRemovedModuleInspector(V.selection.item, currentRevisionDiff())],
+        ['removedFile', () => V.renderRemovedFileInspector(V.selection.item, currentRevisionDiff())],
+        ['removedFunction', () => V.renderRemovedFunctionInspector(V.selection.item, currentRevisionDiff())],
+        ['backbone', () => V.renderBackboneInspector()],
+        ['securityBoundary', ({ snapId }) => V.renderSecurityBoundaryInspector(V.selection.item, snapId)],
+        ['securityControl', ({ snapId }) => V.renderSecurityControlInspector(V.selection.item, snapId)],
+        ['externalExchange', ({ snapId }) => V.renderExternalExchangeInspector(V.selection.item, snapId)],
+        ['file', ({ snapId }) => V.renderFileInspector(V.selection.item, snapId)],
+        ['function', ({ snapId }) => V.renderFunctionInspector(V.selection.item, snapId)],
+        ['entryPoint', ({ snapId }) => V.renderEntryPointInspector(V.selection.item, snapId)],
+        ['vessel', renderVesselPage],
+        ['fileDependency', renderVesselPage],
+        ['span', renderSpanPage],
+        ['error', renderSpanPage],
+        // A scenario step with a gap has nothing more to show than the step itself.
+        ['scenarioStep', ({ activeRow }) => { if (!activeRow?.gap) V.renderOverviewInspector(); }],
+        ['divergence', ({ snapId }) => V.renderDivergenceInspector(V.selection.item, snapId)],
+        ['unpaired', renderUnpairedPage]
+    ]);
+
+    /** @param {SelectionContext} context */
+    function renderCellPartPage({ parent, snapId }) {
+        if (parent) V.renderCellPart(V.selection, parent, snapId);
+        else V.renderOverviewInspector();
+    }
+
+    /** @param {SelectionContext} context */
+    function renderVesselPage({ snapId }) {
+        V.renderVesselInspector(V.selection.item, V.selection.kind, snapId);
+    }
+
+    /** @param {SelectionContext} context */
+    function renderSpanPage({ snapId }) {
+        V.renderSpanInspector(V.selection.item, V.selection.side, snapId);
+    }
+
+    function renderUnpairedPage() {
+        const comparison = V.currentState()?.comparison;
+        if (comparison) V.renderUnpairedOccurrences(V.currentState().comparison);
+        else V.renderOverviewInspector();
     }
 })(window['MVOrganismView'], window['MVOrganism']);

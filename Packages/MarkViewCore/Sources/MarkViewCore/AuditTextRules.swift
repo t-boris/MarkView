@@ -26,9 +26,25 @@ extension AuditScan {
             return line.prefix { $0 == " " || $0 == "\t" }.reduce(0) { $0 + ($1 == "\t" ? 4 : 1) }
         }
         guard let base = lines.first.flatMap(indent) else { return 0 }
-        let inner = lines.dropFirst().compactMap(indent).filter { $0 > base }
+        // A line that continues an open bracket is not a block; a string removed from its start would read as indentation.
+        let inner = statementStarts(lines).dropFirst().compactMap(indent).filter { $0 > base }
         guard let unit = inner.min().map({ $0 - base }), unit > 0 else { return 0 }
         return (inner.max() ?? base).advanced(by: -base) / unit
+    }
+
+    private static func statementStarts(_ lines: ArraySlice<String>) -> [String] {
+        var open = 0
+        return lines.filter { line in
+            defer { open = bracketsOpen(after: line, from: open) }
+            return open == 0
+        }
+    }
+
+    private static func bracketsOpen(after line: String, from open: Int) -> Int {
+        line.utf8.reduce(open) { count, byte in
+            if "([{".utf8.contains(byte) { return count + 1 }
+            return ")]}".utf8.contains(byte) ? max(0, count - 1) : count
+        }
     }
 
     private static func bracedDepth(_ lines: ArraySlice<String>) -> Int {

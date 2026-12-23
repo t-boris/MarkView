@@ -75,25 +75,37 @@
         const st = V.currentState() || {};
         const isLive = V.isCurrentlyLive(st);
         if (st.revisionDiff) {
-            const baseRef = V.selectedCompareBaseRef || st.revisionDiff.baseLabel || st.revisionDiff.baseRevision;
-            const targetRef = isLive ? 'live' : (st.activeGitRef || (st.model && st.model.gitRevision) || 'live');
-            A.post('organismCompareRevisions', {
-                baseRevision: baseRef,
-                targetRevision: targetRef,
-                includeTestsAndDocs: nextIncludeTestsAndDocs
-            });
+            compareActiveRevisions(st, isLive, nextIncludeTestsAndDocs);
             return;
         }
+        A.post('organismBuild', buildRequest(st, isLive, nextIncludeTestsAndDocs));
+    }
+
+    function shownGitRevision(st) {
+        return st.activeGitRef || (st.model && st.model.gitRevision);
+    }
+
+    function compareActiveRevisions(st, isLive, includeTestsAndDocs) {
+        const baseRef = V.selectedCompareBaseRef || st.revisionDiff.baseLabel || st.revisionDiff.baseRevision;
+        const targetRef = isLive ? 'live' : (shownGitRevision(st) || 'live');
+        A.post('organismCompareRevisions', {
+            baseRevision: baseRef,
+            targetRevision: targetRef,
+            includeTestsAndDocs: includeTestsAndDocs
+        });
+    }
+
+    function buildRequest(st, isLive, includeTestsAndDocs) {
         /** @type {Record<string, any>} */
-        const req = { includeTestsAndDocs: nextIncludeTestsAndDocs };
+        const req = { includeTestsAndDocs: includeTestsAndDocs };
         if (isLive) {
             req.mode = 'live';
         } else {
             req.mode = 'commit';
-            const rev = st.activeGitRef || (st.model && st.model.gitRevision);
+            const rev = shownGitRevision(st);
             if (rev) req.gitRevision = rev;
         }
-        A.post('organismBuild', req);
+        return req;
     }
 
     V.refreshBtn = mkButton('↻', function () {

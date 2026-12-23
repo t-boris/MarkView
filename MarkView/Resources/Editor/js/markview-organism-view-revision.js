@@ -16,16 +16,38 @@
         if (!diff) return;
         const dark = V.isDark();
         const diffIdx = M.indexRevisionDiff(diff);
-        const colAdd = dark ? M.DIFF_STATUS_META.added.colorDark : M.DIFF_STATUS_META.added.colorLight;
-        const colMod = dark ? M.DIFF_STATUS_META.modified.colorDark : M.DIFF_STATUS_META.modified.colorLight;
-        const colRem = dark ? M.DIFF_STATUS_META.removed.colorDark : M.DIFF_STATUS_META.removed.colorLight;
+        const colors = {
+            added: diffColor(M.DIFF_STATUS_META.added, dark),
+            modified: diffColor(M.DIFF_STATUS_META.modified, dark),
+            removed: diffColor(M.DIFF_STATUS_META.removed, dark)
+        };
 
+        V.inspectorBody.append(revisionHero(diff, colors.modified));
+        V.inspectorBody.append(revisionKpis(diff, colors));
+        appendSecurityChanges(diff.security, colors);
+
+        appendModuleDiffSection('Added Modules', diffIdx.addedModules, 'added', dark);
+        appendModuleDiffSection('Modified Modules', diffIdx.modifiedModules, 'modified', dark);
+        appendModuleDiffSection('Removed Modules', diffIdx.removedModules, 'removed', dark);
+
+        const chDiffs = diffIdx.changedChannels || [];
+        appendChannelChanges(chDiffs, dark);
+        appendExchangeChanges(diffIdx.changedExchanges || [], dark);
+        appendNoDifferencesTip(diff, diffIdx, chDiffs);
+        void snapId;
+    }
+
+    function diffColor(meta, dark) {
+        return dark ? meta.colorDark : meta.colorLight;
+    }
+
+    function revisionHero(diff, accent) {
         const hero = V.mkEl('div', 'organism-hero-card');
-        hero.style.borderLeftColor = colMod;
+        hero.style.borderLeftColor = accent;
         const head = V.mkEl('div', 'organism-sel-head');
         const pill = V.mkEl('span', 'organism-kind-pill', '⇄ Revision Comparison');
-        pill.style.borderColor = colMod;
-        pill.style.color = colMod;
+        pill.style.borderColor = accent;
+        pill.style.color = accent;
         head.append(pill, V.mkEl('span', 'organism-mini-badge', diff.includeTestsAndDocs ? 'All files' : 'Production'));
         hero.append(head);
         hero.append(V.mkEl('h4', '', diff.baseLabel + ' → ' + diff.targetLabel));
@@ -39,160 +61,181 @@
             V.exitDiffBtn.click();
         }, 'arch-btn', 'Return to single-version view'));
         hero.append(actRow);
-        V.inspectorBody.append(hero);
+        return hero;
+    }
 
-        const locTxt = diff.locDelta > 0 ? ('+' + M.formatCompactNumber(diff.locDelta)) : M.formatCompactNumber(diff.locDelta || 0);
-        V.inspectorBody.append(V.kpiGrid([
-            { label: 'Added', value: '+' + (diff.addedModuleCount || 0), sub: (diff.addedFileCount || 0) + ' files', color: colAdd },
-            { label: 'Modified', value: '~' + (diff.modifiedModuleCount || 0), sub: (diff.modifiedFileCount || 0) + ' files', color: colMod },
-            { label: 'Removed', value: '−' + (diff.removedModuleCount || 0), sub: (diff.removedFileCount || 0) + ' files', color: colRem },
-            { label: 'Net LOC', value: locTxt, sub: (diff.unchangedModuleCount || 0) + ' unchanged', color: diff.locDelta >= 0 ? colAdd : colRem }
-        ]));
+    function revisionKpis(diff, colors) {
+        const netLoc = netLocKpi(diff, colors);
+        return V.kpiGrid([
+            { label: 'Added', value: '+' + (diff.addedModuleCount || 0), sub: (diff.addedFileCount || 0) + ' files', color: colors.added },
+            { label: 'Modified', value: '~' + (diff.modifiedModuleCount || 0), sub: (diff.modifiedFileCount || 0) + ' files', color: colors.modified },
+            { label: 'Removed', value: '−' + (diff.removedModuleCount || 0), sub: (diff.removedFileCount || 0) + ' files', color: colors.removed },
+            netLoc
+        ]);
+    }
 
-        // Security Posture Changes
-        const secDiff = diff.security;
-        if (secDiff && ((secDiff.addedControlTitles || []).length || (secDiff.removedControlTitles || []).length ||
-            (secDiff.newlyExposedBoundaries || []).length || (secDiff.newlyProtectedBoundaries || []).length)) {
-            const sSec = V.mkSection('🛡 Security Changes', secDiff.summary, true);
-            const sList = V.mkEl('div', 'organism-card-list');
-            (secDiff.newlyExposedBoundaries || []).forEach(function (name) {
+    function netLocKpi(diff, colors) {
+        const value = diff.locDelta > 0 ? ('+' + M.formatCompactNumber(diff.locDelta)) : M.formatCompactNumber(diff.locDelta || 0);
+        return { label: 'Net LOC', value, sub: (diff.unchangedModuleCount || 0) + ' unchanged', color: diff.locDelta >= 0 ? colors.added : colors.removed };
+    }
+
+    // Security Posture Changes
+    function appendSecurityChanges(secDiff, colors) {
+        if (!secDiff) return;
+        const groups = [
+            { names: secDiff.newlyExposedBoundaries || [], color: colors.removed, prefix: '⚠ Newly Exposed Boundary: ' },
+            { names: secDiff.newlyProtectedBoundaries || [], color: colors.added, prefix: '🛡 Newly Protected: ' },
+            { names: secDiff.addedControlTitles || [], color: colors.added, prefix: '+ Guard Added: ' },
+            { names: secDiff.removedControlTitles || [], color: colors.removed, prefix: '− Guard Removed: ' }
+        ];
+        if (!groups.some(group => group.names.length)) return;
+        const sSec = V.mkSection('🛡 Security Changes', secDiff.summary, true);
+        const sList = V.mkEl('div', 'organism-card-list');
+        for (const group of groups) {
+            group.names.forEach(function (name) {
                 const row = V.mkEl('div', 'organism-diff-card');
-                row.style.borderLeftColor = colRem;
-                row.append(V.mkEl('div', 'organism-hit-title', '⚠ Newly Exposed Boundary: ' + name));
+                row.style.borderLeftColor = group.color;
+                row.append(V.mkEl('div', 'organism-hit-title', group.prefix + name));
                 sList.append(row);
             });
-            (secDiff.newlyProtectedBoundaries || []).forEach(function (name) {
-                const row = V.mkEl('div', 'organism-diff-card');
-                row.style.borderLeftColor = colAdd;
-                row.append(V.mkEl('div', 'organism-hit-title', '🛡 Newly Protected: ' + name));
-                sList.append(row);
-            });
-            (secDiff.addedControlTitles || []).forEach(function (t) {
-                const row = V.mkEl('div', 'organism-diff-card');
-                row.style.borderLeftColor = colAdd;
-                row.append(V.mkEl('div', 'organism-hit-title', '+ Guard Added: ' + t));
-                sList.append(row);
-            });
-            (secDiff.removedControlTitles || []).forEach(function (t) {
-                const row = V.mkEl('div', 'organism-diff-card');
-                row.style.borderLeftColor = colRem;
-                row.append(V.mkEl('div', 'organism-hit-title', '− Guard Removed: ' + t));
-                sList.append(row);
-            });
-            sSec.body.append(sList);
-            V.inspectorBody.append(sSec.details);
         }
+        sSec.body.append(sList);
+        V.inspectorBody.append(sSec.details);
+    }
 
-        /**
-         * @param {string} title
-         * @param {any[]} items
-         * @param {'added'|'modified'|'removed'} kind
-         */
-        function appendModuleDiffSection(title, items, kind) {
-            if (!items.length) return;
-            const dm = M.DIFF_STATUS_META[kind];
-            const col = dark ? dm.colorDark : dm.colorLight;
-            const sec = V.mkSection(title, items.length, true);
-            const list = V.mkEl('div', 'organism-card-list');
-            items.forEach(function (m) {
-                const card = V.mkEl('div', 'organism-conn-card');
-                card.style.borderLeftColor = col;
-                const top = V.mkEl('div', 'organism-hit-top');
-                const titleBtn = V.mkButton(dm.icon + ' ' + m.name, function () {
-                    if (kind === 'removed') {
-                        V.selectAndInspect({ kind: 'removedModule', id: m.moduleId, item: m }, { focusCamera: false });
-                        if (V.sceneApi && typeof V.sceneApi.focusRemovedModule === 'function') {
-                            V.sceneApi.focusRemovedModule(m.moduleId);
-                        }
-                    } else if (V.visibleIdx && V.visibleIdx.modulesById.has(m.moduleId)) {
-                        const modObj = V.visibleIdx.modulesById.get(m.moduleId);
-                        V.selectAndInspect({ kind: 'module', id: modObj.id, item: modObj }, { focusCamera: true });
-                    }
-                }, 'organism-conn-peer');
-                const rightBox = V.mkEl('div', 'organism-inline-tools');
-                const dTxt = m.locDelta > 0 ? ('+' + m.locDelta + 'L') : (m.locDelta + 'L');
-                const badge = V.mkEl('span', 'organism-mini-badge', dTxt);
-                badge.style.borderColor = col;
-                badge.style.color = col;
-                rightBox.append(badge);
-                if (kind !== 'removed' && V.visibleIdx && V.visibleIdx.modulesById.has(m.moduleId)) {
-                    rightBox.append(V.mkButton('◎ Inside', function () {
-                        V.enterDrillLevel('module', { moduleId: m.moduleId });
-                    }, 'arch-btn organism-btn-xs', 'Dive inside this changed module to see added/modified/removed files'));
-                }
-                top.append(titleBtn, rightBox);
-                const subParts = [m.modulePath];
-                if ((m.addedFiles || []).length) subParts.push('+' + m.addedFiles.length + 'f');
-                if ((m.modifiedFiles || []).length) subParts.push('~' + m.modifiedFiles.length + 'f');
-                if ((m.removedFiles || []).length) subParts.push('−' + m.removedFiles.length + 'f');
-                card.append(top, V.mkEl('div', 'organism-hit-sub', subParts.join(' · ')));
-                list.append(card);
-            });
-            sec.body.append(list);
-            V.inspectorBody.append(sec.details);
+    /**
+     * @param {string} title
+     * @param {any[]} items
+     * @param {'added'|'modified'|'removed'} kind
+     * @param {boolean} dark
+     */
+    function appendModuleDiffSection(title, items, kind, dark) {
+        if (!items.length) return;
+        const dm = M.DIFF_STATUS_META[kind];
+        const col = diffColor(dm, dark);
+        const sec = V.mkSection(title, items.length, true);
+        const list = V.mkEl('div', 'organism-card-list');
+        items.forEach(function (m) {
+            list.append(moduleDiffCard(m, kind, { icon: dm.icon, color: col }));
+        });
+        sec.body.append(list);
+        V.inspectorBody.append(sec.details);
+    }
+
+    /**
+     * @param {any} m
+     * @param {'added'|'modified'|'removed'} kind
+     * @param {{icon: string, color: string}} style
+     */
+    function moduleDiffCard(m, kind, style) {
+        const card = V.mkEl('div', 'organism-conn-card');
+        card.style.borderLeftColor = style.color;
+        const top = V.mkEl('div', 'organism-hit-top');
+        const titleBtn = V.mkButton(style.icon + ' ' + m.name, function () {
+            selectDiffModule(m, kind);
+        }, 'organism-conn-peer');
+        top.append(titleBtn, moduleDiffTools(m, kind, style.color));
+        const subParts = [m.modulePath];
+        if ((m.addedFiles || []).length) subParts.push('+' + m.addedFiles.length + 'f');
+        if ((m.modifiedFiles || []).length) subParts.push('~' + m.modifiedFiles.length + 'f');
+        if ((m.removedFiles || []).length) subParts.push('−' + m.removedFiles.length + 'f');
+        card.append(top, V.mkEl('div', 'organism-hit-sub', subParts.join(' · ')));
+        return card;
+    }
+
+    function selectDiffModule(m, kind) {
+        if (kind === 'removed') {
+            V.selectAndInspect({ kind: 'removedModule', id: m.moduleId, item: m }, { focusCamera: false });
+            if (V.sceneApi && typeof V.sceneApi.focusRemovedModule === 'function') {
+                V.sceneApi.focusRemovedModule(m.moduleId);
+            }
+        } else if (V.visibleIdx && V.visibleIdx.modulesById.has(m.moduleId)) {
+            const modObj = V.visibleIdx.modulesById.get(m.moduleId);
+            V.selectAndInspect({ kind: 'module', id: modObj.id, item: modObj }, { focusCamera: true });
         }
+    }
 
-        appendModuleDiffSection('Added Modules', diffIdx.addedModules, 'added');
-        appendModuleDiffSection('Modified Modules', diffIdx.modifiedModules, 'modified');
-        appendModuleDiffSection('Removed Modules', diffIdx.removedModules, 'removed');
-
-        // Channel Changes
-        const chDiffs = diffIdx.changedChannels || [];
-        if (chDiffs.length) {
-            const cSec = V.mkSection('Channel Changes', chDiffs.length, chDiffs.length <= 12);
-            const cList = V.mkEl('div', 'organism-card-list');
-            chDiffs.slice(0, 30).forEach(function (ch) {
-                const dm = M.DIFF_STATUS_META[ch.status] || M.DIFF_STATUS_META.modified;
-                const col = dark ? dm.colorDark : dm.colorLight;
-                const row = V.mkButton('', function () {
-                    const vessel = (V.visibleModel && V.visibleModel.moduleVessels || []).find(function (v) { return v.id === ch.vesselId; });
-                    if (vessel) V.selectAndInspect({ kind: 'vessel', id: vessel.id, item: vessel }, { focusCamera: true });
-                }, 'organism-hotspot-row');
-                row.style.borderLeftColor = col;
-                const top = V.mkEl('div', 'organism-hit-top');
-                top.append(V.mkEl('span', 'organism-hit-title', dm.icon + ' ' + ch.sourceName + ' → ' + ch.targetName));
-                const b = V.mkEl('span', 'organism-mini-badge', dm.label);
-                b.style.borderColor = col;
-                b.style.color = col;
-                top.append(b);
-                const protoAfter = ch.protocolAfter ? M.protocolStyle(ch.protocolAfter, dark).label : '';
-                const protoBefore = ch.protocolBefore ? M.protocolStyle(ch.protocolBefore, dark).label : '';
-                const protoTxt = ch.status === 'modified' && protoBefore && protoAfter && protoBefore !== protoAfter
-                    ? (protoBefore + ' → ' + protoAfter)
-                    : (protoAfter || protoBefore || 'channel');
-                row.append(top, V.mkEl('div', 'organism-hit-sub', protoTxt));
-                cList.append(row);
-            });
-            cSec.body.append(cList);
-            V.inspectorBody.append(cSec.details);
+    function moduleDiffTools(m, kind, col) {
+        const rightBox = V.mkEl('div', 'organism-inline-tools');
+        const dTxt = m.locDelta > 0 ? ('+' + m.locDelta + 'L') : (m.locDelta + 'L');
+        const badge = V.mkEl('span', 'organism-mini-badge', dTxt);
+        badge.style.borderColor = col;
+        badge.style.color = col;
+        rightBox.append(badge);
+        if (kind !== 'removed' && V.visibleIdx && V.visibleIdx.modulesById.has(m.moduleId)) {
+            rightBox.append(V.mkButton('◎ Inside', function () {
+                V.enterDrillLevel('module', { moduleId: m.moduleId });
+            }, 'arch-btn organism-btn-xs', 'Dive inside this changed module to see added/modified/removed files'));
         }
+        return rightBox;
+    }
 
-        // External I/O Changes
-        const exDiffs = diffIdx.changedExchanges || [];
-        if (exDiffs.length) {
-            const eSec = V.mkSection('External I/O Changes', exDiffs.length, true);
-            const eList = V.mkEl('div', 'organism-card-list');
-            exDiffs.forEach(function (ex) {
-                const dm = M.DIFF_STATUS_META[ex.status] || M.DIFF_STATUS_META.modified;
-                const col = dark ? dm.colorDark : dm.colorLight;
-                const row = V.mkEl('div', 'organism-diff-card');
-                row.style.borderLeftColor = col;
-                const top = V.mkEl('div', 'organism-hit-top');
-                top.append(V.mkEl('span', 'organism-hit-title', dm.icon + ' ' + ex.peerName));
-                top.append(V.mkEl('span', 'organism-mini-badge', dm.label));
-                row.append(top, V.mkEl('div', 'organism-hit-sub', (ex.direction || '') + (ex.dataFormat ? (' · ' + ex.dataFormat) : '')));
-                eList.append(row);
-            });
-            eSec.body.append(eList);
-            V.inspectorBody.append(eSec.details);
-        }
+    // Channel Changes
+    function appendChannelChanges(chDiffs, dark) {
+        if (!chDiffs.length) return;
+        const cSec = V.mkSection('Channel Changes', chDiffs.length, chDiffs.length <= 12);
+        const cList = V.mkEl('div', 'organism-card-list');
+        chDiffs.slice(0, 30).forEach(function (ch) {
+            cList.append(channelDiffRow(ch, dark));
+        });
+        cSec.body.append(cList);
+        V.inspectorBody.append(cSec.details);
+    }
 
-        if (!diffIdx.addedModules.length && !diffIdx.modifiedModules.length && !diffIdx.removedModules.length && !chDiffs.length) {
-            V.inspectorBody.append(V.mkEl('p', 'arch-muted organism-tip',
-                'No production architectural differences between ' + diff.baseLabel + ' and ' + diff.targetLabel +
-                (diff.includeTestsAndDocs ? '.' : '. Toggle Tests / Docs in the toolbar if you also want to compare test or documentation changes.')));
-        }
-        void snapId;
+    function channelDiffRow(ch, dark) {
+        const dm = M.DIFF_STATUS_META[ch.status] || M.DIFF_STATUS_META.modified;
+        const col = diffColor(dm, dark);
+        const row = V.mkButton('', function () {
+            const vessel = (V.visibleModel && V.visibleModel.moduleVessels || []).find(function (v) { return v.id === ch.vesselId; });
+            if (vessel) V.selectAndInspect({ kind: 'vessel', id: vessel.id, item: vessel }, { focusCamera: true });
+        }, 'organism-hotspot-row');
+        row.style.borderLeftColor = col;
+        const top = V.mkEl('div', 'organism-hit-top');
+        top.append(V.mkEl('span', 'organism-hit-title', dm.icon + ' ' + ch.sourceName + ' → ' + ch.targetName));
+        const b = V.mkEl('span', 'organism-mini-badge', dm.label);
+        b.style.borderColor = col;
+        b.style.color = col;
+        top.append(b);
+        row.append(top, V.mkEl('div', 'organism-hit-sub', channelProtocolText(ch, dark)));
+        return row;
+    }
+
+    function channelProtocolText(ch, dark) {
+        const protoAfter = ch.protocolAfter ? M.protocolStyle(ch.protocolAfter, dark).label : '';
+        const protoBefore = ch.protocolBefore ? M.protocolStyle(ch.protocolBefore, dark).label : '';
+        const changed = ch.status === 'modified' && protoBefore && protoAfter && protoBefore !== protoAfter;
+        return changed ? (protoBefore + ' → ' + protoAfter) : (protoAfter || protoBefore || 'channel');
+    }
+
+    // External I/O Changes
+    function appendExchangeChanges(exDiffs, dark) {
+        if (!exDiffs.length) return;
+        const eSec = V.mkSection('External I/O Changes', exDiffs.length, true);
+        const eList = V.mkEl('div', 'organism-card-list');
+        exDiffs.forEach(function (ex) {
+            eList.append(exchangeDiffRow(ex, dark));
+        });
+        eSec.body.append(eList);
+        V.inspectorBody.append(eSec.details);
+    }
+
+    function exchangeDiffRow(ex, dark) {
+        const dm = M.DIFF_STATUS_META[ex.status] || M.DIFF_STATUS_META.modified;
+        const col = diffColor(dm, dark);
+        const row = V.mkEl('div', 'organism-diff-card');
+        row.style.borderLeftColor = col;
+        const top = V.mkEl('div', 'organism-hit-top');
+        top.append(V.mkEl('span', 'organism-hit-title', dm.icon + ' ' + ex.peerName));
+        top.append(V.mkEl('span', 'organism-mini-badge', dm.label));
+        row.append(top, V.mkEl('div', 'organism-hit-sub', (ex.direction || '') + (ex.dataFormat ? (' · ' + ex.dataFormat) : '')));
+        return row;
+    }
+
+    function appendNoDifferencesTip(diff, diffIdx, chDiffs) {
+        if (diffIdx.addedModules.length || diffIdx.modifiedModules.length || diffIdx.removedModules.length || chDiffs.length) return;
+        V.inspectorBody.append(V.mkEl('p', 'arch-muted organism-tip',
+            'No production architectural differences between ' + diff.baseLabel + ' and ' + diff.targetLabel +
+            (diff.includeTestsAndDocs ? '.' : '. Toggle Tests / Docs in the toolbar if you also want to compare test or documentation changes.')));
     }
 
     /**
@@ -203,9 +246,18 @@
     function renderRemovedModuleInspector(modDiff, diff) {
         if (!modDiff) return;
         const dark = V.isDark();
-        const colRem = dark ? M.DIFF_STATUS_META.removed.colorDark : M.DIFF_STATUS_META.removed.colorLight;
+        const colRem = diffColor(M.DIFF_STATUS_META.removed, dark);
         const baseSnapId = diff && diff.baseRevision ? ('commit:' + diff.baseRevision) : '';
 
+        V.inspectorBody.append(removedModuleHero(modDiff, diff, colRem));
+        V.inspectorBody.append(V.kpiGrid([
+            { label: 'Removed Files', value: String(modDiff.filesBefore || (modDiff.removedFiles || []).length), color: colRem },
+            { label: 'Removed LOC', value: '−' + M.formatCompactNumber(modDiff.locBefore || 0), color: colRem }
+        ]));
+        appendRemovedFiles(modDiff.removedFiles || [], diff, { color: colRem, snapshotId: baseSnapId });
+    }
+
+    function removedModuleHero(modDiff, diff, colRem) {
         const hero = V.mkEl('div', 'organism-hero-card');
         hero.style.borderLeftColor = colRem;
         const head = V.mkEl('div', 'organism-sel-head');
@@ -217,26 +269,26 @@
         hero.append(head);
         hero.append(V.mkEl('h4', '', modDiff.name || modDiff.moduleId));
         hero.append(V.mkEl('div', 'arch-path', modDiff.modulePath || ''));
-        V.inspectorBody.append(hero);
+        return hero;
+    }
 
-        V.inspectorBody.append(V.kpiGrid([
-            { label: 'Removed Files', value: String(modDiff.filesBefore || (modDiff.removedFiles || []).length), color: colRem },
-            { label: 'Removed LOC', value: '−' + M.formatCompactNumber(modDiff.locBefore || 0), color: colRem }
-        ]));
-
-        const remFiles = modDiff.removedFiles || [];
-        if (remFiles.length) {
-            const sec = V.mkSection('Files Removed Since ' + ((diff && diff.baseLabel) || 'Base'), remFiles.length, true);
-            const list = V.mkEl('div', 'organism-card-list');
-            remFiles.forEach(function (fp) {
-                const row = V.mkButton('− ' + fp, function () {
-                    V.openSource(fp, 1, undefined, baseSnapId);
-                }, 'organism-hotspot-row', 'Open historical source from ' + ((diff && diff.baseLabel) || 'base commit'));
-                row.style.borderLeftColor = colRem;
-                list.append(row);
-            });
-            sec.body.append(list);
-            V.inspectorBody.append(sec.details);
-        }
+    /**
+     * @param {string[]} remFiles
+     * @param {any} diff
+     * @param {{color: string, snapshotId: string}} base
+     */
+    function appendRemovedFiles(remFiles, diff, base) {
+        if (!remFiles.length) return;
+        const sec = V.mkSection('Files Removed Since ' + ((diff && diff.baseLabel) || 'Base'), remFiles.length, true);
+        const list = V.mkEl('div', 'organism-card-list');
+        remFiles.forEach(function (fp) {
+            const row = V.mkButton('− ' + fp, function () {
+                V.openSource(fp, 1, undefined, base.snapshotId);
+            }, 'organism-hotspot-row', 'Open historical source from ' + ((diff && diff.baseLabel) || 'base commit'));
+            row.style.borderLeftColor = base.color;
+            list.append(row);
+        });
+        sec.body.append(list);
+        V.inspectorBody.append(sec.details);
     }
 })(window['MVOrganismView'], window['MVOrganism']);

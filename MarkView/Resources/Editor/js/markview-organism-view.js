@@ -226,6 +226,18 @@
         V.pausePlayback();
         V.scenarioRequest = null;
         V.resetScenario();
+        resetSelectionAndDrill();
+        resetSearch();
+        resetSignalAndArrangement();
+        resetLayersAndRevision();
+        resetTimeline();
+        clearCameraDebounce();
+        resetScene();
+        V.syncShellModeUI();
+        V.syncFocusBar();
+    }
+
+    function resetSelectionAndDrill() {
         V.selection = null;
         V.neighborFocus = null;
         V.atlasFocus = null;
@@ -235,6 +247,9 @@
         V.insideFileId = null;
         V.insideFunctionId = null;
         V.showSoloShell = true;
+    }
+
+    function resetSearch() {
         V.searchQuery = '';
         V.searchInput.value = '';
         V.searchClearBtn.hidden = true;
@@ -246,6 +261,9 @@
             window.clearTimeout(V.contentSearchTimer);
             V.contentSearchTimer = 0;
         }
+    }
+
+    function resetSignalAndArrangement() {
         V.stopSignalTimer();
         V.signal = null;
         V.signalFrameCache = null;
@@ -256,6 +274,9 @@
         V.arrangeCache = null;
         V.moduleFileFilter = '';
         V.stimulatedTargetId = null;
+    }
+
+    function resetLayersAndRevision() {
         V.activeLayers = new Set(V.ALL_FILTER_LAYER_IDS);
         V.syncAtlasButtonsUI();
         V.activeFlowId = 'all';
@@ -266,29 +287,35 @@
         V.selectedCompareBaseRef = '';
         V.diffBanner.hidden = true;
         V.restoredCameraSnapshotId = '';
+    }
+
+    function resetTimeline() {
         V.renderedTimelineKey = '';
         V.evaluatedPlayback = null;
         V.evaluatedComparison = null;
         V.playbackMs = 0;
         V.playbackDurationMs = 0;
         V.clearStimBtn.hidden = true;
+    }
+
+    function clearCameraDebounce() {
         if (V.cameraDebounceTimer) {
             window.clearTimeout(V.cameraDebounceTimer);
             V.cameraDebounceTimer = 0;
         }
-        if (V.sceneApi) {
-            V.sceneApi.setSelection(null);
-            V.sceneApi.setAtlasLayer('all', { autoZoom: false });
-            if (V.sceneApi.setNeighborFocus) V.sceneApi.setNeighborFocus(null);
-            if (V.sceneApi.setShellMode) V.sceneApi.setShellMode('shell', null, false);
-            if (V.sceneApi.setRevisionDiff) V.sceneApi.setRevisionDiff(null, false);
-            V.sceneApi.setPlaybackState(null, null);
-            V.sceneApi.setVitalFlow('all', null, V.vitalFlowPlaying);
-            V.sceneApi.setLit(null);
-            V.sceneApi.setFocus(null);
-        }
-        V.syncShellModeUI();
-        V.syncFocusBar();
+    }
+
+    function resetScene() {
+        if (!V.sceneApi) return;
+        V.sceneApi.setSelection(null);
+        V.sceneApi.setAtlasLayer('all', { autoZoom: false });
+        if (V.sceneApi.setNeighborFocus) V.sceneApi.setNeighborFocus(null);
+        if (V.sceneApi.setShellMode) V.sceneApi.setShellMode('shell', null, false);
+        if (V.sceneApi.setRevisionDiff) V.sceneApi.setRevisionDiff(null, false);
+        V.sceneApi.setPlaybackState(null, null);
+        V.sceneApi.setVitalFlow('all', null, V.vitalFlowPlaying);
+        V.sceneApi.setLit(null);
+        V.sceneApi.setFocus(null);
     }
 
     /** @param {string|null|undefined} p */
@@ -297,12 +324,29 @@
     }
 
     function render(nextPayload) {
+        const rootKey = adoptPayload(nextPayload);
+        showOrganism();
+        requestInitialBuild(rootKey);
+        V.syncSceneData();
+        V.renderControls();
+        V.syncTimelineStructure();
+        syncScenarioSelection();
+        V.syncInspectorHeader();
+        V.syncFocusBar();
+        V.renderInspector();
+    }
+
+    /** Takes over the X-Ray payload, adding a state pushed before it arrived; returns its root key. */
+    function adoptPayload(nextPayload) {
         V.payload = nextPayload || {};
         const rootKey = normRoot(V.payload.root);
         if (!V.payload.organismState && V.pendingStates.has(rootKey)) {
             V.payload.organismState = V.pendingStates.get(rootKey);
         }
+        return rootKey;
+    }
 
+    function showOrganism() {
         V.loadActiveEntries();
         V.active = true;
         V.root.hidden = false;
@@ -314,23 +358,21 @@
             V.sceneApi.resume();
             V.sceneApi.resize();
         }
+    }
 
-        // Automatically trigger an initial live organism build once when opening Organism for a root.
+    // Automatically trigger an initial live organism build once when opening Organism for a root.
+    function requestInitialBuild(rootKey) {
         if (!V.payload.organismState && !V.autoBuildRequestedRoots.has(rootKey)) {
             V.autoBuildRequestedRoots.add(rootKey);
             A.post('organismBuild', { mode: 'live', includeTestsAndDocs: V.includeTestsAndDocs });
         }
+    }
 
-        V.syncSceneData();
-        V.renderControls();
-        V.syncTimelineStructure();
+    function syncScenarioSelection() {
         const previousScenario = V.scenario;
         V.syncScenario();
         if (V.scenario && V.scenario !== previousScenario && !V.scenarioRecord && V.scenarioStep &&
             (!previousScenario || previousScenario.mode === 'Recorded run' || V.stepSelected)) V.chooseScenarioRow(V.scenarioStep);
-        V.syncInspectorHeader();
-        V.syncFocusBar();
-        V.renderInspector();
     }
 
     function hide() {
