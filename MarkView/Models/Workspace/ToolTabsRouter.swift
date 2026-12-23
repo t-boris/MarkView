@@ -33,13 +33,15 @@ final class ToolTabsRouter: ToolOpening {
     let features: FeatureStore
     private let terminals: any AssistantProviding & AssistantPrompting
     private let tasks = TaskBag()
+    /// The repository the window's GitHub integration works with (the Audit lists its pull requests).
+    private let gitHubRepo: () -> GitHubRepo?
 
     /// Where the project runs and how each place is doing (the Deployments tab), and the assistant questions about it.
     private(set) lazy var deployments = DeploymentsHost(project: project, assistants: terminals, showTab: { [weak self] in self?.open(.deployments) })
     /// Questions asked before there is a feature, answered as pages (the Discussions tab).
     private(set) lazy var discussions = DiscussionsHost(project: project, showTab: { [weak self] in self?.open(.discussions) })
     /// The measurements of the project and its last audit run (the Audit tab).
-    private(set) lazy var audit = AuditHost(project: project, features: features, assistants: terminals,
+    private(set) lazy var audit = AuditHost(project: project, features: features, assistants: terminals, gitHubRepo: gitHubRepo,
                                             open: { [weak self] url in self?.window.openFile(url) })
     /// The state of the Workflow tab: the draft being edited survives a switch to another tab.
     let workflowEditor = WorkflowEditorModel()
@@ -51,8 +53,10 @@ final class ToolTabsRouter: ToolOpening {
     private(set) lazy var prototypes = PrototypeStudioHost(project: project, tabs: tabs, layout: layout, chrome: chrome, requests: requests, tools: self)
 
     init(window: any ToolTabsWindow, project: any ProjectProviding, tabs: TabsController, layout: PanelLayout, chrome: WindowChrome,
-         requests: WindowRequests, features: FeatureStore, assistants: any AssistantProviding & AssistantPrompting) {
+         requests: WindowRequests, features: FeatureStore, assistants: any AssistantProviding & AssistantPrompting,
+         gitHubRepo: @escaping () -> GitHubRepo?) {
         self.window = window
+        self.gitHubRepo = gitHubRepo
         self.project = project
         self.tabs = tabs
         self.layout = layout

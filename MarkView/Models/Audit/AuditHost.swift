@@ -44,8 +44,8 @@ final class AuditHost: ObservableObject {
     @Published private(set) var change: AuditChangeRun?
     /// Why the chosen change could not be read, or its saved audit cannot be shown.
     @Published private(set) var changeProblem: String?
-    /// The repository whose pull requests are listed: the one the window's GitHub integration works with.
-    var gitHubRepo: GitHubRepo?
+    /// The repository whose pull requests are listed: the one the window's GitHub integration works with, asked when a list is read.
+    private let gitHubRepo: () -> GitHubRepo?
     /// What the last audit of the change read in this session: the semantic pass reads the same text.
     private var changeRead: AuditChangeReader.Audited?
 
@@ -91,8 +91,10 @@ final class AuditHost: ObservableObject {
     private static let recordKey = "record"
 
     /// `open` shows a file of the project in the window.
-    init(project: any ProjectProviding, features: FeatureStore, assistants: any AssistantPrompting, open: @escaping (URL) -> Void) {
+    init(project: any ProjectProviding, features: FeatureStore, assistants: any AssistantPrompting,
+         gitHubRepo: @escaping () -> GitHubRepo?, open: @escaping (URL) -> Void) {
         self.project = project
+        self.gitHubRepo = gitHubRepo
         self.features = features
         self.assistants = assistants
         self.open = open
@@ -285,7 +287,7 @@ final class AuditHost: ObservableObject {
     func listChanges() {
         guard let root else { return }
         listingChanges = true
-        let repo = gitHubRepo
+        let repo = gitHubRepo()
         // `gh` runs only while the opt-in GitHub integration is on; the switch is read here, on the main actor.
         let gitHub = GitHubSettings.enabled
         tasks.store(Task { [weak self] in
@@ -314,7 +316,7 @@ final class AuditHost: ObservableObject {
         guard !isBusy, mode == .change, let root, let source = changeSource else { return }
         stage = .change
         changeProblem = nil
-        let repo = gitHubRepo
+        let repo = gitHubRepo()
         let gitHub = GitHubSettings.enabled
         tasks.store(Task { [weak self] in
             let started = Date()
