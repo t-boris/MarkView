@@ -1,0 +1,40 @@
+---
+type: feature
+id: simplify-markview-research-map-chrome-js-4-problems
+title: Simplify markview-research-map-chrome.js (4 problems)
+status: backlog
+owner: Boris Tsekinovsky
+created: 2026-12-23
+provenance: Created manually
+understanding:
+  Problem: unknown
+  Target Users: unknown
+  Primary Workflow: unknown
+  Permissions: unknown
+  Failure Scenarios: unknown
+  Data Model: unknown
+  Notifications: unknown
+  Security: unknown
+  Analytics: unknown
+  Dependencies: unknown
+  Acceptance Criteria: unknown
+schema: 1
+---
+
+# Simplify markview-research-map-chrome.js (4 problems)
+
+## Idea
+
+From the Project Audit.
+
+- MarkView/Resources/Editor/js/markview-research-map-chrome.js:388: function too long, lines 170, limit 50
+- MarkView/Resources/Editor/js/markview-research-map-chrome.js:388: function too complex, complexity 50, limit 10
+- MarkView/Resources/Editor/js/markview-research-map-chrome.js: file too large, lines 583, limit 500
+- MarkView/Resources/Editor/js/markview-research-map-chrome.js:388: nesting too deep, levels 5, limit 4
+
+Done when a check of the Audit no longer finds these problems.
+
+
+## Problem
+
+## Scope

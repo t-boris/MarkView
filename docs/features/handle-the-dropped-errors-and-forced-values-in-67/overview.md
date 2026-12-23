@@ -1,0 +1,38 @@
+---
+type: feature
+id: handle-the-dropped-errors-and-forced-values-in-67
+title: Handle the dropped errors and forced values in RemoteWorkspaceTools.swift (2 places)
+status: backlog
+owner: Boris Tsekinovsky
+created: 2026-12-23
+provenance: Created manually
+understanding:
+  Problem: unknown
+  Target Users: unknown
+  Primary Workflow: unknown
+  Permissions: unknown
+  Failure Scenarios: unknown
+  Data Model: unknown
+  Notifications: unknown
+  Security: unknown
+  Analytics: unknown
+  Dependencies: unknown
+  Acceptance Criteria: unknown
+schema: 1
+---
+
+# Handle the dropped errors and forced values in RemoteWorkspaceTools.swift (2 places)
+
+## Idea
+
+From the Project Audit.
+
+- MarkView/Models/Remote/RemoteWorkspaceTools.swift:43: forced unwrap, cast or try, try! stops the program on an error
+- MarkView/Models/Remote/RemoteWorkspaceTools.swift:44: forced unwrap, cast or try, try! stops the program on an error
+
+Done when a check of the Audit no longer finds these problems.
+
+
+## Problem
+
+## Scope

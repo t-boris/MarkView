@@ -1,0 +1,40 @@
+---
+type: feature
+id: simplify-tooltabsrouterhosttests-swift-4-problems
+title: Simplify ToolTabsRouterHostTests.swift (4 problems)
+status: backlog
+owner: Boris Tsekinovsky
+created: 2026-12-23
+provenance: Created manually
+understanding:
+  Problem: unknown
+  Target Users: unknown
+  Primary Workflow: unknown
+  Permissions: unknown
+  Failure Scenarios: unknown
+  Data Model: unknown
+  Notifications: unknown
+  Security: unknown
+  Analytics: unknown
+  Dependencies: unknown
+  Acceptance Criteria: unknown
+schema: 1
+---
+
+# Simplify ToolTabsRouterHostTests.swift (4 problems)
+
+## Idea
+
+From the Project Audit.
+
+- MarkViewHostedTests/ToolTabsRouterHostTests.swift:106: function too long, lines 138, limit 50
+- MarkViewHostedTests/ToolTabsRouterHostTests.swift:34: function too long, lines 71, limit 50
+- MarkViewHostedTests/ToolTabsRouterHostTests.swift:306: function too long, lines 56, limit 50
+- MarkViewHostedTests/ToolTabsRouterHostTests.swift:248: function too long, lines 55, limit 50
+
+Done when a check of the Audit no longer finds these problems.
+
+
+## Problem
+
+## Scope

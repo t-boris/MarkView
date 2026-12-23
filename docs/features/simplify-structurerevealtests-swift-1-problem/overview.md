@@ -1,0 +1,37 @@
+---
+type: feature
+id: simplify-structurerevealtests-swift-1-problem
+title: Simplify StructureRevealTests.swift (1 problem)
+status: backlog
+owner: Boris Tsekinovsky
+created: 2026-12-23
+provenance: Created manually
+understanding:
+  Problem: unknown
+  Target Users: unknown
+  Primary Workflow: unknown
+  Permissions: unknown
+  Failure Scenarios: unknown
+  Data Model: unknown
+  Notifications: unknown
+  Security: unknown
+  Analytics: unknown
+  Dependencies: unknown
+  Acceptance Criteria: unknown
+schema: 1
+---
+
+# Simplify StructureRevealTests.swift (1 problem)
+
+## Idea
+
+From the Project Audit.
+
+- Packages/MarkViewCore/Tests/MarkViewCoreTests/StructureRevealTests.swift:12: function too long, lines 57, limit 50
+
+Done when a check of the Audit no longer finds these problems.
+
+
+## Problem
+
+## Scope

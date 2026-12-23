@@ -1,0 +1,38 @@
+---
+type: feature
+id: simplify-uistudiochanges-swift-2-problems
+title: Simplify UIStudioChanges.swift (2 problems)
+status: backlog
+owner: Boris Tsekinovsky
+created: 2026-12-23
+provenance: Created manually
+understanding:
+  Problem: unknown
+  Target Users: unknown
+  Primary Workflow: unknown
+  Permissions: unknown
+  Failure Scenarios: unknown
+  Data Model: unknown
+  Notifications: unknown
+  Security: unknown
+  Analytics: unknown
+  Dependencies: unknown
+  Acceptance Criteria: unknown
+schema: 1
+---
+
+# Simplify UIStudioChanges.swift (2 problems)
+
+## Idea
+
+From the Project Audit.
+
+- MarkView/Models/UIStudio/UIStudioChanges.swift:198: function too complex, complexity 17, limit 10
+- MarkView/Models/UIStudio/UIStudioChanges.swift:198: nesting too deep, levels 5, limit 4
+
+Done when a check of the Audit no longer finds these problems.
+
+
+## Problem
+
+## Scope

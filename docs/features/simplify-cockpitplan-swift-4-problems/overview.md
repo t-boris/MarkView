@@ -1,0 +1,40 @@
+---
+type: feature
+id: simplify-cockpitplan-swift-4-problems
+title: Simplify CockpitPlan.swift (4 problems)
+status: backlog
+owner: Boris Tsekinovsky
+created: 2026-12-23
+provenance: Created manually
+understanding:
+  Problem: unknown
+  Target Users: unknown
+  Primary Workflow: unknown
+  Permissions: unknown
+  Failure Scenarios: unknown
+  Data Model: unknown
+  Notifications: unknown
+  Security: unknown
+  Analytics: unknown
+  Dependencies: unknown
+  Acceptance Criteria: unknown
+schema: 1
+---
+
+# Simplify CockpitPlan.swift (4 problems)
+
+## Idea
+
+From the Project Audit.
+
+- MarkView/Models/Cockpit/CockpitPlan.swift: file too large, lines 679, limit 500
+- MarkView/Models/Cockpit/CockpitPlan.swift:348: function too complex, complexity 17, limit 10
+- MarkView/Models/Cockpit/CockpitPlan.swift:396: function too complex, complexity 15, limit 10
+- MarkView/Models/Cockpit/CockpitPlan.swift:599: too many parameters, parameters 8, limit 5
+
+Done when a check of the Audit no longer finds these problems.
+
+
+## Problem
+
+## Scope

@@ -1,0 +1,40 @@
+---
+type: feature
+id: simplify-agentbrowserregistration-swift-4-problems
+title: Simplify AgentBrowserRegistration.swift (4 problems)
+status: backlog
+owner: Boris Tsekinovsky
+created: 2026-12-23
+provenance: Created manually
+understanding:
+  Problem: unknown
+  Target Users: unknown
+  Primary Workflow: unknown
+  Permissions: unknown
+  Failure Scenarios: unknown
+  Data Model: unknown
+  Notifications: unknown
+  Security: unknown
+  Analytics: unknown
+  Dependencies: unknown
+  Acceptance Criteria: unknown
+schema: 1
+---
+
+# Simplify AgentBrowserRegistration.swift (4 problems)
+
+## Idea
+
+From the Project Audit.
+
+- MarkView/Models/Browser/AgentBrowserRegistration.swift:94: function too complex, complexity 14, limit 10
+- MarkView/Models/Browser/AgentBrowserRegistration.swift:48: function too complex, complexity 12, limit 10
+- MarkView/Models/Browser/AgentBrowserRegistration.swift:48: nesting too deep, levels 5, limit 4
+- MarkView/Models/Browser/AgentBrowserRegistration.swift:94: nesting too deep, levels 5, limit 4
+
+Done when a check of the Audit no longer finds these problems.
+
+
+## Problem
+
+## Scope
