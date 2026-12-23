@@ -163,11 +163,10 @@ final class AuditFindingsTests: XCTestCase {
         XCTAssertEqual(apply.acceptance, "complexity of Store.apply ≤ 10 (now 14); parameters of Store.apply ≤ 5 (now 9)")
         XCTAssertEqual(apply.severity, .high, "nine parameters is past the high threshold")
 
-        let spot = try XCTUnwrap(measured.hotspots(period: .sixMonths, of: Set(measured.files.map(\.path))).first)
-        let hotspot = AuditFindings.finding(for: spot, period: .sixMonths)
-        file.add(hotspot)
-        XCTAssertEqual(hotspot.acceptance, "hotspot score of App/Sync/Engine.swift below 500 (commits × summed complexity, 6 months)")
-        XCTAssertEqual(hotspot.evidence.map(\.text), ["App/Sync/Engine.swift:1-200"])
+        // A hotspot finding made by an earlier version is still in the file of a project.
+        file.add(AuditFinding(key: "measured|hotspot|App/Sync/Engine.swift", title: "App/Sync/Engine.swift: changed in 25 commits", severity: .medium,
+                              effort: .large, principle: .size, evidence: [AuditEvidence(path: "App/Sync/Engine.swift", startLine: 1, endLine: 200)],
+                              recommendation: "Split it.", acceptance: "hotspot score below 500", measured: true))
         file.decide([key], .sent(assistant: "Claude Code"))
 
         // A pass that reads the file leaves a measured finding alone.

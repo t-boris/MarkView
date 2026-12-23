@@ -90,7 +90,9 @@ struct AuditView: View {
             }
             Text("SCOPE").uiFont(size: 10, weight: .semibold).foregroundColor(palette.textDim).padding(.top, 16).padding(.horizontal, 10)
             scope("Whole project", "folder", .project)
-            scope("Pull request…", "arrow.triangle.pull", .change)
+            scope("Changes, pull request…", "arrow.triangle.pull", .change)
+            Text("What a branch or the working copy adds, before a commit or a merge.")
+                .uiFont(size: 10.5).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 10)
             Spacer()
         }
         .padding(10).frame(width: 196).background(palette.bgSidebar)
@@ -152,7 +154,7 @@ struct AuditView: View {
     private var header: some View {
         HStack(spacing: 10) {
             if host.mode == .change {
-                Text("Pull request").uiFont(size: 14, weight: .semibold).foregroundColor(palette.textBright)
+                Text("Changes").uiFont(size: 14, weight: .semibold).foregroundColor(palette.textBright)
                 AuditChangePicker(host: host)
             } else {
                 Text(shownFile == nil ? section.rawValue : "File").uiFont(size: 14, weight: .semibold).foregroundColor(palette.textBright)

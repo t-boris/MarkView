@@ -225,25 +225,4 @@ final class AuditProblemsTests: XCTestCase {
         XCTAssertEqual(Set(none.nodes.map(\.id)), ["cart|", "price|"])
         XCTAssertNil(none.conformance)
     }
-
-    /// Not a check: prints what the rules find in this repository, to judge their noise. Run with AUDIT_TRIAL=<repo root>.
-    func testTrialOnARealProject() async throws {
-        guard let root = ProcessInfo.processInfo.environment["AUDIT_TRIAL"] else { throw XCTSkip("no AUDIT_TRIAL") }
-        let started = Date()
-        let files = await AuditSource.readFiles(root: URL(fileURLWithPath: root))
-        let measured = await AuditSource.measure(files.texts)
-        let read = Date()
-        var all: [AuditProblem] = []
-        for measurement in measured { all += AuditScan.file(AuditScan.FileInput(measurement: measurement, text: files.texts[measurement.file.path] ?? "")) }
-        let scanned = Date()
-        let production = Set(measured.filter { !$0.file.isTest && $0.file.hasFunctionReader }.map(\.file.path))
-        let blocks = AuditScan.repeatedBlocks(files.texts.filter { production.contains($0.key) }, minimum: 20)
-        print("TRIAL files \(measured.count) read+measure \(read.timeIntervalSince(started)) scan \(scanned.timeIntervalSince(read)) dup \(Date().timeIntervalSince(scanned)) blocks \(blocks.count)")
-        for rule in AuditRule.allCases {
-            let of = all.filter { $0.rule == rule }
-            print("TRIAL", rule.rawValue, of.count, "high", of.filter { $0.level == .high }.count)
-            for problem in of.prefix(4) { print("TRIAL    ", problem.place, "|", problem.title, "|", problem.snippet.prefix(70)) }
-        }
-        for block in blocks.sorted(by: { $0.lines > $1.lines }).prefix(6) { print("TRIAL dup", block.lines, block.path, block.line, block.otherPath, block.otherLine) }
-    }
 }

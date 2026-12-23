@@ -194,16 +194,6 @@ public struct AuditHotspot: Equatable, Sendable, Identifiable {
     public var id: String { file.path }
 }
 
-public struct AuditModuleRow: Equatable, Sendable, Identifiable {
-    /// The module's folder, or "" for files in the project's root.
-    public let module: String
-    public let totals: AuditTotals
-    public let hotspotScore: Int
-    /// Dependency-rule violations that start or end in the module; 0 while the rule is not checked.
-    public var violations = 0
-    public var id: String { module }
-}
-
 extension AuditRun {
     /// The folders the project falls into (REQ-010): the top-level folders, with a folder that holds more than a quarter
     /// of the production code split into its subfolders, down to four levels. A file belongs to the deepest module above it.
@@ -302,25 +292,5 @@ extension AuditRun {
             return hotspot.score > 0 ? hotspot : nil
         }
         .sorted { ($0.score, $1.file.path) > ($1.score, $0.file.path) }
-    }
-
-    /// One row per module, by hotspot score, for the whole-project summary (REQ-010).
-    public func moduleRows(period: AuditPeriod) -> [AuditModuleRow] {
-        let all = modules
-        let byModule = Dictionary(grouping: files.filter { !$0.isTest }) { Self.module(of: $0.path, in: all) }
-        return byModule.map { module, chosen in
-            let score = chosen.reduce(0) { $0 + (churn[$1.path]?.commits[period.rawValue] ?? 0) * $1.complexity }
-            var row = AuditModuleRow(module: module, totals: totals(files: chosen), hotspotScore: score)
-            row.violations = layers?.violations(in: Set(chosen.map(\.path))).count ?? 0
-            return row
-        }
-        .sorted { ($0.hotspotScore, $1.module) > ($1.hotspotScore, $0.module) }
-    }
-
-    /// Functions past at least the first threshold of any measure, worst first.
-    public func functionsOverThreshold(of paths: Set<String>, tests: Bool) -> [AuditFunction] {
-        let testPaths = Set(files.filter(\.isTest).map(\.path))
-        return functions.filter { paths.contains($0.path) && testPaths.contains($0.path) == tests && $0.worstLevel > .ok }
-            .sorted { ($0.complexity, $0.length, $1.path, $1.line) > ($1.complexity, $1.length, $0.path, $0.line) }
     }
 }

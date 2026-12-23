@@ -87,11 +87,11 @@ extension AuditHost {
     /// Looks at the files a moment after the last change: several saves in a row are one check.
     func scheduleCheck(after seconds: Double = 1.5) {
         guard watching, let root else { return }
-        storeWatchTask(Task { [weak self] in
+        watch { [weak self] in
             if seconds > 0 { try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) }
             guard !Task.isCancelled else { return }
             await self?.checkChanges(root: root)
-        })
+        }
     }
 
     private func checkChanges(root: URL) async {

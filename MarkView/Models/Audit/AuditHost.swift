@@ -466,6 +466,10 @@ final class AuditHost: ObservableObject {
             guard !Task.isCancelled, let self, self.root?.standardizedFileURL == root.standardizedFileURL else { return }
             self.changeSources = sources
             self.listingChanges = false
+            // Before a commit: the scope opens on the working copy (the branch's commits and what is not committed yet).
+            if self.changeSource == nil, self.mode == .change, !self.isBusy, let local = sources.first(where: { $0.id == "local" }) {
+                self.choose(change: local)
+            }
         }, for: Self.sourcesKey)
     }
 
@@ -768,5 +772,8 @@ final class AuditHost: ObservableObject {
         tasks.cancel(key: Self.watchKey)
     }
 
-    func storeWatchTask(_ task: Task<Void, Never>) { tasks.store(task, for: Self.watchKey) }
+    /// The one look at the changed files that is waiting or running; a new one replaces it, and closing the tab ends it.
+    func watch(_ look: @escaping @MainActor () async -> Void) {
+        tasks.store(Task { await look() }, for: Self.watchKey)
+    }
 }

@@ -234,8 +234,6 @@ final class CodeAuditTests: XCTestCase {
         XCTAssertEqual(AuditRun.module(of: "App/Sync/Engine.swift", in: run.modules), "App/Sync")
         XCTAssertEqual(AuditRun.module(of: "main.swift", in: run.modules), "")
         XCTAssertEqual(run.paths(inModules: ["App/Sync"]), ["App/Sync/Engine.swift"])
-        XCTAssertEqual(run.moduleRows(period: .sixMonths).map { "\($0.module)=\($0.hotspotScore)" },
-                       ["App/Sync=500", "App/Cart=120", "=0", "App/UI=0", "Tools=0"])
     }
 
     func testTotalsSeparateTestsAndFollowTheScope() {
@@ -248,7 +246,6 @@ final class CodeAuditTests: XCTestCase {
         let tests = run.totals(of: all, tests: true)
         XCTAssertEqual([tests.files, tests.complexityHigh, tests.lengthHigh], [1, 1, 1])
         XCTAssertEqual(run.totals(of: run.paths(inModules: ["App/Cart"]), tests: false).complexityWarning, 1)
-        XCTAssertEqual(run.functionsOverThreshold(of: all, tests: false).map(\.name), ["reconcile", "apply"])
         XCTAssertEqual(run.skippedCount(.dependenciesAndBuild), 7)
         XCTAssertEqual(try JSONDecoder().decode(AuditRun.self, from: JSONEncoder().encode(run)), run)
     }

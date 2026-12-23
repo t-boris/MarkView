@@ -401,18 +401,6 @@ public enum AuditFindings {
                 : "UI, storage, network or process framework uses in \(violation.path) = 0",
             measured: true)
     }
-
-    /// A hotspot as a finding the person makes (REQ-006).
-    public static func finding(for hotspot: AuditHotspot, period: AuditPeriod) -> AuditFinding {
-        AuditFinding(
-            key: "measured|hotspot|\(hotspot.file.path)",
-            title: "\(hotspot.file.path): changed in \(hotspot.commits) commits, summed complexity \(hotspot.file.complexity)",
-            severity: .medium, effort: .large, principle: .size,
-            evidence: [AuditEvidence(path: hotspot.file.path, startLine: 1, endLine: max(1, hotspot.file.lines))],
-            recommendation: "Find what changes together in this file and move each reason to change into a unit of its own.",
-            acceptance: "hotspot score of \(hotspot.file.path) below \(hotspot.score) (commits × summed complexity, \(period.title.lowercased()))",
-            measured: true)
-    }
 }
 
 extension AuditFindingsFile {

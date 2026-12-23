@@ -620,6 +620,7 @@ final class AuditHostTests: XCTestCase {
         host.show(mode: .change)
         await wait("the changes are listed") { !host.listingChanges }
         XCTAssertEqual(host.changeSources.map(\.id), ["local", "rev:feature"], "this checkout, then the other branches; no pull request without GitHub")
+        XCTAssertEqual(host.changeSource?.id, "local", "before a commit: the scope opens on the working copy")
         let branch = try XCTUnwrap(host.changeSources.last)
         host.choose(change: branch)
         XCTAssertNil(host.change)
