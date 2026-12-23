@@ -31,11 +31,11 @@ extension AuditHost {
         update { $0.set(rule, on: on) }
     }
 
-    /// Changes a rule's limits and checks the project again with them.
+    /// Changes a rule's limits and applies them to the files of the last check.
     func set(_ rule: AuditRule, warning: Int, high: Int) {
         let before = settings.limits
         update { $0.set(rule, warning: warning, high: high) }
-        if settings.limits != before { start() }
+        if settings.limits != before { applyLimits() }
     }
 
     /// Ignore: the chosen problems are not shown or counted again.
@@ -122,9 +122,10 @@ extension AuditHost {
         replaceRun(updated, root: root)
     }
 
-    /// Adds what differs between two checks to the feed and saves it.
+    /// Adds what differs between two checks to the feed and saves it. Two checks with different limits are not compared:
+    /// what differs there is the limit, not the code.
     func note(from before: AuditRun?, to after: AuditRun, at date: Date) {
-        guard let root, let old = before?.problems else { return }
+        guard let root, let before, let old = before.problems, before.limits == after.limits else { return }
         let change = AuditProblemChange.between(old.filter(settings.shows), (after.problems ?? []).filter(settings.shows))
         guard !change.isEmpty else { return }
         var updated = feed

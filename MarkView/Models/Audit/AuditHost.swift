@@ -297,6 +297,39 @@ final class AuditHost: ObservableObject {
             }
             self.check = state
             self.finish(finished, root: root, seconds: Date().timeIntervalSince(started))
+            // Files saved during the check are looked at now.
+            self.scheduleCheck(after: 0)
+        }, for: Self.runKey)
+    }
+
+    /// A limit changed: the files of the last check are scanned again with it. Nothing is listed or measured again, and
+    /// the feed says nothing, because the code did not change. A window that has not looked at the files yet checks everything.
+    func applyLimits() {
+        guard !isBusy, mode == .project, let root, let current = run else { return }
+        guard !check.texts.isEmpty else {
+            start()
+            return
+        }
+        stage = .layers
+        tasks.cancel(key: Self.watchKey)
+        let settings = self.settings
+        let kept = check
+        tasks.store(Task { [weak self] in
+            var state = kept
+            await AuditCheck.update(&state, texts: kept.texts, settings: settings)
+            guard !Task.isCancelled else { return }
+            let rulesFile = Self.rulesFile(root)
+            let checked = state
+            let updated = await Task.detached { () -> AuditRun in
+                var run = current
+                AuditCheck.apply(checked, to: &run, rulesFile: try? Data(contentsOf: rulesFile), settings: settings)
+                return run
+            }.value
+            guard !Task.isCancelled, let self, self.root?.standardizedFileURL == root.standardizedFileURL else { return }
+            self.stage = nil
+            self.check = checked
+            self.replaceRun(updated, root: root)
+            self.scheduleCheck(after: 0)
         }, for: Self.runKey)
     }
 

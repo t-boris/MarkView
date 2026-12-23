@@ -139,6 +139,8 @@ public struct AuditRun: Codable, Equatable, Sendable {
     public var problems: [AuditProblem]?
     /// The project's logical components (REQ-013), or nil when they were not worked out.
     public var components: [AuditComponent]?
+    /// The limits the problems were found with (rule -> warning, high), or nil in a run from before the rules.
+    public var limits: [String: [Int]]?
     /// The components in their layers and what depends on what, or nil when the components are not known.
     public var architecture: AuditArchitecture?
 

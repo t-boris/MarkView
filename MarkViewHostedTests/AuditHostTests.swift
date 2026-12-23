@@ -106,17 +106,17 @@ final class AuditHostTests: XCTestCase {
         XCTAssertEqual(run.files.map(\.path), ["App/Cart/Store.swift", "App/Sync/Engine.swift", "App/UI/Screen.swift", "AppTests/EngineTests.swift"])
         XCTAssertEqual(run.history, .notARepository, "REQ-003: a folder that is not a repository is measured without history")
         XCTAssertEqual(run.skippedCount(.notSource), 1)
-        let reconcile = try XCTUnwrap(run.functionsOverThreshold(of: host.scopePaths, tests: false).first)
-        XCTAssertEqual([reconcile.name, "\(reconcile.complexity)", "\(reconcile.line)"], ["Engine.reconcile", "13", "2"])
+        let reconcile = try XCTUnwrap(host.problems.first { $0.rule == .complexFunction })
+        XCTAssertEqual([reconcile.symbol, "\(reconcile.value ?? 0)", "\(reconcile.line)", reconcile.path], ["Engine.reconcile", "13", "2", "App/Sync/Engine.swift"],
+                       "REQ-011: what a rule finds is a problem with its place and its number")
         XCTAssertNil(host.problem)
         let written = try fm.subpathsOfDirectory(atPath: root.path).filter { $0.hasPrefix(".dde") }.sorted()
         XCTAssertEqual(written, [".dde", ".dde/audit", ".dde/audit/last-run.json"], "REQ-009: the only writes are under .dde/audit")
 
-        // REQ-010: a module is a view over the run.
-        XCTAssertEqual(run.modules, ["App/Cart", "App/Sync", "App/UI"])
-        host.show(module: "App/Cart")
-        XCTAssertEqual(host.scopePaths, ["App/Cart/Store.swift"])
-        XCTAssertTrue(run.functionsOverThreshold(of: host.scopePaths, tests: false).isEmpty)
+        // REQ-013: the components come from the grouping Code Organism uses, and every problem belongs to one.
+        XCTAssertFalse(host.components.components.isEmpty)
+        XCTAssertNotNil(host.components.component(of: reconcile.path))
+        XCTAssertFalse(try XCTUnwrap(run.architecture).nodes.isEmpty)
 
         // REQ-007: the saved run is shown again by a new window.
         let reopened = makeHost(root)
@@ -141,7 +141,7 @@ final class AuditHostTests: XCTestCase {
         // The folder changes: the other project's run is not shown.
         host.projectClosed()
         XCTAssertNil(host.run)
-        XCTAssertTrue(host.scope.isEmpty)
+        XCTAssertTrue(host.problems.isEmpty)
     }
 
     /// REQ-004: no rules file -> a proposal and nothing checked; accepted -> the file is in the project and the rule is checked;
@@ -185,8 +185,9 @@ final class AuditHostTests: XCTestCase {
         XCTAssertEqual(check.violations.map { "\($0.path):\($0.line) \($0.layers) \($0.what)" },
                        ["App/Domain/Order.swift:2 Domain imports SwiftUI (UI)", "App/Domain/Order.swift:4 Domain → UI uses OrderScreen"])
         XCTAssertEqual(check.cycles, [["Domain", "UI"]])
-        XCTAssertEqual(Dictionary(uniqueKeysWithValues: run.moduleRows(period: .sixMonths).map { ($0.module, $0.violations) }),
-                       ["App": 2, "Scripts": 0], "a module's violations start or end in it")
+        XCTAssertEqual(host.problems.filter { $0.group == .architecture }.map { "\($0.rule.rawValue) \($0.path):\($0.line)" }.sorted(),
+                       ["dependsOutward App/Domain/Order.swift:4", "layerCycle :0", "pureLayer App/Domain/Order.swift:2"],
+                       "REQ-011: what breaks the dependency rule is listed with the other problems")
         XCTAssertEqual(SchemaVersionedStore<AuditRun>().load(from: AuditHost.runFile(root)).value, run, "the check is saved with the run")
 
         // A violation becomes a finding, and is gone when the next run no longer reports it.
@@ -358,9 +359,6 @@ final class AuditHostTests: XCTestCase {
         XCTAssertFalse(plan.assistant.isEmpty)
         host.fileLimit = 2
         XCTAssertEqual(host.passPlan?.files, 2, "REQ-005: the person chooses how many files are read")
-        host.show(module: "App/Cart")
-        XCTAssertEqual(host.passPlan?.slices.map(\.files), [["App/Cart/Store.swift"]], "REQ-010: a pass reads the chosen modules")
-        host.show(module: nil)
         host.fileLimit = AuditFindings.defaultFileCount
         XCTAssertTrue(script.seen.isEmpty)
         XCTAssertNil(host.findings.date)
@@ -482,6 +480,90 @@ final class AuditHostTests: XCTestCase {
         await wait("the last pass ends") { fresh.pass == nil && fresh.findings.slices.allSatisfy { $0.state == .read } }
         XCTAssertEqual(fresh.findings.findings.map(\.gone), [true, false], "the assistant's finding is gone; the measured one is still over its threshold")
         XCTAssertEqual(fresh.findings.findings[0].decision, .sent(assistant: "Claude Code"))
+    }
+
+    /// REQ-011, REQ-012, REQ-015: a rule is turned off and given its own limit, a problem is ignored, the chosen problems become
+    /// a plan whose step is done when the code is corrected, and a watched project reports what a saved file changed.
+    @MainActor func testRulesWatchFeedAndPlan() async throws {
+        // Under the home folder: the temporary folder is behind a link, and the file events name its real path.
+        let root = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".markview-audit-watch-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fm = FileManager.default
+        try fm.createDirectory(at: root.appendingPathComponent("App/Sync"), withIntermediateDirectories: true)
+        func engine(branches: Int, swallow: Bool) -> String {
+            let lines = (0..<branches).map { "        if value == \($0) { return \($0) }" }.joined(separator: "\n")
+            return "struct Engine {\n    func reconcile(_ value: Int) -> Int {\n\(lines)\n        return -1\n    }\n"
+                + (swallow ? "    func load() {\n        do { try read() } catch {}\n    }\n    func read() throws {}\n" : "") + "}\n"
+        }
+        func write(_ text: String) throws {
+            try text.write(to: root.appendingPathComponent("App/Sync/Engine.swift"), atomically: true, encoding: .utf8)
+        }
+        func wait(_ what: String, until done: () -> Bool) async {
+            for _ in 0..<750 where !done() { try? await Task.sleep(nanoseconds: 20_000_000) }
+            XCTAssertTrue(done(), what)
+        }
+        try write(engine(branches: 12, swallow: true))
+
+        let host = makeHost(root)
+        defer { host.close() }
+        host.prepare(root)
+        host.start()
+        await wait("the first check ends") { host.stage == nil && host.run != nil }
+        XCTAssertEqual(Set(host.problems.map(\.rule)), [.complexFunction, .swallowedError])
+        XCTAssertTrue(host.feed.events.isEmpty, "the first check has nothing to compare with")
+        let complex = try XCTUnwrap(host.problems.first { $0.rule == .complexFunction })
+        let swallowed = try XCTUnwrap(host.problems.first { $0.rule == .swallowedError })
+        XCTAssertEqual(swallowed.line, 18)
+
+        // REQ-011: a rule's limit is the project's own, and a rule can be off.
+        host.set(.complexFunction, warning: 20, high: 30)
+        await wait("the rules are applied again") { host.stage == nil && !host.problems.contains { $0.rule == .complexFunction } }
+        host.set(.complexFunction, warning: 10, high: 20)
+        await wait("the limit is back") { host.stage == nil && host.problems.contains { $0.rule == .complexFunction } }
+        host.set(.swallowedError, on: false)
+        XCTAssertEqual(host.problems.map(\.rule), [.complexFunction], "a rule that is off reports nothing")
+        host.set(.swallowedError, on: true)
+        host.ignore([complex.key])
+        XCTAssertEqual(host.problems.map(\.rule), [.swallowedError], "an ignored problem is not listed")
+        let reopened = makeHost(root)
+        reopened.prepare(root)
+        XCTAssertEqual(reopened.settings, host.settings, "the rules of a project are saved with it")
+        XCTAssertEqual(reopened.problems.map(\.rule), [.swallowedError])
+        host.restoreIgnored()
+        XCTAssertEqual(host.problems.count, 2)
+
+        // REQ-015: the chosen problems become a plan, safety first; nothing is sent to an assistant.
+        host.addToPlan(Set(host.problems.map(\.key)))
+        XCTAssertEqual(host.plan.steps.map(\.group), [.safety, .cleanCode])
+        XCTAssertEqual(host.plan.steps.map { host.open($0) }, [1, 1])
+        XCTAssertTrue(host.planText.contains("App/Sync/Engine.swift"))
+
+        // REQ-012: a watched project is checked when a file is saved, and what changed is listed.
+        host.setWatching(true)
+        XCTAssertTrue(host.watching)
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        try write(engine(branches: 12, swallow: false))
+        await wait("the saved file is checked") { !host.problems.contains { $0.rule == .swallowedError } }
+        XCTAssertEqual(host.feed.events.map { "\($0.kind.rawValue) \($0.problem.rule.rawValue)" }, ["fixed swallowedError"])
+        XCTAssertEqual(host.plan.steps.map { host.open($0) }, [0, 1], "a step is done when the check no longer finds its problems")
+        try write(engine(branches: 24, swallow: false))
+        await wait("the worse function is noticed") { host.feed.events.count == 2 }
+        XCTAssertEqual(host.feed.events.first.map { "\($0.kind.rawValue) \($0.problem.rule.rawValue) \($0.problem.value ?? 0)" }, "worse complexFunction 25")
+        XCTAssertNotNil(host.lastCheck)
+
+        // The choice to watch and the feed are the project's: another window finds them.
+        let later = makeHost(root)
+        defer { later.close() }
+        later.prepare(root)
+        XCTAssertTrue(later.watching)
+        XCTAssertEqual(later.feed.events.count, 2)
+        XCTAssertEqual(later.plan, host.plan)
+        host.setWatching(false)
+        try write(engine(branches: 3, swallow: false))
+        try? await Task.sleep(nanoseconds: 2_500_000_000)
+        XCTAssertEqual(host.feed.events.count, 2, "a project that is not watched is checked only on request")
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: ProjectPaths.auditFolder(root).path).sorted(),
+                       ["feed.json", "last-run.json", "plan.json", "rule-settings.json", "watch.json"], "REQ-009: the only writes are under .dde/audit")
     }
 
     /// REQ-010, pull request scope: a branch is audited against the default branch without a checkout, what it introduced is told

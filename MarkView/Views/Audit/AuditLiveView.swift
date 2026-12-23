@@ -1,0 +1,162 @@
+import SwiftUI
+#if canImport(MarkViewCore)
+import MarkViewCore
+#endif
+
+/// The main screen of the Audit (Project Audit, REQ-012): what the checks noticed, newest first, beside today's counts,
+/// the files that are changing and the open problems by kind.
+struct AuditLiveView: View {
+    @Environment(\.palette) private var palette
+    @ObservedObject var host: AuditHost
+    let show: (AuditProblem) -> Void
+    let seeAll: (AuditRuleGroup?) -> Void
+    @State private var kind: AuditFeedEvent.Kind?
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 14) {
+            AuditPanel(title: "") { feed }
+            VStack(spacing: 14) {
+                today
+                changing
+                byKind
+                AuditPanel(title: "How it watches") {
+                    Text("The measured rules run on the files that changed, a moment after they are saved, with no assistant call. "
+                         + "The assistant reads code only when you ask for a review.")
+                        .uiFont(size: 11.5).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(width: 320)
+        }
+    }
+
+    private var events: [AuditFeedEvent] {
+        host.feed.events.filter { event in kind == nil || event.kind == kind || (kind == .appeared && event.kind == .worse) }
+    }
+
+    @ViewBuilder
+    private var feed: some View {
+        HStack(spacing: 6) {
+            Text("WHAT CHANGED WHILE YOU WORK").uiFont(size: 10, weight: .semibold).foregroundColor(palette.textDim)
+            Spacer()
+            chip("All", nil)
+            chip("New", .appeared)
+            chip("Fixed", .fixed)
+        }
+        if events.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(host.feed.events.isEmpty ? "Nothing has changed since the last check" : "Nothing of this kind yet")
+                    .uiFont(size: 14, weight: .semibold).foregroundColor(palette.textBright)
+                Text(host.watching
+                     ? "The audit is watching. When a saved file adds a problem, makes one worse or removes one, it is listed here."
+                     : "Turn on Watch continuously and the audit checks every file you or an assistant saves, and lists here what appeared, "
+                       + "got worse or was fixed. Without it, the list grows with every Check everything now.")
+                    .uiFont(size: 12).foregroundColor(palette.text).fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    if !host.watching { Button("Watch continuously") { host.setWatching(true) }.controlSize(.small) }
+                    Button("See the \(host.problems.count.formatted()) open problems") { seeAll(nil) }.controlSize(.small)
+                }
+            }
+            .padding(.vertical, 18)
+        } else {
+            ForEach(Array(events.prefix(120).enumerated()), id: \.element.id) { index, event in
+                if index > 0 { Divider().background(palette.border) }
+                row(event)
+            }
+            if events.count > 120 {
+                Text("The newest 120 of \(events.count.formatted()) are shown.").uiFont(size: 11).foregroundColor(palette.textDim)
+            }
+        }
+    }
+
+    private func chip(_ title: String, _ value: AuditFeedEvent.Kind?) -> some View {
+        Button { kind = value } label: {
+            Text(title).uiFont(size: 11, weight: kind == value ? .semibold : .regular)
+                .foregroundColor(kind == value ? palette.textBright : palette.textDim)
+                .padding(.horizontal, 9).padding(.vertical, 2)
+                .background(kind == value ? palette.bgActive : palette.bgInput).cornerRadius(10)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func row(_ event: AuditFeedEvent) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Text(event.date.formatted(date: Calendar.current.isDateInToday(event.date) ? .omitted : .abbreviated, time: .shortened))
+                .uiFont(size: 11).foregroundColor(palette.textDim).monospacedDigit().frame(width: 62, alignment: .leading).padding(.top, 10)
+            AuditProblemRow(problem: marked(event), component: host.component(of: event.problem), label: event.title,
+                            showWhy: event.kind != .fixed, open: { show(event.problem) }) {
+                if event.kind == .fixed {
+                    Text("fixed").uiFont(size: 11).foregroundColor(palette.green)
+                } else {
+                    HStack(spacing: 6) {
+                        Button("Ignore") { host.ignore([event.problem.key]) }.controlSize(.small)
+                        Button("Show") { show(event.problem) }.controlSize(.small)
+                        Button(host.plan.problemKeys.contains(event.problem.key) ? "In the plan" : "Add to plan") { host.addToPlan([event.problem.key]) }
+                            .controlSize(.small).disabled(host.plan.problemKeys.contains(event.problem.key))
+                    }
+                }
+            }
+        }
+    }
+
+    /// A fixed problem is drawn with the colour of "good", whatever its level was.
+    private func marked(_ event: AuditFeedEvent) -> AuditProblem {
+        guard event.kind == .fixed else { return event.problem }
+        let problem = event.problem
+        return AuditProblem(rule: problem.rule, path: problem.path, line: problem.line, symbol: problem.symbol, level: .ok, value: problem.value,
+                            detail: problem.detail, snippet: "", ordinal: problem.ordinal)
+    }
+
+    private var today: some View {
+        let counts = host.feed.counts(since: Calendar.current.startOfDay(for: Date()))
+        return AuditPanel(title: "Today") {
+            HStack(alignment: .firstTextBaseline, spacing: 14) {
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Text(host.problems.count.formatted()).uiFont(size: 26, weight: .semibold).foregroundColor(palette.textBright).monospacedDigit()
+                    Text("open").uiFont(size: 12).foregroundColor(palette.textDim)
+                }
+                Text("+\(counts.appeared) new").uiFont(size: 12, weight: .medium).foregroundColor(counts.appeared > 0 ? palette.red : palette.textDim)
+                Text("−\(counts.fixed) fixed").uiFont(size: 12, weight: .medium).foregroundColor(counts.fixed > 0 ? palette.green : palette.textDim)
+            }
+            if let previous = host.run?.previous {
+                Text("The check before this one was on \(previous.date.formatted(date: .abbreviated, time: .shortened)).")
+                    .uiFont(size: 11).foregroundColor(palette.textDim)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var changing: some View {
+        let day = Calendar.current.startOfDay(for: Date())
+        let recent = host.feed.events.filter { $0.date >= day && !$0.problem.path.isEmpty }
+        let paths = recent.map(\.problem.path).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+        if !paths.isEmpty {
+            AuditPanel(title: "Files that changed today") {
+                ForEach(paths.prefix(8), id: \.self) { path in
+                    let net = recent.filter { $0.problem.path == path }.reduce(0) { $0 + ($1.kind == .appeared ? 1 : $1.kind == .fixed ? -1 : 0) }
+                    HStack {
+                        Text((path as NSString).lastPathComponent).uiFont(size: 12, design: .monospaced).foregroundColor(palette.accent)
+                            .lineLimit(1).truncationMode(.middle).help(path)
+                        Spacer()
+                        Text(net > 0 ? "+\(net)" : net < 0 ? "−\(-net)" : "0").uiFont(size: 12, weight: .medium)
+                            .foregroundColor(net > 0 ? palette.red : net < 0 ? palette.green : palette.textDim).monospacedDigit()
+                    }
+                }
+            }
+        }
+    }
+
+    private var byKind: some View {
+        let problems = host.problems
+        let counts = AuditRuleGroup.allCases.map { group in (group, problems.filter { $0.group == group }.count) }
+        let largest = counts.map(\.1).max() ?? 0
+        return AuditPanel(title: "Open, by kind") {
+            ForEach(counts, id: \.0) { group, count in
+                Button { seeAll(group) } label: {
+                    AuditBar(name: group.title, value: count, largest: largest, color: palette.color(of: group)).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            Button("See all \(problems.count.formatted())") { seeAll(nil) }.controlSize(.small).padding(.top, 4)
+        }
+    }
+}

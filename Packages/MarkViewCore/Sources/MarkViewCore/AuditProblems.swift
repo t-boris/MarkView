@@ -668,6 +668,7 @@ public enum AuditCheck {
         run.files = measured.map(\.file)
         run.functions = measured.flatMap(\.functions)
         run.types = measured.flatMap(\.types)
+        run.limits = settings.limits
         let dependencies = AuditLayers.read(texts: state.texts, types: run.types)
         run.checkLayers(rulesFile: rulesFile, dependencies: dependencies)
         if let components = run.components {
