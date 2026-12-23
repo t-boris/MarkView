@@ -742,7 +742,7 @@ enum StaticImportParser {
         return nil
     }
 
-    private static func resolveJSTSPath(
+    static func resolveJSTSPath(
         specifier: String,
         fromPath: String,
         knownPaths: Set<String>
@@ -877,7 +877,7 @@ enum StaticImportParser {
         )
     }
 
-    private static func resolvePythonModule(
+    static func resolvePythonModule(
         moduleSpec: String,
         fromPath: String,
         knownPaths: Set<String>

@@ -15,6 +15,7 @@ final class AuditHost: ObservableObject {
         case listing
         case measuring(files: Int)
         case history
+        case layers
         /// Reading and measuring both sides of a change.
         case change
     }
@@ -99,6 +100,11 @@ final class AuditHost: ObservableObject {
 
     static func runFile(_ root: URL) -> URL {
         ProjectPaths.auditFolder(root).appendingPathComponent("last-run.json")
+    }
+
+    /// The project's layers (REQ-004): one file in the project folder, read and edited by the person, committed with the code.
+    static func rulesFile(_ root: URL) -> URL {
+        root.appendingPathComponent(AuditRules.fileName)
     }
 
     static func findingsFile(_ root: URL) -> URL {
@@ -187,9 +193,17 @@ final class AuditHost: ObservableObject {
             let git = await AuditSource.readGit(root: root)
             guard !Task.isCancelled, let self, self.root?.standardizedFileURL == root.standardizedFileURL else { return }
             // Whole seconds: the saved file keeps no fraction, and the run shown must equal the run read back.
-            let finished = AuditRun(date: Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down)), commit: git.commit, uncommittedFiles: git.uncommittedFiles, history: git.history,
-                                    files: measured.map(\.file), functions: measured.flatMap(\.functions),
-                                    types: measured.flatMap(\.types), skipped: files.skipped)
+            let measuredRun = AuditRun(date: Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down)), commit: git.commit, uncommittedFiles: git.uncommittedFiles, history: git.history,
+                                       files: measured.map(\.file), functions: measured.flatMap(\.functions),
+                                       types: measured.flatMap(\.types), skipped: files.skipped)
+            self.stage = .layers
+            let rulesFile = Self.rulesFile(root)
+            let finished = await Task.detached { () -> AuditRun in
+                var run = measuredRun
+                run.checkLayers(rulesFile: try? Data(contentsOf: rulesFile), texts: files.texts)
+                return run
+            }.value
+            guard !Task.isCancelled, self.root?.standardizedFileURL == root.standardizedFileURL else { return }
             self.finish(finished, root: root, seconds: Date().timeIntervalSince(started))
         }, for: Self.runKey)
     }
@@ -217,6 +231,44 @@ final class AuditHost: ObservableObject {
         }
         // Counts and the duration only; no path and no file content (REQ-009).
         AppLog.store.info("Audit run: \(finished.files.count) files, \(finished.functions.count) functions, \(Int(seconds * 1000)) ms")
+    }
+
+    // MARK: Layers (REQ-004)
+
+    /// Accept and check: the proposed layers become the project's rules file and the audit runs again with them.
+    /// A rules file that already exists is never replaced.
+    func acceptProposal() {
+        guard writeProposal() else { return }
+        start()
+    }
+
+    /// Edit the file: the rules file opens in the window. Without one, the proposal is saved first, so that there is
+    /// something to edit; the next run checks what the file says then.
+    func editRules() {
+        guard let root, writeProposal() else { return }
+        open(Self.rulesFile(root))
+    }
+
+    private func writeProposal() -> Bool {
+        guard !isBusy, let root else { return false }
+        let file = Self.rulesFile(root)
+        if FileManager.default.fileExists(atPath: file.path) { return true }
+        guard let proposal = run?.proposal else { return false }
+        do {
+            try AtomicFile.write(Data(proposal.text().utf8), to: file)
+            return true
+        } catch {
+            problem = "\(AuditRules.fileName) could not be written: \(error.localizedDescription)"
+            return false
+        }
+    }
+
+    /// A violation of the dependency rule becomes a finding; returns its key.
+    @discardableResult
+    func makeFinding(violation: AuditViolation) -> String {
+        let key = findings.add(AuditFindings.finding(for: violation))
+        saveFindings()
+        return key
     }
 
     // MARK: A change (REQ-010)
@@ -274,7 +326,13 @@ final class AuditHost: ObservableObject {
             switch outcome {
             case .failure(let failure):
                 self.changeProblem = failure.message
-            case .success(let audited):
+            case .success(var audited):
+                self.stage = .layers
+                audited.run.violations = await AuditChangeReader.violations(of: audited, root: root)
+                // The findings made from violations are judged against the changed files' violations.
+                audited.run.after.layers = audited.run.violations.map { AuditLayerCheck(layers: [], violations: $0.map(\.violation)) }
+                guard !Task.isCancelled, self.root?.standardizedFileURL == root.standardizedFileURL, self.changeSource == source else { return }
+                self.stage = nil
                 self.finish(change: audited, source: source, root: root, seconds: Date().timeIntervalSince(started))
                 if thenPass { self.beginPass(root: root) }
             }

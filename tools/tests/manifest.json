@@ -812,6 +812,7 @@
         "MarkView/Models/Audit/AuditRecorder.swift",
         "MarkView/Models/Audit/AuditChangeReader.swift",
         "MarkView/Views/Audit/AuditFindingsView.swift",
+        "MarkView/Views/Audit/AuditLayersView.swift",
         "MarkView/Views/Audit/AuditChangeView.swift",
         "MarkView/Views/Audit/AuditView.swift",
         "MarkView/Models/QA/QAReview.swift",

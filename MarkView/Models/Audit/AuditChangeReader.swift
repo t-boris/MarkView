@@ -14,7 +14,9 @@ enum AuditChangeReader {
 
     /// What the host keeps of a change it read.
     struct Audited: Sendable {
-        let run: AuditChangeRun
+        var run: AuditChangeRun
+        /// Both sides of every measured file, for the dependency rule.
+        let inputs: [AuditChange.Input]
         /// Path -> text of every measured file as it is after the change, for the semantic pass.
         let texts: [String: String]
         /// The project folder holds the files as they are after the change.
@@ -119,6 +121,17 @@ enum AuditChangeReader {
                                  head: head.map { String($0.prefix(8)) }, files: compared.files, functions: compared.functions, after: after,
                                  ranges: ranges, notMeasured: changed.count - sourceFiles.count, overLimit: sourceFiles.count - measured.count)
         let folderIsHead = head == nil || head == trimmed(git(["rev-parse", "HEAD"]))
-        return .success(Audited(run: run, texts: texts, folderIsHead: folderIsHead))
+        return .success(Audited(run: run, inputs: inputs, texts: texts, folderIsHead: folderIsHead))
+    }
+
+    /// The dependency rule for a change (REQ-004, REQ-010): the violations of the changed files, new ones apart from the ones
+    /// that were there. Nil while the project has no usable rules file. The files that did not change are read from the
+    /// folder, so for a branch that is far from this checkout a use of a type that only exists there is not seen.
+    static func violations(of audited: Audited, root: URL) async -> [AuditChangedViolation]? {
+        guard let data = try? Data(contentsOf: root.appendingPathComponent(AuditRules.fileName)),
+              case .success(let rules) = AuditRules.parse(data) else { return nil }
+        let project = await AuditSource.readFiles(root: root).texts
+        let types = await AuditSource.measure(project).flatMap(\.types)
+        return AuditChange.violations(rules: rules, project: project, projectTypes: types, inputs: audited.inputs)
     }
 }

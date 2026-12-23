@@ -143,6 +143,80 @@ final class AuditHostTests: XCTestCase {
         XCTAssertTrue(host.scope.isEmpty)
     }
 
+    /// REQ-004: no rules file -> a proposal and nothing checked; accepted -> the file is in the project and the rule is checked;
+    /// a violation becomes a finding and goes when the code is corrected; a file that cannot be used is reported.
+    @MainActor func testLayersAreProposedAcceptedCheckedAndNeverOverwritten() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("audit-layers-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: root) }
+        func write(_ path: String, _ text: String) throws {
+            let url = root.appendingPathComponent(path)
+            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try text.write(to: url, atomically: true, encoding: .utf8)
+        }
+        try write("App/Domain/Order.swift", "import Foundation\nimport SwiftUI\nstruct Order {\n    let screen: OrderScreen? = nil\n}\n")
+        try write("App/UI/OrderScreen.swift", "import SwiftUI\nstruct OrderScreen {\n    let order: Order\n}\n")
+        try write("Scripts/tool.swift", "struct Tool {}\n")
+        func settle(_ host: AuditHost) async {
+            for _ in 0..<600 where host.stage != nil { try? await Task.sleep(nanoseconds: 20_000_000) }
+        }
+        var opened: [URL] = []
+        let host = makeHost(root, open: { opened.append($0) })
+        let rulesFile = AuditHost.rulesFile(root)
+        host.prepare(root)
+        host.start()
+        await settle(host)
+        var run = try XCTUnwrap(host.run)
+        XCTAssertNil(run.layers, "nothing is checked until the person accepts or edits the proposal")
+        XCTAssertEqual(run.proposal?.layers, [AuditLayer(name: "Domain", paths: ["App/Domain/**", "Scripts/**"], pure: true),
+                                              AuditLayer(name: "UI", paths: ["App/UI/**"])])
+        XCTAssertEqual(run.proposalUnassigned, 0)
+        XCTAssertFalse(fm.fileExists(atPath: rulesFile.path), "a run writes no rules file")
+
+        host.acceptProposal()
+        await settle(host)
+        run = try XCTUnwrap(host.run)
+        XCTAssertEqual(try AuditRules.parse(Data(contentsOf: rulesFile)).get(), run.proposal ?? AuditRules(layers: [
+            AuditLayer(name: "Domain", paths: ["App/Domain/**", "Scripts/**"], pure: true), AuditLayer(name: "UI", paths: ["App/UI/**"]),
+        ]), "the accepted proposal is the project's rules file")
+        XCTAssertNil(run.proposal, "with a rules file nothing is proposed")
+        let check = try XCTUnwrap(run.layers)
+        XCTAssertEqual(check.violations.map { "\($0.path):\($0.line) \($0.layers) \($0.what)" },
+                       ["App/Domain/Order.swift:2 Domain imports SwiftUI (UI)", "App/Domain/Order.swift:4 Domain → UI uses OrderScreen"])
+        XCTAssertEqual(check.cycles, [["Domain", "UI"]])
+        XCTAssertEqual(Dictionary(uniqueKeysWithValues: run.moduleRows(period: .sixMonths).map { ($0.module, $0.violations) }),
+                       ["App": 2, "Scripts": 0], "a module's violations start or end in it")
+        XCTAssertEqual(SchemaVersionedStore<AuditRun>().load(from: AuditHost.runFile(root)).value, run, "the check is saved with the run")
+
+        // A violation becomes a finding, and is gone when the next run no longer reports it.
+        let key = host.makeFinding(violation: check.violations[1])
+        XCTAssertEqual(host.findings.findings.map(\.principle), [.dependencyRule])
+        try write("App/Domain/Order.swift", "import Foundation\nimport SwiftUI\nstruct Order {}\n")
+        host.start()
+        await settle(host)
+        XCTAssertEqual(host.run?.layers?.violations.map(\.what), ["imports SwiftUI (UI)"])
+        XCTAssertEqual(host.findings.findings.first { $0.key == key }?.gone, true)
+
+        // The person's file is edited by the person only: Edit opens it, and nothing MarkView does replaces it.
+        let edited = #"{"layers": [{"name": "Everything", "paths": ["App"]}]}"#
+        try edited.write(to: rulesFile, atomically: true, encoding: .utf8)
+        host.editRules()
+        host.acceptProposal()
+        await settle(host)
+        XCTAssertEqual(opened.map(\.lastPathComponent), [AuditRules.fileName])
+        XCTAssertEqual(try String(contentsOf: rulesFile, encoding: .utf8), edited)
+        XCTAssertEqual(host.run?.layers?.layers, ["Everything"])
+        XCTAssertEqual(host.run?.layers?.unassigned, ["Scripts/tool.swift"], "a file that matches no layer is listed")
+
+        // A file that cannot be used: the reason is shown and nothing is checked.
+        try "{ not json".write(to: rulesFile, atomically: true, encoding: .utf8)
+        host.start()
+        await settle(host)
+        XCTAssertNil(host.run?.layers)
+        XCTAssertNil(host.run?.proposal)
+        XCTAssertEqual(host.run?.rulesProblem, "audit-rules.json is not valid JSON.")
+    }
+
     @MainActor func testSemanticPassFindingsAndTheThreeChoices() async throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent("audit-pass-\(UUID().uuidString)", isDirectory: true)
@@ -446,7 +520,8 @@ final class AuditHostTests: XCTestCase {
         reopened.prepare(root)
         reopened.show(mode: .change)
         reopened.choose(change: branch)
-        XCTAssertEqual(reopened.change, change)
+        // The pass read the change again, so the saved audit is the one the host shows now (its time may be a second later).
+        XCTAssertEqual(reopened.change, host.change)
         XCTAssertEqual(reopened.findings, saved)
 
         // This checkout: commits, uncommitted changes and new files, read from the folder.

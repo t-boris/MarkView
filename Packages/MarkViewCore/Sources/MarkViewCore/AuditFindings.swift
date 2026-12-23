@@ -385,6 +385,23 @@ public enum AuditFindings {
             measured: true)
     }
 
+    /// A dependency-rule violation as a finding the person makes (REQ-006).
+    public static func finding(for violation: AuditViolation) -> AuditFinding {
+        let outward = violation.rule == .outward
+        return AuditFinding(
+            key: "measured|violation|\(violation.key)",
+            title: outward ? "\(violation.path) (\(violation.from)) \(violation.what), which is in \(violation.to ?? "")"
+                : "\(violation.path), in the pure layer \(violation.from), \(violation.what)",
+            severity: outward ? .high : .medium, effort: .medium, principle: .dependencyRule,
+            evidence: [AuditEvidence(path: violation.path, startLine: violation.line, endLine: violation.line)],
+            recommendation: outward
+                ? "Make \(violation.from) depend on a protocol or a value it declares itself, and let \(violation.to ?? "the outer layer") provide it."
+                : "Move the framework work behind a protocol that \(violation.from) declares and an outer layer implements.",
+            acceptance: outward ? "uses of \(violation.to ?? "the outer layer") in \(violation.path) = 0"
+                : "UI, storage, network or process framework uses in \(violation.path) = 0",
+            measured: true)
+    }
+
     /// A hotspot as a finding the person makes (REQ-006).
     public static func finding(for hotspot: AuditHotspot, period: AuditPeriod) -> AuditFinding {
         AuditFinding(
@@ -439,12 +456,16 @@ extension AuditFindingsFile {
     }
 
     /// After a new measurement: a finding made from a measured item is gone when the item is no longer over a threshold
-    /// (a function) or no longer in the project (a file).
+    /// (a function), no longer in the project (a file), or no longer reported by the dependency rule (a violation).
     public mutating func refreshMeasured(run: AuditRun) {
         let over = Set(run.functions.filter { $0.worstLevel != .ok }.map { "measured|function|\($0.path)|\($0.name)" })
         let files = Set(run.files.map { "measured|hotspot|\($0.path)" })
+        let violations = Set((run.layers?.violations ?? []).map { "measured|violation|\($0.key)" })
         for index in findings.indices where findings[index].measured {
-            findings[index].gone = !(over.contains(findings[index].key) || files.contains(findings[index].key))
+            let key = findings[index].key
+            // A violation's finding is judged only by a run that checked the rule.
+            if key.hasPrefix("measured|violation|"), run.layers == nil { continue }
+            findings[index].gone = !(over.contains(key) || files.contains(key) || violations.contains(key))
         }
     }
 

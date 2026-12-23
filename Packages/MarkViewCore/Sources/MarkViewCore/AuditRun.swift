@@ -124,6 +124,13 @@ public struct AuditRun: Codable, Equatable, Sendable {
     public var types: [AuditType]
     public var churn: [String: AuditChurn]
     public var skipped: [String: Int]
+    /// The dependency rule checked against the project's rules file (REQ-004), or nil when it was not checked.
+    public var layers: AuditLayerCheck?
+    /// The layering proposed while the project has no rules file, and how many files it leaves unassigned.
+    public var proposal: AuditRules?
+    public var proposalUnassigned: Int?
+    /// Why the project's rules file could not be used.
+    public var rulesProblem: String?
 
     public init(date: Date, commit: String?, uncommittedFiles: Int, history: AuditHistory, files: [AuditFile],
                 functions: [AuditFunction], types: [AuditType], skipped: [AuditSkipReason: Int]) {
@@ -180,6 +187,8 @@ public struct AuditModuleRow: Equatable, Sendable, Identifiable {
     public let module: String
     public let totals: AuditTotals
     public let hotspotScore: Int
+    /// Dependency-rule violations that start or end in the module; 0 while the rule is not checked.
+    public var violations = 0
     public var id: String { module }
 }
 
@@ -289,7 +298,9 @@ extension AuditRun {
         let byModule = Dictionary(grouping: files.filter { !$0.isTest }) { Self.module(of: $0.path, in: all) }
         return byModule.map { module, chosen in
             let score = chosen.reduce(0) { $0 + (churn[$1.path]?.commits[period.rawValue] ?? 0) * $1.complexity }
-            return AuditModuleRow(module: module, totals: totals(files: chosen), hotspotScore: score)
+            var row = AuditModuleRow(module: module, totals: totals(files: chosen), hotspotScore: score)
+            row.violations = layers?.violations(in: Set(chosen.map(\.path))).count ?? 0
+            return row
         }
         .sorted { ($0.hotspotScore, $1.module) > ($1.hotspotScore, $0.module) }
     }
