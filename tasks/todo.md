@@ -2151,3 +2151,26 @@ Boris, with a screenshot: the plan "looks terrible" (a text scroll, only `Claude
 - [ ] Not verified: the notification permission prompt, a real multi-day run, per-CLI model flags beyond the fake agent, the supervisor's own model override end to end, the silence banner on a live run (its rule is checked as a pure function), a light-theme picture.
 - [ ] Known gaps: a question or permission prompt in a step agent's own terminal is not seen (the silence warning is the mitigation); Pause interrupts the running step and the run can then only be stopped and continued from a chosen step (existing runtime behaviour, now stated on the screen); the Mac sleeping or MarkView quitting pauses a run.
 
+
+
+## Project Audit redesign: live watch (DEC-004, REQ-011..015) — in progress, 2026-12-23
+
+Boris rejected the 7.71.0 Audit tab (numbers without criteria, actions or charts; folders as modules; a period control).
+He chose: feed first, marks in the tab and in the editor, assistant rules on request and before a commit, Fix goes to the
+plan. Preview: `docs/features/project-audit-clean-architecture-and-clean-code-check/preview/redesign.html`.
+One branch (`feat/audit-live-watch`), one commit per stage, one pull request, one release at the end.
+
+- [ ] A. Rules and problems (core): rule catalogue with limits, per-file scanners (swallowed error, forced try/cast,
+      nesting, undocumented public declaration), project rules (dependency rule, cycles, pure layer, repeated blocks,
+      hotspots), one `AuditProblem` list with stable keys; rule on/off and limits per project; package tests
+- [ ] B. Components from Code Organism instead of folder modules; period and module scope removed
+- [ ] C. Screens: sidebar (Live, Architecture, Rules, Components, Problems, Plan); Problems with filters and select all;
+      Rules; Components map; file view with marks; the four old tables and their views deleted
+- [ ] D. Plan: selection to ordered steps, saved per project, a step done when its problems are gone; save as features;
+      hand-over to Cockpit by the person
+- [ ] E. Watch: changed files re-checked with the measured rules, feed of new / worse / fixed, today's counts
+- [ ] F. Architecture diagram: layers, components, allowed and forbidden dependencies, conformance share
+- [ ] G. Marks in the editor tab (bridge message, 4 places)
+- [ ] H. Assistant rules on request and for the working copy before a commit: findings shown as problems
+- [ ] Verification: package tests, hosted AuditHostTests, app-probe of every screen, lints; bump minor; PR; CI green;
+      release; report what was not hand-checked
