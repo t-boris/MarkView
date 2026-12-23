@@ -21,7 +21,7 @@ understanding:
 schema: 1
 ui_change: yes
 priority: high
-updated: 2026-12-22
+updated: 2026-12-23
 ---
 
 # Project Audit: Clean Architecture and Clean Code check for any project
@@ -42,4 +42,4 @@ Out of scope: automatic fixing without the person's choice, running in CI, chang
 
 ## Preview
 
-[Open the HTML preview](preview/index.html)
+[Open the HTML preview](preview/redesign.html)
