@@ -802,3 +802,17 @@ Rules:
 - Do not add a control (period, scope) the owner did not ask for; each one must answer a question he has.
 - Show a clickable preview of the whole flow, with the first screen and the last action, before the first stage is built, and
   ask "what do you do next on this screen?" for each state.
+
+## The page runs the bundle, not the source file (2026-12-23)
+
+- A change to `MarkView/Resources/Editor/js/markview-*.js` does nothing in the app until `editor.bundle.js` is built again
+  (`cd tools/web-vendor && node build-editor.mjs > ../../MarkView/Resources/Editor/js/editor.bundle.js`; it needs
+  `node_modules`, which a fresh worktree does not have). `node --check` on the source passes and the app still shows
+  the old page. Rule: after any edit of a first-party editor script, rebuild the bundle and check that the diff of the
+  bundle holds only that change, before looking for the cause anywhere else.
+- A project under the temporary folder is not watched: `ProjectChangeMonitor` resolves the root with
+  `resolvingSymlinksInPath`, which drops `/private`, and the file events name `/private/var/...` or `/private/tmp/...`.
+  A test or a probe of anything that watches files uses a folder under the home folder.
+- The probe app's preferences (`com.markview.MarkViewProbe`) survive a run and reopen the last project: a later run
+  then acts on the old fixture. `defaults delete com.markview.MarkViewProbe` before every probe run.
+

@@ -2153,24 +2153,40 @@ Boris, with a screenshot: the plan "looks terrible" (a text scroll, only `Claude
 
 
 
-## Project Audit redesign: live watch (DEC-004, REQ-011..015) — in progress, 2026-12-23
+## Project Audit redesign: live watch (DEC-004, REQ-011..015) — delivered 7.72.0, 2026-12-23
 
 Boris rejected the 7.71.0 Audit tab (numbers without criteria, actions or charts; folders as modules; a period control).
 He chose: feed first, marks in the tab and in the editor, assistant rules on request and before a commit, Fix goes to the
 plan. Preview: `docs/features/project-audit-clean-architecture-and-clean-code-check/preview/redesign.html`.
 One branch (`feat/audit-live-watch`), one commit per stage, one pull request, one release at the end.
 
-- [ ] A. Rules and problems (core): rule catalogue with limits, per-file scanners (swallowed error, forced try/cast,
-      nesting, undocumented public declaration), project rules (dependency rule, cycles, pure layer, repeated blocks,
-      hotspots), one `AuditProblem` list with stable keys; rule on/off and limits per project; package tests
-- [ ] B. Components from Code Organism instead of folder modules; period and module scope removed
-- [ ] C. Screens: sidebar (Live, Architecture, Rules, Components, Problems, Plan); Problems with filters and select all;
-      Rules; Components map; file view with marks; the four old tables and their views deleted
-- [ ] D. Plan: selection to ordered steps, saved per project, a step done when its problems are gone; save as features;
-      hand-over to Cockpit by the person
-- [ ] E. Watch: changed files re-checked with the measured rules, feed of new / worse / fixed, today's counts
-- [ ] F. Architecture diagram: layers, components, allowed and forbidden dependencies, conformance share
-- [ ] G. Marks in the editor tab (bridge message, 4 places)
-- [ ] H. Assistant rules on request and for the working copy before a commit: findings shown as problems
-- [ ] Verification: package tests, hosted AuditHostTests, app-probe of every screen, lints; bump minor; PR; CI green;
-      release; report what was not hand-checked
+- [x] A. Rules and problems (core): 14 measured rules in five groups with limits, per-file scanners, project rules
+      (dependency rule, cycles, pure layer, repeated blocks, hotspots), one `AuditProblem` list with stable keys; rule
+      on/off and limits per project (`.dde/audit/rule-settings.json`); package tests
+- [x] B. Components from Code Organism's grouping instead of folder modules; period and module scope removed
+- [x] C. Screens: sidebar (Live, Architecture, Rules, Components, Problems, Plan, Assistant review); Problems with
+      filters and select all; Rules; Components map; file view with marks; the four old tables deleted
+- [x] D. Plan: selection to ordered steps, saved per project, a step done when its problems are gone; copy, save as
+      features. Not done: a button that starts a Cockpit run (the person hands the plan over)
+- [x] E. Watch: changed files re-checked with the measured rules, feed of new / worse / fixed, today's counts
+- [x] F. Architecture diagram: layers, components, allowed and forbidden dependencies, conformance share
+- [x] G. Marks in the code viewer: an app-to-page call (`setCodeAudit`), an Audit lens and its button; no page message
+      was needed, so the bridge contract is unchanged
+- [ ] H. Assistant rules: on request (Assistant review) and for the working copy (the change scope opens on it) work as
+      before; their findings are NOT merged into the Problems list
+- [x] Verification: package tests (322), hosted AuditHostTests + page test + JSCallHostTests, app-probe of every
+      screen on a fixture and on a full copy of this repository, lints; 7.72.0; PR #563 merged
+
+### Review
+
+- Delivered: PR #563 (merge 764b4b40), version 7.72.0.
+- Measured on a copy of this repository (Debug build): 1,141 files, 5,413 problems (489 safety, 4,545 clean code,
+  39 repeated blocks, 340 undocumented public declarations), 1,397 past the high limit; no layers declared, so the
+  architecture is "not judged" until the proposal is accepted.
+- Not built: rules for unused code and duplicate type names, a rule written in words, a Tests group (REQ-011's statement
+  names one), Atlas boundaries edited by hand applied to components, assistant findings in the Problems list, a Cockpit
+  start button.
+- Not hand-checked: nothing was looked at by a person. The probe cannot click inside the web view, so opening the Audit
+  lens in the code viewer is covered by the page test only. The change scope screen is the 7.71.0 one.
+- `tools/tests/run.sh --changed` selected the whole hosted harness (`qa-web-fault-tests`); locally it ran 504 tests with
+  no failure and then hit the suite's time limit. CI is the full run.
