@@ -73,12 +73,16 @@ private func count(_ needle: String, in text: String) -> Int { text.components(s
 private func checkBugValidityWiring() {
     let repositoryRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
     func source(_ path: String) -> String { (try? String(contentsOf: repositoryRoot.appendingPathComponent(path), encoding: .utf8)) ?? "" }
-    let intake = source("MarkView/Models/Lifecycle/FeatureIntake.swift")
-    // The Feature panel is split by stage into FeaturePanel*.swift files; the check covers all of them.
-    let panel = ((try? FileManager.default.contentsOfDirectory(atPath: repositoryRoot.appendingPathComponent("MarkView/Views/Lifecycle").path)) ?? []).sorted()
-        .filter { $0.hasPrefix("FeaturePanel") && $0.hasSuffix(".swift") }
-        .map { source("MarkView/Views/Lifecycle/" + $0) }.joined(separator: "\n")
-    let validity = source("MarkView/Models/Lifecycle/BugValidity.swift") + source("MarkView/Models/Lifecycle/FeatureBugValidity.swift")
+    // The sources are split by concern; every check reads all the parts of what it is about.
+    func sources(_ folder: String, _ isPart: (String) -> Bool = { _ in true }) -> String {
+        ((try? FileManager.default.contentsOfDirectory(atPath: repositoryRoot.appendingPathComponent(folder).path)) ?? []).sorted()
+            .filter { $0.hasSuffix(".swift") && isPart($0) }
+            .map { source(folder + "/" + $0) }.joined(separator: "\n")
+    }
+    // The whole folder: a second way into the gate or the analysis anywhere in the lifecycle models fails the counts.
+    let intake = sources("MarkView/Models/Lifecycle")
+    let panel = sources("MarkView/Views/Lifecycle") { $0.hasPrefix("FeaturePanel") }
+    let validity = sources("MarkView/Models/Lifecycle") { $0.hasPrefix("BugValidity") || $0.hasPrefix("FeatureBugValidity") || $0 == "BugReportLayout.swift" }
     check("the sources are readable", !intake.isEmpty && !panel.isEmpty && !validity.isEmpty)
     checkInvestigateIsTheOneEntry(intake: intake, panel: panel)
     checkVerificationStaysReadOnly(validity: validity, source: source)
@@ -95,7 +99,8 @@ private func checkVerificationStaysReadOnly(validity: String, source: (String) -
     check("automatic closure never touches GitHub", !validity.contains("createIssue") && !validity.contains("commentOnIssue") && !validity.contains("closeIssue")
           && !validity.contains("updateIssue") && !validity.contains("gitHubClient(") && !validity.contains("IssueSync"))
     check("the verification reads the export, not the project", source("MarkView/Models/Lifecycle/FeatureBugValidity.swift").contains("readable: export.tree"))
-    check("the assistant stays read-only (no write tools were added)", !source("MarkView/Models/AI/CLICompletion.swift").contains("\"Write\"") && !source("MarkView/Models/AI/CLICompletion.swift").contains("\"Edit\""))
+    let completion = source("MarkView/Models/AI/CLICompletion.swift") + source("MarkView/Models/AI/KeptSessions.swift")
+    check("the assistant stays read-only (no write tools were added)", !completion.contains("\"Write\"") && !completion.contains("\"Edit\""))
 }
 
 extension EditorHostTests {

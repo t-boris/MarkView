@@ -101,7 +101,7 @@ extension EditorHostTests {
     /// The error listener the preview injects, read from its source so that the test runs the shipping script.
     private func previewErrorListener() throws -> String {
         let viewSourceURL = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("MarkView/Views/Prototype/PrototypeStudioView.swift")
+            .appendingPathComponent("MarkView/Views/Prototype/PrototypePreview.swift")
         let viewSource = try String(contentsOf: viewSourceURL, encoding: .utf8)
         let expression = try NSRegularExpression(pattern: #"(?s)( *window\.addEventListener\('error'.*?\n *\}\);)"#)
         let sourceRange = NSRange(viewSource.startIndex..., in: viewSource)

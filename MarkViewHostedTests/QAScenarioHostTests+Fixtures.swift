@@ -52,7 +52,7 @@ extension QAScenarioHostTests {
 
     var all: QAScenario {
         var all = shop()
-        all.selectAllBranches()
+        all.selectAllBranches(at: now)
         return all
     }
 

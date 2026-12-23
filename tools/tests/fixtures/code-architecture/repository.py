@@ -1,5 +1,5 @@
 import sqlite3
-INSERT_ORDER = "INSERT INTO orders (product, quantity, total) VALUES (?, ?, ?)"
+
 
 class OrderRepository:
     def __init__(self, connection: sqlite3.Connection):
@@ -7,7 +7,7 @@ class OrderRepository:
 
     def save(self, product, quantity, total):
         cursor = self.connection.execute(
-            INSERT_ORDER,
+            "INSERT INTO orders (product, quantity, total) VALUES (?, ?, ?)",
             (product, quantity, total),
         )
         self.connection.commit()

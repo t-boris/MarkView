@@ -57,7 +57,7 @@ final class PrototypeRuntimeHostTests: XCTestCase {
     /// The error listener the Studio injects, read from its source so that the test runs the shipping script.
     private func errorListener() throws -> String {
         let sourceRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-        let viewSource = try String(contentsOf: sourceRoot.appendingPathComponent("MarkView/Views/Prototype/PrototypeStudioView.swift"), encoding: .utf8)
+        let viewSource = try String(contentsOf: sourceRoot.appendingPathComponent("MarkView/Views/Prototype/PrototypePreview.swift"), encoding: .utf8)
         let pattern = try NSRegularExpression(pattern: #"(?s)( *window\.addEventListener\('error'.*?\n *\}\);)"#)
         let match = try XCTUnwrap(pattern.firstMatch(in: viewSource, range: NSRange(viewSource.startIndex..., in: viewSource)))
         let range = try XCTUnwrap(Range(match.range(at: 1), in: viewSource))
