@@ -788,3 +788,17 @@ When a change touches a file outside the feature's folders (`Workspace/`, `Share
 name that type (`grep -l WindowComposition MarkViewHostedTests`) and run them before the merge. A lazy part is wired by
 passing it what it needs at construction (here a closure that reads the repository), never by reaching into it from `connect()`.
 After a merge that was not waited for, read the pull request's checks before the next merge, not at the end of the day.
+
+## A screen of measurements is not a feature (Project Audit, 2026-12-22)
+
+Boris's verdict on the Audit tab after five stages: "a pile of numbers, unclear why; where are the criteria; I want all the
+hotspots, then what; no actions, no charts; modules are folders, not my logical ones; why a 3/6/12 month period". Every stage
+passed its tests and matched the approved requirements, and the result was still unusable.
+
+Rules:
+- Before building a screen, write the question it answers and the action it ends in. A table with no next step is not shipped.
+- No number without its limit, a verdict in words and the reason it matters, on the same screen.
+- Use the grouping the app already has for the person's project (Code Organism organs), never raw folders.
+- Do not add a control (period, scope) the owner did not ask for; each one must answer a question he has.
+- Show a clickable preview of the whole flow, with the first screen and the last action, before the first stage is built, and
+  ask "what do you do next on this screen?" for each state.

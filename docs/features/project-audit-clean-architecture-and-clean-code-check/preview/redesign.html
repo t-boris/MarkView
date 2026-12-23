@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Audit, redesigned (preview)</title>
+<style>
+  html, body { margin: 0; background: #141414; color: #cfcfcf; font: 13px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif; }
+  .chrome { padding: 14px 18px 10px; max-width: 1240px; }
+  .chrome h1 { font-size: 15px; margin: 0 0 4px; color: #fff; font-weight: 600; }
+  .chrome p { margin: 0 0 10px; color: #9a9a9a; line-height: 1.45; }
+  .states { display: flex; flex-wrap: wrap; gap: 6px; }
+  .states button { background: #2a2a2c; color: #ddd; border: 1px solid #3a3a3d; border-radius: 6px; padding: 4px 10px; font: 12px -apple-system, sans-serif; cursor: pointer; }
+  .states button.on { background: #3b4a66; border-color: #5a74a3; color: #fff; }
+  .note { margin-top: 8px; color: #8a8a8a; font-size: 12px; min-height: 34px; line-height: 1.45; }
+
+  .window { width: 1240px; height: 800px; margin: 0 18px 24px; background: #1e1e1e; box-shadow: 0 0 0 1px #000, 0 8px 30px rgba(0,0,0,.5); display: flex; flex-direction: column; overflow: hidden; }
+  .tabbar { height: 30px; background: #252526; border-bottom: 1px solid #333; display: flex; align-items: flex-end; padding-left: 8px; gap: 2px; flex: none; }
+  .tabbar span { padding: 6px 12px; font-size: 12px; color: #8a8a8a; border-radius: 5px 5px 0 0; }
+  .tabbar span.cur { background: #1e1e1e; color: #e6e6e6; }
+  .head { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid #333; flex: none; }
+  .head .title { font-size: 14px; font-weight: 600; color: #fff; }
+  .head .meta { color: #8a8a8a; font-size: 12px; }
+  .grow { flex: 1; }
+  .btn { background: #333336; color: #ddd; border: 1px solid #45454a; border-radius: 5px; padding: 4px 10px; font-size: 12px; cursor: pointer; white-space: nowrap; display: inline-block; }
+  .btn.pri { background: #0e639c; border-color: #1177bb; color: #fff; }
+  .btn.big { padding: 7px 14px; font-size: 13px; font-weight: 600; }
+  .btn.ghost { background: transparent; border-color: transparent; color: #7fb2e5; padding-left: 0; }
+  .seg { display: inline-flex; border: 1px solid #45454a; border-radius: 5px; overflow: hidden; }
+  .seg span { padding: 3px 10px; background: #2a2a2c; color: #bbb; border-right: 1px solid #45454a; font-size: 12px; cursor: pointer; }
+  .seg span:last-child { border-right: 0; } .seg span.cur { background: #3b4a66; color: #fff; }
+  .sections { display: flex; gap: 2px; padding: 8px 16px 0; border-bottom: 1px solid #333; flex: none; }
+  .sections div { padding: 5px 11px 7px; font-size: 12px; color: #9a9a9a; cursor: pointer; border-bottom: 2px solid transparent; }
+  .sections div.cur { color: #fff; border-bottom-color: #569cd6; }
+  .sections div b { font-weight: 500; color: #808080; margin-left: 4px; }
+  .body { flex: 1; overflow: auto; padding: 16px; }
+
+  .grid { display: grid; grid-template-columns: 430px 1fr; gap: 14px; }
+  .panel { background: #232324; border: 1px solid #333; border-radius: 8px; padding: 14px 16px; }
+  .panel h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: #8a8a8a; margin: 0 0 10px; font-weight: 600; }
+  .verdict { font-size: 20px; color: #fff; font-weight: 600; line-height: 1.25; margin: 0 0 4px; }
+  .verdict small { display: block; font-size: 12.5px; color: #a8a8a8; font-weight: 400; margin-top: 6px; line-height: 1.5; }
+  .crit { display: grid; grid-template-columns: 1fr 86px; gap: 4px 10px; align-items: center; padding: 9px 0; border-top: 1px solid #2f2f31; }
+  .crit .name { color: #e2e2e2; font-size: 12.5px; }
+  .crit .what { grid-column: 1 / 3; color: #8f8f8f; font-size: 11.5px; line-height: 1.45; }
+  .crit .meter { grid-column: 1 / 3; height: 6px; background: #303033; border-radius: 3px; position: relative; margin: 3px 0 1px; }
+  .crit .meter i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 3px; }
+  .crit .meter u { position: absolute; top: -3px; bottom: -3px; width: 1px; background: #9a9a9a; }
+  .pill { display: inline-block; padding: 2px 8px; border-radius: 9px; font-size: 11px; text-align: center; font-weight: 600; }
+  .p-good { background: #1f3d2a; color: #9be0b0; } .p-mid { background: #4d431f; color: #f0dc9a; } .p-bad { background: #5a1f1f; color: #ffb3b3; }
+  .c-good { background: #3d8f57; } .c-mid { background: #c9a23c; } .c-bad { background: #c9544f; }
+  .t-good { color: #7fd197; } .t-mid { color: #e6c766; } .t-bad { color: #f08a84; } .dim { color: #858585; }
+  .legend { display: flex; gap: 14px; font-size: 11px; color: #9a9a9a; margin-top: 8px; align-items: center; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+  svg text { font-family: -apple-system, BlinkMacSystemFont, sans-serif; }
+  .tm rect { stroke: #1e1e1e; stroke-width: 2; cursor: pointer; }
+  .tm rect:hover { stroke: #fff; }
+  .tm text { fill: #fff; pointer-events: none; }
+  .first { display: grid; grid-template-columns: 22px 1fr auto; gap: 2px 10px; padding: 10px 0; border-top: 1px solid #2f2f31; align-items: start; }
+  .first:first-of-type { border-top: 0; padding-top: 2px; }
+  .first .n { color: #6f6f6f; font-size: 15px; font-weight: 600; }
+  .first .t { color: #ececec; font-size: 13px; font-weight: 600; }
+  .first .w { color: #9a9a9a; font-size: 11.5px; line-height: 1.5; grid-column: 2; }
+  .first .a { grid-row: 1 / 3; grid-column: 3; align-self: center; display: flex; gap: 6px; }
+  .tag { display: inline-block; font-size: 10.5px; color: #a9cdf5; background: #263a52; border-radius: 4px; padding: 1px 6px; margin-right: 4px; }
+  .foot { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-top: 1px solid #333; background: #232324; flex: none; }
+  .foot .say { color: #b8b8b8; font-size: 12.5px; }
+
+  .cols { display: grid; grid-template-columns: 220px 1fr; gap: 14px; height: 100%; }
+  .side h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: #8a8a8a; margin: 14px 0 6px; font-weight: 600; }
+  .side h3:first-child { margin-top: 0; }
+  .side div.i { display: flex; justify-content: space-between; padding: 4px 8px; border-radius: 5px; color: #c8c8c8; font-size: 12.5px; cursor: pointer; }
+  .side div.i.cur { background: #094771; color: #fff; }
+  .side div.i span { color: #858585; }
+  .bulk { display: flex; align-items: center; gap: 8px; background: #263a52; border: 1px solid #3d5f8a; border-radius: 7px; padding: 8px 12px; margin-bottom: 10px; color: #e6effa; }
+  .prob { display: grid; grid-template-columns: 20px 12px 1fr 150px 54px; gap: 3px 10px; padding: 10px 6px; border-bottom: 1px solid #2c2c2e; align-items: center; }
+  .prob .dot { width: 9px; height: 9px; border-radius: 50%; }
+  .prob .t { color: #ececec; font-size: 13px; }
+  .prob .w { grid-column: 3 / 6; color: #9a9a9a; font-size: 11.5px; line-height: 1.5; }
+  .prob .w code { color: #9cdcfe; font: 11px ui-monospace, "SF Mono", Menlo, monospace; }
+  .prob .comp { color: #a9a9a9; font-size: 12px; } .prob .eff { color: #858585; font-size: 12px; text-align: right; }
+  input[type=checkbox] { accent-color: #569cd6; margin: 0; }
+  .step { display: grid; grid-template-columns: 30px 1fr 110px 70px; gap: 2px 12px; padding: 12px 4px; border-bottom: 1px solid #2c2c2e; }
+  .step .n { width: 24px; height: 24px; border-radius: 12px; background: #333336; color: #ddd; text-align: center; line-height: 24px; font-weight: 600; font-size: 12px; }
+  .step .t { color: #ececec; font-size: 13px; font-weight: 600; } .step .w { grid-column: 2; color: #9a9a9a; font-size: 11.5px; line-height: 1.5; }
+  .banner { border-radius: 8px; padding: 14px 16px; margin-bottom: 14px; border: 1px solid; }
+  .banner.bad { background: #3a1f1f; border-color: #6e2f2f; } .banner.good { background: #1c3324; border-color: #2f6b45; }
+  .banner b { color: #fff; font-size: 16px; } .banner p { margin: 6px 0 0; color: #c9c9c9; line-height: 1.5; }
+  table { border-collapse: collapse; width: 100%; font-size: 12px; }
+  th { text-align: left; color: #8a8a8a; font-weight: 500; padding: 6px 8px; border-bottom: 1px solid #333; }
+  td { padding: 7px 8px; border-bottom: 1px solid #2a2a2a; vertical-align: top; line-height: 1.45; }
+  td.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .crumb { color: #8a8a8a; font-size: 12px; margin-bottom: 10px; } .crumb a { color: #7fb2e5; cursor: pointer; }
+</style>
+</head>
+<body>
+<div class="chrome">
+  <h1>Audit, redesigned: verdict, where, what to do</h1>
+  <p>A proposal, nothing is built. Every screen answers one question and ends in an action. Made-up numbers; the components are the ones Code Organism already knows for this project.</p>
+  <div class="states" id="states"></div>
+  <div class="note" id="note"></div>
+</div>
+<div class="window">
+  <div class="tabbar"><span>README.md</span><span class="cur">Audit</span></div>
+  <div class="head" id="head"></div>
+  <div class="sections" id="sections"></div>
+  <div class="body" id="body"></div>
+  <div class="foot" id="foot"></div>
+</div>
+<script>
+(function () {
+  var states = [
+    { key: "overview", label: "1. Overview", tab: "Overview", pr: false,
+      note: "Question: is the project healthy, and where is it not? One sentence, five criteria each with its limit and a verdict in words, a map of the real components (size = code, colour = health), the five things to fix first, and how the count of problems moved over the runs. One primary action at the bottom." },
+    { key: "criteria", label: "2. How it is judged", tab: "Overview", pr: false,
+      note: "Question: compared with what? Every criterion says what is measured, the limit, what counts as healthy, why it matters, and the usual fix. No number is shown anywhere without this." },
+    { key: "component", label: "3. A component", tab: "Overview", pr: false,
+      note: "Question: what is wrong inside this component? Reached by clicking the map. The chart puts every file by how often it changes and how complex it is: the top right corner is where bugs come from. Below: this component's problems, ready to select." },
+    { key: "problems", label: "4. Problems", tab: "Problems", pr: false,
+      note: "Question: what exactly do I fix? One list instead of Hotspots / Functions / Layers / Tools: a problem is something that can be fixed, with the reason it matters and the evidence. Filter by component or kind." },
+    { key: "selected", label: "5. Select all, then act", tab: "Problems", pr: false,
+      note: "Question: I want all of them, now what? Select all (or a component, or a kind) and choose: hand them to an assistant, put them into a plan, or record them as features." },
+    { key: "plan", label: "6. Plan", tab: "Plan", pr: false,
+      note: "Question: in what order? Selected problems become ordered steps: problems in one file are one step, the files that change most come first, a step that others depend on goes before them. The plan starts in Cockpit, or is saved as features." },
+    { key: "pr", label: "7. Pull request", tab: "Overview", pr: true,
+      note: "Question: does this change make the project better or worse? A verdict, what the change introduced, what it fixed, and what it touched that was already bad. No period, no modules: the scope is the whole project or a change." }
+  ];
+  var G = "#3d8f57", M = "#c9a23c", B = "#c9544f";
+  function el(id) { return document.getElementById(id); }
+  function pill(k, t) { return '<span class="pill p-' + k + '">' + t + '</span>'; }
+
+  function crit(name, value, share, limitAt, kind, word, what) {
+    return '<div class="crit"><div class="name">' + name + '</div><div style="text-align:right">' + pill(kind, word) + '</div>' +
+      '<div class="meter"><i class="c-' + kind + '" style="width:' + share + '%"></i><u style="left:' + limitAt + '%"></u></div>' +
+      '<div class="what">' + value + ' · ' + what + '</div></div>';
+  }
+  var comps = [ // name, x, y, w, h, colour, problems
+    ["Cockpit", 0, 0, 250, 210, B, 14], ["Workspace", 250, 0, 200, 210, B, 9], ["Lifecycle", 450, 0, 160, 130, M, 6], ["QA", 610, 0, 130, 130, M, 5],
+    ["Bridge", 450, 130, 120, 80, G, 0], ["Browser", 570, 130, 170, 80, M, 3],
+    ["Core package", 0, 210, 230, 120, G, 1], ["UI Studio", 230, 210, 170, 120, M, 4], ["Terminal", 400, 210, 130, 120, G, 1], ["AI", 530, 210, 110, 120, B, 4], ["Git", 640, 210, 100, 120, G, 0]
+  ];
+  function treemap() {
+    return '<svg class="tm" viewBox="0 0 740 330" width="100%" style="display:block;border-radius:6px">' + comps.map(function (c) {
+      return '<rect data-comp="' + c[0] + '" x="' + c[1] + '" y="' + c[2] + '" width="' + c[3] + '" height="' + c[4] + '" fill="' + c[5] + '" fill-opacity=".82"></rect>' +
+        '<text x="' + (c[1] + 10) + '" y="' + (c[2] + 22) + '" font-size="13" font-weight="600">' + c[0] + '</text>' +
+        '<text x="' + (c[1] + 10) + '" y="' + (c[2] + 39) + '" font-size="11" fill-opacity=".85">' + (c[6] ? c[6] + (c[6] === 1 ? ' problem' : ' problems') : 'healthy') + '</text>'; }).join("") + '</svg>';
+  }
+  function trend() {
+    var pts = [61, 58, 60, 55, 52, 54, 49, 47], w = 300, h = 70, max = 65, min = 40;
+    var path = pts.map(function (p, i) { return (i * (w / (pts.length - 1))).toFixed(0) + "," + (h - (p - min) / (max - min) * h).toFixed(0); }).join(" ");
+    return '<svg viewBox="-4 -6 312 96" width="100%" height="96"><polyline points="' + path + '" fill="none" stroke="#7fb2e5" stroke-width="2"/>' +
+      '<circle cx="300" cy="' + (h - (47 - min) / (max - min) * h).toFixed(0) + '" r="3.5" fill="#7fb2e5"/>' +
+      '<text x="0" y="88" font-size="10" fill="#777">8 runs ago</text><text x="300" y="88" font-size="10" fill="#777" text-anchor="end">today</text></svg>';
+  }
+  function first(n, t, tags, w, selected) {
+    return '<div class="first"><div class="n">' + n + '</div><div class="t">' + t + '</div><div class="w">' + tags.map(function (x) { return '<span class="tag">' + x + '</span>'; }).join("") + w + '</div>' +
+      '<div class="a"><span class="btn" data-go="plan">Add to plan</span><span class="btn pri">Fix with assistant</span></div></div>';
+  }
+  function overview() {
+    return '<div class="grid"><div class="panel"><h2>Verdict</h2>' +
+      '<p class="verdict">3 of 11 components need work.<small>The rest of the project is in good shape. The trouble is concentrated: Cockpit, Workspace and AI hold 27 of the 47 problems, and they are also the code that changes most.</small></p>' +
+      crit("Complex functions", "8.1 % of the code", 54, 33, "bad", "Poor", "healthy is under 5 % of code in functions over complexity 10") +
+      crit("Oversized files and types", "6 files over 1,000 lines", 40, 33, "mid", "Needs work", "healthy is none; a file over 500 lines is a warning") +
+      crit("Change hotspots", "9 files", 62, 33, "bad", "Poor", "complex files that change every week; healthy is none") +
+      crit("Dependency rule", "4 violations, 0 cycles", 22, 33, "good", "Good", "inner layers must not depend on outer ones") +
+      crit("Duplication", "3.2 % duplicated", 21, 33, "good", "Good", "healthy is under 5 %; measured by jscpd") +
+      '<span class="btn ghost" data-go="criteria" style="margin-top:8px">How this is judged →</span></div>' +
+      '<div><div class="panel"><h2>Where: components by size and health</h2>' + treemap() +
+      '<div class="legend"><span><i style="background:' + G + '"></i>Good</span><span><i style="background:' + M + '"></i>Needs work</span><span><i style="background:' + B + '"></i>Poor</span><span class="grow"></span><span>Components come from Code Organism. Click one to open it.</span></div></div></div></div>' +
+      '<div class="grid" style="margin-top:14px"><div class="panel"><h2>Since the previous run</h2><div style="display:flex;gap:22px;align-items:baseline;margin-bottom:4px">' +
+      '<div><span style="font-size:26px;color:#fff;font-weight:600">47</span> <span class="dim">problems</span></div><div class="t-good">5 fixed</div><div class="t-bad">3 new</div></div>' + trend() + '</div>' +
+      '<div class="panel"><h2>Fix first</h2>' +
+      first(1, "Split CockpitRunController (2,140 lines, 31 changes in 3 months)", ["Cockpit", "hotspot"], "Every third bug fix of the quarter touched this file. Its three jobs (run state, steps, pauses) can be three types.") +
+      first(2, "WorkspaceManager decides and stores in 14 functions over complexity 25", ["Workspace", "complexity"], "The functions are also the ones edited most; each change risks the others.") +
+      first(3, "AIOperation reaches into Workspace (4 imports)", ["AI", "dependency rule"], "An inner layer depends on an outer one: AI cannot be tested or reused without a window.") +
+      '</div></div>';
+  }
+  function criteria() {
+    var rows = [
+      ["Complex functions", "Cyclomatic complexity of every function", "over 10 warning, over 25 high", "under 5 % of the code in such functions", "A function with many branches is where a change breaks a case nobody remembered.", "Extract the branches into named functions or a table."],
+      ["Oversized files and types", "Lines per file and per type", "file 500 / 1,000, type 300 / 600", "no file over 1,000 lines", "A file that does several jobs is edited by every task, and an assistant cannot read it in one go.", "Split along the types and extensions it already has."],
+      ["Change hotspots", "Changes in the last 12 months × complexity", "top of the ranking, over both medians", "none", "Complex code that nobody touches costs nothing. Complex code that changes weekly is where the bugs are.", "Fix these before anything else."],
+      ["Dependency rule", "What each layer imports and names", "any dependency from an inner layer to an outer one", "0 violations, 0 cycles", "Once the domain knows the UI, neither can change or be tested alone.", "Depend on a protocol the inner layer declares."],
+      ["Duplication", "Repeated blocks (jscpd, when installed)", "over 5 % of lines", "under 5 %", "A fix made in one copy is missed in the others.", "Extract the block once."]
+    ];
+    return '<div class="crumb"><a data-go="overview">Overview</a> › How this is judged</div><div class="panel"><table><tr><th>Criterion</th><th>What is measured</th><th>Limit</th><th>Healthy is</th><th>Why it matters</th><th>The usual fix</th></tr>' +
+      rows.map(function (r) { return '<tr><td style="color:#ececec;font-weight:600;white-space:nowrap">' + r[0] + '</td><td>' + r[1] + '</td><td>' + r[2] + '</td><td>' + r[3] + '</td><td>' + r[4] + '</td><td>' + r[5] + '</td></tr>'; }).join("") +
+      '</table><p class="dim" style="margin:12px 0 0;line-height:1.5">A component is Good when every criterion is within its limit, Needs work when one is over, Poor when a hotspot or a high limit is involved. The limits are the conventional ones; they can be changed per project in <span style="color:#9cdcfe">audit-rules.json</span>.</p></div>';
+  }
+  function scatter() {
+    var pts = [[262, 28, 13, B, "CockpitRunController"], [228, 52, 10, B, "CockpitSupervisor"], [190, 40, 8, B, "CockpitPause"], [120, 96, 7, M, ""], [80, 60, 9, M, "CockpitPlanEditor"], [60, 118, 5, G, ""], [40, 132, 4, G, ""], [96, 128, 5, G, ""], [150, 122, 6, G, ""], [30, 104, 6, G, ""], [70, 140, 4, G, ""], [200, 130, 5, G, ""]];
+    return '<svg viewBox="0 0 330 190" style="display:block;width:100%;max-width:470px;margin:0 auto"><rect x="165" y="6" width="150" height="72" fill="#c9544f" fill-opacity=".10"/>' +
+      '<text x="308" y="20" font-size="10" fill="#f08a84" text-anchor="end">fix first</text>' +
+      '<line x1="30" y1="150" x2="315" y2="150" stroke="#444"/><line x1="30" y1="6" x2="30" y2="150" stroke="#444"/>' +
+      '<text x="172" y="172" font-size="10.5" fill="#8a8a8a" text-anchor="middle">changes in the last 12 months →</text>' +
+      '<text x="14" y="80" font-size="10.5" fill="#8a8a8a" text-anchor="middle" transform="rotate(-90 14 80)">complexity →</text>' +
+      pts.map(function (p) { return '<circle cx="' + (p[0] + 30) + '" cy="' + (p[1] + 6) + '" r="' + p[2] + '" fill="' + p[3] + '" fill-opacity=".85"/>' + (p[4] ? '<text x="' + (p[0] + 30 - p[2] - 4) + '" y="' + (p[1] + 10) + '" font-size="10" fill="#d0d0d0" text-anchor="end">' + p[4] + '</text>' : ''); }).join("") + '</svg>';
+  }
+  var problems = [
+    ["bad", "Split CockpitRunController: 2,140 lines, three jobs in one type", "Cockpit", "L", "Changed 31 times in 3 months; every third bug fix touched it. <code>Models/Cockpit/CockpitRunController.swift</code>"],
+    ["bad", "CockpitSupervisor.decide: complexity 41", "Cockpit", "M", "Limit 10. The branches are one per pause kind: a table of handlers. <code>CockpitSupervisor.swift:212</code>"],
+    ["bad", "WorkspaceManager: 14 functions over complexity 25", "Workspace", "L", "They are also the most edited functions of the window. <code>Models/Workspace/WorkspaceManager.swift</code>"],
+    ["bad", "AIOperation reaches into Workspace", "AI", "M", "Dependency rule: an inner layer names an outer one in 4 places. <code>AIOperation.swift:88</code>"],
+    ["mid", "QARegressionReplay.swift is 1,310 lines", "QA", "M", "Limit 1,000. It holds the replay and the setup of the working folder: two files."],
+    ["mid", "Three parsers for the same front matter", "Lifecycle", "S", "Duplication: 62 lines in three files; a fix made in one is missed in the others."],
+    ["mid", "BrowserHost.open takes 9 parameters", "Browser", "S", "Limit 5. Six of them always travel together: one value type."]
+  ];
+  function probList(checked) {
+    return problems.map(function (p, i) {
+      return '<div class="prob"><input type="checkbox"' + (checked ? " checked" : "") + '><div class="dot c-' + p[0] + '"></div><div class="t">' + p[1] + '</div><div class="comp">' + p[2] + '</div><div class="eff">effort ' + p[3] + '</div><div class="w">' + p[4] + '</div></div>'; }).join("");
+  }
+  function component() {
+    return '<div class="crumb"><a data-go="overview">Overview</a> › Cockpit</div><div class="grid"><div class="panel"><h2>Cockpit: plans and runs of assistants</h2>' +
+      '<p class="verdict">Poor: 14 problems, 3 hotspots.<small>38 files, 21,400 lines. 12 % of its code is in functions over the complexity limit; the project is at 8.1 %.</small></p>' +
+      crit("Complex functions", "12 % of the code", 70, 33, "bad", "Poor", "healthy is under 5 %") +
+      crit("Oversized files and types", "2 files over 1,000 lines", 44, 33, "mid", "Needs work", "healthy is none") +
+      crit("Change hotspots", "3 files", 66, 33, "bad", "Poor", "healthy is none") +
+      crit("Dependency rule", "0 violations", 0, 33, "good", "Good", "") + '</div>' +
+      '<div class="panel"><h2>Its files: how often they change and how complex they are</h2>' + scatter() + '</div></div>' +
+      '<div class="panel" style="margin-top:14px"><h2>Problems of Cockpit · 14</h2>' + problems.slice(0, 2).map(function (p) {
+        return '<div class="prob"><input type="checkbox"><div class="dot c-' + p[0] + '"></div><div class="t">' + p[1] + '</div><div class="comp">' + p[2] + '</div><div class="eff">effort ' + p[3] + '</div><div class="w">' + p[4] + '</div></div>'; }).join("") + '</div>';
+  }
+  function side() {
+    var c = [["All components", 47, true], ["Cockpit", 14], ["Workspace", 9], ["Lifecycle", 6], ["QA", 5], ["UI Studio", 4], ["AI", 4], ["Browser", 3]];
+    var k = [["Hotspots", 9], ["Complex functions", 18], ["Oversized files", 8], ["Dependency rule", 4], ["Duplication", 5], ["Found by the assistant", 3]];
+    return '<div class="side"><h3>Component</h3>' + c.map(function (x) { return '<div class="i' + (x[2] ? " cur" : "") + '">' + x[0] + '<span>' + x[1] + '</span></div>'; }).join("") +
+      '<h3>Kind</h3>' + k.map(function (x) { return '<div class="i">' + x[0] + '<span>' + x[1] + '</span></div>'; }).join("") +
+      '<h3>State</h3><div class="i cur">Open<span>47</span></div><div class="i">In a plan<span>0</span></div><div class="i">Fixed since last run<span>5</span></div></div>';
+  }
+  function problemsView(selected) {
+    var bar = selected
+      ? '<div class="bulk"><input type="checkbox" checked><b>47 selected</b><span class="dim" style="color:#b9cde6">all open problems</span><span class="grow"></span><span class="btn" data-go="plan">Make a plan</span><span class="btn">Record as features</span><span class="btn pri">Fix with assistant</span></div>'
+      : '<div style="display:flex;align-items:center;gap:10px;padding:2px 6px 10px"><input type="checkbox" data-go="selected"><span class="dim">Select all 47</span><span class="grow"></span><span class="dim">worst first: hotspots, then by severity</span></div>';
+    return '<div class="cols">' + side() + '<div>' + bar + probList(selected) + '</div></div>';
+  }
+  function plan() {
+    var s = [["Split CockpitRunController into run state, steps and pauses", "Cockpit · 3 problems · unblocks steps 2 and 4", "effort L"],
+             ["Turn CockpitSupervisor.decide into a table of handlers", "Cockpit · 1 problem · after step 1", "effort M"],
+             ["Give AI a protocol for what it needs from the window", "AI, Workspace · 4 violations of the dependency rule", "effort M"],
+             ["Break up the 14 complex functions of WorkspaceManager", "Workspace · 14 problems in one file, one step", "effort L"],
+             ["One front-matter parser instead of three", "Lifecycle · duplication", "effort S"]];
+    return '<div class="panel"><h2>Plan from 47 problems · 12 steps</h2><p class="dim" style="margin:0 0 6px;line-height:1.5">Problems in one file are one step. The files that change most come first. Each step ends with the audit run again: the step is done when its problems are gone.</p>' +
+      s.map(function (x, i) { return '<div class="step"><div class="n">' + (i + 1) + '</div><div class="t">' + x[0] + '</div><div class="dim" style="text-align:right">' + x[2] + '</div><div style="text-align:right"><span class="btn ghost">Remove</span></div><div class="w">' + x[1] + '</div></div>'; }).join("") +
+      '<p class="dim" style="margin:10px 4px 0">… 7 more steps</p></div>';
+  }
+  function pr() {
+    return '<div class="banner bad"><b>This change makes the project worse: 2 new problems, 1 fixed.</b><p>#48 Guest checkout · 14 files · +612 −140. It touches Cockpit and Workspace, both already Poor.</p></div>' +
+      '<div class="grid" style="grid-template-columns:1fr 1fr"><div class="panel"><h2 class="t-bad">Introduced by this change · 2</h2>' + probList(false).split('</div></div>').slice(0, 0).join("") +
+      '<div class="prob"><input type="checkbox"><div class="dot c-bad"></div><div class="t">submitOrder grew from complexity 9 to 27</div><div class="comp">Workspace</div><div class="eff">effort M</div><div class="w">It was under the limit before the change. <code>submitOrder.ts:40</code></div></div>' +
+      '<div class="prob"><input type="checkbox"><div class="dot c-bad"></div><div class="t">New dependency: Order (Domain) imports SwiftUI</div><div class="comp">AI</div><div class="eff">effort S</div><div class="w">Dependency rule, pure layer. <code>Order.swift:2</code></div></div></div>' +
+      '<div><div class="panel"><h2 class="t-good">Fixed by this change · 1</h2><div class="prob"><span></span><div class="dot c-good"></div><div class="t">applyFilters no longer takes 9 parameters</div><div class="comp">Browser</div><div class="eff"></div></div></div>' +
+      '<div class="panel" style="margin-top:14px"><h2>Was already there, in the files it touched · 3</h2><p class="dim" style="margin:0;line-height:1.5">Not this change\'s fault. Shown so that a file can be cleaned while it is open anyway.</p></div></div></div>';
+  }
+  var views = { overview: overview, criteria: criteria, component: component, problems: function () { return problemsView(false); }, selected: function () { return problemsView(true); }, plan: plan, pr: pr };
+  var feet = {
+    overview: '<span class="say">47 open problems. Start with the 9 hotspots: they are a fifth of the problems and most of the risk.</span><span class="grow"></span><span class="btn" data-go="problems">See all problems</span><span class="btn pri big" data-go="plan">Make a plan for the hotspots</span>',
+    criteria: '<span class="say">Every number in the Audit is one of these five criteria.</span>',
+    component: '<span class="say">14 problems in Cockpit.</span><span class="grow"></span><span class="btn" data-go="selected">Select all 14</span><span class="btn pri big" data-go="plan">Make a plan for Cockpit</span>',
+    problems: '<span class="say">Tick what you want fixed, or take everything.</span><span class="grow"></span><span class="btn pri big" data-go="selected">Select all 47</span>',
+    selected: '<span class="say">47 problems selected, about 12 steps of work.</span><span class="grow"></span><span class="btn">Record as features</span><span class="btn">Fix with assistant</span><span class="btn pri big" data-go="plan">Make a plan</span>',
+    plan: '<span class="say">12 steps. The assistants do the work; the audit checks each step.</span><span class="grow"></span><span class="btn">Export</span><span class="btn">Save as features</span><span class="btn pri big">Start in Cockpit</span>',
+    pr: '<span class="say">2 problems are new in this pull request.</span><span class="grow"></span><span class="btn">Comment on the pull request</span><span class="btn pri big">Fix the 2 new ones with assistant</span>'
+  };
+  function show(key) {
+    var state = states.filter(function (s) { return s.key === key; })[0] || states[0];
+    el("states").innerHTML = states.map(function (s) { return '<button data-go="' + s.key + '"' + (s.key === state.key ? ' class="on"' : '') + '>' + s.label + '</button>'; }).join("");
+    el("note").textContent = state.note;
+    el("head").innerHTML = '<span class="title">Audit</span><span class="seg"><span data-go="overview"' + (state.pr ? '' : ' class="cur"') + '>Whole project</span><span data-go="pr"' + (state.pr ? ' class="cur"' : '') + '>Pull request</span></span>' +
+      '<span class="meta">' + (state.pr ? '#48 Guest checkout ▾' : '22 Dec 2026, 14:05 · commit 4f2a91c') + '</span><span class="grow"></span><span class="btn">' + (state.pr ? 'Audit change' : 'Run audit') + '</span>';
+    var tabs = state.pr ? [["Overview", "", "pr"]] : [["Overview", "", "overview"], ["Problems", "47", "problems"], ["Plan", "", "plan"]];
+    el("sections").innerHTML = tabs.map(function (t) { return '<div data-go="' + t[2] + '"' + (t[0] === state.tab ? ' class="cur"' : '') + '>' + t[0] + (t[1] ? '<b>' + t[1] + '</b>' : '') + '</div>'; }).join("") +
+      '<span class="grow"></span><div class="dim" style="cursor:default">Raw numbers ▸</div>';
+    el("body").innerHTML = views[state.key]();
+    el("foot").innerHTML = feet[state.key];
+    if (location.hash.slice(1) !== state.key) { history.replaceState(null, "", "#" + state.key); }
+  }
+  document.addEventListener("click", function (event) {
+    var go = event.target.closest("[data-go]");
+    if (go) { show(go.getAttribute("data-go")); return; }
+    if (event.target.closest("[data-comp]")) { show("component"); }
+  });
+  show(location.hash.slice(1) || "overview");
+})();
+</script>
+</body>
+</html>
