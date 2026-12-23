@@ -1,0 +1,191 @@
+import AppKit
+import Foundation
+#if canImport(MarkViewCore)
+import MarkViewCore
+#endif
+
+/// The problems the tab shows, the rules the person set, the watch and the plan (Project Audit REQ-011, REQ-012, REQ-015).
+extension AuditHost {
+    // MARK: Problems
+
+    /// The problems of the last check that the person's settings show, worst first.
+    var problems: [AuditProblem] { (run?.problems ?? []).filter(settings.shows) }
+
+    /// The text of a file as the last check read it, or as it is on disk now.
+    func source(of path: String) -> String? {
+        guard let root else { return nil }
+        if let text = checkedText(of: path) { return text }
+        if case .success(let text) = AuditSource.text(of: path, canonicalRoot: ProjectPaths.canonical(root)) { return text }
+        return nil
+    }
+
+    /// The component a problem belongs to, by name.
+    func component(of problem: AuditProblem) -> String {
+        problem.path.isEmpty ? "Project" : components.name(of: components.component(of: problem.path))
+    }
+
+    // MARK: Rules (REQ-011)
+
+    /// Turns a rule on or off for this project. Nothing is measured again: the problems of a rule that is off are hidden.
+    func set(_ rule: AuditRule, on: Bool) {
+        update { $0.set(rule, on: on) }
+    }
+
+    /// Changes a rule's limits and checks the project again with them.
+    func set(_ rule: AuditRule, warning: Int, high: Int) {
+        let before = settings.limits
+        update { $0.set(rule, warning: warning, high: high) }
+        if settings.limits != before { start() }
+    }
+
+    /// Ignore: the chosen problems are not shown or counted again.
+    func ignore(_ keys: Set<String>) {
+        guard !keys.isEmpty else { return }
+        update { $0.ignored = Array(Set($0.ignored).union(keys)).sorted() }
+    }
+
+    /// Ignore a folder (or a file): nothing in it is reported.
+    func ignore(path: String) {
+        let path = path.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+        guard !path.isEmpty else { return }
+        update { $0.ignoredPaths = Array(Set($0.ignoredPaths).union([path])).sorted() }
+    }
+
+    /// Shows everything that was ignored again.
+    func restoreIgnored() {
+        update {
+            $0.ignored = []
+            $0.ignoredPaths = []
+        }
+    }
+
+    private func update(_ change: (inout AuditRuleSettings) -> Void) {
+        guard let root else { return }
+        var changed = settings
+        change(&changed)
+        guard changed != settings else { return }
+        applySettings(changed)
+        save(changed, with: Self.ruleSettingsStore, to: Self.settingsFile(root), what: "The rule settings")
+    }
+
+    // MARK: Watch (REQ-012)
+
+    /// Watch continuously: the files that change are checked with the measured rules. Turning it on looks at the project
+    /// once, so that the next look measures only what changed.
+    func setWatching(_ on: Bool) {
+        guard let root, on != watching else { return }
+        setWatchingState(on)
+        save(WatchChoice(on: on), with: Self.watchChoiceStore, to: Self.watchFile(root), what: "The watch")
+        guard on else {
+            stopMonitor()
+            return
+        }
+        startMonitor(root: root)
+        if run == nil { start() } else { scheduleCheck(after: 0) }
+    }
+
+    /// Looks at the files a moment after the last change: several saves in a row are one check.
+    func scheduleCheck(after seconds: Double = 1.5) {
+        guard watching, let root else { return }
+        storeWatchTask(Task { [weak self] in
+            if seconds > 0 { try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) }
+            guard !Task.isCancelled else { return }
+            await self?.checkChanges(root: root)
+        })
+    }
+
+    private func checkChanges(root: URL) async {
+        // A full check or a pass owns the run while it lasts; the files are looked at again when it ends.
+        guard watching, !isBusy, mode == .project, let current = run, self.root?.standardizedFileURL == root.standardizedFileURL else { return }
+        let settings = self.settings
+        let files = await AuditSource.readFiles(root: root)
+        guard !Task.isCancelled else { return }
+        var state = checkState
+        let changed = await AuditCheck.update(&state, texts: files.texts, settings: settings)
+        guard !Task.isCancelled, watching, !isBusy, self.root?.standardizedFileURL == root.standardizedFileURL else { return }
+        let now = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
+        guard !changed.isEmpty else {
+            keep(state, checkedAt: now)
+            return
+        }
+        let rulesFile = Self.rulesFile(root)
+        let checked = state
+        let updated = await Task.detached { () -> AuditRun in
+            var run = current
+            AuditCheck.apply(checked, to: &run, rulesFile: try? Data(contentsOf: rulesFile), settings: settings)
+            return run
+        }.value
+        guard !Task.isCancelled, watching, !isBusy, self.root?.standardizedFileURL == root.standardizedFileURL, run == current else { return }
+        keep(state, checkedAt: now)
+        guard updated != current else { return }
+        note(from: current, to: updated, at: now)
+        replaceRun(updated, root: root)
+    }
+
+    /// Adds what differs between two checks to the feed and saves it.
+    func note(from before: AuditRun?, to after: AuditRun, at date: Date) {
+        guard let root, let old = before?.problems else { return }
+        let change = AuditProblemChange.between(old.filter(settings.shows), (after.problems ?? []).filter(settings.shows))
+        guard !change.isEmpty else { return }
+        var updated = feed
+        updated.add(change, at: date)
+        setFeed(updated)
+        save(updated, with: Self.feedLogStore, to: Self.feedFile(root), what: "The feed")
+    }
+
+    // MARK: Plan (REQ-015)
+
+    /// Add to plan: the problems become steps. Nothing is sent to an assistant.
+    func addToPlan(_ keys: Set<String>) {
+        let chosen = problems.filter { keys.contains($0.key) }
+        guard !chosen.isEmpty else { return }
+        var changed = plan
+        changed.add(chosen, churn: run?.churn ?? [:])
+        setPlan(changed, notice: nil)
+    }
+
+    func removeFromPlan(_ ids: Set<String>) {
+        var changed = plan
+        changed.remove(ids)
+        setPlan(changed, notice: nil)
+    }
+
+    /// How many problems of a step the last check still finds.
+    func open(_ step: AuditPlanStep) -> Int { plan.open(step, in: run?.problems ?? []) }
+
+    /// The plan as text for whoever carries it out.
+    var planText: String {
+        plan.text(project: root?.lastPathComponent ?? "the project", problems: run?.problems ?? [])
+    }
+
+    /// Copy plan: the open steps go to the clipboard, to give to an assistant or to Cockpit as a goal.
+    func copyPlan() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(planText, forType: .string)
+        setPlan(plan, notice: "The plan is on the clipboard.")
+    }
+
+    /// Save as features: every open step without a record becomes a feature of the project.
+    func savePlanAsFeatures() {
+        var changed = plan
+        var saved = 0
+        for index in changed.steps.indices where changed.steps[index].record == nil && open(changed.steps[index]) > 0 {
+            let step = changed.steps[index]
+            let idea = "From the Project Audit.\n\n" + step.lines.map { "- \($0)" }.joined(separator: "\n")
+                + "\n\nDone when a check of the Audit no longer finds these problems.\n"
+            guard let record = recordFeature(title: step.title, idea: idea) else {
+                setPlan(changed, notice: "\(step.title) was not saved as a feature.")
+                return
+            }
+            changed.steps[index].record = record
+            saved += 1
+        }
+        setPlan(changed, notice: saved == 0 ? "Every open step already has a feature." : "\(saved) \(saved == 1 ? "step was" : "steps were") saved as features.")
+    }
+
+    /// Opens the feature a step was saved as.
+    func openRecord(of step: AuditPlanStep) {
+        guard let root, let record = step.record else { return }
+        openFile(root.appendingPathComponent(record))
+    }
+}

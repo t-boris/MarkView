@@ -139,6 +139,8 @@ public struct AuditRun: Codable, Equatable, Sendable {
     public var problems: [AuditProblem]?
     /// The project's logical components (REQ-013), or nil when they were not worked out.
     public var components: [AuditComponent]?
+    /// The components in their layers and what depends on what, or nil when the components are not known.
+    public var architecture: AuditArchitecture?
 
     public init(date: Date, commit: String?, uncommittedFiles: Int, history: AuditHistory, files: [AuditFile],
                 functions: [AuditFunction], types: [AuditType], skipped: [AuditSkipReason: Int]) {

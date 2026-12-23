@@ -668,7 +668,14 @@ public enum AuditCheck {
         run.files = measured.map(\.file)
         run.functions = measured.flatMap(\.functions)
         run.types = measured.flatMap(\.types)
-        run.checkLayers(rulesFile: rulesFile, texts: state.texts)
+        let dependencies = AuditLayers.read(texts: state.texts, types: run.types)
+        run.checkLayers(rulesFile: rulesFile, dependencies: dependencies)
+        if let components = run.components {
+            var rules: AuditRules?
+            if let rulesFile, case .success(let parsed) = AuditRules.parse(rulesFile) { rules = parsed }
+            run.architecture = AuditArchitecture.make(files: run.files, dependencies: dependencies, rules: rules,
+                                                      components: AuditComponents.Index(components))
+        }
         var every = settings
         every.off = []
         let ofFiles = state.fileProblems.keys.sorted().flatMap { state.fileProblems[$0] ?? [] }

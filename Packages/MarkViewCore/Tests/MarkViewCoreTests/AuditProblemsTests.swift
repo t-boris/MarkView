@@ -188,6 +188,29 @@ final class AuditProblemsTests: XCTestCase {
         XCTAssertEqual(untouched, [])
     }
 
+    func testArchitecturePutsAComponentInEachOfItsLayersAndCountsWhatBreaksTheRule() throws {
+        let texts = [
+            "App/Models/Cart/CartStore.swift": "struct CartStore {\n    let view = CartView()\n    func total() -> Int { 1 }\n}\n",
+            "App/Views/Cart/CartView.swift": "struct CartView {\n    let store = CartStore()\n    let price = PriceRule()\n}\n",
+            "App/Models/Price/PriceRule.swift": "struct PriceRule {\n    func apply() -> Int { 2 }\n}\n",
+        ]
+        let measured = texts.keys.sorted().compactMap { CodeAudit.measure(path: $0, text: texts[$0] ?? "") }
+        let rules = try XCTUnwrap(try? AuditRules.parse(Data(#"{"layers":[{"name":"Domain","paths":["App/Models"]},{"name":"UI","paths":["App/Views"]}]}"#.utf8)).get())
+        let components = AuditComponents.Index([AuditComponent(id: "cart", name: "Cart", folders: ["App/Models/Cart", "App/Views/Cart"]),
+                                                AuditComponent(id: "price", name: "Price", folders: ["App/Models/Price"])])
+        let dependencies = AuditLayers.read(texts: texts, types: measured.flatMap(\.types))
+        let architecture = AuditArchitecture.make(files: measured.map(\.file), dependencies: dependencies, rules: rules, components: components)
+        XCTAssertEqual(architecture.layers, ["Domain", "UI"])
+        XCTAssertEqual(Set(architecture.nodes.map(\.id)), ["cart|Domain", "cart|UI", "price|Domain"])
+        XCTAssertEqual(architecture.edges.first, AuditArchitecture.Edge(from: "cart|Domain", to: "cart|UI", count: 1, forbidden: 1))
+        XCTAssertEqual(architecture.dependencies, 3)
+        XCTAssertEqual(architecture.forbidden, 1)
+        XCTAssertEqual(architecture.conformance, 66)
+        let none = AuditArchitecture.make(files: measured.map(\.file), dependencies: dependencies, rules: nil, components: components)
+        XCTAssertEqual(Set(none.nodes.map(\.id)), ["cart|", "price|"])
+        XCTAssertNil(none.conformance)
+    }
+
     /// Not a check: prints what the rules find in this repository, to judge their noise. Run with AUDIT_TRIAL=<repo root>.
     func testTrialOnARealProject() async throws {
         guard let root = ProcessInfo.processInfo.environment["AUDIT_TRIAL"] else { throw XCTSkip("no AUDIT_TRIAL") }
