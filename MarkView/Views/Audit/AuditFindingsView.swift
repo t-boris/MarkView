@@ -98,6 +98,15 @@ struct AuditFindingsView: View {
         }
     }
 
+    /// What the last pass read, in one line: the slices read, failed and not read, and the findings dropped.
+    private func passSummary(read: Int, failed: Int, notRead: Int, dropped: Int) -> String {
+        var parts: [String] = ["\(count(read, "slice")) read"]
+        if failed > 0 { parts.append("\(failed) failed") }
+        if notRead > 0 { parts.append("\(notRead) not read") }
+        if dropped > 0 { parts.append("\(count(dropped, "finding")) dropped: the cited file or lines do not exist") }
+        return parts.joined(separator: " · ")
+    }
+
     @ViewBuilder
     private var lastPass: some View {
         let file = host.findings
@@ -109,11 +118,7 @@ struct AuditFindingsView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Last pass: \(file.date?.formatted(date: .abbreviated, time: .shortened) ?? "") · \(file.assistant)")
                         .uiFont(size: 12, weight: .semibold).foregroundColor(palette.textBright)
-                    Text(([count(read, "slice") + " read"]
-                          + (failed.isEmpty ? [] : ["\(failed.count) failed"])
-                          + (notRead == 0 ? [] : ["\(notRead) not read"])
-                          + (file.dropped == 0 ? [] : ["\(count(file.dropped, "finding")) dropped: the cited file or lines do not exist"]))
-                        .joined(separator: " · "))
+                    Text(passSummary(read: read, failed: failed.count, notRead: notRead, dropped: file.dropped))
                         .uiFont(size: 11).foregroundColor(palette.textDim)
                 }
                 Spacer()
