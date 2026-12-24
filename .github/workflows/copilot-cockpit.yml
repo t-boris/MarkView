@@ -39,7 +39,7 @@ permissions:
 jobs:
   cockpit:
     runs-on: macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     env:
       XCODE_XCCONFIG_FILE: ${{ github.workspace }}/tools/ci/hosted-tests.xcconfig
     steps:

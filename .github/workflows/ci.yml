@@ -58,7 +58,7 @@ jobs:
     # The architecture-lint fixture uses Apple's plutil; the other pure shards
     # need only standard shell, Python and Node and need not queue for macOS.
     runs-on: ${{ matrix.shard == 0 && 'macos-latest' || 'ubuntu-24.04-arm' }}
-    timeout-minutes: 45
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -144,7 +144,7 @@ jobs:
 
   hosted-tests:
     runs-on: macos-latest
-    timeout-minutes: 25
+    timeout-minutes: 20
     needs: hosted-build
     env:
       XCODE_XCCONFIG_FILE: ${{ github.workspace }}/tools/ci/hosted-tests.xcconfig
@@ -210,7 +210,7 @@ jobs:
 
   build:
     runs-on: macos-latest
-    timeout-minutes: 50
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -290,7 +290,7 @@ jobs:
         run: ./tools/lint/swiftlint-ratchet.py
 
       - name: Check unused imports in changed sources
-        timeout-minutes: 35
+        timeout-minutes: 10
         env:
           BASE_COMMIT: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
