@@ -210,10 +210,10 @@ final class AssistantQuestionsHostTests: XCTestCase {
     func testAFeaturesOwnListOfAssumptionsTakesTheUnansweredQuestionToo() throws {
         var result = try CLICompletion.Result(text: "", structured: ["title": "Export", "assumptions": ["Desktop only"]], inputTokens: 0, outputTokens: 0, costUSD: nil)
         result.assumptions = ["Markdown only", "Desktop only"]
-        XCTAssertEqual(FeatureAI.answer(result)?["assumptions"] as? [String], ["Desktop only", "Markdown only"])
+        XCTAssertEqual(FeatureAssistant.answer(result)?["assumptions"] as? [String], ["Desktop only", "Markdown only"])
         result = try CLICompletion.Result(text: "", structured: ["title": "Export"], inputTokens: 0, outputTokens: 0, costUSD: nil)
         result.assumptions = ["Markdown only"]
-        XCTAssertEqual(FeatureAI.answer(result)?.keys.sorted(), ["title"], "an answer without the list is as it was")
+        XCTAssertEqual(FeatureAssistant.answer(result)?.keys.sorted(), ["title"], "an answer without the list is as it was")
     }
 
     func testTheStepClockStandsStillWhileItsQuestionWaits() {
