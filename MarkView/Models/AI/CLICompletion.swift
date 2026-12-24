@@ -70,6 +70,8 @@ enum CLICompletion {
         /// Further folders the CLI may read (a folder X-Ray's whole project); paths in the answer
         /// stay relative to `readableFolder`.
         var extraReadableFolders: [URL] = []
+        /// The folders the person linked to the project are readable too. False for an answer about the project's own folder only.
+        var readsLinkedFolders = true
         /// A run that reads `readableFolder` may start subagents for independent parts. False for a call whose answer is one model
         /// built from the whole folder, where each subagent reads the same code again (X-Ray's code analysis and traces, BUG-135).
         var subagents = true
@@ -254,7 +256,7 @@ enum CLICompletion {
         CompletionLaunchRequest(
             prompt: request.prompt, systemPrompt: request.systemPrompt, jsonSchema: request.jsonSchema,
             readableFolder: request.readableFolder, extraReadableFolders: request.extraReadableFolders,
-            linkedFolders: { request.readableFolder.map { LinkedFolders.load(project: $0).map(\.url) } ?? [] },
+            linkedFolders: { request.readsLinkedFolders ? request.readableFolder.map { LinkedFolders.load(project: $0).map(\.url) } ?? [] : [] },
             allowWeb: request.allowWeb, images: request.images, effort: request.effort, model: model,
             workDir: workDir, scratchDirectory: scratchDirectory, subagents: request.subagents)
     }

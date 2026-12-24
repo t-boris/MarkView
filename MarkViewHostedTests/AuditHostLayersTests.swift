@@ -92,6 +92,7 @@ extension AuditHostTests {
             XCTAssertEqual(request.assistantOverride?.tool, assistant.tool, "the assistant the project chose")
             XCTAssertEqual(request.assistantOverride?.model, assistant.model)
             XCTAssertEqual(request.readableFolder, root, "it reads the folder on its own")
+            XCTAssertFalse(request.readsLinkedFolders, "REQ-013: the project folder only")
             XCTAssertNil(request.timeout, "a large project is not cut off")
             XCTAssertFalse(request.allowWeb)
             XCTAssertNotNil(request.jsonSchema)

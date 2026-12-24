@@ -17,6 +17,7 @@ enum AuditLayersPass {
             $0.assistantOverride = session.assistant
             // One model of the whole project: subagents would each read the same code again.
             $0.subagents = false
+            $0.readsLinkedFolders = false
         }
         let operation = AIOperation<CLICompletion.Request, AuditLayersAnswer>(name: name, parse: { result in
             let json = AIJSONSalvage.extractJSONString(from: AIJSONSalvage.answerText(result))
