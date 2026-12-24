@@ -52,7 +52,7 @@ extension EditorHostTests {
     }
 
     @MainActor
-    func testCockpitSupervisorUsesCurrentStepChoiceAndLiveCut() async {
+    func testCockpitSupervisorUsesCurrentStepChoiceAndLiveCut() async throws {
         let assistants = CockpitTestAssistants()
         var choices: [(String?, String?)] = [], exchanges: [CockpitSupervisorExchange] = []
         var cuts = CockpitLiveSwitches()
@@ -69,13 +69,25 @@ extension EditorHostTests {
         attempt.supervisorTool = secondTool; attempt.supervisorModel = "second"
         let second = await attempt.supervise(.init(text: "Second question"), task: task)
         cuts.supervisorCut = true
-        let disabled = await attempt.supervise(.init(text: "Third question"), task: task)
+        // Without the supervisor the question is the person's, and the step waits for them (feature assistant questions, REQ-003).
+        attempt.stepNumber = 4
+        let asking = Task { await attempt.supervise(.init(text: "Third question", options: ["a", "b"], proposed: "a"), task: task) }
+        let stepID = try XCTUnwrap(UUID(uuidString: step.id))
+        while AssistantQuestions.shared.pending(of: stepID) == nil { await Task.yield() }
+        let question = try XCTUnwrap(AssistantQuestions.shared.pending(of: stepID))
+        XCTAssertEqual(question.asker.kind, .cockpitStep)
+        XCTAssertTrue(question.asker.name.hasPrefix("Cockpit \u{00B7} step 4"))
+        XCTAssertNil(question.deadline)
+        XCTAssertTrue(AssistantQuestions.shared.answer(question.id, with: "b", in: .conversation))
+        XCTAssertFalse(AssistantQuestions.shared.answer(question.id, with: "a"))
+        let answered = await asking.value
         XCTAssertEqual(choices.map { $0.0 }, [firstTool.rawValue, secondTool.rawValue])
         XCTAssertEqual(choices.map { $0.1 }, ["first", "second"])
         XCTAssertTrue(first.contains("Proceed carefully"))
         XCTAssertTrue(second.contains("Proceed carefully"))
-        XCTAssertEqual(disabled, CockpitSupervisor.disabledReply)
-        XCTAssertEqual(exchanges.count, 2)
+        XCTAssertTrue(answered.contains("b"))
+        XCTAssertEqual(choices.count, 2)
+        XCTAssertEqual(exchanges.map(\.person), [nil, nil, .conversation])
     }
 
     @MainActor

@@ -73,7 +73,7 @@ public final class SubprocessChild: @unchecked Sendable {
     // Touched only on `queue`.
     private var readers: [PipeReader] = []
     private var processSource: DispatchSourceProcess?
-    private var timer: DispatchSourceTimer?
+    private var deadline: PausableDeadline?
     private var onExit: (@Sendable (SubprocessChild, SubprocessExit) -> Void)?
 
     fileprivate init(pid: pid_t, input: Int32?, queue: DispatchQueue, grace: TimeInterval, timeout: TimeInterval) {
@@ -141,6 +141,22 @@ public final class SubprocessChild: @unchecked Sendable {
         }
     }
 
+    private func timeOut() {
+        lock.lock()
+        timedOut = true
+        lock.unlock()
+        terminate()
+    }
+
+    /// The time limit stands still until `resumeTimeout`; the child itself goes on.
+    public func pauseTimeout() {
+        queue.async { [self] in deadline?.pause() }
+    }
+
+    public func resumeTimeout() {
+        queue.async { [self] in deadline?.resume() }
+    }
+
     /// SIGKILL to the child's whole group, at once.
     public func kill() {
         signalGroup(SIGKILL)
@@ -192,16 +208,7 @@ public final class SubprocessChild: @unchecked Sendable {
             processSource = source
             source.resume()
             if timeout > 0 {
-                let timer = DispatchSource.makeTimerSource(queue: queue)
-                timer.schedule(deadline: .now() + timeout)
-                timer.setEventHandler { [self] in
-                    lock.lock()
-                    timedOut = true
-                    lock.unlock()
-                    terminate()
-                }
-                self.timer = timer
-                timer.resume()
+                deadline = PausableDeadline(seconds: timeout, queue: queue) { [weak self] in self?.timeOut() }
             }
         }
     }
@@ -227,8 +234,8 @@ public final class SubprocessChild: @unchecked Sendable {
             reader.finish()
         }
         readers = []
-        timer?.cancel()
-        timer = nil
+        deadline?.cancel()
+        deadline = nil
         processSource?.cancel()
         processSource = nil
 

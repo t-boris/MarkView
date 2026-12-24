@@ -77,6 +77,14 @@ struct CompletionLaunchRequest {
     /// The run may start subagents while it reads `readableFolder` (`CLICompletion.Request.subagents`). Claude and Codex follow it;
     /// Antigravity's `-p` has no switch for its own.
     var subagents = true
+    /// The MCP server that lets this run ask the person and tell them its progress (`AssistantCallTools`); nil when the app serves none.
+    var callServer: AgentMCPServer?
+}
+
+/// What connects one run to the person: its MCP server and the time limit that stands still while a question waits.
+struct AssistantChannel: Sendable {
+    let server: AgentMCPServer
+    let clock: AssistantCallClock
 }
 
 /// A built command line.
@@ -84,8 +92,8 @@ struct CompletionLaunch {
     var arguments: [String]
     /// What the CLI reads on its standard input (the prompt).
     var input: String
-    /// A file the run created and the caller removes when the run ends.
-    var schemaFile: URL?
+    /// Files and folders made for the run; the caller removes them when it ends.
+    var temporaryFiles: [URL] = []
     /// The CLI keeps a session on disk for this run (its subagents load it): the run reports its id (`CompletionSink.onSession`)
     /// and deletes it with `AssistantCompletionSupport.deleteSessionArguments` when it ends, however it ends.
     var keepsSession = false

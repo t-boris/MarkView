@@ -69,7 +69,7 @@ extension EditorHostTests {
 
         // No schema, no file.
         let plain = try provider.launch(codexRequest(schema: nil, scratch: scratch))
-        check(plain.schemaFile == nil && !plain.arguments.contains("--output-schema") && listing(scratch).isEmpty, "a launch without a schema writes nothing")
+        check(plain.temporaryFiles.isEmpty && !plain.arguments.contains("--output-schema") && listing(scratch).isEmpty, "a launch without a schema writes nothing")
 
         let first = try assertCodexSavesTheStrictSchema(in: scratch)
         try assertEveryLaunchHasItsOwnSchemaFile(in: scratch, first: first)
@@ -80,7 +80,7 @@ extension EditorHostTests {
     private func assertCodexSavesTheStrictSchema(in scratch: URL) throws -> (file: URL?, saved: Data?) {
         let provider = CodexProvider()
         let first = try provider.launch(codexRequest(schema: schema, scratch: scratch))
-        let file = first.schemaFile
+        let file = first.temporaryFiles.first
         check(file?.deletingLastPathComponent().standardizedFileURL.path == scratch.standardizedFileURL.path && file?.lastPathComponent.hasPrefix("schema-") == true
               && file?.pathExtension == "json", "the schema file is in the run's scratch folder")
         if let index = first.arguments.firstIndex(of: "--output-schema") {
@@ -102,7 +102,7 @@ extension EditorHostTests {
         let provider = CodexProvider()
         let file = first.file, saved = first.saved
         let second = try provider.launch(codexRequest(schema: ["type": "object", "properties": ["x": ["type": "string"]]], scratch: scratch))
-        check(second.schemaFile != nil && second.schemaFile != file && listing(scratch).count == 2 && (file.flatMap { try? Data(contentsOf: $0) }) == saved,
+        check(second.temporaryFiles.first != nil && second.temporaryFiles.first != file && listing(scratch).count == 2 && (file.flatMap { try? Data(contentsOf: $0) }) == saved,
               "a second launch has its own file and leaves the first as it was")
     }
 

@@ -12,6 +12,8 @@ private final class LayersScript: @unchecked Sendable {
 
     /// Lets the oldest call that waits answer.
     func answer(_ text: String) { lock.withLock { answers.append(.success(text)) } }
+    /// What the assistant went on with when nobody answered its question.
+    var assumptions: [String] = []
     func fail(_ error: Error) { lock.withLock { answers.append(.failure(error)) } }
     var seen: [CLICompletion.Request] { lock.withLock { requests } }
     /// Calls that returned to the app, an ignored cancellation included.
@@ -23,7 +25,9 @@ private final class LayersScript: @unchecked Sendable {
         while true {
             if let next = lock.withLock({ answers.isEmpty ? nil : answers.removeFirst() }) {
                 lock.withLock { ended += 1 }
-                return try CLICompletion.Result(text: next.get(), structured: nil, inputTokens: 0, outputTokens: 0, costUSD: nil)
+                var result = try CLICompletion.Result(text: next.get(), structured: nil, inputTokens: 0, outputTokens: 0, costUSD: nil)
+                result.assumptions = assumptions
+                return result
             }
             await withCheckedContinuation { wait in
                 DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(5)) { wait.resume() }
@@ -103,8 +107,10 @@ extension AuditHostTests {
             guard case .reading(let run) = host.layersRequest else { return XCTFail("the run is shown") }
             XCTAssertNil(run.mode)
 
+            script.assumptions = ["App/Pages holds screens."]
             script.answer(Self.proposal)
             await waitUntil("the proposal is in review") { host.layersReview != nil }
+            XCTAssertEqual(host.layersReview?.assumptions, ["App/Pages holds screens."], "an assumption is part of the result")
             XCTAssertEqual(script.seen.count, 1, "a second press while it reads starts nothing")
             let review = try XCTUnwrap(host.layersReview)
             XCTAssertEqual(review.answer.layers.map(\.reason), ["Rules without a screen.", "Everything that draws."])

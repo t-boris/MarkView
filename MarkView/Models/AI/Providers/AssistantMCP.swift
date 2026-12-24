@@ -13,6 +13,10 @@ struct AgentMCPServer: Sendable {
     /// Services MarkView supplies automatically at terminal launch and via Connect Agents.
     static let launchServiceNames: [String] = [markviewName, markviewBrowserName]
 
+    /// How many seconds an assistant waits for a tool: 23 days. A question to the person has no time limit, and the CLIs give a tool one
+    /// to three minutes by default. In milliseconds it still fits 32 bits, which a JavaScript timer needs.
+    static let callTimeout = 2_000_000
+
     /// Name in the assistant's settings (`markview-browser`, `markview`).
     let name: String
     /// The same server under a name that is valid as a TOML key (Codex keeps its servers in `config.toml`).
@@ -38,12 +42,8 @@ enum AssistantMCPRegistration {
         let remove: @Sendable (AgentMCPServer) -> [String]
         /// Arguments that add a server running `executable server.flag`.
         let add: @Sendable (AgentMCPServer, String) -> [String]
-        /// Arguments that list the registered servers; when present a start only registers what the list lacks.
-        let list: [String]?
         /// Where the registration lands, shown after Connect Agents.
         let location: String
-        /// A failed add reports stdout and stderr (else stderr only).
-        let reportsStdoutOnFailure: Bool
     }
 
     struct JSONFileRegistration {

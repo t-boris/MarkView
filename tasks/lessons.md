@@ -868,3 +868,12 @@ Rules:
 - Rule: the `until` condition of a page wait names the exact fact the next assertion checks, never "something is
   there". A test that passes locally in one pass can meet an intermediate render on a slower machine.
 - Read the CI result of a pull request before reporting it finished, even when the merge does not wait for it.
+
+## A question that waits stops more than one clock (2026-12-24)
+
+- A person's answer can take hours. Every limit around the call must stand still or be long: the CLI's own limit for a tool (one to
+  three minutes by default in Claude, Codex, Antigravity, Copilot), the run's time limit, a limit a feature sets around several calls
+  (UI Studio), a Cockpit step's time limit and its silence watch. List the clocks before building the wait.
+- Claude's `--safe-mode` refuses an MCP server given on the command line. The same isolation is written out flag by flag.
+- A test that reads a file the app writes in the background waits for the content it asserts, not for the app's idle state (two
+  audit tests failed only on a loaded Mac).

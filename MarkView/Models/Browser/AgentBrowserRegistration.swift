@@ -90,8 +90,7 @@ enum AgentBrowserRegistration {
     private static func outcome(of result: CLIToolLocator.RunResult, from commands: AssistantMCPRegistration.CommandRegistration,
                                 agent: String) -> Outcome {
         guard result.exitCode != 0 else { return Outcome(agent: agent, status: .registered, detail: commands.location) }
-        let failure = commands.reportsStdoutOnFailure ? result.stderr + result.stdout : result.stderr
-        return Outcome(agent: agent, status: .failed, detail: failure.trimmingCharacters(in: .whitespacesAndNewlines))
+        return Outcome(agent: agent, status: .failed, detail: result.stderr.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     /// An assistant with no per-session MCP option (Cline, Antigravity): make sure its own settings list only the
@@ -105,38 +104,10 @@ enum AgentBrowserRegistration {
     ) {
         let targetServers = enabledServers ?? AgentMCPServices.enabledServers(from: Self.servers, for: tool, env: env)
         guard !targetServers.isEmpty else { return }
-        switch tool.provider.mcp {
-        case .commands(let commands)?:
-            registerThroughCLI(commands, for: tool, servers: targetServers, executable: executable, env: env)
-        case .jsonFile(let file)? where file.checkedAtStart:
-            DispatchQueue.global(qos: .userInitiated).async {
-                updateSettings(file, for: tool, servers: targetServers, executable: executable, env: env)
-            }
-        default:
-            return
+        guard case .jsonFile(let file)? = tool.provider.mcp, file.checkedAtStart else { return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            updateSettings(file, for: tool, servers: targetServers, executable: executable, env: env)
         }
-    }
-
-    /// Registers, through the assistant's own commands, the enabled servers its list lacks.
-    private static func registerThroughCLI(_ commands: AssistantMCPRegistration.CommandRegistration, for tool: CLITool,
-                                           servers targetServers: [AgentMCPServer], executable: String, env: AgentMCPEnvironment) {
-        guard let list = commands.list, let path = env.resolveExecutable(tool) else { return }
-        // task: one registration with an agent's CLI at launch; it holds nothing of a window
-        Task.detached(priority: .userInitiated) {
-            let listed = await CLIToolLocator.run(path, list, timeout: 30)
-            let text = listed.stdout + listed.stderr
-            for server in targetServers where !(text.contains(server.name) && text.contains(executable)) {
-                guard AgentMCPServices.isEnabled(server.name, for: tool, env: env) else { continue }
-                await reregister(server, for: tool, at: path, with: commands, executable: executable)
-            }
-        }
-    }
-
-    private static func reregister(_ server: AgentMCPServer, for tool: CLITool, at path: String,
-                                   with commands: AssistantMCPRegistration.CommandRegistration, executable: String) async {
-        _ = await CLIToolLocator.run(path, commands.remove(server), timeout: 30)
-        let result = await CLIToolLocator.run(path, commands.add(server, executable), timeout: 30)
-        AppLog.browser.notice("\(tool.displayName) \(server.label) tools: \(result.exitCode == 0 ? "registered" : "not registered")")
     }
 
     /// Writes the enabled servers that the agent's settings file does not list with this copy of MarkView.

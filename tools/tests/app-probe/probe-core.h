@@ -56,6 +56,24 @@ static void ExchangeInitializer(SEL original, SEL hidden) {
     method_exchangeImplementations(class_getInstanceMethod([NSWindow class], original), class_getInstanceMethod([NSWindow class], hidden));
 }
 
+// ---- System notifications --------------------------------------------------------------------------------------------------
+
+/// The app would ask the person at this Mac for permission in the probe's name: the probe grants it without asking, and a
+/// notification the app sends is written to the log instead of the screen.
+static void CatchNotifications(void) {
+    Class center = NSClassFromString(@"UNUserNotificationCenter");
+    Method ask = class_getInstanceMethod(center, NSSelectorFromString(@"requestAuthorizationWithOptions:completionHandler:"));
+    Method add = class_getInstanceMethod(center, NSSelectorFromString(@"addNotificationRequest:withCompletionHandler:"));
+    if (ask) method_setImplementation(ask, imp_implementationWithBlock(^(id self, NSUInteger options, void (^done)(BOOL, NSError *)) {
+        if (done) done(YES, nil);
+    }));
+    if (add) method_setImplementation(add, imp_implementationWithBlock(^(id self, id request, void (^done)(NSError *)) {
+        id content = [request valueForKey:@"content"];
+        L(@"system notification title='%@' body='%@'", [content valueForKey:@"title"], [content valueForKey:@"body"]);
+        if (done) done(nil);
+    }));
+}
+
 // ---- The window the steps act on ----------------------------------------------------------------------------------------
 
 static int Pick = -1;
@@ -228,6 +246,7 @@ __attribute__((constructor)) static void Init(void) {
 
     ExchangeInitializer(@selector(initWithContentRect:styleMask:backing:defer:), @selector(mv_initWithContentRect:styleMask:backing:defer:));
     ExchangeInitializer(@selector(initWithContentRect:styleMask:backing:defer:screen:), @selector(mv_initWithContentRect:styleMask:backing:defer:screen:));
+    CatchNotifications();
     StartWhenLaunched();
     // Whatever happens, the probe never outlives its script by more than a minute.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (getenv("MV_PROBE_SECONDS") ? atoi(getenv("MV_PROBE_SECONDS")) : 90) * NSEC_PER_SEC), dispatch_get_global_queue(0, 0), ^{ L(@"watchdog exit"); _exit(3); });

@@ -19,7 +19,7 @@ private struct ExtensionFixtureProvider: AssistantProvider, AssistantCompletionS
     var completion: (any AssistantCompletionSupport)? { self }
     func launch(_ request: CompletionLaunchRequest) throws -> CompletionLaunch {
         CompletionLaunch(arguments: ["--fake-run"] + modelArgs(request.model) + (request.effort.map { ["--effort", $0] } ?? []),
-                         input: request.prompt, schemaFile: nil)
+                         input: request.prompt)
     }
 
     func makeParser() -> any CompletionStreamParser { ExtensionFixtureParser() }

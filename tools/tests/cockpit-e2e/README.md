@@ -11,7 +11,7 @@ running app, the network or a real agent CLI.
 | S5  | base run: happy path, allowed calls pass, outcome shown |
 | S7  | `markview_cockpit_ask` answered by the supervisor, logged in the run (`exchanges`), shown as "Supervisor: 1 question" |
 | S8  | a question about deploying is "outside the plan": result says do not act, record a blocker |
-| S9  | supervisor control off: fixed reply, zero supervisor calls, no exchanges, step prompt says so |
+| S9  | supervisor control off: the question waits for the person, who answers it on the step's card; the agent gets the answer, zero supervisor calls, the exchange names the person |
 | S10 | repeated question answered once; 25-question cap; a NEW step starts with a fresh count |
 | S11 | supervisor exit 1 / garbage / once: agent told to decide alone, run goes on, same question can be asked again |
 | S12 | wrong ticket from inside a step and from a process outside every step: refused, supervisor never called |

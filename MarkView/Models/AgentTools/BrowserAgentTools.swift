@@ -169,6 +169,9 @@ enum BrowserAgentTools {
 
     // MARK: - MCP (stdio side)
 
+    /// Tools that wait for a decision, of the person or of a Cockpit supervisor, for as long as it takes.
+    static let waitingTools: Set<String> = [AssistantCallTools.askName, "markview_cockpit_ask"]
+
     static let protocolVersion = "2025-06-18"
 
     /// The answer to one MCP message, or nil for a notification. `call` performs a tool call.
@@ -223,15 +226,13 @@ enum BrowserAgentTools {
         if arguments.contains("--diagnose") {
             diagnose(found, cwd: cwd, probe: profile.probeTool)
         }
+        let relay = AgentToolRelay()
         while let line = Swift.readLine(strippingNewline: true) {
             guard !line.isEmpty, let data = line.data(using: .utf8),
-                  let message = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { continue }
+                  let message = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], !relay.cancelled(by: message) else { continue }
             // The project tools look for the app again with every message: with MarkView quit, they vanish.
             let now = profile.rechecksApp ? locateApp(arguments: arguments) : found
-            guard let answer = handle(message, available: !now.socket.isEmpty, profile: profile, call: { tool, args in
-                forward(tool, args, to: now)
-            }), let out = try? JSONSerialization.data(withJSONObject: answer) else { continue }
-            FileHandle.standardOutput.write(out + Data("\n".utf8))
+            relay.serve(.init(message: message, profile: profile, location: now))
         }
         exit(0)
     }

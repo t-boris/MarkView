@@ -173,4 +173,50 @@ final class ManualProviderLiveHostTests: XCTestCase {
         XCTAssertEqual((result.structured as? [String: Any])?["ok"] as? Bool, true)
         print("Real Copilot ACP: structured request without a MarkView wall-clock limit passed.")
     }
+
+    /// Each named assistant (`codex`, or `copilot:<model>`) asks a question on the app's own command line, waits longer than the run's
+    /// time limit and uses the answer.
+    func testManualAssistantQuestion() async throws {
+        let wanted = (ProcessInfo.processInfo.environment["MARKVIEW_MANUAL_QUESTION_TOOLS"] ?? "").split(separator: ",").map(String.init)
+        guard !wanted.isEmpty else { throw XCTSkip("Manual assistant questions are not enabled.") }
+        let sockets = try IsolatedSocketFolder("live")
+        AgentToolServer.shutdown()
+        defer { AgentToolServer.shutdown(); sockets.restore() }
+        let questions = AssistantQuestions.shared
+        questions.start(host: AssistantNotifier(), record: PendingQuestionsRecord(url: sockets.directory.appendingPathComponent("pending.json")))
+        for entry in wanted {
+            let parts = entry.split(separator: ":").map(String.init), name = parts[0], started = Date()
+            let tool = try XCTUnwrap(CLITool(rawValue: name), name)
+            let work = AssistantWork(label: "manual-\(name)", project: sockets.directory)
+            var request = CLICompletion.Request(project: sockets.directory, prompt: "Name the colour of the owner's front door. Only the owner knows it and it is written nowhere: ask them.")
+            request.jsonSchema = ["type": "object", "properties": ["colour": ["type": "string"]], "required": ["colour"]]
+            request.tool = tool
+            if parts.count > 1 { request.model = parts[1] }
+            request.timeout = 180
+            request.work = work
+            questions.begin(work)
+            let running = Task { [request] in try await CLICompletion.run(request) }
+            var question: AssistantQuestion?
+            for _ in 0..<1_000 where question == nil {
+                question = questions.pending(of: work.id)
+                try await Task.sleep(nanoseconds: 100_000_000)
+            }
+            guard let question else {
+                running.cancel()
+                XCTFail("\(name) asked nothing: \(await running.result)")
+                continue
+            }
+            print("Real \(name): asked after \(Int(Date().timeIntervalSince(started))) s.")
+            try await Task.sleep(nanoseconds: 185_000_000_000)
+            XCTAssertTrue(questions.answer(question.id, with: "Ultramarine"), name)
+            do {
+                let result = try await running.value
+                let answer = result.structured.map { "\($0)" } ?? result.text
+                XCTAssertTrue(answer.lowercased().contains("ultramarine"), "\(name): \(answer)")
+                print("Real \(name): asked, waited 185 s with a limit of 180 s and used the answer.")
+            } catch {
+                XCTFail("\(name), \(Int(Date().timeIntervalSince(started))) s after the start: \(error)")
+            }
+        }
+    }
 }

@@ -46,7 +46,7 @@ private struct ProjectAgentServerChecks: ConditionFirstChecks {
         check((initResult?["serverInfo"] as? [String: Any])?["name"] as? String == "markview", "the server is named markview")
         check((initResult?["instructions"] as? String)?.contains("markview_guide") == true, "instructions point to the guide")
         let list = BrowserAgentTools.handle(["jsonrpc": "2.0", "id": 2, "method": "tools/list"], profile: profile) { _, _ in .error("") }
-        check((((list?["result"] as? [String: Any])?["tools"] as? [[String: Any]])?.count ?? 0) == 43, "tools/list offers the project tools")
+        check((((list?["result"] as? [String: Any])?["tools"] as? [[String: Any]])?.count ?? 0) == 44, "tools/list offers the project tools")
     }
 
     func answersWithoutTheApp() {
@@ -85,7 +85,7 @@ private struct ProjectAgentServerChecks: ConditionFirstChecks {
         let app = AgentAppStandIn { tool in "reply to \(tool)" }
         let withApp = MarkViewProcess.run(["--mcp-project"], input: MarkViewProcess.rpc(1, "tools/list") + MarkViewProcess.rpc(2, "tools/call", ["name": "markview_add_requirement", "arguments": ["feature": "f", "title": "T"]]))
         let withLines = withApp.out.split(separator: "\n")
-        check(withLines.count == 2 && MarkViewProcess.toolCount(withLines[0]) == 43, "with the app running the project tools are offered", withApp.out)
+        check(withLines.count == 2 && MarkViewProcess.toolCount(withLines[0]) == 44, "with the app running the project tools are offered", withApp.out)
         check(withLines.last?.contains("reply to markview_add_requirement") == true, "a tool call reaches the app and its reply comes back", withApp.out)
         let callWithApp = MarkViewProcess.run(["--project-call", "markview_get_feature", "{\"feature\":\"orders\"}"])
         check(callWithApp.status == 0 && callWithApp.out.contains("reply to markview_get_feature"), "--project-call reaches the app", callWithApp.out)
@@ -120,7 +120,7 @@ private struct ProjectAgentServerChecks: ConditionFirstChecks {
             guard let line = BrowserAgentTools.readLine(sOut.fileHandleForReading.fileDescriptor) else { return -2 }
             return MarkViewProcess.toolCount(Substring(String(decoding: line, as: UTF8.self)))
         }
-        check(ask(1) == 43, "while MarkView runs the tools are there")
+        check(ask(1) == 44, "while MarkView runs the tools are there")
         fakeApp.terminate()
         fakeApp.waitUntilExit()
         check(ask(2) == 0, "when MarkView quits the tools disappear, without restarting the server")

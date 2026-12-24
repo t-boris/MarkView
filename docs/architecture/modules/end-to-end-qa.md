@@ -78,7 +78,7 @@ a document-start script wrapping `fetch` and `XMLHttpRequest`. The assistant wri
 the player has no value for is refused, and everything that comes back is passed through
 `QACredentials.scrub`. The Keychain is read in a detached task, never on the main thread.
 
-The assistant is called only through `CLICompletion` (Claude: `-p --safe-mode … --json-schema`; Codex
+The assistant is called only through `CLICompletion` (Claude: `-p --setting-sources "" … --json-schema`; Codex
 attaches the screenshot). A run keeps and sends what it sees; the only rules are that a password field's
 value is never read into the snapshot and a saved password stays in the Keychain (DEC-023).
 

@@ -69,6 +69,7 @@ extension AuditHost {
                     dropped += outcome.dropped
                     self?.pass?.slices[index].state = outcome.state
                     self?.pass?.slices[index].problem = outcome.problem
+                    self?.pass?.slices[index].assumptions = outcome.assumptions.isEmpty ? nil : outcome.assumptions
                 })
             } catch {
                 // Only cancellation: it is thrown after the slices that were being read have returned; what they found is kept.

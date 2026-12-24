@@ -8,6 +8,8 @@ struct ACPLaunchProfile: Sendable {
     var readOnlyMode: String?
     /// A chunk the CLI puts into the answer that is not part of it.
     var noticePrefix: String?
+    /// The server of `CompletionLaunchRequest.callServer` when the assistant takes it with `session/new` and not on its command line.
+    var sessionServer: AgentMCPServer? = nil
 }
 
 /// What the Settings probe checks for an ACP assistant.
@@ -22,8 +24,9 @@ struct ACPProbeProfile: Sendable {
 }
 
 protocol AssistantACPSupport: Sendable {
-    /// How the assistant starts `--acp`; `effort` is the reasoning level of the request, if any.
-    func launchProfile(effort: String?) -> ACPLaunchProfile
+    /// How the assistant starts `--acp`; `effort` is the reasoning level of the request, if any, and `server` the MCP server that lets
+    /// the run ask the person.
+    func launchProfile(effort: String?, server: AgentMCPServer?) -> ACPLaunchProfile
     var probe: ACPProbeProfile { get }
     /// What to tell the user when macOS kills the process with SIGKILL right after the start, or nil.
     var killedMessage: String? { get }

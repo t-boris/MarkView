@@ -79,7 +79,10 @@ struct AuditLayersEditor: View {
                  + "the ones above. The bottom layer is the core of the project and knows nothing of the rest; the top one is what the person "
                  + "sees. A file belongs to the layer whose folder matches it most exactly.")
                 .uiFont(size: 12).foregroundColor(palette.text).fixedSize(horizontal: false, vertical: true)
-            if let review { origin(review, difference).padding(.top, 4) }
+            if let review {
+                origin(review, difference).padding(.top, 4)
+                AuditAssumptionsBox(assumptions: review.assumptions)
+            }
         }
     }
 

@@ -198,6 +198,26 @@ struct AuditLayersBox<Content: View>: View {
     }
 }
 
+/// What the assistant assumed because nobody answered its question, as part of the result it gave; nothing when it assumed nothing.
+struct AuditAssumptionsBox: View {
+    @Environment(\.palette) private var palette
+    let assumptions: [String]
+
+    var body: some View {
+        if !assumptions.isEmpty {
+            AuditLayersBox(tint: palette.orange) {
+                Text(assumptions.count == 1 ? "Assumption taken without an answer" : "Assumptions taken without an answer")
+                    .uiFont(size: 11.5, weight: .semibold).foregroundColor(palette.orange)
+                ForEach(Array(assumptions.enumerated()), id: \.offset) { _, text in
+                    Text(verbatim: text).uiFont(size: 11.5).foregroundColor(palette.textBright).fixedSize(horizontal: false, vertical: true)
+                }
+                Text("Written by the assistant itself: nobody answered its question, so it went on with its own recommendation.")
+                    .uiFont(size: 11).foregroundColor(palette.textDim).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
 /// Who is reading and for how long.
 private struct AuditLayersProgress: View {
     @Environment(\.palette) private var palette

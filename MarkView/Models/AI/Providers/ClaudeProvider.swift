@@ -117,7 +117,7 @@ struct ClaudeProvider: AssistantProvider {
         .commands(.init(
             remove: { ["mcp", "remove", "--scope", "user", $0.name] },
             add: { server, executable in ["mcp", "add", "--scope", "user", server.name, "--", executable, server.flag] },
-            list: nil, location: "user scope", reportsStdoutOnFailure: false))
+            location: "user scope"))
     }
 
     var mcpConfig: (any AssistantMCPConfigAdapter)? { ClaudeMCPConfigAdapter() }
@@ -190,16 +190,26 @@ extension ClaudeProvider: AssistantCompletionSupport {
     /// (`CompletionLaunchRequest.subagents`) has the first three.
     static let readingTools = ["Read", "Grep", "Glob", "Agent"]
 
+    /// Nothing of the person's own Claude Code setup reaches a run: no settings file (hooks, plugins, CLAUDE.md), memory, skill or MCP
+    /// server. `--safe-mode` says the same in one word but also refuses the server a run is given with `--mcp-config`.
+    private static let isolation = ["--setting-sources", "", "--settings", #"{"autoMemoryEnabled":false}"#, "--strict-mcp-config",
+                                    "--disable-slash-commands"]
+
     func launch(_ request: CompletionLaunchRequest) throws -> CompletionLaunch {
         var tools: [String] = []
         if request.readableFolder != nil { tools += request.subagents ? Self.readingTools : Self.readingTools.filter { $0 != "Agent" } }
         if request.allowWeb { tools += ["WebSearch", "WebFetch"] }
-        var arguments = ["-p", "--safe-mode", "--no-session-persistence",
+        var arguments = ["-p"] + Self.isolation + ["--no-session-persistence",
                          "--output-format", "stream-json", "--verbose", "--include-partial-messages",
                          "--tools", tools.joined(separator: ",")]
         // Headless runs cannot ask for permission: web tools must be pre-approved, or the
         // CLI refuses every search (and fetches outside its built-in allowlist).
-        if request.allowWeb { arguments += ["--allowedTools", "WebSearch,WebFetch"] }
+        var allowed = request.allowWeb ? ["WebSearch", "WebFetch"] : []
+        if let server = request.callServer {
+            arguments += ["--mcp-config", try CompletionJSON.string(["mcpServers": [server.name: ["command": server.command, "args": server.args]]])]
+            allowed += AssistantCallTools.names.map { "mcp__\(server.name)__\($0)" }
+        }
+        if !allowed.isEmpty { arguments += ["--allowedTools", allowed.joined(separator: ",")] }
         // The project's linked folders (Task 59) and any further folders are readable too.
         if request.readableFolder != nil {
             arguments += additionalFolderArgs((request.linkedFolders() + request.extraReadableFolders)
@@ -213,7 +223,7 @@ extension ClaudeProvider: AssistantCompletionSupport {
         if let schema = request.jsonSchema {
             arguments += ["--json-schema", try CompletionJSON.string(schema)]
         }
-        return CompletionLaunch(arguments: arguments, input: request.prompt, schemaFile: nil)
+        return CompletionLaunch(arguments: arguments, input: request.prompt)
     }
 
     func makeParser() -> any CompletionStreamParser { ClaudeStreamParser() }

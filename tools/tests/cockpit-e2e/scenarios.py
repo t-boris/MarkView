@@ -3,7 +3,7 @@
 S5   happy path, the base run (no supervisor involved)
 S7   an agent asks one question and gets the supervisor's answer; logged in the run, shown in the tab
 S8   a question about deploying to production is answered "outside the plan"
-S9   the supervisor control is off: nobody answers, the agent is told so
+S9   the supervisor control is off: the person answers the step's question on its card
 S10  a repeated question is answered once; the 25-question cap; a new step starts a new count
 S11  the supervisor fails (exit, garbage, once): the agent gets the instruction to decide alone, the run goes on
 S12  a wrong ticket, from inside a step and from a process outside any step

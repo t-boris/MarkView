@@ -32,6 +32,8 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
     private let events: CockpitAttemptEvents
     /// One line per step of the plan, for the supervisor's context.
     var planOutline: [String] = []
+    /// The step's number in the plan, for the name the person reads.
+    var stepNumber: Int?
     /// The model of the step about to run, from the approved plan: the runtime does not carry it, so the session sets it before each step.
     var stepModel: String?
     var supervisorTool: CLITool?
@@ -112,7 +114,7 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
             }
         } onCancel: {
             Task { @MainActor [weak self] in
-                self?.cancel(reason: "The step was interrupted.")
+                self?.cancel(reason: Self.interrupted)
                 // A member that already ended and waits for the rest of its group stops waiting: its result is not used.
                 self?.group?.abandon()
             }
@@ -135,6 +137,7 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
         let effectiveChanges: CockpitStepAudit.ChangeRule = enforceReadOnly ? .forbidden : changes
         audited = (before, CockpitControls(storedJSON: task.controls).narrowed(by: inputs.liveCuts()), effectiveChanges)
         session = terminal
+        terminal.askerID = UUID(uuidString: task.step.id) ?? terminal.id
         progress = nil
         // One attempt object serves every step of the run: what a step asked the supervisor is not carried into the next.
         ledger = CockpitSupervisor.Ledger()
@@ -231,6 +234,11 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
         let key = pulseKey
         PollingScheduler.app.every(20, key: key, pausesWhenHidden: false) { [weak self] in
             guard let self, var pulse = self.pulse else { PollingScheduler.app.stop(key: key); return }
+            // An agent that waits for the person's answer is not silent, however long the wait.
+            if let session = self.session, AssistantQuestions.shared.pending(of: session.askerID) != nil {
+                pulse.noteCall(at: Date())
+                self.events.onGate(AssistantCallTools.askName, nil)
+            }
             pulse.noteShell(inForeground: self.session?.shellInForeground)
             self.pulse = pulse
             let now = Date()
@@ -263,6 +271,7 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
         let refusals = ticket.map(CockpitAgentRegistry.refusals) ?? []
         let hadSideEffects = ticket.map(CockpitAgentRegistry.hadSideEffectToolCalls(for:)) ?? false
         ticket = nil
+        if let session { AssistantQuestions.shared.askerEnded(session.askerID, reason: Self.endReason(reply)) }
         let (reaping, exited) = stopTerminal()
         let reported = withReport(reply, refusals: refusals)
         let audit = reply.error.isEmpty ? audited : nil
@@ -301,6 +310,14 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
         return reported
     }
 
+    /// Why a question of the step that nobody answered is no longer relevant.
+    private static func endReason(_ reply: CockpitHostReply) -> String {
+        if reply.error == interrupted { return "The asking step was cancelled" }
+        return reply.error.isEmpty && reply.result.passed ? "The asking step ended" : "The asking step failed"
+    }
+
+    private static let interrupted = "The step was interrupted."
+
     private static func failure(_ message: String) -> CockpitHostReply {
         CockpitHostReply(result: CockpitHostResult(passed: false, detail: "", build: ""), error: message)
     }
@@ -309,9 +326,12 @@ final class CockpitAgentAttempt: TerminalCloseObserver {
 // MARK: - The supervisor
 
 extension CockpitAgentAttempt {
-    /// The agent's question to the supervisor: asked once per distinct question, at most `questionsPerStep` of them, and never waited on.
+    /// The agent's question. The supervisor answers it at once, each distinct question once and at most `questionsPerStep` of them; in a
+    /// run without a supervisor it goes to the person, and the step waits for them without a limit (DEC-003, DEC-004).
     func supervise(_ question: CockpitSupervisor.Question, task: CockpitHostTask) async -> String {
-        guard CockpitControls(storedJSON: task.controls).narrowed(by: inputs.liveCuts()).supervisor, let askSupervisor = inputs.askSupervisor else { return CockpitSupervisor.disabledReply }
+        guard CockpitControls(storedJSON: task.controls).narrowed(by: inputs.liveCuts()).supervisor, let askSupervisor = inputs.askSupervisor else {
+            return await askPerson(question, task: task)
+        }
         switch ledger.admit(question.text) {
         case .repeated(let reply): return reply
         case .exhausted: return CockpitSupervisor.exhaustedReply
@@ -332,6 +352,30 @@ extension CockpitAgentAttempt {
         }
         events.onExchange(exchange)
         return reply
+    }
+
+    private func askPerson(_ question: CockpitSupervisor.Question, task: CockpitHostTask) async -> String {
+        let limit = AssistantQuestionDraft.textLimit
+        let draft = AssistantQuestionDraft(text: CockpitSupervisor.clip(question.text, to: limit),
+                                           options: question.options.prefix(AssistantQuestionDraft.optionLimit).map { CockpitSupervisor.clip($0, to: limit) },
+                                           recommendation: CockpitSupervisor.clip(question.proposed, to: limit))
+        let number = stepNumber.map { " \u{00B7} step \($0)" } ?? ""
+        let asker = AssistantAsker(id: UUID(uuidString: task.step.id) ?? UUID(), kind: .cockpitStep, name: "Cockpit\(number) \u{00B7} \(task.step.title)",
+                                   project: AssistantQuestions.key(of: root))
+        let asked = Date()
+        events.onWaiting(true)
+        defer { events.onWaiting(false) }
+        guard let answer = try? await AssistantQuestions.shared.ask(draft, by: asker) else {
+            return CockpitSupervisor.failureReply("the question was taken back")
+        }
+        var exchange = CockpitSupervisorExchange(stepID: task.step.id, asked: asked, question: CockpitSupervisor.clip(question.text, to: CockpitSupervisor.textLimit),
+                                                 answer: "No answer: you dismissed the question.", outOfScope: false, failed: false, person: .dismissed)
+        if case .person(let text, let place) = answer {
+            exchange.answer = text
+            exchange.person = place == .notification ? .notification : .conversation
+        }
+        events.onExchange(exchange)
+        return answer.replyText
     }
 }
 

@@ -28,6 +28,12 @@ enum AgentToolServer {
         return path
     }
 
+    /// How a one-shot call's MCP server reaches this app.
+    static var callEndpoint: AssistantQuestions.Endpoint? {
+        guard let socket = socketPath, let executable = Bundle.main.executablePath else { return nil }
+        return .init(executable: executable, socket: socket)
+    }
+
     static func register(_ id: UUID, _ window: AgentToolWindow) {
         windows[id] = window
         _ = socketPath
@@ -140,15 +146,41 @@ enum AgentToolServer {
         let cwd = BrowserAgentTools.workingDirectory(forPIDs: pids) ?? ""
         let tool = request["tool"] as? String ?? ""
         let arguments = request["arguments"] as? [String: Any] ?? [:]
-        // task: answers one request of an agent's socket and closes it; the agent's call has no owner here to cancel it
-        Task { @MainActor in
+        let hangUp = BrowserAgentTools.waitingTools.contains(tool) ? HangUp(of: client) : nil
+        // task: answers one request of an agent's socket and closes it; a call that waits ends when the agent hangs up
+        let task = Task { @MainActor in
             let reply = await perform(tool, arguments, window: window, pids: pids, cwd: cwd)
+            hangUp?.stop()
             let data = (try? JSONSerialization.data(withJSONObject: reply.json)) ?? Data()
             DispatchQueue.global(qos: .userInitiated).async {
                 _ = BrowserAgentTools.writeAll(client, data + Data("\n".utf8))
                 close(client)
             }
         }
+        hangUp?.start { task.cancel() }
+    }
+
+    /// Watches a connection whose request was read for the agent to go away: it sends nothing more, so whatever can be read is its end.
+    // unchecked Sendable: the source is made once and is itself thread-safe; its handler is set before it resumes.
+    private final class HangUp: @unchecked Sendable {
+        private let source: DispatchSourceRead?
+
+        /// Watches a duplicate, which is closed only when the source has let go of it; the server closes the connection itself.
+        nonisolated init(of client: Int32) {
+            let copy = dup(client)
+            source = copy >= 0 ? DispatchSource.makeReadSource(fileDescriptor: copy, queue: .global(qos: .utility)) : nil
+            source?.setCancelHandler { close(copy) }
+        }
+
+        nonisolated func start(_ gone: @escaping @Sendable () -> Void) {
+            source?.setEventHandler { [source] in
+                source?.cancel()
+                gone()
+            }
+            source?.resume()
+        }
+
+        nonisolated func stop() { source?.cancel() }
     }
 
     // MARK: - Tools
@@ -182,8 +214,10 @@ enum AgentToolServer {
     }
 
     private static func perform(_ tool: String, _ args: [String: Any], window id: UUID?, pids: [Int32], cwd: String) async -> BrowserAgentTools.Reply {
+        if AssistantCallTools.names.contains(tool), let reply = await AssistantToolRunner.run(tool, args, call: id) { return reply }
         // The agent of a Cockpit step gets only the tools its controls allow, whichever family a tool belongs to.
         if let refusal = cockpitRefusal(tool, args, pids: pids) { return .error(refusal) }
+        if tool == AssistantCallTools.askName { return await AssistantToolRunner.ask(args, ancestors: pids) }
         // The control tools name their window themselves (`window`), or take the caller's folder when it says one.
         if ControlAgentTools.names.contains(tool) {
             return await ControlToolRunner.run(tool, args, caller: .init(pids: pids, folder: cwd))

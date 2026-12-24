@@ -42,6 +42,7 @@ extension CockpitSession {
             onFixCycle: { [weak self] count in if let stepID { self?.execution?.noteFixCycles(fromGate: count, stepID: stepID) } },
             onGate: { [weak self] tool, refusal in self?.execution?.noteGate(tool: tool, refusal: refusal, stepID: stepID) },
             onReminder: { [weak self] quiet in self?.execution?.noteReminder(quiet: quiet, stepID: stepID) },
+            onWaiting: { [weak self] waits in if let stepID { self?.execution?.noteWaiting(waits, stepID: stepID) } },
             onExchange: { [weak self] exchange in
                 // task: records one exchange on the execution, which owns its own end
                 Task { await self?.execution?.recordExchange(exchange) }
@@ -210,6 +211,7 @@ extension CockpitSession {
     /// What the attempt is told about the run it belongs to.
     private func brief(_ attempt: CockpitAgentAttempt, for task: CockpitHostTask, reviewed: ReviewedExecution, stepID: UUID) {
         attempt.stepModel = reviewed.plan.steps.first { $0.id == stepID }?.chosenModel
+        attempt.stepNumber = reviewed.plan.steps.firstIndex { $0.id == stepID }.map { $0 + 1 }
         attempt.planOutline = reviewed.plan.steps.map { "\($0.title) (\($0.agent))" }
         attempt.supervisorTool = CLITool.allCases.first { $0.displayName == reviewed.plan.controls.supervisorAgent }
         attempt.supervisorModel = reviewed.plan.controls.supervisorModel

@@ -74,6 +74,7 @@ final class MarkViewAppDelegate: NSObject, NSApplicationDelegate {
                 sender.reply(toApplicationShouldTerminate: false)
                 return
             }
+            AssistantQuestions.shared.freezeRecord()
             await RemoteRelaySettings.finishBeforeQuit()
             await RemoteConnectionsStore.shared.finishPendingChanges()
             // The window session is saved on a best-effort basis: an unwritable file never cancels the quit.
@@ -106,6 +107,7 @@ final class MarkViewAppDelegate: NSObject, NSApplicationDelegate {
         }
         // Listen for agents from the start, not when the first folder opens: an agent that drives the app opens it.
         _ = AgentToolServer.socketPath
+        AssistantNotifier.start()
         // task: one sweep at launch of the sessions one-shot runs of a MarkView that crashed left on disk; it touches no window
         Task.detached(priority: .utility) { await KeptSessions.deleteLeftovers() }
         // One app-wide poll for Finder Quick Action requests (`AR-19`): started with the app, so a request is taken with or without a

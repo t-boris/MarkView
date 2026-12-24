@@ -62,6 +62,7 @@ Keys declared in `SettingsKeys.swift` that the tables above do not cover (the ty
 | `settings.dictation.locale` | String, `""` | app | Dictation language as a BCP 47 identifier (`""` follows the system) |
 | `settings.github.activeInterval` | Double, 30 | app | Seconds between checks while a run is active |
 | `settings.github.configDirectory` | String, `""` | app | The `gh` configuration folder the person chose |
+| `assistants.questionWaitMinutes` | Int, 10 | app | Minutes a background assistant's question waits before the work goes on with the recommended answer; 0 waits without a limit |
 | `qaRecordVideo`, `qaReviewDepth` | Bool `true` / String `screens` | app | QA run options |
 | `remote.relayURL`, `remote.deviceID` | String, `""` | app | Remote workspace relay and device id |
 | `project.ai` | JSON | project | One project's assistant, model and X-Ray model choices |
@@ -88,6 +89,7 @@ Keys declared in `SettingsKeys.swift` that the tables above do not cover (the ty
 | `--dde-index <folder>` | Headless structural indexer child process, used internally by `runStructuralIndex` |
 | `--mcp-browser` | MCP stdio server with the browser tools, started by an agent's MCP configuration (`BrowserAgentTools.runServer`); never returns |
 | `--mcp-project` | MCP stdio server with the project tools (`ProjectAgentTools.profile`); never returns |
+| `--mcp-call` | MCP stdio server of one one-shot assistant call: `markview_ask` and `markview_note` (`AssistantCallTools`); never returns |
 | `--mcp-control` | MCP stdio server with the control tools (`ControlAgentTools.profile`); never returns |
 | `--project-call` | Runs one project tool call from the command line and exits (`ProjectAgentTools.runCall`) |
 | `--remote-workspace-mcp`, `--remote-workspace-guard` | The remote-workspace MCP server and its command guard (`RemoteUnixRPC.runMCP`, `runGuard`); never return |

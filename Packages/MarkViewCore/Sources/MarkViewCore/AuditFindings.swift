@@ -268,6 +268,8 @@ public struct AuditSlice: Codable, Equatable, Sendable, Identifiable {
     public var state: AuditSliceState
     /// Why the slice failed.
     public var problem: String
+    /// What the assistant assumed when nobody answered its question; nil when it assumed nothing.
+    public var assumptions: [String]?
 
     /// A slice starts unread.
     public init(id: Int, folder: String, files: [String], state: AuditSliceState = .notRead, problem: String = "") {

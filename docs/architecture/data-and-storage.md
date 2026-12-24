@@ -47,6 +47,7 @@ documents, but no user content.
 |---|---|---|
 | `~/Library/Application Support/MarkView/recentFiles.json` | JSON array of paths (≤20), a `SchemaVersionedStore`. Loaded and saved by `ProjectContext`; no view or menu reads `recentFiles` (`git grep recentFiles` outside `ProjectContext` finds none in the app target) | `ProjectContext` |
 | `~/Library/Application Support/MarkView/windowSessions.json` | JSON: every window's frame, folder, tabs, panels, theme and interface state. A build with another bundle id uses `MarkView-<bundle id>/` | `WindowSessionController` (`WindowSessionStorage`) |
+| `~/Library/Application Support/MarkView/pending-questions.json` | JSON, mode 0600: the assistants' questions that wait for the person, read once at the next launch and then removed. A Cockpit step's question text is not written | `PendingQuestionsRecord` |
 | `~/Library/Application Support/MarkView/ai-calls.jsonl` | JSON Lines, one line per CLI completion: label, tool, model, effort, seconds, tokens, cost, outcome. No prompt or answer text | `AICallLog` |
 | `~/Library/Application Support/MarkView/{themes,layouts,WorkflowTemplates}/` | files a person adds: theme definitions, layout presets, workflow templates (read next to the bundled ones) | `ThemeCatalog`, `LayoutCatalog`, `WorkflowTemplate` |
 | `~/Library/Application Support/MarkView/lifecycle-events.jsonl` | Append-only JSON Lines, ISO 8601, sorted keys. No rotation in `LifecycleLog`; a project's lines are rewritten out when its delivery evidence is deleted | `LifecycleLog` |

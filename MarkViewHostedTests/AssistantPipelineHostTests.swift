@@ -77,8 +77,8 @@ private func assertOnlyClaudeTakesExtraFolders() {
 @MainActor
 private func assertClineACPProfile() {
     let cline = CLITool.cline.provider.acp
-    phase5Check(cline?.launchProfile(effort: nil).arguments == ["--acp"] && cline?.launchProfile(effort: nil).readOnlyMode == "plan"
-          && cline?.launchProfile(effort: "high").arguments == ["--acp", "--thinking", "high"]
+    phase5Check(cline?.launchProfile(effort: nil, server: nil).arguments == ["--acp"] && cline?.launchProfile(effort: nil, server: nil).readOnlyMode == "plan"
+          && cline?.launchProfile(effort: "high", server: nil).arguments == ["--acp", "--thinking", "high"]
           && cline?.probe.minimumMajorVersion == 3 && cline?.probe.installCommand == "npm i -g cline@latest"
           && cline?.probe.silentExitMessage != nil && cline?.killedMessage?.contains("codesign") == true,
           "AR-35: Cline's ACP profile, probe and signature hint")
@@ -87,10 +87,10 @@ private func assertClineACPProfile() {
 @MainActor
 private func assertCopilotACPProfile() {
     let copilot = CLITool.copilot.provider.acp
-    phase5Check(copilot?.launchProfile(effort: "low").arguments == ["--acp", "--no-auto-update", "--no-ask-user", "--disable-builtin-mcps",
+    phase5Check(copilot?.launchProfile(effort: "low", server: nil).arguments == ["--acp", "--no-auto-update", "--no-ask-user", "--disable-builtin-mcps",
                                                               "--no-custom-instructions", "--reasoning-effort", "low",
                                                               "--available-tools", "view", "grep", "glob"]
-          && copilot?.launchProfile(effort: nil).readOnlyMode == nil && copilot?.launchProfile(effort: nil).noticePrefix == "Info: Disabled tools:"
+          && copilot?.launchProfile(effort: nil, server: nil).readOnlyMode == nil && copilot?.launchProfile(effort: nil, server: nil).noticePrefix == "Info: Disabled tools:"
           && copilot?.probe.minimumMajorVersion == 1 && copilot?.probe.modelListImpliesSignedIn == true && copilot?.killedMessage == nil,
           "AR-35: Copilot's ACP profile and probe")
     phase5Check(CLITool.claude.provider.acp == nil && CLITool.codex.provider.acp == nil && CLITool.antigravity.provider.acp == nil,

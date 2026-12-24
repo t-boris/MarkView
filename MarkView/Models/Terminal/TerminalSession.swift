@@ -94,6 +94,10 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, TerminalC
     var exitMarkerPending: Int32?
     var flushScheduled = false
     var startupSent = false
+    /// Who asks when the assistant here asks: this terminal, or the Cockpit step it was opened for.
+    lazy var askerID = id
+    /// What the person is typing, for an answer to a question asked here.
+    var typedLine = TypedLine()
     /// When the shell started (for `pasteWhenReady`); nil before the page asked for it.
     var startedAt: Date?
     /// When the running process started; nil before the first start.
@@ -212,6 +216,7 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, TerminalC
         let observer = closeObserver
         closeObserver = nil
         observer?.terminalWillClose()
+        AssistantQuestions.shared.askerEnded(askerID, reason: "The terminal was closed")
         tasks.cancelAll()
         connection?.stop()
         let stoppedPID = childPID

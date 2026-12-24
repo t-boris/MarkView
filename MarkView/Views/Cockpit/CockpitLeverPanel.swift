@@ -205,8 +205,8 @@ struct CockpitRadioPanel: View {
                 Text("→ \(last.answer)").uiFont(size: 11).lineLimit(2).foregroundColor(last.outOfScope || last.failed ? palette.orange : CockpitGlass.dim)
             }
         } else {
-            Text(controls.supervisor ? "Off. Step agents cannot ask anything; you switched the supervisor off. They decide inside the controls or record a blocker."
-                                     : "Off. Step agents cannot ask anything; they decide inside the controls or record a blocker.")
+            Text(controls.supervisor ? "Off: you switched the supervisor off. A step agent's question comes to you, and its step waits for your answer."
+                                     : "Off. A step agent's question comes to you, and its step waits for your answer.")
                 .uiFont(size: 11).foregroundColor(CockpitGlass.dim).fixedSize(horizontal: false, vertical: true)
         }
     }

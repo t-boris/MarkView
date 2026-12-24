@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(MarkViewCore)
+import MarkViewCore
+#endif
 
 /// Google Antigravity CLI (`agy`), the successor of Gemini CLI. Terminals use its interactive mode, one-shot
 /// requests its print mode with stream-json (`CLICompletion`).
@@ -43,13 +46,17 @@ struct AntigravityProvider: AssistantProvider {
     }
     var modelListing: (any AssistantModelListing)? { AntigravityModels() }
 
-    /// Antigravity keeps its servers in its own configuration, added with `agy mcp add`; a start only adds what `agy mcp
-    /// list` does not show with this copy of MarkView.
+    /// Antigravity keeps its servers in its own configuration. They are written there, not added with `agy mcp add`, which cannot set
+    /// how long a tool may take.
     var mcp: AssistantMCPRegistration? {
-        .commands(.init(
-            remove: { ["mcp", "remove", $0.name] },
-            add: { server, executable in ["mcp", "add", server.name, "--", executable, server.flag] },
-            list: ["mcp", "list"], location: "agy mcp", reportsStdoutOnFailure: true))
+        .jsonFile(.init(
+            relativePath: ".gemini/config/mcp_config.json",
+            entry: { executable, server in ["command": executable, "args": [server.flag], "timeoutSeconds": AgentMCPServer.callTimeout] },
+            isCurrent: { entry, executable in
+                entry["command"] as? String == executable && entry["disabled"] as? Bool != true
+                    && entry["timeoutSeconds"] as? Int == AgentMCPServer.callTimeout
+            },
+            checkedAtStart: true))
     }
 
     var mcpConfig: (any AssistantMCPConfigAdapter)? { AntigravityMCPConfigAdapter() }
@@ -81,16 +88,22 @@ extension AntigravityProvider: AssistantCompletionSupport {
     func launch(_ request: CompletionLaunchRequest) throws -> CompletionLaunch {
         var arguments = ["--input-format", "stream-json", "--output-format", "stream-json",
                          "--sandbox", "--disable-slash-commands", "-p="]
-        var deny = ["write_file(*)", "command(*)", "execute_url(*)", "download_url(*)", "mcp(*)"]
+        var deny = ["write_file(*)", "command(*)", "execute_url(*)", "download_url(*)"]
+        var allow: [String] = []
         if request.readableFolder == nil { deny.append("read_file(*)") }
-        var permissions: [String: Any] = [:]
-        if request.allowWeb {
-            permissions["allow"] = ["read_url(*)"]
+        if request.allowWeb { allow.append("read_url(*)") } else { deny.append("read_url(*)") }
+        var files: [URL] = []
+        if let server = request.callServer {
+            // A denial of every server beats a permission for one, so the person's own servers are denied by name.
+            deny += Self.ownServers().map { "mcp(\($0)/*)" }
+            allow.append("mcp(\(server.name)/*)")
+            let folder = try Self.workspace(with: server, in: request.scratchDirectory())
+            files.append(folder)
+            arguments += ["--add-dir", folder.path]
         } else {
-            deny.append("read_url(*)")
+            deny.append("mcp(*)")
         }
-        permissions["deny"] = deny
-        arguments += ["--settings", try CompletionJSON.string(["permissions": permissions])]
+        arguments += ["--settings", try CompletionJSON.string(["permissions": ["allow": allow, "deny": deny]])]
         let selection = Self.modelAndEffort(model: request.model, effort: request.effort,
                                             listed: AssistantModelCache.cached(id).map(\.id))
         arguments += modelArgs(selection.model)
@@ -106,7 +119,23 @@ extension AntigravityProvider: AssistantCompletionSupport {
         let instructions = [webGuard, request.systemPrompt].compactMap { $0 }.joined(separator: "\n\n")
         let text = instructions.isEmpty ? request.prompt : "<instructions>\n\(instructions)\n</instructions>\n\n\(request.prompt)"
         let input = try CompletionJSON.string(["event": "user", "message": ["content": text]]) + "\n"
-        return CompletionLaunch(arguments: arguments, input: input, schemaFile: nil)
+        return CompletionLaunch(arguments: arguments, input: input, temporaryFiles: files)
+    }
+
+    /// The servers of the person's own agy settings.
+    private static func ownServers() -> [String] {
+        AntigravityMCPConfigAdapter().discoverFromFiles(home: FileManager.default.homeDirectoryForCurrentUser, stash: MCPDisabledServerStash()).map(\.rawName)
+    }
+
+    /// agy has no flag for a server of one run; it reads `.agents/mcp_config.json` of every folder it is given.
+    private static func workspace(with server: AgentMCPServer, in scratch: URL) throws -> URL {
+        let folder = scratch.appendingPathComponent("call-\(UUID().uuidString)", isDirectory: true)
+        let settings = folder.appendingPathComponent(".agents", isDirectory: true)
+        try FileManager.default.createDirectory(at: settings, withIntermediateDirectories: true)
+        let entry: [String: Any] = ["command": server.command, "args": server.args, "timeoutSeconds": AgentMCPServer.callTimeout]
+        let config = ["mcpServers": [server.name: entry]]
+        try AtomicFile.write(CompletionJSON.string(config), to: settings.appendingPathComponent("mcp_config.json"))
+        return folder
     }
 
     func makeParser() -> any CompletionStreamParser { AntigravityStreamParser() }

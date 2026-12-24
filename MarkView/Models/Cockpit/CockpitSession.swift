@@ -145,9 +145,14 @@ final class CockpitSession: ObservableObject {
         // A stop that waits for the owner goes to the supervisor first; nobody is told unless it cannot decide (REQ-001).
         let takes = decideIfWaiting(record)
         let limitReached = execution.limitNotice.map { record.waitingReason == $0 } ?? false
-        if !takes, decidingRuns[record.id] == nil, let notice = CockpitNotice.transition(from: before, to: record, limitReached: limitReached) {
-            tell(notice, runID: record.id)
+        guard !takes, decidingRuns[record.id] == nil,
+              let notice = CockpitNotice.transition(from: before, to: record, limitReached: limitReached) else { return }
+        if let parked = CockpitParkedItems(finished: record) {
+            // One notice in the window says it; the system's is only for a person who has no window of the project in front.
+            AssistantQuestions.shared.itemsWait(parked.count, run: record.id, summary: parked.summary, project: root)
+            if AssistantQuestions.shared.isInFront(AssistantQuestions.key(of: root)) { return }
         }
+        tell(notice, runID: record.id)
     }
 
     /// Tells the person `notice` about the run `runID`, unless they are looking at the Cockpit.

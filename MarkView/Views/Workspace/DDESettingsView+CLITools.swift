@@ -68,6 +68,13 @@ extension DDESettingsView {
         .fixedSize()
         Text("A research job that runs longer stops; what it found so far is saved and marked incomplete.")
             .uiFont(size: 9).foregroundColor(palette.textDim)
+        Stepper(value: $questionWait, in: 1...240) {
+            Text("Wait for an answer to a background question: \(questionWait) min").uiFont(.caption)
+        }
+        .fixedSize()
+        Text("After this time a background call without a terminal continues on the recommendation it sent with the question; dismissing the question does the same at once. The assumption is shown in the notification and in the result. Not affected: owner-only questions, questions from a visible terminal or a Cockpit step without a supervisor (they wait with no time limit), and items the supervisor parks for you.")
+            .uiFont(size: 9).foregroundColor(palette.textDim)
+            .fixedSize(horizontal: false, vertical: true)
         Toggle("Analyze code projects automatically (X-Ray)", isOn: $autoAnalyze)
             .uiFont(.caption)
         Text("When a code project opens, X-Ray scans it and the assistant reads its architecture and traces its main scenarios in the background; refreshed after code changes (60 s of quiet, at most one AI run per 15 min, projects up to 5000 source files). Off: only the local layers, no CLI is started.")

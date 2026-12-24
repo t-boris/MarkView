@@ -129,6 +129,27 @@ Stateless namespace over `UserDefaults.standard`.
 - Private `Invocation` — `@unchecked Sendable`, all state on serial
   `DispatchQueue "markview.cli-completion"`.
 
+### Questions and progress of assistants (`Models/AI/Questions/`)
+Every one-shot call gets an MCP server of its own, `markview_call` (this binary with `--mcp-call`, known by the call's token), and one common
+instruction (`AssistantCallTools.equip`): `markview_ask` asks the person and waits, `markview_note` shows one status line. A call
+that needs neither uses neither.
+- `AssistantInbox` (Core, pure) holds the questions, status lines and notices and their rules: the first answer counts, a background
+  question goes on with its recommendation after `assistants.questionWaitMinutes` (10; 0 = never), an `owner_only` question, a
+  terminal's and a Cockpit step's wait without a limit, an asker that ends takes its questions with it.
+- `AssistantQuestions.shared` (`@MainActor`) is the app's side: the expiry, the assistant's call that waits, the record of what waited
+  when the app went (`PendingQuestionsRecord`). It reaches the app through `AssistantQuestionsHost`, which `AssistantNotifier`
+  (`Models/Workspace/`) implements: the socket, the window in front, system notifications (they never carry the question's text).
+- While a question waits, the run's own time limit stands still (`AssistantCallClock`, `PausableDeadline`), and so does a limit a
+  feature sets around its calls (`AssistantCallClock.outer`).
+- Assumptions the call went on with come back in the structured field `assumptionsTaken` or a last `## Assumptions` section; both are
+  taken out of the answer and returned as `CLICompletion.Result.assumptions`.
+- How the server reaches each CLI: Claude `--mcp-config`, Codex `-c mcp_servers.…`, Antigravity a `.agents/mcp_config.json` in an
+  added folder, Copilot `--additional-mcp-config`, Cline `session/new`. Each is told to wait 2,000,000 s for a tool.
+- An agent in a MarkView terminal asks through `markview_ask` of the project server, a Cockpit step through `markview_cockpit_ask`
+  (the supervisor answers when the run has one). The terminal shows the question too, and an answer typed there counts
+  (`TypedLine`).
+- Views: `Views/Workspace/Questions/` (status lines, cards, the bell's list).
+
 ### `ACPAssistant` / `ACPConnection` (`ACPAssistant.swift`)
 - `ACPAssistant.run`, `refreshModels`, `cachedModels`,
   `parseJSON`.
@@ -210,7 +231,7 @@ Owns a private `WhisperClient`; `Phase` = `idle | starting | recording(since:) |
 
 | Integration | Binary / endpoint | Model ids | Auth & where stored | Request / response format | Timeouts | Process & pipes | Cancellation |
 |---|---|---|---|---|---|---|---|
-| **Claude Code** (one-shot) | `claude` resolved by `CLIToolLocator.resolve` (`AIAssistants.swift`) | `--model` alias `fable`/`opus`/`sonnet`/`haiku` or custom; X-Ray default `sonnet` | CLI's own login (`claude auth login`); MarkView stores nothing. Status via `claude auth status` JSON `loggedIn` | argv: `-p --safe-mode --no-session-persistence --output-format stream-json --verbose --include-partial-messages --tools <Read,Grep,Glob,Agent?,WebSearch,WebFetch?>` + `--effort`, `--system-prompt`, `--json-schema` (`CLICompletion.swift`). Prompt on stdin. NDJSON events `stream_event` (text/input_json deltas), `assistant` (tool_use), `result` (`result`, `structured_output`, `total_cost_usd`, `usage`) | `Request.timeout` default 180 s, callers 90–1800 s; `queue.asyncAfter` → `terminate()` | `Invocation`: stdout/stderr `readabilityHandler` → serial queue; stdin written on a global queue then closed; stdout drained to EOF in `terminationHandler`; stderr tail 4000 chars | `withTaskCancellationHandler` → `Invocation.cancel()` → `terminate()` |
+| **Claude Code** (one-shot) | `claude` resolved by `CLIToolLocator.resolve` (`AIAssistants.swift`) | `--model` alias `fable`/`opus`/`sonnet`/`haiku` or custom; X-Ray default `sonnet` | CLI's own login (`claude auth login`); MarkView stores nothing. Status via `claude auth status` JSON `loggedIn` | argv: `-p --setting-sources "" --settings {"autoMemoryEnabled":false} --strict-mcp-config --disable-slash-commands --no-session-persistence --output-format stream-json --verbose --include-partial-messages --tools <Read,Grep,Glob,Agent?,WebSearch,WebFetch?>` + `--effort`, `--system-prompt`, `--json-schema` (`CLICompletion.swift`). Prompt on stdin. NDJSON events `stream_event` (text/input_json deltas), `assistant` (tool_use), `result` (`result`, `structured_output`, `total_cost_usd`, `usage`) | `Request.timeout` default 180 s, callers 90–1800 s; `queue.asyncAfter` → `terminate()` | `Invocation`: stdout/stderr `readabilityHandler` → serial queue; stdin written on a global queue then closed; stdout drained to EOF in `terminationHandler`; stderr tail 4000 chars | `withTaskCancellationHandler` → `Invocation.cancel()` → `terminate()` |
 | **Codex** (one-shot) | `codex` | `-m <slug>` from `~/.codex/models_cache.json`; X-Ray default `gpt-5.6-luna` (`AIAssistants.swift`) | CLI's own login (`codex login`); status text match | argv: `[--search] -c agents.enabled=false exec --sandbox read-only --skip-git-repo-check --ephemeral --json --color never -C <dir>` + `-m`, `-c model_reasoning_effort=`, `--output-schema <tmp file>`, `-` (stdin) (`CLICompletion.swift`). System prompt prefixed as `<instructions>`. Events `item.started`, `item.completed` (`agent_message`), `turn.completed` usage, `turn.failed`, `error` | same as Claude | same `Invocation`; schema file `$TMPDIR/markview-cli/schema-<uuid>.json` deleted in `defer` | same |
 | **Cline** (ACP) | `cline --acp [--thinking <effort>]` (`ACPAssistant.swift`) | Account models from ACP `session/new` → `models.availableModels[].modelId`, cached | `cline auth` in Terminal; MarkView stores nothing. No status command; sign-in inferred from error text (`AIAssistants.swift`) | JSON-RPC 2.0 NDJSON over stdio: `initialize` (protocolVersion 1, fs/terminal capabilities false), `session/new {cwd, mcpServers: []}`, `session/set_mode plan`, `session/set_model`, `session/prompt`; notifications `session/update` (`agent_message_chunk`, `agent_thought_chunk`, `tool_call`) (`ACPAssistant.swift`) | Detached `Task.sleep(request.timeout)` → `connection.fail(.timedOut)`. `refreshModels` has **no** timeout | `ACPConnection`: `readabilityHandler` on stdout/stderr → serial queue; line-buffered parse; stderr tail 3000 chars; writes are synchronous `FileHandle.write` on the queue | `onCancel` → `session/cancel` notification, fail pending, `terminate()` after 1 s |
 | **GitHub Copilot CLI** (ACP) | `copilot --acp --no-auto-update --no-ask-user --disable-builtin-mcps --no-custom-instructions [--reasoning-effort e] --available-tools view grep glob` (`ACPAssistant.swift`) | Account models from ACP; `_meta.copilotUsage` shown as premium-request cost | `copilot login`; model list non-empty ⇒ signed in (`AIAssistants.swift`) | As Cline, no `set_mode`; `result.usage.inputTokens/outputTokens` summed (`ACPAssistant.swift`); chunks starting `Info: Disabled tools:` dropped | as Cline | as Cline | as Cline |

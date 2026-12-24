@@ -1,5 +1,6 @@
 import Foundation
 #if canImport(MarkViewCore)
+import MarkViewCore
 #endif
 
 /// Assistants driven over the Agent Client Protocol (`<cli> --acp`): JSON-RPC 2.0 over
@@ -16,9 +17,9 @@ import Foundation
 /// Neither has a schema flag nor a system prompt over ACP, so the instructions and the
 /// JSON schema lead the prompt, and a malformed JSON answer gets one repair turn.
 enum ACPAssistant {
-    private static func profile(_ tool: CLITool, effort: String?) -> ACPLaunchProfile {
+    private static func profile(_ tool: CLITool, effort: String?, server: AgentMCPServer?) -> ACPLaunchProfile {
         guard let support = tool.provider.acp else { preconditionFailure("\(tool.displayName) does not run over ACP") }
-        return support.launchProfile(effort: effort)
+        return support.launchProfile(effort: effort, server: server)
     }
 
     /// Which assistant is started for a request, and where.
@@ -27,6 +28,8 @@ enum ACPAssistant {
         let toolPath: String
         let model: String?
         let workDir: URL
+        /// How the run reaches the person; nil when the app serves no tools.
+        let channel: AssistantChannel?
     }
 
     /// Ask `launch.tool` once. Mirrors `CLICompletion.run` for the other assistants.
@@ -34,19 +37,20 @@ enum ACPAssistant {
                     onDelta: (@Sendable (String) -> Void)?,
                     onActivity: (@Sendable (CLICompletion.Activity) -> Void)?) async throws -> CLICompletion.Result {
         let tool = launch.tool
-        let profile = profile(tool, effort: request.effort)
+        let profile = profile(tool, effort: request.effort, server: launch.channel?.server)
         let state = ACPRunState(onDelta: onDelta, onActivity: onActivity, noticePrefix: profile.noticePrefix)
         let command = ACPConnection.Command(executable: launch.toolPath, arguments: profile.arguments, workDir: launch.workDir)
         let connection = ACPConnection(tool: tool, command: command,
-                                       permit: permission(for: request), onUpdate: { update in state.receive(update) })
+                                       permit: permission(for: request, server: launch.channel?.server), onUpdate: { update in state.receive(update) })
 
         return try await withTaskCancellationHandler {
             try await connection.start()
             defer { connection.close() }
-            let timeout = timer(for: request, tool: tool, connection: connection)
-            defer { timeout?.cancel() }
+            let limit = limit(for: request, tool: tool, connection: connection)
+            defer { limit?.cancel() }
+            if let limit { launch.channel?.clock.attach(pause: { limit.pause() }, resume: { limit.resume() }) }
 
-            try await openSession(launch, readOnlyMode: profile.readOnlyMode, connection: connection)
+            try await openSession(launch, profile: profile, connection: connection)
             return try await complete(request, in: Session(tool: tool, connection: connection, state: state))
         } onCancel: {
             connection.cancel()
@@ -54,18 +58,19 @@ enum ACPAssistant {
     }
 
     /// Reads inside the project (and the further readable folders) and searches; nothing when
-    /// the request may not see files.
-    private static func permission(for request: CLICompletion.Request) -> (String, [String: Any]) -> Bool {
+    /// the request may not see files. The tools that ask the person are allowed in every run.
+    private static func permission(for request: CLICompletion.Request, server: AgentMCPServer?) -> (ACPConnection.ToolCall) -> Bool {
         let root = request.readableFolder?.standardizedFileURL
         let roots = [root].compactMap { $0 } + request.extraReadableFolders.map(\.standardizedFileURL)
-        return { kind, input in
+        return { call in
+            if let server, call.isTool(of: server) { return true }
             guard let root else { return false }
-            switch kind {
+            switch call.kind {
             case "search":
                 return true
             case "read":
                 // A search without paths runs in the working directory: the project.
-                return requestedPaths(input).allSatisfy { isInside($0, roots: roots, relativeTo: root) }
+                return requestedPaths(call.input).allSatisfy { isInside($0, roots: roots, relativeTo: root) }
             default:
                 return false
             }
@@ -86,30 +91,31 @@ enum ACPAssistant {
     }
 
     /// The request's own time limit: when it passes, the connection fails as timed out.
-    private static func timer(for request: CLICompletion.Request, tool: CLITool, connection: ACPConnection) -> Task<Void, Never>? {
+    private static func limit(for request: CLICompletion.Request, tool: CLITool, connection: ACPConnection) -> PausableDeadline? {
         request.timeout.map { seconds in
-            // task: this request's own timer; the `defer` of `run` cancels it when the request ends, however it ends
-            Task.detached {
-                try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-                if !Task.isCancelled { connection.fail(.timedOut(tool, seconds)) }
-            }
+            PausableDeadline(seconds: seconds, queue: .global(qos: .utility)) { connection.fail(.timedOut(tool, seconds)) }
         }
     }
 
     /// The handshake: a session in the working directory, in the read-only mode and with the model asked for.
-    private static func openSession(_ launch: Launch, readOnlyMode: String?, connection: ACPConnection) async throws {
+    private static func openSession(_ launch: Launch, profile: ACPLaunchProfile, connection: ACPConnection) async throws {
         _ = try await connection.request("initialize", [
             "protocolVersion": 1,
             "clientCapabilities": ["fs": ["readTextFile": false, "writeTextFile": false], "terminal": false],
             "clientInfo": ["name": "MarkView", "version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""],
         ])
-        let session = try await connection.request("session/new", ["cwd": launch.workDir.path, "mcpServers": []])
+        let session = try await connection.request("session/new", [
+            "cwd": launch.workDir.path,
+            "mcpServers": [profile.sessionServer].compactMap { $0 }.map {
+                ["name": $0.name, "command": $0.command, "args": $0.args, "env": [String]()] as [String: Any]
+            },
+        ])
         guard let sessionId = session["sessionId"] as? String else {
             throw CLICompletion.Failure.invalidOutput(launch.tool, "no session id")
         }
         connection.sessionId = sessionId
         // Cline's Plan mode turns its editing tools off; the permissions above refuse the rest.
-        if let mode = readOnlyMode {
+        if let mode = profile.readOnlyMode {
             _ = try await connection.request("session/set_mode", ["sessionId": sessionId, "modeId": mode])
         }
         if let model = launch.model, !model.isEmpty {
@@ -192,11 +198,11 @@ enum ACPAssistant {
                 """)
         }
         if request.readableFolder == nil {
-            parts.append("Answer from the text given here; do not use any tools.")
+            parts.append("Answer from the text given here; use no tools but the ones of MarkView named above, if any.")
         } else {
             // Refused calls cost a round trip each: say up front what works (provider-neutral wording).
             parts.append("Tools: only read-only file inspection and codebase search tools are available. Shell commands, "
-                + "edits and web fetches are refused, so do not try them.")
+                + "edits and web fetches are refused, so do not try them. The tools of MarkView named above, if any, work too.")
         }
         parts.append(request.prompt)
         return parts.joined(separator: "\n\n")
@@ -207,10 +213,10 @@ enum ACPAssistant {
     /// Start the assistant, open a session (no prompt, no tokens) and return the models it offers (`ACPModelListing`).
     static func listModels(_ tool: CLITool, toolPath: String) async throws -> [AIModelOption] {
         // Listing models runs no tool and needs no updates.
-        let command = ACPConnection.Command(executable: toolPath, arguments: profile(tool, effort: nil).arguments,
+        let command = ACPConnection.Command(executable: toolPath, arguments: profile(tool, effort: nil, server: nil).arguments,
                                             workDir: FileManager.default.temporaryDirectory)
         let connection = ACPConnection(tool: tool, command: command,
-                                       permit: { _, _ in false }, onUpdate: { _ in })
+                                       permit: { _ in false }, onUpdate: { _ in })
         try await connection.start()
         defer { connection.close() }
         _ = try await connection.request("initialize", [

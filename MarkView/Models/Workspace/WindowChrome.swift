@@ -25,6 +25,8 @@ final class WindowChrome: ObservableObject {
     /// The floating agents panel.
     @Published var agentsVisible = false
     @Published var showGlobalSearch = false
+    /// The list of notifications under the bell.
+    @Published var showNotifications = false
 
     private let settings: Settings
 

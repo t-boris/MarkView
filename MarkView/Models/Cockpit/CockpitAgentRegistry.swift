@@ -4,7 +4,7 @@ import Foundation
 struct CockpitTicketHandlers {
     var progress: (CockpitProgress) async throws -> Void = { _ in }
     /// The text the agent gets back for a question it asked the supervisor.
-    var ask: (CockpitSupervisor.Question) async -> String = { _ in CockpitSupervisor.disabledReply }
+    var ask: (CockpitSupervisor.Question) async -> String = { _ in CockpitSupervisor.failureReply("this step takes no questions") }
     /// The review findings of the step's run, as the agent reads them (`CockpitManagedState.findingsList`).
     var findings: () -> String = { CockpitManagedState().findingsList() }
     var waitForShutdown: () async -> Void = {}
@@ -58,6 +58,12 @@ enum CockpitAgentRegistry {
     /// The supervisor's answer to the step's question; nil when the ticket is not a running step of this project.
     static func ask(root: URL, token: UUID, question: CockpitSupervisor.Question) async -> String? {
         guard let item = pending[token], item.root == root.standardizedFileURL else { return nil }
+        return await item.handlers.ask(question)
+    }
+
+    /// The same for an agent known by its processes; nil when none of them is the shell of a running step.
+    static func ask(ancestors: [Int32], question: CockpitSupervisor.Question) async -> String? {
+        guard let token = guards.first(where: { ancestors.contains($0.value.restriction.shell) })?.key, let item = pending[token] else { return nil }
         return await item.handlers.ask(question)
     }
 

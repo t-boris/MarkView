@@ -128,6 +128,20 @@ struct CockpitNotice: Equatable {
     }
 }
 
+/// What the supervisor parked for the owner in a finished run, as the window's notice says it.
+struct CockpitParkedItems: Equatable {
+    let count: Int
+    let summary: String
+
+    /// nil for a run that is not finished or left nothing.
+    init?(finished run: CockpitRun) {
+        guard run.status == .finished, let waiting = run.conversation?.waiting, !waiting.isEmpty else { return nil }
+        count = waiting.count
+        let done = run.steps.filter { $0.status == .passed }.count
+        summary = "\(run.plan.displayTitle) \u{00B7} \(done) of \(run.steps.count) steps done \u{00B7} \(waiting.count) parked by autopilot for the owner"
+    }
+}
+
 // MARK: Where a note to the supervisor has got to
 
 extension CockpitRun {
