@@ -129,25 +129,28 @@ struct AuditPager: View {
     @Environment(\.palette) private var palette
     let count: Int
     @Binding var page: Int
+    /// Rows a page; a narrow panel shows fewer.
+    var size = AuditPager.size
 
     /// The rows of `items` on `page`; a page past the end is the last one.
-    static func rows<Item>(of items: [Item], page: Int) -> ArraySlice<Item> {
-        let first = min(max(0, page), lastPage(of: items.count)) * size
+    static func rows<Item>(of items: [Item], page: Int, size: Int = AuditPager.size) -> ArraySlice<Item> {
+        let first = min(max(0, page), lastPage(of: items.count, size: size)) * size
         return items[first..<min(items.count, first + size)]
     }
 
-    static func lastPage(of count: Int) -> Int { max(0, (count - 1) / size) }
+    static func lastPage(of count: Int, size: Int = AuditPager.size) -> Int { max(0, (count - 1) / size) }
 
     var body: some View {
-        let current = min(max(0, page), Self.lastPage(of: count))
-        if count > Self.size {
+        let last = Self.lastPage(of: count, size: size)
+        let current = min(max(0, page), last)
+        if count > size {
             HStack(spacing: 8) {
-                Text("\((current * Self.size + 1).formatted())–\(min(count, (current + 1) * Self.size).formatted()) of \(count.formatted())")
+                Text("\((current * size + 1).formatted())–\(min(count, (current + 1) * size).formatted()) of \(count.formatted())")
                     .uiFont(size: 11).foregroundColor(palette.textDim).monospacedDigit()
                 Spacer()
-                Button("First") { page = 0 }.controlSize(.small).disabled(current == 0)
+                if size >= Self.size { Button("First") { page = 0 }.controlSize(.small).disabled(current == 0) }
                 Button("Previous") { page = current - 1 }.controlSize(.small).disabled(current == 0)
-                Button("Next") { page = current + 1 }.controlSize(.small).disabled(current == Self.lastPage(of: count))
+                Button("Next") { page = current + 1 }.controlSize(.small).disabled(current == last)
             }
             .padding(.top, 6)
         }

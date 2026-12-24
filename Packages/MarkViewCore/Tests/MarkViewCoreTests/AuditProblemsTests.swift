@@ -292,6 +292,20 @@ final class AuditProblemsTests: XCTestCase {
         XCTAssertEqual(architecture.dependencies, 3)
         XCTAssertEqual(architecture.forbidden, 1)
         XCTAssertEqual(architecture.conformance, 66)
+        // A line of the picture is answered with its places: each place against the rule names its edge.
+        let check = AuditLayers.check(rules, files: measured.map(\.file), dependencies: dependencies)
+        let places = AuditArchitecture.edges(of: check, components: components)
+        XCTAssertEqual(Array(places.values), ["cart|Domain>cart|UI"])
+        XCTAssertEqual(places.keys.first?.hasPrefix("App/Models/Cart/CartStore.swift|Domain → UI|"), true)
+        // The editor of the layers counts the files of each layer as they are edited, and refuses what cannot be checked.
+        var edited = rules
+        edited.layers[0].paths = ["App/Models/Price"]
+        let spread = AuditLayers.assignment(edited, files: measured.map(\.file))
+        XCTAssertEqual(spread.counts, [1, 1])
+        XCTAssertEqual(spread.unassigned, ["App/Models/Cart/CartStore.swift"])
+        XCTAssertNil(edited.problem)
+        edited.layers[1].name = "Domain"
+        XCTAssertEqual(edited.problem?.message, "audit-rules.json names the layer Domain twice.")
         let none = AuditArchitecture.make(files: measured.map(\.file), dependencies: dependencies, rules: nil, components: components)
         XCTAssertEqual(Set(none.nodes.map(\.id)), ["cart|", "price|"])
         XCTAssertNil(none.conformance)
