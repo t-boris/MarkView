@@ -1,4 +1,3 @@
-import Foundation
 
 /// The first half of app.js: elements, the user and permissions, feedback, loading and formatting.
 extension PrototypeRuntime {

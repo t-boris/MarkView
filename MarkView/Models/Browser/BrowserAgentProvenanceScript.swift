@@ -1,4 +1,3 @@
-import Foundation
 
 extension BrowserAgentExecutor.Scripts {
     /// Propagates causal provenance across async callbacks (`setTimeout`, `Promise.then`, `requestAnimationFrame`,

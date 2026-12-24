@@ -1,4 +1,3 @@
-import Foundation
 
 /// Statuses and vocabularies (spec §14–§28), stored lower-case in front matter.
 enum FeatureVocabulary {

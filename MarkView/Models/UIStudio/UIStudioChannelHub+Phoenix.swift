@@ -1,4 +1,3 @@
-import Foundation
 
 extension StudioChannelHub {
     // MARK: Phoenix (Supabase Realtime)

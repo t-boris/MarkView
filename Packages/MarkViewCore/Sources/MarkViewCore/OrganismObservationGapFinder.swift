@@ -1,4 +1,3 @@
-import Foundation
 
 /// Finds the time no recorded span accounts for (REQ-004, REQ-005).
 enum OrganismObservationGapFinder {

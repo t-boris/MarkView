@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 
 // End-to-End QA (feature end-to-end-qa, REQ-003, REQ-008, REQ-009): the run on screen. The players are side by side, each as its page looks

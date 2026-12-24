@@ -1,4 +1,3 @@
-import Foundation
 
 /// The structured answers the prototype assistant is asked for: one JSON schema per kind of run, so a strict provider sees the same contract
 /// the parsers read (`PrototypePlan`, `PrototypeFiles.change(from:)`).

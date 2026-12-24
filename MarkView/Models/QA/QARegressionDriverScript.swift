@@ -1,4 +1,3 @@
-import Foundation
 
 // The JavaScript of the WebKit replay driver. `source` is the body of one async function, so its parts are joined in order:
 // the helpers here, element matching (+Matching) and the assertions and actions (+Operations).

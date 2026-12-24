@@ -1,4 +1,3 @@
-import Foundation
 
 /// Keeps a saved layout in place while the model changes.
 extension OrganismAnatomyLayout {

@@ -1,4 +1,3 @@
-import Foundation
 
 /// A failed step result with the results that came after it.
 struct CockpitRecordedFailure {

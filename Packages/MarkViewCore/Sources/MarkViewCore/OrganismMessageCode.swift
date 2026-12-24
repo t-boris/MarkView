@@ -1,4 +1,3 @@
-import Foundation
 
 /// A supported write to a package map, with both the storage declaration and the operation.
 public struct OrganismStateMutation: Codable, Hashable, Sendable {

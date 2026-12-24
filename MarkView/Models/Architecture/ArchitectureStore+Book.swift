@@ -1,4 +1,3 @@
-import Foundation
 
 // MARK: - Book sections and what a rescan keeps
 

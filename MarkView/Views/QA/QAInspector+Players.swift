@@ -1,6 +1,5 @@
 import SwiftUI
 #if canImport(MarkViewCore)
-import MarkViewCore
 #endif
 
 /// The applications and players of a scenario, and the logins the players sign in with.

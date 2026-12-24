@@ -1,4 +1,3 @@
-import Foundation
 import AVFoundation
 import AVFAudio
 #if canImport(MarkViewCore)

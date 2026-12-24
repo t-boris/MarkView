@@ -1,4 +1,3 @@
-import Foundation
 
 /// What candidate extraction leaves out of a line range, and which receivers it knows.
 struct StaticCandidateFilter {

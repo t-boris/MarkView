@@ -1,4 +1,3 @@
-import Foundation
 
 /// Declaration detection for the C family (C, C++, Java, C#, Kotlin) and unknown languages.
 enum StaticCFamilyDeclarations {

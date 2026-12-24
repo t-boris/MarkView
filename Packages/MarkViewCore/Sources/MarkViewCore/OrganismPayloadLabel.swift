@@ -1,4 +1,3 @@
-import Foundation
 
 /// The short text on a channel that says what travels on it.
 struct OrganismPayloadLabel {

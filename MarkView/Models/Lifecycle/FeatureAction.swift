@@ -1,4 +1,3 @@
-import Foundation
 
 /// Contextual actions on selected text (spec §8).
 enum FeatureAction: String, CaseIterable {

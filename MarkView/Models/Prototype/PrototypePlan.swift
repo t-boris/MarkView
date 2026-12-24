@@ -1,7 +1,6 @@
 import CoreGraphics
 import Foundation
 #if canImport(MarkViewCore)
-import MarkViewCore
 #endif
 /// The plan of a build: what the screens are, and the whole plan as JSON for the later runs.
 struct PrototypePlan {

@@ -1,4 +1,3 @@
-import Foundation
 
 // End-to-End QA: the page scripts that describe the target of an action, so that a recorded step can find it again.
 

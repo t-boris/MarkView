@@ -3,7 +3,6 @@ import AppKit
 import CoreGraphics
 import CoreText
 import CoreVideo
-import Foundation
 
 // Feature end-to-end-qa: the video of a QA run. A run produces a picture every few seconds (one per step); this file turns those
 // pictures into one constant-frame-rate H.264 .mp4 with a subtitle band under the picture that says what is being done, where and why.

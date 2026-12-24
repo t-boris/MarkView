@@ -1,4 +1,3 @@
-import Foundation
 
 /// Resolves the dependencies between source files: confirmed imports and inferred type references.
 enum OrganismDependencyResolver {

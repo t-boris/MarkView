@@ -1,4 +1,3 @@
-import Foundation
 import NaturalLanguage
 
 /// Protect rendered structure before asking an assistant to translate/shorten prose. The

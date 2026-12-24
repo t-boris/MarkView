@@ -1,4 +1,3 @@
-import Foundation
 
 extension ResearchMapPrompt {
     // MARK: - Evidence-Backed Deep Research Map Prompts (REQ-008, I-5)

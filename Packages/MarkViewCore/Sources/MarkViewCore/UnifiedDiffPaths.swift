@@ -1,4 +1,3 @@
-import Foundation
 
 /// Reading the paths of diff headers, including git's C-quoted form.
 extension UnifiedDiffParser {

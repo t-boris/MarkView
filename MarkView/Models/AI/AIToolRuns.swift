@@ -1,5 +1,4 @@
 import Foundation
-import MarkViewCore
 
 /// A running or failed AI tool run (diagram, code map, review, audit) that works inside a headless
 /// agent. Shown by `AIToolJobsBanner`; a successful run disappears and opens its result.

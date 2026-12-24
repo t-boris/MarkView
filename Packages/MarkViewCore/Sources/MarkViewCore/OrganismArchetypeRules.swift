@@ -1,4 +1,3 @@
-import Foundation
 
 /// Decides what kind of application the code as a whole is.
 struct OrganismArchetypeRules {

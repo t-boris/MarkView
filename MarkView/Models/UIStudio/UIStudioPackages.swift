@@ -1,7 +1,5 @@
 import AppKit
-import Foundation
 #if canImport(MarkViewCore)
-import MarkViewCore
 #endif
 
 /// The feature packages exported from a session (CAP-05, CAP-06): the packages on disk, the export through the feature store, and the check

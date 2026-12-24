@@ -1,4 +1,3 @@
-import Foundation
 
 // MARK: - Two-Trace Comparison Models (REQ-006, DEC-010)
 

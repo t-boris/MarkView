@@ -1,4 +1,3 @@
-import Foundation
 
 // End-to-End QA (feature end-to-end-qa, DEC-012, REQ-003): the lines of one look (`QANativeSnapshot.render`) and the references they carry,
 // numbered in the order they are written. Foundation only.

@@ -1,4 +1,3 @@
-import Foundation
 
 /// The AI side of research maps (DEC-008): the prompts, the parser of the node lines the agent writes
 /// while it works, and the guards that decide which nodes enter the map. The limits are enforced here,

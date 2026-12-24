@@ -1,4 +1,3 @@
-import Foundation
 
 // MARK: - Import Parser (JS/TS and Python)
 

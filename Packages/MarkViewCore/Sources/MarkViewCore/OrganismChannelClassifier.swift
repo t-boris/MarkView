@@ -1,4 +1,3 @@
-import Foundation
 
 /// Every vessel of one analysis, imported and synthesized.
 struct OrganismVesselSet {

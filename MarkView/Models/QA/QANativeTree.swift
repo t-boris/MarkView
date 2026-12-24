@@ -1,5 +1,4 @@
 import CoreGraphics
-import Foundation
 
 // End-to-End QA (feature end-to-end-qa, DEC-008, DEC-012, DEC-023, REQ-003, REQ-008): the native player's view of an application as plain
 // values: the elements read through Accessibility, flattened into named nodes. `QANativeSnapshot` is the text the assistant is shown for

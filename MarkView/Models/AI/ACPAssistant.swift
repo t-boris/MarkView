@@ -1,6 +1,5 @@
 import Foundation
 #if canImport(MarkViewCore)
-import MarkViewCore
 #endif
 
 /// Assistants driven over the Agent Client Protocol (`<cli> --acp`): JSON-RPC 2.0 over

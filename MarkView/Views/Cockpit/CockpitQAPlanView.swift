@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 
 /// The QA part of a plan: for each selected scenario, where it runs and what exactly will be done there. What is drawn is decoded from

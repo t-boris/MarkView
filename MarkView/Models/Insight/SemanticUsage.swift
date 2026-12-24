@@ -1,4 +1,3 @@
-import Foundation
 
 extension CLICompletion.Result {
     /// Add this run to the workspace's usage counter. The write is queued on the database actor; the totals are sums,

@@ -1,6 +1,4 @@
 import AppKit
-import Foundation
-import MarkViewCore
 
 extension CodeAndXRayCoordinator {
     /// The X-Ray a command runs on.

@@ -1,4 +1,3 @@
-import Foundation
 
 /// The hand-off as a draft of a MarkView feature (feature "Prototype and code stay in step", DEC-010, REQ-016 to REQ-018).
 ///

@@ -1,6 +1,5 @@
 import Foundation
 #if canImport(MarkViewCore)
-import MarkViewCore
 #endif
 
 /// One changed file: its diff, the changes inside it and the AI's explanation of them.

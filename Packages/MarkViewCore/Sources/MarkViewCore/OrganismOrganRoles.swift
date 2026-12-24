@@ -1,4 +1,3 @@
-import Foundation
 
 /// Names what an organ does: the first role of its system whose condition holds.
 enum OrganismOrganRoles {

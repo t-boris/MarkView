@@ -1,5 +1,4 @@
 import AppKit
-import Foundation
 
 /// What a Cockpit session drives in its project: the QA scenarios, the feature workspaces and the assistants.
 @MainActor

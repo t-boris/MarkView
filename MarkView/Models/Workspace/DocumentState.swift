@@ -1,8 +1,5 @@
-import Foundation
 import UniformTypeIdentifiers
-import SwiftUI
 #if canImport(MarkViewCore)
-import MarkViewCore
 #endif
 
 /// Represents a table of contents heading entry

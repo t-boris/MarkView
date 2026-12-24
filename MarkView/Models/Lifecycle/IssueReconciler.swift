@@ -1,4 +1,3 @@
-import Foundation
 
 // Reconciles the stored status of one feature or bug with its transition history and the delivery evidence at hand
 // (issue-lifecycle-management, REQ-005, DEC-009, DEC-015): what MarkView should record or ask next, and what a person

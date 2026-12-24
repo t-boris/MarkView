@@ -1,4 +1,3 @@
-import Foundation
 
 extension InsightHTMLTemplate {
     // Mirror the iframe srcdoc's section/hero/table/callout/timeline/

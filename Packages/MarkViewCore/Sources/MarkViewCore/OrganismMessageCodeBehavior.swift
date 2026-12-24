@@ -1,4 +1,3 @@
-import Foundation
 
 /// What Go functions do as far as a straight reading shows: the calls they make and the package maps they write.
 extension OrganismMessageCodeIndex {

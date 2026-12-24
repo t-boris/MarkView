@@ -1,4 +1,3 @@
-import Foundation
 
 // The words of the review request: the standing instructions and what is said about one screen.
 

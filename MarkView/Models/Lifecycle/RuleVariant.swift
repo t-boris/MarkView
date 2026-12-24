@@ -1,4 +1,3 @@
-import Foundation
 
 // The processes of a project workflow (rule variants): how the start, delivery and acceptance conditions of the transitions
 // are met, and who may confirm delivery. Foundation only, like ProjectWorkflow.swift.

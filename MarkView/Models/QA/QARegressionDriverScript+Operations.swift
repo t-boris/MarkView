@@ -1,4 +1,3 @@
-import Foundation
 
 // What the driver does with the matched element: check an assertion, or measure, click, fill or select.
 

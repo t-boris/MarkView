@@ -1,4 +1,3 @@
-import Foundation
 
 /// Splits a command line into the commands of its pipeline, as words. Only `|` outside quotes may join commands: any
 /// other way of chaining, redirecting or substituting is thrown, so that the command is confirmed by the person.

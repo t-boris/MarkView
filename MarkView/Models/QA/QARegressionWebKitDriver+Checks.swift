@@ -1,5 +1,3 @@
-import AppKit
-import Foundation
 import WebKit
 
 // Checking the expectation of a test in the replay browser: a behavioral assertion or a regional snapshot.

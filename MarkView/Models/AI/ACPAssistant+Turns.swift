@@ -1,6 +1,5 @@
 import Foundation
 #if canImport(MarkViewCore)
-import MarkViewCore
 #endif
 
 /// Asking in an open session: one prompt turn, and the continuation turns an unfinished answer needs.

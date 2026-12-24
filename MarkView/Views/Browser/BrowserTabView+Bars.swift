@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 
 /// The bars between the toolbar and the page.

@@ -1,6 +1,5 @@
 import SwiftUI
 #if canImport(MarkViewCore)
-import MarkViewCore
 #endif
 
 /// The environment's own checks, their last results and which of them the release smoke check requires.

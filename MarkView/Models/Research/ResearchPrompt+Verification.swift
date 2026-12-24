@@ -1,4 +1,3 @@
-import Foundation
 
 /// The second pass of a research run: its findings are checked against excerpts of the cited sources.
 extension ResearchPrompt {

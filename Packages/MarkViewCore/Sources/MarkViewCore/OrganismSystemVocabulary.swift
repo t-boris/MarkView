@@ -1,4 +1,3 @@
-import Foundation
 
 /// The folder words that point at one physiological system, and how much a match is worth.
 struct OrganismSystemVocabulary: Sendable {

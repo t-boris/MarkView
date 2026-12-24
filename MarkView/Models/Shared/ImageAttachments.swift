@@ -1,5 +1,4 @@
 import AppKit
-import Foundation
 import UniformTypeIdentifiers
 #if canImport(MarkViewCore)
 import MarkViewCore

@@ -1,4 +1,3 @@
-import Foundation
 
 // MARK: - Span Status, Resolution, Links & Events
 

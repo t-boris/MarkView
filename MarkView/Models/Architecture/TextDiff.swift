@@ -1,4 +1,3 @@
-import Foundation
 
 /// One line of a diff: where it is in the old and in the new text, and whether it was added, removed or only shown for context.
 struct DiffLine: Identifiable, Equatable {

@@ -1,4 +1,3 @@
-import Foundation
 import JavaScriptCore
 
 /// The shell of a prototype built from requirements (BUG-056): `index.html`, `app.js` (the `App` API) and `data.js` (the

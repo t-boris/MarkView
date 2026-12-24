@@ -1,6 +1,5 @@
 import SwiftUI
 #if canImport(MarkViewCore)
-import MarkViewCore
 #endif
 
 /// The form of the editor: what the environment is, how it is reached and what is looked at there.

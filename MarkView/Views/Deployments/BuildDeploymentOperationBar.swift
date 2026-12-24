@@ -1,6 +1,5 @@
 import SwiftUI
 #if canImport(MarkViewCore)
-import MarkViewCore
 #endif
 
 /// The build, test and deployment commands of the project, above the selected environment.

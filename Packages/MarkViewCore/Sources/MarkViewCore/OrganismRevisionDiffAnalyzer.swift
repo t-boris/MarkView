@@ -1,4 +1,3 @@
-import Foundation
 
 /// Computes deterministic architectural diffs between two `OrganismProgramModel` snapshots (DEC-020).
 public enum OrganismRevisionDiffAnalyzer {

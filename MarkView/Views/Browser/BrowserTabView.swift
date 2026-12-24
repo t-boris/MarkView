@@ -1,6 +1,4 @@
-import AppKit
 import SwiftUI
-import WebKit
 
 /// A browser tab in the centre: navigation, address field, "Save as Markdown" into the
 /// project, and the Preview Web App states shown until the app's page is up.

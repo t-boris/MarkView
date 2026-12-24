@@ -1,4 +1,3 @@
-import Foundation
 
 // The software development workflow of one project (feature-3, REQ-001…006): the statuses of features and bugs with their
 // lifecycle roles, the transitions between them and who may make each, and the rule variants that say how the start, delivery

@@ -1,4 +1,3 @@
-import Foundation
 import Darwin
 
 /// Takes ownership of a stopped PTY child after its exit source has been detached. Keep the

@@ -1,4 +1,3 @@
-import Foundation
 
 /// The one-time review of an environment that was prepared before it could say how the application's transport wraps its answers and
 /// which lists the application changes with other requests (DEC-015). The assistant reads the project once and answers in the preparation

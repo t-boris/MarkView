@@ -1,4 +1,3 @@
-import Foundation
 
 /// What the source text of a module's files says about what the module does.
 struct OrganismCodeHints {

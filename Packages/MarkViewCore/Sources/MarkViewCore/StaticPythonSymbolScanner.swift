@@ -1,4 +1,3 @@
-import Foundation
 
 /// Indentation-based symbol extraction for Python.
 struct StaticPythonSymbolScanner {

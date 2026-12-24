@@ -1,7 +1,5 @@
-import Combine
 import Foundation
 #if canImport(MarkViewCore)
-import MarkViewCore
 #endif
 
 /// Preview Web App: finding the project's web app, starting its dev server and showing it in a browser tab.

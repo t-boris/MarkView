@@ -1,4 +1,3 @@
-import Foundation
 
 // End-to-End QA (feature end-to-end-qa, DEC-012, REQ-003): the keys the native player may press, as the assistant writes them.
 // Foundation only; checked by tools/tests/qa-native-tests.sh.

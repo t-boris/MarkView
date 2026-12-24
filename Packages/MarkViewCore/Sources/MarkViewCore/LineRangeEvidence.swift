@@ -1,4 +1,3 @@
-import Foundation
 
 /// Judges whether a line correspondence is strong enough to move a cited range to the target revision.
 struct LineRangeEvidence {

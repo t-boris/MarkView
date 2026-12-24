@@ -1,4 +1,3 @@
-import Foundation
 
 extension BookAnnotator {
     // MARK: - The chapter call

@@ -1,4 +1,3 @@
-import Foundation
 import SwiftUI
 
 /// Sort field for file tree

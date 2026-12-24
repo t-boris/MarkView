@@ -1,4 +1,3 @@
-import Foundation
 
 /// The tokens of a GraphQL document.
 extension StudioGraphQLParser {

@@ -1,4 +1,3 @@
-import Foundation
 
 // The PNG half of `regression-runtime.mjs`: a dependency-free decoder and the regional visual comparison.
 

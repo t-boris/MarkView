@@ -1,6 +1,5 @@
 import Foundation
 #if canImport(MarkViewCore)
-import MarkViewCore
 #endif
 
 /// The state of the "I need to understand" answers: retrying, saving, and showing their evidence on the map.

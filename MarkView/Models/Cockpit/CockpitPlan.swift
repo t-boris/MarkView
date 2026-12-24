@@ -1,6 +1,5 @@
 import Foundation
 #if canImport(MarkViewCore)
-import MarkViewCore
 #endif
 
 struct CockpitCriterionResult: Codable, Equatable, Sendable {

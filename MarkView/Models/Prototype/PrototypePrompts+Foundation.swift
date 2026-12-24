@@ -1,4 +1,3 @@
-import Foundation
 
 /// The prompts of the parts every screen builds on: the data backend, the shell, the stylesheet and the seed records.
 extension PrototypePrompts {

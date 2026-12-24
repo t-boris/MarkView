@@ -1,6 +1,5 @@
 import Foundation
 import CryptoKit
-import Darwin
 #if canImport(MarkViewCore)
 import MarkViewCore
 #endif

@@ -1,5 +1,4 @@
 import SwiftUI
-import AppKit
 import UniformTypeIdentifiers
 
 /// The empty strip after the last tab: a tab dropped there goes to the end.

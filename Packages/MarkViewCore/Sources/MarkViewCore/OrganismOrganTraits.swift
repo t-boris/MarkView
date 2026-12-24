@@ -1,4 +1,3 @@
-import Foundation
 
 /// The traits of an organ that follow from its system.
 enum OrganismOrganTraits {

@@ -1,4 +1,3 @@
-import Foundation
 
 /// An outline as boxes of the diagram.
 extension XRayContent {

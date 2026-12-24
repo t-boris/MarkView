@@ -1,4 +1,3 @@
-import Foundation
 
 /// One entry seen while comparing two snapshots; at least one side has it.
 enum OrganismDiffPair<Value> {

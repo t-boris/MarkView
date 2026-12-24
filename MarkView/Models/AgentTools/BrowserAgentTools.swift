@@ -1,7 +1,5 @@
 import Foundation
-import Darwin
 #if canImport(MarkViewCore)
-import MarkViewCore
 #endif
 
 /// Agents in MarkView's terminals drive the window's browser tabs instead of Chrome (Tasks 80, 82).

@@ -1,5 +1,4 @@
 import CoreGraphics
-import Foundation
 
 // End-to-End QA (feature end-to-end-qa, REQ-008): what Accessibility can measure of a native window, for the review. Foundation only;
 // checked by tools/tests/qa-native-tests.sh.

@@ -1,6 +1,5 @@
 import ApplicationServices
 import CoreGraphics
-import Foundation
 
 // End-to-End QA (feature end-to-end-qa, DEC-008, DEC-012, DEC-017, DEC-023): makes the native player of every actor, and tells what the
 // system still has to allow before a native check can run. A native check needs Accessibility (to read and operate the application) and

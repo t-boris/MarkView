@@ -1,7 +1,6 @@
 import CoreGraphics
 import Foundation
 #if canImport(MarkViewCore)
-import MarkViewCore
 #endif
 /// Turns the assistant's activity (files read, searches, the answer growing) into events. The CLI reports
 /// from its own threads and for every token, so the answer is scanned for the file being written and the

@@ -1,7 +1,5 @@
-import Combine
 import Foundation
 #if canImport(MarkViewCore)
-import MarkViewCore
 #endif
 
 extension GitClient {

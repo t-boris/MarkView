@@ -1,4 +1,3 @@
-import Foundation
 
 /// The file contents a pull request's saved citations are checked against.
 public struct PRRevisionFiles: Sendable {

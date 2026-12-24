@@ -1,4 +1,3 @@
-import Foundation
 
 // A theme as data (architecture review AR-32, DEC-001, DEC-003): one JSON file per theme, either bundled in `Resources/Themes/` or placed
 // by a person in `~/Library/Application Support/MarkView/themes/`. This file holds the value a file becomes (`ThemeDefinition`) and the

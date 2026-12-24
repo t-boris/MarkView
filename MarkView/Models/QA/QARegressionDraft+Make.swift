@@ -1,4 +1,3 @@
-import Foundation
 
 // Building an initial draft from a web QA finding: its branch, scope, external setup and recorded network faults.
 

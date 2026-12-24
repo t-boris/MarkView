@@ -1,4 +1,3 @@
-import Foundation
 
 /// The pre-launch checks of one step of a plan (REQ-001): what the step needs that the launch profile, the workspace or the effective
 /// controls do not give.

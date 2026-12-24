@@ -1,5 +1,4 @@
 import Foundation
-import Darwin
 
 /// The processes a step's terminal started, followed while the step runs (REQ-002, REQ-003). When a step ends, MarkView ends the
 /// terminal's process group; a delegate that left the group (a subagent, a daemon, `setsid`) lives on and may still write to the

@@ -1,5 +1,4 @@
 import AppKit
-import Foundation
 
 /// The agent tools of `ControlToolRunner`: list the assistants and terminals of a window, start one in the AI panel,
 /// give it a prompt or a goal, read its screen, wait for it, press a key. A terminal is only written to through

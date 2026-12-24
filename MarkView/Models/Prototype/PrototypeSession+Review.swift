@@ -1,5 +1,4 @@
 import AppKit
-import Foundation
 import MarkViewCore
 
 /// The review: the reviewer's requests, going back to a version, approval, and recording what each of them changed.

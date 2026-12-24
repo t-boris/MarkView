@@ -1,4 +1,3 @@
-import Foundation
 
 // Project Audit, REQ-005 and REQ-006: what a finding is, how the files the assistant reads are grouped, which of its answers are
 // accepted, and how a finding keeps its decision from one pass to the next. No assistant and no file is touched here.

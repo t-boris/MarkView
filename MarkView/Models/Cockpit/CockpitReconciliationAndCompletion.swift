@@ -1,4 +1,3 @@
-import Foundation
 
 // MARK: Interruption reconciliation & automatic continuation (REQ-004, DEC-032)
 

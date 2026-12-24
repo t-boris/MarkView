@@ -1,4 +1,3 @@
-import Foundation
 
 /// Architectural diff classification for a module, channel, or external I/O boundary between two revisions (DEC-020).
 public enum OrganismDiffStatus: String, Codable, Equatable, Hashable, Sendable {

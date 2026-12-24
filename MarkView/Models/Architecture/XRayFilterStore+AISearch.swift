@@ -1,6 +1,5 @@
 import Foundation
 #if canImport(MarkViewCore)
-import MarkViewCore
 #endif
 
 /// The ⚡ quick search ("Search with AI"): the AI reads the project and names the places that matter.

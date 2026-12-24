@@ -1,4 +1,3 @@
-import Foundation
 
 /// What the Architecture screen draws (REQ-013): the project's components in their layers and what depends on what.
 /// A component whose files lie in two layers (the model and the views of one feature) is one node in each.

@@ -1,4 +1,3 @@
-import Foundation
 
 /// One source citation of a workflow step, taken from a node or an edge of its graph.
 struct StepCitation {

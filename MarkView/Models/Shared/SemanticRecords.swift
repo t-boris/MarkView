@@ -1,4 +1,3 @@
-import Foundation
 
 // The rows the index run writes to `SemanticDatabase`.
 

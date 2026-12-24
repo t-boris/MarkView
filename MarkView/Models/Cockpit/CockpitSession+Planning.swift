@@ -1,5 +1,4 @@
 import Foundation
-import MarkViewCore
 
 // MARK: - Planning and editing the plan
 

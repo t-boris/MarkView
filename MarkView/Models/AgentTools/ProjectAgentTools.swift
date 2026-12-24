@@ -1,4 +1,3 @@
-import Foundation
 
 /// Agents learn what a MarkView project is — features, requirements, decisions, questions, bugs,
 /// prototypes — and add to it through the running app (`ProjectToolRunner`), never by writing the files

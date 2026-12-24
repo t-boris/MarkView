@@ -1,4 +1,3 @@
-import Foundation
 import WebKit
 
 /// Serves `markview-doc:///<absolute path>` to the editor page: the pictures a document refers to by a relative path (BUG-061).

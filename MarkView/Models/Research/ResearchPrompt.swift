@@ -1,4 +1,3 @@
-import Foundation
 
 /// Prompts of New Research (I-4): the fact/inference labels of DEC-008 and REQ-004, the web
 /// search guardrails of DEC-011, and the parts of the retired Deep Research tool that still help

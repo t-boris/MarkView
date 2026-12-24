@@ -1,6 +1,5 @@
 import ApplicationServices
 import CoreGraphics
-import Foundation
 
 // End-to-End QA (feature end-to-end-qa, DEC-008, DEC-012, DEC-023): the thin layer over the Accessibility API that lets the native player see
 // and operate one application by process id. It reads the focused window and the menu bar into `QANativeElement`s (never the value of a secure

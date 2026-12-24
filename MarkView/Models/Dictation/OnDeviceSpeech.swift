@@ -1,4 +1,3 @@
-import Foundation
 import Speech
 #if canImport(MarkViewCore)
 import MarkViewCore

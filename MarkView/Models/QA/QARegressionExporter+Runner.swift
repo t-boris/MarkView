@@ -1,4 +1,3 @@
-import Foundation
 
 // The Playwright config and the interactive local runner (`run-local.mjs`), which asks for production approval in the terminal.
 

@@ -1,7 +1,5 @@
-import Foundation
 import SwiftUI
 import Combine
-import UniformTypeIdentifiers
 import os
 #if canImport(MarkViewCore)
 import MarkViewCore

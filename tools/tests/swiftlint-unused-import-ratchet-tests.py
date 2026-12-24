@@ -147,6 +147,20 @@ class ChangedSourcesTests(unittest.TestCase):
             env, analyzed = install_fake_swiftlint(root)
             self.check_wrapper(root, ["--base", base, "--compiler-log", str(log)], env, analyzed)
 
+    def test_a_large_change_is_reported_and_not_analyzed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder)
+            base = make_changed_repository(root)[0]
+            for number in range(21):
+                (root / "MarkView" / f"More{number}.swift").write_text("let more = 1\n")
+            git_env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+            git(root, git_env, "add", "MarkView")
+            commit(root, git_env, "many")
+            result = subprocess.run(["python3", str(root / "tools/ci/unused-import-changes.py"), "--base", base, "--compiler-log", "none"],
+                                    cwd=root, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("Unused imports not checked: 22 changed files", result.stdout)
+
     def check_wrapper(self, root, arguments, env, analyzed):
         cmd = ["python3", str(root / "tools/ci/unused-import-changes.py"), *arguments]
 

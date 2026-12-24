@@ -1,4 +1,3 @@
-import Foundation
 
 /// The scope an X-Ray tab shows: the whole project (empty), one folder (its path relative to the project root) or the pull request's
 /// change (`pullRequest`). The window's tab only carries the string; what it means belongs to the X-Ray.

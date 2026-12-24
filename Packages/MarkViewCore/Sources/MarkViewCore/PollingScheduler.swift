@@ -1,6 +1,5 @@
 import AppKit
 import Combine
-import Foundation
 
 /// The one place that polls (`AR-19`): periodic jobs that run only while somebody can see their result.
 ///

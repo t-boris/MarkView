@@ -1,5 +1,4 @@
 import Foundation
-import MarkViewCore
 
 // MARK: - Pre-launch feasibility of the plan on screen
 

@@ -1,4 +1,3 @@
-import Foundation
 
 enum CockpitRecoveryPlanner {
     /// Decides the next autonomous action after a prerequisite step or recovery attempt fails.

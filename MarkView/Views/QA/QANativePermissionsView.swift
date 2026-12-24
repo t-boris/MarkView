@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 
 // End-to-End QA (feature end-to-end-qa, REQ-003, DEC-008, DEC-017): what the system must allow before a native macOS check can start. MarkView

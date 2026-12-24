@@ -1,4 +1,3 @@
-import Foundation
 
 /// A file of a unified diff while its headers and hunks are still being read.
 struct DiffFileBuilder {

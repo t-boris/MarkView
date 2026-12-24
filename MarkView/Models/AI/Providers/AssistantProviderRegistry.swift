@@ -1,4 +1,3 @@
-import Foundation
 #if MARKVIEW_HOSTED_TEST_HOST
 import os
 #endif

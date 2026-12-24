@@ -1,4 +1,3 @@
-import Foundation
 
 // End-to-End QA (feature end-to-end-qa, DEC-008, DEC-012, REQ-003): the text the assistant is shown for one look at a native application,
 // with a reference for everything it can operate. A secure field's value is never part of the text. Foundation only; checked by

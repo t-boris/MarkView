@@ -1,4 +1,3 @@
-import Foundation
 
 /// Research maps (feature mind-map, DEC-006, DEC-007, DEC-009): the Markdown format of a map, its
 /// parsing that tolerates edits made in a text editor, and every rule of the map (cascade delete,

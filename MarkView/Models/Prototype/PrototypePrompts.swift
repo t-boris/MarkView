@@ -1,7 +1,5 @@
 import CoreGraphics
-import Foundation
 #if canImport(MarkViewCore)
-import MarkViewCore
 #endif
 /// Every prompt of the prototype assistant: the system and user texts of the plan, the foundation, the screens, the components, the
 /// revisions and the specification. They only build text from their arguments; the runs that send them are in `PrototypeAI`.

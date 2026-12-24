@@ -1,4 +1,3 @@
-import Foundation
 
 /// What is known of one module when its physiological system is chosen.
 struct OrganismModuleEvidence {

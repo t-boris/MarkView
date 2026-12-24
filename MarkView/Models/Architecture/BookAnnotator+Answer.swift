@@ -1,4 +1,3 @@
-import Foundation
 
 extension BookAnnotator {
     /// Whether an answer is worth keeping: the chapter summary (first window) and summaries for

@@ -1,4 +1,3 @@
-import Foundation
 
 /// Line-preserving TOML reader and updater for Codex's `~/.codex/config.toml` `[mcp_servers.<name>]` sections.
 /// Preserves comments, formatting, subtables (such as `[mcp_servers.<name>.env]`), and every unrelated section.

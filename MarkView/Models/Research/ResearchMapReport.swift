@@ -1,4 +1,3 @@
-import Foundation
 
 /// The narrative report of a research map (feature mind-map, REQ-013, DEC-014). The model writes the prose; this
 /// module does everything that has to be exact, so the result does not depend on which model wrote it:

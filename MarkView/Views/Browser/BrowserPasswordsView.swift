@@ -1,6 +1,4 @@
-import AppKit
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// The browser's saved logins: look at them, delete them, bring them in from Chrome. Passwords
 /// themselves are never shown here; they stay in the login Keychain until a page is filled.

@@ -1,4 +1,3 @@
-import Foundation
 
 /// What the project's workflow says about the status of a feature or a bug.
 extension FeatureStore {

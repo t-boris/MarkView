@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 
 /// What a cloud place runs, one row per function, site, machine or deployment: its state, its log, a link to open it.

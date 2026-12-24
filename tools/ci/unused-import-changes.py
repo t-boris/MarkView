@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Check the changed app and package sources against the unused-import baseline.
 
-Only the changed files: analyzing the files Xcode recompiled because of them (up to 120) did not fit the CI step's 35 minutes
-(Boris, 2026-11-27). The full audit (`swiftlint-unused-import-ratchet.py --all`) covers the rest."""
+Only the changed files: analyzing the files Xcode recompiled because of them (up to 120) did not fit the CI step
+(Boris, 2026-11-27). A change of more than `FILE_LIMIT` files is not analyzed either: the analyzer takes tens of seconds a file
+and CI has to finish within 20 minutes (Boris, 2026-12-23). The full audit (`swiftlint-unused-import-ratchet.py --all`) covers the rest."""
 import argparse
 import os
 import pathlib
@@ -11,6 +12,7 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 PREFIXES = ("MarkView/", "Packages/MarkViewCore/Sources/")
+FILE_LIMIT = 20
 BASELINE = ROOT / "tools/lint/swiftlint-unused-import-allowlist.txt"
 
 
@@ -65,6 +67,10 @@ def main():
     selected = present_sources(changed_sources(args.base))
     if not selected:
         print("No changed app or package Swift files to analyze")
+        return 0
+    if len(selected) > FILE_LIMIT:
+        print(f"::warning::Unused imports not checked: {len(selected)} changed files, the limit is {FILE_LIMIT}. "
+              "Run tools/lint/swiftlint-unused-import-ratchet.py --all.")
         return 0
     if args.prepare:
         return prepare(selected)

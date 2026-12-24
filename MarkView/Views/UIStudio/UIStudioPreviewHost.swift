@@ -1,4 +1,3 @@
-import AppKit
 import WebKit
 
 /// The view that holds a UI Studio page at its scenario's viewport. Its bounds are the viewport and its frame is the

@@ -1,4 +1,3 @@
-import Foundation
 
 /// The things the welcome screen offers (feature welcome-screen-with-action-tiles-and-a-falling, REQ-001). The list is plain data so
 /// it can be checked without a window; `ContentView` decides what each id does, with the same calls as the menus.

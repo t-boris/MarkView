@@ -1,4 +1,3 @@
-import Foundation
 
 extension FeatureAssistant {
     /// One answer of a round: the user's choice or own words, or "let the AI decide".

@@ -1,6 +1,5 @@
 import ApplicationServices
 import CoreGraphics
-import Foundation
 
 // End-to-End QA (feature end-to-end-qa, DEC-008, DEC-012, DEC-023): reading single attributes of a live Accessibility element.
 

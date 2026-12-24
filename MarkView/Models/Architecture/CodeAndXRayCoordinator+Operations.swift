@@ -1,5 +1,3 @@
-import Foundation
-import MarkViewCore
 
 extension CodeAndXRayCoordinator {
     /// The project's operations strip: Run, Open, Edit, discovery and its proposals.

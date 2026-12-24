@@ -1,4 +1,3 @@
-import Foundation
 
 extension OrganismSystemSites {
     /// A conditional exit from one local body. The classification comes from

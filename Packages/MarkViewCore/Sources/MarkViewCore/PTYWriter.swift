@@ -1,4 +1,3 @@
-import Darwin
 import Foundation
 
 /// Input to a non-blocking PTY master, delivered completely and in order.

@@ -1,4 +1,3 @@
-import Foundation
 
 /// What the model is asked: the map with its numbered sources, the answer format and the repair request.
 extension ResearchMapReport {

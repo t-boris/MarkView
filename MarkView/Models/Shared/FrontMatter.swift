@@ -1,4 +1,3 @@
-import Foundation
 
 /// A YAML value of the subset feature files use: scalars, lists and ordered maps.
 indirect enum YAMLValue: Equatable, Sendable {

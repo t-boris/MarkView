@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 
 /// The review conversation on the right of the preview and the field where the next request is written.

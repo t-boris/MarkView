@@ -1,5 +1,4 @@
 import SwiftUI
-import AppKit
 
 struct RemoteConnectionsView: View {
     @Environment(\.palette) private var palette

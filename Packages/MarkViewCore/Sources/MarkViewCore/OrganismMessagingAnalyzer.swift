@@ -1,4 +1,3 @@
-import Foundation
 
 /// Finds publish/subscribe communication in source text: the subjects a codebase names, the lines that send
 /// to them and the lines that listen on them. Static imports cannot show this traffic, because a publisher and

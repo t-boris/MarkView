@@ -1,5 +1,3 @@
-import AppKit
-import Foundation
 import WebKit
 
 // Carrying out one recorded step in the replay browser.

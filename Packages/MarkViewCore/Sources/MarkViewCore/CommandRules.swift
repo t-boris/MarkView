@@ -1,4 +1,3 @@
-import Foundation
 
 /// One command of a pipeline as the rules see it: the program's name and what it was given.
 struct ShellCall {

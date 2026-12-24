@@ -1,4 +1,3 @@
-import Foundation
 
 /// The rules of service managers, containers and clusters.
 extension CommandRules {

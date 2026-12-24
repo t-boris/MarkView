@@ -1,5 +1,4 @@
 import SwiftUI
-import AppKit
 
 /// The comparison of two captures at the size of the whole UI Studio tab (BUG-094): the Evidence panel is too narrow
 /// to see a change in a page. Four views of the same pair (side by side, the pixel difference, and each capture alone,

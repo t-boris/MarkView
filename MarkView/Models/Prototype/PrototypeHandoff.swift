@@ -1,4 +1,3 @@
-import Foundation
 
 /// What changed in a prototype made from code since its sync baseline, as a brief for an agent that changes the application
 /// code (REQ-012) and as the "changes" section an agent reads through `markview_get_prototype` (REQ-013).

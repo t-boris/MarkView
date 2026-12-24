@@ -1,4 +1,3 @@
-import Foundation
 
 // The classic flows a project can choose on the Workflow tab (feature workflow-flows, REQ-003). A flow is data in the workflow
 // format that already exists: the statuses of features and bugs with their roles, and the transitions built from those roles. It

@@ -1,4 +1,3 @@
-import Foundation
 
 /// What a line declares, as the language detectors report it to the brace scanner.
 struct StaticDeclaration {

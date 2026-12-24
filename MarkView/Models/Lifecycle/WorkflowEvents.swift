@@ -1,4 +1,3 @@
-import Foundation
 
 // Events on transition rules (feature assistants-confirm-delivery-with-evidence-and-propose-workflow, REQ-004, DEC-006): which step an
 // event asks for, the command that makes the step happen once, and the bookkeeping of merged pull requests. Foundation only (with

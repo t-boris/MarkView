@@ -1,5 +1,4 @@
 import Foundation
-import MarkViewCore
 
 extension CodeAndXRayCoordinator {
     /// Process traces and their links to QA scenarios.

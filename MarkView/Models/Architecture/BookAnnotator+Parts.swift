@@ -1,4 +1,3 @@
-import Foundation
 
 extension BookAnnotator {
     // MARK: - Parts and the book

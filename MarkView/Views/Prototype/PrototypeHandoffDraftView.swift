@@ -1,5 +1,4 @@
 import SwiftUI
-import AppKit
 
 /// The body of the "Hand off to code" sheet when the prototype has changes since the last sync (feature "Prototype and code stay in step",
 /// REQ-016 to REQ-018): the draft of the feature that is created, with a before and after picture and an editable list of changes for

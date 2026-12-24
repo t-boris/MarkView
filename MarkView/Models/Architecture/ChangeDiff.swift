@@ -1,4 +1,3 @@
-import Foundation
 
 /// Reading a unified diff, with no git, no assistant and no state: the files and ranges a change touches, each file's own
 /// part of it, how its lines map onto the file as it is now, and where in a file's X-Ray contents the changes fall.

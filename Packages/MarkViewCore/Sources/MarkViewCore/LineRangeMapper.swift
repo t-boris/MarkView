@@ -1,4 +1,3 @@
-import Foundation
 
 /// Deterministic Myers O(ND) line range mapper that either maps a cited origin range
 /// reliably to a target revision or returns `nil` so unreliable matches are rejected (`DEC-001`).

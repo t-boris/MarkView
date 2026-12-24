@@ -7,9 +7,9 @@ if [[ $# != 1 ]]; then echo 'usage: run-hosted-lane.sh LANE' >&2; exit 2; fi
 case "$1" in
   0) suites=(qa-general-0 qa-general-1 ui-studio-web-tests project-ai-choice-tests) ;;
   1) suites=(studio-session studio-recovery terminal-host-tests) ;;
-  2) suites=(workflow-editor-layout-tests theme-web-tests research-map-web-tests) ;;
-  3) suites=(qa-editor-2 qa-editor-3 qa-isolated) ;;
-  4) suites=(qa-editor-0 qa-editor-1 welcome-screen-tests studio-network) ;;
+  2) suites=(workflow-editor-layout-tests theme-web-tests research-map-web-tests studio-network) ;;
+  3) suites=(qa-editor-2 qa-editor-3 qa-isolated welcome-screen-tests) ;;
+  4) suites=(qa-editor-0 qa-editor-1) ;;
   *) echo "Unknown hosted lane: $1" >&2; exit 2 ;;
 esac
 run_suite() {

@@ -1,5 +1,4 @@
 import CoreGraphics
-import Foundation
 
 // End-to-End QA (feature end-to-end-qa, REQ-001): where each step and connection of a scenario is drawn. The main line runs left to right
 // along the top; each fork continues on a row of its own below the step it forks from. Pure (Foundation and CoreGraphics), so

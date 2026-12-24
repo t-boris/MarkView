@@ -1,6 +1,5 @@
 import Foundation
 #if canImport(MarkViewCore)
-import MarkViewCore
 #endif
 
 /// Draw (REQ-012, DEC-013): the AI draws a diagram of a node with the Graph Creator's generator and its checks, and adds it

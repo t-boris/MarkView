@@ -1,5 +1,4 @@
 import Foundation
-import Darwin
 
 /// Resolve terminal text at the native boundary. File IO and process inspection run off-main.
 enum TerminalLink: Equatable {

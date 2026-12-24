@@ -1,4 +1,3 @@
-import Foundation
 
 // End-to-End QA (feature end-to-end-qa, DEC-012, REQ-003): which Accessibility roles the native player operates, reads and names.
 // Foundation only; checked by tools/tests/qa-native-tests.sh.

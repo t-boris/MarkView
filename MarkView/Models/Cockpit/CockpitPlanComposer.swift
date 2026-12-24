@@ -1,4 +1,3 @@
-import Foundation
 
 /// The agents of a managed run.
 struct CockpitManagedAgents {

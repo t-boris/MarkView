@@ -1,7 +1,5 @@
 import AppKit
-import Combine
 import MarkViewCore
-import UniformTypeIdentifiers
 import NaturalLanguage
 
 /// How far each chapter of an export has come, for the one progress bar while the chapters are rewritten side by side.

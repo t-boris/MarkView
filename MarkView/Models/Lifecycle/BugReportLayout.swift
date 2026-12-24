@@ -1,4 +1,3 @@
-import Foundation
 
 /// The layout of a bug report's body: "## " sections in order, and the ones a rewrite by the analysis keeps.
 enum BugReportLayout {

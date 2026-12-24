@@ -1,6 +1,5 @@
 import SwiftUI
 #if canImport(MarkViewCore)
-import MarkViewCore
 #endif
 
 /// The Audit tab (Project Audit, DEC-004): a watch over the project's code. Live is the main screen: what the checks

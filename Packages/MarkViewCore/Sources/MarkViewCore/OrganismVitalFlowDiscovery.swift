@@ -1,4 +1,3 @@
-import Foundation
 
 /// A channel followed from its source module.
 struct OrganismFlowEdge {

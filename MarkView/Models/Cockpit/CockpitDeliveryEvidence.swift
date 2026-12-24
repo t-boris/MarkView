@@ -1,4 +1,3 @@
-import Foundation
 
 /// What git and GitHub say about the delivery of one branch now.
 struct CockpitDeliveryEvidence: Equatable, Sendable {

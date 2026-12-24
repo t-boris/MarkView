@@ -1,4 +1,3 @@
-import AppKit
 import QuartzCore
 
 final class CrystalGrowthBackdrop: BackdropDrawing {

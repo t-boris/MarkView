@@ -1,4 +1,3 @@
-import Foundation
 
 /// Shrinking a specification that grew: merging requirements and marking what no longer applies.
 extension FeatureAssistant {

@@ -1,7 +1,5 @@
 import SwiftUI
-import AppKit
 #if canImport(MarkViewCore)
-import MarkViewCore
 #endif
 
 // New Research (feature new-research-repository-grounded-analysis): the intake fields, the

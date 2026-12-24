@@ -1,5 +1,4 @@
 import AppKit
-import Foundation
 
 /// An alternate process endpoint. The terminal renderer and prompt delivery do not depend on
 /// whether bytes come from a local PTY or an authenticated remote connection.

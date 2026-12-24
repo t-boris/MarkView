@@ -1,4 +1,3 @@
-import Foundation
 
 /// One source file as the scanners see it.
 struct OrganismSourceFile {

@@ -1,4 +1,3 @@
-import Foundation
 
 /// What is wrong with an answer, and what to ask for again.
 extension ResearchMapTranslation {

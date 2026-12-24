@@ -1,4 +1,3 @@
-import Foundation
 
 /// What the agent of one Cockpit step may do through MarkView's MCP tools, derived from the controls the person approved.
 /// Foundation only, no app state; behavior is checked in the app host and tool coverage by architecture lint.

@@ -1,4 +1,3 @@
-import Foundation
 
 extension OrganismBehavior {
     /// Reads one function body line by line into the steps it states.

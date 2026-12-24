@@ -1,4 +1,3 @@
-import Foundation
 
 extension CockpitConversation {
     // MARK: The proposal

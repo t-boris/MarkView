@@ -1,7 +1,5 @@
-import AppKit
 import WebKit
 #if canImport(MarkViewCore)
-import MarkViewCore
 #endif
 
 extension BrowserSession: WKNavigationDelegate, WKUIDelegate {

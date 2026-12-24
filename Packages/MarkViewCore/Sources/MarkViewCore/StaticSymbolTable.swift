@@ -1,4 +1,3 @@
-import Foundation
 
 /// The symbols of one file while it is being scanned, and the stack of the declarations that are still open.
 struct StaticSymbolTable {

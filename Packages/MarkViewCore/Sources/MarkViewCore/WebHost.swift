@@ -1,4 +1,3 @@
-import Foundation
 import WebKit
 
 /// The one place a web view's configuration and the web view itself are made (`AR-27`).

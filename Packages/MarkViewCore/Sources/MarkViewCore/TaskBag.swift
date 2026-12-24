@@ -1,4 +1,3 @@
-import Foundation
 
 /// Keyed cancellable task bag owned per window, tool tab or long-lived object (`AR-19`).
 ///

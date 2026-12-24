@@ -1,4 +1,3 @@
-import Foundation
 
 /// Folder scope filtering (DEC-011).
 extension OrganismLayoutEngine {

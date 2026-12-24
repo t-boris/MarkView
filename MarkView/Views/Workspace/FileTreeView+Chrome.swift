@@ -1,5 +1,4 @@
 import SwiftUI
-import MarkViewCore
 
 /// Files: the parts around the list: Git bar, breadcrumbs, search field, and what shows while no folder is open.
 extension FileTreeView {

@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 
 /// The transitions of a type, or of a process with its own, as an editable state diagram (BUG-112). Every status is a state and every

@@ -1,4 +1,3 @@
-import Foundation
 import NaturalLanguage
 
 /// What the agent is told: the system prompt, the prompts of a new, a map and a changed diagram, and the language of a map diagram.

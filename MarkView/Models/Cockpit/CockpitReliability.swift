@@ -1,4 +1,3 @@
-import Foundation
 
 /// Reliability outcome summary for a single Cockpit run (REQ-001, I-5):
 /// whether the run achieved verified completion without owner intervention,

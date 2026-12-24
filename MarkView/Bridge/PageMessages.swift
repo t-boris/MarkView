@@ -1,4 +1,3 @@
-import Foundation
 
 // The Swift side of `Editor/js/bridge-contract.json`: the payload type of every message a first-party page posts. A handler
 // registers the type of the message it takes (`TypedWebBridge.on`) and receives the payload decoded into it, after the contract has

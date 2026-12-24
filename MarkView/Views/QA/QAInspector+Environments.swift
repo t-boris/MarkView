@@ -1,8 +1,5 @@
 import SwiftUI
-import AppKit
-import UniformTypeIdentifiers
 #if canImport(MarkViewCore)
-import MarkViewCore
 #endif
 
 /// Where the applications of a scenario run, and the state each check starts from.

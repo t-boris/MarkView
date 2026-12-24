@@ -1,4 +1,3 @@
-import AppKit
 import PDFKit
 
 enum PDFReaderLinks {

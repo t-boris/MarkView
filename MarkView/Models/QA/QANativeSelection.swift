@@ -1,4 +1,3 @@
-import Foundation
 
 // End-to-End QA (feature end-to-end-qa, DEC-012, REQ-003): which nodes of a native window fit into one look (`QANativeSnapshot.render`).
 // Foundation only.

@@ -1,4 +1,3 @@
-import Foundation
 
 /// The Markdown bodies of the files the project tools write.
 extension ProjectAgentTools {

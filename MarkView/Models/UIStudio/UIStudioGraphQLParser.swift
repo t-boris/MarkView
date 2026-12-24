@@ -1,4 +1,3 @@
-import Foundation
 
 /// A GraphQL document reader: executable definitions only (operations and fragments), bounded in size and depth.
 enum StudioGraphQLParser {

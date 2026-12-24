@@ -1,4 +1,3 @@
-import Foundation
 
 /// Brace-delimited symbol extraction (Swift, JS, TS, Go, Rust, C-family and others).
 struct StaticBraceSymbolScanner {

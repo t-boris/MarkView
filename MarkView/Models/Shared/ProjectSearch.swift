@@ -1,5 +1,3 @@
-import Foundation
-import AppKit
 import PDFKit
 import SQLite3
 #if canImport(MarkViewCore)

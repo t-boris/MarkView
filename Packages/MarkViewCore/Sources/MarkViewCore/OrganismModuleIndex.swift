@@ -1,4 +1,3 @@
-import Foundation
 
 /// The lookups by module and file that every anatomy step reads from the program model.
 struct OrganismModuleIndex {

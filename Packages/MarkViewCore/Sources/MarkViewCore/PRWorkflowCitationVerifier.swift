@@ -1,4 +1,3 @@
-import Foundation
 
 /// A saved citation placed in the pull request: the hash it was saved with and its paths on both sides.
 struct CitedFile {

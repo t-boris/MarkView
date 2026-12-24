@@ -1,5 +1,4 @@
 import SwiftUI
-import AppKit
 import UniformTypeIdentifiers
 
 // Sources of a feature: adding a file, a link, an issue or a note, and the source cards.

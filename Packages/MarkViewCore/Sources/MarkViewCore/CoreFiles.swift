@@ -1,5 +1,4 @@
 import CryptoKit
-import Darwin
 import Foundation
 
 /// Atomic file writer (`AR-24`, `FU-04`, `FU-23`): the data is written to a private temporary file that already has the

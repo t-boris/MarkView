@@ -1,4 +1,3 @@
-import Foundation
 
 /// The message events of two paired spans: the matched crossings and every event left without a counterpart.
 struct OrganismMessagePairing {

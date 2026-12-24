@@ -1,4 +1,3 @@
-import Foundation
 
 /// The parameter count of a function, read from its signature.
 extension CodeAudit {

@@ -1,4 +1,3 @@
-import Foundation
 
 /// The panels of one window and what it was asked to show in them: the window's own state objects that features act on.
 @MainActor

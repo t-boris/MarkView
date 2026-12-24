@@ -1,5 +1,4 @@
 import Foundation
-import MarkViewCore
 
 /// Source navigation from the organism.
 extension CodeOrganismStore {

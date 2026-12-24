@@ -1,4 +1,3 @@
-import Foundation
 
 // Batch "Fix with AI" (issue #31, docs/features/batch-fix-with-ai-for-multiple-bugs): the basket of
 // bug reports collected in the Issues panel, the one prompt that fixes them on one branch, and the

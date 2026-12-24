@@ -1,6 +1,5 @@
 import Foundation
 #if canImport(MarkViewCore)
-import MarkViewCore
 #endif
 
 /// Builds the report of one kind of item: the metric rows, the status rows, what is open or needs attention, and the models.

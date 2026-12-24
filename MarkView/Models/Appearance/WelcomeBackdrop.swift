@@ -1,4 +1,3 @@
-import Foundation
 import CoreGraphics
 
 /// The animated picture behind the welcome screen (feature welcome-screen-with-action-tiles-and-a-falling, REQ-002), as a choice: the

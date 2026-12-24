@@ -1,6 +1,5 @@
 import Foundation
 #if canImport(MarkViewCore)
-import MarkViewCore
 #endif
 
 /// The Logical view of the X-Ray: the components and subsystems the project's folders were clustered into, how files and folders

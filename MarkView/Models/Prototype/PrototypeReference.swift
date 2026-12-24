@@ -1,4 +1,3 @@
-import Foundation
 
 /// The durable, project-local reference to a saved prototype: `markview://prototype/<slug>`. A person
 /// copies it from Prototype Studio and hands it to an AI agent that has the same project open; the agent

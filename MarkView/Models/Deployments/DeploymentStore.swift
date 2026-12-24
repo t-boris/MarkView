@@ -1,5 +1,4 @@
 import Combine
-import Foundation
 import SwiftUI
 #if canImport(MarkViewCore)
 import MarkViewCore

@@ -1,4 +1,3 @@
-import Foundation
 
 /// Type-erased codable wrapper for flexible JSON data
 public enum AnyCodable: Codable, Sendable {

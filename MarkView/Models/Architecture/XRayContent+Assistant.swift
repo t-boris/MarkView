@@ -1,4 +1,3 @@
-import Foundation
 
 /// What the assistant is asked about a file, and how its answer becomes an outline.
 extension XRayContent {

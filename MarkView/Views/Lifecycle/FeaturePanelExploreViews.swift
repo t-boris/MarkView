@@ -1,6 +1,4 @@
 import SwiftUI
-import AppKit
-import UniformTypeIdentifiers
 
 // Explore stage (spec §6–7, §9–10): the understanding, the question rounds and their cards.
 

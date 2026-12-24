@@ -1,4 +1,3 @@
-import Foundation
 import MarkViewCore
 
 /// The difference between a base commit and a target commit or the working tree (DEC-020).

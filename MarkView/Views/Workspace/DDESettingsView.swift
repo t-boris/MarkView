@@ -1,5 +1,4 @@
 import SwiftUI
-import AppKit
 import AVFoundation
 #if canImport(MarkViewCore)
 import MarkViewCore

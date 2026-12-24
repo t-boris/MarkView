@@ -1,4 +1,3 @@
-import Foundation
 
 extension OrganismSystemSites {
     // Keep only an address with no credentials, path or query. The transport

@@ -1,6 +1,5 @@
 import Foundation
 #if canImport(MarkViewCore)
-import MarkViewCore
 #endif
 
 /// The one-time move of prototypes from `.dde/prototypes/` to `docs/prototypes/` (DEC-006).

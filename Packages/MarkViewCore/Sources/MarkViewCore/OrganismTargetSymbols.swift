@@ -1,4 +1,3 @@
-import Foundation
 
 /// The names by which other modules can call into one module.
 struct OrganismTargetSymbols {

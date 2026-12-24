@@ -1,5 +1,3 @@
-import AppKit
-import Foundation
 import WebKit
 
 /// The session's state, and closing it (REQ-006).

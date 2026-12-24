@@ -1,4 +1,3 @@
-import Foundation
 
 // The `.spec.mjs` file, section by section in the order it is written.
 

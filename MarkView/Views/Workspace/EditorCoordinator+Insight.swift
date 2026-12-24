@@ -1,6 +1,4 @@
-import SwiftUI
 import WebKit
-import Combine
 
 /// Recursive Insight tabs: following the session the page shows and forwarding what it produces.
 extension EditorView.Coordinator {
